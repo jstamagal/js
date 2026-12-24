@@ -104,7 +104,7 @@ def test_real_model_turn_uses_fs_search_and_task_end_to_end(monkeypatch):
             "You are a precise tool-using test agent. Use requested tools. Keep final answer exact.",
             messages,
             Telemetry(None),
-            trace_override=False,
+            trace=False,
         )
 
     tool_names = [message.get("name") for message in messages if message.get("role") == "tool"]

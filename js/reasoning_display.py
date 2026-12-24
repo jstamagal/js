@@ -6,7 +6,7 @@ from typing import Protocol
 
 from . import fset, messages as msgs
 from .control_sequences import StreamCleaner, clean
-from .text_layout import TAB, cut_points, terminal_width
+from .text_layout import TAB, block_width, cut_points, terminal_width
 
 
 class ReasoningDisplay(Protocol):
@@ -21,6 +21,16 @@ def grey(text: str) -> str:
     code = fset.fg("COLOR_REASONING")
     rendered = "\n".join(f"{code}{line}{fset.RESET}" if line else line for line in text.split("\n"))
     return rendered
+
+
+def whole_thought(text: str) -> str:
+    """A stretch of thinking as Ctrl-O shows it: its heading, then its text wrapped to the window; "" for none."""
+    text = clean(text).strip()
+    if not text:
+        return ""
+    rows = [row for line in text.expandtabs(TAB).split("\n")
+            for row in settled_rows(line, 0, block_width(), whole=True)[0] or [""]]
+    return fset.tint("COLOR_REASONING", msgs.REASONING_HEADING.body()) + "\n" + grey("\n".join(rows)) + "\n"
 
 
 def settled_rows(line: str, held: int, width: int, *, whole: bool) -> tuple[list[str], int]:
@@ -43,17 +53,16 @@ def settled_rows(line: str, held: int, width: int, *, whole: bool) -> tuple[list
 
 
 class StderrReasoning:
-    """Reasoning on stderr, for a run without the screen (`js -p`).
-    Nothing there can unfold a block, so nothing folds: at
-    REASONING_DISPLAY 0 nothing shows; at 1, 2 and 3 the heading, the text,
-    and at the end `N tok reasoning` when the provider gave a count. On a terminal
+    """Reasoning on stderr, for a run without the screen (`js -p --debug`):
+    the heading, the text, and at the end `N tok reasoning` when the provider
+    gave a count. On a terminal
     the text is word-wrapped to its width in COLOR_REASONING, each row shown
     once it is full; a stream that is not one gets the plain text as it
     arrives."""
 
-    def __init__(self, level: int, stream) -> None:
-        self.level = level
+    def __init__(self, stream) -> None:
         self.stream = stream
+        self.broken = False
         try:
             self.tty = bool(stream.isatty())
         except (AttributeError, ValueError, OSError):
@@ -102,7 +111,7 @@ class StderrReasoning:
             self._emit("\n")
 
     def _emit(self, text: str) -> None:
-        if self.level == 0:
+        if self.broken:
             return
         try:
             self.stream.write(text)
@@ -110,10 +119,10 @@ class StderrReasoning:
         except (OSError, ValueError):
             # A closed or broken stderr (`js -p ... 2>&1 | head`): reasoning is
             # presentation only, so it stops showing and the model call goes on.
-            self.level = 0
+            self.broken = True
 
     def append(self, text: str) -> None:
-        if not text or self.level == 0:
+        if not text or self.broken:
             return
         text = self._cleaner.feed(text)
         if not self.started or self.closed:

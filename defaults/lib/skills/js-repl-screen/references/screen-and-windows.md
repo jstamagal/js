@@ -70,11 +70,10 @@ the life of the app, for what is printed without a pane in hand:
 - **`append(text)`** buffers text until it holds a newline or 200 characters, then commits it.
   - Variation selectors U+FE0E and U+FE0F are always dropped, and skin-tone modifiers are dropped on `TERM=linux`. prompt_toolkit and the terminal disagree on the width of these characters, which leaves ghost cells after a repaint.
 - **Spans** are blocks that are re-rendered in place; a redraw changes the row counts from that block on and nothing before it. There are two kinds:
-  - **`Exchange`**: one tool exchange.
-    - One closed with `expanded` stays a span. It shows `text` plus a hint: on the first row when it fits, otherwise on rows of its own. The marked span's hint is `FOLD_HINT_EXPAND` (`▸ {key} to expand`); every other block shows none (it keeps the rows one would take).
+  - **`Exchange`**: the row of a run of tool calls, one call drawn whole, or an answer that reasoning came before.
+    - One closed with `expanded` stays a span. The marked span shows a hint after its first row where it fits: `FOLD_HINT_EXPAND` (`▸ {key} to expand`), on an answer `FOLD_HINT_REASONING`.
     - Ctrl-O swaps the marked span to `expanded`.
-  - **`ReasoningBlock`**: the original reasoning text, cleaned, word-wrapped to `block_width()` with a wrap cache.
-    - At level 1 it collapses to its heading when the answer starts, unless it was toggled by hand (`manual`).
+  - **`ReasoningBlock`**: the reasoning as it streams while DEBUG is on, cleaned, word-wrapped to `block_width()` with a wrap cache; it folds to its heading.
 - **The fold mark.** One block that folds is `marked`. `mark_on_screen` puts the mark on the block that folds whose first row is lowest among those on screen, unless the fold keys placed it and a row of that block is still there; `step_mark` (Alt-Up / Alt-Down) moves it.
 - **`toggle(block)`** (Ctrl-O, `fold_toggle`, on the block `fold_target` returns: the marked one) unfolds that one block, or folds it when it is open. **`toggle_all()`** (Alt-O, `fold_all`) unfolds every block that folds, or folds them all again when none is folded; whole forms not drawn yet unfold from the newest back, `UNFOLD_S` of the loop at a time. The keys act on the current window only.
 - **Trimming.** `_trim` keeps the last `SCROLLBACK_LINES_MAX` lines (`lines_max` for one scrollback: 0 or less keeps every line, as the `/demo` window's does) plus the extra rows of the spans that are open, so unfolding a block never pushes its own top out. A span still replaceable is dropped whole or kept whole; other blocks are cut at a line.
@@ -284,5 +283,5 @@ not change existing workers.
 ## Startup banner and resume
 
 - **The banner** (`repl._startup_banner`) is printed into the scrollback when `run` starts: the MOTD (`motd.pick(MOTD_FILE, MOTD_DIR)`), `STARTUP_TITLE` (model, agent, `/help`), the isolation line, notices (resumed, prompt changed, empty session), then the rc and keybinding errors.
-- **Resume.** `_show_resume` then redraws the last `RESUME_EXCHANGES` exchanges with the screen's exchange factory, so the replayed tool rows fold and unfold like live ones.
+- **Resume.** `_show_resume` then redraws the last `RESUME_EXCHANGES` exchanges by sending the events a turn sends, so what folds unfolds like in a live one.
 - **Leaving.** On exit, `print_resume_hint` prints the `js … --session …` command that reopens the chat.

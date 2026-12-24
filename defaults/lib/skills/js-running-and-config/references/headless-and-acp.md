@@ -136,7 +136,7 @@ new `start`).
 |---|---|
 | `start` | `version` (2), `id`, `file`, `resumed`, `agent`, `model`, `provider`, `effort`, `cwd`, `usage`. A run that fails before it opens has only `version`. |
 | `text` | `delta` |
-| `reasoning` | `delta` (always sent, whatever `REASONING_DISPLAY` says) |
+| `reasoning` | `delta` (always sent, `DEBUG` or not) |
 | `tool_call` | `id`, `name`, `arguments` (parsed JSON when valid, else the raw string) |
 | `tool_result` | `id`, `name`, `result`, `ok`, `bytes`, `lines`, `summary` |
 | `retry` | `attempt`, `attempts`, `delay`, `message` |

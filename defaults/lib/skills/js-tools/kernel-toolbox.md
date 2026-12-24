@@ -1,6 +1,6 @@
 # kernel and toolbox
 
-Code: `js/toolkit/python_kernel.py` (the session, cells, handles, compose), `python_kernel_bridge.py` (the `tools` socket server), `python_kernel_client.py` (what js runs inside the kernel: the `tools` client, and the namespace listing, `export` and `load` js asks for; standard library only, so it works in the jail), `js/toolkit/toolbox.py`, `js/kernel_display.py` (terminal render only). Contracts: `defaults/etc/tool_descriptions/kernel.md`, `toolbox.md`. Tests: `tests/test_kernel_toolbox.py`, `tests/test_kernel_tools_bridge.py`.
+Code: `js/toolkit/python_kernel.py` (the session, cells, handles, compose), `python_kernel_bridge.py` (the `tools` socket server), `python_kernel_client.py` (what js runs inside the kernel: the `tools` client, and the namespace listing, `export` and `load` js asks for; standard library only, so it works in the jail), `js/toolkit/toolbox.py`. Contracts: `defaults/etc/tool_descriptions/kernel.md`, `toolbox.md`. Tests: `tests/test_kernel_toolbox.py`, `tests/test_kernel_tools_bridge.py`.
 
 **Neither tool is on the stock `defaultagent`.** Add `kernel:eager` and `toolbox:eager` (or `:lazy`) to `agent.yaml`. The `js init` scaffold already lists them. `kernel` is removed from the surface when `jupyter_client`/`ipykernel` are missing. `toolbox` stays, and can still `save` with an explicit `source`.
 
@@ -17,7 +17,7 @@ Code: `js/toolkit/python_kernel.py` (the session, cells, handles, compose), `pyt
 
 ### Parameters
 
-`code`, `action` (`run|poll|wait|interrupt`, default `run`), `handle`, `timeout` (default 120), `restart` and `verbosity` (`quiet|normal|verbose`). `verbosity` changes only the operator's terminal render; the model gets the same text either way.
+`code`, `action` (`run|poll|wait|interrupt`, default `run`), `handle`, `timeout` (default 120) and `restart`.
 
 ### Timing: the most common surprise
 
@@ -92,7 +92,7 @@ print("\n".join(big))
 
 ## toolbox
 
-**Schema.** `action` (required: `list|save|load|history|restore`), `name`, `note`, `scope` (`local|global`), `revision`, `source` and `verbosity`.
+**Schema.** `action` (required: `list|save|load|history|restore`), `name`, `note`, `scope` (`local|global`), `revision` and `source`.
 
 **Saved tools are not model tools.** `load` execs the files into the kernel namespace. After that, you call them **inside `kernel` cells**. Nothing saved is callable until `toolbox action=load` has run in that session. A saved tool may call `tools.*` and other saved tools.
 

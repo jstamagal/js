@@ -177,4 +177,4 @@ def tools() -> tuple[Tool, ...]:
                             "description": load_parameter_description("generate", "operation")}}
     params.update({name: _schema(name, kind) for name, (_flag, kind, _how) in PARAMETERS.items()})
     return (Tool("generate", load_description("generate"), generate, params,
-                 presentation=Presentation(key=("operation", "output"), pictures=True)),)
+                 presentation=Presentation(key=("operation", "output"), pictures=True, counts="media")),)

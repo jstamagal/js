@@ -136,13 +136,13 @@ def test_scrollback_live_answer_is_replaced_until_committed():
     assert scrollback.text == "before\nAB\nNEXT\nafter\n"
 
 
-def test_scrollback_live_answer_follows_a_collapsing_reasoning_block():
+def test_scrollback_live_answer_follows_a_reasoning_block_being_folded():
     scrollback = screen_scrollback.Scrollback()
-    block = scrollback.reasoning(1)
+    block = scrollback.reasoning()
     block.append("thinking hard\nstill thinking\n")
     reply = scrollback.reply()
     reply.update("x\n")
-    block.answer_started()
+    scrollback.toggle(block)
     reply.update("xy\n")
     reply.commit("XY\n")
 
@@ -204,20 +204,19 @@ def test_line_separator_in_a_paragraph_does_not_cut_the_block():
         assert plain.count(words) == 1
 
 
-def test_tool_result_name_is_cleaned_at_every_level():
+def test_a_tools_name_is_cleaned_wherever_it_is_drawn():
     evil = "evil\x1b]0;PWNED\x07\x1b[2J"
-    for level in (1, 2, 3):
-        out = (tool_display.render_exchange(evil, {}, None, level=level, width=80)
-               + tool_display.render_exchange(evil, {}, "ok", level=level, width=80))
-        assert "PWNED" not in out and "\x1b[2J" not in out and "\x07" not in out, level
-        assert "evil" in out
+    out = (tool_display.render_exchange(evil, {}, width=80) + tool_display.render_exchange(evil, {}, "ok", width=80)
+           + tool_display.render_run([tool_display.RunCall(evil, {})]))
+    assert "PWNED" not in out and "\x1b[2J" not in out and "\x07" not in out
+    assert "evil" in out
 
 
 def test_a_tool_message_without_an_id_is_not_shown_under_a_call_without_one(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     cfg = replace(from_env(), session_file=tmp_path / "session.jsonl")
     cfg.settings["RESUME_EXCHANGES"] = 1
-    cfg.settings["TOOL_DISPLAY"] = 3
+    cfg.settings["DEBUG"] = True
     messages = [
         {"role": "user", "content": "RESUMED_PROMPT"},
         {"role": "assistant", "content": "", "tool_calls": [
@@ -264,7 +263,7 @@ def test_streaming_reasoning_rewraps_only_its_open_paragraph(monkeypatch):
 
     monkeypatch.setattr(text_layout, "wrap_words", counting)
     scroll = screen_scrollback.Scrollback()
-    block = scroll.reasoning(2)
+    block = scroll.reasoning()
     text = "".join(f"paragraph {n} " + "x" * 30 + "\n" for n in range(200))
     for start in range(0, len(text), 10):
         block.append(text[start:start + 10])
@@ -326,6 +325,6 @@ def test_the_resumed_tail_leaves_out_jss_own_request_to_go_on():
         {"role": "user", "content": "a task finished: WAKE", "author": "js"},
         {"role": "assistant", "content": "part three"},
     ]
-    shown = "".join(text for kind, text in resume_view.resume_parts(messages, 2, width=80) if kind == "text")
+    shown = "".join(text for kind, text in resume_view.resume_parts(messages, 2) if kind != "call")
     assert "write the report" in shown and all(f"part {n}" in shown for n in ("one", "two", "three"))
     assert "NUDGE" not in shown and "WAKE" not in shown

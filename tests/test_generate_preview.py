@@ -69,7 +69,7 @@ def no_chafa(monkeypatch):
 
 def _exchange(path, way, *, pictures=True, width=60):
     return tool_display.render_exchange(
-        "generate", {"operation": "t2i", "prompt": "owl"}, f"{path}\ncost $0.07", level=1, width=width,
+        "generate", {"operation": "t2i", "prompt": "owl"}, f"{path}\ncost $0.07", width=width,
         settings={"GENERATE_PREVIEW": way, "GENERATE_PREVIEW_ROWS_MAX": 4}, pictures=pictures)
 
 
@@ -145,7 +145,7 @@ def test_the_model_gets_the_paths_and_no_picture(picture, sent, chafa, monkeypat
 
 
 def test_a_failed_call_draws_no_picture(picture, sent):
-    shown = tool_display.render_exchange("generate", {"operation": "t2i"}, f"ERROR: refused\n{picture}", level=1,
+    shown = tool_display.render_exchange("generate", {"operation": "t2i"}, f"ERROR: refused\n{picture}",
                                          width=60, settings={"GENERATE_PREVIEW": "kitty"}, pictures=True)
     assert media_preview.PLACEHOLDER not in shown and not sent
 

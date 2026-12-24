@@ -88,9 +88,9 @@ persists each completed turn.
 | `js/stream_protocols.py` | the wire protocols a stream is read through: Anthropic thinking and redacted thinking, `reasoning_content`, Responses |
 | `js/request_params.py` | a request's parameters: sampling per wire, output and reasoning budgets, the prompt-cache key |
 | `js/stream_transport.py` | the request's HTTP layer: response ownership, the network channel (`NetCall`), the first-byte wait |
-| `js/network_display.py` | the network channel's notices and failures, and its installed sink (`NetSink`, `install_sink`) |
+| `js/network_display.py` | the network channel's notices and failures, and its installed sink (`install_sink`) |
 | `js/owning_loop.py` | an event loop of a sync caller's own: for several coroutines (`owned_loop`, a `-p` run) or for one (`run_owning_loop`) |
-| `js/debug_trace.py` | `--debug-file`: the open file (`DebugTraceSink`), the request trace written to it (`emit_request_trace`), and its copy of the concise trace on stderr (`StderrTee`) |
+| `js/debug_trace.py` | `--debug-file`: the open file (`DebugTraceSink`), the request trace written to it (`emit_request_trace`), and its copy of the tool calls' rows on stderr (`StderrTee`) |
 | `js/runtime.py` | the turn loop (`run_turn_async`), recording replies and tool results |
 | `js/turn_dispatch.py` | a turn's tool batch run: reads beside reads, writes alone, fan-out on the loop, cancellation (`dispatch_batch`) |
 | `js/tool_calls.py` | the tool calls a model made, made fit to run and to record: aliases, argument repair (`tool_args.repair_jsonish`), the assistant message |
@@ -461,9 +461,15 @@ while subagents run (`settings.reach`).
 The display settings (group `display`) are the operator's: every agent, at any
 depth, reads one as it draws (`settings.display_value`), from the REPL's live
 store (`repl.live_state` binds it) before its own, so a `/set` of one
-reaches what each running agent draws next. TRACE, whether a turn draws its
-exchanges at all, is read that way as each turn starts. A tool exchange drawn
-before such a `/set` is finished when its call returns.
+reaches what each running agent draws next. A tool call shown
+before such a `/set` is finished where it stands when it returns.
+
+js has two looks, and `DEBUG` is the switch between them (`display.debugging`):
+off, `console.ToolTrace` counts the calls between two things the agent says in one
+row and keeps the reasoning in what Ctrl-O unfolds; on, every call is drawn whole, the
+reasoning streams, and the run line, the call stats and the connection lines show.
+The events of a turn carry its answer as `debug`, so `-p`, with no operator's store,
+has the same two.
 
 ## Runtime Loop
 
@@ -507,7 +513,7 @@ entry on normal completion or cancellation. This covers SSE termination before
 HTTP EOF with httpx2 2.12 (upstream pydantic/httpx2#1195). Custom transports are
 left as supplied. Recheck this adapter when upstream stream ownership changes.
 
-The same wrapper carries the `NET_DISPLAY` channel. `stream_model_async` opens a
+The same wrapper carries the network channel. `stream_model_async` opens a
 `NetCall` per request (`stream_transport.begin_call`); the response iterator
 feeds the channel's handshake line, and a
 `trace` request extension reports the TCP/TLS handshake as "connected" (the
@@ -515,8 +521,8 @@ first token stands in when the transport cannot say). Who is calling (main
 turn, `Subagent N`, `Compacting`) is a context variable set by
 `run_turn_async` and the compaction call sites. `run_turn_async` retries, so
 its role holds each request failure instead of printing it: the next request
-drops it, and the turn prints it (level 1) only when it gives up. The retry
-itself prints at every level (`retry.wait` emits `retry_wait`, a
+drops it, and the turn prints it only when it gives up. The retry
+itself prints a line (`retry.wait` emits `retry_wait`, a
 `retry_tick` per second and `retry_done`; `retry_gave_up` with the last
 failure when the budget is spent): the console prints the failure and the
 wait, and counts it down on stderr under `-p` or on the status bar through
@@ -524,12 +530,11 @@ wait, and counts it down on stderr under `-p` or on the status bar through
 dropped. After each
 response `compaction.note_response` compares its cache-read tokens with the
 previous response of the same conversation and model; a drop of more than 5%
-and at least 2000 tokens prints one cache-break line at level 2. A compaction or
+and at least 2000 tokens prints one cache-break line. A compaction or
 tool-result clearing resets that baseline, because the drop it causes is
 expected; so does `/new`. A response without usage keeps the
-baseline. The channel
-prints only while the async REPL has installed a sink; elsewhere every hook is
-a no-op.
+baseline. The channel prints where the REPL installed a sink, and in a turn
+of `js -p` what `DEBUG` asks for; elsewhere every hook is a no-op.
 
 `run_turn_async` also starts a usage meter (`js/usage.py`, a context variable)
 naming the session file and the `ToolContext.usage_chain` above it. Each

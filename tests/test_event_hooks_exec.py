@@ -250,7 +250,7 @@ def _run_one_tool_call(tmp_path, state) -> tuple[list[str], list[dict]]:
         mp.setattr(runtime.model_client, "stream_model_async", lambda **_kw: next(replies))
         one_turn(
             offline_config(tmp_path), "system", messages, runtime.Telemetry(None),
-            trace_override=False, tool_registry=registry, tool_context=ToolContext(cwd=tmp_path),
+            trace=False, tool_registry=registry, tool_context=ToolContext(cwd=tmp_path),
             suppress_output=True, event_hooks=state.events,
         )
     return ran, [m for m in messages if m.get("role") == "tool"]
@@ -345,7 +345,7 @@ def _run_one_tool_call_history(tmp_path, state) -> tuple[list[str], list[dict], 
         mp.setattr(runtime.model_client, "stream_model_async", lambda **_kw: next(replies))
         one_turn(
             offline_config(tmp_path), "system", messages, runtime.Telemetry(None),
-            trace_override=False, tool_registry=registry, tool_context=ToolContext(cwd=tmp_path),
+            trace=False, tool_registry=registry, tool_context=ToolContext(cwd=tmp_path),
             suppress_output=True, event_hooks=state.events,
         )
     return ran, [m for m in messages if m.get("role") == "tool"], messages
@@ -496,7 +496,7 @@ def test_a_tool_call_guard_vets_a_subagents_calls(monkeypatch, tmp_path):
     messages = [{"role": "user", "content": "root"}]
     state.pending_notes = []
 
-    one_turn(parent_cfg, "SYS", messages, runtime.Telemetry(None), trace_override=False,
+    one_turn(parent_cfg, "SYS", messages, runtime.Telemetry(None), trace=False,
                      tool_registry=registry, tool_context=ToolContext(cwd=tmp_path),
                      suppress_output=True, event_hooks=state.events)
 
@@ -592,7 +592,7 @@ def test_mid_turn_compaction_runs_the_compact_handlers(monkeypatch, tmp_path):
     ]
 
     one_turn(_budget_config(tmp_path, context_window=800), "system", messages, runtime.Telemetry(None),
-                     trace_override=False, tool_registry=registry, tool_context=ToolContext(cwd=tmp_path),
+                     trace=False, tool_registry=registry, tool_context=ToolContext(cwd=tmp_path),
                      suppress_output=True, event_hooks=hooks)
 
     assert heard == ["pre_compact", "post_compact"]

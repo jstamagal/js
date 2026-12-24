@@ -156,8 +156,8 @@ def _screen(lines, wait, screen_parts, session):
             self._out.write(text)
             super().append(text)
 
-        def reply(self) -> screen_scrollback.Reply:
-            reply = super().reply()
+        def reply(self, thought: str = "") -> screen_scrollback.Reply:
+            reply = super().reply(thought)
             commit = reply.commit
 
             def shown(text: str) -> None:

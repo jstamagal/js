@@ -82,7 +82,6 @@ def _make_cfg(
         max_bash_output_bytes=65536,
         max_tool_result_bytes=65536,
         fetch_timeout_s=5,
-        trace=False,
         history_file=agent_dir / ".history",
         sessions_dir=agent_dir,
         session_file=agent_dir / "parent.jsonl",
@@ -404,7 +403,7 @@ def _one_shot_home(monkeypatch, tmp_path, manifest: str = "model: agent-model\nr
 
     seen: dict = {}
 
-    def fake_run_turn(cfg, system, messages, telemetry, trace_override=False, tool_context=None, **kwargs):
+    def fake_run_turn(cfg, system, messages, telemetry, trace=False, tool_context=None, **kwargs):
         override = kwargs.get("reasoning_effort_override", cfg.reasoning_effort)
         seen["model"] = cfg.model
         seen["effort"] = override

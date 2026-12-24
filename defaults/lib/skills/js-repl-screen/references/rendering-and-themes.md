@@ -8,20 +8,20 @@
 |---|---|---|
 | a model call starts | `turn_stream.StreamSink.__init__` | `stream_open` |
 | a text delta arrives | `StreamSink.text` | `answer_started` when the answer begins or resumes after reasoning, then `answer(text, markdown, suppressed)` |
-| a reasoning delta arrives | `StreamSink.reasoning` | `reasoning(text, level, suppressed)`; `level` = `REASONING_DISPLAY` clamped to 0-3 |
+| a reasoning delta arrives | `StreamSink.reasoning` | `reasoning(text, debug, suppressed)`; `debug` = the turn's `DEBUG` |
 | a call ends | `StreamSink.close` / `close_reasoning` | `answer_end`, `reasoning_end(tokens)` |
 | a tool call starts | `turn_dispatch._run_call` → `console.trace_call` | `tool_call` |
 | a tool returns | `console.trace_result` | `tool_result`, with the result parsed once by `tool_screen.tool_output` |
-| usage and finish | `turn_call` after the stream | `call_stats(label, elapsed_s, finish, tool_calls, tokens, first_token_s, prompt_tokens, cached_tokens, trace, suppressed)` |
-| the turn header | `runtime._trace_banner` (only when `TRACE` is on) | `run_line(fields)` |
+| usage and finish | `turn_call` after the stream | `call_stats(label, elapsed_s, finish, tool_calls, tokens, first_token_s, prompt_tokens, cached_tokens, debug, suppressed)` |
+| the turn header | `runtime._trace_banner` | `run_line(fields, debug)` |
 
 `console.ConsoleSink.emit` hands each event to its `_on_<name>` method:
 
-- **`_on_answer`** first settles any open tool fold. It then gets a `display.Display`: from `telemetry.pane.reply(markdown)` (the REPL screen), or else `Display.for_stream` over `telemetry.answer_stream` or `sys.stdout`.
-- **`_on_reasoning`** drops the event at level 0 or when it is suppressed. Otherwise it uses `telemetry.pane.reasoning(level)`, or else `reasoning_display.StderrReasoning`.
+- **`_on_answer`** first ends the run of tool calls. It then gets a `display.Display`: from `telemetry.pane.reply(markdown, thought)` (the REPL screen; `thought` is the reasoning before it, which Ctrl-O unfolds), or else `Display.for_stream` over `telemetry.answer_stream` or `sys.stdout`.
+- **`_on_reasoning`** keeps the text for the block it leads to (`ToolTrace.think`). While DEBUG is on it streams it instead: to `telemetry.pane.reasoning()`, or else `reasoning_display.StderrReasoning`.
 - **`_on_tool_call` / `_on_tool_result`** go to `ToolTrace`.
-- **`_on_call_stats`** prints `CALL_STATS`. **`_on_run_line`** prints `RUN_LINE`.
-- The rest: notices, network and retry lines, `subagent_start` / `subagent_end`, kernel events (`kernel_display`), and `user_echo` (`display.user_line`).
+- **`_on_call_stats`** prints `CALL_STATS` and **`_on_run_line`** `RUN_LINE`, both while DEBUG is on.
+- The rest: notices, network and retry lines, `subagent_start` / `subagent_end`, and `user_echo` (`display.user_line`).
 
 ### The answer (`js/display.py`)
 
@@ -46,11 +46,23 @@
 
 - **REPL.** `Repl.run` hands the turn window 1's `screen.Pane` as `telemetry.pane` (see `screen-and-windows.md`). The answer width is the terminal's columns − 1, and at least 20.
 - **`-p` without `--debug`** (`prompt_run`): stdout is captured.
-  - With `TRACE` on, tool exchanges and stats go to stderr.
-  - Reasoning goes to stderr through `StderrReasoning`.
+  - What the agent says before its tool calls (`_Remarks`) and one row for the calls of each reply go to stderr; with `DEBUG` set, the calls whole, the reasoning and the requests.
   - At the end, `display.print_answer` prints the answer once. On a tty it renders through `TtyLive`, which redraws by moving the cursor up and erasing below.
-- **`-p --debug`**: the user lines, the trace and the answer stream live to stdout, reasoning to stderr.
+- **`-p --debug`**: the user lines, the tool calls and the answer stream live to stdout, reasoning and connections to stderr.
 - **Colour off a terminal.** `msgs.for_stream()` strips colour from anything that is not written to a colour terminal.
+
+## The two looks
+
+`DEBUG` (bool, stock off) is the one switch: `--debug` at the start, `/debug [on|off]` or `/set DEBUG` while js runs. `display.debugging(settings)` reads it. There are no levels.
+
+| | Calm | Debug |
+|---|---|---|
+| tool calls | one row that counts a run of them, failures under it (`tool_display.render_run`) | each call whole (`render_exchange`) |
+| reasoning | hidden; Ctrl-O shows it with the run or the answer it led to | streams |
+| run line, call stats, connections | hidden | shown |
+| failures, retries, cache breaks, compaction | shown | shown |
+
+What the demo draws as a sample sets its own look with `settings.sampling(DEBUG=...)`.
 
 ## Tool exchanges (`js/tool_display.py`)
 
@@ -69,48 +81,32 @@
   - A path is shortened (relative under the cwd, else `~/`) and keeps its tail.
   - Other values keep their head.
   - The cut is marked with `DISPLAY_ELLIPSIS`.
-- **Other arguments** are shown as a note (range, lines or edits) followed by `(k=v, …)`. Each value is cut at `ARGUMENT_CHARACTERS_MAX` (40). Below level 3, the arguments in `unlisted` are left out.
+- **Other arguments** are shown as a note (range, lines or edits) followed by `(k=v, …)`. Every value is whole, a newline drawn as `ARGUMENT_NEWLINE_MARK`.
 - **The panel** is drawn in `COLOR_TOOL_OUTPUT` on `COLOR_PANEL`.
   - An error result is drawn in `COLOR_ERROR`, and stderr lines in `COLOR_WARN`.
   - Line numbers are dim.
   - Code is highlighted with `fset.code_style()` (the `CODE_STYLE` entry), using the lexer from `Presentation.lexer` or from the path.
-- **The metrics footer** is `[failed · L of N tries left · ][exit N · ]N lines[ of M][ · K shown] · size`; for an answer of no, what the exit means (`no match`) stands in place of `exit N`.
-- **Hidden lines** are summarised as `… {count} lines hidden` (`TOOL_MORE_LINES`).
-
-### Levels (`TOOL_DISPLAY`, stock 1)
-
-| Level | Shows |
-|---|---|
-| 0 | nothing |
-| running | header + `running Xs`; from level 2 also the program; a live output tail up to `SHELL_LIVE_LINES_MAX` (6) rows for tools with `live=True` (shell) |
-| 1 | `_finished_brief`, chosen by `tool_screen.call_kind`: quiet → header only (folded with its neighbours); command → last line as tail; failed command → `exit N · last line` in `COLOR_ERROR`; an answer of no → what it means (`no match`) in `COLOR_WARN`; diff → summary + numbered diff capped at `TOOL_PREVIEW_LINES` (12); `said` → its text; else a capped panel |
-| 2 | `_finished_full`: header, program, result, capped at `TOOL_PREVIEW_LINES` |
-| 3 | everything, whole header |
-
-**`call_kind`** decides the shape:
-- `quiet` when the tool is in `TOOL_QUIET`;
-- `agent` when the call has a `tasks` list;
-- `quiet` when `Presentation.quiet_when` is true (for shell: every command is in `SHELL_QUIET`, the command is one line, writes nowhere (`>`), runs nothing else (`&`, `$(...)`, backticks) and no argument makes it change something, as `find -delete` or `git branch -D`);
-- otherwise `Presentation.kind` (`loud`, `command` or `diff`).
+- **The metrics footer** is `[failed · L of N tries left · ][exit N · ]N lines[ of M] · size`; for an answer of no, what the exit means (`no match`) stands in place of `exit N`.
+- **While it runs:** the header, `running Xs`, the program, and for tools with `live=True` (shell) the last `SHELL_LIVE_LINES_MAX` (6) rows of its output.
 
 ### A run of calls (`console.ToolTrace`)
 
-- **When calls share a row:** at level 1, on the screen, for every call but those `tool_screen.stands_alone` names (a message said, pictures).
-- **The row:** `render_run` counts the calls by `Presentation.counts`, in the words of `tool_display.COUNTED` (`read 3 files, ran 4 commands · 1 failed`). Under it each failed call shows the last `_FAILURE_LINES` lines of its error, and a command that has run a while the tail of its output.
-- **When a run ends:** `settle()` closes it before an answer, before reasoning, before a call that stands alone, and before a subagent's row (`ConsoleSink._subagent`: one row, redrawn when it ends).
-- **Ctrl-O unfolds:** on the screen, every result below level 3 also hands its level-3 whole form to `exchange_close(span, rendered, expanded)`: as a `screen_scrollback.Whole`, drawn the first time it is unfolded (a short preview at level 2 at once, to see whether it hides anything). The marked row then shows `FOLD_HINT_EXPAND` (`▸ {key} to expand`) and Ctrl-O unfolds it.
-- **Off the screen** (plain stdout), nothing folds: each call is printed once when it ends.
+- **What a run is:** the calls between two things the agent says, with the reasoning before and between them.
+- **The row:** `render_run` counts the calls by `Presentation.counts`, in the words of `tool_display.COUNTED` (`read 3 files, ran 4 commands · 1 failed`). Under it each failed call shows the last `_FAILURE_LINES` lines of its error, a command that has run a while the tail of its output, and a `generate` call its pictures.
+- **When a run ends:** `settle()` closes it before an answer and before a subagent's row (`ConsoleSink._subagent`: one row, redrawn when it ends).
+- **Ctrl-O unfolds:** a run hands `Exchange.close(rendered, expanded)` its whole form, every call and the reasoning, as a `screen_scrollback.Whole` drawn the first time it is unfolded. The marked block shows `FOLD_HINT_EXPAND` (`▸ {key} to expand`) and Ctrl-O unfolds it. An answer with no call before it holds its own reasoning (`Scrollback._reply_ended`) and shows `FOLD_HINT_REASONING`.
+- **Off the screen** (plain stdout), nothing folds: the calls of each reply are one row, printed when the next reply is in.
 
 ### Per-tool declaration (`js/toolkit/presentation.py`)
 
-`Presentation` has these fields: `key`, `body`, `lexer`, `body_is_file`, `unlisted`, `said`, `note` (`range|lines|edits`), `kind` (`loud|command|diff`), `quiet_when`, `result` (`text|command|file|diff`), `counts` and `live`.
+`Presentation` has these fields: `key`, `body`, `lexer`, `body_is_file`, `said`, `note` (`range|lines|edits`), `result` (`text|command|file|diff`), `counts`, `live` and `pictures`.
 
 - Each tool declares one on its `Tool(...)` row (`js/toolkit/core.py`). `tool_screen.declared(name)` looks it up, and an unknown name gets `GENERIC`.
 - Stock examples:
-  - shell: `key=("command",)`, `kind="command"`, `result="command"`, `quiet_when=looks_around`, `live=True`.
+  - shell: `key=("command",)`, `body="command"`, `result="command"`, `counts=command_counts`, `live=True`.
   - read: `note="range"`, `result="file"`.
-  - write: `body="content"`, `body_is_file=True`, `kind="diff"`.
-  - patch: `kind="diff"`, `result="diff"`.
+  - write: `body="content"`, `body_is_file=True`, `counts="edit"`.
+  - patch: `result="diff"`, `counts="edit"`.
 
 `tool_screen.tool_output` parses the result:
 - it strips the `<retry>` note;
@@ -122,29 +118,22 @@ To change how one tool looks, edit its `Presentation`. To change how every tool 
 
 ### Kernel and network
 
-- **Kernel** (`kernel_display`): a rich panel with sections such as `code`, `out` and `error`, controlled by `KERNEL_VERBOSITY` (`quiet|normal|verbose`). On the screen at `TOOL_DISPLAY` 1 the run's row stands for it unless it is `verbose` (`ToolTrace.counts_cell`). Each section is capped at `KERNEL_LINES_MAX` (24), but only on the screen, where it becomes a fold through `Pane.folded`.
-- **Network** (`network_display`): a line shows when `NET_DISPLAY` ≥ its level. In `-p`, the countdown is one stderr row redrawn with `\r\033[2K`.
+- **Kernel**: a cell is a call like any other. Its result does not mark an exception as an error, so the tool tells the screen with `core.view(error=...)` and the row counts it as failed.
+- **Network** (`network_display`): a line said with `debug=True` shows while DEBUG is on, any other always. In `-p`, the countdown is one stderr row redrawn with `\r\033[2K`.
 
 ## Reasoning
 
-| `REASONING_DISPLAY` | Screen (`screen_scrollback.ReasoningBlock`) | `-p` (`StderrReasoning`) |
-|---|---|---|
-| 0 | nothing | nothing |
-| 1 (stock) | streams open, collapses to `N tok reasoning  KEY to expand` when the answer starts (unless toggled by hand) | heading, text, `N tok reasoning` |
-| 2 | stays open, heading without count | as 1 |
-| 3 | stays open, heading with count | as 1 |
+The calm look hides it; Ctrl-O on the run or the answer it led to shows it (`reasoning_display.whole_thought`). While DEBUG is on it streams: on the screen as a `screen_scrollback.ReasoningBlock`, under a heading with the provider's token count, which folds to that heading; under `-p` on stderr through `StderrReasoning`.
 
 - **Colour:** the body is `COLOR_REASONING` (`reasoning_display.grey`).
-- **Formats:** `REASONING_HEADING`, `REASONING_COUNT`, and `FOLD_HINT_EXPAND` for the key hint.
-- **In the chat:** `session.txt` has no reasoning at any level; `session.jsonl` keeps it on the assistant message.
+- **Formats:** `REASONING_HEADING`, `REASONING_COUNT`, and `FOLD_HINT_REASONING` for the key hint on an answer.
+- **In the chat:** `session.txt` has no reasoning; `session.jsonl` keeps it on the assistant message.
 - **What arrives at all** is decided upstream: `ANTHROPIC_THINKING_DISPLAY` and `CLAUDE_PROXY_INCLUDE_REASONING`.
 
 ## Usage, stats and the status bar
 
-- **`CALL_STATS`** is `{label}{ms}ms  finish={finish}  tool_calls={tool_calls}  {tokens} tok{speed}{ttft}{cache}`; `{speed}` is `stats.rate`, tokens a second from the first token to the last, left out for a reply that came in one piece. Whether it shows is decided by `console.call_stats_fields`:
-  - in the REPL (a network sink is installed): only at `NET_DISPLAY` ≥ 3;
-  - elsewhere: when `TRACE` is on.
-- **`RUN_LINE`** is `run  host= model= key= wire= provider= base= ctx= max_out= …`. It is printed only when `TRACE` is on (stock `on`).
+- **`CALL_STATS`** is `{label}{ms}ms  finish={finish}  tool_calls={tool_calls}  {tokens} tok{speed}{ttft}{cache}`; `{speed}` is `stats.rate`, tokens a second from the first token to the last, left out for a reply that came in one piece. It shows while DEBUG is on.
+- **`RUN_LINE`** is `run  host= model= key= wire= provider= base= ctx= max_out= …`. It is printed while DEBUG is on, and again when what it says changes.
 - **The status bar cost** comes from `usage_display.status_text`: `$x.xxxx` under $1, else `$x.xx`, with a `+` when some calls were unpriced. With no price it shows `Nk tok`.
 - **The status bar layout** is in `screen-and-windows.md`.
 
@@ -152,28 +141,20 @@ To change how one tool looks, edit its `Presentation`. To change how every tool 
 
 | Setting | Stock | Effect |
 |---|---|---|
-| `TOOL_DISPLAY` | 1 | exchange level 0-3 |
-| `TOOL_PREVIEW_LINES` | 12 | rows before "lines hidden" |
-| `GENERATE_PREVIEW` | auto | how a `generate` exchange draws the images it wrote (`js/media_preview.py`): kitty Unicode placeholders, sixel over blank rows (placed by `Windows.place_sixels` in after_render), chafa symbols, or off |
+| `DEBUG` | off | everything whole; off is the calm look |
+| `GENERATE_PREVIEW` | auto | how the images a `generate` call wrote are drawn (`js/media_preview.py`): kitty Unicode placeholders, sixel over blank rows (placed by `Windows.place_sixels` in after_render), chafa symbols, or off |
 | `GENERATE_PREVIEW_ROWS_MAX` | 30 | rows a generate picture takes at most |
-| `TOOL_QUIET` | read, fs_search, fetch, browse, … | tools that fold at level 1 |
-| `SHELL_QUIET` | cd, ls, cat, … | shell commands counted quiet |
 | `SHELL_LIVE_LINES_MAX` | 6 | live tail rows |
-| `ARGUMENT_CHARACTERS_MAX` | 40 | cut per other-argument |
 | `ARGUMENT_NEWLINE_MARK` | ` ⏎ ` | newline in whole arguments |
 | `DISPLAY_ELLIPSIS` | `…` | cut mark |
 | `DIFF_HUNK_GAP` | `⋯` | row between hunks |
 | `EXCHANGE_RAIL`, `EXCHANGE_MARK_RUNNING/OK/NO/FAILED` | `▌` `…` `✓` `−` `✗` | rail and marks |
 | `EXCHANGE_HEADER_STYLE`, `EXCHANGE_ARGUMENT_STYLE` | bold, bold | rich styles |
-| `REASONING_DISPLAY` | 0 | see above |
 | `MARKDOWN` | on | pretty vs plain answer |
 | `MARKDOWN_HARD_BREAKS` | on | single newline breaks |
 | `MARKDOWN_INLINE_PADDING` | `""` | inline-code padding |
 | `MARKDOWN_HEADING_TWO/THREE/FOUR_STYLE` | underline, bold, italic | heading styles |
 | `TABLE_RULE` | `─` | row rule for row-by-row tables |
-| `NET_DISPLAY` | 2 | network lines; ≥3 shows call stats in the REPL |
-| `TRACE` | on | run line, call stats |
-| `KERNEL_VERBOSITY`, `KERNEL_LINES_MAX` | normal, 24 | kernel panel |
 | `RESUME_EXCHANGES` | 3 | exchanges redrawn on resume |
 | `BANNER` | `***` | the `%G` glyph |
 | `MOTD_FILE`, `MOTD_DIR` | unset | startup art (fortune-style file, or a directory of `.ANS` files) |
@@ -184,8 +165,7 @@ To change how one tool looks, edit its `Presentation`. To change how every tool 
 | `NO_COLOR` (env) | | every colour escape off |
 
 These are read live through `settings.knob` / `fset.setting_value`, so a `/set`
-shows from the next draw on. Of these, `turn_settings.py` rows only exist for
-`TRACE`, `KERNEL_VERBOSITY` and `KERNEL_LINES_MAX`.
+shows from the next draw on; none has a `turn_settings.py` row.
 
 ## /fset
 
@@ -207,7 +187,7 @@ shows from the next draw on. Of these, `turn_settings.py` rows only exist for
 - **Palette:** `PALETTE_00` … `PALETTE_98`, the mIRC 99-colour palette, each one a `#rrggbb` sent as 24-bit colour.
 - **Formats:** one per `js/messages.py` entry, with the same name (`CALL_STATS`, `STATUS_CLOCK`, `FOLD_HINT_EXPAND`, …). `/fset` with no argument lists them all.
 - **Names in either spelling.** `/fset COLOUR_ERROR 05`, an fset file or a theme finds `COLOR_ERROR` (`js/spelling.py`); js prints and saves `COLOR_*`.
-- **Seeing all of it at once.** `/demo` (or `js demo [GROUP…] -o FILE`) draws one of everything js shows through the code a chat draws with: the conversation, every tool at each `TOOL_DISPLAY` level in each state, every message, the status bar, windows, the agents pane, the pickers, and every `COLOR_*` entry and palette slot in itself; a `/set` or `/fset` redraws the open window where it stands (`js/demo.py`).
+- **Seeing all of it at once.** `/demo` (or `js demo [GROUP…] -o FILE`) draws one of everything js shows through the code a chat draws with: the conversation, every tool, a call in each state in both looks, every message, the status bar, windows, the agents pane, the pickers, and every `COLOR_*` entry and palette slot in itself; a `/set` or `/fset` redraws the open window where it stands (`js/demo.py`).
 
 ### File format
 
@@ -283,8 +263,6 @@ A project `.js/` cannot replace the `fset` file or the themes. A project setting
 /fset THEME paper
 /fset CALL_STATS
 /fset -CALL_STATS
-/set TOOL_DISPLAY 2
-/set REASONING_DISPLAY 0
-/set NET_DISPLAY 3
+/debug
 /save
 ```

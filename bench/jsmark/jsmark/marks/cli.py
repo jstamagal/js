@@ -211,7 +211,7 @@ def print_cases(setup_values: dict) -> list[CliCase]:
                 contains="jsmark-answer"),
         CliCase(T, "stats-csv", lambda s, slot, home: ["--stats-csv", str(slot.fresh("stats")) + ".csv", "-p", "x"],
                 contains="jsmark-answer"),
-        CliCase(T, "extra", run_prompt("--extra", "TOOL_DISPLAY=1"), contains="jsmark-answer"),
+        CliCase(T, "extra", run_prompt("--extra", "DEBUG=off"), contains="jsmark-answer"),
         CliCase(T, "preset", run_prompt("--preset", "jsmark"), contains="jsmark-answer"),
         CliCase(T, "no-local-config", run_prompt("--no-local-config"), contains="jsmark-answer"),
         CliCase(T, "no-global-config", run_prompt("--no-global-config"), contains="jsmark-answer"),
@@ -476,7 +476,7 @@ def demo_cases() -> list[CliCase]:
     return [
         CliCase("commands", "demo-all", P("demo"), contains="━━ colors ━━", sample_traceback=True),
         CliCase("commands", "demo-stdout", P("demo", "conversation", "-o", "-", "--width", "100",
-                                             "--theme", "paper", "--extra", "REASONING_DISPLAY=2"),
+                                             "--theme", "paper", "--extra", "SHELL_LIVE_LINES_MAX=4"),
                 check=lambda text: "" if "conversation" in text and "\x1b[" in text else "the demo lacks ANSI"),
         CliCase("commands", "demo-output", lambda s, slot, home: [
             "demo", "conversation", "--output", str(slot.fresh("demo.ansi"))], check_files=check),
@@ -657,7 +657,7 @@ def prepare(bench, root: Path) -> Setup:
     models_dev.write_text(json.dumps(MODELS_DEV))
     empty = homes.make_home(root / "home-empty")
     full = homes.make_home(root / "home-full")
-    (full / "jsrc.jsmark").write_text("set TOOL_DISPLAY 2\n")
+    (full / "jsrc.jsmark").write_text("set DEBUG on\n")
     setup = Setup(bench, root, full, empty, user, project, repo, files, stubs, models_dev)
     env = homes.child_env(bench.js_root, full, user)
     for which in ("standard", "deep"):

@@ -5,9 +5,9 @@ byte iterator (pydantic/httpx2#1195). This response-local wrapper closes both.
 Recheck the adapter when that upstream iterator ownership is repaired.
 
 The same wrapper sees every response byte: the first one ends the wait
-`FirstByteWait` shows, and the NET_DISPLAY channel reports the handshake. The
-channel prints only while a sink is installed (the async REPL screen);
-everywhere else each hook is a no-op.
+`FirstByteWait` shows, and the network channel reports the handshake. The
+channel prints while a sink is installed (the REPL's screen) or, in a turn of
+`js -p`, what DEBUG asks for; everywhere else each hook is a no-op.
 """
 
 from __future__ import annotations
@@ -74,33 +74,33 @@ def set_role(label: str = "", *, agent: str = "", status: Any = None,
 
 
 def report_held_failure() -> None:
-    """The caller gave up: print its last request failure at level 1."""
+    """The caller gave up: print its last request failure."""
     hold = _role.get().hold
     if hold is None or hold.pending is None:
         return
     exc, hold.pending = hold.pending, None
-    say_for_caller(1, Failure(exc))
+    say_for_caller(Failure(exc))
 
 
-def say_or_print(level: int, line: str) -> None:
+def say_or_print(line: str) -> None:
     """A network line that predates the channel: the channel decides while a
     sink is installed; otherwise it prints to stderr."""
     emit = _output.get()
     if emit is not None:
-        emit(level, line, True)
+        emit(line, False, True)
     else:
-        output.emit(output.event("network", level=level, line=line, fallback=True))
+        output.emit(output.event("network", line=line, debug=False, fallback=True))
 
 
-def say_for_caller(level: int, line: str) -> None:
+def say_for_caller(line: str) -> None:
     """`say`, prefixed with the calling role's label ("Subagent 2: ...")."""
-    say(level, _labelled(_role.get(), line))
+    say(_labelled(_role.get(), line))
 
 
-def say_or_print_for_caller(level: int, line: str) -> None:
+def say_or_print_for_caller(line: str) -> None:
     """`say_or_print`, prefixed with the calling role's label: a line about
     something that changed the session, which `js -p` prints too."""
-    say_or_print(level, _labelled(_role.get(), line))
+    say_or_print(_labelled(_role.get(), line))
 
 
 def _labelled(role: NetRole, line: str) -> str:
@@ -122,15 +122,15 @@ def net_role(label: str = "", *, agent: str = "", status: Any = None) -> Iterato
         reset_role(token)
 
 
-def say(level: int, line: str) -> None:
-    """Print one network line when the channel is at `level` or above. A
+def say(line: str, *, debug: bool = False) -> None:
+    """Print one network line; one marked `debug` only while DEBUG is on. A
     `said()` entry draws through its own format, which decides whether
     `$BANNER` leads it; plain text through NET_LINE's."""
     emit = _output.get()
     if emit is not None:
-        emit(level, line, False)
+        emit(line, debug, False)
     else:
-        output.emit(output.event("network", level=level, line=line, fallback=False))
+        output.emit(output.event("network", line=line, debug=debug, fallback=False))
 
 
 def _host(url: str) -> str:
@@ -138,8 +138,8 @@ def _host(url: str) -> str:
 
 
 class NetCall:
-    """One model request on the network channel. Every hook is safe to call at
-    any level; each decides for itself whether it prints."""
+    """One model request on the network channel. Every hook is safe to call;
+    each decides for itself whether it prints."""
 
     def __init__(self, role: NetRole, url: str, model: str) -> None:
         self._role = role
@@ -153,7 +153,7 @@ class NetCall:
         # A compaction request changes the session; every other request's
         # line is chatter.
         compacting = role.label == msgs.COMPACTING_ROLE.words()
-        say(1 if compacting else 3, self._connecting_line())
+        say(self._connecting_line(), debug=not compacting)
 
     def _connecting_line(self) -> str:
         label, agent = self._role.label, self._role.agent
@@ -178,15 +178,15 @@ class NetCall:
         ms = int((time.perf_counter() - self._started) * 1000)
         host = _host(self._url)
         if self._role.label:
-            say(3, msgs.NET_ROLE_CONNECTED.said(role=self._role.label, host=host, ms=ms))
+            say(msgs.NET_ROLE_CONNECTED.said(role=self._role.label, host=host, ms=ms), debug=True)
         else:
-            say(3, msgs.NET_CONNECTED.said(host=host, ms=ms))
+            say(msgs.NET_CONNECTED.said(host=host, ms=ms), debug=True)
 
     def failed(self, exc: BaseException) -> None:
         if self._role.hold is not None:
             self._role.hold.pending = exc
             return
-        say(1, _labelled(self._role, Failure(exc)))
+        say(_labelled(self._role, Failure(exc)))
 
     async def trace(self, event: str, _info: dict[str, Any]) -> None:
         """httpcore2's `trace` request extension: the handshake is the connect."""
@@ -235,8 +235,8 @@ class FirstByteWait:
 
 
 def begin_call(url: str, model: str) -> NetCall | None:
-    """Open the network channel for one model request, or None with no sink."""
-    if network_display.installed_sink is None:
+    """Open the network channel for one model request, or None outside a turn with no sink."""
+    if network_display.installed_sink is None and _output.get() is None:
         return None
     return NetCall(_role.get(), url, model)
 

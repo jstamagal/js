@@ -137,7 +137,7 @@ def test_from_env_respects_provider_runtime_caps_agent_and_no_save(monkeypatch, 
     monkeypatch.setenv("JS_BASE_URL", "http://proxy.test/v1")
     monkeypatch.setenv("JS_API_KEY", "sk-proxy")
     monkeypatch.setenv("JS_DEFAULT_AGENT", "agent_one")
-    monkeypatch.setenv("JS_TRACE", "0")
+    monkeypatch.setenv("JS_DEBUG", "0")
     monkeypatch.setenv("JS_REASONING", "max")
     monkeypatch.setenv("JS_MAX_OUTPUT_TOKENS", "1234")
     monkeypatch.setenv("JS_PARALLEL_RESULTS_MAX", "7")
@@ -164,7 +164,7 @@ def test_from_env_respects_provider_runtime_caps_agent_and_no_save(monkeypatch, 
     # Official OPENAI_* env vars are NOT copied into Config.
     assert not hasattr(actual, "OPENAI_API_BASE")
     assert not hasattr(actual, "OPENAI_API_KEY")
-    assert actual.trace is False
+    assert actual.settings["DEBUG"] is False
     # `max` is a real ladder stop (reasoning.py), kept as it is.
     assert actual.reasoning_effort == "max"
     assert actual.max_output_tokens == 1234

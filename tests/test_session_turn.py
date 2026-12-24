@@ -120,7 +120,7 @@ def _last_answer(session: Path) -> str:
 def test_a_conversation_turn(monkeypatch, tmp_path, checks, outcome):
     monkeypatch.setattr(runtime.model_client, "stream_model_async", _Model(outcome))
     session = tmp_path / "sessions" / "chat.jsonl"
-    cfg = Config(model="offline-test-model", trace=False, session_file=session,
+    cfg = Config(model="offline-test-model", session_file=session,
                  settings={"COMPACTION_AUTO": True})
     chat = Conversation(cfg, "SYS")
 

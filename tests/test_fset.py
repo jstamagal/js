@@ -64,7 +64,7 @@ def test_fset_lines_survive_save_and_load(tmp_path):
     live = settings.seed_defaults()
     setcmd.fset_command("THEME paper")
     setcmd.fset_command("MODEL_SET now on $0-")
-    setcmd.set_command(live, "TOOL_DISPLAY 2")
+    setcmd.set_command(live, "DEBUG on")
     path = tmp_path / "jsrc"
     _save(path, settings.seed_defaults(), live, fset_before={})
     fset.reset()
@@ -73,7 +73,7 @@ def test_fset_lines_survive_save_and_load(tmp_path):
     assert setting_layers.load_config_files(_layer(path), reloaded) == []
     assert fset.theme_name() == "paper"
     assert msgs.MODEL_SET.line(colour=False, model="m") == "now on m"
-    assert settings.knob(reloaded, "TOOL_DISPLAY") == 2
+    assert settings.knob(reloaded, "DEBUG") is True
 
 
 def _saved_then_reloaded(path, change):
@@ -171,8 +171,8 @@ def test_a_theme_in_the_home_wins_over_the_built_in_and_an_unknown_one_is_refuse
     assert fset.theme_name() == "crush"
 
 
-def test_a_display_level_is_a_set_setting_and_fset_refuses_it():
+def test_the_debug_switch_is_a_set_setting_and_fset_refuses_it():
     live = settings.seed_defaults()
-    assert setcmd.set_command(live, "TOOL_DISPLAY 2").error is None
-    assert settings.knob(live, "TOOL_DISPLAY") == 2
-    assert setcmd.fset_command("TOOL_DISPLAY 3").error is not None
+    assert setcmd.set_command(live, "DEBUG on").error is None
+    assert settings.knob(live, "DEBUG") is True
+    assert setcmd.fset_command("DEBUG on").error is not None

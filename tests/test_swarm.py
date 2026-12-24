@@ -135,7 +135,7 @@ def _cfg(tmp_path):
         agent_id="a", agent_dir=base, model="offline-test-model", provider_id=None,
         provider_base_url=None, provider_api_key=None, reasoning_effort=None, max_output_tokens=None,
         max_bash_output_bytes=65536, max_tool_result_bytes=65536,
-        fetch_timeout_s=5, trace=False, history_file=base / ".history",
+        fetch_timeout_s=5, history_file=base / ".history",
         sessions_dir=base, session_file=base / "auto" / "session.jsonl", prompts_dir=tmp_path / "p" / "a",
     )
 

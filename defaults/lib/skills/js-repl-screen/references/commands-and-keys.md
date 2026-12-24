@@ -25,6 +25,7 @@
 |---|---|---|---|
 | `/help` | `help [set NAME]`, also `help fset NAME` | lists commands, aliases, markdown commands, `@path`, `exit`; `set NAME`/`fset NAME` print that entry's help | `repl_commands._cmd_help` |
 | `/set` | `set [key [value]]`, `set -KEY` | bare: every effective value; one word: a setting, group or wildcard (`*_FILE`); two: set; `-KEY`: back to the session-start value | `repl_settings_commands.cmd_set` → `setcmd.set_command` |
+| `/debug` | `debug [on\|off]` | shows everything (every call whole, the reasoning, every request), or the calm look again: `/set DEBUG` | `repl_settings_commands._cmd_debug` |
 | `/fset` | `fset [name [value]]`, `fset -NAME` | list, show (wildcards), set, clear an fset entry | `repl_settings_commands._cmd_fset` → `setcmd.fset_command` |
 | `/save` | `save`, `save server` | writes into `paths.save_settings_file()` (the home settings.json; under `.isolate`, the border layer's) only what changed this session: settings, model, fset entries; new `on`/`alias` lines into that layer's jsrc. `server` writes the model settings into the saved login | `repl_settings_commands._cmd_save` |
 | `/load` | `load <file>` | runs each line through the table; the first error stops; depth 16; cycles refused | `repl_commands._cmd_load` |

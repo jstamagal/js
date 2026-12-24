@@ -48,7 +48,6 @@ def _build_config(
         max_bash_output_bytes=65536,
         max_tool_result_bytes=65536,
         fetch_timeout_s=5,
-        trace=False,
         history_file=tmp_path / "data" / "js" / "sessions" / "test-agent" / ".history",
         sessions_dir=tmp_path / "data" / "js" / "sessions" / "test-agent",
         session_file=tmp_path / "data" / "js" / "sessions" / "test-agent" / "x.jsonl",
@@ -305,7 +304,6 @@ def test_provider_config_reaches_stream_model(monkeypatch, tmp_path):
         "system",
         [{"role": "user", "content": "hi"}],
         runtime.Telemetry(None),
-        trace_override=False,
         tool_context=ToolContext(cwd=tmp_path),
         suppress_output=True,
     )

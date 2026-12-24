@@ -1,4 +1,4 @@
-"""The NET_DISPLAY channel: connection lines, failures, and the wait for the
+"""The network channel: connection lines, failures, and the wait for the
 first byte.
 
 The streaming tests run a real OpenAI-compatible SSE server on 127.0.0.1 and
@@ -19,7 +19,7 @@ import pytest
 from test_status_bar import _cfg
 from turn_driver import reply
 
-from js import model_client, network_display, output, retry, runtime, stream_transport
+from js import model_client, network_display, output, retry, runtime, settings, stream_transport
 from js.model_client import ModelStreamResult
 from js.toolkit.core import ToolContext, TurnStatus
 
@@ -27,12 +27,9 @@ from js.toolkit.core import ToolContext, TurnStatus
 @pytest.fixture
 def sink():
     lines: list[str] = []
-    level = {"value": 2}
-    network_display.install_sink(network_display.NetSink(
-        level=lambda: level["value"], emit=lines.append,
-    ))
+    network_display.install_sink(lines.append)
     try:
-        yield lines, level
+        yield lines
     finally:
         network_display.install_sink(None)
 
@@ -104,14 +101,13 @@ class _RecordingStatus(TurnStatus):
         self.__dict__.setdefault("history", []).append("done")
 
 
-def test_level_3_prints_connecting_then_connected_before_any_token(sink):
-    lines, _level = sink
+def test_debugging_prints_connecting_then_connected_before_any_token(sink):
+    lines = sink
+    settings.bind_screen_settings({"DEBUG": True})
     events: list = []
     status = _RecordingStatus()
     real_emit = lines.append
-    network_display.install_sink(network_display.NetSink(
-        level=lambda: 3, emit=lambda line: (real_emit(line), events.append(("net", line))),
-    ))
+    network_display.install_sink(lambda line: (real_emit(line), events.append(("net", line))))
 
     result = _stream_once(status, events)
 
@@ -135,10 +131,8 @@ def test_the_status_waits_for_the_first_byte_once_per_request():
     assert status.waiting_since == 0
 
 
-@pytest.mark.parametrize("value", [1, 2])
-def test_the_default_level_and_below_print_no_connection_lines(sink, value):
-    lines, level = sink
-    level["value"] = value
+def test_the_calm_look_prints_no_connection_lines(sink):
+    lines = sink
 
     _stream_once(TurnStatus(), [])
 
@@ -181,9 +175,8 @@ def _fail_stream(monkeypatch, exc: Exception) -> None:
         )
 
 
-def test_dns_failure_prints_one_line_at_level_1(monkeypatch, sink):
-    lines, level = sink
-    level["value"] = 1
+def test_dns_failure_prints_one_line(monkeypatch, sink):
+    lines = sink
 
     _fail_stream(monkeypatch, _dns_failure())
 
@@ -191,19 +184,9 @@ def test_dns_failure_prints_one_line_at_level_1(monkeypatch, sink):
     assert "nowhere.invalid" in _plain(lines[0])
 
 
-def test_dns_failure_prints_nothing_at_level_0(monkeypatch, sink):
-    lines, level = sink
-    level["value"] = 0
-
-    _fail_stream(monkeypatch, _dns_failure())
-
-    assert lines == []
-
-
 def test_no_sink_no_channel(monkeypatch):
     network_display.install_sink(None)
     assert stream_transport.begin_call("https://x/v1", "m") is None
-    assert network_display.net_level() is None
     _fail_stream(monkeypatch, _dns_failure())
 
 
@@ -214,10 +197,8 @@ def test_http_status_failure_names_the_status():
     assert "429" in text and "insufficient_quota" in text
 
 
-@pytest.mark.parametrize("value", [1, 2])
-def test_a_compaction_request_shows_at_the_default_level_and_other_requests_do_not(sink, value):
-    lines, level = sink
-    level["value"] = value
+def test_a_compaction_request_shows_and_other_requests_do_not(sink):
+    lines = sink
     with stream_transport.net_role("Compacting"):
         stream_transport.begin_call("https://api.deepseek.com", "deepseek/deepseek-v4-flash")
     with stream_transport.net_role("Subagent 2"):
@@ -228,17 +209,9 @@ def test_a_compaction_request_shows_at_the_default_level_and_other_requests_do_n
     assert len(plain) == 1 and "deepseek/deepseek-v4-flash" in plain[0]
 
 
-def test_network_display_0_hides_the_compaction_request(sink):
-    lines, level = sink
-    level["value"] = 0
-    with stream_transport.net_role("Compacting"):
-        stream_transport.begin_call("https://api.deepseek.com", "deepseek/deepseek-v4-flash")
-    assert lines == []
-
-
 def test_roles_label_subagent_and_compaction_lines(sink):
-    lines, level = sink
-    level["value"] = 3
+    lines = sink
+    settings.bind_screen_settings({"DEBUG": True})
     with stream_transport.net_role("Subagent 2", agent="summarizer"):
         call = stream_transport.begin_call("https://api.deepseek.com", "deepseek/deepseek-v4-flash")
     with stream_transport.net_role("Compacting"):
@@ -294,9 +267,8 @@ def _retrying(tmp_path, attempts: int):
     return dataclasses.replace(_cfg(tmp_path), settings={"RETRY_COUNT_MAX": attempts})
 
 
-def test_turn_that_gives_up_on_dns_prints_every_attempt_at_level_1(monkeypatch, sink, tmp_path):
-    lines, level = sink
-    level["value"] = 1
+def test_turn_that_gives_up_on_dns_prints_every_attempt(monkeypatch, sink, tmp_path):
+    lines = sink
     calls = _flaky_model(monkeypatch, [_dns_failure() for _ in range(5)])
 
     with pytest.raises(ai.ProviderAPIError):
@@ -308,9 +280,9 @@ def test_turn_that_gives_up_on_dns_prints_every_attempt_at_level_1(monkeypatch, 
     assert any("Gave up after 2 retries" in _plain(line) for line in lines)
 
 
-def test_turn_retries_show_at_level_3_and_end_with_the_failure(monkeypatch, sink, tmp_path):
-    lines, level = sink
-    level["value"] = 3
+def test_turn_retries_show_while_debugging_and_end_with_the_failure(monkeypatch, sink, tmp_path):
+    lines = sink
+    settings.bind_screen_settings({"DEBUG": True})
     calls = _flaky_model(monkeypatch, [_dns_failure() for _ in range(5)])
 
     with pytest.raises(ai.ProviderAPIError):
@@ -325,9 +297,16 @@ def test_turn_retries_show_at_level_3_and_end_with_the_failure(monkeypatch, sink
     assert len(failures) == len(calls)
 
 
-def test_turn_that_recovers_by_retry_prints_the_retry_at_level_1(monkeypatch, sink, tmp_path):
-    lines, level = sink
-    level["value"] = 1
+@pytest.mark.parametrize("debug", [True, False])
+def test_a_turn_off_the_screen_names_its_requests_on_stderr_only_while_debugging(monkeypatch, tmp_path, capsys, debug):
+    _flaky_model(monkeypatch, [])
+    cfg = _retrying(tmp_path, 0)
+    _turn(tmp_path, ToolContext(cwd=tmp_path), cfg=dataclasses.replace(cfg, settings={**cfg.settings, "DEBUG": debug}))
+    assert ("https://nowhere.invalid" in capsys.readouterr().err) is debug
+
+
+def test_turn_that_recovers_by_retry_prints_the_retry(monkeypatch, sink, tmp_path):
+    lines = sink
     calls = _flaky_model(monkeypatch, [_dns_failure()])
 
     _turn(tmp_path, ToolContext(cwd=tmp_path))

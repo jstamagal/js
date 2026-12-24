@@ -60,7 +60,7 @@ A `thinking` key you put in `EXTRA_PARAMS` wins over the one js plans (`setdefau
 - **Through CLIProxyAPI on the OpenAI wire** (transport `cliproxyapi`), Claude's thinking blocks travel as `reasoning_blocks`, and js asks for them with `include_reasoning: true` (`CLAUDE_PROXY_INCLUDE_REASONING on`).
 - **Other operator-run OpenAI endpoints** replay reasoning as `reasoning_content` (`ReasoningContentProtocol`).
 
-**Seeing reasoning.** `REASONING_DISPLAY` (default `0`) and Ctrl-O control the display.
+**Seeing reasoning.** Hidden; Ctrl-O shows it with the run or the answer it led to, `/debug` and `--debug` stream it.
 - No chain of thought from an OpenAI-shaped proxy usually means the endpoint does not stream `reasoning_content`/`reasoning`. Check with `--debug` and the request trace.
 - Claude on the direct Anthropic wire only shows summaries (`display: summarized`).
 - **Narration.** Newer Claude models send what they say before a tool call, when it is longer than a line or so, as a second `thinking` block that sums it up. Only its signature tells it from reasoning (`reasoning.is_narration`), and that comes at the block's end: js shows a reply's first thinking block as it streams and a later one once it is whole, narration as the agent's own words. The record keeps the block among its reasoning, so it goes back as it came; what reads a record's words asks `history_record.said`.

@@ -190,8 +190,7 @@ jq -c 'select(.kind=="mark") | .marker | select(startswith("event:")) | .[6:] | 
   call only, not a session total). `ctx N` = context tokens at the last budget
   check. There is no `/context` command; `/stats` shows spend.
 - Cache-break notice: a cache read that drops > 5% and ≥ 2000 tokens against the
-  previous response of the same model prints "Prompt cache break: …" (at
-  `NET_DISPLAY` 2).
+  previous response of the same model prints "Prompt cache break: …".
 - Byte-stable resume: the system prompt is the recorded `system:` mark and history
   is replayed exactly, so a resumed session hits the same cache prefix.
 - **Keepalive** (`CACHE_KEEPALIVE` on): while the REPL is idle, resend the last

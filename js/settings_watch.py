@@ -30,12 +30,14 @@ class Reload:
     """What one change of the settings files brings: ``error``, the one line
     naming why nothing is taken; else the settings whose value changed with
     ``settings`` holding their new values, and the /fset entries that
-    changed, None for one no file sets now."""
+    changed, None for one no file sets now; ``unknown``, a line for each name
+    in the files that js does not have."""
 
     error: str | None = None
     keys: list[str] = field(default_factory=list)
     settings: dict = field(default_factory=dict)
     entries: dict[str, str | None] = field(default_factory=dict)
+    unknown: list[str] = field(default_factory=list)
 
 
 def _stamp(path: Path) -> tuple | None:
@@ -76,9 +78,10 @@ class SettingsWatch:
         if now == self._stamps:
             return None
         self._stamps = now
+        unknown: list[str] = []
         for path in self.watched:
             try:
-                settings_file.read(path)
+                unknown += settings_file.read(path).unknown
             except settings_file.SettingsFileError as exc:
                 return Reload(error=msgs.SETTINGS_FILE_KEPT.said(error=str(exc)))
         try:
@@ -90,4 +93,4 @@ class SettingsWatch:
         names = {name: entries.get(name) for name in set(entries) | set(self._entries)
                  if entries.get(name) != self._entries.get(name)}
         self._settings, self._entries = found, entries
-        return Reload(keys=keys, settings=found, entries=names)
+        return Reload(keys=keys, settings=found, entries=names, unknown=unknown)

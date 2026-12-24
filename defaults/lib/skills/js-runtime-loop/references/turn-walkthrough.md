@@ -43,7 +43,7 @@ are the ones in `cfg`; to run a turn on another model, route the config first
 
 ```python
 async def run_turn_async(cfg, system, messages, telemetry,
-    trace_override=None,
+    trace=True,
     reasoning_effort_override=_UNSET, max_output_override=_UNSET,
     tool_registry=None, tool_context=None, suppress_output=False,
     sampling=None, call_stats=None, event_hooks=None, mcp_host=None,

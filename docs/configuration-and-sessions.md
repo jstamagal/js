@@ -183,8 +183,8 @@ current value in that file's order, `/set NAME` shows one, `/set compaction`
 one tab, `/set jail.paths` one section (a section's name alone works when no
 tab has that name) and `/set *_FILE` the names a wildcard matches; `/help set NAME` prints a setting's help. What a setting
 or an /fset entry can be set to is owned by `js/setting_choices.py`: the
-choices of a name that takes one of a known set (every on/off setting, the
-`*_DISPLAY` levels, `KERNEL_VERBOSITY`, `CODE_STYLE`, `THEME`, …) and the
+choices of a name that takes one of a known set (every on/off setting,
+`WINDOW_CLOSE`, `CODE_STYLE`, `THEME`, …) and the
 bound of a number. `set` and `fset` refuse a value outside them, naming the
 nearest choices; `/set NAME` and `/fset NAME` list them under
 the value with the current one in brackets; `/help set NAME` and

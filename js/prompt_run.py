@@ -164,6 +164,25 @@ def _prompt_run(inputs: PromptInputs, at_exit: contextlib.ExitStack) -> int:
     return run.finish() if code is None else code
 
 
+class _Remarks:
+    """An output sink that shows on stderr what the agent says before its
+    tool calls. What it says last is the answer, which `_Run.finish` prints."""
+
+    def __init__(self, markdown: bool) -> None:
+        self.markdown, self.text = markdown, ""
+
+    def emit(self, event: output.OutputEvent) -> None:
+        if event.name == "answer" and not event.fields["suppressed"]:
+            self.text += event.fields["text"]
+        elif event.name == "call_stats":
+            text, self.text = self.text.strip(), ""
+            if text and event.fields["tool_calls"]:
+                shown = display_mod.Display.for_stream(sys.stderr, markdown=self.markdown)
+                shown.speaker(*display_mod.agent_speaker())
+                shown.chunk(text)
+                shown.finish()
+
+
 class _Run:
     """An open `-p` run: its chat, its live state, and the arguments its
     turns share."""
@@ -192,8 +211,7 @@ class _Run:
         self.control: str | None = None
         self.wakes = bool(settings.live_bool_setting(cfg.settings, ("SUBAGENT_WAKE",), True))
         self.turn_kwargs = settled.turn_kwargs(
-            call_stats=self.call_stats, event_hooks=self.state.events, steer=self._finished_tasks,
-            trace_override=inputs.debug or bool(inputs.debug_file) or cfg.trace)
+            call_stats=self.call_stats, event_hooks=self.state.events, steer=self._finished_tasks)
         if inputs.events is not None:
             self.turn_kwargs["event_sink"] = inputs.events.runtime_event
             self.telemetry.sink = output.Fanout(output.sink_of(self.telemetry), headless.OutputEvents(inputs.events))
@@ -329,14 +347,13 @@ class _Run:
     def _captured(self, trace_sink):
         """Plain and --debug-file: stdout carries only the final answer, which
         `finish` prints. The --debug-file captures the streamed answer, the
-        concise trace lines and, via telemetry.trace_sink, the full request
-        trace. With TRACE on, the concise trace also shows on stderr as the
-        model runs."""
+        rows of the tool calls and, via telemetry.trace_sink, the full request
+        trace. Those rows also show on stderr as the model runs, with what the
+        agent says before them (`_Remarks`)."""
         telemetry = self.telemetry
-        capture = trace_sink if trace_sink is not None else io.StringIO()
-        if self.cfg.trace:
-            telemetry.answer_stream = capture
-            capture = debug_trace.StderrTee(trace_sink) if trace_sink is not None else sys.stderr
+        telemetry.sink = output.Fanout(output.sink_of(telemetry), _Remarks(display_mod.markdown_enabled(self.cfg.settings)))
+        telemetry.answer_stream = trace_sink if trace_sink is not None else io.StringIO()
+        capture = debug_trace.StderrTee(trace_sink) if trace_sink is not None else sys.stderr
         try:
             with contextlib.redirect_stdout(capture):
                 yield

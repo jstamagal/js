@@ -143,7 +143,7 @@ def test_success_reports_repeat_count_and_clears_state(monkeypatch):
         sink.emit(output.event("retry_wait", n=n, attempts=3, delay=0, error=error, label=""))
     sink.emit(output.event("call_stats", label="", elapsed_s=1, finish="stop", tool_calls=0,
                            tokens=1, first_token_s=0, generation_s=1, prompt_tokens=1, cached_tokens=0,
-                           trace=False))
+                           ))
     assert len(lines) == 2
     assert "3" in lines[-1]
     sink.emit(output.event("retry_wait", n=2, attempts=3, delay=0, error=error, label=""))

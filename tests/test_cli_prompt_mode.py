@@ -206,7 +206,7 @@ def test_prompt_model_flag_with_provider_prefix_routes_provider_override(monkeyp
 
     seen = {}
 
-    def fake_run_turn(cfg, system, messages, telemetry, trace_override=False, tool_context=None, **kwargs):
+    def fake_run_turn(cfg, system, messages, telemetry, trace=False, tool_context=None, **kwargs):
         seen["cfg_model"] = cfg.model
         seen["cfg_provider_id"] = cfg.provider_id
         messages.append({"role": "assistant", "content": "ok"})
@@ -239,7 +239,7 @@ def test_interactive_model_flag_with_provider_prefix_routes_provider_override(mo
     monkeypatch.setattr(cli.sys.stdin, "isatty", lambda: True)
     seen = {}
 
-    def fake_run_turn(cfg, system, messages, telemetry, trace_override=False, tool_context=None, **kwargs):
+    def fake_run_turn(cfg, system, messages, telemetry, trace=False, tool_context=None, **kwargs):
         seen["cfg_model"] = cfg.model
         seen["cfg_provider_id"] = cfg.provider_id
         messages.append({"role": "assistant", "content": "ok"})
@@ -260,15 +260,14 @@ def test_interactive_model_flag_with_provider_prefix_routes_provider_override(mo
 
 
 @pytest.mark.parametrize(("argv", "shown"), [
-    ([], None), (["-d"], None), (["--debug"], "3"), (["-d", "--debug"], "3"),
-    (["--debug", "--extra", "TOOL_DISPLAY=2"], "2"),
+    ([], None), (["-d"], None), (["--debug"], "true"), (["-d", "--debug"], "true"),
+    (["--debug", "--extra", "DEBUG=false"], "false"),
 ])
-def test_debug_raises_every_view_and_d_alone_changes_nothing(argv, shown):
+def test_debug_is_a_setting_an_extra_beats_and_d_alone_changes_nothing(argv, shown):
     args = command_line.parser().parse_args([*argv, "-p", "hi"])
     extras = dict(extra.split("=", 1) for extra in cli.invocation_sources(args).extras)
-    assert extras.get("TOOL_DISPLAY") == shown
+    assert extras.get("DEBUG") == shown
     assert args.debug is ("--debug" in argv)
-    assert ("NET_DISPLAY" in extras) is ("REASONING_DISPLAY" in extras) is args.debug
 
 
 def test_cli_rejects_debug_and_debug_file_combination(monkeypatch):
@@ -617,7 +616,7 @@ def test_the_continue_hint_goes_to_stderr_and_stdout_keeps_only_the_answer(monke
     _assert_continue_contains(_continue_args(captured.err), ["js", "--session", "hinted"])
 
 
-def test_runtime_trace_shows_the_trace_on_stderr_in_prompt_mode(monkeypatch, tmp_path, capsys):
+def test_the_run_line_shows_on_stderr_only_while_debugging(monkeypatch, tmp_path, capsys):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("JS_DEFAULT_AGENT", raising=False)
@@ -626,11 +625,35 @@ def test_runtime_trace_shows_the_trace_on_stderr_in_prompt_mode(monkeypatch, tmp
     run_line = msgs.RUN_LINE.text(fields="")
 
     for value, shown in (("on", True), ("off", False)):
-        monkeypatch.setenv("JS_TRACE", value)
+        monkeypatch.setenv("JS_DEBUG", value)
         assert js(monkeypatch, "--no-save", "-p", "Reply with TRACE_OK") == 0
         captured = capsys.readouterr()
         assert captured.out == "TRACE_OK\n"
         assert (run_line in captured.err) is shown
+
+
+def test_a_prompt_run_says_what_it_does_on_stderr_and_answers_on_stdout(monkeypatch, tmp_path, capsys):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("JS_DEFAULT_AGENT", raising=False)
+    monkeypatch.delenv("JS_SESSION", raising=False)
+    for name in "ab":
+        (tmp_path / f"{name}.txt").write_text("alpha\n")
+    calls = []
+
+    def respond(on_text, **_kwargs):
+        calls.append(1)
+        text = "I will read them both." if len(calls) == 1 else "They say alpha."
+        on_text(text)
+        reads = [(name, "read", json.dumps({"file_path": f"{name}.txt"})) for name in "ab"]
+        return reply(*reads, text=text) if len(calls) == 1 else reply(text=text)
+
+    monkeypatch.setattr(runtime.model_client, "stream_model_async", respond)
+    assert js(monkeypatch, "--no-save", "--tools", "read", "-p", "what do they say") == 0
+    captured = capsys.readouterr()
+    assert captured.out == "They say alpha.\n"
+    assert captured.err.index("I will read them both.") < captured.err.index("read 2 files")
+    assert "They say alpha." not in captured.err
 
 
 def test_js_prompt_mode_no_save_writes_no_session_or_latest(monkeypatch, tmp_path, capsys):
@@ -1550,7 +1573,7 @@ def test_one_shot_model_override_sends_that_models_saved_sampling(monkeypatch, t
     monkeypatch.setenv("JS_MODEL", "testes/a")
     seen = {}
 
-    def fake_run_turn(cfg, system, messages, telemetry, trace_override=False, tool_context=None, **kwargs):
+    def fake_run_turn(cfg, system, messages, telemetry, trace=False, tool_context=None, **kwargs):
         seen["sampling"] = kwargs.get("sampling")
         messages.append({"role": "assistant", "content": "ok"})
 

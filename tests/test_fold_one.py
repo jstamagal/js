@@ -205,19 +205,19 @@ def test_the_mark_moving_leaves_every_block_its_rows():
     _run(test)
 
 
-@pytest.mark.parametrize("level", [None, 1, 2, 3])
-def test_fold_round_trip_preserves_retained_scrollback(monkeypatch, level):
+@pytest.mark.parametrize("thinking", [False, True])
+def test_fold_round_trip_preserves_retained_scrollback(monkeypatch, thinking):
     monkeypatch.setattr(screen_scrollback.text_layout, "block_width", lambda: 40)
     fset.bind_settings({"SCROLLBACK_LINES_MAX": 100})
     try:
         scrollback = screen_scrollback.Scrollback()
         _text(scrollback, 120, "prior")
-        if level is None:
+        if not thinking:
             folded = "read x\n"
             span = scrollback.exchange(folded)
             span.close(folded, "x" * 40 + "\n" + "body\n" * 60)
         else:
-            span = scrollback.reasoning(level)
+            span = scrollback.reasoning()
             span.append("body\n" * 60)
             span.finish(1234567)
             if not span.collapsed:

@@ -1,9 +1,11 @@
 """Tool exchanges as the screen draws them.
 
-The tool renderers build the exchange a turn prints at TOOL_DISPLAY 0-3: a
-header (mark, tool name, key argument, the other arguments dim), the program
-or output in a panel, a file or a diff as a numbered view, and a dim footer
-with the metrics. The colours are /fset's `COLOR_*` entries (`js.fset`).
+`render_run` is the calm look: one row that counts a run of calls, with what
+failed under it. `render_exchange` is a call whole, which DEBUG shows and
+Ctrl-O unfolds a run to: a header (mark, tool name, key argument, the other
+arguments dim), the program or output in a panel, a file or a diff as a
+numbered view, and a dim footer with the metrics. The colours are /fset's
+`COLOR_*` entries (`js.fset`).
 """
 
 from __future__ import annotations
@@ -15,7 +17,6 @@ import json
 import os
 import re
 import threading
-from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -30,20 +31,8 @@ from .text_bytes import elide
 from .text_layout import TAB, block_width, cells, cut_points
 from .toolkit import STOCK_CONTEXT, outcome as _outcome
 from .toolkit.presentation import PATH_ARGS
-from .toolkit.tool_screen import ScreenResult, bookkeeping_row, call_kind, declared, tool_output
+from .toolkit.tool_screen import ScreenResult, declared, tool_output
 from .toolkit.tool_suites import display_name
-
-
-def tool_level(settings: Any) -> int:
-    """TOOL_DISPLAY from live settings: 0 nothing, 1 what matters, 2 preview, 3 whole."""
-    level = setting(settings, "TOOL_DISPLAY")
-    return level if isinstance(level, int) and level in range(4) else _settings.default_value("TOOL_DISPLAY")
-
-
-def preview_lines(settings: Any) -> int:
-    lines = setting(settings, "TOOL_PREVIEW_LINES")
-    return lines if isinstance(lines, int) and lines > 0 else _settings.default_value("TOOL_PREVIEW_LINES")
-
 
 # Screen marks of an exchange. `MARK` opens a call that has not finished;
 # a finished one is `OK`, `NO` (it worked and answered no) or `FAIL`.
@@ -80,11 +69,9 @@ def _count(number: int, noun: str) -> str:
     return msgs.COUNT_ONE.words(number=number, noun=noun) if number == 1 else msgs.COUNT_MANY.words(number=number, noun=noun)
 
 
-def metrics(output: ScreenResult, *, shown: int | None = None, lines: int | None = None,
-            of: int | None = None) -> str:
+def metrics(output: ScreenResult, *, lines: int | None = None, of: int | None = None) -> str:
     """`[failed · L of N tries left · ][exit N · |answer · ]{lines} lines[ of {of}] · {size}`,
     plain text: an answer of no says what it means in place of its exit.
-    `shown` is how many of the lines are on screen when some are hidden;
     `lines` overrides the result's own line count and `of` is the file's,
     for a `read` of one page."""
     parts: list[str] = []
@@ -99,8 +86,6 @@ def metrics(output: ScreenResult, *, shown: int | None = None, lines: int | None
         parts.append(msgs.TOOL_LINES_OF_TOTAL.words(total=total, value=_count(of, msgs.TOOL_LINE_NOUN.words())))
     else:
         parts.append(_count(total, msgs.TOOL_LINE_NOUN.words()))
-    if shown is not None and shown < total:
-        parts.append(msgs.TOOL_LINES_SHOWN.words(shown=shown))
     parts.append(_size(_byte_len(output.text)))
     return " · ".join(parts)
 
@@ -145,27 +130,17 @@ def key_argument(name: str, args: dict | None, room: int, whole: bool = False) -
     return text[:room - 1] + fset.setting_value("DISPLAY_ELLIPSIS")
 
 
-def _single_line(value: Any, whole: bool = False) -> str:
-    """An argument's value on one line: its head, cut at 40 columns, or with
-    ``whole`` all of it, a newline shown as ⏎."""
-    if isinstance(value, str):
-        text = value
-    else:
+def _single_line(value: Any) -> str:
+    """An argument's value on one line, a newline shown as ⏎."""
+    if not isinstance(value, str):
         try:
-            text = json.dumps(value, default=str, ensure_ascii=False)
+            value = json.dumps(value, default=str, ensure_ascii=False)
         except (TypeError, ValueError):
-            text = str(value)
-    text = clean(text)
-    if whole:
-        return text.replace("\n", fset.setting_value("ARGUMENT_NEWLINE_MARK"))
-    first, _, rest = text.partition("\n")
-    maximum = int(fset.setting_value("ARGUMENT_CHARACTERS_MAX"))
-    if rest or len(first) > maximum:
-        first = first[:maximum - 1] + fset.setting_value("DISPLAY_ELLIPSIS")
-    return first
+            value = str(value)
+    return clean(value).replace("\n", fset.setting_value("ARGUMENT_NEWLINE_MARK"))
 
 
-def _other_arguments(name: str, args: dict, whole: bool = False) -> str:
+def _other_arguments(name: str, args: dict) -> str:
     """What the header shows after the key argument, dim: the declared note
     (a range read, a body's length, an edit count), then every remaining
     argument as `(key=value, …)`."""
@@ -187,11 +162,9 @@ def _other_arguments(name: str, args: dict, whole: bool = False) -> str:
         notes.append(_count(len(args[body].rstrip("\n").split("\n")), msgs.TOOL_LINE_NOUN.words()))
     if shown.note == "edits" and isinstance(args.get("edits"), list):
         notes.append(_count(len(args["edits"]), msgs.TOOL_EDIT_NOUN.words()))
-    # The whole form leaves out only what it shows elsewhere: the key
-    # argument, the body, a message's text.
-    shown_elsewhere = () if whole else shown.unlisted
-    left_out = {_key_name(name, args), body, shown.said, *shown_elsewhere}
-    rest = [f"{clean(str(key))}={_single_line(value, whole)}" for key, value in args.items()
+    # Left out is what it shows elsewhere: the key argument, the body, a message's text.
+    left_out = {_key_name(name, args), body, shown.said}
+    rest = [f"{clean(str(key))}={_single_line(value)}" for key, value in args.items()
             if key not in left_out and value is not None and value != ""]
     if rest:
         notes.append("(" + ", ".join(rest) + ")")
@@ -320,19 +293,15 @@ class _Block:
         self.theme = colours
         self.state = state
         self.rows: list[Text] = []
-        self.whole = False  # TOOL_DISPLAY 3: the header shows every argument whole
 
     def colour(self) -> str:
         return {MARK: self.theme.warn, OK: self.theme.ok, NO: self.theme.warn, FAIL: self.theme.error}[self.state]
 
     def header(self, name: str, args: dict | None, *, malformed: bool = False,
-               about: str | None = None, rest: str | Text | None = None,
-               tail: str | list[fset.Run] = "", tail_style: str = "") -> None:
+               tail: str | list[fset.Run] = "") -> None:
         """`mark [name] key-argument  other-arguments`, the name in COLOR_TOOL
         on the panel gray; a row too long wraps under the name, nothing is
-        cut. `tail`, the call's last word, sits on its own row below, behind
-        TOOL_RESULT_LEAD. `about` and `rest` replace what the arguments would
-        give; a `rest` already styled keeps its own colours."""
+        cut. `tail` sits on its own row below, behind TOOL_RESULT_LEAD."""
         th = self.theme
         args = args if isinstance(args, dict) else {}
         mark = fset.setting_value(_MARK_SETTING[self.state])
@@ -341,22 +310,15 @@ class _Block:
                             (f" {clean(display_name(name))} ", f"{style} {th.accent} on {th.panel}"))
         if malformed:
             row.append_text(Text(" ") + fset.to_rich(msgs.TOOL_ARGS_UNPARSED.body_runs(), th.error))
-        if about is None:
-            # A program shown whole in its own panel keeps only its first line here.
-            whole = self.whole and declared(name).body != _key_name(name, args)
-            about = key_argument(name, args, 10 ** 6, whole)
-        if about:
+        # A program shown whole in its own panel keeps only its first line here.
+        if about := key_argument(name, args, 10 ** 6, declared(name).body != _key_name(name, args)):
             row.append(" " + about, fset.setting_value("EXCHANGE_ARGUMENT_STYLE"))
-        if rest is None:
-            rest = _other_arguments(name, args, self.whole)
-        if isinstance(rest, Text):
-            row.append_text(Text("  ") + rest)
-        elif rest:
+        if rest := _other_arguments(name, args):
             row.append("  " + rest, th.dim)
         self._hanging(row)
         if tail:
             self._hanging(fset.to_rich(msgs.TOOL_RESULT_LEAD.body_runs(), th.dim) + Text(" ")
-                          + _piece(tail, tail_style or th.dim),
+                          + _piece(tail, th.dim),
                           lead=_HANG)
 
     def _hanging(self, text: Text, lead: int = 0) -> None:
@@ -423,10 +385,6 @@ def _piece(text: str | list[fset.Run], style: str) -> Text:
     return fset.to_rich(text, style) if isinstance(text, list) else Text(text, style)
 
 
-def _hidden(count: int) -> list[fset.Run]:
-    return msgs.TOOL_MORE_LINES.body_runs(count=count)
-
-
 # What the row of a run of calls says of the calls that count as one thing
 # (`Presentation.counts`): while one runs, once all are done, then the thing, one and several.
 COUNTED = {
@@ -440,6 +398,8 @@ COUNTED = {
     "run": ("running", "ran", "command", "commands"),
     "skill": ("loading", "loaded", "skill", "skills"),
     "agent": ("starting", "started", "subagent", "subagents"),
+    "message": ("sending", "sent", "message", "messages"),
+    "media": ("generating", "generated", "file", "files"),
 }
 # Lines of a failed call's output shown under the row of its run.
 _FAILURE_LINES = 6
@@ -464,9 +424,11 @@ class RunCall:
     exit_code: int | None = None
     tail: list[str] = field(default_factory=list)
     changed: tuple[int, int] = (0, 0)  # lines added and removed
-    whole: Any = None                  # the call as TOOL_DISPLAY 3 draws it
+    whole: Any = None                  # the call whole
+    pictures: list[Text] = field(default_factory=list)
 
-    def finish(self, output: ScreenResult, whole: Any) -> None:
+    def finish(self, output: ScreenResult, whole: Any, *, pictures: bool = False, settings: Any = None) -> None:
+        """It returned ``output``; with ``pictures``, the screen's, what it drew shows under the row."""
         self.failed = output.failed or bool(self.error)
         self.running, self.exit_code, self.whole = False, output.exit_code, whole
         lines = clean(self.error).split("\n") if self.error else [line for line, _ in output.lines]
@@ -474,6 +436,8 @@ class RunCall:
         if output.diff is not None:
             roles = [role for _, _, role in output.diff[0]]
             self.changed = roles.count("added"), roles.count("removed")
+        if pictures:
+            self.pictures = _pictures(self.name, output, block_width() - 4, settings)
 
 
 def _run_words(calls: list[RunCall], colours: Theme) -> Text:
@@ -503,10 +467,9 @@ def _run_words(calls: list[RunCall], colours: Theme) -> Text:
 
 
 def render_run(calls: list[RunCall]) -> str:
-    """The calls between two things that are not calls, as TOOL_DISPLAY 1
-    shows them on the screen: one row counting what they did; under it each
-    call that failed with the end of its output, and each command that has
-    run for a while with the tail of its own."""
+    """The calls between two things that are not calls: one row counting what
+    they did; under it each call that failed with the end of its output, each
+    command that has run for a while with the tail of its own, and each picture."""
     if not calls:
         return ""
     colours = theme()
@@ -514,10 +477,12 @@ def render_run(calls: list[RunCall]) -> str:
     room = block_width() - 6
     rows = [Text("  ") + row for row in _run_words(calls, colours).wrap(console, block_width() - 2)]
     for call in calls:
+        rows += [Text("    ") + picture for picture in call.pictures]
         if not call.failed and not (call.running and call.elapsed):
             continue
         state = call.elapsed if call.running else msgs.TOOL_EXIT_CODE.words(exit_code=call.exit_code) if call.exit_code else "failed"
-        name = "" if declared(call.name).kind == "command" else clean(display_name(call.name))
+        # A program is known by itself, any other call by its tool.
+        name = "" if declared(call.name).body in declared(call.name).key else clean(display_name(call.name))
         about = f"{name} {key_argument(call.name, _undirected(call.args), room - len(state) - len(name))}".strip() or call.name
         rows.append(Text.assemble("    ", (about, colours.panel_text), "  ", (state, colours.error if call.failed else colours.dim)))
         rows += [Text("      " + elide(clean(line).expandtabs(TAB), room), colours.dim) for line in call.tail]
@@ -534,19 +499,15 @@ def _undirected(args: dict | None) -> dict | None:
 _CD = re.compile(r"\A\s*cd\s+[^&|;\n]+&&\s*")
 
 
-def _read_view(output: ScreenResult, args: dict | None, *, limit: int | None = None) -> tuple[list[tuple[str, Text]], int | None] | None:
-    """The read result as numbered rows. Only the first ``limit`` rows are
-    drawn, so only those are highlighted."""
+def _read_view(output: ScreenResult, args: dict | None) -> tuple[list[tuple[str, Text]], int | None] | None:
+    """The read result as numbered rows."""
     if output.read is None:
         return None
     rows, total = output.read
     kept = [(number, text) for number, text in rows if number]
     notes = [(number, Text(text)) for number, text in rows if not number]
-    drawn = len(kept) if limit is None else min(limit, len(kept))
-    head = [text for _, text in kept[:drawn]]
-    lexer = _path_lexer(args or {}, "\n".join(head))
-    code = _highlight(head, lexer)
-    code += [Text(text) for _, text in kept[drawn:]]
+    lines = [text for _, text in kept]
+    code = _highlight(lines, _path_lexer(args or {}, "\n".join(lines)))
     return [(number, text) for (number, _), text in zip(kept, code, strict=True)] + notes, total
 
 
@@ -558,13 +519,9 @@ def _diff_view(output: ScreenResult, colours: Theme) -> tuple[list[tuple[str, Te
              else Text(text, getattr(colours, role))) for number, text, role in rows], summary
 
 
-def _last_line(output: ScreenResult) -> str:
-    return next((line.strip() for line, _ in reversed(output.lines) if line.strip()), "")
-
-
-def _program(block: _Block, name: str, args: dict, level: int, preview: int) -> None:
-    """The call's program under its header at TOOL_DISPLAY 2 and 3: a `write`'s
-    file as a numbered view, any other body of more than one line as a panel."""
+def _program(block: _Block, name: str, args: dict) -> None:
+    """The call's program under its header: a `write`'s file as a numbered
+    view, any other body of more than one line as a panel."""
     shown = declared(name)
     body = args.get(shown.body or "")
     if not isinstance(body, str) or not body.strip():
@@ -573,16 +530,11 @@ def _program(block: _Block, name: str, args: dict, level: int, preview: int) -> 
     if not shown.body_is_file and len(lines) == 1 and _key_name(name, args) == shown.body:
         # A one-line program is the header's key argument already.
         return
-    hidden = len(lines) - preview if level == 2 and len(lines) > preview else 0
-    lines = lines[:len(lines) - hidden]
-    lexer = _lexer(name, args, "\n".join(lines))
-    code = _highlight(lines, lexer)
+    code = _highlight(lines, _lexer(name, args, "\n".join(lines)))
     if shown.body_is_file:
         block.numbered([(str(n), text) for n, text in enumerate(code, 1)])
     else:
         block.panel(code)
-    if hidden:
-        block.note(_hidden(hidden))
 
 
 def _said_rows(name: str, args: dict, colours: Theme) -> list[Text]:
@@ -598,177 +550,69 @@ def _result_rows(output: ScreenResult, colours: Theme) -> list[Text]:
             for line, err in output.lines]
 
 
-def _capped(block: _Block, rows: list[Any], limit: int, draw: Callable[[list[Any]], None]) -> int:
-    """Draw the first `limit` of `rows` and a note of how many are hidden."""
-    draw(rows[:limit])
-    if len(rows) > limit:
-        block.note(_hidden(len(rows) - limit))
-    return min(limit, len(rows))
-
-
-# The cells a bookkeeping row's outcome takes at most.
-_OUTCOME_CELLS = 60
-
-
-def _bookkeeping(block: _Block, name: str, row: tuple[str, str], style: str = "") -> None:
-    """A bookkeeping call's one row: `mark [name] what-it-did  how-it-came-out`,
-    the outcome cut to `_OUTCOME_CELLS`."""
-    about, said = clean(row[0]), clean(row[1]).replace("\n", " ")
-    if cells(said) > _OUTCOME_CELLS:
-        said = said[:_OUTCOME_CELLS - 1].rstrip() + fset.setting_value("DISPLAY_ELLIPSIS")
-    block.header(name, None, about=about, rest=Text(said, style or block.theme.dim) if said else "")
-
-
-def _finished_brief(block: _Block, name: str, args: dict, output: ScreenResult, kind: str,
-                    preview: int, malformed: bool, can_unfold: bool) -> None:
-    """A finished exchange at TOOL_DISPLAY 1."""
-    colours = block.theme
-    header = functools.partial(block.header, name, args, malformed=malformed)
-    command = kind == "command" or declared(name).result == "command"
-    row = bookkeeping_row(name, args, output) if kind in ("bookkeeping", "agent") and not malformed else None
-    show_details = output.bookkeeping is not None and output.bookkeeping.show_details
-    if row is not None and (can_unfold or not (output.failed or show_details)):
-        _bookkeeping(block, name, row, colours.error if output.failed else colours.warn if output.answer else "")
-        return
-    if output.answer:
-        # It worked and answered no: what the answer means, and the last line it printed.
-        last = _last_line(output)
-        header(tail=" · ".join([output.answer, last] if last else [output.answer]), tail_style=colours.warn)
-        return
-    if output.failed:
-        if command:
-            parts = [msgs.TOOL_EXIT_CODE.words(exit_code=output.exit_code)] if output.exit_code else []
-            last = _last_line(output)
-            header(tail=" · ".join([*parts, last] if last else parts), tail_style=colours.error)
-            return
-        if kind == "quiet" and len(output.lines) == 1:
-            header(tail=output.lines[0][0].strip(), tail_style=colours.error)
-            return
-        header()
-        _capped(block, _result_rows(output, colours), preview, block.panel)
-        if output.tries is not None:
-            block.note(msgs.TOOL_TRIES_LEFT.body_runs(left=output.tries[0], allowed=output.tries[1]), colours.error)
-        return
-    if kind == "quiet":
-        header()
-        return
-    if command:
-        header(tail=_last_line(output))
-        return
-    diff = _diff_view(output, colours)
-    if diff is not None:
-        rows, lead = diff
-        header(tail=lead)
-        _capped(block, rows, preview, lambda shown: block.numbered(shown, sign=2))
-        return
-    said = _said_rows(name, args, colours)
-    if said or kind == "diff" or len(output.lines) <= 1:
-        header(tail=_last_line(output))
-        _capped(block, said, preview, block.panel)
-        return
-    header()
-    _capped(block, _result_rows(output, colours), preview, block.panel)
-
-
-def _finished_full(block: _Block, name: str, args: dict, output: ScreenResult, level: int,
-                   preview: int, malformed: bool) -> None:
-    """A finished exchange at TOOL_DISPLAY 2 and 3: the program, the result as
-    a file view, a diff or a panel, and its metrics."""
+def _finished(block: _Block, name: str, args: dict, output: ScreenResult, malformed: bool) -> None:
+    """A finished exchange: the program, the result as a file view, a diff or
+    a panel, and its metrics."""
     colours = block.theme
     block.header(name, args, malformed=malformed)
-    _program(block, name, args, level, preview)
-    # TOOL_DISPLAY 1 shows this in place of the result.
-    said = _said_rows(name, args, colours)
-    _capped(block, said, preview if level == 2 else len(said), block.panel)
-    limit = preview if level == 2 else max(len(output.lines), 1)
+    _program(block, name, args)
+    block.panel(_said_rows(name, args, colours))
     note_style = colours.error if output.failed else colours.warn if output.answer else ""
     if not output.lines:
         block.note(metrics(output) if output.failed or output.answer else msgs.TOOL_NO_OUTPUT.body_runs(),
                    note_style)
         return
-    read = _read_view(output, args, limit=limit)
+    read = _read_view(output, args)
     diff = _diff_view(output, colours)
     if read is not None:
         rows, of = read
-        shown = _capped(block, rows, limit, block.numbered)
-        block.note(metrics(output, shown=shown, lines=len(rows), of=of), note_style)
+        block.numbered(rows)
+        block.note(metrics(output, lines=len(rows), of=of), note_style)
     elif diff is not None:
         rows, lead = diff
-        _capped(block, rows, limit, lambda part: block.numbered(part, sign=2))
+        block.numbered(rows, sign=2)
         block.note(lead, note_style)
     else:
-        shown = _capped(block, _result_rows(output, colours), limit, block.panel)
-        block.note(metrics(output, shown=shown), note_style)
+        block.panel(_result_rows(output, colours))
+        block.note(metrics(output), note_style)
 
 
-def _pictures(block: _Block, output: ScreenResult, drawn: str, settings: Any) -> None:
-    """Each image or video the result names by its absolute path, drawn
-    under the exchange the ``drawn`` way (`media_preview.screen_rows`), as
-    wide as the block and at most GENERATE_PREVIEW_ROWS_MAX rows tall."""
+def _pictures(name: str, output: ScreenResult, width: int, settings: Any) -> list[Text]:
+    """Each image or video that ``output`` names by its absolute path, of a
+    tool that declares them (`Presentation.pictures`), at most ``width`` wide
+    and GENERATE_PREVIEW_ROWS_MAX rows tall; none while GENERATE_PREVIEW is off."""
+    if output.failed or not declared(name).pictures or not fset.colour_on():
+        return []
+    drawn = media_preview.way(setting(settings, "GENERATE_PREVIEW"))
+    if drawn is None:
+        return []
     rows = setting(settings, "GENERATE_PREVIEW_ROWS_MAX")
     rows = rows if isinstance(rows, int) and rows > 0 else _settings.default_value("GENERATE_PREVIEW_ROWS_MAX")
-    for line, _ in output.lines:
-        path = line.strip()
-        if os.path.isabs(path):
-            block.rows += [Text(" " * _INDENT) + Text.from_ansi(row)
-                           for row in media_preview.screen_rows(path, block.inner - _INDENT, rows, drawn)]
+    return [Text.from_ansi(row) for line, _ in output.lines if os.path.isabs(line.strip())
+            for row in media_preview.screen_rows(line.strip(), width, rows, drawn)]
 
 
-def whole_rows(name: str, args: dict | None, result: Any) -> int:
-    """At least about how many rows a finished call takes whole: the lines
-    of its program and of its result."""
-    body = (args if isinstance(args, dict) else {}).get(declared(name).body or "")
-    return len(tool_output(name, result, args).lines) + (body.count("\n") if isinstance(body, str) else 0)
-
-
-def render_exchange(name: str, args: dict | None, result: Any = None, *, level: int,
-                    preview: int = 12, width: int | None = None, malformed: bool = False,
-                    settings: Any = None, live: list[str] | None = None, elapsed: str = "",
-                    can_unfold: bool = True, pictures: bool = False) -> str:
-    """One tool exchange behind its rail. `result` None is a call still
-    running: `live` is the tail of its output so far, `elapsed` how long it
-    has run.
-    `pictures`, for the screen, draws the images a finished call of a tool
-    that declares them wrote (`Presentation.pictures`) under its exchange,
-    while GENERATE_PREVIEW is on.
-
-    TOOL_DISPLAY  1  what `call_kind` says of the call (on the screen most
-                      calls share a `render_run` row instead): a quiet call is one
-                      row, a bookkeeping call one row of its own, a command
-                      its last line, a patch its diff, anything else its
-                      result; a failure shows its error
-                   2  the program and the first `preview` result lines
-                   3  the program and every result line
-    A long line wraps; none is cut.
-    """
-    if level <= 0:
-        return ""
+def render_exchange(name: str, args: dict | None, result: Any = None, *, width: int | None = None,
+                    malformed: bool = False, settings: Any = None, live: list[str] | None = None,
+                    elapsed: str = "", pictures: bool = False) -> str:
+    """One tool exchange, whole, behind its rail: a long line wraps, none is
+    cut. `result` None is a call still running: `live` is the tail of its
+    output so far, `elapsed` how long it has run. `pictures`, for the screen,
+    draws the images a finished call wrote under it (`_pictures`)."""
     colours = theme()
     args = args if isinstance(args, dict) else {}
     if result is None:
         block = _Block(width or block_width(), colours, MARK)
-        block.whole = level >= 3
-        row = (bookkeeping_row(name, args) if level == 1 and not malformed
-               and call_kind(name, args, settings) == "bookkeeping" else None)
-        if row is not None:
-            _bookkeeping(block, name, row)
-            return block.render()
         block.header(name, args, malformed=malformed,
                      tail=msgs.TOOL_RUNNING.body_runs(elapsed=elapsed) if elapsed else "")
-        if level >= 2:
-            _program(block, name, args, level, preview)
+        _program(block, name, args)
         if live:
             tail = [clean(line) for line in live][-int(setting(settings, "SHELL_LIVE_LINES_MAX")):]
             block.panel([Text(line, colours.panel_text) for line in tail])
         return block.render()
     output = tool_output(name, result, args)
     block = _Block(width or block_width(), colours, _MARK_OF[output.state])
-    block.whole = level >= 3
-    if level == 1:
-        _finished_brief(block, name, args, output, call_kind(name, args, settings), preview, malformed, can_unfold)
-    else:
-        _finished_full(block, name, args, output, level, preview, malformed)
-    if (pictures and not output.failed and declared(name).pictures and fset.colour_on()
-            and (drawn := media_preview.way(setting(settings, "GENERATE_PREVIEW"))) is not None):
-        _pictures(block, output, drawn, settings)
+    _finished(block, name, args, output, malformed)
+    if pictures:
+        block.rows += [Text(" " * _INDENT) + row for row in _pictures(name, output, block.inner - _INDENT, settings)]
     return block.render()

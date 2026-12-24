@@ -191,7 +191,7 @@ def _audit(chat: Any, session_file: Path, messages: list[dict], context: Any, ke
         cfg = replace(chat.cfg, session_file=held)
         if model:
             cfg = run_assembly.route(cfg, model)
-        kwargs: dict[str, Any] = {**kept, "trace_override": False, "suppress_output": True,
+        kwargs: dict[str, Any] = {**kept, "trace": False, "suppress_output": True,
                                   "approve": lambda call: None if call.get("name") == TOOL else REFUSED}
         if model:
             # The sampling the worker's model had is not this one's.

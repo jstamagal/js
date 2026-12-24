@@ -209,7 +209,7 @@ def test_runtime_omits_tools_when_agent_selection_is_empty(monkeypatch, tmp_path
         messages,
         runtime.Telemetry(None),
         tool_registry=build_default_registry().select([]),
-        trace_override=False,
+        trace=False,
     )
 
     assert calls[0].get("tools") is None

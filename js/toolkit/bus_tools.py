@@ -10,13 +10,13 @@ from collections.abc import Callable
 from dataclasses import replace
 from typing import Any
 
-from .. import board as agent_board, messages as msgs
+from .. import board as agent_board
 from ..setting_values import parse_bool
 from ..swarm import BROADCAST, CLAIM_TTL_S, board_text, clock, expiry, render, roster_text, standing
 from . import policy, subagent_gate
 from .core import Tool, view
 from .descriptions import load_description, load_parameter_description
-from .presentation import BookkeepingText, Presentation, said_row
+from .presentation import Presentation
 
 _OFF_BUS = 'ERROR: this agent is not on a swarm bus (run it with python -m js.swarm run SPEC.json)'
 
@@ -41,7 +41,7 @@ def _who(context: Any = None) -> str:
     agent = context.seat
     members = standing(agent.room, agent.name)
     view(members=members)
-    return BookkeepingText(roster_text(members), row=("", msgs.plural(len(members), "agent")))
+    return roster_text(members)
 
 
 def _claim(key: str = "", ttl: Any = None, context: Any = None) -> str:
@@ -178,7 +178,7 @@ def _tasks(context: Any = None) -> str:
     agent = context.seat
     cells = agent.room.cells()
     view(tasks=[cell.as_dict() for cell in cells])
-    return BookkeepingText(board_text(cells), row=("", msgs.plural(len(cells), "task"))) if cells else board_text(cells)
+    return board_text(cells)
 
 
 _NO_PARENT = 'ERROR: you report to no one: post and ask are for a subagent, to the agent that started it'
@@ -249,22 +249,21 @@ _TEXT = {"type": "string"}
 def board_tools() -> tuple:
     """A subagent's tools for its board: post and ask, to the agent that started it."""
     return (
-        _tool("post", _post, {"text": _TEXT}, source="board", presentation=Presentation(said="text")),
-        _tool("ask", _ask, {"question": _TEXT}, source="board", presentation=Presentation(said="question")),
+        _tool("post", _post, {"text": _TEXT}, source="board", presentation=Presentation(said="text", counts="message")),
+        _tool("ask", _ask, {"question": _TEXT}, source="board", presentation=Presentation(said="question", counts="message")),
     )
 
 
 def tools() -> tuple:
     return (
         _tool("send", _on_bus(_send), {"to": _TEXT, "text": _TEXT, "kind": {"type": "string", "default": "say"}},
-              presentation=Presentation(key=("to",), said="text")),
-        _tool("who", _on_bus(_who), {}, read_only=True, presentation=Presentation(row=said_row())),
+              presentation=Presentation(key=("to",), said="text", counts="message")),
+        _tool("who", _on_bus(_who), {}, read_only=True),
         _tool("claim", _on_bus(_claim), {"key": _TEXT, "ttl": {"type": "number"}}, optional=("ttl",), SECONDS=f"{CLAIM_TTL_S:g}",
               presentation=Presentation(key=("key",))),
         _tool("release", _on_bus(_release), {"key": _TEXT}, presentation=Presentation(key=("key",))),
-        _tool("subscribe", _on_bus(_subscribe), {"kind": _TEXT, "off": {"type": "boolean", "default": False}},
-              presentation=Presentation(row=said_row(lambda args: str(args.get("kind") or "")))),
-        _tool("wake_me", _on_bus(_wake_me), {"seconds": {"type": "number"}}, presentation=Presentation(row=said_row())),
+        _tool("subscribe", _on_bus(_subscribe), {"kind": _TEXT, "off": {"type": "boolean", "default": False}}),
+        _tool("wake_me", _on_bus(_wake_me), {"seconds": {"type": "number"}}),
         _tool("retire", _on_bus(_retire), {"handoff": _TEXT}),
         _tool("recruit", _on_bus(_recruit), {"name": _TEXT, "opener": _TEXT}),
         _tool("post_task", _on_bus(_post_task), {"title": _TEXT, "body": {"type": "string", "default": ""}},
@@ -273,7 +272,7 @@ def tools() -> tuple:
         _tool("finish_task", _on_bus(_finish_task),
               {"id": {"type": "integer"}, "result": {"type": "string", "default": ""}},
               presentation=Presentation(said="result")),
-        _tool("tasks", _on_bus(_tasks), {}, read_only=True, presentation=Presentation(row=said_row())),
+        _tool("tasks", _on_bus(_tasks), {}, read_only=True),
     )
 
 

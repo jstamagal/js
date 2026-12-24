@@ -915,43 +915,10 @@
       "details": "Where js --bench lets the agent work. off: the run's own folder (DIR under -C). run: a new folder inside it for the whole run, named by time, agent and model, shared by all its benchmarks. benchmark: inside that, a new folder for each benchmark, so none sees another's files. Under -C, DIR itself stays shared.",
       "when": "next_command"
     },
-    "REASONING_DISPLAY": {
-      "label": "Show Model Reasoning",
-      "help": "0 hides it, 1 folds it when the answer starts, 2 keeps it, 3 adds the token count.",
-      "details": "Whether you see the model's thinking while it works. 0 hides it; 1 streams it, then folds it to a token count once the answer starts (Ctrl-O unfolds it); 2 leaves it on screen; 3 leaves it on screen with the provider's token count. Only what you see changes: the chat keeps the reasoning either way.",
-      "when": "now"
-    },
-    "NET_DISPLAY": {
-      "label": "Network Notices",
-      "help": "0 none, 1 failures, 2 cache misses too, 3 everything.",
-      "details": "How much the full-screen REPL tells you about the connection to the model. 0 nothing; 1 failures and things that change the chat, like a compaction request or a resend with a bigger reply limit; 2 also prompt-cache misses; 3 also every connect, catalog refresh and per-call speed stats. Retries, giving up, and the wait for a first byte show at every level.",
-      "when": "now"
-    },
-    "TOOL_DISPLAY": {
-      "label": "Tool Call Detail",
-      "help": "0 none, 1 counted, 2 short, 3 full.",
-      "details": "How much of each tool call you see. 0 nothing. 1 one row that counts a run of calls (read 3 files, ran 4 commands), a running command's last lines and a failed call's error under it. 2 every call with the first lines of its result. 3 every call in full. Ctrl-O opens a row; the model always gets the whole result.",
-      "when": "now"
-    },
-    "TOOL_QUIET": {
-      "label": "Quiet Tools under js -p",
-      "help": "One row a call when Tool Call Detail is 1.",
-      "example": "[\"read\", \"fs_search\"]",
-      "details": "Tools whose calls js -p shows as one row without their result at Tool Call Detail 1, like file reads and searches. A JSON list of tool names. The full-screen view counts every call in one row anyway.",
-      "when": "now"
-    },
-    "SHELL_QUIET": {
-      "label": "Quiet Shell Commands under js -p",
-      "help": "One row a call when Tool Call Detail is 1.",
-      "example": "[\"ls\", \"cat\", \"git status\"]",
-      "details": "Shell commands that only look around, which js -p shows as one row without their output at Tool Call Detail 1. A JSON list matched against a command's first word or first two words (\"git status\"). A command line counts only if every part joined by |, &&, || or ; is listed, it is a single line, and it has no > redirect.",
-      "when": "now"
-    },
-    "TOOL_PREVIEW_LINES": {
-      "label": "Result Preview Lines",
-      "help": "Ctrl-O shows the rest.",
-      "example": "30",
-      "details": "How many lines of a tool's result, diff or script show before the rest is hidden, at Tool Call Detail 1 and 2. A count of the hidden lines is shown, and Ctrl-O unfolds them in the full-screen view; under js -p they stay hidden. A whole number, 1 or more.",
+    "DEBUG": {
+      "label": "Show Everything",
+      "help": "Off is the calm look. /debug switches it.",
+      "details": "On, you see every tool call whole, the model's reasoning as it comes, and every request with its speed. Off, the calm look: what the agent says, one row that counts its tool calls, and what failed. Ctrl-O opens any of it either way.",
       "when": "now"
     },
     "SHELL_LIVE_LINES_MAX": {
@@ -959,32 +926,6 @@
       "help": "While the command runs.",
       "example": "12",
       "details": "How many of the newest lines a running shell command shows while it works. They start after its first second and refresh twice a second, blank lines skipped. Full-screen view only; once the command ends its row shows the usual result.",
-      "when": "now"
-    },
-    "ARGUMENT_CHARACTERS_MAX": {
-      "label": "Argument Length on a Row",
-      "help": "In characters.",
-      "example": "80",
-      "details": "How many characters each extra argument of a tool call shows on its first row, as key=value after the main path or command. A longer or multi-line value is cut and ends with the cut-off marker. The main argument is not cut this way, and Tool Call Detail 3 shows every argument whole.",
-      "when": "now"
-    },
-    "TRACE": {
-      "label": "Show Tool Calls and Run Line",
-      "help": "",
-      "details": "Whether a turn draws its tool calls at all, along with the run line naming the host, model, provider, context window and tool count. Off hides both (the model still uses its tools); under js -p it also hides the per-call stats. Read once as each turn starts.",
-      "when": "next_turn"
-    },
-    "KERNEL_VERBOSITY": {
-      "label": "Python Kernel Detail",
-      "help": "quiet shows errors only.",
-      "details": "How much of each Python kernel call you see (the live Python session the agent runs code in). quiet: only errors and interruptions; normal: the code, its output, timing and the variables it defined; verbose: stdout, stderr and display output shown apart, plus kernel starts, restarts and toolbox activity. In the full-screen view at Tool Call Detail 1 a cell is only counted, unless this is verbose. A single call can ask for its own level; the model always gets everything.",
-      "when": "now"
-    },
-    "KERNEL_LINES_MAX": {
-      "label": "Kernel Lines per Section",
-      "help": "Ctrl-O shows the rest.",
-      "example": "60",
-      "details": "Caps each section of a kernel call's panel (code, output, error) at this many lines in the full-screen view, so one huge cell can't scroll everything away. The rest folds and Ctrl-O shows it all; anywhere else it prints whole, and the model always gets the full output. A whole number, 1 or more.",
       "when": "now"
     },
     "GENERATE_PREVIEW": {

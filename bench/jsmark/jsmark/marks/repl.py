@@ -571,7 +571,7 @@ def vi_cases(sf: dict) -> list[ReplCase]:
                  reset=lambda s: (s.key("\x1b"), emacs(s)), covers={"action": ["ex_open"]}),
         ReplCase("ex-line", "cancel", lambda s: (vi(s), s.clear(), s.key("\x1b"), s.key(":"), s.key("\x1b", changed()))[4],
                  reset=emacs, covers={"action": ["ex_cancel"]}),
-        ReplCase("ex-line", "run", lambda s: (vi(s), s.clear(), s.key("\x1b"), s.key(":"), s.type("set TOOL_DISPLAY 2"),
+        ReplCase("ex-line", "run", lambda s: (vi(s), s.clear(), s.key("\x1b"), s.key(":"), s.type("set DEBUG off"),
                                              s.key("\r", changed()))[5], reset=emacs, covers={"action": ["ex_run"]}),
         ReplCase("ex-line", "normal-mode-keys", lambda s: (vi(s), s.clear(), s.type("iword one two"), s.key("\x1b"),
                                                           s.key("b", cursor_moved()))[4], reset=emacs),
@@ -621,7 +621,7 @@ def _held(s: Session) -> list[float]:
 
 # What Tab completes after a command of each completion kind js declares
 # (`Command.complete`): the text typed before Tab.
-COMPLETE_INPUT = {"set": ["/set TOOL_DI", "/set ", "/set TOOL_DISPLAY "], "fset": ["/fset ", "/fset THE"],
+COMPLETE_INPUT = {"set": ["/set WINDOW_CL", "/set ", "/set WINDOW_CLOSE "], "fset": ["/fset ", "/fset THE"],
                   "path": ["{verb} {files}/tr", "{verb} {files}/"], "events": ["{verb} ", "{verb} t"]}
 COMPLETION_TESTS = {"set": "completion-settings", "fset": "completion-settings",
                     "path": "completion-names", "events": "completion-names"}
@@ -731,7 +731,7 @@ def _interrupt(s: Session, prompt: str, key: str, stopped: str) -> float | None:
             return True
         text = "".join(transcript(sc.lines))
         asked = text.rfind(tag)
-        return asked >= 0 and "▌" in text[asked:]
+        return asked >= 0 and "…" in text[asked:]
 
     s.term.wait(lambda sc: input_text(sc) == "" and under_way(sc), since=0, timeout=3 * WAIT_S)
     time.sleep(0.4)
@@ -781,11 +781,11 @@ def command_cases(sf: dict) -> list[ReplCase]:
     viewed = Path(sf["files"]) / "viewed"
     out = [
         L("settings", "dump", "/set", c, covers={"command": ["set"]}),
-        L("settings", "show-one", "/set TOOL_DISPLAY", shows("TOOL_DISPLAY")),
-        L("settings", "set-one", "/set TOOL_PREVIEW_LINES 14", c),
-        L("settings", "clear-one", "/set -TOOL_PREVIEW_LINES", c),
+        L("settings", "show-one", "/set DEBUG", shows("DEBUG")),
+        L("settings", "set-one", "/set SHELL_LIVE_LINES_MAX 14", c),
+        L("settings", "clear-one", "/set -SHELL_LIVE_LINES_MAX", c),
         L("settings", "wildcard", "/set *_FILE", shows("_FILE")),
-        L("settings", "wildcard-group", "/set TOOLS_*", shows("TOOLS_")),
+        L("settings", "wildcard-group", "/set TOOL_*", shows("TOOL_")),
         L("settings", "save", "/save", c, covers={"command": ["save"]}),
         L("settings", "load", f"/load {sf['files']}/script.jsrc", c, covers={"command": ["load"]}),
         L("fset-and-themes", "list", "/fset", c, covers={"command": ["fset"]}),
@@ -831,7 +831,7 @@ def command_cases(sf: dict) -> list[ReplCase]:
         L("shell-commands", "jail-add", f"/jail add {sf['files']}/text-1k.txt", c, covers={"command": ["jail"]}),
         L("shell-commands", "jail-drop", f"/jail drop {sf['files']}/text-1k.txt", c),
         L("shell-commands", "exec", "/exec echo jsmark-exec", shows("jsmark-exec"), covers={"command": ["exec"]}),
-        L("shell-commands", "alias", "/alias jt /set TOOL_DISPLAY", c, covers={"command": ["alias"]}),
+        L("shell-commands", "alias", "/alias jt /set DEBUG", c, covers={"command": ["alias"]}),
         L("shell-commands", "alias-run", "/jt", c),
         L("shell-commands", "on", "/on", c, covers={"command": ["on"]}),
     ]
@@ -1078,6 +1078,10 @@ def _new_window(s: Session, name: str = "") -> int | None:
     return number
 
 
+# The two ways js looks, and what /debug takes for each.
+LOOKS = (("calm", "off"), ("debug", "on"))
+
+
 def screen_cases(sf: dict) -> list[ReplCase]:
     c = output_changed()
     files = sf["files"]
@@ -1088,8 +1092,9 @@ def screen_cases(sf: dict) -> list[ReplCase]:
         ReplCase("fold-reasoning", "toggle-back", lambda s: (_reasoned(s), s.key("\x0f", c), s.key("\x0f", c))[2]),
     ]
     out += [
-        ReplCase("fold-results", "tool-display", lambda s: (_tooled(s), s.line("/set TOOL_DISPLAY 3", c))[1]),
-        ReplCase("fold-results", "tool-quiet", lambda s: (_tooled(s), s.line("/set TOOL_DISPLAY 1", c))[1]),
+        ReplCase("fold-results", "debug-on", lambda s: (_tooled(s), s.line("/debug on", c))[1],
+                 covers={"command": ["debug"], "setting": ["DEBUG"]}, reset=_calm),
+        ReplCase("fold-results", "debug-off", lambda s: (_tooled(s), s.line("/debug off", c))[1]),
         ReplCase("fold-results", "long-result-fold", lambda s: (_tooled(s), s.key("\x0f", c))[1]),
         # a page key moves js's scrollback cursor a page and the view follows only once the cursor
         # leaves it, so a press can move nothing on screen: the press that moves the view is timed
@@ -1117,30 +1122,27 @@ def screen_cases(sf: dict) -> list[ReplCase]:
                        ("code", "answer-code"), ("code-plain", "answer-code")):
         out.append(ReplCase(test, kind, lambda s, k=kind: s.stream(f"jsmark:answer n=40 rate=50 kind={k}"),
                             samples=2))
-    for level in range(0, 4):
-        out.append(ReplCase("reasoning", f"display-{level}", lambda s, lv=level: (
-            s.line(f"/set REASONING_DISPLAY {lv}", None),
-            s.stream("jsmark:reason n=40 rate=50"))[1], samples=2,
-            covers={"setting": ["REASONING_DISPLAY"]}))
-    for level in range(0, 4):
+    for look, switch in LOOKS:
+        out.append(ReplCase("reasoning", look, lambda s, on=switch: (
+            s.line(f"/debug {on}", None), s.stream("jsmark:reason n=40 rate=50"))[1], samples=2, reset=_calm))
+    for look, switch in LOOKS:
         for tool, args in (("read", {"file_path": f"{files}/text-100k.txt", "start_line": 1, "end_line": 300}),
                            ("write", {"file_path": f"{files}/scratch-out.txt", "content": "x\n" * 50, "overwrite": True}),
                            ("patch", {"file_path": f"{files}/patch-me.py", "old_string": "alpha = 1", "new_string": "alpha = 1"}),
                            ("fs_search", {"pattern": "needle_marker", "path": f"{files}/tree", "output_mode": "content"})):
-            out.append(ReplCase("file-tool-rows", f"{tool}-display-{level}", lambda s, t=tool, a=args, lv=level: (
-                s.line(f"/set TOOL_DISPLAY {lv}", None), _row(s, _call(t, **a)))[1], covers={"tool": [tool]}))
+            out.append(ReplCase("file-tool-rows", f"{tool}-{look}", lambda s, t=tool, a=args, on=switch: (
+                s.line(f"/debug {on}", None), _row(s, _call(t, **a)))[1], covers={"tool": [tool]}, reset=_calm))
     out += [
         ReplCase("shell-rows", "live-output", lambda s: _row(s, _call(
             "shell", command="for i in 1 2 3 4 5; do echo jsmark-live-$i; sleep 0.1; done"))),
         ReplCase("shell-rows", "handle", lambda s: _row(s, _call("shell", command="sleep 3; echo late", timeout=1))),
         ReplCase("shell-rows", "long-result", lambda s: _row(s, _call("shell", command=f"cat {files}/text-1m.txt"))),
     ]
-    for level in ("quiet", "normal", "verbose"):
+    for look, switch in LOOKS:
         for name, code in (("code", "x = 21 * 2\nx"), ("output", "for i in range(50): print('jsmark', i)"),
                            ("error", "1 / 0")):
-            out.append(ReplCase("kernel-rows", f"{name}-{level}", lambda s, code=code, lv=level: (
-                s.line(f"/set KERNEL_VERBOSITY {lv}", None), _row(s, _call("kernel", code=code)))[1],
-                covers={"setting": ["KERNEL_VERBOSITY"]}))
+            out.append(ReplCase("kernel-rows", f"{name}-{look}", lambda s, code=code, on=switch: (
+                s.line(f"/debug {on}", None), _row(s, _call("kernel", code=code)))[1], reset=_calm))
     out += [
         ReplCase("tool-row-states", "ok", lambda s: _row(s, _call("shell", command="echo ok"))),
         ReplCase("tool-row-states", "no", lambda s: _row(s, _call("shell", command=f"grep -q zz_nothing {files}/text-1k.txt"))),
@@ -1155,7 +1157,7 @@ def screen_cases(sf: dict) -> list[ReplCase]:
         ReplCase("images", "image-result", lambda s: _row(s, _call("read", file_path=f"{files}/image.png"))),
         A("images", "attached-image", f"see @{files}/image.png"),
         L("notices", "unknown-command", "/zzunknown", c),
-        L("notices", "setting-error", "/set TOOL_DISPLAY notanumber", c),
+        L("notices", "setting-error", "/set DEBUG notaswitch", c),
         L("notices", "message-line", "/exec echo jsmark-message", c),
         ReplCase("notices", "model-error", lambda s: s.turn("jsmark:fail", c)),
     ]
@@ -1373,30 +1375,25 @@ def _reasoned(s: Session) -> None:
         s.reasoned = True
 
 
+def _calm(s: Session) -> None:
+    s.line("/debug off", None)
+
+
 def _fold_setup(s: Session) -> tuple[str, str]:
-    """Two visible reasoning folds, with tagged bodies and answers."""
-    s.line("/set REASONING_DISPLAY 1", None)
+    """Two answers on screen, each with its thinking folded into it, both tagged."""
     tags = (s.token(), s.token())
     for tag in tags:
         if s.turn(f"jsmark:reason n=3 answer=1 tag={tag}", shows(f"{tag}-end")) is None:
             raise WrongResult(f"the fold fixture's answer {tag} never drew")
         s.idle_prompt()
     if not all(s.screen.contains(f"{tag}-end") and not s.screen.contains(f"{tag}r-0001") for tag in tags):
-        raise WrongResult("the fixture did not leave two visible collapsed reasoning blocks")
+        raise WrongResult("the fixture did not leave two answers on screen with their thinking folded")
     return tags
 
 
 def _fold_mark(screen: Screen, tag: str) -> bool:
-    """The fold mark is on this answer's own reasoning block: its heading,
-    the nearest `reasoning` row above the answer, carries the mark. A row
-    further up is another block's, whose mark says nothing of this one."""
-    for row, line in enumerate(screen.lines):
-        if f"{tag}-end" in line:
-            for heading in reversed(screen.lines[:row]):
-                if heading.lstrip().startswith("reasoning"):
-                    return ("▸" in heading and " to choose" not in heading
-                            and (" to expand" in heading or " to fold" in heading))
-    return False
+    """The fold mark is on this answer, folded: its first row carries it."""
+    return any(f"{tag}-0000" in line and "▸" in line and "shows the reasoning" in line for line in screen.lines)
 
 
 def fold_cases(sf: dict) -> list[ReplCase]:
@@ -1420,17 +1417,17 @@ def fold_cases(sf: dict) -> list[ReplCase]:
             other = last if tag == first else first
             return lambda sc: _fold_mark(sc, tag) and not _fold_mark(sc, other)
 
-        # The answer can arrive a frame before its heading takes the mark.
+        # The answer can arrive a frame before it takes the mark.
         if s.term.wait(marked(last), since=0, timeout=WAIT_S).effect is None:
-            raise WrongResult("the last reasoning block never took the mark")
+            raise WrongResult("the last answer never took the mark")
         if down and s.key(previous, marked(first)) is None:
-            raise WrongResult("the mark did not move to the first reasoning block")
+            raise WrongResult("the mark did not move to the first answer")
         return s.key(following if down else previous, marked(last if down else first))
 
     def every(s: Session, command: str | None) -> float | None:
         tags = _fold_setup(s)
         if command == "close" and s.line("/fold open", detail(tags, True)) is None:
-            raise WrongResult("opening both reasoning blocks failed")
+            raise WrongResult("opening both answers failed")
         if command is None:
             return s.key("\x1bo", detail(tags, True))
         return s.line(f"/fold {command}".rstrip(), detail(tags, command != "close"))
@@ -1553,7 +1550,7 @@ def prepare(bench) -> dict:
 
     root.mkdir(parents=True, exist_ok=True)
     files = data.workspace(root / "files")
-    (files / "script.jsrc").write_text("set TOOL_DISPLAY 2\nset TOOL_PREVIEW_LINES 12\n")
+    (files / "script.jsrc").write_text("set DEBUG off\nset SHELL_LIVE_LINES_MAX 6\n")
     (files / "patch-me.py").write_text("alpha = 1\n" * 3)
     user = homes.user_home(root / "user")
     project = root / "project"

@@ -1,7 +1,7 @@
-"""An agent's bookkeeping, the calls it makes only to look at or steer its
-own work, is one row at TOOL_DISPLAY 1: what the call did and how it came
-out, its result folded behind the reasoning_toggle key. Through the REPL a
-`task` list made while tasks run and their results arrive is drawn once."""
+"""The calls an agent makes to look at or steer its own work are counted in the
+row of their run like any other call, and Ctrl-O shows what each returned.
+Through the REPL a `task` list made while tasks run and their results arrive is
+drawn once."""
 
 from __future__ import annotations
 
@@ -12,16 +12,15 @@ import time
 import types
 
 import pytest
-from repl_driver import run_async
+from repl_driver import pane_on, run_async
 from test_runtime_offline_integration import model_text_result, model_tool_call_result
 
-from js import cli, fset, runtime, settings, swarm, tool_display
+from js import cli, fset, runtime, screen_scrollback
 from js.config import from_env
 from js.console import ToolTrace
 from js.control_sequences import SGR
-from js.toolkit import ToolContext, call_tool, subagents, task_jobs
-from js.toolkit.registry import build_default_registry
-from js.toolkit.tool_screen import _declarations, call_kind, tool_output
+from js.toolkit import ToolContext, subagents, task_jobs
+from js.toolkit.tool_screen import tool_output
 
 # A worker's label no other text on the screen holds.
 LABEL = "zebra-label-7"
@@ -58,11 +57,6 @@ def _context(*, main: bool = True) -> ToolContext:
     return ctx
 
 
-def _rows(name: str, args: dict, result, level: int = 1, width: int = 120) -> list[str]:
-    shown = tool_display.render_exchange(name, args, result, level=level, width=width)
-    return [row for row in SGR.sub("", shown).split("\n") if row.strip()]
-
-
 def _launched_handle(receipt: str) -> str:
     return receipt.splitlines()[-1].split()[1]
 
@@ -74,7 +68,7 @@ def _until(check, what: str) -> None:
         time.sleep(0.01)
 
 
-def test_each_task_action_is_one_row_naming_its_handle_with_its_result_folded(workers):
+def test_every_task_action_is_counted_in_one_row_with_its_result_folded(workers):
     ctx = _context()
     first = subagents.task(tasks=["alpha", LABEL], agent_id="coder", context=ctx)
     second = subagents.task(tasks=["gamma"], agent_id="reader", context=ctx)
@@ -83,73 +77,40 @@ def test_each_task_action_is_one_row_naming_its_handle_with_its_result_folded(wo
     _until(lambda: not task_jobs.find(other, ctx.task_owner).running(), "the second task to finish")
 
     calls = [
-        ({"action": "list"}, ""),
-        ({"action": "poll", "handle": job}, job),
-        ({"action": "poll", "handle": f"{job}.2"}, f"{job}.2"),
-        ({"action": "poll", "handle": other}, other),
-        ({"action": "send", "handle": f"{job}.1", "message": "also run the tests\nand report back"}, f"{job}.1"),
-        ({"action": "pause", "handle": job}, job),
-        ({"action": "resume", "handle": job}, job),
-        ({"action": "kill", "handle": other}, other),
-        ({"action": "wait", "handle": job}, job),
-        ({"action": "poll", "handle": "t99"}, "t99"),
+        {"action": "list"},
+        {"action": "poll", "handle": job},
+        {"action": "poll", "handle": f"{job}.2"},
+        {"action": "poll", "handle": other},
+        {"action": "send", "handle": f"{job}.1", "message": "also run the tests\nand report back"},
+        {"action": "pause", "handle": job},
+        {"action": "resume", "handle": job},
+        {"action": "kill", "handle": other},
     ]
-    for args, handle in calls:
-        result = subagents.task(context=ctx, **args)
-        [row] = _rows("task", args, result)
-        assert args["action"] in row and handle in row
-        # The result is behind the fold: its whole form holds every line of it.
-        whole = "\n".join(_rows("task", args, result, level=3, width=2000))
-        assert all(line.strip() in whole for line in result.split("\n") if line.strip())
-    listed = subagents.task(action="list", context=ctx)
-    assert LABEL in listed and LABEL not in _rows("task", {"action": "list"}, listed)[0]
-    # A call that failed is one row too, marked as an error.
+    scroll = screen_scrollback.Scrollback()
+    trace = ToolTrace(runtime.Telemetry(None, pane=pane_on(scroll)))
+    results = []
+    for args in calls:
+        results.append(subagents.task(context=ctx, **args))
+        trace.result(ctx, "task", results[-1], args=args, malformed=False, opened=None)
+    trace.settle()
+
+    def rows() -> list[str]:
+        return [row for row in SGR.sub("", scroll.text).split("\n") if row.strip()]
+
+    [row] = rows()
+    assert str(len(calls)) in row and "failed" not in row
+    # Behind the fold is every line of every result.
+    scroll.toggle_all()
+    whole = "".join("".join(rows()).replace(fset.setting_value("EXCHANGE_RAIL"), "").split())
+    assert all("".join(line.split()) in whole for result in results for line in result.split("\n"))
+    # A call that names no task failed.
     assert tool_output("task", subagents.task(action="poll", handle="t99.0", context=ctx)).failed
 
 
-def test_a_running_bookkeeping_call_is_one_row():
-    assert len(_rows("task", {"action": "list"}, None)) == 1
-
-
-def test_a_task_call_that_started_subagents_is_one_row_of_its_handles(workers):
-    ctx = _context()
-    for name, args in (("task", {"tasks": ["alpha", "beta"], "agent_id": "coder"}),
-                       ("coder", {"tasks": ["alpha", "beta"]})):
-        started = subagents.task(context=ctx, agent_id="coder", tasks=args["tasks"])
-        job = _launched_handle(started)
-        [row] = _rows(name, args, started)
-        assert job in row and f"{job}.1" in row and f"{job}.2" in row and "coder" in row
-
-
-def test_a_task_call_that_waited_still_shows_what_its_subagents_answered(workers):
-    workers.gate("alpha").set()
-    args = {"tasks": ["alpha"], "agent_id": "coder"}
-    result = subagents.task(context=_context(main=False), **args)
-    assert result == "result of alpha"
-    assert any("result of alpha" in row for row in _rows("task", args, result))
-
-
-def test_foreground_answer_can_quote_a_launch_receipt(workers, monkeypatch):
-    name = "task"
-    receipt = subagents.task(tasks=["alpha"], agent_id="coder", context=_context())
-    answer = f"{receipt.splitlines()[0]}\nThe nested worker confirmed the fix."
-
-    async def quote_receipt(*args, **kwargs):
-        return answer
-
-    monkeypatch.setattr(subagents, "_run_one_task_async", quote_receipt)
-    args = {"tasks": ["report"]}
-    ctx = _context(main=False)
-    args["agent_id"] = "coder"
-    result = subagents.task(context=ctx, **args)
-    assert result == answer
-    assert any("The nested worker confirmed the fix." in row for row in _rows(name, args, result))
-
-
 @pytest.mark.parametrize("action", ["poll", "wait"])
-def test_stdout_trace_keeps_completed_task_results(workers, capsys, action):
+def test_a_finished_tasks_result_shows_on_stdout_while_debugging(workers, capsys, action):
     ctx = _context(main=False)
-    ctx.config.settings = {"TOOL_DISPLAY": 1}
+    ctx.config.settings = {"DEBUG": True}
     job = _launched_handle(subagents.task(tasks=["alpha"], agent_id="coder", background=True, context=ctx))
     workers.gate("alpha").set()
     _until(lambda: not task_jobs.find(job, ctx.task_owner).running(), "the task to finish")
@@ -159,53 +120,21 @@ def test_stdout_trace_keeps_completed_task_results(workers, capsys, action):
     ToolTrace(runtime.Telemetry(None)).result(ctx, "task", result, args=args, malformed=False, opened=None)
 
     assert "result of alpha" in SGR.sub("", capsys.readouterr().out)
-    [folded] = _rows("task", args, result)
-    assert "result of alpha" not in folded
 
 
-def test_stdout_trace_keeps_bookkeeping_error(capsys):
+def test_a_task_call_that_failed_shows_its_error_on_stdout(capsys):
     ctx = _context()
-    ctx.config.settings = {"TOOL_DISPLAY": 1}
+    ctx.config.settings = {}
     args = {"action": "wait"}
     result = subagents.task(context=ctx, **args) + "\nThe caller can continue in a new turn."
 
-    ToolTrace(runtime.Telemetry(None)).result(ctx, "task", result, args=args, malformed=False, opened=None)
+    shown = ToolTrace(runtime.Telemetry(None))
+    shown.result(ctx, "task", result, args=args, malformed=False, opened=None)
+    shown.settle()
 
     trace = SGR.sub("", capsys.readouterr().out)
-    assert "a finished task's result reaches you" in " ".join(trace.replace(fset.setting_value("EXCHANGE_RAIL"), "").split())
+    assert "1 failed" in trace and "ERROR" in trace
     assert "The caller can continue in a new turn." in trace
-
-
-@pytest.mark.parametrize("name,noun", [("who", "agent"), ("tasks", "task")])
-def test_swarm_rows_count_records_with_multiline_text(tmp_path, name, noun):
-    agent = swarm.Agent(tmp_path / "worker")
-    agent.room.claim("first line\nsecond line", agent.name)
-    agent.room.post_cell(agent.name, "real task\n#999 [open] title continuation")
-    ctx = _context()
-    ctx.seat = agent
-    tool = build_default_registry(()).by_name[name]
-    result = call_tool(tool, {}, ctx)
-
-    [folded] = _rows(name, {}, result)
-    assert f"1 {noun}" in folded and f"2 {noun}s" not in folded
-    assert ("second line" if name == "who" else "#999 [open] title continuation") in "\n".join(
-        _rows(name, {}, result, level=3)
-    )
-
-
-def test_the_stock_setup_shows_every_bookkeeping_tool_as_its_own_row():
-    stock = settings.seed_defaults()
-    bookkeeping = {name for name, shown in _declarations().items() if shown.row is not None}
-    assert bookkeeping == {"task", "tasks", "who", "tool_discovery", "skill", "subscribe", "wake_me"}
-    names = {tool.name for tool in build_default_registry(()).tools} | {"tool_discovery"}
-    assert bookkeeping <= names
-    for name in bookkeeping:
-        args = {"action": "list"} if name == "task" else {}
-        assert call_kind(name, args, stock) == "bookkeeping", name
-
-
-def test_a_tool_the_operator_lists_in_tool_quiet_folds_instead():
-    assert call_kind("task", {"action": "list"}, {"TOOL_QUIET": ["task"]}) == "quiet"
 
 
 def test_a_task_list_through_the_repl_is_one_row_and_drawn_once(workers, monkeypatch, tmp_path):
@@ -261,6 +190,6 @@ def test_a_task_list_through_the_repl_is_one_row_and_drawn_once(workers, monkeyp
 
     run_async(monkeypatch, from_env(), script, screen_parts=parts)
 
-    assert len([row for row in seen["folded"].split("\n") if "task" in row]) == 1
+    assert len([row for row in seen["folded"].split("\n") if "called task" in row]) == 1
     assert LABEL not in seen["folded"] and seen["folded again"] == seen["folded"]
     assert seen["unfolded"].count(LABEL) == 1, seen["unfolded"]

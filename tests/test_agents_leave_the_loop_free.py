@@ -29,14 +29,14 @@ from js.toolkit import ToolContext
 LONG = "\n".join(f"{n}\tvalue_{n} = {n}" for n in range(1, 401))
 
 
-def _reads(scrollback, results: list[str], monkeypatch) -> list[int]:
-    """Trace a `read` call for each of ``results``, a screen's way; the level
-    of each exchange drawn, as it is drawn."""
-    levels: list[int] = []
+def _reads(scrollback, results: list[str], monkeypatch) -> list[str]:
+    """Trace a `read` call for each of ``results``, a screen's way; the path
+    of each one drawn whole, as it is drawn."""
+    whole: list[str] = []
     draw = tool_display.render_exchange
 
     def counted(*args, **kwargs):
-        levels.append(kwargs["level"])
+        whole.append(args[1]["file_path"])
         return draw(*args, **kwargs)
 
     monkeypatch.setattr(tool_display, "render_exchange", counted)
@@ -44,13 +44,13 @@ def _reads(scrollback, results: list[str], monkeypatch) -> list[int]:
     telemetry = runtime.Telemetry(None)
     telemetry.pane = pane_on(scrollback)
     context = ToolContext(cwd="/tmp")
-    context.config = SimpleNamespace(settings={"TOOL_DISPLAY": 1})
+    context.config = SimpleNamespace(settings={})
     for n, result in enumerate(results):
         args = {"file_path": f"/tmp/f{n}.py"}
         opened = console.trace_call(telemetry, context, "read", args)
         console.trace_result(telemetry, context, "read", result, args=args, exchange=opened)
         console.settle_tool_trace(telemetry)
-    return levels
+    return whole
 
 
 def _shown(scrollback) -> str:
@@ -60,8 +60,8 @@ def _shown(scrollback) -> str:
 
 def test_a_long_result_is_drawn_whole_once_and_only_when_unfolded(monkeypatch):
     scrollback = screen_scrollback.Scrollback()
-    levels = _reads(scrollback, [LONG], monkeypatch)
-    assert 3 not in levels
+    whole = _reads(scrollback, [LONG], monkeypatch)
+    assert not whole
     assert "value_400" not in _shown(scrollback)
 
     assert scrollback.toggle_all(False)
@@ -70,19 +70,19 @@ def test_a_long_result_is_drawn_whole_once_and_only_when_unfolded(monkeypatch):
     assert "value_400" not in _shown(scrollback)
     scrollback.toggle_all(False)
     assert "value_400" in _shown(scrollback)
-    assert levels.count(3) == 1
+    assert len(whole) == 1
 
 
 def test_unfolding_every_block_leaves_the_loop_its_turns(monkeypatch):
     monkeypatch.setattr(screen_scrollback, "UNFOLD_S", 0.0)
     scrollback = screen_scrollback.Scrollback()
-    levels = _reads(scrollback, [LONG] * 5, monkeypatch)
+    whole = _reads(scrollback, [LONG] * 5, monkeypatch)
 
     async def unfold() -> list[int]:
         scrollback.toggle_all(False)
         drawn = []
         for _ in range(200):
-            drawn.append(levels.count(3))
+            drawn.append(len(whole))
             if drawn[-1] == 5:
                 break
             await asyncio.sleep(0)

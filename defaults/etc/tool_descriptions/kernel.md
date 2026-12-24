@@ -14,7 +14,6 @@ Parameters:
 - `restart`: kill the kernel and start a fresh one. Every definition and value
   is destroyed. Use it when the result says the kernel died, or when a cell
   will not stop on `interrupt`.
-- `verbosity`: `quiet`, `normal` or `verbose`, for the operator's terminal view.
 
 A cell still running after a few seconds comes back as `HANDLE <id> RUNNING`.
 `action="poll"` returns what it has printed since the last read,

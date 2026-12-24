@@ -11,7 +11,7 @@ samples: an answer's text, a tool call's arguments and its result.
 
 What it walks, so a new one shows without an edit here: every `js.messages`
 entry, under the `# --- Name ---` section of `js/messages.py` it sits in;
-every stock tool (`tool_screen.stock_tools`), at each TOOL_DISPLAY level;
+every stock tool (`tool_screen.stock_tools`);
 every colour role and palette slot (`js.fset`); every display setting; and
 every event the console draws, which the groups between them emit.
 `Stage.drawn` records what was walked.
@@ -136,8 +136,7 @@ class Stage:
         """A tool call's context as the console reads it, on the live
         settings with ``values`` set over them."""
         changed = self.at(**values)
-        return SimpleNamespace(config=SimpleNamespace(settings=changed),
-                               kernel_render_max_lines=_settings.knob(changed, "KERNEL_LINES_MAX"))
+        return SimpleNamespace(config=SimpleNamespace(settings=changed))
 
     def width(self) -> int:
         return text_layout.block_width()
@@ -240,17 +239,17 @@ def draw_conversation(stage: Stage) -> None:
     for markdown, title in ((True, msgs.DEMO_ANSWER), (False, msgs.DEMO_ANSWER_PLAIN)):
         stage.section(title)
         _answer(stage, ANSWER, markdown=markdown)
-    for level in (1, 2, 3):
-        stage.section(msgs.DEMO_REASONING, level=level)
-        stream = output.Key()
-        stage.emit("stream_open", stream=stream)
-        for piece in _REASONING.split(" "):
-            stage.emit("reasoning", stream=stream, text=piece + " ", level=level, suppressed=False)
-        stage.emit("answer_started", stream=stream, suppressed=False)
-        stage.emit("reasoning_end", stream=stream, tokens=1234)
-        stage.emit("answer", stream=stream, text="Every row goes through the code a chat draws with.",
-                   markdown=True, suppressed=False)
-        stage.emit("answer_end", stream=stream, suppressed=False)
+    for debug, title in ((False, msgs.DEMO_THOUGHT), (True, msgs.DEMO_REASONING)):
+        stage.section(title)
+        with _settings.sampling(DEBUG=debug):
+            stream = output.Key()
+            stage.emit("stream_open", stream=stream)
+            for piece in _REASONING.split(" "):
+                stage.emit("reasoning", stream=stream, text=piece + " ", debug=debug, suppressed=False)
+            stage.emit("answer_started", stream=stream, suppressed=False)
+            stage.emit("reasoning_end", stream=stream, tokens=1234)
+            stage.emit("answer", stream=stream, text="Each kind once, then.\n", markdown=True, suppressed=False)
+            stage.emit("answer_end", stream=stream, suppressed=False)
     stage.section(msgs.DEMO_STEERED)
     stage.emit("user_echo", text="Check the kernel panel too.")
     stage.notice(msgs.STEERED)
@@ -309,7 +308,7 @@ SAMPLES: dict[str, tuple[dict, Any]] = {
               patch_result("js/display.py", _BEFORE, _AFTER)),
     "fs_search": ({"pattern": "def render_", "path": "js", "output_mode": "content"},
                   "js/display.py:280:def render_markdown(source: str, width: int) -> str:\n"
-                  "js/tool_display.py:607:def render_exchange(name, args, result=None, *, level):"),
+                  "js/tool_display.py:607:def render_exchange(name, args, result=None, *, width=None):"),
     "fetch": ({"url": "https://no-color.org/"},
               "NO_COLOR\n\nCommand-line software which adds ANSI color to its output by default should check\n"
               "for a NO_COLOR environment variable that, when present and not an empty string,\n"
@@ -383,41 +382,28 @@ def _settle(stage: Stage) -> None:
 
 
 def draw_tools(stage: Stage) -> None:
-    tools = stock_tools()
-    for level in (1, 2, 3):
-        context = stage.context(TOOL_DISPLAY=level)
-        stage.section(msgs.DEMO_TOOLS_EVERY, level=level)
-        for tool in tools:
-            args, result = tool_call(tool)
-            _exchange(stage, context, tool.name, args, result)
-            _settle(stage)
-            stage.drawn[f"tools {level}"].add(tool.name)
-        stage.section(msgs.DEMO_TOOLS_STATES, level=level)
-        _states(stage, context, level)
-        if level == 1:
-            stage.section(msgs.DEMO_TOOLS_RUN)
-            _run(stage)
-        if level < 3:
-            stage.section(msgs.DEMO_TOOLS_LONG, level=level)
-            lines = "\n".join(f"test_demo.py::test_{n:02d} PASSED" for n in range(1, 41))
-            _exchange(stage, context, "shell", {"command": "just test-file tests/test_demo.py"},
-                      shell_result(lines + "\n40 passed in 2.31s"))
-            _settle(stage)
-    stage.section(msgs.DEMO_TOOLS_NONE)
-    for verbosity in ("quiet", "normal", "verbose"):
-        stage.section(msgs.DEMO_KERNEL, verbosity=verbosity)
-        _kernel(stage, verbosity)
+    context = stage.context()
+    stage.section(msgs.DEMO_TOOLS_RUN)
+    _run(stage)
+    stage.section(msgs.DEMO_TOOLS_STATES)
+    _states(stage, context)
+    with _settings.sampling(DEBUG=True):
+        stage.section(msgs.DEMO_TOOLS_STATES_DEBUG)
+        _states(stage, context)
+        stage.section(msgs.DEMO_TOOLS_EVERY)
+        for tool in stock_tools():
+            _exchange(stage, context, tool.name, *tool_call(tool))
+            stage.drawn["tools"].add(tool.name)
 
 
-def _states(stage: Stage, context: Any, level: int) -> None:
-    settings = context.config.settings
+def _states(stage: Stage, context: Any) -> None:
     command = {"command": "just test"}
     stage.item(msgs.DEMO_STATE_LIVE)
     live = ["tests/test_display.py ........", "tests/test_fset.py ......", "tests/test_demo.py ..."]
     stage.pane.exchange().open(
-        tool_display.render_run([tool_display.RunCall("shell", command, elapsed="12s", tail=live)]) if level == 1
-        else tool_display.render_exchange("shell", command, None, level=level, settings=settings, live=live,
-                                          preview=tool_display.preview_lines(settings), elapsed="12s"))
+        tool_display.render_exchange("shell", command, settings=context.config.settings, live=live, elapsed="12s")
+        if display.debugging() else
+        tool_display.render_run([tool_display.RunCall("shell", command, elapsed="12s", tail=live)]))
     stage.item(msgs.DEMO_STATE_OK)
     _exchange(stage, context, "shell", command, shell_result("412 passed in 9.80s"))
     stage.item(msgs.DEMO_STATE_NO)
@@ -477,34 +463,6 @@ def _run(stage: Stage) -> None:
     stage.pane.exchange().open(tool_display.render_run(calls))
 
 
-_TRACEBACK = """Traceback (most recent call last):
-  File "<cell 3>", line 2, in <module>
-    theme = load("paper")
-  File "<cell 1>", line 5, in load
-    raise KeyError(name)
-KeyError: 'paper'"""
-
-
-def _kernel(stage: Stage, verbosity: str) -> None:
-    context = stage.context(KERNEL_VERBOSITY=verbosity, TOOL_DISPLAY=2)
-    base = dict(context=context, level=verbosity, stderr="", display="", error="", elapsed=0.42, added=[],
-                removed=[], namespace=["Path", "paths"], images=[])
-    stage.emit("kernel_note", context=context, kind="entry", level=verbosity,
-               content=msgs.KERNEL_STARTED.body_runs(cwd="~/js"), style="COLOR_ACCENT", verbose_only=False)
-    stage.emit("kernel_execution", **{**base, "code": _PYTHON, "stdout": "display.py\nfset.py\ndemo.py\n",
-                                      "stderr": "warning: 3 of 41 shown\n", "display": "<Figure 1>",
-                                      "cell": 1, "added": ["paths"], "images": [Path("~/js/var/cache/images/cell1.png")]})
-    stage.emit("kernel_execution", **{**base, "code": 'theme = load("paper")\nprint(theme)', "stdout": "",
-                                      "error": _TRACEBACK, "cell": 2, "removed": ["theme"]})
-    many = "\n".join(f"row {n}" for n in range(1, int(context.kernel_render_max_lines) + 9))
-    stage.emit("kernel_execution", **{**base, "code": "for n in range(1, 40):\n    print('row', n)",
-                                      "stdout": many + "\n", "cell": 3})
-    stage.emit("kernel_note", context=context, kind="event", level=verbosity,
-               content="Kernel died: exit 137. Restarting.", style="COLOR_WARN", verbose_only=False)
-    stage.emit("kernel_note", context=context, kind="entry", level=verbosity,
-               content=[("", "toolbox: saved tool "), ("", "wc_lines")], style="COLOR_ACCENT", verbose_only=True)
-
-
 # ---------------------------------------------------------------------------
 # Notices and messages
 # ---------------------------------------------------------------------------
@@ -549,7 +507,7 @@ def draw_notices(stage: Stage) -> None:
     stage.emit("run_line", fields=["host=box", "model=claude-sonnet-4-5", "key=set", "wire=anthropic",
                                    "provider=anthropic", "base=provider-default", "ctx=200000", "max_out=32000",
                                    "effort=high", "connect_timeout=10s", "first_byte_timeout=120s",
-                                   "vision=on", "tools=44"])
+                                   "vision=on", "tools=44"], debug=True)
     stage.section(msgs.DEMO_SUBAGENTS)
     stage.item(msgs.DEMO_SUBAGENT_ONE)
     one = _subagent(1, "agent", 2, total=1, handle="t1.1", path="me-01/explore-01")
@@ -574,21 +532,22 @@ def draw_notices(stage: Stage) -> None:
     stage.section(msgs.DEMO_COMPACTION)
     stage.notice(msgs.AUTO_COMPACT_ARMED, fullness=0.72, start=0.8)
     stage.notice(msgs.AUTO_COMPACT_DUE, fullness=0.82)
-    stage.emit("network", level=1, line=msgs.NET_COMPACTING.said(model="claude-haiku-4-5",
+    stage.emit("network", debug=False, line=msgs.NET_COMPACTING.said(model="claude-haiku-4-5",
                                                                 url="https://api.anthropic.com"), fallback=False)
     stage.notice(msgs.SUMMARY_SPLIT, depth=1)
     stage.notice(msgs.COMPACTED, keep_from=41, total=58, model="claude-haiku-4-5")
     stage.notice(msgs.COMPACT_SKIPPED_SAVINGS, savings=812, required=4000)
     stage.notice(msgs.AUTO_COMPACT_PAUSED)
     stage.section(msgs.DEMO_NETWORK)
-    for level, lines in ((1, [msgs.NET_CONNECTING.said(url="https://api.anthropic.com/v1/messages")]),
-                         (2, [msgs.NET_CONNECTED.said(host="api.anthropic.com", ms=182),
-                              msgs.NET_CACHE_BREAK.said(before=48213, after=1024, drop=0.98, idle=312)]),
-                         (3, [network_display.LabelledLine("summary", msgs.NET_ROLE_CONNECTED.said(
-                             role="summary", host="api.anthropic.com", ms=96))])):
-        stage.item(msgs.DEMO_NET_LEVEL, level=level)
-        for line in lines:
-            stage.emit("network", level=level, line=line, fallback=False)
+    stage.emit("network", line=msgs.NET_CACHE_BREAK.said(before=48213, after=1024, drop=0.98, idle=312), debug=False,
+               fallback=False)
+    stage.item(msgs.DEMO_NET_DEBUG)
+    with _settings.sampling(DEBUG=True):
+        for line in (msgs.NET_CONNECTING.said(url="https://api.anthropic.com/v1/messages"),
+                     msgs.NET_CONNECTED.said(host="api.anthropic.com", ms=182),
+                     network_display.LabelledLine("summary", msgs.NET_ROLE_CONNECTED.said(
+                         role="summary", host="api.anthropic.com", ms=96))):
+            stage.emit("network", line=line, debug=True, fallback=False)
     stage.item(msgs.DEMO_RETRIES)
     timeout = httpx2.ReadTimeout("read timed out", request=httpx2.Request("POST", "https://api.anthropic.com/v1/messages"))
     stage.emit("retry_wait", n=1, attempts=5, delay=2.0, error=timeout, label="")
@@ -629,7 +588,7 @@ def draw_notices(stage: Stage) -> None:
 
 def _call_stats(stage: Stage, label: str) -> None:
     stage.emit("call_stats", label=label, elapsed_s=8.42, finish="tool_calls", tool_calls=3, tokens=1210,
-               first_token_s=0.81, generation_s=2.4, prompt_tokens=48213, cached_tokens=41002, trace=None, suppressed=False)
+               first_token_s=0.81, generation_s=2.4, prompt_tokens=48213, cached_tokens=41002, debug=True, suppressed=False)
 
 
 _SECTION = re.compile(r"^# --- (.+?) -+$")
@@ -970,7 +929,7 @@ def draw(stage: Stage, groups: Iterable[str], *, interactive: bool) -> None:
     if interactive:
         defaults = keys.default_keymap()
         stage.say(msgs.DEMO_HINT.with_keymap(stage.keymap or defaults, defaults))
-    with _settings.drawing_samples():
+    with _settings.sampling(DEBUG=False):
         for name in groups:
             group = GROUPS[name]
             stage.group(name, group.about)
@@ -981,7 +940,7 @@ def draw(stage: Stage, groups: Iterable[str], *, interactive: bool) -> None:
 def render(groups: Iterable[str], settings: dict, *, columns: int | None = None,
            keymap: keys.Keymap | None = None) -> tuple[str, Stage]:
     """``groups`` drawn into a scrollback no screen shows: its text, with
-    the colour escapes a terminal gets and all folded details expanded,
+    the colour escapes a terminal gets,
     and the stage it was drawn on."""
     scrollback = screen_scrollback.Scrollback()
     scrollback.lines_max = 0
@@ -989,15 +948,13 @@ def render(groups: Iterable[str], settings: dict, *, columns: int | None = None,
     app = Unseen(columns or text_layout.terminal_width())
     stage = Stage(scrollback, Now(), app, settings, keymap)
     installed = network_display.installed_sink
-    network_display.install_sink(network_display.NetSink(
-        level=lambda: _settings.knob(settings, "NET_DISPLAY"), emit=lambda line: print(line, flush=True)))
+    network_display.install_sink(lambda line: print(line, flush=True))
     try:
         with screen.capture_stdio(stage.pane):
             draw(stage, groups, interactive=False)
     finally:
         network_display.install_sink(installed)
     scrollback.flush()
-    scrollback.toggle_all(False)
     return scrollback.text + "\n", stage
 
 

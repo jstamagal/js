@@ -106,5 +106,4 @@ def tools() -> tuple[Tool, ...]:
         for name, kind in (("command", "string"), ("timeout", "number"))
     }
     return (Tool("pi_bash", load_description("pi_bash"), bash, params, required=("command",),
-                 presentation=Presentation(key=("command",), body="command", lexer="bash",
-                                           kind="command", result="command", counts=command_counts, live=True)),)
+                 presentation=Presentation(key=("command",), body="command", lexer="bash", result="command", counts=command_counts, live=True)),)

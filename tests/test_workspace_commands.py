@@ -253,7 +253,7 @@ def test_cd_into_a_jail_hidden_path_is_refused(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(jail, "ACTIVE",
                         jail.Jail(root=root, bwrap="bwrap", private=tmp_path / "private"))
     jail.active().add(jail.Bind(hidden, "rw"))
-    cfg = Config(model="echo", trace=False, session_file=tmp_path / "chat.jsonl",
+    cfg = Config(model="echo", session_file=tmp_path / "chat.jsonl",
                  settings={"JAIL_HIDE": [str(hidden)]})
     state = repl_state.ReplState(settings={"JAIL_HIDE": [str(hidden)]})
 

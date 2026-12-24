@@ -113,7 +113,7 @@ just test-cli                 # -p mode + REPL harness
 
 ```bash
 uv run --extra test python defaults/lib/skills/js-repl-screen/examples/drive_repl_pty.py
-uv run --extra test python defaults/lib/skills/js-repl-screen/examples/drive_repl_pty.py --rows 30 --cols 100 "/set TOOL_DISPLAY 2" hello
+uv run --extra test python defaults/lib/skills/js-repl-screen/examples/drive_repl_pty.py --rows 30 --cols 100 "/debug on" hello
 ```
 
 It takes about 2-3 s and needs no network or credentials. To check cell

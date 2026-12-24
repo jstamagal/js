@@ -7,10 +7,7 @@ from collections.abc import Iterator
 from typing import Any
 
 from .control_sequences import clean
-from .display import agent_speaker, hang, user_line
 from .history_record import author, said
-from .rich_text import render_markdown
-from .text_layout import wrap_words
 
 
 def content_text(content: Any) -> str:
@@ -34,14 +31,11 @@ def _call_args(call: dict) -> tuple[str, dict]:
     return str(function.get("name") or "?"), args if isinstance(args, dict) else {}
 
 
-def resume_parts(messages: list[dict], count: int, *, width: int,
-                 markdown: bool = True) -> Iterator[tuple[str, Any]]:
+def resume_parts(messages: list[dict], count: int) -> Iterator[tuple[str, Any]]:
     """The last `count` exchanges of `messages` in the order a turn drew
-    them: ("text", rendered) for the user's line (`user_line`) and the answer
-    hung off the agent's mark as Markdown at `width` (plain text when
-    `markdown` is off), ("call", (name, args, result)) for each tool call,
-    result None when none came back. An exchange starts at a user message
-    that was not steered into a turn. What js or an agent wrote (`author`) is
+    them: ("user", text), ("reasoning", text), ("answer", text) and ("call",
+    (name, args, result)), result None when none came back. An exchange starts
+    at a user message that was not steered into a turn. What js or an agent wrote (`author`) is
     not drawn: the turn did not show it either."""
     messages = [message for message in messages if not message.get("resume_nudge")]
     starts = [i for i, message in enumerate(messages)
@@ -56,12 +50,12 @@ def resume_parts(messages: list[dict], count: int, *, width: int,
         text = clean(content_text(said(message))).strip("\n")
         if role == "user":
             if author(message) is None:
-                yield "text", user_line(text)
+                yield "user", text
         elif role == "assistant":
+            if message.get("reasoning_content"):
+                yield "reasoning", message["reasoning_content"]
             if text.strip():
-                mark, indent = agent_speaker()
-                body = render_markdown(text, width - indent) if markdown else wrap_words(text, width - indent) + "\n"
-                yield "text", hang(body, mark, indent)
+                yield "answer", text + "\n"
             for call in message.get("tool_calls") or []:
                 name, args = _call_args(call)
                 result = results.get(call.get("id"))

@@ -30,7 +30,7 @@ Paths below are relative to the js checkout. Line numbers drift, but names don't
 | 3 | Apply login defaults and overrides, build the frozen `ModelRequest` | `login_defaults.for_turn`, `runtime._turn_request` |
 | 4 | Narrow the registry (`tool_ceiling`, alias profile), build `TurnConvo`, start an MCP host if the turn owns one, then `runnable` and `lazy_surface` | `run_turn_async` |
 | 5 | Copy this turn's settings onto the ToolContext | `runtime._prepare_turn_context` → `turn_settings.install` |
-| 6 | `turn_start` event; run line when TRACE is on; inside the `try`, restore the saved lazy tool surface | `TurnEvents.start`, `runtime._trace_banner`, `turn_surface.SurfaceJournal.restore` |
+| 6 | `turn_start` event; run line (drawn while DEBUG is on); inside the `try`, restore the saved lazy tool surface | `TurnEvents.start`, `runtime._trace_banner`, `turn_surface.SurfaceJournal.restore` |
 | 7 | Loop `while True`: the turn ends when the model stops, never on a count | `run_turn_async` |
 | 8 | Model call: budget check (compaction), stream, retries, overflow / cap / reasoning / image recovery | `turn_call.ModelCaller.call`, `turn_budget.TurnBudget.fit` |
 | 9 | Record the assistant message: drop cut-off tool args, normalize the batch, append to history + SDK convo, `response` event | `runtime._record_assistant`, `tool_calls.normalize_tool_call_batch` |
@@ -148,10 +148,10 @@ Deep dive, including caps, error streaks and read coverage: [references/tool-dis
 - **`--debug-file PATH`** is the only place requests are written: full request
   dumps (system prompt and tool schemas once per turn, then only new messages)
   and every telemetry record as a `FLIGHT {json}` line. Under `-p` it also gets
-  the concise trace and the answer.
+  the rows of the tool calls and the answer.
 - `--debug` shows every tool call, request and thought whole, under `-p` with
-  the answer live on stdout, and writes no file; it can't be combined with `--debug-file`. `TRACE`
-  (default on) prints the run line and the tool exchanges.
+  the answer live on stdout, and writes no file; it can't be combined with `--debug-file`. `DEBUG`
+  is the same switch as a setting, `/debug` in the REPL.
 
 Failures of a chat: `jq -c 'select(.kind=="mark") | .marker | select(startswith("event:")) | .[6:] | fromjson' <chat>/session.jsonl`.
 Everything else: [references/events-and-tracing.md](references/events-and-tracing.md).

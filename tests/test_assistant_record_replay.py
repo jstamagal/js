@@ -350,7 +350,7 @@ def _observe(name: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Obse
 
     messages: list[dict] = [{"role": "user", "content": "go"}]
     one_turn(cfg, SYSTEM, messages, runtime.Telemetry(None), tool_context=context,
-                     trace_override=False, suppress_output=True)
+                     trace=False, suppress_output=True)
     [convo] = convos
     live_bodies = list(endpoint.bodies)
 

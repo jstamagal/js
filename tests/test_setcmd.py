@@ -325,5 +325,5 @@ def test_a_config_takes_a_display_setting_and_map_contents(tmp_path):
 
     from turn_driver import config
 
-    store = {"TRACE": True, "EXTRA_PARAMS": {"a": {"b": 1}}, "CONTEXT_SIZE_PER_MODEL": {"x/y": 9}}
+    store = {"DEBUG": True, "EXTRA_PARAMS": {"a": {"b": 1}}, "CONTEXT_SIZE_PER_MODEL": {"x/y": 9}}
     assert replace(config(tmp_path), settings=store).settings == store

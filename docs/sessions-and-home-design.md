@@ -227,8 +227,7 @@ own: how a turn ends belongs in the operator's prompt files.
 
 ## 5. Display
 
-- The per-turn `run model=… provider=…` header stays.
-- `NET_DISPLAY` default stays 2; `set NET_DISPLAY 1` in jsrc shows failures only.
+- The per-turn `run model=… provider=…` header shows while `DEBUG` is on.
 - Bug (js-1g1.9, fixed): the last block of a streamed answer showed garbled
   ("reseat607:00scaed if width stays x4.glips smack", 2026-09-29,
   session `20260929T101208214271Z-acc53bcfc3ea7213`). The stray characters

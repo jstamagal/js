@@ -51,15 +51,15 @@ def test_parse_extra_arg_splits_dotted_key_and_coerces_int():
 def test_parse_extra_arg_coerces_registered_values():
     # Exact registered keys use registry coercion, including string/null semantics.
     assert setting_layers.parse_extra_arg("COMPACTION_CHARS_PER_TOKEN=4.5")[1] == 4.5
-    assert setting_layers.parse_extra_arg("TRACE=off")[1] is False
-    assert setting_layers.parse_extra_arg("TRACE=on")[1] is True
+    assert setting_layers.parse_extra_arg("DEBUG=off")[1] is False
+    assert setting_layers.parse_extra_arg("DEBUG=on")[1] is True
     assert setting_layers.parse_extra_arg("COMPACTION_HINT_COMMAND=null")[1] == "null"
     assert setting_layers.parse_extra_arg("MODEL=some-model")[1] == "some-model"
 
 
 @pytest.mark.parametrize(
     "raw",
-    ["TRACE=maybe", "FETCH_TIMEOUT=abc", "COMPACTION_WARN_AT=abc"],
+    ["DEBUG=maybe", "FETCH_TIMEOUT=abc", "COMPACTION_WARN_AT=abc"],
 )
 def test_extra_registered_scalar_keys_use_registry_validation(raw):
     key = raw.split("=", 1)[0]

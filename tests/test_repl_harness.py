@@ -46,7 +46,6 @@ def make_cfg(tmp_path: Path) -> Config:
         max_bash_output_bytes=65536,
         max_tool_result_bytes=65536,
         fetch_timeout_s=5,
-        trace=False,
         history_file=tmp_path / ".js" / "var" / "sessions" / "repl-agent" / ".history",
         sessions_dir=tmp_path / ".js" / "var" / "sessions" / "repl-agent",
         session_file=tmp_path / ".js" / "var" / "sessions" / "repl-agent" / "repl" / "session.jsonl",
@@ -279,16 +278,16 @@ def test_repl_input_hook_dispatches_before_run_turn(monkeypatch, tmp_path):
     cfg = make_cfg(tmp_path)
     cfg.prompts_dir.mkdir(parents=True)
     (cfg.prompts_dir / "01-prompt.md").write_text("SYSTEM\n", encoding="utf-8")
-    trace_overrides: list[bool] = []
+    debugging: list[bool] = []
 
-    def run_turn_stub(*args, **kwargs):
-        trace_overrides.append(kwargs["trace_override"])
+    def run_turn_stub(cfg_arg, *args, **kwargs):
+        debugging.append(cfg_arg.settings["DEBUG"])
 
     monkeypatch.setattr(cli.runtime, "run_turn_async", turn_stub(run_turn_stub))
 
-    run_async(monkeypatch, cfg, ["/on input set TRACE on", "hello", "exit"], wait=True)
+    run_async(monkeypatch, cfg, ["/on input set DEBUG on", "hello", "exit"], wait=True)
 
-    assert trace_overrides == [True]
+    assert debugging == [True]
 
 
 def test_repl_input_hook_does_not_drop_existing_sampling_override(monkeypatch, tmp_path):
@@ -535,20 +534,20 @@ def test_repl_set_reasoning_effort_clear_via_dash_key_restores_the_default(monke
     assert seen == [(default, default)]
 
 
-def test_repl_set_runtime_trace_updates_turn_config(monkeypatch, tmp_path):
-    cfg = replace(make_cfg(tmp_path), trace=False)
+def test_repl_set_debug_updates_turn_config(monkeypatch, tmp_path):
+    cfg = replace(make_cfg(tmp_path))
     cfg.prompts_dir.mkdir(parents=True)
     (cfg.prompts_dir / "01-prompt.md").write_text("SYSTEM\n", encoding="utf-8")
-    traces: list[bool] = []
+    debugging: list[bool] = []
 
     def run_turn_stub(cfg_arg, *args, **kwargs):
-        traces.append(cfg_arg.trace)
+        debugging.append(cfg_arg.settings["DEBUG"])
 
     monkeypatch.setattr(cli.runtime, "run_turn_async", turn_stub(run_turn_stub))
 
-    run_async(monkeypatch, cfg, ["/set TRACE on", "hello", "exit"], wait=True)
+    run_async(monkeypatch, cfg, ["/set DEBUG on", "hello", "exit"], wait=True)
 
-    assert traces == [True]
+    assert debugging == [True]
 
 
 def test_repl_set_provider_extra_reaches_model_params(monkeypatch, tmp_path):

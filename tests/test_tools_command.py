@@ -96,7 +96,7 @@ def chat(tmp_path, monkeypatch):
             monkeypatch.setattr(runtime.model_client, "stream_model_async", stream)
             one_turn(cfg, "system", [{"role": "user", "content": "hi"}], runtime.Telemetry(None, sink=sink),
                      tool_registry=self.state.tool_registry, tool_context=ToolContext(cwd=tmp_path),
-                     trace_override=True)
+                     trace=True)
             [fields] = [dict(event.fields)["fields"] for event in sink.events if event.name == "run_line"]
             [count] = [int(bit.partition("=")[2]) for bit in fields if bit.startswith("tools=")]
             return count, seen[0]

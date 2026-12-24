@@ -1,5 +1,5 @@
 """The demo draws one of everything js draws, through the code a chat
-draws with: every message, every stock tool at each TOOL_DISPLAY level,
+draws with: every message, every stock tool,
 every colour, every display setting and every event the console draws; in
 the theme and settings in force; in a window of the REPL screen that a
 changed /fset redraws and `q` closes, and printed by `js demo`."""
@@ -45,17 +45,15 @@ def test_every_message_entry_is_drawn_under_its_section():
     assert sorted(placed) == sorted(msgs.ENTRIES)
 
 
-def test_every_stock_tool_is_drawn_at_each_tool_display_level():
+def test_every_stock_tool_is_drawn():
     _text, stage = _render("tools")
 
-    names = {tool.name for tool in stock_tools()}
-    for level in (1, 2, 3):
-        assert stage.drawn[f"tools {level}"] == names
+    assert stage.drawn["tools"] == {tool.name for tool in stock_tools()}
 
 
-def test_each_level_is_drawn_as_itself_whatever_the_operators_own_level():
+def test_each_look_is_drawn_as_itself_whatever_the_operators_own_is():
     alone, _stage = _render("tools")
-    settings.bind_screen_settings({"TOOL_DISPLAY": 1})
+    settings.bind_screen_settings({"DEBUG": True})
     assert _render("tools")[0] == alone
 
 
@@ -87,13 +85,13 @@ def test_every_colour_entry_and_palette_slot_is_drawn():
 
 
 def test_every_display_setting_is_listed_with_its_value():
-    text, _stage = _render("colors", TOOL_PREVIEW_LINES=7)
+    text, _stage = _render("colors", SHELL_LIVE_LINES_MAX=7)
 
     plain = SGR.sub("", text)
     for spec in settings.REGISTRY:
         if settings.is_display(spec.key):
             assert re.search(rf"\b{spec.key}\b", plain), spec.key
-    assert re.search(r"\bTOOL_PREVIEW_LINES\s+7\b", plain)
+    assert re.search(r"\bSHELL_LIVE_LINES_MAX\s+7\b", plain)
 
 
 def test_each_sample_result_reads_as_its_tool_reads_a_result():
@@ -189,7 +187,7 @@ def test_split_sample_renders_at_low_window_limits(limit):
     assert all(agent in SGR.sub("", text) for agent in ("explore", "review", "theme"))
 
 
-def test_js_demo_prints_folded_details_without_interactive_controls(capsys):
+def test_js_demo_prints_both_looks_without_interactive_controls(capsys):
     assert demo_cli.main([]) == 0
 
     printed = capsys.readouterr().out
@@ -197,8 +195,8 @@ def test_js_demo_prints_folded_details_without_interactive_controls(capsys):
     assert catalog and "a group name shows one group" in samples
     assert "a group name shows one group" not in demos
     assert "to expand" not in demos
-    assert demos.count("The operator wants every row") == 3
-    assert "test_demo.py::test_40 PASSED" in demos
+    # Hidden before the answer in the calm look, and shown while debugging.
+    assert demos.count("The operator wants every row") == 1
 
 
 @pytest.mark.parametrize("destination", [".", "missing/demo.ansi", "~js-no-such-user/demo.ansi"])

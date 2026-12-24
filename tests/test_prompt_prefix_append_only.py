@@ -83,7 +83,6 @@ def _cfg(tmp_path, port: int, model: str) -> Config:
         max_bash_output_bytes=100000,
         max_tool_result_bytes=100000,
         fetch_timeout_s=1,
-        trace=False,
         history_file=tmp_path / "history.jsonl",
         sessions_dir=tmp_path,
         session_file=tmp_path / "session.jsonl",

@@ -24,6 +24,7 @@ from . import (
     console,
     context_budget,
     context_window,
+    display,
     events as event_mod,
     held,
     history_record,
@@ -277,7 +278,8 @@ def _trace_banner(telemetry: Telemetry, request: ModelRequest, context: ToolCont
     bits.append(f"first_byte_timeout={_seconds(clocks.first_byte)}")
     bits.append(f"vision={'on' if context.vision_enabled else 'off'}")
     bits.append(f"tools={len(specs)}")
-    console.emit_event(telemetry, "run_line", fields=bits)
+    console.emit_event(telemetry, "run_line", fields=bits,
+                       debug=display.debugging(getattr(context.config, "settings", None)))
 
 
 def _note_user_skill(messages: list[dict], registry: ToolRegistry) -> None:
@@ -528,7 +530,7 @@ async def _take_steer(steer: Callable[[], dict | None | Awaitable[dict | None]],
 
 async def run_turn_async(cfg: Config, system: str, messages: list[dict],
              telemetry: Telemetry,
-             trace_override: bool | None = None,
+             trace: bool = True,
              reasoning_effort_override: str | None | object = _UNSET,
              max_output_override: int | None | object = _UNSET,
              tool_registry: ToolRegistry | None = None,
@@ -635,11 +637,6 @@ async def run_turn_async(cfg: Config, system: str, messages: list[dict],
             mcp_host.tool_context = active_context
         events.start(len(messages))
 
-        # TRACE holds for the whole turn: whether it draws its exchanges at all.
-        # Without an override it is the operator's TRACE as the turn starts, when
-        # one is bound, else the turn's own.
-        trace = (trace_override if trace_override is not None
-                 else _settings.display_value({"TRACE": cfg.trace}, "TRACE") is True)
         resolve_window = functools.partial(context_window.resolve_context_window, model, provider_id, request.base_url)
 
         sink = StreamSink(telemetry, turn_status, events, settings=getattr(cfg, "settings", None),
@@ -668,8 +665,12 @@ async def run_turn_async(cfg: Config, system: str, messages: list[dict],
         net_role_token = stream_transport.set_role(
             active_context.net_label, agent=cfg.agent_id, status=turn_status, retries=True,
         )
-        net_output_token = stream_transport.set_output(
-            lambda level, line, fallback: console.emit_event(telemetry, "network", level=level, line=line, fallback=fallback))
+
+        def say_network(line: Any, debug: bool, fallback: bool) -> None:
+            if not debug or display.debugging(getattr(cfg, "settings", None)):
+                console.emit_event(telemetry, "network", line=line, debug=debug, fallback=fallback or debug)
+
+        net_output_token = stream_transport.set_output(say_network)
         usage_token = usage_mod.start(usage_mod.Meter(
             (usage_mod.session_key(getattr(cfg, "session_file", None), active_context),
              *getattr(active_context, "usage_chain", ())),

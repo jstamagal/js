@@ -11,7 +11,7 @@ from dataclasses import dataclass
 import ai
 import httpx2
 
-from . import fset, messages as msgs, output, provider_errors, routing
+from . import display, fset, messages as msgs, provider_errors, routing
 from .text_bytes import elide
 
 
@@ -32,24 +32,26 @@ class LabelledLine:
     line: object
 
 
-def draw(level: int, line: str, *, fallback: bool = False) -> None:
-    """Draw a network notice through the installed channel or its stderr fallback."""
+def draw(line: str, *, debug: bool = False, fallback: bool = False) -> None:
+    """Draw a network notice through the installed channel or its stderr
+    ``fallback``; one marked ``debug``, of no turn's, only while DEBUG is on."""
+    if debug and not fallback and not display.debugging():
+        return
     sink = installed_sink
     if sink is None and fallback:
         print(msgs.for_stream(_net_line(line), sys.stderr), file=sys.stderr)
-    elif sink is not None and (net_level() or 0) >= level:
+    elif sink is not None:
         try:
-            sink.emit(_net_line(line))
+            sink(_net_line(line))
         except Exception:  # noqa: BLE001 — a display failure never fails the request
             pass
 
 
 def always(line: object) -> None:
-    """Draw a notice whatever NET_DISPLAY says: through the installed channel,
-    else on stderr."""
+    """Draw a notice through the installed channel, else on stderr."""
     sink = installed_sink
     if sink is not None:
-        sink.emit(_net_line(line))
+        sink(_net_line(line))
     else:
         print(msgs.for_stream(_net_line(line), sys.stderr), file=sys.stderr, flush=True)
 
@@ -235,28 +237,10 @@ def error_text(e: BaseException) -> str:
     return msgs.ERROR_OF_KIND.said(kind=type(e).__name__, error=said)
 
 
-@dataclass(frozen=True)
-class NetSink:
-    """Where network lines go and how many of them: `level()` is read live."""
-
-    level: Callable[[], int]
-    emit: Callable[[str], None]
+# Where network lines go: the REPL's scrollback; None is stderr.
+installed_sink: Callable[[str], None] | None = None
 
 
-installed_sink: NetSink | None = None
-
-
-def install_sink(sink: NetSink | None) -> None:
+def install_sink(sink: Callable[[str], None] | None) -> None:
     global installed_sink
     installed_sink = sink
-
-
-def net_level() -> int | None:
-    """The live NET_DISPLAY level while a sink is installed, else None."""
-    if installed_sink is None:
-        return None
-    try:
-        return int(installed_sink.level())
-    except Exception as exc:  # noqa: BLE001 — a bad setting silences the channel, never the turn
-        output.failed_once("NET_DISPLAY level", exc)
-        return 0

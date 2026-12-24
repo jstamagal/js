@@ -16,7 +16,7 @@ def test_replacing_telemetry_builds_sinks_for_the_replacement():
     old, new = [], []
 
     def pane(chunks):
-        return SimpleNamespace(reply=lambda markdown: SimpleNamespace(
+        return SimpleNamespace(reply=lambda markdown, thought: SimpleNamespace(
             speaker=lambda *args: None, chunk=chunks.append))
 
     original = runtime.Telemetry(None, pane=pane(old))
@@ -35,17 +35,17 @@ def test_custom_sink_receives_retry_and_network_lines_without_using_the_screen(m
     from js import retry, runtime, stream_transport
 
     screen = []
-    monkeypatch.setattr(network_display, "installed_sink", network_display.NetSink(lambda: 3, screen.append))
+    monkeypatch.setattr(network_display, "installed_sink", screen.append)
 
     def respond(**kwargs):
         retry.announce(1, retry.Budget.from_settings({}), 10, ValueError("offline failure"))
-        stream_transport.say_or_print(1, "offline diagnostic")
+        stream_transport.say_or_print("offline diagnostic")
         kwargs["on_text"]("answer")
         return _reply("answer")
 
     monkeypatch.setattr(runtime.model_client, "stream_model_async", respond)
     sink = _Sink()
-    _run(_offline_config(tmp_path, trace=True, settings={}), tmp_path, sink, "hello")
+    _run(_offline_config(tmp_path, settings={}), tmp_path, sink, "hello")
 
     assert screen == []
     assert len(sink.named("network")) == 1
@@ -53,8 +53,8 @@ def test_custom_sink_receives_retry_and_network_lines_without_using_the_screen(m
     assert capsys.readouterr() == ("", "")
 
 
-def _offline_config(tmp_path, *, trace: bool, settings: dict):
-    return config(tmp_path, settings, model="offline-model", trace=trace)
+def _offline_config(tmp_path, *, settings: dict):
+    return config(tmp_path, settings, model="offline-model")
 
 
 def _reply(text="", tool_calls=(), reasoning=""):
@@ -113,7 +113,7 @@ def test_a_turn_with_its_own_sink_gets_every_visible_thing_as_fields_and_prints_
 
     monkeypatch.setattr(runtime.model_client, "stream_model_async", after_loading(respond, "read"))
     sink = _Sink()
-    _run(_offline_config(tmp_path, trace=True, settings={"REASONING_DISPLAY": 2}), tmp_path, sink, "read notes.txt")
+    _run(_offline_config(tmp_path, settings={"DEBUG": True}), tmp_path, sink, "read notes.txt")
 
     shown = capsys.readouterr()
     assert (shown.out, shown.err) == ("", "")

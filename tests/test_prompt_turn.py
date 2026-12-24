@@ -6,7 +6,6 @@ from unittest.mock import AsyncMock
 
 import ai
 import ai.types.usage
-from repl_driver import turn_stub
 from test_agent_messages import _agent, _model
 from turn_driver import js, reply
 
@@ -75,18 +74,3 @@ def test_the_check_after_the_turn_reads_the_window_context_size_per_model_sets(t
               "--extra", "COMPACTION_KEEP_RECENT_TOKENS=1", "--extra", "COMPACTION_MIN_SAVINGS_TOKENS=1",
               "-p", "look") == 0
     assert compact.await_count == 1
-
-
-def test_a_debug_file_run_traces_its_turn(tmp_path, monkeypatch):
-    _agent(tmp_path, monkeypatch, {})
-    monkeypatch.setenv("JS_TRACE", "off")
-    traced: list[bool] = []
-
-    def turn(cfg, system, messages, telemetry, **kwargs):
-        traced.append(kwargs["trace_override"])
-        messages.append({"role": "assistant", "content": "done"})
-
-    monkeypatch.setattr(runtime, "run_turn_async", turn_stub(turn))
-    assert js(monkeypatch, "-n", "-p", "look") == 0
-    assert js(monkeypatch, "-n", "--debug-file", str(tmp_path / "trace.log"), "-p", "look") == 0
-    assert traced == [False, True]
