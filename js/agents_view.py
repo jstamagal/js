@@ -546,15 +546,3 @@ def _fragments(row: str) -> list[tuple[str, str]]:
     background: a "default background" in it would punch through the pane."""
     return [(" ".join(part for part in style.split() if part not in ("bg:ansidefault", "bg:default")), text)
             for style, text, *_ in to_formatted_text(ANSI(row))] or [("", "")]
-
-
-def find(handle: str, jobs: list[TaskJob]) -> TaskJob | Worker | None:
-    """The job or subagent ``handle`` names among ``jobs``' trees."""
-    for job in jobs:
-        for each in job.subtree_jobs():
-            if each.id == handle:
-                return each
-            for worker in each.workers:
-                if worker.handle == handle:
-                    return worker
-    return None

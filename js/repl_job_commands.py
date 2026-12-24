@@ -37,7 +37,7 @@ def _cmd_cancel(arg: str, state: ReplState, cfg: Config) -> Outcome:
             msgs.say(msgs.NO_QUEUED_PROMPTS)
         return None
     if arg:
-        if agents_view.find(arg, task_jobs.jobs(runtime.T.STOCK_CONTEXT.task_owner)) is not None:
+        if task_jobs.find_worker(arg, runtime.T.STOCK_CONTEXT.task_owner)[0] is not None:
             return _cmd_jobs(f"stop {arg}", state, cfg)
         if not arg.isdigit():
             return msgs.USAGE.said(usage="/cancel [id | queued]. Bare cancels the active turn.")
@@ -104,7 +104,8 @@ def _cmd_jobs(arg: str, state: ReplState, cfg: Config) -> Outcome:
         if len(words) < 2 or (op == "send" and len(words) < 3):
             return msgs.USAGE.said(usage=msgs.JOBS_USAGE.words())
         handle = words[1]
-        target = agents_view.find(handle, task_jobs.jobs(context.task_owner))
+        job, worker = task_jobs.find_worker(handle, context.task_owner)
+        target = worker if "." in handle else job
         if target is None:
             msgs.say(msgs.AGENTS_NO_SUCH, handle=handle)
             return None
