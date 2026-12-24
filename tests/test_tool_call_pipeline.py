@@ -10,7 +10,7 @@ from __future__ import annotations
 import pytest
 from turn_driver import config, run
 
-from js import tool_calls
+from js import snippets, tool_calls
 from js.text_bytes import byte_size
 from js.toolkit import subagents
 from js.toolkit.core import Tool
@@ -148,22 +148,24 @@ def test_a_repeated_error_steers_once_and_never_ends_the_turn(tmp_path, monkeypa
 
 @pytest.mark.parametrize("kind", KINDS)
 def test_the_same_call_made_again_and_again_is_told_so_and_still_runs(tmp_path, monkeypatch, kind):
+    monkeypatch.setattr(tool_calls, "REPEAT_REMINDED_AT", {3, 5})
     ran: list[str] = []
     same = [[(f"c{n}", "probe", '{"mode": "ok"}' if n % 2 else '{"mode":"ok"}')] for n in range(1, 10)]
     batches = [*same[:4], [("other", "probe", '{"mode":"other"}')], *same[4:]]
     _, messages = _run(tmp_path, monkeypatch, _registry(kind, monkeypatch, ran), batches)
     assert len(ran) == 10
     results = {message["tool_call_id"]: message["content"] for message in messages if message["role"] == "tool"}
-    told = [call_id for call_id, result in results.items() if "times in a row" in result]
+    told = [call_id for call_id, result in results.items() if result != "fine"]
     # A different call starts the run over: c5 is the first again.
     assert told == ["c3", "c7", "c9"]
-    assert results["c3"].startswith("fine\n\n<js-reminder>")
-    assert "probe call, with the same arguments, 3 times in a row" in results["c3"]
-    assert "5 times in a row" in results["c9"]
+    for call_id, count in (("c3", 3), ("c7", 3), ("c9", 5)):
+        assert results[call_id].startswith("fine")
+        assert snippets.render("repeated-tool-call", TOOL="probe", COUNT=count) in results[call_id]
     assert messages[-1] == {"role": "assistant", "content": "done"}
 
 
-def test_a_run_of_one_call_is_told_at_three_five_and_eight():
+def test_a_run_of_one_call_is_told_at_three_five_and_eight(monkeypatch):
+    monkeypatch.setattr(tool_calls, "REPEAT_REMINDED_AT", {3, 5, 8})
     repeats = tool_calls.RepeatedCalls()
     told = [n for n in range(1, 13) if repeats.reminder("read", '{"path": "a", "n": 1}' if n % 2 else '{"n":1,"path":"a"}')]
     assert told == [3, 5, 8]

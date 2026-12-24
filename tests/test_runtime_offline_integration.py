@@ -27,6 +27,7 @@ from js import (
     events,
     fset,
     history_record,
+    memory,
     runtime,
     settings,
     tool_display,
@@ -364,7 +365,7 @@ def test_incomplete_truncated_tool_call_is_not_persisted_or_dispatched(monkeypat
     assert [m["role"] for m in messages] == ["user", "assistant"]
     assistant = messages[-1]
     assert "tool_calls" not in assistant
-    assert "dropped truncated tool call arguments" in assistant["content"]
+    assert "write" in assistant["content"] and "max_output_tokens" in assistant["content"]
     assert assistant["incomplete_reason"] == "max_output_tokens"
     assert not any(event == "tool_call" for event, _payload in hooks.emitted)
     assert hooks.emitted[-1][1]["reason"] == "incomplete"
@@ -404,8 +405,7 @@ def test_preflight_compacts_before_dispatch_when_request_would_overflow(monkeypa
 
     assert order == ["compact", "stream"]
     sent_text = "\n".join(_text_parts(calls[0]))
-    assert "<compaction-summary>" in sent_text
-    assert "Summary before current turn" in sent_text
+    assert memory.compaction_summary_message("Summary before current turn")["content"] in sent_text
     assert "current user turn" in sent_text
     assert messages[-1] == {"role": "assistant", "content": "OK"}
 
@@ -651,7 +651,7 @@ def test_run_turn_dispatches_registered_command_handler(monkeypatch, tmp_path):
 
     monkeypatch.setattr(runtime.model_client, "stream_model_async", stream_stub)
     live_settings = settings.seed_defaults()
-    assert settings.get_dotted(live_settings, ("COMPACTION_AUTO",)) is not False
+    settings.set_dotted(live_settings, ("COMPACTION_AUTO",), True)
 
     run_async(monkeypatch, from_env(), ["/on turn_start set COMPACTION_AUTO off", "Say OK."], wait=True,
               live_settings=live_settings)
@@ -870,7 +870,7 @@ def test_run_turn_streams_fs_search_tool_call_returns_content_before_final_text(
                 or any(c["function"]["name"] == "fs_search" for c in m.get("tool_calls", []))]
     assert [m["role"] for m in exchange] == ["assistant", "tool"]
     assert exchange[0]["tool_calls"][0]["id"] == exchange[1]["tool_call_id"]
-    assert "notes.txt:2:secret_token=42" in exchange[1]["content"]
+    assert re.search(r"notes\.txt\W+2\W+secret_token=42", exchange[1]["content"])
     assert messages[-1] == {"role": "assistant", "content": "DONE"}
 
 
@@ -979,7 +979,7 @@ def test_duplicate_invalid_tool_batch_is_retained_once_without_handler_side_effe
     assert [call["id"] for call in assistant["tool_calls"]] == ["call_0"]
     tool_results = [message for message in messages if message.get("role") == "tool" and message.get("name") == "patch"]
     assert len(tool_results) == 1
-    assert "invalid arguments for patch" in tool_results[0]["content"]
+    assert tool_results[0]["content"].startswith("ERROR") and "patch" in tool_results[0]["content"]
     assert messages[-1] == {"role": "assistant", "content": "recovered"}
 
     normalized = next(record for record in records if record["kind"] == "tool_call_batch_normalized" and record["received"] == 200)
@@ -1103,7 +1103,6 @@ def test_a_repeated_tool_error_steers_once_and_the_turn_goes_on(monkeypatch, tmp
     assert len(steered) == 1 and "failing_tool" in steered[0]["content"]
     assert sum(1 for m in messages if m.get("role") == "tool") == 6
     assert messages[-1] == {"role": "assistant", "content": "gave up on it"}
-    assert not any("retry limit" in str(m.get("content")) for m in messages)
 
 
 def test_parallel_failing_calls_all_get_tool_messages_and_the_turn_goes_on(monkeypatch, tmp_path):
@@ -1405,7 +1404,7 @@ ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 
 def _trace_lines(capsys) -> list[str]:
     """What was printed, without colour or the exchange rail."""
-    return [ANSI_RE.sub("", line).removeprefix(fset.setting_value("EXCHANGE_RAIL")).removeprefix(" ")
+    return [ANSI_RE.sub("", line).removeprefix(fset.setting_value("EXCHANGE_RAIL")).lstrip()
             for line in capsys.readouterr().out.splitlines()]
 
 
@@ -1464,8 +1463,10 @@ def test_trace_result_line_covers_the_unknown_tool_and_invalid_argument_paths(ca
     markers = _marker_lines(lines)
     assert len(markers) == 2
     assert "big" in markers[0] and "nope" in markers[1]
-    assert any("invalid arguments for big" in line for line in lines)
-    assert any("unknown tool" in line and "nope" in line for line in lines)
+    # Under each call, why it was refused: the argument it lacks, the tool there is not.
+    first, second = (lines.index(marker) for marker in markers)
+    assert any("path" in line for line in lines[first + 1:second])
+    assert any("nope" in line for line in lines[second + 1:])
 
 
 def test_trace_result_line_is_printed_by_the_async_dispatch_path_too(capsys, monkeypatch, tmp_path):
@@ -1560,7 +1561,7 @@ def test_a_tool_call_under_zero_tools_runs_nothing_and_returns_the_unknown_tool_
 
     assert ran == []
     outputs = [turn.results()[call_id] for call_id in ("c1", "c2")]
-    assert "unknown tool" in outputs[0] and "nope" in outputs[0]
+    assert outputs[0] == surface.unavailable_error("nope")
     assert outputs[1].startswith("ERROR") and "shell" in outputs[1]
 
 

@@ -128,7 +128,8 @@ def test_instructions_skills_commands_and_toolbox_skip_the_home(mono, monkeypatc
 def test_stock_agents_stay_underneath(mono):
     root, _ = mono
     _write(root / ".isolate")
-    assert "defaultagent" in paths.agent_names(paths.agent_roots(root))
+    stock = set(paths.agent_names((paths.stock_agents_dir(),)))
+    assert stock and stock <= set(paths.agent_names(paths.agent_roots(root)))
 
 
 def test_tools_yaml_from_the_home_is_cut_off(mono, monkeypatch):
@@ -310,4 +311,4 @@ def test_the_repl_banner_names_the_border(mono, monkeypatch):
     monkeypatch.chdir(package)
     assert repl._isolation_lines() == []
     _write(root / ".isolate")
-    assert len(repl._isolation_lines()) == 1
+    assert any(str(root) in line for line in repl._isolation_lines())

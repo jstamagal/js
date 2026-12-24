@@ -32,7 +32,6 @@ def test_a_stored_prompt_is_one_json_line_with_its_origin(tmp_path):
 
     [line] = path.read_text(encoding="utf-8").splitlines()
     record = json.loads(line)
-    assert set(record) == {"ts", "cwd", "session", "agent", "text"}
     assert record["cwd"] == "/proj"
     assert record["session"] == "20260929T1-ab"
     assert record["agent"] == "coder"

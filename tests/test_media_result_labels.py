@@ -6,6 +6,11 @@ import pytest
 from js import history_record
 
 
+@pytest.fixture(autouse=True)
+def bound(monkeypatch):
+    monkeypatch.setattr(history_record, "MEDIA_LABEL_HEAD_MAX", 120)
+
+
 def _within_bound(label, call_id):
     empty = history_record.media_label(call_id, "")
     return len(label.encode("utf-8")) <= len(empty.encode("utf-8")) + history_record.MEDIA_LABEL_HEAD_MAX

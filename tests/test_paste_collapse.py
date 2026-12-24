@@ -1,4 +1,4 @@
-"""A bracketed paste over 10 lines or 1000 characters shows as one label in
+"""A bracketed paste over the limits the settings give shows as one label in
 the input line, and the line sends the full text."""
 
 from __future__ import annotations
@@ -11,13 +11,28 @@ from prompt_toolkit.history import InMemoryHistory
 from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output import DummyOutput
 
-from js import pastes, prompt_history as ph, screen, settings
+from js import messages as msgs, pastes, prompt_history as ph, screen, settings
 
 START, END = "\x1b[200~", "\x1b[201~"
 
 
+def _limits(lines: int, chars: int) -> dict:
+    """Settings that collapse a paste over ``lines`` lines or ``chars`` characters."""
+    live = settings.seed_defaults()
+    settings.set_dotted(live, ("PASTE_COLLAPSE_LINES",), lines)
+    settings.set_dotted(live, ("PASTE_COLLAPSE_CHARS",), chars)
+    return live
+
+
+def _label(marker: str, **facts: int) -> str:
+    """The label ``marker`` gives the paste kept last."""
+    return marker.format(n=sum(isinstance(part, pastes.Paste) for part in pastes._kept), **facts)
+
+
 def _paste_then_enter(text: str, live_settings: dict | None = None) -> tuple[list[str], str]:
-    """Paste ``text`` into a real screen, press Enter; the lines sent and the scrollback."""
+    """Paste ``text`` into a real screen, press Enter; the lines sent and the
+    scrollback. The limits are 10 lines and 1000 characters unless given."""
+    live_settings = live_settings or _limits(10, 1000)
     lines: list[str] = []
 
     def on_line(line: str) -> None:
@@ -52,8 +67,7 @@ def test_a_paste_over_ten_lines_shows_one_marker_and_sends_the_full_text():
 
     assert lines == [f"see {text}"]
     assert "line 5" not in shown
-    assert "+20 lines]" in shown
-    assert shown.count("[paste #") == 1
+    assert shown.count(_label(msgs.PASTE_MARKER_LINES, lines=20)) == 1
 
 
 def test_a_paste_over_1000_chars_on_one_line_shows_a_char_count_marker():
@@ -62,7 +76,7 @@ def test_a_paste_over_1000_chars_on_one_line_shows_a_char_count_marker():
     lines, shown = _paste_then_enter(text)
 
     assert lines == [f"see {text}"]
-    assert "1500 chars]" in shown
+    assert _label(msgs.PASTE_MARKER_CHARACTERS, value=1500) in shown
     assert "x" * 50 not in shown
 
 
@@ -72,21 +86,17 @@ def test_a_small_paste_goes_in_as_typed():
     lines, shown = _paste_then_enter(text)
 
     assert lines == [f"see {text}"]
-    assert "[paste #" not in shown
+    assert all(line in shown for line in text.split("\n"))
 
 
 def test_limits_come_from_the_settings():
-    live = settings.seed_defaults()
-    settings.set_dotted(live, ("PASTE_COLLAPSE_LINES",), 2)
-    lines, shown = _paste_then_enter("a\nb\nc", live)
+    lines, shown = _paste_then_enter("a\nb\nc", _limits(2, 1000))
     assert lines == ["see a\nb\nc"]
-    assert "+3 lines]" in shown
+    assert _label(msgs.PASTE_MARKER_LINES, lines=3) in shown
 
-    settings.set_dotted(live, ("PASTE_COLLAPSE_LINES",), 0)
-    settings.set_dotted(live, ("PASTE_COLLAPSE_CHARS",), 0)
-    text = "\n".join(str(i) for i in range(50))
-    _lines, shown = _paste_then_enter(text, live)
-    assert "[paste #" not in shown
+    text = "\n".join(f"row {i}" for i in range(50))
+    _lines, shown = _paste_then_enter(text, _limits(0, 0))
+    assert all(line in shown for line in text.split("\n"))
 
 
 def test_carriage_returns_in_a_paste_become_newlines():
@@ -151,6 +161,6 @@ def test_only_the_input_line_collapses_a_paste():
     text = "\n".join(f"line {i}" for i in range(20))
     for name, collapsed in ((DEFAULT_BUFFER, True), (SEARCH_BUFFER, False), ("", False)):
         buffer = Buffer(name=name, multiline=True)
-        pastes.insert(buffer, text, None)
+        pastes.insert(buffer, text, _limits(10, 1000))
         assert (buffer.text != text) == collapsed, name
         assert pastes.expand(buffer.text) == text

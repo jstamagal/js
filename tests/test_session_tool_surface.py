@@ -92,20 +92,22 @@ def test_surface_marks_survive_compaction_but_not_reset(tmp_path):
     memory.append_tool_surface(path, snapshot)
     memory.append_mark(path, 'compaction:' + json.dumps({'summary': 'summary', 'keep_from': 0}))
     assert memory.load_tool_surface(path) == snapshot
-    assert memory.load_replay_messages(path) == [{'role': 'user', 'content': '<compaction-summary>\nsummary\n</compaction-summary>'}]
+    assert memory.load_replay_messages(path) == [memory.compaction_summary_message('summary')]
     memory.append_mark(path, 'session_reset')
     assert memory.load_tool_surface(path) is None
 
 
 def test_unavailable_errors_distinguish_denied_unknown_and_alias(tmp_path, monkeypatch):
     cfg = config(tmp_path, {'TOOL_ALIASES': [{'match': ['offline'], 'aliases': {'shell': 'Run'}}]})
-    expected = {'Run': 'native:shell', 'read': 'not allowed', 'imaginary': 'unknown tool'}
+    expected = {'Run': 'native:shell', 'read': 'read', 'imaginary': 'imaginary'}
     turn = run(tmp_path, monkeypatch, build_default_registry().select(['shell:lazy']),
                [[(name, name, '{}') for name in expected]], cfg=cfg)
     results = turn.results()
     for name, wanted in expected.items():
         assert wanted in results[name]
         assert '<retry>' not in results[name]
+    # A tool the policy denies is not reported as one that does not exist.
+    assert results['read'].replace('read', 'NAME') != results['imaginary'].replace('imaginary', 'NAME')
     assert not any(m.get('steered') for m in turn.messages)
     assert turn.messages[-1]['content'] == 'done'
 
@@ -133,10 +135,13 @@ def test_load_does_not_authorize_sibling_and_next_call_can_recover(tmp_path, mon
     ])
     monkeypatch.setattr(runtime.model_client, 'stream_model_async', lambda **kw: next(responses))
     messages = [{'role': 'user', 'content': 'run'}]
+    registry = build_default_registry().select(['shell:lazy'])
     one_turn(config(tmp_path), 'system', messages, runtime.Telemetry(None),
-                     tool_registry=build_default_registry().select(['shell:lazy']), tool_context=ToolContext(cwd=tmp_path))
+                     tool_registry=registry, tool_context=ToolContext(cwd=tmp_path))
     results = {m['tool_call_id']: m['content'] for m in messages if m.get('role') == 'tool'}
-    assert 'same response' in results['early']
+    # Told to load it, and more than a call with no load beside it is told.
+    assert results['early'].startswith('ERROR') and 'native:shell' in results['early']
+    assert results['early'] != registry.lazy_surface(tmp_path).unavailable_error('shell')
     assert '<retry>' not in results['early']
     assert 'recovered' in results['later']
 
@@ -152,7 +157,7 @@ def test_restored_native_tools_obey_new_alias_profile(tmp_path, monkeypatch):
     monkeypatch.setattr(runtime.model_client, 'stream_model_async', stream)
     one_turn(cfg, 'system', [{'role': 'user', 'content': 'hi'}], runtime.Telemetry(None),
                      tool_registry=build_default_registry().select(['shell:lazy']), tool_context=ToolContext(cwd=tmp_path))
-    assert seen == ['Run', 'tool_discovery']
+    assert sorted(seen) == sorted(['Run', discovery.DISCOVERY_TOOL_NAME])
 
 
 def test_cancelled_mcp_restore_closes_owned_host(tmp_path, monkeypatch):

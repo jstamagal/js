@@ -37,6 +37,7 @@ from js import (
     session_picker,
     session_store,
     session_text,
+    settings,
 )
 from js.session_catalog import first_metadata, record_session_start
 
@@ -44,6 +45,8 @@ ROOT = Path(__file__).resolve().parents[1]
 _ANSI = re.compile(rb"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07|\x1b[=>()][0-9A-Za-z]?")
 STAMP = M.stamp_for("claude-sonnet-5-5", "anthropic", None)
 FRAME_END = "\x1b[?2026l"
+# The REPL asks for bracketed paste as it takes the terminal.
+REPL_UP = "\x1b[?2004h"
 
 
 def _write_session(cwd: Path, agent: str = "defaultagent", words: str = "hello") -> Path:
@@ -109,7 +112,9 @@ class _Pty:
 
 @pytest.fixture
 def home(tmp_path):
-    """Two chats in two directories: `zebra` the older, `mother` the newer."""
+    """Two chats in two directories: `zebra` the older, `mother` the newer.
+    The picker lists the last written first."""
+    settings.bind_live_settings({"SESSION_SORT": "last"})
     zebra = _write_session(tmp_path / "proj" / "zebra", words="the zebra crossing")
     time.sleep(0.01)
     mother = _write_session(tmp_path / "proj" / "mother", agent="research", words="the motherboard died")
@@ -122,7 +127,7 @@ def _pick(*keys: bytes, query: str = "") -> dict:
     drawn, and return the JSON line it printed."""
     terminal = _Pty([str(session_binary.binary()), *session_picker.picker_args(Path.cwd(), query)],
                     stdout=subprocess.PIPE)
-    terminal.wait_for("SESSIONS")
+    terminal.wait_for(FRAME_END, raw=True)
     for key in keys[:-1]:
         # Each key's frame ends with the end of a synchronized update.
         terminal.wait_for(FRAME_END, start=terminal.press(key), raw=True)
@@ -163,13 +168,11 @@ def _js_env(tmp_path: Path) -> dict[str, str]:
 def test_js_session_resumes_the_session_picked_on_the_terminal(home, tmp_path):
     terminal = _Pty([sys.executable, "-m", "js", "-m", "claude-sonnet-5-5", "--session"],
                     env=_js_env(tmp_path), cwd=tmp_path)
-    terminal.wait_for("SESSIONS")
-    for key in b"/zeb":
-        terminal.press(bytes([key]))
-    terminal.wait_for("words zeb")
-    terminal.press(b"\r")
+    terminal.wait_for(FRAME_END, raw=True)
+    for key in b"/zeb\r":
+        terminal.wait_for(FRAME_END, start=terminal.press(bytes([key])), raw=True)
     start = terminal.press(b"\r")
-    terminal.wait_for("❯", start=start)
+    terminal.wait_for(REPL_UP, start=start, raw=True)
     terminal.press(b"\x04")
     assert terminal.finish() == 0
     resumed = _starts(home["zebra"])
@@ -179,14 +182,13 @@ def test_js_session_resumes_the_session_picked_on_the_terminal(home, tmp_path):
 
 def test_slash_session_in_the_repl_hands_over_the_terminal_and_switches(home, tmp_path):
     terminal = _Pty([sys.executable, "-m", "js", "-m", "claude-sonnet-5-5"], env=_js_env(tmp_path), cwd=tmp_path)
-    terminal.wait_for("❯")
+    terminal.wait_for(REPL_UP, raw=True)
     start = terminal.press(b"/session zebra\r")
-    terminal.wait_for("words zebra", start=start)
+    terminal.wait_for(FRAME_END, start=start, raw=True)
     start = terminal.press(b"\r")
-    # js starts again in the chosen session: it says so, then its prompt.
-    said = msgs.RESUMED.text(messages="").split(":")[0]
+    # js starts again in the chosen session, and its screen says so.
+    said = max(msgs.RESUMED.text(messages="\0").split("\0"), key=len).strip()
     terminal.wait_for(said, start=start)
-    terminal.wait_for("❯", start=terminal.drawn.find(said.encode(), start))
     terminal.press(b"\x04")
     assert terminal.finish() == 0
     resumed = _starts(home["zebra"])
@@ -213,13 +215,11 @@ def _repl_cfg(tmp_path, monkeypatch):
 
 
 def test_the_picker_is_given_the_settings_and_the_theme(monkeypatch):
-    from js import settings
-
     settings.bind_live_settings({"SESSION_SORT": "turns", "SESSION_HIDDEN_KINDS": ["empty"]})
     args = session_picker.picker_args("/work", "niri")
     given = json.loads(args[args.index("--settings") + 1])
     assert (given["SESSION_SORT"], given["SESSION_HIDDEN_KINDS"]) == ("turns", ["empty"])
-    assert set(json.loads(args[args.index("--theme") + 1])) == {"accent", "ok", "dim", "warn"}
+    assert set(json.loads(args[args.index("--theme") + 1])) >= {"accent", "ok", "dim", "warn"}
     assert args[args.index("--query") + 1] == "niri" and args[args.index("--home") + 1] == str(paths.home())
 
 
@@ -272,7 +272,7 @@ def test_a_branch_choice_creates_the_branch_in_the_parents_folder(tmp_path):
     start = first_metadata(target.path)
     assert start["branched_from"] == {"session": session_store.link_name(parent.resolve()), "message": first.id}
     assert [m["role"] for m in M.load_replay_messages(target.path)] == ["user"]
-    assert session_text.parse(target.path).text().splitlines()[3].endswith("#0001")
+    assert [row.number for row in session_text.parse(target.path).rows()] == [1]
 
 
 def test_the_switch_reexecs_js_in_the_sessions_dir_with_its_agent(tmp_path, monkeypatch):

@@ -31,7 +31,7 @@ def test_find_uses_files_and_preserves_empty_override(tmp_path, monkeypatch):
     _write(tmp_path / '.js/etc/themes/stock', 'project must not select themes')
     assert paths.find('help/set.txt') == own / 'etc/help/set.txt'
     assert paths.find('help/set.txt').read_text() == ''
-    assert paths.names('themes') == ['own', 'stock']
+    assert sorted(paths.names('themes')) == ['own', 'stock']
     assert paths.find('themes/stock') == stock / 'etc/themes/stock'
     assert paths.find('absent') is None
 

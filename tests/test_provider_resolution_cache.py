@@ -58,7 +58,7 @@ def test_catalog_is_rechecked_after_the_recheck_interval(monkeypatch):
     monkeypatch.setattr(providers, "_dynamic", None)
     reads = _count_calls(monkeypatch, providers.modelsdotdev, "iter_providers")
     providers._catalog_providers()
-    later = time.monotonic() + 3600
+    later = time.monotonic() + providers._CATALOG_RECHECK_S + 1
     monkeypatch.setattr(providers.time, "monotonic", lambda: later)
     providers._catalog_providers()
     assert len(reads) == 2

@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from session_marks import append_compaction_mark
 
-from js import history_record, memory as M, session_text, usage
+from js import history_record, memory as M, session_text, snippets, usage
 
 
 def _assistant_toolcall(cid: str = "tc1") -> dict:
@@ -127,11 +127,11 @@ def test_compaction_keep_from_is_applied_in_post_heal_space(tmp_path: Path):
     M.append_message(f, {"role": "user", "content": "keep-user"})
     M.append_message(f, {"role": "assistant", "content": "keep-assistant"})
     # healed live space: [u1, assistant(tc), synthetic-tool, keep-user, keep-assistant]
-    append_compaction_mark(f, summary="S", keep_from=3)
+    append_compaction_mark(f, summary="EARLIER WORK", keep_from=3)
 
     out = M.load_replay_messages(f)
 
-    assert out[0]["content"] == "<compaction-summary>\nS\n</compaction-summary>"
+    assert out[0] == M.compaction_summary_message("EARLIER WORK") and "EARLIER WORK" in out[0]["content"]
     assert [m.get("content") for m in out[1:]] == ["keep-user", "keep-assistant"]
 
 
@@ -231,7 +231,8 @@ def test_a_result_the_heal_drops_at_a_rollback_is_taken_out_of_retained_messages
 
     assert [m["content"] for m in M.load_replay_messages(f) if m["role"] == "tool"] == ["one"]
     assert [m["content"] for m in M.retained_messages(f) if m["role"] == "tool"] == ["one"]
-    assert [row.outcome for row in session_text.parse(f).rows() if row.role == "tool"] == ["3B"]
+    # The transcript's one result is the first, three bytes long.
+    assert [re.findall(r"\d+", row.outcome) for row in session_text.parse(f).rows() if row.role == "tool"] == [["3"]]
 
 
 def test_restarting_thinking_keeps_steered_attachments_between_completed_rounds():
@@ -255,8 +256,9 @@ def test_restarting_thinking_keeps_steered_attachments_between_completed_rounds(
     assert messages[:3] == prefix
     assert messages[4] is steered
     assert messages[6] is nudge
-    assert json.loads(messages[3]["content"].split("\n", 1)[1]) == first
-    assert json.loads(messages[5]["content"].split("\n", 1)[1]) == second
+    header = snippets.render("flush-context")
+    assert json.loads(messages[3]["content"].removeprefix(header)) == first
+    assert json.loads(messages[5]["content"].removeprefix(header)) == second
     projected = history_record.history_to_ai_messages("", messages, provider_id="anthropic", model_id="m")
     assert projected[4].parts[-1] is attachment
 
@@ -290,7 +292,7 @@ def test_the_history_a_compaction_mark_leaves_is_the_history_replay_rebuilds(tmp
 
     assert list(M.load_replay_messages(f)) == after
     assert [m.get("content") for m in after] == [
-        "<compaction-summary>\nS\n</compaction-summary>", "files", "u2", "a2"]
+        M.compaction_summary_message("S")["content"], "files", "u2", "a2"]
     assert "reasoning_parts" not in after[-1] and "reasoning_parts" in live[-1]
 
 

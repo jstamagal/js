@@ -12,7 +12,7 @@ import pytest
 from prompt_toolkit.output import DummyOutput
 from repl_driver import stub_screen, turn_stub
 
-from js import cli, runtime, screen, screen_scrollback, session_store
+from js import cli, messages as msgs, runtime, screen, screen_scrollback, session_store
 from js.memory import load_replay_messages
 
 SGR = re.compile(r"\x1b\[[0-9;]*m")
@@ -87,6 +87,11 @@ def _session_file(tmp_path):
     return found[0]
 
 
+def _shown_as(message: msgs.Message, field: str) -> str:
+    """A pattern for the line `message` shows, what fills `field` captured."""
+    return re.escape(message.line(colour=False, **{field: "\0"})).replace("\0", "(.+)")
+
+
 def _marks(session_file) -> list[str]:
     marks = []
     for line in session_file.read_text(encoding="utf-8").splitlines():
@@ -123,15 +128,16 @@ def test_resume_notices_and_last_exchanges_are_in_the_scrollback_before_the_prom
     assert cli.main(["--session", session_file.parent.name, "--extra", "RESUME_EXCHANGES=2"]) == 0
 
     shown = seen[0]
-    assert "Model: cliapiproxy/claude-opus-5" in shown
-    assert "Resumed: 8 prior messages" in shown
+    resumed = re.search(_shown_as(msgs.RESUMED, "messages"), shown)
+    assert msgs.RESUMED_MODEL.words(model="cliapiproxy/claude-opus-5") in shown
+    assert resumed and re.search(r"\b8\b", resumed[1])
     # The lines above it name the agent's directory, which may hold any word.
-    shown = shown.split("Resumed")[1]
+    shown = shown[resumed.end():]
     assert "one" not in shown
     for line in ("three", "answer to three", "four", "answer to four"):
         assert line in shown
     assert shown.index("three") < shown.index("answer to three") < shown.index("four") < shown.index("answer to four")
-    assert "Resumed" not in terminal.getvalue()
+    assert resumed[0] not in SGR.sub("", terminal.getvalue())
 
 
 def test_an_empty_session_says_so_in_the_scrollback_unless_new_made_it(monkeypatch, tmp_path):
@@ -147,13 +153,14 @@ def test_an_empty_session_says_so_in_the_scrollback_unless_new_made_it(monkeypat
     _install_screen(monkeypatch, script, terminal)
     assert cli.main(["--session", "nothing-here"]) == 0
 
-    assert "Empty session" in seen[0]
-    assert "Empty session" not in terminal.getvalue()
+    empty = msgs.EMPTY_SESSION.words(path=_session_file(tmp_path))
+    assert empty in seen[0]
+    assert empty not in SGR.sub("", terminal.getvalue())
 
     # /new starts js again on the path of the chat it made.
     fresh = session_store.claim(session_store.folder_for_chat(_session_file(tmp_path)), "repl")
     assert cli.main(["--session", str(fresh)]) == 0
-    assert "Empty session" not in seen[1]
+    assert msgs.EMPTY_SESSION.words(path=fresh) not in seen[1]
 
 
 # --------------------------------------------------------------------------
@@ -190,11 +197,11 @@ def test_quitting_mid_turn_interrupts_it_and_writes_nothing_after_the_screen_clo
     session_file = _session_file(tmp_path)
     assert screens[0].exits == 1
     # After the screen closes the terminal gets js's resume hint and nothing else.
-    [hint] = SGR.sub("", terminal.after_close).splitlines()
-    assert session_file.parent.name in hint
+    hint = re.fullmatch(_shown_as(msgs.RESUME_HINT, "command") + "\n", SGR.sub("", terminal.after_close))
+    assert hint and session_file.parent.name in hint[1]
     shown = SGR.sub("", screens[0].scrollback.text)
     assert "The answer so far" in shown
-    assert "interrupted" in shown.lower()
+    assert msgs.TURN_INTERRUPTED_KEPT.words() in shown
 
     assert "turn_interrupted" in _marks(session_file)
     saved = load_replay_messages(session_file)

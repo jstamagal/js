@@ -16,7 +16,7 @@ from turn_driver import config, reply
 
 from js import runtime
 from js.config import from_env
-from js.toolkit import python_kernel, shell, subagents, terminal
+from js.toolkit import outcome, python_kernel, shell, subagents, terminal
 from js.toolkit.core import MESSAGE_CAME, ToolContext, call_scope
 from js.toolkit.registry import _registry_from_tools
 
@@ -46,6 +46,12 @@ def job_of(context):
     return next(job for job in shell._JOBS.values() if job.owner == context.task_owner)
 
 
+def tells_of_a_running_job(result, context) -> bool:
+    """Whether ``result`` names, by its pid, a job of ``context`` that runs."""
+    return any(job.running() and str(job.process.pid) in result
+               for job in shell._JOBS.values() if job.owner == context.task_owner)
+
+
 def timed(call, *args, **kwargs):
     started = time.monotonic()
     return call(*args, **kwargs), time.monotonic() - started
@@ -57,8 +63,8 @@ def test_it_ends_the_wait_on_a_command_and_not_the_command(context, kill_unfinis
     tell(context, 0.3)
     result, took = timed(shell.shell, "echo begun; sleep 30", timeout=20, context=context)
     assert took < 5
-    assert result.startswith(MESSAGE_CAME) and "begun" in result and "[still running after " in result
-    assert job_of(context).running()
+    assert result.startswith(MESSAGE_CAME) and "begun" in result
+    assert tells_of_a_running_job(result, context)
 
     tell(context, 0.3)
     result, took = timed(shell.shell, action="wait", timeout=20, context=context)
@@ -68,33 +74,33 @@ def test_it_ends_the_wait_on_a_command_and_not_the_command(context, kill_unfinis
 
 def test_a_wait_that_runs_out_is_no_message(context):
     result = shell.shell("sleep 30", timeout=1, context=context)
-    assert MESSAGE_CAME not in result and "[still running after 1s" in result
+    assert MESSAGE_CAME not in result and tells_of_a_running_job(result, context)
 
 
 def test_a_call_behind_it_in_the_batch_still_ends_a_short_command(context, monkeypatch):
     monkeypatch.setattr(shell, "MESSAGE_WAIT_S", 0.5)
     tell(context)
     time.sleep(0.05)
-    assert "[exit 0, " in shell.shell("echo short", timeout=20, context=context)
+    assert outcome.shell_exit(shell.shell("echo short", timeout=20, context=context)) == (0, "short\n")
     result, took = timed(shell.shell, "sleep 30", timeout=20, context=context)
-    assert took < 5 and "[still running after " in result
+    assert took < 5 and tells_of_a_running_job(result, context)
 
 
 def test_a_cells_call_gets_the_whole_command(context):
     """Its result goes to code, which has no message to read."""
     tell(context, 0.1)
     with call_scope("cell", for_model=False):
-        assert "[exit 0, " in shell.shell("sleep 1", timeout=20, context=context)
+        assert outcome.shell_exit(shell.shell("sleep 1", timeout=20, context=context)) == (0, "")
 
 
 def test_it_ends_the_wait_on_a_cell_and_not_the_cell(context):
     python_kernel.kernel("import time", context=context)
     tell(context, 0.3)
     result, took = timed(python_kernel.kernel, "time.sleep(3); print('over')", context=context)
-    assert took < 2 and MESSAGE_CAME in result and "RUNNING" in result
+    assert took < 2 and MESSAGE_CAME in result and python_kernel.busy_handle(context.kernel_session)
     tell(context, 0.1)
     result, took = timed(python_kernel.kernel, action="wait", timeout=20, context=context)
-    assert took < 2 and MESSAGE_CAME in result and "RUNNING" in result
+    assert took < 2 and MESSAGE_CAME in result and python_kernel.busy_handle(context.kernel_session)
     context.came.clear()
     result = python_kernel.kernel(action="wait", timeout=20, context=context)
     assert "over" in result and "INTERRUPTED" not in result
@@ -161,7 +167,7 @@ def test_a_typed_line_reaches_the_model_while_the_command_runs(monkeypatch, tmp_
         assert asked[1][0] - sent < 5
         assert "and this" in str(asked[1][1].parts)
         await live.idle()
-        assert shell.shell(action="kill", context=context).startswith("killed handle")
+        assert shell.shell(action="kill", context=context).startswith(outcome.KILLED)
 
     run_on_screen(monkeypatch, from_env(), script)
 
@@ -203,7 +209,7 @@ def test_a_terminal_sessions_wait_is_left_and_the_program_goes_on(context, stopp
         else:
             tell(context, 0.3)
         left, took = session("send", text="one\n", wait_for="never shown", wait_ms=3000)
-        assert took < 2 and "the program goes on" in left
+        assert took < 2 and "main" in left
         assert left.startswith(MESSAGE_CAME) is not stopped
         context.came.clear()
         context.stops.rearm()
@@ -233,7 +239,8 @@ def test_a_terminal_session_whose_wait_was_left_lists_and_closes_at_once(context
     tell(context, 0.2)
     terminal.terminal_session("look", wait_for="never shown", wait_ms=30000, context=context)
     listed, took = timed(terminal.terminal_session, "list", context=context)
-    assert took < 3 and "busy" in listed
+    assert took < 3 and "sleep 60" in listed
+    assert context.terminal_sessions["main"].process.poll() is None
     _, took = timed(terminal.close_terminal_sessions, context)
     assert took < 3
     assert _gone(pid)

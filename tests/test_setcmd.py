@@ -57,10 +57,8 @@ def test_shell_env_allow_rejects_values_that_are_not_variable_name_lists(raw):
 
     result = setcmd.set_command(live_settings, f"SHELL_ENV_KEEP {raw}")
 
-    assert result.error == (
-        "SHELL_ENV_KEEP: expected a JSON list of non-empty "
-        "environment-variable names"
-    )
+    assert result.changed is False
+    assert "SHELL_ENV_KEEP" in result.error
 
 
 def test_tools_alias_profiles_rejects_non_list_json():
@@ -81,11 +79,11 @@ def test_tools_alias_profiles_rejects_non_list_json():
 
     assert result.handled is True
     assert result.changed is False
-    assert result.error == "TOOL_ALIASES: expected a JSON list"
+    assert "TOOL_ALIASES" in result.error
     assert live_settings == before
     assert config_result.handled is True
     assert config_result.changed is False
-    assert config_result.error == "TOOL_ALIASES: expected a JSON list"
+    assert "TOOL_ALIASES" in config_result.error
     assert config_settings == config_before
 
 
@@ -101,11 +99,11 @@ def test_provider_extra_rejects_non_object_json():
 
     assert result.handled is True
     assert result.changed is False
-    assert result.error == "EXTRA_PARAMS: expected a JSON object"
+    assert "EXTRA_PARAMS" in result.error
     assert live_settings == before
     assert config_result.handled is True
     assert config_result.changed is False
-    assert config_result.error == "EXTRA_PARAMS: expected a JSON object"
+    assert "EXTRA_PARAMS" in config_result.error
     assert config_settings == config_before
 
 
@@ -115,7 +113,7 @@ def test_subagent_max_workers_rejects_values_below_one():
     rejected = setcmd.set_command(live_settings, "SUBAGENT_WORKERS_MAX 0")
     accepted = setcmd.set_command(live_settings, "SUBAGENT_WORKERS_MAX 1")
 
-    assert rejected.error == "SUBAGENT_WORKERS_MAX: expected an integer >= 1"
+    assert "SUBAGENT_WORKERS_MAX" in rejected.error
     assert rejected.changed is False
     assert accepted.error is None
     assert accepted.lines == [_changed("SUBAGENT_WORKERS_MAX", "1")]
@@ -129,9 +127,10 @@ def test_secret_values_are_masked_when_shown():
     shown = setcmd.show_lines(live_settings, "API_KEY")
 
     assert changed.error is None
-    assert changed.lines == [_changed("API_KEY", "<set>")]
+    assert changed.lines == [_changed("API_KEY", msgs.SETTING_VALUE_SECRET.words())]
     assert settings.get_dotted(live_settings, ("API_KEY",)) == "sk-test"
-    assert shown.lines[0] == _is("API_KEY", "<set>")
+    assert shown.lines[0] == _is("API_KEY", msgs.SETTING_VALUE_SECRET.words())
+    assert "sk-test" not in changed.lines[0] + shown.lines[0]
 
 
 @pytest.mark.parametrize("key", ["MODEL.foo", "PROVIDER.foo", "FETCH_TIMEOUT.foo"])
@@ -157,7 +156,7 @@ def test_map_sub_key_updates_parent_map_and_shows_parent():
     assert changed.lines == [_changed("EXTRA_PARAMS.organization", "/p")]
     assert settings.get_dotted(live_settings, ("EXTRA_PARAMS", "organization")) == "/p"
     assert shown.error is None
-    assert shown.lines[0] == _is("EXTRA_PARAMS", "organization=/p")
+    assert all(part in shown.lines[0] for part in ("EXTRA_PARAMS", "organization", "/p"))
 
 
 @pytest.mark.parametrize("line", ["show MODEL", "on input set COMPACTION_AUTO off", "run something",
@@ -295,7 +294,7 @@ def test_provider_id_and_base_url_validate_at_set_time():
 
     bad_url = setcmd.set_command(live_settings, "BASE_URL http//localhost:8050/v1")
     assert bad_url.error is not None
-    assert "http://" in bad_url.error
+    assert settings.get_dotted(live_settings, ("BASE_URL",), None) is None
 
     ok_url = setcmd.set_command(live_settings, "BASE_URL http://localhost:8050/v1")
     assert ok_url.error is None

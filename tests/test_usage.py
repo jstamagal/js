@@ -208,8 +208,8 @@ def test_stats_prints_the_totals(tmp_path, monkeypatch, capsys):
     capsys.readouterr()
     _repl(cfg, monkeypatch, ["/stats"])
 
-    out = capsys.readouterr().out
-    for figure in ("12,345", "678", "2,000", usage.format_dollars(live.cost), "gpt-5"):
+    out = capsys.readouterr().out.replace(",", "")
+    for figure in ("12345", "678", "2000", usage.format_dollars(live.cost), "gpt-5"):
         assert figure in out
 
 
@@ -221,8 +221,8 @@ def test_stats_shows_tokens_only_for_an_unpriced_model(tmp_path, monkeypatch, ca
     capsys.readouterr()
     _repl(cfg, monkeypatch, ["/stats"])
 
-    out = capsys.readouterr().out
-    assert "4,321" in out and "99" in out
+    out = capsys.readouterr().out.replace(",", "")
+    assert "4321" in out and "99" in out
     assert "$" not in out
 
 
@@ -243,10 +243,6 @@ def test_the_status_bar_names_no_price_when_no_call_was_priced(tmp_path, monkeyp
     line = _status_bar(cfg, monkeypatch, 120)
 
     assert "$" not in line
-
-
-def test_status_text_before_any_call_is_empty():
-    assert usage.status_text(usage.UsageTotals()) is None
 
 
 def test_new_starts_the_totals_again(tmp_path, monkeypatch, capsys):

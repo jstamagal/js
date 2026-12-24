@@ -11,11 +11,14 @@ from login_screen import CLEAR_LINE, DOWN, DRAW, END, ENTER, ESC, HOME, SPACE, d
 from js import (
     cli,
     dotenv,
+    install,
     login_tui,
     login_tui_kit,
     login_tui_models,
     login_tui_providers,
+    login_tui_settings,
     logins,
+    messages as msgs,
     model_roles,
     paths,
     providers,
@@ -56,16 +59,48 @@ def _fetch(monkeypatch, models=(), metadata=None) -> list[logins.Login]:
     return fetched
 
 
+def _down_to(name: str, names) -> str:
+    """The keys that take the cursor from the first of ``names`` to ``name``."""
+    return DOWN * list(names).index(name)
+
+
+def _role(name: str) -> str:
+    """The keys that open Roles with the cursor on ``name``."""
+    return "3" + _down_to(name, model_roles.names(None))
+
+
+def _key(name: str) -> str:
+    """The keys that open Keys with the cursor on ``name``."""
+    return "2" + _down_to(name, (known for known, _use in install.KEYS))
+
+
+def _form(*keys: str) -> login_tui_providers.ProviderForm:
+    """The connection form these keys open from the first tab."""
+    screen = login_tui.LoginScreen()
+    for key in keys:
+        screen.key(key)
+    form = screen.top()
+    assert isinstance(form, login_tui_providers.ProviderForm)
+    return form
+
+
+def _fill(form: login_tui_providers.ProviderForm, button: str, **typed: str) -> str:
+    """The keys that type into ``form``'s fields by name, then press ``button``."""
+    shown = [form.fields[index].key for index in form.visible()]
+    return "".join(typed.get(name, "") + DOWN for name in shown[:shown.index(button)]) + ENTER
+
+
 # -- rows -------------------------------------------------------------------
 
 def test_provider_status_marks_a_login_ready_with_a_key_and_cached_models():
     box = logins.Login("box", provider_base_url="http://box:8000/v1", provider_api_key="k")
     provider = providers.provider_for_login("box")
-    assert login_tui_providers.provider_status(box, 2, provider) == "good"
+    ready = login_tui_providers.provider_status(box, 2, provider)
     # Saved, but no models kept yet.
-    assert login_tui_providers.provider_status(box, 0, provider) == "money"
+    no_models = login_tui_providers.provider_status(box, 0, provider)
     # A provider that needs a key and has none.
-    assert login_tui_providers.provider_status(logins.Login("openai"), 3, providers.provider_for_login("openai")) == "bad"
+    no_key = login_tui_providers.provider_status(logins.Login("openai"), 3, providers.provider_for_login("openai"))
+    assert ready not in (no_models, no_key)
 
 
 def test_key_rows_say_where_each_key_comes_from():
@@ -75,7 +110,7 @@ def test_key_rows_say_where_each_key_comes_from():
 
     # The environment wins over the .env, as `dotenv.load` fills only what is
     # unset; the row says the file has a value too.
-    assert [(row.name, row.use, row.source, row.value, row.in_file) for row in rows] == [
+    assert sorted((row.name, row.use, row.source, row.value, row.in_file) for row in rows) == [
         ("A_KEY", "a tool", "environment", "env-wins", True),
         ("B_KEY", "b tool", "environment", "from-env", False),
         ("C_KEY", "c tool", "missing", "", False),
@@ -93,11 +128,12 @@ def test_role_rows_show_own_models_fallbacks_and_custom_roles():
 
     rows = {row.name: row for row in login_tui.role_rows(live)}
 
-    assert list(rows)[: len(model_roles.ROLES)] == [role.name for role in model_roles.ROLES]
+    assert rows.keys() == {role.name for role in model_roles.ROLES} | {"review"}
     # Default is the plain MODEL while nothing sets the role.
     assert rows["default"].own == Entry("cpa/main")
     assert rows["vision"].own == Entry("cpa/eyes", ("cpa/other", "x/y"), "low")
-    assert "".join(text for _style, text in login_tui.role_cell(rows["vision"])) == "cpa/eyes · low +2 fallbacks"
+    cell = "".join(text for _style, text in login_tui.role_cell(rows["vision"]))
+    assert all(part in cell for part in ("cpa/eyes", "low", msgs.LOGIN_ROLE_FALLBACKS.text(count=2)))
     assert rows["visual-design"].own is None and rows["visual-design"].here.model == "eyes"
     assert rows["smol"].own is None and not rows["smol"].here.model
     assert rows["review"].own == Entry("cpa/critic") and rows["review"].use == ""
@@ -106,10 +142,10 @@ def test_role_rows_show_own_models_fallbacks_and_custom_roles():
 def test_model_choices_and_filter():
     choices = login_tui_models.model_choices({"zeta": ["m1"], "cpa": ["gpt-5", "gemini-3-flash", "ag/gemini-flash"]})
 
-    assert choices == ["cpa/gpt-5", "cpa/gemini-3-flash", "cpa/ag/gemini-flash", "zeta/m1"]
+    assert sorted(choices) == ["cpa/ag/gemini-flash", "cpa/gemini-3-flash", "cpa/gpt-5", "zeta/m1"]
     assert [c for c in choices if login_tui_kit.matches(c, "")] == choices
-    assert [c for c in choices if login_tui_kit.matches(c, "FLASH gem")] == ["cpa/gemini-3-flash",
-                                                                             "cpa/ag/gemini-flash"]
+    assert {c for c in choices if login_tui_kit.matches(c, "FLASH gem")} == {"cpa/gemini-3-flash",
+                                                                             "cpa/ag/gemini-flash"}
     # Letters run on from the start of a word.
     assert [c for c in choices if login_tui_kit.matches(c, "gpt5")] == ["cpa/gpt-5"]
     assert [c for c in choices if login_tui_kit.matches(c, "nothing")] == []
@@ -123,7 +159,7 @@ def test_a_typed_model_id_leads_when_nothing_cached_holds_it():
 
     for char in "gpt":
         picker.key(char)
-    assert picker.rows == ["cpa/gpt-5", "cpa/gpt-5-mini", "gpt"]
+    assert sorted(picker.rows) == ["cpa/gpt-5", "cpa/gpt-5-mini", "gpt"]
     picker.edit.set("other/model")
     picker.key("end")
     picker.refilter()
@@ -174,10 +210,9 @@ def test_every_line_fits_the_screen():
 def test_the_roles_tab_gives_vision_a_model_and_an_effort(monkeypatch):
     logins.save_login(logins.Login("cpa", provider_api_key="k"))
     logins.cache_models("cpa", ["gpt-5", "gemini-3-flash", "gemini-3-pro"])
-    # 3 opens Roles; vision is its fifth row. Typing filters the picker;
-    # Enter takes the first match, then three rows down is low.
-    frames = drive(monkeypatch, "3" + DOWN * 4 + ENTER + DRAW + "gem pro" + DRAW + ENTER
-                   + DRAW + DOWN * 3 + ENTER + DRAW + "q")
+    # 3 opens Roles. Typing filters the picker; Enter takes the first match.
+    frames = drive(monkeypatch, _role("vision") + ENTER + DRAW + "gem pro" + DRAW + ENTER
+                   + DRAW + _down_to("low", login_tui_models.EFFORTS) + ENTER + DRAW + "q")
 
     assert cli.main(["--login"]) == 0
     assert _roles()["vision"] == {"model": "cpa/gemini-3-pro", "effort": "low"}
@@ -186,7 +221,7 @@ def test_the_roles_tab_gives_vision_a_model_and_an_effort(monkeypatch):
 
 def test_d_takes_a_role_back_to_auto(monkeypatch):
     model_roles.set_role(paths.global_settings_file(), "vision", Entry("cpa/eyes"))
-    drive(monkeypatch, "3" + DOWN * 4 + "d" + DRAW + "y" + DRAW + "q")
+    drive(monkeypatch, _role("vision") + "d" + DRAW + "y" + DRAW + "q")
 
     assert cli.main(["--login"]) == 0
     assert "vision" not in _roles()
@@ -199,26 +234,25 @@ def test_a_roles_fallbacks_are_reordered_added_and_removed(monkeypatch):
     logins.cache_models("cpa-gpt", ["gpt-6-luna", "gpt-6.1-terra"])
     model_roles.set_role(paths.global_settings_file(), "default",
                          Entry("cpa-ant/claude-haiku-5-5", ("claude-opus >= 9", "claude-sonnet >= 5.6"), "low"))
-    # f on default, the first row, opens its fallbacks; J moves the first
+    # f on default opens its fallbacks; J moves the first
     # down, then d removes it. f adds a family, its newest version offered and
     # typed over; m adds a model of the list and K moves it up.
-    frames = drive(monkeypatch, "3f" + DRAW + "J" + DRAW + "dy" + DRAW + "fluna" + DRAW + ENTER + DRAW
+    frames = drive(monkeypatch, _role("default") + "f" + DRAW + "J" + DRAW + "dy" + DRAW + "fluna" + DRAW + ENTER + DRAW
                    + CLEAR_LINE + "5.9" + ENTER + DRAW + "mterra" + DRAW + ENTER + DRAW + "K" + DRAW + ESC + "q")
 
     assert cli.main(["--login"]) == 0
     # The main model and the effort stay through every change of the list.
     assert _roles()["default"] == {"model": "cpa-ant/claude-haiku-5-5", "effort": "low", "fallback": [
         "claude-sonnet >= 5.6", "cpa-gpt/gpt-6.1-terra", "gpt-luna >= 5.9"]}
-    assert any("claude-sonnet >= 5.6" in line and "cpa-ant/claude-sonnet-5-6" in line
-               for frame in frames for line in frame.splitlines())
+    assert any("claude-sonnet >= 5.6" in frame and "cpa-ant/claude-sonnet-5-6" in frame for frame in frames)
 
 
 def test_a_fallback_in_place_is_changed_and_the_last_one_taken_out_leaves_the_main_model(monkeypatch):
     logins.save_login(logins.Login("cpa-gpt", provider_api_key="k"))
     logins.cache_models("cpa-gpt", ["gpt-6-luna"])
     model_roles.set_role(paths.global_settings_file(), "tiny", Entry("cpa-gpt/x", ("gpt-luna >= 6",)))
-    drive(monkeypatch, "3" + DOWN + "f" + DRAW + ENTER + DRAW + CLEAR_LINE + "6.5" + ENTER + DRAW + ESC + "q",
-          "3" + DOWN + "f" + DRAW + "dy" + DRAW + ESC + "q")
+    drive(monkeypatch, _role("tiny") + "f" + DRAW + ENTER + DRAW + CLEAR_LINE + "6.5" + ENTER + DRAW + ESC + "q",
+          _role("tiny") + "f" + DRAW + "dy" + DRAW + ESC + "q")
 
     assert cli.main(["--login"]) == 0
     assert _roles()["tiny"] == {"model": "cpa-gpt/x", "fallback": ["gpt-luna >= 6.5"]}
@@ -228,10 +262,10 @@ def test_a_fallback_in_place_is_changed_and_the_last_one_taken_out_leaves_the_ma
 
 def test_a_new_role_and_the_default_model_each_get_an_effort(monkeypatch):
     # A typed id nothing cached holds is the picker's only row. The new role
-    # keeps auto (no effort of its own); default, the first row, takes high,
-    # five rows below auto.
+    # keeps auto (no effort of its own); default takes high.
     drive(monkeypatch, "3" + END + ENTER + DRAW + "review" + ENTER + DRAW + "box/critic" + ENTER
-          + DRAW + ENTER + DRAW + HOME + ENTER + DRAW + "box/main" + ENTER + DRAW + DOWN * 5 + ENTER + DRAW + "q")
+          + DRAW + ENTER + DRAW + HOME + _down_to("default", model_roles.names(None)) + ENTER + DRAW + "box/main" + ENTER
+          + DRAW + _down_to("high", login_tui_models.EFFORTS) + ENTER + DRAW + "q")
 
     assert cli.main(["--login"]) == 0
     assert _roles() == {"review": "box/critic", "default": {"model": "box/main", "effort": "high"}}
@@ -241,8 +275,8 @@ def test_the_first_login_saved_offers_to_fill_default(monkeypatch, no_main_model
     _fetch(monkeypatch, ["alpha", "beta"])
     # c opens a custom endpoint; Fetch, Enter keeps both models, and the picker
     # for default is there: beta, at auto.
-    drive(monkeypatch, "c" + DRAW + "box" + DOWN + DOWN + "http://box:8000/v1" + DOWN + "k" + DOWN + DOWN
-          + ENTER + DRAW + ENTER + DRAW + "beta" + ENTER + DRAW + ENTER + DRAW + "q")
+    form = _fill(_form("c"), "fetch", name="box", url="http://box:8000/v1", key="k")
+    drive(monkeypatch, "c" + DRAW + form + DRAW + ENTER + DRAW + "beta" + ENTER + DRAW + ENTER + DRAW + "q")
 
     assert cli.main(["--login"]) == 0
     assert _roles() == {"default": "box/beta"}
@@ -253,11 +287,10 @@ def test_the_keys_tab_edits_adds_and_clears_keys_in_the_env_file(monkeypatch):
     env = paths.global_env_file()
     env.parent.mkdir(parents=True, exist_ok=True)
     env.write_text("# mine\nSERPER_API_KEY=old\nKEEP=1\n")
-    # The first row is TYPESAFE_API_KEY, the second SERPER_API_KEY, its
-    # field holding the old value; an added key gets the cursor, and d then
-    # y clears it again.
+    # The field of SERPER_API_KEY holds the old value; an added key gets the
+    # cursor, and d then y clears it again.
     drive(monkeypatch,
-          "2" + DOWN + ENTER + DRAW + CLEAR_LINE + "sp-new" + ENTER
+          _key("SERPER_API_KEY") + ENTER + DRAW + CLEAR_LINE + "sp-new" + ENTER
           + DRAW + END + ENTER + DRAW + "HF_TOKEN" + ENTER + DRAW + "hf secret" + ENTER
           + DRAW + "d" + DRAW + "y" + DRAW + "q")
 
@@ -273,7 +306,7 @@ def test_clearing_a_key_asks_first(monkeypatch):
     env = paths.global_env_file()
     env.parent.mkdir(parents=True, exist_ok=True)
     env.write_text("TYPESAFE_API_KEY=keep\n")
-    drive(monkeypatch, "2d" + DRAW + "n" + DRAW + "q")
+    drive(monkeypatch, _key("TYPESAFE_API_KEY") + "d" + DRAW + "n" + DRAW + "q")
 
     assert cli.main(["--login"]) == 0
     assert dotenv.parse(env.read_text()) == {"TYPESAFE_API_KEY": "keep"}
@@ -303,11 +336,11 @@ def test_adding_a_provider_offers_the_environment_key_and_caches_what_is_kept(mo
     monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-from-env")
     metadata = {"deepseek-chat": logins.ModelCacheMetadata(context_window=128000)}
     fetched = _fetch(monkeypatch, ["deepseek-chat", "deepseek-reasoner"], metadata)
-    # a opens the picker; the form's rows are address, key, the
-    # environment key's toggle, headers, then Fetch. Space takes the
-    # environment key. In the checklist, space on the second row drops
-    # deepseek-reasoner; Enter saves.
-    drive(monkeypatch, "a" + DRAW + "deepseek" + DRAW + ENTER + DRAW + DOWN + DOWN + SPACE + DOWN + DOWN + ENTER
+    # a opens the picker; in the form, Space takes the environment key. In
+    # the checklist, space on the second row drops deepseek-reasoner; Enter
+    # saves.
+    form = _fill(_form("a", *"deepseek", "enter"), "fetch", env_key=SPACE)
+    drive(monkeypatch, "a" + DRAW + "deepseek" + DRAW + ENTER + DRAW + form
           + DRAW + DOWN + SPACE + DRAW + ENTER + DRAW + ESC + DRAW + "q")
 
     assert cli.main(["--login"]) == 0
@@ -322,9 +355,9 @@ def test_a_server_whose_models_cannot_be_listed_is_saved_on_s(monkeypatch):
         raise ConnectionError("refused")
 
     monkeypatch.setattr(logins, "test_login_with_metadata", down)
-    # c opens a custom endpoint: name, API, address, key, headers, Fetch.
-    frames = drive(monkeypatch, "c" + DRAW + "box" + DOWN + DOWN + "http://box:8000/v1" + DOWN + "k" + DOWN + DOWN
-                   + ENTER + DRAW + "s" + DRAW + ESC + DRAW + "q")
+    # c opens a custom endpoint.
+    form = _fill(_form("c"), "fetch", name="box", url="http://box:8000/v1", key="k")
+    frames = drive(monkeypatch, "c" + DRAW + form + DRAW + "s" + DRAW + ESC + DRAW + "q")
 
     assert cli.main(["--login"]) == 0
     assert logins.load_logins()["box"].provider_base_url == "http://box:8000/v1"
@@ -348,8 +381,9 @@ def test_models_edit_drops_and_adds_models_without_a_fetch(monkeypatch):
 def test_p_on_a_kept_model_saves_its_parameters(monkeypatch):
     logins.save_login(logins.Login("box", provider_base_url="http://box/v1", provider_api_key="k"))
     logins.cache_models("box", ["alpha"])
-    # p opens alpha's parameters; Context Window Size is the first row.
-    drive(monkeypatch, "p" + DRAW + ENTER + DRAW + "32768" + ENTER + DRAW + ESC + DRAW + ESC + DRAW + ESC + DRAW + "q")
+    # p opens alpha's parameters; the cursor passes over their headings.
+    parameters = [row.name for row in login_tui_settings.default_entries() if not isinstance(row, str)]
+    drive(monkeypatch, "p" + DRAW + _down_to("CONTEXT_SIZE", parameters) + ENTER + DRAW + "32768" + ENTER + DRAW + ESC + DRAW + ESC + DRAW + ESC + DRAW + "q")
 
     assert cli.main(["--models-edit", "box"]) == 0
     assert logins.load_logins()["box"].model_defaults == {"alpha": {"CONTEXT_SIZE": 32768}}
@@ -359,9 +393,10 @@ def test_update_is_offline_and_keeps_the_defaults(monkeypatch):
     logins.save_login(logins.Login("box", provider_base_url="http://old/v1", provider_api_key="old",
                                    defaults={"EFFORT": "low"}))
     monkeypatch.setattr(logins, "test_login_with_metadata", lambda _login: pytest.fail("unexpected fetch"))
-    # Enter opens box, u its form: address, key, headers, Save.
-    drive(monkeypatch, ENTER + DRAW + "u" + DRAW + CLEAR_LINE + "http://new/v1" + DOWN + CLEAR_LINE + "new"
-          + DOWN + "Authorization=Bearer token" + DOWN + ENTER + DRAW + ESC + DRAW + "q")
+    # Enter opens box, u its form.
+    form = _fill(_form("u"), "save", url=CLEAR_LINE + "http://new/v1", key=CLEAR_LINE + "new",
+                 headers="Authorization=Bearer token")
+    drive(monkeypatch, ENTER + DRAW + "u" + DRAW + form + DRAW + ESC + DRAW + "q")
 
     assert cli.main(["--login"]) == 0
     saved = logins.load_logins()["box"]
@@ -373,8 +408,8 @@ def test_update_is_offline_and_keeps_the_defaults(monkeypatch):
 def test_connection_form_saves_and_prefills_a_key_link(monkeypatch, tmp_path):
     (tmp_path / "keys").write_text("BOX_KEY=sk-from-file")
     link = "file:~/keys:BOX_KEY"
-    frames = drive(monkeypatch, "c" + DRAW + "box" + DOWN * 2 + "http://box/v1" + DOWN + link
-                   + DOWN * 3 + ENTER + DRAW + ESC + DRAW + "q")
+    form = _fill(_form("c"), "save", name="box", url="http://box/v1", key=link)
+    frames = drive(monkeypatch, "c" + DRAW + form + DRAW + ESC + DRAW + "q")
     assert cli.main(["--login"]) == 0
     login = logins.load_logins()["box"]
     assert (login.provider_api_key_link, login.provider_api_key) == (link, "sk-from-file")
@@ -417,7 +452,8 @@ def test_leaving_the_update_form_leaves_the_store_untouched(monkeypatch):
 
 def test_a_keyless_custom_endpoint_saves_the_placeholder_key(monkeypatch):
     _fetch(monkeypatch, ["m"])
-    drive(monkeypatch, "c" + DRAW + "box" + DOWN + DOWN + "http://box:8000/v1" + DOWN + DOWN + DOWN + ENTER + DRAW
+    form = _fill(_form("c"), "fetch", name="box", url="http://box:8000/v1")
+    drive(monkeypatch, "c" + DRAW + form + DRAW
           + ENTER + DRAW + ESC + DRAW + "q")
 
     assert cli.main(["--extra", "LOCAL_API_KEY_PLACEHOLDER=local-token", "--login"]) == 0
@@ -425,12 +461,16 @@ def test_a_keyless_custom_endpoint_saves_the_placeholder_key(monkeypatch):
 
 
 def test_settings_change_and_reset_a_setting_in_the_home_file(monkeypatch):
-    # Name Chats Automatically is the fourth row of Model; Enter turns it off.
-    drive(monkeypatch, "4" + DRAW + DOWN * 3 + ENTER + DRAW + "q")
+    # / finds the setting by its label; Enter switches it, and Escape leaves
+    # the search with the cursor on it.
+    shipped = settings.knob(settings.seed_defaults(), "AUTO_TITLE")
+    label = next(entry.label for entry in login_tui_settings.entries() if entry.name == "AUTO_TITLE")
+    find = "4" + DRAW + "/" + label + DRAW
+    drive(monkeypatch, find + ENTER + DRAW + ESC + DRAW + "q")
     assert cli.main(["--login"]) == 0
-    assert settings.knob(_layer(), "AUTO_TITLE") is False
+    assert settings.knob(_layer(), "AUTO_TITLE") is (not shipped)
 
-    drive(monkeypatch, "4" + DRAW + DOWN * 3 + "r" + DRAW + "q")
+    drive(monkeypatch, find + ESC + DRAW + "r" + DRAW + "q")
     assert cli.main(["--login"]) == 0
     assert "AUTO_TITLE" not in str(settings_file.load_document(paths.global_settings_file()))
 
@@ -446,11 +486,11 @@ def test_t_in_the_checklist_tests_a_model_and_shows_its_answer(monkeypatch):
 
     def stream_model(**kwargs):
         tested.append(kwargs["model_id"])
-        return SimpleNamespace(text="2")
+        return SimpleNamespace(text="an answer")
 
     monkeypatch.setattr(login_cli.model_client, "stream_model", stream_model)
     frames = drive(monkeypatch, DOWN + "t" + DRAW + DRAW + ESC + DRAW + ESC + DRAW + ESC + DRAW + "q")
 
     assert cli.main(["--models-edit", "box"]) == 0
     assert tested == ["second"]
-    assert any("answered in" in frame and "2" in frame for frame in frames)
+    assert any("an answer" in frame for frame in frames)

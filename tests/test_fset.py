@@ -41,9 +41,10 @@ def test_a_format_that_names_a_code_or_word_its_event_lacks_is_refused():
 
 
 def test_a_set_format_is_what_the_message_shows():
+    own_text = msgs.MODEL_SET.text(model="m1")
     assert setcmd.fset_command("MODEL_SET model is now $0!").error is None
     assert msgs.MODEL_SET.line(colour=False, model="m1") == "model is now m1!"
-    assert msgs.MODEL_SET.text(model="m1") == "Model: m1"
+    assert msgs.MODEL_SET.text(model="m1") == own_text != "model is now m1!"
 
 
 def _layer(jsrc):
@@ -148,9 +149,9 @@ def test_a_theme_file_reads_its_lines_as_a_jsrc_does(tmp_path):
     assert fset.read_file(path) == {"MARK_GAP": "2", "MARK_USER": "", "MODEL_SET": "two\nlines $0"}
 
 
-def test_no_theme_is_set_by_default_and_the_palette_is_js_fset_s():
-    assert fset.theme_name() == ""
-    assert fset.hex_for("PALETTE_04") == fset.defaults()["PALETTE_04"].lower()
+def test_the_stock_palette_is_js_fset_s_under_its_theme():
+    stock = fset.defaults() | fset.theme_entries(fset.theme_name())
+    assert fset.hex_for("PALETTE_04") == stock["PALETTE_04"].lower()
 
 
 def test_every_built_in_theme_is_a_palette():
@@ -165,7 +166,7 @@ def test_a_theme_in_the_home_wins_over_the_built_in_and_an_unknown_one_is_refuse
     (tmp_path / "etc" / "themes" / "crush").write_text("fset PALETTE_04 #123456\n", encoding="utf-8")
     (tmp_path / "etc" / "themes" / "broken").write_text("fset COLOR_ERROR #123456\n", encoding="utf-8")
     assert setcmd.fset_command("THEME crush").error is None
-    assert fset.hex_for("COLOR_ERROR") == "#123456"
+    assert fset.hex_for("PALETTE_04") == "#123456"
     assert setcmd.fset_command("THEME no-such-theme").error is not None
     assert setcmd.fset_command("THEME broken").error is not None
     assert fset.theme_name() == "crush"

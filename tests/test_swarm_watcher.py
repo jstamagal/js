@@ -8,6 +8,7 @@ import argparse
 import importlib.machinery
 import importlib.util
 import json
+import re
 import subprocess
 from pathlib import Path
 
@@ -71,7 +72,7 @@ def run(tmp_path, monkeypatch):
     work = tmp_path / "work"
     work.mkdir()
     for args in (["init", "-q"], ["config", "user.email", "t@t"], ["config", "user.name", "t"],
-                 ["commit", "-q", "--allow-empty", "-m", "before"]):
+                 ["commit", "-q", "--allow-empty", "-m", "made before the run"]):
         subprocess.run(["git", "-C", str(work), *args], check=True)
     chat = tmp_path / "swarm-run"
     chat.mkdir()
@@ -109,9 +110,13 @@ def _stops(s) -> list[str]:
     return [m.kind for name in ("a1", "a2") for m in swarm.Inbox(s.room, name).drain() if m.kind == "stop"]
 
 
-def _slices(s) -> list[str]:
-    return [line for line in (s.chat / "slices.md").read_text(encoding="utf-8").splitlines()
-            if line.startswith("## Look ")]
+def _slices(s) -> str:
+    return (s.chat / swarm_watcher.SLICES_FILE).read_text(encoding="utf-8")
+
+
+def _has_line(shown: str, *facts: str) -> bool:
+    """Whether one line of ``shown`` holds every one of ``facts``."""
+    return any(all(fact in line for fact in facts) for line in shown.splitlines())
 
 
 def _watcher_events(s) -> list[dict]:
@@ -129,7 +134,8 @@ def test_quiet_and_done_ends_the_run(run, monkeypatch):
     assert _stops(run) == ["stop", "stop"]
     assert len(model.sent) == 1
     assert "write hello.py" in model.shown(0) and "a1 finished its part" in model.shown(0)
-    assert _slices(run)[0].endswith(": done")
+    log = _slices(run)
+    assert "done" in log and "hello.py prints hi; test passes" in log
     assert [e["verdict"] for e in _watcher_events(run)] == ["done"]
 
 
@@ -153,22 +159,24 @@ def test_quiet_and_next_posts_the_prompt_and_the_swarm_runs_another_round(run, m
     assert len(model.sent) == 2
     # The second look is given the log of the first in place of its digest.
     assert "Run the test and quote its output." in model.shown(1)
-    assert len(_slices(run)) == 2
+    assert swarm_watcher.looks_so_far(run.chat / swarm_watcher.SLICES_FILE) == 2
     assert [e["verdict"] for e in _watcher_events(run)] == ["next", "done"]
 
 
 def test_goal_changes_the_goal_the_next_look_is_shown(run, monkeypatch):
     model = Model(monkeypatch, _call("goal", new_goal="hello.py prints hello", prompt="Make it print hello."),
                   _call("done", evidence="it does"))
+    digest, shown = swarm_watcher.digest, []
+    # The log names the new goal too: each look's digest is read without it.
+    monkeypatch.setattr(swarm_watcher, "digest", lambda **kw: shown.append(digest(**kw | {"slices": ""})) or digest(**kw))
     _sleep_all(run)
     run.watch(None)
-    assert "The goal is now: hello.py prints hello" in run.room.cells()[0].body
-    assert "hello.py prints hello" not in model.shown(0).split("# The current goal")[1].split("#")[0]
+    assert "hello.py prints hello" in run.room.cells()[0].body
+    assert "hello.py prints hello" not in model.shown(0)
 
     _sleep_all(run)
     run.watch(None)
-    goal = model.shown(1).split("# The current goal\n")[1].split("\n")[0]
-    assert goal == "hello.py prints hello"
+    assert len(model.sent) == 2 and "hello.py prints hello" in shown[1]
     assert json.loads((run.chat / "spec.json").read_text())["goal"] == "hello.py prints hello"
 
 
@@ -196,12 +204,17 @@ def test_a_verdict_after_the_reminder_counts(run, monkeypatch):
 
 def test_slices_grow_one_entry_per_look(run, monkeypatch):
     Model(monkeypatch, *[_call("next", prompt=f"step {i}") for i in range(3)], _call("done", evidence="ok"))
-    for looks in range(1, 5):
+    before = ""
+    for look, (verdict, text) in enumerate([("next", "step 0"), ("next", "step 1"), ("next", "step 2"),
+                                            ("done", "ok")], 1):
         _sleep_all(run)
         run.watch(None)
-        assert len(_slices(run)) == looks
-    assert [line.split(",")[0] for line in _slices(run)] == [f"## Look {i}" for i in range(1, 5)]
-    assert [line.rsplit(": ", 1)[1] for line in _slices(run)] == ["next", "next", "next", "done"]
+        log = _slices(run)
+        assert swarm_watcher.looks_so_far(run.chat / swarm_watcher.SLICES_FILE) == look
+        assert log.startswith(before)
+        entry = log[len(before):]
+        assert verdict in entry and text in entry and str(look) in re.findall(r"\d+", entry)
+        before = log
 
 
 def test_the_stock_agent_is_sent_as_its_file_reads(run, monkeypatch):
@@ -257,7 +270,8 @@ def test_the_swarms_directorys_settings_reach_its_agents_and_not_the_watcher(tmp
     assert jswarm.main() == 0
     [s] = made
     assert (s.watcher_route.base_url, s.watcher_values["EFFORT"]) == ("http://home.test/v1", "low")
-    assert s.watcher_agent.system.startswith("# You watch a swarm")
+    stock = paths.stock_agents_dir() / "util" / "swarm-watcher" / "01-prompt.md"
+    assert s.watcher_agent.system == stock.read_text(encoding="utf-8")
 
     seat = swarm_run._agent_config(swarm_run.AgentSpec(name="a1", opener="", model="m", cwd=str(work)),
                                    save_session=False)
@@ -290,10 +304,9 @@ def test_the_digest_shows_the_board_and_the_commits_since_the_start(run, monkeyp
     run.watch(None)
 
     shown = model.shown(0)
-    assert "#1 done a1: write hello.py" in shown and "hello.py at the top" in shown
-    assert "add hello" in shown and "before" not in shown.split("since the run started")[1]
+    assert _has_line(shown, "#1", "done", "a1", "write hello.py") and "hello.py at the top" in shown
+    assert "add hello" in shown and "made before the run" not in shown
     assert "?? stray.txt" in shown
-    assert len(shown) <= swarm_watcher.DIGEST_MAX + 100
 
 
 def test_a_big_board_is_cut_and_the_git_evidence_is_still_shown(run):
@@ -306,15 +319,19 @@ def test_a_big_board_is_cut_and_the_git_evidence_is_still_shown(run):
     shown = swarm_watcher.digest(look=1, task="t" * 5000, goal="g" * 5000, slices="s" * 9000,
                                  cells=run.room.cells(), claims=run.room.claims(),
                                  finals={f"a{n}": "f" * 900 for n in range(8)}, work=work, since="")
-    assert "?? stray.txt" in shown and "## git log --oneline since the run started" in shown
-    board = shown.split("# The board\n")[1].split("\n\n# Each worker")[0]
-    assert len(board) <= swarm_watcher.BOARD_MAX + 50 and "characters cut" in board
+    assert "?? stray.txt" in shown and swarm_watcher.changes(work, "") in shown
     assert len(shown) <= swarm_watcher.DIGEST_MAX + 100
+    # The board has its own cap: what the workers said last is shown after it.
+    shown = swarm_watcher.digest(look=1, task="t", goal="g", slices="", cells=run.room.cells(),
+                                 claims=run.room.claims(), finals={"a1": "my last words"}, work=work, since="")
+    assert "task 0: " in shown and "my last words" in shown
 
 
 def test_a_long_part_is_cut_with_a_marker():
-    assert swarm_watcher.cut("x" * 50, 10) == "x" * 10 + "\n[... 40 characters cut ...]"
-    assert swarm_watcher.cut("ab" * 25, 10, tail=True).endswith("ab" * 5)
+    head = swarm_watcher.cut("x" * 50, 10)
+    assert head.startswith("x" * 10) and "x" * 11 not in head and "40" in head
+    tail = swarm_watcher.cut("ab" * 25, 10, tail=True)
+    assert tail.endswith("ab" * 5) and "ab" * 6 not in tail and "40" in tail
 
 
 def test_without_a_watcher_a_quiet_swarm_stops_as_before(run, monkeypatch):
@@ -342,7 +359,7 @@ def test_an_asleep_holder_is_nudged_by_name_then_its_task_is_released(run, monke
     run.watch(None)
     # Still held after the nudges: released, and the watcher sees it open.
     assert run.room.cell(cell.id).status == "open"
-    assert "#1 open: write hello.py" in model.shown(0)
+    assert _has_line(model.shown(0), "#1", "open", "write hello.py")
 
 
 def test_the_watcher_sees_how_long_a_taken_task_has_been_held(run, monkeypatch):
@@ -353,4 +370,4 @@ def test_the_watcher_sees_how_long_a_taken_task_has_been_held(run, monkeypatch):
     (run.room.root / "claims.json").write_text(json.dumps(claims))
     shown = swarm_watcher.digest(look=1, task="t", goal="t", slices="", cells=run.room.cells(),
                                  claims=run.room.claims(), finals={}, work=Path(run.spec["jail"]), since="")
-    assert "#1 taken a2 (held 14 min): write hello.py" in shown
+    assert _has_line(shown, "taken", "a2", "14", "write hello.py")

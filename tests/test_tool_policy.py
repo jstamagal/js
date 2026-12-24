@@ -8,7 +8,7 @@ import pytest
 from repl_driver import output_of, record_turns, run_async
 from turn_driver import config, one_turn, reply
 
-from js import context_window, persona, repl_state, runtime
+from js import context_window, messages as msgs, persona, repl_state, runtime
 from js.config import Config
 from js.repl_state import ReplState
 from js.toolkit import ToolContext, policy
@@ -231,7 +231,8 @@ def test_tools_command_prints_each_tool_with_its_deciding_entry(tmp_path, monkey
     run_async(monkeypatch, cfg, typing)
 
     assert turns == []
-    rows = {line.split()[0]: line for line in printed[0].splitlines() if line.strip()}
+    rows = {tool: next(line for line in printed[0].splitlines() if tool in line.split())
+            for tool in ("shell", "fetch", "docs_search")}
     assert "eager" in rows["shell"].split() and "shell:eager" in rows["shell"]
     assert "ban" in rows["fetch"].split() and '*:ban' in rows["fetch"]
     assert "tag:code_editor" in rows["fetch"]
@@ -283,13 +284,12 @@ def test_ban_patterns_match_substrings_and_whole_string_globs():
     assert policy.argument_refusal("read", {"file_path": "git reset --hard"}, bans) is None
 
 
-def test_an_agent_naming_a_removed_tool_gets_one_line_naming_it(capsys):
+def test_an_agent_naming_a_removed_tool_is_told_which(capsys):
     registry = build_default_registry().select(["read:eager", "todo_write:eager"], agent_id="old",
                                                config=policy.ToolsConfig())
 
     assert set(registry.by_name) == {"read"}
-    err = [line for line in capsys.readouterr().err.splitlines() if line.strip()]
-    assert len(err) == 1 and "todo_write" in err[0]
+    assert "todo_write" in capsys.readouterr().err
 
 
 def test_live_resync_keeps_the_surface_when_tools_yaml_stops_resolving(tmp_path, capsys, monkeypatch):
@@ -305,10 +305,11 @@ def test_live_resync_keeps_the_surface_when_tools_yaml_stops_resolving(tmp_path,
     assert capsys.readouterr().err == ""
 
     path.write_text("tags:\n  code_hacker:\n    - tag:code_hacker\n", encoding="utf-8")
-    repl_state.sync_tool_registry_from_live_settings(cfg, state)
+    error = repl_state.sync_tool_registry_from_live_settings(cfg, state)
 
     assert state.tool_registry is before
-    assert len([line for line in capsys.readouterr().out.splitlines() if line.strip()]) == 1
+    assert error is not None
+    assert msgs.TOOL_SURFACE_KEPT.words(error=error) in capsys.readouterr().out
 
 
 def reach(chain, taken=()):

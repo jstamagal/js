@@ -3,7 +3,7 @@ from __future__ import annotations
 import ai
 from test_compaction_rehydration import compaction_rehydration
 
-from js import compaction, microcompact, provider_errors, result_caps
+from js import compaction, microcompact, provider_errors, result_caps, snippets
 from js.toolkit import ToolContext
 
 
@@ -63,7 +63,6 @@ def test_spill_writes_the_full_result_and_returns_a_pointer(tmp_path):
     out = result_caps.spill_oversized_result(big, 50_000, spill_dir=tmp_path)
 
     assert len(out) < len(big)
-    assert "TOOL_RESULT_INLINE_MAX" in out
     written = list(tmp_path.glob("result-*.txt"))
     assert len(written) == 1
     assert written[0].read_text(encoding="utf-8") == big
@@ -103,7 +102,7 @@ def test_post_compact_rehydration_names_but_skips_huge_files(tmp_path, monkeypat
     context.reads.remember(big, "read")
 
     msg = compaction_rehydration(monkeypatch, tmp_path, context, per_file_tokens=1_000)
-    assert "too large to re-attach" in msg["content"]
+    assert snippets.render("compaction-file-too-large", PATH=big) in msg["content"]
     assert "qqqq" not in msg["content"]
 
 

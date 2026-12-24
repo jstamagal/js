@@ -22,7 +22,7 @@ def test_skill_loads_skill_with_its_directory(tmp_path):
 
     assert result.startswith('<skill_content name="deploy">\n')
     assert "# Deploy\n\nrun the thing\n" in result
-    assert f"Skill directory: {tmp_path / '.js' / 'lib' / 'skills' / 'deploy'}\n" in result
+    assert str(tmp_path / ".js" / "lib" / "skills" / "deploy") in result
 
 
 def test_skill_loads_from_native_js_skills_dir(tmp_path):

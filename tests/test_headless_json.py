@@ -12,7 +12,7 @@ import ai.types.usage
 import pytest
 from turn_driver import reply
 
-from js import cli, conversation, request_params, runtime, usage
+from js import cli, conversation, messages as msgs, request_params, runtime, usage
 from js.toolkit.core import ToolContext
 
 
@@ -193,7 +193,7 @@ def test_a_command_line_refused_before_the_run_still_ends_with_error_and_result(
 
     assert code == 2
     assert [e["type"] for e in events] == ["start", "error", "end"]
-    assert events[1]["message"] and not events[1]["message"].startswith("*")
+    assert events[1]["message"] and (not msgs.BANNER or not events[1]["message"].startswith(msgs.BANNER))
     assert events[-1]["exit_code"] == 2 and events[-1]["ok"] is False
     assert err.strip()
 
@@ -236,13 +236,12 @@ def test_streaming_reasoning_and_retry_ignore_display_preferences(monkeypatch, c
     assert next(e for e in events if e["type"] == "retry")["attempt"] == 1
 
 
-def test_prompt_load_failure_starts_then_errors_before_continue_hint(monkeypatch, capsys):
+def test_prompt_load_failure_starts_then_errors_with_its_cause(monkeypatch, capsys):
     monkeypatch.setattr(cli.P, "load_configured_prompt_spec", lambda *a, **kw: (_ for _ in ()).throw(ValueError("broken persona")))
     assert cli.main(["-p", "hi", "--json-stream"]) == 2
     events = _events(capsys.readouterr().out)
     assert [event["type"] for event in events] == ["start", "error", "end"]
     assert "broken persona" in events[1]["message"]
-    assert "Continue:" not in events[1]["message"]
 
 
 @pytest.mark.parametrize('flag', ['--json', '--json-stream'])

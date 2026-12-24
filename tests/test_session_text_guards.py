@@ -26,11 +26,11 @@ def _staging(path: Path) -> list[str]:
 
 def test_a_lone_surrogate_is_written_and_later_appends_keep_working(tmp_path):
     path = _session(tmp_path)
-    memory.append_message(path, {"role": "assistant", "content": "x\udcff"})
+    memory.append_message(path, {"role": "assistant", "content": "kept\udcff"})
     memory.append_message(path, {"role": "user", "content": "again"})
 
     text = session_store.text_path(path).read_text(encoding="utf-8")
-    assert "x?" in text and "again" in text
+    assert "kept" in text and "again" in text
     assert _staging(path) == []
 
 
@@ -49,7 +49,7 @@ def test_malformed_tool_calls_do_not_break_transcript_or_later_records(tmp_path,
     transcript = session_text.parse(path)
     text = transcript.text()
     assert "malformed call" in text
-    assert "valid call" in text and "pwd" in text and "tool:shell" in text
+    assert "valid call" in text and "pwd" in text and "shell" in text
     assert "later prompt" in text
     assert transcript.replay[1].get("tool_calls", []) == []
     assert transcript.replay[2]["tool_calls"] == [{"id": "good", "function": {"name": "shell"}}]
@@ -67,12 +67,15 @@ def test_a_failed_write_leaves_no_staging_file(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("ts", [1.7e12, 1e20, float("nan"), float("inf"), True, "noon"])
-def test_a_timestamp_no_clock_can_show_renders_as_a_placeholder(ts):
-    transcript = session_text._Transcript()
-    transcript.feed({"kind": "session_metadata", "ts": ts})
-    transcript.feed({"kind": "message", "ts": ts, "message": {"role": "user", "content": "x"}})
-    text = transcript.text()
-    assert "--:--" in text and "started: -" in text
+def test_a_timestamp_no_clock_can_show_renders_as_no_timestamp_does(ts):
+    def text(**stamp) -> str:
+        transcript = session_text._Transcript()
+        transcript.feed({"kind": "session_metadata", **stamp})
+        transcript.feed({"kind": "message", **stamp, "message": {"role": "user", "content": "kept"}})
+        return transcript.text()
+
+    assert "kept" in text(ts=ts)
+    assert text(ts=ts) == text() != text(ts=1.7e9)
 
 
 @pytest.mark.parametrize("keep_from", [None, "abc", 1.5, True])

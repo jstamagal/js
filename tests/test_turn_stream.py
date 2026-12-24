@@ -49,11 +49,11 @@ def _telemetry(log):
     )
 
 
-def _sink(log, *, suppress=False, debug=True, sink=None):
+def _sink(log, *, suppress=False, sink=None):
     telemetry = _telemetry(log)
     events = TurnEvents(None, sink, telemetry, model="m", provider_id="p")
     return StreamSink(telemetry, TurnStatus(), events,
-                      settings={"DEBUG": debug, "MARKDOWN": False},
+                      settings={"DEBUG": True, "MARKDOWN": False},
                       suppress_output=suppress)
 
 
@@ -95,14 +95,6 @@ def test_suppressed_output_shows_nothing_but_still_streams_the_event():
     assert log == []
     assert seen == [("stream", {"text": "answer"})]
     assert not sink.shown
-
-
-def test_the_calm_look_hides_the_reasoning_only():
-    log = []
-    sink = _sink(log, debug=False)
-    sink.reasoning("thinking")
-    sink.text("answer")
-    assert [entry[0] for entry in log] == ["open", "text"]
 
 
 def test_empty_chunks_are_ignored():

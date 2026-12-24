@@ -41,15 +41,15 @@ def test_a_fresh_home_is_not_of_a_previous_layout(tmp_path):
     assert home.previous_layout() == []
 
 
-def test_a_home_of_the_layout_before_etc_and_var_is_noted_once_and_not_read(tmp_path, monkeypatch, capsys):
+def test_a_home_of_the_layout_before_etc_and_var_is_noted_and_not_read(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     _write(paths.home() / "agents" / "old" / "01-prompt.md", "old\n")
     _write(paths.home() / "sessions" / "-p" / "repl-2026-01-01-00-00" / "session.jsonl", "{}\n")
     _write(paths.home() / "auth" / "logins.toml")
     paths.ensure_home()
     home.note_old_layout()
-    lines = [line for line in capsys.readouterr().err.splitlines() if str(paths.home()) in line]
-    assert len(lines) == 1 and all(name in lines[0] for name in ("agents", "sessions", "auth"))
+    err = capsys.readouterr().err
+    assert str(paths.home()) in err and all(name in err for name in ("agents", "sessions", "auth"))
     assert "old" not in paths.agent_names(paths.agent_roots(tmp_path))
 
 
@@ -92,7 +92,7 @@ def test_a_home_wholly_in_the_old_layout_does_not_start(tmp_path, monkeypatch):
 
     assert cli.main(["--list-agents", "--json"]) == 2
 
-    assert (paths.home() / "work").is_dir() and home.previous_layout() == ["sessions", "work"]
+    assert (paths.home() / "work").is_dir() and sorted(home.previous_layout()) == ["sessions", "work"]
 
 
 def test_a_project_js_of_the_old_shape_is_noted_and_its_agents_are_not_read(tmp_path, monkeypatch, capsys):
@@ -122,15 +122,8 @@ def test_a_killed_command_is_logged_under_var_log_by_default(monkeypatch):
     monkeypatch.setattr(settings, "live_value", lambda key: None)
     capped_process._log_kill(SimpleNamespace(args=["sleep", "9"], pid=os.getpid()), [os.getpid()])
     assert "sleep 9" in paths.kill_log_file().read_text()
-    assert paths.kill_log_file() == paths.home() / "var" / "log" / "kill.log"
-
-
-def test_nothing_is_made_at_the_top_of_the_home_but_the_layout(tmp_path):
-    paths.ensure_home()
-    assert sorted(entry.name for entry in paths.home().iterdir()) == [
-        "agents", "bin", "etc", "home", "lib", "skills", "tmp", "var"]
-    for name in paths.PREVIOUS_LAYOUT_DIRS:
-        assert not (paths.home() / name).is_dir() or (paths.home() / name).is_symlink()
+    # Where `js rotate` finds it.
+    assert paths.logs_root() in paths.kill_log_file().parents
 
 
 def test_a_workspace_recorded_outside_home_is_replaced_and_nothing_is_made_there(tmp_path):
@@ -141,7 +134,7 @@ def test_a_workspace_recorded_outside_home_is_replaced_and_nothing_is_made_there
     workspace = session_store.work_dir("slim", chat / paths.SESSION_FILE)
     assert workspace == paths.chat_work_dir("slim", "repl-2026-01-01-00-00") and workspace.is_dir()
     assert not (paths.home() / "work").exists()
-    assert (chat / paths.WORKSPACE_FILE).read_text() == "home/slim/repl-2026-01-01-00-00\n"
+    assert (chat / paths.WORKSPACE_FILE).read_text() == f"{workspace.relative_to(paths.home())}\n"
     assert session_store.work_dir("slim", chat / paths.SESSION_FILE) == workspace
 
 

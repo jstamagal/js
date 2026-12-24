@@ -134,9 +134,9 @@ def test_continue_hint_carries_the_selected_home(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     assert cli.main(['-p', 'hello']) == 0
     import shlex
-    line = next(line for line in capsys.readouterr().err.splitlines() if 'Continue' in line)
-    command = shlex.split(line.split('Continue', 1)[1].lstrip(': '))
-    assert command[command.index('--home') + 1] == str(selected)
+    line = next(line for line in capsys.readouterr().err.splitlines() if '--home' in line)
+    command = shlex.split(line[line.index('--home'):])
+    assert command[1] == str(selected)
 
 
 def test_personal_addins_follow_the_profile(tmp_path):

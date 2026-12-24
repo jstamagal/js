@@ -1,4 +1,5 @@
 import asyncio
+import re
 import types
 
 import pytest
@@ -35,9 +36,9 @@ def test_sync_fanout_cancelled_results_match_async(items, monkeypatch):
     assert assembled == expected
     assert "CancelledError" in assembled
     if len(items) > 1:
-        assert "\n\n1. completed 1\n\n" in assembled
-        assert "\n\n2. ERROR CancelledError" in assembled
-        assert "\n\n3. ERROR ValueError" in assembled
+        # Each result carries the number of its task.
+        assert re.findall(r"(\d+)\W+(completed 1|ERROR CancelledError|ERROR ValueError)", assembled) == [
+            ("1", "completed 1"), ("2", "ERROR CancelledError"), ("3", "ERROR ValueError")]
 
 
 @pytest.mark.parametrize("exception", [KeyboardInterrupt, SystemExit])

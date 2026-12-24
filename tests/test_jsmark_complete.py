@@ -46,7 +46,8 @@ def _without(listing: dict, keep) -> dict:
 
 def test_tool_mark_names_a_tool_with_no_test(found):
     listing = _without(found["tool"]["listing"], lambda c: c["test"] != "tool.read")
-    assert "tool read: no test tool.read" in jsmark_run.gaps("tool", listing)
+    gaps = jsmark_run.gaps("tool", listing)
+    assert any("tool.read" in gap for gap in gaps)
 
 
 def test_tool_mark_names_a_parameter_no_case_gives(found):
@@ -58,44 +59,52 @@ def test_tool_mark_names_a_parameter_no_case_gives(found):
     read = next(t for t in listing["tools"] if t["name"] == "read")
     if "start_byte" not in read["params"]:
         pytest.skip("read has no start_byte parameter in this js")
-    assert "tool read: no case gives start_byte" in jsmark_run.gaps("tool", listing)
+    gaps = jsmark_run.gaps("tool", listing)
+    assert any("read" in gap and "start_byte" in gap for gap in gaps)
 
 
 def test_repl_mark_names_a_command_with_no_case(found):
     listing = _without(found["repl"]["listing"], lambda c: "stats" not in (c["covers"].get("command") or []))
-    assert "command /stats: no case" in jsmark_run.gaps("repl", listing)
+    gaps = jsmark_run.gaps("repl", listing)
+    assert any("stats" in gap for gap in gaps)
 
 
 def test_repl_mark_names_a_key_action_with_no_case(found):
     listing = _without(found["repl"]["listing"], lambda c: "redraw" not in (c["covers"].get("action") or []))
-    assert "key action redraw: no case" in jsmark_run.gaps("repl", listing)
+    gaps = jsmark_run.gaps("repl", listing)
+    assert any("redraw" in gap for gap in gaps)
 
 
 def test_repl_mark_names_a_setting_help_has_no_case_for(found):
     key = next(iter(found["repl"]["listing"]["surface"]["settings"]))
     listing = _without(found["repl"]["listing"], lambda c: key not in (c["covers"].get("help_setting") or []))
-    assert f"/help set {key}: no case" in jsmark_run.gaps("repl", listing)
+    gaps = jsmark_run.gaps("repl", listing)
+    assert any(key in gap for gap in gaps)
 
 
 def test_repl_mark_names_a_new_command_js_gains(found):
     listing = copy.deepcopy(found["repl"]["listing"])
     listing["surface"]["commands"]["zz-new"] = "/zz-new"
+    # Neither the command nor its /help has a case.
     gaps = jsmark_run.gaps("repl", listing)
-    assert "command /zz-new: no case" in gaps and "/help zz-new: no case" in gaps
+    assert len([gap for gap in gaps if "zz-new" in gap]) >= 2
 
 
 def test_cli_mark_names_an_option_no_case_gives(found):
     listing = copy.deepcopy(found["cli"]["listing"])
     listing["options"]["js"].append("--zz-new-flag")
-    assert "js --zz-new-flag: no case" in jsmark_run.gaps("cli", listing)
+    gaps = jsmark_run.gaps("cli", listing)
+    assert any("--zz-new-flag" in gap for gap in gaps)
 
 
 def test_agent_mark_names_a_width_with_no_case(found):
     listing = _without(found["agent"]["listing"], lambda c: c["covers"].get("width") != 32)
-    assert "start 32 workers: no case" in jsmark_run.gaps("agent", listing)
+    gaps = jsmark_run.gaps("agent", listing)
+    assert any("32" in gap for gap in gaps)
 
 
 def test_prompt_mark_names_a_variable_with_no_case(found):
     name = found["prompt"]["listing"]["variables"][0]
     listing = _without(found["prompt"]["listing"], lambda c: c["covers"].get("variable") != name)
-    assert f"built-in %%{name}%%: no case" in jsmark_run.gaps("prompt", listing)
+    gaps = jsmark_run.gaps("prompt", listing)
+    assert any(name in gap for gap in gaps)

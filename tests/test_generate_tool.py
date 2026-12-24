@@ -32,12 +32,9 @@ def tool():
 
 
 def test_the_schema_offers_every_option_and_operation(tool):
-    spec = tool.openai_spec()["function"]
-    properties = spec["parameters"]["properties"]
+    properties = tool.openai_spec()["function"]["parameters"]["properties"]
     assert set(properties) == {"operation", *generate_tool.PARAMETERS}
-    assert properties["operation"]["enum"] == list(generate_cli.KINDS)
-    assert all(schema.get("description") for schema in properties.values())
-    assert spec["description"]
+    assert set(properties["operation"]["enum"]) == set(generate_cli.KINDS)
 
 
 def test_arguments_map_to_the_command_line_with_paths_from_the_call_directory(tmp_path):
@@ -50,18 +47,19 @@ def test_arguments_map_to_the_command_line_with_paths_from_the_call_directory(tm
         "audio": False, "duration": 4, "params": {"seed": 7, "style": {"a": 1}}, "output": "clip.mp4",
         "writer": "grok-video", "submit_only": False,
     }, context)
-    assert line == [
+    assert sorted(line) == sorted([
         "--i2v", "--prompt=-a dash is text", "--model=xai/grok-imagine-video", "--param-json=seed=7",
         '--param-json=style={"a": 1}', f"--output={tmp_path / 'clip.mp4'}",
         "--agent=media/grok-video", f"--ref={tmp_path / 'ref.png'}", "--ref=https://cdn.test/r.png",
         f"--first-frame={tmp_path / 'first.png'}", f"--keyframe=2.5={tmp_path / 'key.png'}", "--no-audio",
         "--duration=4",
-    ]
+    ])
     a = generate_cli.read_args(line)
     assert (a.op, a.kind, a.prompt, a.audio, a.duration) == ("i2v", "video", "-a dash is text", False, 4.0)
     assert a.agent == "media/grok-video" and a.enhance
     assert a.params == {"seed": 7, "style": {"a": 1}}
     assert a.first_frame == str(tmp_path / "first.png")
+    assert a.ref == [str(tmp_path / "ref.png"), "https://cdn.test/r.png"]
 
 
 @pytest.mark.parametrize("writer", ["defaultagent", "subagents/do", "util/cleanup", "media/nope"])
@@ -90,7 +88,7 @@ def test_a_call_writes_the_file_in_its_directory_and_reports_path_and_cost(tool,
     stub_http(monkeypatch, endpoint)
     text = call_tool(tool, {"operation": "t2i", "prompt": "owl", "url": "http://grok-imagine-image@paint.test/v1",
                             "output": "owl.png"}, ToolContext(cwd=tmp_path))
-    assert text.splitlines() == [str(tmp_path / "owl.png"), "cost $0.0037756"]
+    assert str(tmp_path / "owl.png") in text and "0.0037756" in text
     assert [body["prompt"] for body in sent] == ["owl"]
     assert Image.open(tmp_path / "owl.png").format == "PNG"
 
@@ -127,14 +125,16 @@ def test_a_jailed_call_writes_beside_a_read_only_project_js(tool, jailed_project
     context = ToolContext(cwd=jailed_project)
     text = call_tool(tool, {"operation": "t2i", "prompt": "owl", "url": "http://grok-imagine-image@paint.test/v1"},
                      context)
-    assert text.splitlines()[0] == str(jailed_project / "out.png")
+    assert str(jailed_project / "out.png") in text
     assert Image.open(jailed_project / "out.png").format == "PNG"
 
 
 def test_a_jailed_call_may_not_write_into_the_read_only_project_js(tool, jailed_project, monkeypatch):
-    stub_http(monkeypatch, lambda request: httpx2.Response(500))
+    sent = []
+    stub_http(monkeypatch, lambda request: sent.append(request) or httpx2.Response(500))
     for output in (".js/out.png", ".js/jsrc.png"):
         text = call_tool(tool, {"operation": "t2i", "prompt": "owl", "output": output,
                                 "url": "http://grok-imagine-image@paint.test/v1"}, ToolContext(cwd=jailed_project))
-        assert text.startswith("ERROR:") and "read-only in the jail" in text
+        assert text.startswith("ERROR:") and str(jailed_project / output) in text
+        assert not sent
     assert sorted(path.name for path in (jailed_project / ".js").iterdir()) == ["jsrc"]

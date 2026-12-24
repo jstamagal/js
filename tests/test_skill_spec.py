@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from js import microcompact, skills
+from js import messages as msgs, microcompact, skills
 from js.toolkit import ToolContext, skill
 from js.toolkit.registry import build_default_registry
 
@@ -32,9 +32,9 @@ def test_stock_skill_descriptions_fit_the_model_catalog(tmp_path):
     surface = build_default_registry().select(["skill:eager"]).lazy_surface(
         project, skill_catalog=catalog)
     description = _skill_spec(surface)["description"]
-    assert "<available_skills>" in description
+    assert catalog.model_skills
     for item in catalog.model_skills:
-        assert f"<name>{item.name}</name>" in description
+        assert item.name in description
 
 
 def test_skill_tool_lists_every_loadable_skill_with_its_description(tmp_path):
@@ -50,7 +50,7 @@ def test_skill_tool_lists_every_loadable_skill_with_its_description(tmp_path):
 
     spec = _skill_spec(surface)
 
-    assert "<name>deploy</name>\n<description>Ship it &lt;safely&gt;</description>" in spec["description"]
+    assert "deploy" in spec["description"] and "Ship it &lt;safely&gt;" in spec["description"]
     assert "secret" not in spec["description"] and "off" not in spec["parameters"]["properties"]["name"]["enum"]
     assert spec["parameters"]["properties"]["name"]["enum"] == ["deploy"]
 
@@ -64,9 +64,10 @@ def test_an_oversized_catalog_clips_the_longest_descriptions_and_keeps_every_ski
 
     description = _skill_spec(surface)["description"]
 
-    assert "<description>Load before editing !{sh blocks.</description>" in description
-    assert all(f"<name>long-{n:02}</name>" in description for n in range(40)) and "…</description>" in description
-    assert len(description.encode()) < 32_768 + 4_096
+    assert "Load before editing !{sh blocks." in description
+    assert all(f"long-{n:02}" in description for n in range(40)) and "word word" in description
+    own = build_default_registry().resolve("skill").description
+    assert len(description.encode()) <= skill._CATALOG_BYTES_MAX + len(own.encode())
 
 
 def test_skill_tool_is_left_out_when_no_skill_is_loadable(tmp_path):
@@ -91,7 +92,7 @@ def test_catalog_shows_the_nearest_layers_skill(tmp_path):
 
 
 def test_loaded_skill_names_its_directory_and_bundled_files(tmp_path):
-    path = _write(tmp_path / "global", "pdf", "---\nname: pdf\ndescription: PDFs\n---\nRun scripts/extract.py.\n")
+    path = _write(tmp_path / "global", "pdf", "---\nname: pdf\ndescription: PDFs\n---\nTake the text out.\n")
     (path.parent / "scripts").mkdir()
     (path.parent / "scripts" / "extract.py").write_text("")
     (path.parent / "references").mkdir()
@@ -101,11 +102,11 @@ def test_loaded_skill_names_its_directory_and_bundled_files(tmp_path):
 
     result = skill.skill("pdf", context=context)
 
-    assert result.startswith('<skill_content name="pdf">\n')
-    assert "Run scripts/extract.py." in result
-    assert f"Skill directory: {path.parent}\n" in result
-    assert "<file>references/spec.md</file>\n<file>scripts/extract.py</file>" in result
-    assert "<file>SKILL.md</file>" not in result
+    # What microcompaction knows a loaded skill by, and so keeps.
+    assert result.startswith(microcompact.SKILL_CONTENT_PREFIX)
+    assert "Take the text out." in result
+    assert str(path.parent) in result
+    assert "references/spec.md" in result and "scripts/extract.py" in result
 
 
 def test_user_invocation_carries_the_skill_directory(tmp_path):
@@ -113,22 +114,22 @@ def test_user_invocation_carries_the_skill_directory(tmp_path):
 
     message = skills.expand_user_invocation(_catalog(tmp_path), "/skill notes now")
 
-    assert f"Skill directory: {path.parent}\n" in message
-    assert message.endswith("</skill_content>\n\nnow")
+    assert str(path.parent) in message and "Take notes." in message
+    assert message.endswith("now")
     assert skills.user_invoked_skill(message) == "notes"
 
 
 def test_off_spec_names_warn_and_still_load(tmp_path, capsys):
     skills.reset_warnings()
-    _write(tmp_path / "global", "My_Skill", "---\ndescription: odd name\n---\nbody\n")
-    _write(tmp_path / "global", "copied", "---\nname: original\ndescription: copied dir\n---\nbody\n")
+    odd = _write(tmp_path / "global", "My_Skill", "---\ndescription: odd name\n---\nbody\n")
+    copied = _write(tmp_path / "global", "copied", "---\nname: original\ndescription: copied dir\n---\nbody\n")
 
     catalog = _catalog(tmp_path)
 
     assert {item.name for item in catalog.skills} == {"My_Skill", "original"}
     err = capsys.readouterr().err
-    assert "My_Skill" in err
-    assert "'copied'" in err
+    assert msgs.SKILL_NAME_OFF_SPEC.text(path=odd, name="My_Skill") in err
+    assert msgs.SKILL_NAME_NOT_DIRECTORY.text(path=copied, name="original", directory="copied") in err
 
 
 def test_microcompact_keeps_loaded_skill_content():

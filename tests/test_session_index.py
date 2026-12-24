@@ -11,7 +11,7 @@ from pathlib import Path
 import index_entries
 import pytest
 
-from js import memory as M, session_index, session_store, session_text
+from js import memory as M, session_index, session_store, session_text, settings
 from js.session_catalog import append_title, record_model_switch, record_session_start
 
 STAMP = M.stamp_for("deepseek-v4-flash", "deepseek", "high")
@@ -151,7 +151,7 @@ def test_subagent_runs_and_titles_are_catalogued(tmp_path):
     assert entries[_key(parent)]["title"] == "the fan-out"
 
 
-def test_words_rank_by_bm25_over_operator_model_and_tool_label_text_never_tool_output(tmp_path):
+def test_search_reads_operator_model_and_tool_label_text_never_tool_output(tmp_path):
     operator = _session(tmp_path / "a")
     _say(operator, "the motherboard died, the motherboard is dead, motherboard gone", "sorry")
     model = _session(tmp_path / "b")
@@ -162,9 +162,7 @@ def test_words_rank_by_bm25_over_operator_model_and_tool_label_text_never_tool_o
     output = _session(tmp_path / "d")
     _say(output, "run it", "ok")
     _call(output, "", "dmesg", "motherboard firmware bug")
-    scores = _search("motherboard")
-    assert set(scores) == {_key(operator), _key(model), _key(label)}
-    assert min(scores, key=scores.get) == _key(operator)
+    assert set(_search("motherboard")) == {_key(operator), _key(model), _key(label)}
 
 
 def test_the_command_line_of_a_call_is_searchable(tmp_path):
@@ -184,15 +182,17 @@ def test_every_word_is_required_and_a_word_matches_as_a_prefix(tmp_path):
 
 def test_message_rows_preview_and_list_fields_are_stored(tmp_path):
     path = _session(tmp_path / "a")
-    _say(path, "<js-reminder>\nnote\n</js-reminder>\nwhat broke?", "first line\n📌 status: fixed\nlast line")
+    status = f"{settings.default_value('SESSION_STATUS_MARK')} status: fixed"
+    _say(path, "<js-reminder>\nnote\n</js-reminder>\nwhat broke?", f"first line\n{status}\nlast line")
     _call(path, "look at it", "ls -la", "files")
     rows = index_entries.rows(_key(path))
-    assert [(number, who, heading) for number, _ts, who, heading, _id in rows] == [
-        (1, session_text.USER, "<js-reminder>"), (2, session_text.ASSISTANT, "first line"),
-        (4, "tool:shell", "look at it")]
-    assert [row[4] for row in rows] == [row.id for row in session_text.parse(path).rows()]
+    assert [(number, who) for number, _ts, who, _heading, _id in rows] == [
+        (1, session_text.USER), (2, session_text.ASSISTANT), (4, "tool:shell")]
+    assert [(heading, id) for *_, heading, id in rows] == [
+        (row.heading(), row.id) for row in session_text.parse(path).rows()]
+    assert all(heading for *_, heading, _id in rows)
     entry = _by_path()[_key(path)]
-    assert entry["preview"] == ["what broke?", "📌 status: fixed"]
+    assert entry["preview"] == ["what broke?", status]
     assert entry["start"]["agent"] == "defaultagent" and entry["user_records"] == 1
 
 
@@ -205,8 +205,9 @@ def test_an_index_of_the_layout_before_is_built_again_with_prefix_search(tmp_pat
     session_index.close()
     assert set(_by_path()) == {_key(path)}
     with sqlite3.connect(session_index.db_path()) as connection:
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == session_index._SCHEMA
         [(table,)] = connection.execute("SELECT sql FROM sqlite_master WHERE name = 'docs'")
-    assert "prefix='1 2 3'" in table
+    assert "prefix=" in table
     assert set(_search("n")) == {_key(path)}
 
 

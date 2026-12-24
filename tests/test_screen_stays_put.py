@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import copy
+import re
 import threading
 import types
 
@@ -36,14 +37,17 @@ from js import (
     screen,
     screen_scrollback,
     settings_watch,
+    snippets,
     stream_transport,
 )
+from js.control_sequences import SGR
 from js.screen import capture_stdio
 from js.toolkit import subagents
 
 # A long answer: several screens of it at 200 columns by 50 rows.
 ANSWER = "\n\n".join(f"{n}. Point number {n} of the answer, a line of prose." for n in range(1, 151))
-WAKES = ("came for you on the board", "Background work you started")
+# The snippets that start the turns js starts itself.
+WAKES = ("board-wake", "background-task-wake")
 NOTED = "Noted, " + ANSWER
 
 
@@ -62,10 +66,10 @@ def _model(monkeypatch, *, wake=None) -> list[list[dict]]:
 
     async def stream(**kwargs):
         calls.append(list(kwargs["messages"]))
-        last = str(calls[-1][-1])
+        last = "".join(getattr(part, "text", "") for part in calls[-1][-1].parts)
         if kwargs.get("on_reasoning") is not None:
             kwargs["on_reasoning"]("Thinking it over.")
-        woken = any(words in last for words in WAKES)
+        woken = any(snippets.render(name).strip() in last for name in WAKES)
         if woken and wake is not None:
             return await wake(kwargs["on_text"])
         text = NOTED if woken else ANSWER
@@ -311,7 +315,9 @@ def test_what_js_does_by_itself_prints_nothing_in_the_chat(monkeypatch, tmp_path
         assert screen.scrollback.text == answered
         await _task_result(screen, calls, worker)
         after = screen.scrollback.text.removeprefix(answered).split("Noted, ")[0]
-        assert "***" not in after and "task" not in after.lower()
+        # Between the two answers stands no word of js's own, only what marks the first answer too.
+        words, marked = (set(re.findall(r"\w+", SGR.sub("", text))) for text in (after, answered.split("Point")[0]))
+        assert words <= marked
 
     run_on_screen(monkeypatch, _config(tmp_path, AUTO_TITLE=True), script)
 
@@ -347,10 +353,10 @@ def test_the_run_line_while_debugging_shows_once_until_what_it_runs_on_changes(m
 
     run_on_screen(monkeypatch, _config(tmp_path, DEBUG=True), script)
 
-    run = msgs.RUN_LINE.text(fields="").strip()
+    run = max(msgs.RUN_LINE.text(fields="\0").split("\0"), key=len).strip()
     assert seen["three turns"].count(run) == 1
     assert seen["after effort"].count(run) == 2
-    assert "effort=high" in seen["after effort"].rpartition(run)[2]
+    assert "high" in seen["after effort"].rpartition(run)[2]
 
 
 class _Convo:

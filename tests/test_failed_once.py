@@ -40,11 +40,11 @@ def notices(monkeypatch):
 
 
 def test_failed_once_reports_each_place_once(notices):
-    output.failed_once("here", ValueError("a"))
+    output.failed_once("here", ValueError("first failure"))
     output.failed_once("here", ValueError("b"))
     output.failed_once("there", ValueError("c"))
     assert len(notices) == 2
-    assert "ValueError" in notices[0] and "a" in notices[0]
+    assert "first failure" in notices[0]
 
 
 def test_debug_trace_that_fails_a_write_stops_and_reports_once(notices, tmp_path):

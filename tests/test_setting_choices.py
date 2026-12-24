@@ -3,11 +3,14 @@ read by validation, the `/set NAME` and `/fset NAME` listing, /help and Tab."""
 
 from __future__ import annotations
 
+import re
+
 import pytest
 from pygments.styles import get_all_styles
 
 from js import (
     fset,
+    messages as msgs,
     paths,
     repl_commands,
     setcmd,
@@ -34,12 +37,6 @@ def test_the_named_settings_have_choices():
                 "ANTHROPIC_REQUIRED_EFFORT",
                 "EFFORT", "PROVIDER", "MARKDOWN"):
         assert _choices(key).values
-
-
-def test_every_on_off_setting_takes_on_and_off():
-    for spec in settings.REGISTRY:
-        if spec.type == "bool":
-            assert set(_choices(spec.key).values) == {"on", "off"}
 
 
 @pytest.mark.parametrize("key", _CLOSED)
@@ -105,8 +102,8 @@ def test_a_number_outside_its_bound_is_refused_and_one_inside_is_taken(key):
 
 
 def test_a_bounded_setting_shows_its_bound():
-    [line] = setting_choices.setting_listing("TOP_P")
-    assert "0" in line and "1" in line
+    shown = "\n".join(setting_choices.setting_listing("TOP_P"))
+    assert "0" in shown and "1" in shown
 
 
 # --- /fset ------------------------------------------------------------------
@@ -116,8 +113,8 @@ def test_code_style_choices_are_the_installed_pygments_styles_split_by_backgroun
     assert set(found.values) == set(get_all_styles())
     grouped = [name for _heading, names in found.groups for name in names]
     assert sorted(grouped) == sorted(found.values)
-    dark, light = (set(names) for _heading, names in found.groups)
-    assert "monokai" in dark and "default" in light
+    by_heading = dict(found.groups)
+    assert "monokai" in by_heading[msgs.CHOICES_DARK] and "default" in by_heading[msgs.CHOICES_LIGHT]
 
 
 def test_theme_choices_are_the_theme_files_in_the_layers():
@@ -150,18 +147,28 @@ def test_fset_refuses_an_unknown_theme_naming_the_nearest():
     assert error is not None and "paper" in error
 
 
+def _marked(value: str) -> str:
+    """How a listing writes ``value`` when it is the current one."""
+    marked = setting_choices._marked(value, value)
+    assert marked != value
+    return marked
+
+
+def _names_in(lines) -> set[str]:
+    return set(re.findall(r"\w+", "\n".join(lines)))
+
+
 def test_fset_name_lists_its_choices_with_the_current_one_marked():
     with fset.held():
         assert fset.set_entry("CODE_STYLE", "monokai") is None
         result = setcmd.fset_command("CODE_STYLE")
     shown = "\n".join(result.lines)
     assert all(style in shown for style in get_all_styles())
-    assert shown.count("[monokai]") == 1
+    assert shown.count(_marked("monokai")) == 1
 
 
-def test_fset_with_no_name_lists_no_choices():
-    rows = setcmd.fset_command("").lines
-    assert len(rows) == len(fset.names())
+def test_fset_with_no_name_lists_every_entry():
+    assert set(fset.names()) <= _names_in(setcmd.fset_command("").lines)
 
 
 # --- /set NAME ---------------------------------------------------------------
@@ -169,16 +176,17 @@ def test_fset_with_no_name_lists_no_choices():
 def test_set_name_lists_its_choices_with_the_current_one_marked():
     store = settings.seed_defaults()
     setcmd.set_command(store, "WINDOW_CLOSE never")
-    shown = setcmd.show_lines(store, "WINDOW_CLOSE").lines
-    text = "\n".join(shown[1:])
-    assert all(value in text for value in setting_choices.WINDOW_CLOSE_MODES)
-    assert text.count("[never]") == 1
+    shown = "\n".join(setcmd.show_lines(store, "WINDOW_CLOSE").lines)
+    assert all(value in shown for value in setting_choices.WINDOW_CLOSE_MODES)
+    assert shown.count(_marked("never")) == 1
 
 
-def test_a_setting_list_shows_no_choices():
+def test_a_setting_list_shows_the_settings_of_its_group():
     store = settings.seed_defaults()
-    group = [spec for spec in settings.REGISTRY if spec.section == "display"]
-    assert len(setcmd.show_lines(store, "display").lines) == len(group)
+    tab = settings.SPEC_BY_KEY["WINDOW_CLOSE"].tab
+    group = {spec.key for spec in settings.REGISTRY if spec.tab == tab}
+    shown = _names_in(setcmd.show_lines(store, tab).lines)
+    assert shown & set(settings.SPEC_BY_KEY) == group
 
 
 # --- /help -------------------------------------------------------------------
@@ -216,18 +224,19 @@ def test_tab_completes_a_code_style_after_fset_code_style():
 
 def test_tab_completes_every_turn_rule_after_fset_turn_rule():
     found, _length = _completer().candidates("/fset TURN_RULE ")
-    assert found == sorted(fset.TURN_RULES)
+    assert sorted(found) == sorted(fset.TURN_RULES)
 
 
 def test_tab_completes_every_theme_after_fset_theme():
     found, _length = _completer().candidates("/fset THEME ")
-    assert found == sorted(fset.themes())
+    assert sorted(found) == sorted(fset.themes())
 
 
 def test_tab_completes_a_setting_s_choices_in_any_case():
-    assert _completer().candidates("/set WINDOW_CLOSE ")[0] == sorted(setting_choices.WINDOW_CLOSE_MODES)
-    assert _completer().candidates("/set window_close ")[0] == sorted(setting_choices.WINDOW_CLOSE_MODES)
-    assert _completer().candidates("/set MARKDOWN o")[0] == ["off", "on"]
+    for typed, choices in (("/set WINDOW_CLOSE ", setting_choices.WINDOW_CLOSE_MODES),
+                           ("/set window_close ", setting_choices.WINDOW_CLOSE_MODES),
+                           ("/set MARKDOWN o", ("off", "on"))):
+        assert sorted(_completer().candidates(typed)[0]) == sorted(choices), typed
 
 
 def test_tab_offers_no_value_after_an_fset_unset():

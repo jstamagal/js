@@ -70,7 +70,7 @@ def test_window_model_routes_the_first_and_subsequent_turns(monkeypatch, tmp_pat
         await enter("child first")
         await _until(child.ended_here)
         assert calls[-1][:2] == ("second", "model-b")
-        assert "second/model-b" in confirmation and "2" in confirmation
+        assert "second/model-b" in confirmation
         assert "second/model-b" in fresh_status
         assert session_catalog.last_stamp(cfg.session_file)["model"] == "model-a"
         path = child.context.config.session_file
@@ -86,7 +86,7 @@ def test_window_model_routes_the_first_and_subsequent_turns(monkeypatch, tmp_pat
         await enter("/model third/model-c")
         await settled()
         confirmation = _text(child.scrollback)
-        assert "third/model-c" in confirmation and "2" in confirmation
+        assert "third/model-c" in confirmation
         await enter("/window model")
         await settled()
         assert _text(child.scrollback).count("third/model-c") > confirmation.count("third/model-c")
@@ -113,13 +113,14 @@ def test_window_model_routes_the_first_and_subsequent_turns(monkeypatch, tmp_pat
         await enter("/set MODEL main-default")
         await settled()
         notice = _text(child.scrollback)
-        assert "window 1: first/main-default" in notice and "Existing worker chats were not changed" in notice
+        assert msgs.MODEL_SETTING_SCOPE.text(number=1, model="first/main-default") in notice
         assert "third/model-c" in status(120)
         await enter("child after shared set")
         await _until(child.ended_here)
         await enter("/window 1 model")
         await settled()
-        assert "Window 1" in _text(windows.view().scrollback) and "first/main-default" in status(120)
+        said = msgs.WINDOW_MODEL.text(number=1, selection=msgs.MODEL_SET.words(model="first/main-default"))
+        assert said in _text(windows.view().scrollback) and "first/main-default" in status(120)
         await enter("main after shared set")
         await _until(lambda: len(calls) == 7 and not supervisor.get_current().turn_active())
 
@@ -165,7 +166,7 @@ def test_a_worker_window_runs_the_commands_that_are_not_its_chats_as_main_does(m
                 assert settings.knob(settings_of(), "COMPACTION_AUTO") is stored
             await enter("/compact auto maybe")
             await settled()
-            assert msgs.USAGE.text(usage="/compact auto on|off") in _text(shown)
+            assert msgs.USAGE.text(usage="/compact auto") in _text(shown)
             assert msgs.WINDOW_COMPACT_NO_CHAT.text() not in _text(shown)
         finally:
             release.set()

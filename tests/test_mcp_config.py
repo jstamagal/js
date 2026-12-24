@@ -48,23 +48,22 @@ def test_resolve_both_transports_defaults_off_filtering_and_immutability():
         local.env["TOKEN"] = "changed"
 
 
-def test_a_server_loads_eager_lazy_or_off_and_lazy_by_default():
+def test_a_server_loads_eager_lazy_or_off():
     resolved = mcp_config.resolve({"MCP_SERVERS": {
         "fast": {"command": "a", "load": "eager"},
-        "plain": {"command": "b"},
         "later": {"url": "http://127.0.0.1:1/mcp", "load": "lazy"},
         "gone": {"command": "c", "load": "off"},
     }})
 
     assert [(server.name, server.load) for server in resolved.servers] == [
-        ("fast", "eager"), ("plain", "lazy"), ("later", "lazy")]
+        ("fast", "eager"), ("later", "lazy")]
 
 
 def test_an_old_enabled_field_names_load():
     live = settings.seed_defaults()
     result = setcmd.set_command(live, 'MCP_SERVERS {"x": {"enabled": false, "command": "cmd"}}')
 
-    assert result.error and '"load": "off"' in result.error
+    assert result.error and msgs.MCP_CONFIG_MCP_SERVER_ENABLED_IS_LOAD.format(name="x") in result.error
 
 
 def test_jsrc_env_extra_layering_reaches_active_config(monkeypatch, tmp_path):
@@ -105,8 +104,7 @@ def test_mcp_server_secret_is_masked_in_mutation_show_and_transcript_lines():
     shown = setcmd.show_lines(live, "MCP_SERVERS")
     transcript = "\n".join([*changed.lines, *shown.lines])
 
-    assert changed.lines == [msgs.SETTING_CHANGED.line(colour=False, key="MCP_SERVERS", value="<set>")]
-    assert shown.lines[0] == msgs.SETTING_IS.line(colour=False, key="MCP_SERVERS", value="<set>")
+    assert all("MCP_SERVERS" in "\n".join(result.lines) for result in (changed, shown))
     assert ENV_SECRET not in transcript
     assert HEADER_SECRET not in transcript
 

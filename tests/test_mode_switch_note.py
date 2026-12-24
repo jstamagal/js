@@ -64,6 +64,12 @@ def _notice(tmp_path, *turns):
     return conversation.note_mode_switch(cfg, {"role": "user", "content": ""}, turns[-1])["content"]
 
 
+def _without(sent, notice):
+    """The user's own text in a message that carries ``notice`` once."""
+    assert notice and sent.count(notice) == 1
+    return sent.replace(notice, "").strip()
+
+
 def _reminders(tmp_path, notice):
     return [m for m in load_replay_messages(_session_file(tmp_path)) if notice in str(m.get("content", ""))]
 
@@ -74,7 +80,7 @@ def test_one_shot_then_repl_carries_the_interactive_reminder_once(monkeypatch, t
 
     notice = _notice(tmp_path, "-p", "repl")
     assert home[0] == "first"
-    assert home[1] == f"second\n\n{notice}"
+    assert _without(home[1], notice) == "second"
     assert home[2] == "third"
     assert len(_reminders(tmp_path, notice)) == 1
 
@@ -83,7 +89,8 @@ def test_repl_then_one_shot_carries_the_one_shot_reminder(monkeypatch, tmp_path,
     _repl(monkeypatch, ["first"])
     _one_shot("second")
 
-    assert home == ["first", f"second\n\n{_notice(tmp_path, 'repl', '-p')}"]
+    assert home[0] == "first" and len(home) == 2
+    assert _without(home[1], _notice(tmp_path, "repl", "-p")) == "second"
 
 
 def test_a_one_shot_after_chat_after_a_one_shot_says_the_session_began_as_a_one_shot(monkeypatch, tmp_path, home):
@@ -92,7 +99,7 @@ def test_a_one_shot_after_chat_after_a_one_shot_says_the_session_began_as_a_one_
     _one_shot("third")
 
     note = _notice(tmp_path, "-p", "repl", "-p")
-    assert home[2] == f"third\n\n{note}"
+    assert _without(home[2], note) == "third"
     assert note != _notice(tmp_path, "repl", "-p")
     assert memory.first_turn_mode(_session_file(tmp_path)) == "-p"
 
@@ -131,7 +138,8 @@ def test_async_repl_after_one_shot_carries_the_reminder(monkeypatch, tmp_path):
 
     run_async(monkeypatch, cfg, ["hello", "again"])
 
-    assert sent == [f"hello\n\n{_notice(tmp_path, '-p', 'repl')}", "again"]
+    assert _without(sent[0], _notice(tmp_path, "-p", "repl")) == "hello"
+    assert sent[1:] == ["again"]
 
 
 def test_record_turn_mode_reports_only_a_change(tmp_path):

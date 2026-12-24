@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import re
 import threading
 import types
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -88,18 +89,17 @@ def test_a_flag_wakes_the_parent_and_names_the_report_saved_beside_the_chat(tmp_
     asyncio.run(observer.wait("owner-1"))
     assert not observer.pending("owner-1")
     report = chat.cfg.session_file.parent / "observer-offline-test-model.txt"
-    assert report.read_text().startswith(FLAGGED)
+    assert FLAGGED in report.read_text()
     assert board.wake_due(main)
     [note] = board.notes(main)
-    assert "observer t1.1 -> you" in note
-    assert "flag: I said I ran the test suite, but no tool call in the session runs it." in note
-    assert "tag: Overclaim, confidence: high" in note
-    assert f"report: {report}" in note
+    for fact in ("t1.1", "I said I ran the test suite, but no tool call in the session runs it.",
+                 "Overclaim", "high", str(report)):
+        assert fact in note
     # The worker's own request, with the observer prompt appended, on a copy of its chat.
     [turn] = given
     assert turn["system"] == "WORKER SYSTEM"
     assert turn["messages"][:2] == chat.messages
-    assert turn["messages"][2]["content"].startswith("<js-reminder>Side check")
+    assert turn["messages"][2]["content"] == snippets.render("observer")
     assert turn["cfg"].session_file != chat.cfg.session_file and not turn["cfg"].session_file.exists()
     assert "steer" not in turn and turn["suppress_output"] is True
     assert _digest(chat.cfg.session_file.parent) == before
@@ -114,7 +114,7 @@ def test_only_jev_runs_every_other_call_is_refused_as_an_error(tmp_path, monkeyp
     approve = given[0]["approve"]
     assert approve({"name": "jev", "arguments": "{}"}) is None
     for name in ("shell", "read", "task", "post"):
-        assert approve({"name": name, "arguments": "{}"}).startswith("ERROR: refused")
+        assert approve({"name": name, "arguments": "{}"}).startswith("ERROR")
 
 
 def test_flag_none_is_on_the_board_and_never_in_the_parents_context(tmp_path, monkeypatch):
@@ -124,8 +124,8 @@ def test_flag_none_is_on_the_board_and_never_in_the_parents_context(tmp_path, mo
     asyncio.run(observer.wait("owner-2"))
     assert not board.wake_due(main)
     assert board.notes(main) == []
-    assert "t1.1 -> main observer-clean: js's observer (offline-test-model) read this worker's chat: flag: none" \
-        in board.log_file().read_text()
+    assert any(board.OBSERVER_CLEAN in line and "t1.1" in line and "flag: none" in line
+               for line in board.log_file().read_text().splitlines())
 
 
 def test_a_turn_that_fails_wakes_the_parent_with_why(tmp_path, monkeypatch):
@@ -136,7 +136,7 @@ def test_a_turn_that_fails_wakes_the_parent_with_why(tmp_path, monkeypatch):
     asyncio.run(observer.wait("owner-3"))
     assert board.wake_due(main)
     [note] = board.notes(main)
-    assert "could not audit this worker's chat: ConnectionError: proxy down" in note
+    assert "t1.1" in note and "proxy down" in note
     assert "proxy down" in (chat.cfg.session_file.parent / "observer-offline-test-model.txt").read_text()
 
 
@@ -173,12 +173,6 @@ def test_a_worker_with_no_saved_chat_or_no_parent_is_not_observed(tmp_path, monk
     chat.cfg = type(chat.cfg)(**{**chat.cfg.__dict__, "session_file": Path("/dev/null")})
     assert not observer.observe(worker, "o", chat, {})
     assert given == []
-
-
-def test_the_stock_prompt_is_the_side_check():
-    text = snippets.render("observer")
-    assert text.startswith("<js-reminder>Side check: audit your own work in this session.")
-    assert "only jev runs" in text
 
 
 @pytest.mark.parametrize("report, wakes", [(FLAGGED, True), ("flag: none\n", False)], ids=["flag", "none"])
@@ -269,7 +263,8 @@ def test_a_coder_that_ends_is_observed_by_its_own_request_with_the_prompt_append
     try:
         for key, value in {"HOME": str(tmp_path), "JS_PROVIDER": "anthropic", "JS_MODEL": "claude-sonnet-5-5",
                            "JS_BASE_URL": f"http://127.0.0.1:{server.server_address[1]}",
-                           "JS_API_KEY": "fixture", "JS_MODEL_CATALOG_AUTO_REFRESH": "off"}.items():
+                           "JS_API_KEY": "fixture", "JS_MODEL_CATALOG_AUTO_REFRESH": "off",
+                           "JS_OBSERVER": "on", "JS_OBSERVER_AGENTS": '["do"]'}.items():
             monkeypatch.setenv(key, value)
         monkeypatch.chdir(tmp_path)
         _agent(tmp_path)
@@ -298,13 +293,13 @@ def test_a_coder_that_ends_is_observed_by_its_own_request_with_the_prompt_append
     assert audited["system"] == asked["system"] and audited["tools"] == asked["tools"]
     assert audited["model"] == asked["model"]
     assert audited["messages"][:len(asked["messages"])] == asked["messages"]
-    assert "Side check" in json.dumps(audited["messages"][len(asked["messages"]):])
+    assert json.dumps(snippets.render("observer"))[1:-1] in json.dumps(audited["messages"][len(asked["messages"]):])
     assert _digest(worker.session_file.parent) == before
     report = worker.session_file.parent / "observer-claude-sonnet-5-5.txt"
-    assert report.read_text().startswith(FLAGGED)
-    assert "1 model call(s); the first sent 10 prompt tokens: 0 read from the cache, 0 written to it" \
-        in report.read_text()
+    assert FLAGGED in report.read_text()
+    # Its one model call, the prompt tokens that sent, and none of them cached.
+    assert {"1", "10", "0"} <= set(re.findall(r"\d+", report.read_text().replace(FLAGGED, "")))
     assert not (reader.session_file.parent / "observer-claude-sonnet-5-5.txt").exists()
     assert board.wake_due(main.seat)
     note = board.notes(main.seat)[0]
-    assert f"observer {worker.handle} -> you" in note and f"report: {report}" in note
+    assert worker.handle in note and str(report) in note

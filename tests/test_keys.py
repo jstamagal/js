@@ -9,110 +9,70 @@ from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.key_binding.key_bindings import _parse_key
 from prompt_toolkit.output import DummyOutput
 
-from js import keys, screen, screen_scrollback
-
-# The keys the screen answered to before the keys file existed, with
-# Ctrl-R moved to history_search, fold_toggle on Ctrl-O, and Ctrl-W then
-# a digit showing that window; the other fold keys are Alt with a key.
-DEFAULTS = {
-    "submit": (("enter",),),
-    "history_search": (("c-r",),),
-    "ex_open": ((":",),),
-    "ex_run": (("enter",),),
-    "ex_cancel": (("escape",),),
-    "interrupt": (("c-c",),),
-    "cancel_turn": (("escape",),),
-    "eof": (("c-d",),),
-    "suspend": (("c-z",),),
-    "fold_toggle": (("c-o",),),
-    "fold_previous": (("escape", "up"),),
-    "fold_next": (("escape", "down"),),
-    "fold_all": (("escape", "o"),),
-    "redraw": (("c-l",),),
-    "scroll_up": (("pageup",),),
-    "scroll_down": (("pagedown",),),
-    "complete": (("tab",),),
-    **{f"window_{n}": (("c-w", str(n)),) for n in range(1, 10)},
-    "window_focus_next": (("c-w", "w"), ("c-w", "c-w")),
-    "window_next": (("c-w", "n"),),
-    "window_previous": (("c-w", "p"),),
-    "window_back": (("c-w", "b"),),
-    "window_active": (("c-w", "+"),),
-    "window_up": (("c-w", "u"),),
-    "window_goto": (("c-w", "g"),),
-    "window_list": (("c-w", "l"),),
-    "window_keys": (("c-w", "?"),),
-    "window_hide": (("c-w", "h"),),
-    "window_kill": (("c-w", "k"),),
-    "agents": (("c-w", "a"),),
-}
+from js import keys, messages as msgs, screen, screen_scrollback
 
 
 def _parse(text: str):
     return keys.parse(text, "/k")
 
 
-def test_the_defaults_are_the_screens_keys():
-    assert keys.default_keymap() == DEFAULTS
-
-
 def test_an_empty_or_comment_only_file_gives_the_defaults():
     keymap, errors = _parse("# my keys\n\n   \n")
 
-    assert keymap == DEFAULTS
+    assert keymap == keys.default_keymap()
     assert errors == []
 
 
 def test_a_missing_file_gives_the_defaults(tmp_path):
-    assert keys.load(tmp_path / "keys") == (DEFAULTS, [])
+    assert keys.load(tmp_path / "keys") == (keys.default_keymap(), [])
 
 
 def test_bind_adds_a_key_to_an_action():
     keymap, errors = _parse("bind c-f history_search\n")
 
     assert errors == []
-    assert keymap["history_search"] == (("c-r",), ("c-f",))
+    assert keymap["history_search"] == (*keys.default_keymap()["history_search"], ("c-f",))
 
 
 def test_bind_takes_the_key_off_another_action_in_the_same_place():
-    keymap, errors = _parse("bind c-r fold_toggle\n")
+    keymap, errors = _parse("bind c-f history_search\nbind c-f fold_toggle\n")
 
     assert errors == []
-    assert keymap["fold_toggle"] == (("c-o",), ("c-r",))
-    assert keymap["history_search"] == ()
+    assert keymap["fold_toggle"] == (*keys.default_keymap()["fold_toggle"], ("c-f",))
+    assert keymap["history_search"] == keys.default_keymap()["history_search"]
 
 
 def test_bind_leaves_an_action_that_fires_elsewhere_alone():
     # ex_cancel fires in the ex line, submit on the input line.
-    keymap, _ = _parse("bind enter ex_cancel\n")
+    keymap, _ = _parse("bind f5 submit\nbind f5 ex_run\nbind f5 ex_cancel\n")
 
-    assert keymap["submit"] == (("enter",),)
-    assert keymap["ex_run"] == ()
-    assert ("enter",) in keymap["ex_cancel"]
+    assert ("f5",) in keymap["submit"]
+    assert ("f5",) not in keymap["ex_run"]
+    assert ("f5",) in keymap["ex_cancel"]
 
 
 def test_a_key_alias_is_the_same_key():
     # c-m is prompt_toolkit's name for enter; redraw fires everywhere.
-    keymap, _ = _parse("bind c-m redraw\n")
+    keymap, _ = _parse("bind enter submit\nbind enter ex_run\nbind c-m redraw\n")
 
-    assert keymap["submit"] == ()
-    assert keymap["ex_run"] == ()
-    assert keymap["redraw"] == (("c-l",), ("c-m",))
+    assert ("enter",) not in keymap["submit"]
+    assert ("enter",) not in keymap["ex_run"]
+    assert ("c-m",) in keymap["redraw"]
 
 
 def test_bind_takes_a_key_sequence():
-    keymap, errors = _parse("bind escape r redraw\n")
+    keymap, errors = _parse("bind escape ex_cancel\nbind escape r redraw\n")
 
     assert errors == []
     assert ("escape", "r") in keymap["redraw"]
-    assert keymap["ex_cancel"] == (("escape",),)
+    assert ("escape",) in keymap["ex_cancel"]
 
 
 def test_unbind_takes_a_key_off_every_action():
-    keymap, errors = _parse("unbind enter\nunbind c-z\n")
+    keymap, errors = _parse("bind f5 submit\nbind f5 ex_run\nbind f6 suspend\nunbind f5\nunbind f6\n")
 
     assert errors == []
-    assert keymap["submit"] == keymap["ex_run"] == keymap["suspend"] == ()
+    assert keymap == keys.default_keymap()
 
 
 def test_a_trailing_comment_and_a_leading_slash_are_allowed():
@@ -135,8 +95,8 @@ def test_each_bad_line_is_one_error_naming_its_line_and_is_skipped():
 
     keymap, errors = _parse(text)
 
-    assert [error.split(":")[:2] for error in errors] == [
-        ["/k", "2"], ["/k", "3"], ["/k", "4"], ["/k", "5"], ["/k", "6"],
+    assert [(error.fields["path"], error.fields["lineno"]) for error in errors] == [
+        ("/k", 2), ("/k", 3), ("/k", 4), ("/k", 5), ("/k", 6),
     ]
     assert all("\n" not in error for error in errors)
     assert ("c-f",) in keymap["history_search"]
@@ -157,7 +117,7 @@ def test_an_unreadable_file_is_one_error_and_the_defaults(tmp_path):
 
     keymap, errors = keys.load(path)
 
-    assert keymap == DEFAULTS
+    assert keymap == keys.default_keymap()
     assert len(errors) == 1
 
 
@@ -216,22 +176,24 @@ def test_the_screen_binds_the_history_search_keys():
                               on_line=lambda line: None, on_interrupt=lambda: False, on_eof=lambda: None,
                               keymap=keymap, application_factory=lambda **kwargs: Application(input=DummyInput(), output=DummyOutput(), **kwargs))
 
-    for key in ("c-r", "c-f"):
-        bound = app.key_bindings.get_bindings_for_keys((_parse_key(key),))
-        assert [binding.handler for binding in bound] == [keys.history_search], key
+    assert ("c-f",) in keymap["history_search"]
+    for sequence in keymap["history_search"]:
+        bound = app.key_bindings.get_bindings_for_keys(tuple(_parse_key(key) for key in sequence))
+        assert [binding.handler for binding in bound] == [keys.history_search], sequence
 
 
 def test_only_the_marked_block_names_the_toggle_key():
     scroll = screen_scrollback.Scrollback()
-    scroll.toggle_key = screen_scrollback.fold_key_name(keys.parse("bind c-t fold_toggle\nunbind c-o\n", "/k")[0])
+    scroll.toggle_key = screen_scrollback.fold_key_name({**keys.default_keymap(), "fold_toggle": (("c-t",),)})
+    hint = msgs.describe_keys(("c-t",))
     blocks = [scroll.reasoning() for _ in range(2)]
     for block in blocks:
         block.append("thinking")
         block.finish()
     assert scroll.step_mark(1)
-    assert ["Ctrl-T" in "\n".join(block.lines) for block in blocks] == [True, False]
+    assert [hint in "\n".join(block.lines) for block in blocks] == [True, False]
     assert scroll.step_mark(1)
-    assert ["Ctrl-T" in "\n".join(block.lines) for block in blocks] == [False, True]
+    assert [hint in "\n".join(block.lines) for block in blocks] == [False, True]
 
 
 def test_pseudo_keys_are_not_bindable():

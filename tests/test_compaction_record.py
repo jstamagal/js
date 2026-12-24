@@ -18,6 +18,7 @@ from js import (
     context_window,
     endpoint_uri,
     memory,
+    messages as msgs,
     model_client,
     runtime,
 )
@@ -43,8 +44,9 @@ def test_each_attempt_is_recorded_once_with_its_outcome(monkeypatch, tmp_path, c
     cfg = _cfg(tmp_path)
     messages = _saved(cfg)
 
-    async def summarize(*a, **kw):
-        assert "Compaction start" in capsys.readouterr().err
+    async def summarize(cfg, model, *a, **kw):
+        started = msgs.COMPACTION_START.words(compact_model=model, value="manual", original_len=2)
+        assert started in capsys.readouterr().err
         if failure is not None:
             raise failure
         return "summary"

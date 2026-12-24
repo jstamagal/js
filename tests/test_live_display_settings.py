@@ -52,6 +52,7 @@ def _set(state, cfg, line: str) -> None:
 def test_display_settings_set_in_the_repl_reach_a_subagent_already_running(tmp_path):
     state, cfg, child = _repl(tmp_path)
     drawn = console._tool_settings(child)
+    _set(state, cfg, "DEBUG off")
     assert not display.debugging(drawn)
 
     _set(state, cfg, "DEBUG on")

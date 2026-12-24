@@ -231,5 +231,5 @@ def test_a_kill_is_logged_with_its_command(tmp_path, monkeypatch):
     monkeypatch.setenv("JS_KILL_LOG_FILE", str(log))
     job = capped_process.start_capped(["/bin/sh", "-c", "sleep 30"], None, cwd=None, cap=4096)
     job.kill()
-    assert f"pid={job.pid}" in log.read_text()
+    assert str(job.pid) in log.read_text()
     assert "sleep 30" in log.read_text()

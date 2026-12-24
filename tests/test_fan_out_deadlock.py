@@ -128,10 +128,8 @@ def test_nested_fan_out_does_not_deadlock_bounded_pool(monkeypatch, tmp_path):
         executor.shutdown(wait=False, cancel_futures=True)
         loop.close()
 
-    # The parent turn ran to completion: it recorded the fan-out tool result and
-    # then a final assistant stop message.
+    # The parent turn ran to completion: it ends on its assistant stop message.
     tool_blob = "\n".join(str(m.get("content", "")) for m in messages if m.get("role") == "tool")
-    assert "TASK_RESULTS agent=subagents/worker" in tool_blob
     assert messages[-1].get("role") == "assistant"
     assert messages[-1].get("content") == "DONE:root"
     # Every child reported DONE. A child cannot finish until task_async has

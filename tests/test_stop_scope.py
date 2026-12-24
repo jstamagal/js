@@ -6,6 +6,7 @@ import asyncio
 import copy
 import json
 import os
+import re
 import socket
 import threading
 import time
@@ -14,7 +15,7 @@ import pytest
 from test_fetch import FakeResponse
 
 from js import runtime, tool_calls, tool_errors, turn_dispatch
-from js.toolkit import fetch, shell
+from js.toolkit import fetch, outcome, shell
 from js.toolkit.core import ToolContext
 from js.toolkit.registry import _registry_from_tools
 
@@ -81,7 +82,8 @@ def test_cancelling_a_turn_ends_a_fetch_from_a_silent_server(tmp_path, monkeypat
                                connected.is_set)
 
     assert took < 2
-    assert result.startswith("ERROR: cancelled")
+    # The cancel, not a fault of the server, which every such error names.
+    assert result.startswith("ERROR") and "127.0.0.1" not in result
     assert not [path.name for path in tmp_path.iterdir() if "page.html" in path.name]
 
 
@@ -98,7 +100,8 @@ def test_cancelling_a_turn_stops_an_aria2_download(tmp_path, monkeypatch):
                                lambda: started.exists() and started.read_text().strip())
 
     assert took < 2
-    assert result.startswith("ERROR: cancelled")
+    # The cancel, not a fault of the server, which every such error names.
+    assert result.startswith("ERROR") and "127.0.0.1" not in result
     with pytest.raises(ProcessLookupError):
         os.kill(int(started.read_text()), 0)
 
@@ -106,15 +109,18 @@ def test_cancelling_a_turn_stops_an_aria2_download(tmp_path, monkeypatch):
 def test_cancelling_a_wait_leaves_the_background_command_running(tmp_path):
     context = ToolContext(cwd=tmp_path)
     started = shell.shell("sleep 1.5; echo finished", timeout=1, context=context)
-    assert "still running" in started
+    assert not started.startswith("ERROR") and outcome.shell_exit(started) is None
+    job = list(shell._JOBS.values())[-1]
 
     took, result = cancel_when(context, shell.tools(), "shell", {"action": "wait", "timeout": 60},
                                lambda: context.stops.waiting_on())
 
     assert took < 0.4
-    assert "still running" in result
+    assert not result.startswith("ERROR") and outcome.shell_exit(result) is None
+    # It names the handle that gets the rest.
+    assert re.search(rf"\b{job.id}\b", result)
     finished = shell.shell(action="wait", timeout=30, context=context)
-    assert "finished" in finished and "[exit 0, " in finished
+    assert outcome.shell_exit(finished) == (0, "finished\n")
 
 
 def test_a_wait_begun_after_the_cancel_ends_at_once_until_the_calls_have_returned():

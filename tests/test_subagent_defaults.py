@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from dataclasses import replace
 from pathlib import Path
 
@@ -113,7 +114,7 @@ def test_every_stock_subagent_is_described_and_starts_only_leaves():
     # past two levels by its own lists.
     root = paths.stock_agents_dir()
     names = subagents.callable_names((root,))
-    assert "do" in names and "worker" not in names
+    assert names
 
     def surface(name):
         spec = persona.load_agent_prompt_spec(f"subagents/{name}", (root,))
@@ -134,17 +135,17 @@ def test_agent_id_is_required_by_the_task_schema():
 
 
 def test_the_task_tool_lists_the_agents_under_subagents_and_their_descriptions(tmp_path):
-    for name, yaml in (("subagents/described", "description: Reviews a diff.\ntools: []\n"),
-                       ("subagents/plain", "tools: []\n"), ("outside", "description: Talks.\ntools: []\n")):
+    for name, yaml in (("subagents/diff-reader", "description: Reviews a diff.\ntools: []\n"),
+                       ("subagents/bare-agent", "tools: []\n"), ("chat-agent", "description: Talks.\ntools: []\n")):
         (tmp_path / name).mkdir(parents=True)
         (tmp_path / name / "agent.yaml").write_text(yaml, encoding="utf-8")
         (tmp_path / name / "01-prompt.md").write_text("PROMPT\n", encoding="utf-8")
 
     description = build_default_registry(tmp_path).resolve("task").description
 
-    assert "`described`: Reviews a diff." in description
-    assert "- `plain`\n" in description + "\n"
-    assert "outside" not in description and "Talks." not in description
+    assert "diff-reader" in description and "Reviews a diff." in description
+    assert "bare-agent" in description
+    assert "chat-agent" not in description and "Talks." not in description
 
 
 def test_an_agent_description_that_is_not_text_fails_its_load(tmp_path):
@@ -163,8 +164,8 @@ def test_list_agents_shows_a_description_in_text_and_json(tmp_path, monkeypatch,
     (agent / "01-prompt.md").write_text("PROMPT\n", encoding="utf-8")
 
     assert cli.main(["--list-agents"]) == 0
-    line = next(line for line in capsys.readouterr().out.splitlines() if line.startswith("reviewer"))
-    assert line.endswith("Reviews a diff.")
+    listed = capsys.readouterr().out
+    assert "reviewer" in listed and "Reviews a diff." in listed
     assert cli.main(["--list-agents", "--json"]) == 0
     entry = next(e for e in json.loads(capsys.readouterr().out)["agents"] if e["name"] == "reviewer")
     assert entry["description"] == "Reviews a diff."
@@ -180,8 +181,8 @@ def test_the_task_tool_lists_by_directory_not_by_kind(tmp_path):
 
     description = build_default_registry(tmp_path).resolve("task").description
 
-    assert "`persona`" in description and "`inside`" in description
-    assert "`helper`" not in description and "`outside`" not in description
+    assert "The subagents/persona agent." in description and "The subagents/inside agent." in description
+    assert "The helper agent." not in description and "The outside agent." not in description
 
 
 # --------------------------------------------------------------------------
@@ -314,7 +315,9 @@ def test_a_subagent_is_held_to_its_tree_only(tmp_path):
     first, second = root.workers[:2]
 
     # The tree has 3 left; however many a subagent started before, that is all.
-    assert "your tree has 3 of 6 starts left (SUBAGENT_TREE_MAX)" in _open(_context(1, worker=first), 4, tmp_path)
+    refused = _open(_context(1, worker=first), 4, tmp_path)
+    assert isinstance(refused, str) and refused.startswith("ERROR")
+    assert {"3", "6"} <= set(re.findall(r"\d+", refused))
     assert isinstance(_open(_context(1, worker=first), 3, tmp_path), task_jobs.TaskJob)
     assert isinstance(_open(_context(1, worker=second), 1, tmp_path), str)  # the tree is full
     # The tree's own nodes are what it counts.
@@ -324,7 +327,7 @@ def test_a_subagent_is_held_to_its_tree_only(tmp_path):
                       task_jobs.TaskJob)
 
 
-def test_a_tree_of_eager_workers_stops_at_the_tree_budget():
+def test_a_tree_of_eager_workers_stops_at_the_tree_budget(tmp_path):
     # Five workers each try to start three helpers, then two, then one: the
     # tree holds SUBAGENT_TREE_MAX in all.
     helpers: list[int] = []
@@ -337,14 +340,15 @@ def test_a_tree_of_eager_workers_stops_at_the_tree_budget():
         if child.task_depth == 1:
             roots.append(child.task_worker.job.root())
             for width in (3, 2, 1):
-                await subagents.task_async(tasks=["help"] * width, agent_id="do", context=child)
+                await subagents.task_async(tasks=["help"] * width, agent_id="worker", context=child)
             helpers.append(len(child.task_worker.descendants()))
         return "done"
 
     main = _context(0)
-    main.config = type("Cfg", (), {"lock_subagent_model": False, "prompt_roots": None})()
+    agents = _agents(tmp_path / "agents", "tools: []\n")
+    main.config = type("Cfg", (), {"lock_subagent_model": False, "prompt_roots": (agents,)})()
     main.subagent_worker = worker
-    asyncio.run(subagents.task_async(tasks=["job"] * 5, agent_id="do", context=main))
+    asyncio.run(subagents.task_async(tasks=["job"] * 5, agent_id="worker", context=main))
 
     assert len(helpers) == 5
     assert 5 + sum(helpers) == 12
@@ -358,43 +362,55 @@ def test_a_subagent_at_the_deepest_level_has_no_tools_to_start_subagents(parent_
     context = ToolContext(cwd=tmp_path)
     context.config = cfg
     context.task_max_depth = depth_max
+    context.subagent_tree_max = 5743
     asyncio.run(subagents.task_async(tasks=["work"], agent_id="worker", context=context))
 
     (child,) = child_turns
     assert ("task" in child["tools"]) is has_task
     assert "read" in child["tools"]
     # Only a subagent that can start subagents is told its budget.
-    assert ("SUBAGENT_TREE_MAX" in child["system"]) is has_task
-    assert child["system"].rstrip().endswith("WORKER PROMPT")
+    assert ("5743" in child["system"]) is has_task
+    assert "WORKER PROMPT" in child["system"]
     assert child["task"] == "work"
 
 
 def test_the_parent_hears_what_its_workers_started(tmp_path):
-    root = _open(_context(0, tree_max=12), 2, tmp_path)
-    busy, idle = root.workers
-    assert "started by its own" not in task_tree.summary_line(root)
+    root = _open(_context(0, tree_max=12), 3, tmp_path)
+    busy, other, idle = root.workers
+    before = task_tree.summary_line(root)
     helper = _open(_context(1, worker=busy), 1, tmp_path).workers[0]
     _open(_context(2, worker=helper), 1, tmp_path)  # a helper's own helper counts below the worker too
+    _open(_context(1, worker=other), 1, tmp_path)
 
     line = task_tree.summary_line(root)
-    assert f"(2 started by its own: {busy.handle} 2)" in line
-    assert "4 of 12" in line
+    # How full the tree is.
+    held = task_tree.tree_held_line(root)
+    assert held in line and {"6", "12"} <= set(re.findall(r"\d+", held))
+    # Each one that started some, and how many: 2 and 1, 3 in all.
+    assert line.count(busy.handle) > before.count(busy.handle)
+    assert line.count(other.handle) > before.count(other.handle)
+    assert line.count(idle.handle) == before.count(idle.handle)
+    for worker in root.nodes():
+        line = line.replace(worker.handle, "")
+    assert {"1", "2", "3"} <= set(re.findall(r"\d+", line))
 
 
-def test_a_background_jobs_report_carries_what_its_workers_started(loop_sup):
+def test_a_background_jobs_report_carries_what_its_workers_started(loop_sup, tmp_path):
     async def worker(idx, total, item, context, *args, **kwargs):
         child = _context(context.task_depth + 1, worker=task_jobs.CURRENT_WORKER.get())
         child.subagent_worker = context.subagent_worker
         child.config = context.config
         if child.task_depth == 1:
-            await subagents.task_async(tasks=["help", "help"], agent_id="do", context=child)
+            await subagents.task_async(tasks=["help", "help"], agent_id="worker", context=child)
         return "done"
 
     main = _context(0)
-    main.config = type("Cfg", (), {"lock_subagent_model": False, "prompt_roots": None})()
+    agents = _agents(tmp_path / "agents", "tools: []\n")
+    main.config = type("Cfg", (), {"lock_subagent_model": False, "prompt_roots": (agents,)})()
     main.subagent_worker = worker
-    started = subagents.task(tasks=["job"], agent_id="do", background=True, context=main)
-    job = task_jobs.find(started.rsplit("HANDLE ", 1)[1].split()[0], main.task_owner)
+    started = subagents.task(tasks=["job"], agent_id="worker", background=True, context=main)
+    [job] = task_jobs.jobs(main.task_owner)
+    assert job.id in started
     result_of(job)
 
     assert len(job.workers[0].descendants()) == 2

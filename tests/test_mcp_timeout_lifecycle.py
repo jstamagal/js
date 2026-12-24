@@ -62,7 +62,7 @@ def test_request_timeout_preserves_server_state_and_does_not_retry(method):
                 call = client.call_tool("slow", {}, timeout=0.05)
             else:
                 call = client.list_prompts(timeout=0.05)
-            with pytest.raises(MCPClientError, match="timed out"):
+            with pytest.raises(MCPClientError, match="0.05"):
                 await call
             assert client.connection is original_peer
             assert client.initialized
@@ -108,7 +108,7 @@ def test_a_progress_report_for_a_request_that_ran_out_leaves_the_connection_up()
 
     async def scenario():
         connection = Connection(Transport(), lambda method, params: None)
-        with pytest.raises(MCPClientError, match="timed out"):
+        with pytest.raises(MCPClientError, match="0.02"):
             await connection.request("tools/call", {}, timeout=0.02, progress_token="t")
         assert await connection.request("tools/list", {}, timeout=2) == {"tools": []}
         await connection.close()

@@ -5,7 +5,7 @@ import shlex
 import pytest
 from turn_driver import config, reply
 
-from js import cli, logins, run_assembly, runtime
+from js import cli, command_line, logins, run_assembly, runtime
 
 
 class Terminal:
@@ -87,7 +87,10 @@ def test_continue_spells_out_the_effort_and_the_sampling(tmp_path, monkeypatch, 
     (tmp_path / ".js" / "settings.json").write_text('{"EFFORT": null}', encoding="utf-8")
     _requests(monkeypatch)
     assert cli.main(["--session", "kept", "-m", "plain-model", *given, "-p", "first"]) == 0
-    assert _command(capsys.readouterr().err) == ["js", "--model", "plain-model", *flags, "--session", "kept"]
+    program, *words = _command(capsys.readouterr().err)
+    parse = command_line.parser().parse_args
+    assert program == "js"
+    assert parse(words) == parse(["--model", "plain-model", *flags, "--session", "kept"])
 
 
 @pytest.mark.parametrize("custom", [False, True])

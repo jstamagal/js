@@ -100,10 +100,12 @@ def test_positions_survive_dedup_and_ids_already_in_the_batch():
         tool_call_id=identifier, tool_name="read", tool_args=args, provider_metadata={"p": {"source": index}},
     ) for index, (identifier, args) in enumerate(raw)])
     retained, stats = tool_calls.normalize_tool_call_batch(calls, _read_registry())
-    assert [call.id for call in retained] == ["same", "same_3", "same_2", "same_4"]
+    ids = [call.id for call in retained]
+    assert len(ids) == len(set(ids)) == 4
+    assert (ids[0], ids[2]) == ("same", "same_2")
     assert stats.duplicate == 1
     sent = _sent(message, retained)
-    assert [part.tool_call_id for part in sent.tool_calls] == ["same", "same_3", "same_2", "same_4"]
+    assert [part.tool_call_id for part in sent.tool_calls] == ids
     assert [part.tool_args for part in sent.tool_calls] == [args for _, args in (raw[0], *raw[2:])]
     # The item an endpoint stored for a part names the ids the reply had: it
     # is sent back only up to the first call the batch dropped.

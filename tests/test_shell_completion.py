@@ -23,7 +23,9 @@ from js import (
     complete_values,
     logins,
     paths,
+    schedule_cli,
     session_store,
+    setting_choices,
     settings,
     shell_completion,
 )
@@ -169,7 +171,8 @@ def test_commands_and_options_at_the_start_of_the_line(tab):
     bare, auth, prefix, homed, after_option = tab(
         "js ", "js auth ", "js sche", "js --home /nowhere sche", "js -q sche")
     assert bare == set(commands.COMMANDS) | set(found["js"].options)
-    assert auth == {"login", "logout", "list", "models", "-h", "--help"}
+    assert auth == set(found["js auth"].commands) | set(found["js auth"].options)
+    assert {"login", "logout"} <= auth
     assert prefix == homed == {"schedule"}
     # A command is the first word: js reads this one as a TARGET.
     assert after_option == set()
@@ -180,9 +183,9 @@ def test_choices_settings_and_effort(tab):
         "js auth login --api ", "js auth login --api=openai-c", "js schedule ", "js --extra MODEL_R", "js -r ")
     assert shapes == set(logins.API_SHAPES)
     assert joined == {"--api=openai-completions"}
-    assert jobs == {"rotate", "cleanup", "bump-deps"}
+    assert jobs == set(schedule_cli.JOBS)
     assert setting == {f"{key}=" for key in settings.SPEC_BY_KEY if key.startswith("MODEL_R")}
-    assert effort == {"off", "minimal", "low", "medium", "high", "xhigh", "max"}
+    assert effort == set(setting_choices.for_setting("EFFORT").values)
 
 
 def test_files_directories_and_text(tab):
@@ -251,7 +254,7 @@ def test_agents_are_the_catalog_s(project, tmp_path):
     _agent(project.parent / ".js/etc/agents", "nearer")
     found = complete_values.values("agents")
     assert found == _listed_agents()
-    assert {"mine", "group/one", "group/deep/two", "project-agent", "nearer", "defaultagent"} <= set(found)
+    assert {"mine", "group/one", "group/deep/two", "project-agent", "nearer", settings.seed_defaults()["DEFAULT_AGENT"]} <= set(found)
     assert complete_values.values("agents", "group/d") == ["group/deep/two"]
 
 

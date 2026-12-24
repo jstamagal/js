@@ -32,6 +32,6 @@ def test_a_bench_child_reads_no_js_setup_above_its_run(tmp_path, monkeypatch):
     done = subprocess.run([sys.executable, "-c", PROBE], env=env, cwd=str(case), capture_output=True,
                           text=True, timeout=60, check=True)
     assert json.loads(done.stdout) == [str(ROOT / "defaults"), str(home.resolve())]
-    identity = subprocess.run(["git", "config", "user.name"], env=env, cwd=str(case), capture_output=True,
+    identity = subprocess.run(["git", "config", "--show-origin", "user.name"], env=env, cwd=str(case), capture_output=True,
                               text=True, timeout=60, check=True)
-    assert identity.stdout.strip() == "JS Mark"
+    assert str(user) in identity.stdout

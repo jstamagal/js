@@ -180,7 +180,7 @@ def test_a_startup_control_word_ends_the_turn_normally(tmp_path, monkeypatch, ac
 
 
 @pytest.mark.parametrize("stdout, diagnostic", [
-    ("garbage", "Invalid js worker JSON stream"),
+    ("garbage", None),
     ('{"type":"error","message":"model failed"}', "model failed"),
     ("", "worker stderr"),
 ])
@@ -196,9 +196,13 @@ sys.exit(2)
     async def emit(event):
         pass
 
-    with pytest.raises(acp_turn.TurnError, match=diagnostic):
+    with pytest.raises(acp_turn.TurnError) as failed:
         asyncio.run(acp_turn.run_turn(cwd=tmp_path, session_id="session", text="question",
                                      options=[], mcp_servers={}, emit=emit))
+    if diagnostic is None:  # The stream itself could not be read.
+        assert isinstance(failed.value.__cause__, ValueError)
+    else:
+        assert diagnostic in str(failed.value)
 
 
 def test_cancellation_stops_worker_and_detached_child(tmp_path, monkeypatch):

@@ -40,14 +40,13 @@ from js import (
     session_store,
     turn_budget,
 )
-from js.toolkit import ToolContext, subagents, task_jobs
+from js.toolkit import ToolContext, subagents, task_jobs, task_records
 from js.toolkit.registry import ToolRegistry
 
 
 def _plain(content: str) -> str:
-    """What was said in a board reminder, without its wrapper and headers."""
-    inner = content.removeprefix("<js-reminder>On the board for you:\n").removesuffix("</js-reminder>")
-    return "\n".join(line for line in inner.splitlines() if line and not re.match(r"\[#\d+ ", line))
+    """What was said in a board reminder that carries one message: its last line."""
+    return content.removesuffix("</js-reminder>").strip().splitlines()[-1]
 
 
 
@@ -94,9 +93,17 @@ def ctx(monkeypatch):
 
 
 def _handle(text: str) -> str:
-    match = re.search(r"HANDLE (\S+) RUNNING", text)
+    """The task a reply started, read as js reads it back from a chat."""
+    match = task_records._STARTED.search(text)
     assert match is not None, text
     return match.group(1)
+
+
+def _says_running(text: str, handle: str) -> bool:
+    """Whether a reply shows the task with its first subagent, and not that it
+    ended, read as js reads it back from a chat."""
+    return f"{handle}.1" in text and not task_records._JOB_ENDED.search(text)
+
 
 def _job(handle: str, ctx: ToolContext) -> task_jobs.TaskJob:
     job = task_jobs.find(handle, ctx.task_owner)
@@ -140,24 +147,24 @@ def test_background_returns_a_handle_while_the_worker_still_runs(workers, ctx, l
 def test_poll_reports_running_then_the_result(workers, ctx, loop_sup):
     handle = _handle(subagents.task(tasks=["alpha"], agent_id="do", background=True, context=ctx))
     polled = subagents.task(action="poll", handle=handle, context=ctx)
-    assert f"HANDLE {handle} RUNNING" in polled
+    assert _says_running(polled, handle)
 
     workers.release.set()
     result_of(_job(handle, ctx))
     done = subagents.task(action="poll", handle=handle, context=ctx)
-    assert "RUNNING" not in done
+    assert not _says_running(done, handle)
     assert "result of alpha" in done
 
 
 def test_wait_blocks_for_the_result_and_a_timeout_returns_running(workers, loop_sup):
     ctx = _ctx()  # nothing hands this context its results, so it waits on them
     handle = _handle(subagents.task(tasks=["alpha", "beta"], agent_id="do", background=True, context=ctx))
-    assert "RUNNING" in subagents.task(action="wait", handle=handle, timeout=1, context=ctx)
+    assert _says_running(subagents.task(action="wait", handle=handle, timeout=1, context=ctx), handle)
 
     threading.Timer(0.2, workers.release.set).start()
     finished = subagents.task(action="wait", handle=handle, context=ctx)
-    assert "TASK_RESULTS agent=subagents/do" in finished
-    assert "1. result of alpha" in finished and "2. result of beta" in finished
+    # In the order the tasks were given, so each answer is known by its place.
+    assert -1 < finished.find("result of alpha") < finished.find("result of beta")
 
 
 def test_the_result_is_saved_where_the_handle_says(workers, ctx, loop_sup):
@@ -173,7 +180,7 @@ def test_kill_cancels_the_workers(workers, ctx, loop_sup):
     handle = _handle(subagents.task(tasks=["alpha"], agent_id="do", background=True, context=ctx))
     assert workers.started.wait(5)
     killed = subagents.task(action="kill", handle=handle, context=ctx)
-    assert handle in killed and "RUNNING" not in killed
+    assert handle in killed and not _says_running(killed, handle)
     assert workers.cancelled.wait(5)
     assert _job(handle, ctx).cancelled()
     assert _notes(ctx) == []
@@ -181,7 +188,7 @@ def test_kill_cancels_the_workers(workers, ctx, loop_sup):
 
 def test_poll_defaults_to_the_newest_running_task_and_rejects_malformed_handles(workers, ctx, loop_sup):
     handle = _handle(subagents.task(tasks=["alpha"], agent_id="do", background=True, context=ctx))
-    assert f"HANDLE {handle} RUNNING" in subagents.task(action="poll", context=ctx)
+    assert _says_running(subagents.task(action="poll", context=ctx), handle)
     assert subagents.task(action="poll", handle="nope", context=ctx).startswith("ERROR")
     assert subagents.task(action="dance", context=ctx).startswith("ERROR")
 
@@ -246,7 +253,7 @@ def test_each_context_sees_only_its_own_tasks(workers, ctx, loop_sup):
     assert subagents.task(action="kill", handle=handle, context=child).startswith("ERROR")
     own = _handle(subagents.task(tasks=["beta"], agent_id="do", background=True, context=child))
     # Without a handle the main agent gets its own task, not the newer one.
-    assert f"HANDLE {handle} RUNNING" in subagents.task(action="poll", context=ctx)
+    assert _says_running(subagents.task(action="poll", context=ctx), handle)
     assert task_jobs.find(own, ctx.task_owner) is None
 
     workers.release.set()
@@ -267,7 +274,7 @@ def test_new_drops_the_reminder_and_preserves_control(workers, ctx, monkeypatch,
     [sent] = _sent(monkeypatch, tmp_path, "/new", "next", saved=False)
     assert "<js-reminder>" not in sent
     if not finished_before_new:
-        assert f"HANDLE {handle} RUNNING" in subagents.task(action="poll", handle=handle, context=ctx)
+        assert _says_running(subagents.task(action="poll", handle=handle, context=ctx), handle)
         workers.release.set()
         result_of(job)
     assert _notes(ctx) == []
@@ -377,7 +384,7 @@ def test_explicit_blank_handles_do_not_target_the_default(workers, ctx, loop_sup
         results = _on_loop(loop, run_turn_async(tmp_path, monkeypatch, registry, batches, context=ctx)).results()
         assert results["0"].startswith("ERROR")
         assert results["1"].startswith("ERROR")
-        assert f"HANDLE {handle} RUNNING" in results["2"]
+        assert _says_running(results["2"], handle)
     finally:
         workers.release.set()
         result_of(job)
@@ -515,7 +522,7 @@ def test_a_sync_call_under_the_supervisor_runs_the_task_on_the_repl_loop(workers
     while not sup.jobs() and time.monotonic() < deadline:
         time.sleep(0.01)
     assert [job.kind for job in sup.jobs()] == ["subagent"]
-    assert "RUNNING" in subagents.task(action="poll", handle=handle, context=ctx)
+    assert _says_running(subagents.task(action="poll", handle=handle, context=ctx), handle)
     threading.Timer(0.2, workers.release.set).start()
     assert "result of alpha" in subagents.task(action="wait", handle=handle, timeout=10, context=ctx)
 
@@ -541,7 +548,7 @@ def test_the_runtime_dispatch_passes_background_and_handle_through(workers, loop
     started = dispatch("c1", '{"tasks": ["alpha"], "agent_id": "do", "background": true}')
     handle = _handle(started)
     assert workers.started.wait(5)
-    assert f"HANDLE {handle} RUNNING" in dispatch("c2", json.dumps({"action": "poll", "handle": handle}))
+    assert _says_running(dispatch("c2", json.dumps({"action": "poll", "handle": handle})), handle)
     threading.Timer(0.2, workers.release.set).start()
     finished = dispatch("c3", json.dumps({"action": "wait", "handle": handle, "timeout": 10}))
     assert "result of alpha" in finished
@@ -559,7 +566,7 @@ def test_kill_under_the_supervisor_does_not_block_the_loop(workers, ctx, loop_su
     began = time.monotonic()
     handle = _handle(started)
     killed = asyncio.run_coroutine_threadsafe(call(action="kill", handle=handle), loop).result(timeout=10)
-    assert handle in killed and "RUNNING" not in killed
+    assert handle in killed and not _says_running(killed, handle)
     assert time.monotonic() - began < task_jobs.KILL_GRACE_S
     assert workers.cancelled.wait(5)
 
@@ -926,10 +933,15 @@ def test_a_send_that_moves_a_finished_worker_to_another_model_or_effort_says_the
     subagents.task(action="send", handle=job.id, message="finish", context=ctx)
     result_of(job)
 
-    reply = subagents.task(action="send", handle=worker.handle, message="and the tests?", context=ctx, **named)
-    result_of(_job(_handle(reply), ctx))
+    def reply(**named) -> str:
+        """What the send answers, without what names the new task."""
+        text = subagents.task(action="send", handle=worker.handle, message="and the tests?", context=ctx, **named)
+        again = _job(_handle(text), ctx)
+        result_of(again)
+        return text.replace(str(again.result_path), "").replace(again.id, "")
 
-    assert ("without the cache" in reply) is told
+    # It says something else than when the worker goes on as it ran.
+    assert (reply(**named) != reply()) is told
 
 
 def test_kill_of_one_subagent_leaves_the_others_running(chatty, ctx, loop_sup):
@@ -941,7 +953,7 @@ def test_kill_of_one_subagent_leaves_the_others_running(chatty, ctx, loop_sup):
     assert job.workers[1].running() and job.running()
     subagents.task(action="send", handle=f"{job.id}.2", message="finish", context=ctx)
     result = result_of(job)
-    assert "result of beta" in result and "STOPPED" in result
+    assert "result of beta" in result and job.workers[0].handle in result
     assert chatty.cancelled == [1]
 
 
@@ -1021,11 +1033,12 @@ def test_a_message_sent_after_a_subagents_last_tool_call_is_its_next_turn(monkey
 
     handle = _handle(asyncio.run_coroutine_threadsafe(launch(), loop).result(timeout=10))
     assert answering.wait(10)
-    assert subagents.task(action="send", handle=handle, message="and beta", context=main).startswith("sent to")
+    assert not subagents.task(action="send", handle=handle, message="and beta", context=main).startswith("ERROR")
     loop.call_soon_threadsafe(release.set)
 
     # Its first answer is still in the result, ahead of the one to the message.
-    assert without_digest(result_of(_job(handle, main))) == "answer to alpha\n\nanswer to and beta"
+    result = without_digest(result_of(_job(handle, main)))
+    assert result.startswith("answer to alpha") and result.endswith("answer to and beta")
     [worker] = _job(handle, main).workers
     assert not worker.send("too late")
 
@@ -1034,7 +1047,7 @@ def test_a_message_sent_after_a_subagents_last_tool_call_is_its_next_turn(monkey
     loop.call_soon_threadsafe(release.clear)
     handle = _handle(asyncio.run_coroutine_threadsafe(launch(), loop).result(timeout=10))
     assert answering.wait(10)
-    assert subagents.task(action="send", handle=handle, message="now fail", context=main).startswith("sent to")
+    assert not subagents.task(action="send", handle=handle, message="now fail", context=main).startswith("ERROR")
     loop.call_soon_threadsafe(release.set)
     result = result_of(_job(handle, main))
     assert result.startswith("ERROR RuntimeError") and without_digest(result).endswith("answer to alpha")
@@ -1048,7 +1061,7 @@ def test_a_message_sent_after_a_subagents_last_tool_call_is_its_next_turn(monkey
     loop.call_soon_threadsafe(release.clear)
     handle = _handle(asyncio.run_coroutine_threadsafe(launch(), loop).result(timeout=10))
     assert answering.wait(10)
-    assert subagents.task(action="send", handle=handle, message="now fail", context=main).startswith("sent to")
+    assert not subagents.task(action="send", handle=handle, message="now fail", context=main).startswith("ERROR")
     loop.call_soon_threadsafe(release.set)
     result = result_of(_job(handle, main))
     assert len(result.encode()) <= 10 and result.startswith("ERROR")
@@ -1062,7 +1075,7 @@ def test_a_message_sent_after_a_subagents_last_tool_call_is_its_next_turn(monkey
     loop.call_soon_threadsafe(release.clear)
     handle = _handle(asyncio.run_coroutine_threadsafe(launch(), loop).result(timeout=10))
     assert answering.wait(10)
-    assert subagents.task(action="send", handle=handle, message="and beta", context=main).startswith("sent to")
+    assert not subagents.task(action="send", handle=handle, message="and beta", context=main).startswith("ERROR")
     loop.call_soon_threadsafe(release.set)
     result = result_of(_job(handle, main))
     assert len(result.encode()) <= 30 and result.endswith("answer to and beta") and result.startswith("answer to")
@@ -1155,7 +1168,7 @@ def test_a_message_read_at_a_tool_boundary_stays_in_the_running_turn(monkeypatch
     main = _real_turns(monkeypatch, tmp_path, turn)
     handle = _handle(subagents.task(tasks=["alpha"], agent_id="do", context=main))
     assert working.wait(10)
-    assert subagents.task(action="send", handle=handle, message="also this", context=main).startswith("sent to")
+    assert not subagents.task(action="send", handle=handle, message="also this", context=main).startswith("ERROR")
     loop.call_soon_threadsafe(release.set)
     result_of(_job(handle, main))
 

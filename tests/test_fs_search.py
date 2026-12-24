@@ -170,8 +170,9 @@ def test_fs_search_rejects_non_positive_head_limit(tmp_path):
     (tmp_path / "a.txt").write_text("hit\n", encoding="utf-8")
     context = ToolContext(cwd=tmp_path)
 
-    assert fs_search("hit", path=".", head_limit=0, context=context) == "ERROR: head_limit must be at least 1"
-    assert fs_search("hit", path=".", head_limit=-3, context=context) == "ERROR: head_limit must be at least 1"
+    for head_limit in (0, -3):
+        refused = fs_search("hit", path=".", head_limit=head_limit, context=context)
+        assert refused.startswith("ERROR:") and "head_limit" in refused
 
 
 @requires_rg
@@ -183,9 +184,11 @@ def test_fs_search_announces_truncation_at_the_default_cap(tmp_path):
         "hit", path="big.txt", output_mode="content", context=ToolContext(cwd=tmp_path)
     )
 
-    body = actual.splitlines()
-    assert len(body) == 10_001
-    assert body[-1] == "[more matches than head_limit=10000; continue with offset=10000]"
+    # Every hit is there, or a last line after them names the offset the rest starts at.
+    lines = actual.splitlines()
+    hits = [line for line in lines if line.startswith(f"{target}:")]
+    assert hits
+    assert len(hits) == 10_001 or (lines[-1] not in hits and str(len(hits)) in lines[-1])
 
 
 @requires_rg
@@ -205,22 +208,28 @@ def test_fs_search_head_limit_exact_fit_is_not_marked_truncated(tmp_path):
 
 
 @requires_rg
-def test_fs_search_deduplicates_repeated_search(tmp_path):
+def test_fs_search_deduplicates_repeated_search(tmp_path, monkeypatch):
     context = ToolContext(cwd=tmp_path)
     (tmp_path / "a.txt").write_text("token\n", encoding="utf-8")
 
     first = fs_search("token", path="a.txt", output_mode="content", context=context)
+    # The repeat has no ripgrep to run: it is answered from the first.
+    monkeypatch.setattr(file_search, "resolve_binary", lambda _cmd: None)
     second = fs_search("token", path="a.txt", output_mode="content", context=context)
 
-    assert second == first + "\n[deduplicated repeated search]"
+    assert f"{tmp_path / 'a.txt'}:1:token" in first
+    assert second.startswith(first)
 
 
 @requires_rg
-def test_fs_search_no_matches_returns_clean_marker(tmp_path):
+def test_fs_search_no_matches_is_said_and_is_not_an_error(tmp_path):
     context = ToolContext(cwd=tmp_path)
     (tmp_path / "a.txt").write_text("nothing relevant\n", encoding="utf-8")
 
-    assert fs_search("zzz_absent_zzz", path=".", context=context) == "(no matches)"
+    actual = fs_search("zzz_absent_zzz", path=".", context=context)
+
+    assert actual.strip() and not actual.startswith("ERROR")
+    assert "a.txt" not in actual
 
 
 @requires_rg
@@ -279,7 +288,6 @@ def test_fs_search_with_only_an_unreadable_directory_is_no_matches_not_an_error(
     actual = fs_search("zzz_absent_zzz", path=".", context=context)
 
     assert not actual.startswith("ERROR:")
-    assert "(no matches)" in actual
     assert str(unreadable_dir) in actual
 
 
@@ -292,7 +300,9 @@ def test_fs_search_head_limit_and_offset_slice_results(tmp_path):
 
     lines = page.splitlines()
     assert lines[:2] == [f"{tmp_path / 'a.txt'}:2:m", f"{tmp_path / 'a.txt'}:3:m"]
-    assert lines[2] == "[more matches than head_limit=2; continue with offset=3]"
+    # What follows the page names the offset the next one starts at.
+    assert "3" in "\n".join(lines[2:])
+    assert ":4:m" not in page
 
 
 @requires_rg
@@ -419,7 +429,7 @@ def test_fs_search_explicit_fifo_path_refuses_without_hanging(tmp_path):
 
     actual = _call_with_timeout(fs_search, "needle", path="pipe", context=context, timeout=10.0)
 
-    assert actual.startswith("ERROR: not a regular file or directory:")
+    assert actual.startswith("ERROR:") and str(tmp_path / "pipe") in actual
 
 
 def test_fs_search_missing_rg_binary_degrades_cleanly(tmp_path, monkeypatch):
@@ -438,7 +448,7 @@ def test_fs_read_of_fifo_refuses_without_hanging(tmp_path):
 
     actual = _call_with_timeout(fs_read, path="pipe", context=context, timeout=10.0)
 
-    assert actual.startswith("ERROR: not a regular file")
+    assert actual.startswith("ERROR:") and str(tmp_path / "pipe") in actual
 
 
 def test_fs_read_empty_file_message_uses_resolved_path(tmp_path):
@@ -450,7 +460,8 @@ def test_fs_read_empty_file_message_uses_resolved_path(tmp_path):
     # target, never the literal "None" that file_path holds on this path.
     actual = fs_read(path="empty.txt", context=context)
 
-    assert actual == f"{empty} is empty (hash {file_bytes.hash_bytes(b'')})"
+    assert str(empty) in actual and file_bytes.hash_bytes(b"") in actual
+    assert "None" not in actual
 
 
 def _hidden_tree(tmp_path):

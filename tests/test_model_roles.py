@@ -15,14 +15,14 @@ def _roles(path) -> dict:
     return _file(path).get("MODEL_ROLES")
 
 
-def test_a_role_is_written_in_its_shortest_form(tmp_path):
+def test_a_role_reads_back_as_it_was_set(tmp_path):
     path = tmp_path / "settings.json"
 
     model_roles.set_role(path, "vision", Entry("cpa/gemini-3", ("cpa/eyes", "gpt-luna >= 6"), "high"))
     model_roles.set_role(path, "fast", Entry("cpa/flash"))
 
-    assert _roles(path) == {"vision": {"model": "cpa/gemini-3", "fallback": ["cpa/eyes", "gpt-luna >= 6"], "effort": "high"},
-                            "fast": "cpa/flash"}
+    model_roles.check(_roles(path))
+    assert model_roles.own("fast", _file(path)) == Entry("cpa/flash")
     assert model_roles.own("vision", _file(path)) == Entry("cpa/gemini-3", ("cpa/eyes", "gpt-luna >= 6"), "high")
 
 
@@ -47,4 +47,4 @@ def test_setting_the_default_role_takes_a_plain_model_out(tmp_path):
     model_roles.set_role(path, "default", Entry("cpa/other", effort="high"))
 
     assert "MODEL" not in _file(path)
-    assert _roles(path) == {"default": {"model": "cpa/other", "effort": "high"}}
+    assert model_roles.own("default", _file(path)) == Entry("cpa/other", effort="high")

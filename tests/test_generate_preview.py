@@ -19,7 +19,7 @@ from prompt_toolkit.history import InMemoryHistory
 from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output.vt100 import Vt100_Output
 
-from js import entry, generate_cli, media_preview, screen, tool_display
+from js import entry, fset, generate_cli, media_preview, screen, tool_display
 from js.toolkit.core import ToolContext, call_tool
 from js.toolkit.registry import build_default_registry
 
@@ -206,13 +206,16 @@ async def _sixel_frames(picture):
 
         # The view follows the bottom: a line added under the picture moves it up.
         scrollback.append("".join(f"earlier line {n}\n" for n in range(40)))
-        scrollback.append(_exchange(picture, "sixel", width=59))
+        exchange = _exchange(picture, "sixel", width=59)
+        before = next(line.partition("\x1b[8;")[0] for line in exchange.split("\n") if "\x1b[8;" in line)
+        column = len(fset.plain(before))
+        scrollback.append(exchange)
         scrollback.flush()
         first = frame()
         assert first.count(SIXEL) == 1
-        # Placed at the first blank row of the picture, the cursor kept.
+        # Placed at the picture's own column, the cursor kept.
         place = first[first.index("\x1b7"):first.index(SIXEL)]
-        assert place.startswith("\x1b7\x1b[") and place.endswith(";4H")
+        assert place.startswith("\x1b7\x1b[") and place.endswith(f";{column + 1}H")
         assert first[first.index(SIXEL) + len(SIXEL):].startswith("\x1b8")
         assert SIXEL not in frame()
         scrollback.append("one more line\n")
@@ -237,8 +240,9 @@ def test_js_generate_draws_the_picture_on_a_terminal_only(picture, monkeypatch, 
     monkeypatch.setattr(sys, "stdout", terminal)
     assert entry.main(["generate", "--t2i", "-p", "owl"]) == 0
     out = terminal.getvalue()
-    assert out.startswith(f"{picture}\n\x1b_Ga=T,U=1,")
-    assert media_preview.PLACEHOLDER in out and out.endswith("\x1b[39m\n")
+    assert f"{picture}\n" in out and "\x1b_Ga=T,U=1," in out
+    # The picture's colour, which holds its number, does not go on after it.
+    assert "\x1b[39m" in out[out.rindex(media_preview.PLACEHOLDER):] and out.endswith("\n")
 
 
 def test_off_draws_nothing_on_a_terminal(picture, monkeypatch):

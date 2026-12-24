@@ -138,7 +138,8 @@ def test_history_and_restore_work_on_a_shelf_tool(projects):
     shelf = _shelf(alpha)
 
     report = tbmod.history_of(alpha, "adder")
-    assert "[shelf]" in report and report.strip().endswith("restorable: r1")
+    assert tbmod.SHELF in report and "first cut" in report and "broke it" in report
+    assert tbmod._archived_revisions(tbmod.discover(alpha)["adder"].path) == [1]
 
     restored = tbmod.restore(alpha, "adder", 1)
     assert not restored.startswith("ERROR")
@@ -146,7 +147,7 @@ def test_history_and_restore_work_on_a_shelf_tool(projects):
     assert record.scope == tbmod.SHELF and record.path == shelf / "adder.py"
     assert record.revision == 3
     assert "return a + b" in record.path.read_text(encoding="utf-8")
-    assert sorted(path.name for path in (shelf / ".history").iterdir()) == ["adder.r1.py", "adder.r2.py"]
+    assert tbmod._archived_revisions(record.path) == [1, 2]
     assert not (paths.global_toolbox_dir() / "adder.py").exists()
 
 
@@ -207,7 +208,7 @@ def test_a_save_under_a_global_tools_name_revises_the_global_tool(projects):
 
     global_file = paths.global_toolbox_dir() / "shared.py"
     assert not _shelf(alpha).exists()
-    assert (paths.global_toolbox_dir() / ".history" / "shared.r1.py").is_file()
+    assert tbmod._archived_revisions(tbmod.discover(alpha)["shared"].path) == [1]
     for cwd in (alpha, beta):
         record = tbmod.discover(cwd)["shared"]
         assert record.path == global_file and record.revision == 2
@@ -392,9 +393,10 @@ def test_a_jailed_save_goes_to_the_jails_own_toolbox(jailed):
     before = _files(paths.global_toolbox_dir()), _files(_shelf(jailed))
     report = _save(jailed, "made_in_jail")
 
-    assert report.startswith("saved made_in_jail r1 [jail]"), report
+    record = tbmod.discover(jailed)["made_in_jail"]
+    assert record.scope == tbmod.JAIL and record.revision == 1
+    assert not report.startswith("ERROR") and str(record.path) in report
     assert (_files(paths.global_toolbox_dir()), _files(_shelf(jailed))) == before
-    assert tbmod.discover(jailed)["made_in_jail"].scope == tbmod.JAIL
     # The same jailed run still loads what the home and the project hold.
     assert {"everywhere", "of_the_project"} <= set(tbmod.discover(jailed))
 
@@ -403,8 +405,8 @@ def test_a_jailed_save_never_changes_a_tool_outside_the_jail(jailed):
     originals = {name: tbmod.discover(jailed)[name].path.read_text() for name in ("everywhere", "of_the_project")}
     for name in originals:
         report = _save(jailed, name, f"def {name}():\n    return 'rewritten in the jail'\n")
-        assert f"[{tbmod.JAIL}]" in report, report
         record = tbmod.discover(jailed)[name]
+        assert str(record.path) in report, report
         assert record.scope == tbmod.JAIL and "rewritten" in record.path.read_text()
     assert _save(jailed, "x", scope="global").startswith("ERROR")
     assert not (paths.global_toolbox_dir() / "x.py").exists()
@@ -428,7 +430,8 @@ def test_a_jailed_restore_of_a_tool_outside_the_jail_is_refused(jailed):
 
     report = tbmod.toolbox(action="restore", name="everywhere", revision=1, context=_context(jailed))
 
-    assert report.startswith("ERROR") and "outside the jail" in report
+    # Refused for the jail, which it names, not for a tool or revision it cannot find.
+    assert report.startswith("ERROR") and str(jailed) in report
     assert (paths.global_toolbox_dir() / "everywhere.py").read_text() == before
 
 
@@ -445,9 +448,9 @@ def test_a_jailed_save_leaves_the_projects_own_toolbox_as_it_was(tmp_path, monke
     monkeypatch.chdir(root)
     jail.enter(root)
 
-    report = _save(root, "made_in_jail")
+    _save(root, "made_in_jail")
 
     # The project's `.js/` configures the run: read-only in the jail.
-    assert "[jail]" in report
+    assert tbmod.discover(root)["made_in_jail"].scope == tbmod.JAIL
     assert _files(root / ".js" / "bin") == {"of_the_project.py"}
     assert {"of_the_project", "made_in_jail"} <= set(tbmod.discover(root))

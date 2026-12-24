@@ -24,7 +24,7 @@ def tool(name: str, context: ToolContext, **args) -> str:
 
 
 def held_id(result: str) -> str:
-    match = re.search(r"held id (h\d+)", result)
+    match = re.search(r'"from_held": "(h\d+)"', result)
     assert match, result
     return match.group(1)
 
@@ -117,14 +117,14 @@ def test_a_committed_held_id_never_names_later_content(tmp_path):
 
 
 def test_short_content_is_not_held(tmp_path):
-    context = ToolContext(cwd=tmp_path, file_require_read=True)
+    context = ToolContext(cwd=tmp_path, file_require_read=True, held_write_min=100)
     target = tmp_path / "notes.txt"
     target.write_text("old\n")
 
     refused = tool("write", context, file_path=str(target), content="short\n")
 
     assert refused.startswith("ERROR")
-    assert "held id" not in refused
+    assert "from_held" not in refused
 
 
 def test_truncated_write_arguments_hold_the_prefix_and_append_finishes_it(tmp_path, monkeypatch):

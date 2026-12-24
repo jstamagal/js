@@ -8,7 +8,17 @@ import pytest
 from repl_driver import stub_screen, turn_stub
 from turn_driver import js, reply
 
-from js import cli, conversation, logins, model_metadata, persona, prompt_run, run_assembly, runtime
+from js import (
+    cli,
+    conversation,
+    logins,
+    messages as msgs,
+    model_metadata,
+    persona,
+    prompt_run,
+    run_assembly,
+    runtime,
+)
 from js.config import Config
 from js.routing import Ask, ProviderNotLoggedInError, require, resolve
 from js.toolkit import ToolContext
@@ -375,8 +385,7 @@ def test_catalog_prefix_with_env_token_but_no_login_errors():
     # token (HF_TOKEN) does not authorize it. No login, nothing pinned -> error.
     with pytest.raises(ProviderNotLoggedInError) as excinfo:
         require(resolve([Ask("stock", model='huggingface/some-org/some-model')], env={'HF_TOKEN': 'hf-decoy'}))
-    assert "huggingface" in str(excinfo.value)
-    assert "js --login huggingface" in str(excinfo.value)
+    assert str(excinfo.value) == msgs.PROVIDER_NOT_LOGGED_IN.text(provider="huggingface")
 
 
 def test_js_namespace_env_routes_without_any_login():

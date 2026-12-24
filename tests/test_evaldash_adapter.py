@@ -197,7 +197,7 @@ def test_expiry_precedes_a_late_commit(tmp_path):
     tl.feed({"t_ns": 0, "ev": "key", "key": "a"})
     tl.feed({"t_ns": 10 * MS, "ev": "key", "key": "b"})
     tl.feed({"t_ns": 20 * MS, "ev": "pty_read", "bytes": 1})
-    events = tl.feed({"t_ns": 2005 * MS, "ev": "commit"})
+    events = tl.feed({"t_ns": int(adapter.KEY_EXPIRY_S * 1e9) + 5 * MS, "ev": "commit"})
     assert [e["key"] for e in _types(events, "latency")] == ["b"]
     assert [e["count"] for e in _types(events, "no_frame")] == [1]
 

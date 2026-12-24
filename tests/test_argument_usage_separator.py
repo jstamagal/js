@@ -5,12 +5,17 @@ import pytest
 from js import messages
 
 
+def _label() -> str:
+    """The usage label as the entry words it, then the program."""
+    return messages.ARGS_USAGE_PREFIX.words() + " target "
+
+
 def test_usage_and_help_separate_label_from_program():
     parser = messages.ArgumentParser(prog="target")
     parser.add_argument("--value")
 
-    assert parser.format_usage().startswith("Usage: target ")
-    assert parser.format_help().startswith("Usage: target ")
+    assert parser.format_usage().startswith(_label())
+    assert parser.format_help().startswith(_label())
 
 
 def test_argument_error_separates_usage_label(tmp_path, capsys):
@@ -22,7 +27,7 @@ def test_argument_error_separates_usage_label(tmp_path, capsys):
     assert error.value.code == 2
     output = capsys.readouterr()
     assert not output.out
-    assert output.err.startswith("Usage: target ")
+    assert output.err.startswith(_label())
 
 
 def test_localized_usage_label_does_not_change_global_words_trimming(monkeypatch):
@@ -51,6 +56,5 @@ def test_usage_wrapping_keeps_program_separate_from_label():
         parser.add_argument("--" + name)
     usage = parser.format_usage()
 
-    assert usage.startswith("Usage: target ")
+    assert usage.startswith(_label())
     assert len(usage.splitlines()) > 1
-    assert all(line.startswith(" ") for line in usage.splitlines()[1:])

@@ -68,7 +68,7 @@ def _lines(live, count: int = 200) -> None:
     live.paint()
 
 
-def test_the_wheel_moves_the_view_three_rows_and_leaves_the_input_line_alone():
+def test_the_wheel_moves_the_view_and_leaves_the_input_line_alone():
     async def test():
         async with live_screen() as live:
             _lines(live)
@@ -77,7 +77,7 @@ def test_the_wheel_moves_the_view_three_rows_and_leaves_the_input_line_alone():
             top, bottom = live.shown()
             for row in (3, live.app.output.get_size().rows - 1):  # over the window, over the input line
                 _type(live, _sent(UP, 5, row))
-                top, bottom = top - 3, bottom - 3
+                top, bottom = top - mouse.WHEEL_ROWS, bottom - mouse.WHEEL_ROWS
                 assert live.shown() == (top, bottom)
             assert (buffer.text, buffer.cursor_position) == ("a draft", 7)
             live.scrollback.append("more\n")
@@ -112,7 +112,7 @@ def test_an_event_that_comes_in_two_pieces_is_not_read_as_escape_and_text():
                     live.app.input.send_text(piece)
                     await asyncio.sleep(live.app.ttimeoutlen * 2)
             live.paint()
-            assert live.shown()[1] == bottom - 3 * (len(wheel) - 3)
+            assert live.shown()[1] == bottom - mouse.WHEEL_ROWS * (len(wheel) - 3)
             assert live.app.current_buffer.text == ""
 
     asyncio.run(test())
@@ -167,10 +167,10 @@ def test_the_wheel_goes_through_a_line_taller_than_the_window():
             assert seen()[-1] == 99
             last = seen()
             while (_type(live, _sent(UP, 5, 3)), now := seen())[1] != last:
-                assert last[0] - now[0] <= 3
+                assert last[0] - now[0] <= mouse.WHEEL_ROWS
                 last = now
             assert last[0] == 0 and live.shown()[0] == 0
-            _type(live, _sent(DOWN, 5, 3) * 40)
+            _type(live, _sent(DOWN, 5, 3) * 101)
             assert seen()[-1] == 99 and live.scrollback.following()
 
     asyncio.run(test())
@@ -184,7 +184,7 @@ def test_a_drag_marks_text_and_letting_go_copies_it_until_a_key_is_pressed(copie
             window = live.windows.view(1).window
             rows = painted_rows(live.app)
             _type(live, _sent(0, 5, 10) + _sent(32, 3, 12))
-            marked = [n for n, row in enumerate(window.over(window.shown)) if any("reverse" in c.style for c in row.values())]
+            marked = [n for n, (row, plain) in enumerate(zip(window.over(window.shown), window.shown, strict=True)) if row != plain]
             assert [n + window.y for n in marked] == [10, 11, 12] and copies == []
             _type(live, _sent(0, 3, 12, "m"))
             assert await _copied(copies) == f"{rows[10][5:]}\n{rows[11]}\n{rows[12][:4]}"
@@ -210,8 +210,8 @@ def test_the_wheel_during_a_drag_takes_the_selection_on(copies):
             first = painted_rows(live.app)[10]
             _type(live, _sent(UP, 0, 10) * 30 + _sent(0, 0, 10, "m"))
             text = await _copied(copies)
-            assert int(first.split()[1]) - int(text.split("\n")[0].split()[1]) == 90
-            assert text.count("\n") == 90
+            assert int(first.split()[1]) - int(text.split("\n")[0].split()[1]) == 30 * mouse.WHEEL_ROWS
+            assert text.count("\n") == 30 * mouse.WHEEL_ROWS
 
     asyncio.run(test())
 
@@ -295,29 +295,33 @@ def test_a_copied_answer_has_no_margin_and_no_line_break_js_put_in_it(markdown):
     assert item.endswith("item that is long enough to be broken into rows at the width of the screen too")
     assert quote.removeprefix("> ") == "a quote that is long enough to be broken into rows at the width of the screen too"
     assert "https://example.com/" + "a" * 120 in lines
-    assert ("Run make all first." if markdown else "Run `make all` first.") in lines
-    if markdown:
+    if not markdown:
+        assert "Run `make all` first." in lines
+    else:
+        assert "Run make all first." in [line.replace("`", "") for line in lines]
         assert lines[-4:] == ["def f(x):", "\treturn x", "", "    y = 1"]
 
 
 def test_a_copied_tool_result_has_no_rail_numbers_or_padding():
     output = "short\n" + "x" * 150 + "\n\n    indented  words"
     drawn = tool_display.render_exchange("shell", {"command": "ls"}, output, width=60)
-    lines = _taken(drawn).split("\n")
-    assert lines[1:5] == output.split("\n")
-    assert "ls" in lines[0] and not lines[0].startswith(fset.setting_value("EXCHANGE_RAIL"))
+    text, rail = _taken(drawn), fset.setting_value("EXCHANGE_RAIL").strip()
+    assert f"\n{output}\n" in f"\n{text}\n"
+    assert "ls" in text and not (rail and rail in text)
 
 
 def test_a_copied_row_of_counted_calls_has_no_indent_and_no_line_break(monkeypatch):
-    monkeypatch.setattr(tool_display, "block_width", lambda: 40)
     calls = [tool_display.RunCall(name, args, running=False, failed=name == "shell", exit_code=2 if name == "shell" else None,
                                   tail=("  no such file",) if name == "shell" else ())
              for name, args in (("read", {"path": "a.py"}), ("write", {"path": "b.py", "content": "x"}), ("shell", {"command": "make"}))]
+    counted = tool_display._run_words(calls, tool_display.theme()).plain
+    # As wide as the row, which its indent then breaks in two.
+    monkeypatch.setattr(tool_display, "block_width", lambda: len(counted))
     drawn = tool_display.render_run(calls)
-    assert len(drawn.rstrip("\n").split("\n")) == 4
-    row, failed, tail = _taken(drawn).split("\n")
-    assert row.startswith("read 1 file") and row.endswith("1 failed")
-    assert failed.startswith("make") and tail == "  no such file"
+    assert counted not in fset.plain(drawn)
+    lines = _taken(drawn).split("\n")
+    assert counted in lines and "  no such file" in lines
+    assert any("make" in line and line == line.lstrip() for line in lines if line != counted)
 
 
 def test_copied_reasoning_is_the_text_as_the_model_wrote_it(monkeypatch):
@@ -328,7 +332,8 @@ def test_copied_reasoning_is_the_text_as_the_model_wrote_it(monkeypatch):
     for at in range(0, len(text), 5):
         block.append(text[at:at + 5])
     block.finish()
-    assert _taken(scrollback.text).split("\n")[1:3] == [line.strip() for line in text.split("\n")]
+    written = "\n".join(line.strip() for line in text.split("\n"))
+    assert f"\n{written}\n" in f"\n{_taken(scrollback.text)}\n"
 
 
 def test_copy_asks_the_terminal_when_there_is_no_clipboard_program(monkeypatch):

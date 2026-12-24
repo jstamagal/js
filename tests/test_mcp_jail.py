@@ -104,7 +104,7 @@ def test_stdio_server_outside_a_jail_runs_as_configured(tmp_path, monkeypatch):
     assert target.read_text() == "written by the server"
 
 
-def test_server_that_cannot_start_in_the_jail_is_off_in_one_line(jailed):
+def test_server_that_cannot_start_in_the_jail_is_off(jailed):
     # The script is outside DIR, so the jail does not show it.
     async def scenario():
         host = host_for(jailed, stdio_server(SERVER))
@@ -115,8 +115,9 @@ def test_server_that_cannot_start_in_the_jail_is_off_in_one_line(jailed):
 
     entries = asyncio.run(scenario())
     (off,) = [entry for entry in entries if entry.id == "mcp:server-error:files"]
-    assert off.description.startswith(f"off in this jailed run (js -C {jailed.cwd})")
-    assert "\n" not in off.description and not off.loadable
+    # It says which jail kept it from starting.
+    assert str(jailed.cwd) in off.description
+    assert not off.loadable
     assert not [entry for entry in entries if entry.id == "mcp:files__write"]
 
 

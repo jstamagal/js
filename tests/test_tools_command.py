@@ -10,6 +10,7 @@ model once at its next user message."""
 from __future__ import annotations
 
 import json
+import re
 import stat
 
 import pytest
@@ -26,6 +27,7 @@ from js import (
     repl_commands,
     repl_state,
     runtime,
+    snippets,
 )
 from js.toolkit import ToolContext, policy as tool_policy
 from js.toolkit.descriptions import render_tool_name_sections
@@ -114,16 +116,23 @@ class _Sink:
 
 
 def note_parts(note):
-    """The one-line tools note by part: "Tools now", "Removed", "Added", each a set of names."""
-    assert "\n" not in note
-    body = note.removeprefix("<js-reminder>").removesuffix("</js-reminder>")
-    if body.startswith("You have no tools now."):
-        body = "Tools now: ." + body.removeprefix("You have no tools now.")
+    """The tools note by part: the names it gives as the tools "now", and as
+    "removed" and "added" where it has those, read through js's own snippets."""
     parts = {}
-    for part in body.split(". "):
-        label, _, names = part.rstrip(".").partition(": ")
-        parts[label] = {name for name in names.split(", ") if name}
-    return parts
+    for part in ("removed", "added"):
+        if found := re.search(r"\s*" + _snippet_pattern(f"tools-{part}"), note):
+            parts[part] = set(found[1].split(", "))
+            note = note.replace(found[0], "")
+    if note == snippets.render("tools-none", CHANGES=""):
+        return {"now": set(), **parts}
+    now = re.fullmatch(_snippet_pattern("tools-now", CHANGES=""), note)
+    assert now, note
+    return {"now": set(now[1].split(", ")), **parts}
+
+
+def _snippet_pattern(name, **fields):
+    """A regex for the snippet's text, whose group is the tool names in it."""
+    return re.escape(snippets.render(name, TOOLS="TOOL-NAMES", **fields)).replace(re.escape("TOOL-NAMES"), r"([\w, ]+)")
 
 
 def names_of(said, entry):
@@ -139,8 +148,7 @@ def test_star_ban_leaves_no_tools_and_tells_the_model(chat):
     assert names_of(said, msgs.TOOLS_ADDED) == set()
     assert chat.sent_tools() == [[]]
     [note] = chat.state.pending_notes
-    assert note.startswith(repl_agent_commands.tools_note([]).removesuffix("</js-reminder>"))
-    assert note_parts(note) == {"Tools now": set(), "Removed": {"shell", "read", "fs_search", "tool_discovery"}}
+    assert note_parts(note) == {"now": set(), "removed": {"shell", "read", "fs_search", "tool_discovery"}}
 
 
 def test_a_bare_name_adds_a_tool_the_agent_does_not_have(chat):
@@ -151,7 +159,7 @@ def test_a_bare_name_adds_a_tool_the_agent_does_not_have(chat):
     sent = chat.sent_tools()[0]
     assert "generate" in sent and {"shell", "read", "fs_search"} <= set(sent)
     [note] = chat.state.pending_notes
-    assert note_parts(note) == {"Tools now": set(sent), "Added": {"generate"}}
+    assert note_parts(note) == {"now": set(sent), "added": {"generate"}}
 
 
 def test_globs_add_and_remove_what_they_match(chat):
@@ -186,12 +194,12 @@ def test_a_tool_that_cannot_run_at_send_time_is_never_claimed(chat, monkeypatch)
 
     assert "serper_search" not in names_of(said, msgs.TOOLS_ADDED)
     [note] = chat.state.pending_notes
-    assert "serper_search" not in note_parts(note)["Tools now"]
+    assert "serper_search" not in note_parts(note)["now"]
     # The chat's tool list was sent before the change and stays; the tools
     # the change added are defined in the turn's messages.
     sent = chat.sent_tools()[0]
     assert "serper_search" not in sent and "serper_search" not in chat.defined[0]
-    assert set(sent) | chat.defined[0] == note_parts(note)["Tools now"]
+    assert set(sent) | chat.defined[0] == note_parts(note)["now"]
     assert chat.run_line_tools()[0] == len(sent)
 
 
@@ -235,16 +243,15 @@ def test_a_change_undone_before_the_next_turn_queues_no_note(chat):
 
     chat.run("/tools session read:ban")
     [_other, note] = chat.state.pending_notes
-    assert note_parts(note) == {"Tools now": {"shell", "fs_search", "tool_discovery"}, "Removed": {"read"}}
+    assert note_parts(note) == {"now": {"shell", "fs_search", "tool_discovery"}, "removed": {"read"}}
 
 
 def test_the_note_names_what_was_removed_and_added(chat):
     chat.run("/tools session *:ban shell generate")
 
     [note] = chat.state.pending_notes
-    assert note_parts(note) == {"Tools now": {"shell", "generate"},
-                                "Removed": {"read", "fs_search", "tool_discovery"}, "Added": {"generate"}}
-    assert note.index("Removed: ") < note.index("Added: ")
+    assert note_parts(note) == {"now": {"shell", "generate"},
+                                "removed": {"read", "fs_search", "tool_discovery"}, "added": {"generate"}}
 
 
 def test_the_note_counts_changes_from_what_the_model_last_saw(chat):
@@ -252,15 +259,15 @@ def test_the_note_counts_changes_from_what_the_model_last_saw(chat):
     chat.run("/tools session generate")
 
     [note] = chat.state.pending_notes
-    assert note_parts(note) == {"Tools now": {"shell", "fs_search", "tool_discovery", "generate"},
-                                "Removed": {"read"}, "Added": {"generate"}}
+    assert note_parts(note) == {"now": {"shell", "fs_search", "tool_discovery", "generate"},
+                                "removed": {"read"}, "added": {"generate"}}
     repl._take_pending_notes(chat.cfg, chat.state, {"role": "user", "content": "hi"})
     chat.sent_tools()
 
     chat.run("/tools session generate:ban")
 
     [note] = chat.state.pending_notes
-    assert note_parts(note) == {"Tools now": {"shell", "fs_search", "tool_discovery"}, "Removed": {"generate"}}
+    assert note_parts(note) == {"now": {"shell", "fs_search", "tool_discovery"}, "removed": {"generate"}}
 
 
 def test_the_run_line_counts_the_tools_the_turn_sends(chat):
@@ -330,7 +337,7 @@ def test_lazy_takes_a_tool_off_the_surface_into_the_catalog(chat):
     assert names_of(said, msgs.TOOLS_REMOVED) == set()
     assert names_of(said, msgs.TOOLS_LAZY) == {"shell"}
     [note] = chat.state.pending_notes
-    assert note_parts(note) == {"Tools now": {"read", "fs_search", "tool_discovery"}, "Removed": {"shell"}}
+    assert note_parts(note) == {"now": {"read", "fs_search", "tool_discovery"}, "removed": {"shell"}}
 
     calls = chat.sent_tools(reply(("c1", "tool_discovery", json.dumps({"load": "native:shell"}))))
     assert "shell" not in calls[0] and calls[1] == calls[0]
@@ -368,7 +375,9 @@ def test_eager_brings_a_lazy_tool_onto_the_surface_and_reset_undoes_lazy(chat):
 def test_tool_discovery_cannot_be_lazy(chat):
     said = chat.run("/tools session tool_discovery:lazy")
 
-    assert [message for message, _ in said] == [msgs.TOOLS_DISCOVERY_NOT_LAZY, msgs.TOOLS_UNCHANGED]
+    assert msgs.TOOLS_DISCOVERY_NOT_LAZY in [message for message, _ in said]
+    assert names_of(said, msgs.TOOLS_LAZY) == set()
+    assert chat.state.pending_notes == []
     said = chat.run("/tools session *:lazy")
     assert "tool_discovery" in chat.sent_tools()[0]
     assert names_of(said, msgs.TOOLS_LAZY) >= {"shell", "read", "fs_search", "generate"}
@@ -418,7 +427,8 @@ def test_show_prints_what_the_model_is_sent(chat, capsys, name):
     out = capsys.readouterr().out
     tool = build_default_registry().resolve(name)
     present = {"shell", "read", "fs_search", "tool_discovery", name}
-    assert json.dumps(tool.openai_spec()["function"]["parameters"], indent=2, ensure_ascii=False) in out
+    parameters = json.dumps(tool.openai_spec()["function"]["parameters"], ensure_ascii=False)
+    assert "".join(parameters.split()) in "".join(out.split())  # however the JSON is laid out
     assert render_tool_name_sections(tool.description, present, tool=name) in out
     assert chat.state.pending_notes == []
 
@@ -458,7 +468,7 @@ def test_an_edit_that_breaks_the_description_is_set_aside_and_the_old_one_kept(c
 
     target = paths.etc_dir() / "tool_descriptions" / "shell.md"
     [(message, fields)] = [(m, f) for m, f in said if m == msgs.TOOLS_DESCRIPTION_REJECTED]
-    assert "missing parameter description 'timeout'" in str(fields["error"])
+    assert "timeout" in str(fields["error"])
     assert target.read_text() == stock_text
     rejected = target.with_name("shell.md.rejected")
     assert fields["path"] == rejected and "### timeout" not in rejected.read_text()
@@ -572,8 +582,9 @@ def test_tools_lists_an_eager_server_s_tools_and_its_load(chat, monkeypatch):
 
     said = chat.run("/tools")
     assert {"ptyd__term_start", "ptyd__term_stop"} <= names_of(said, msgs.TOOLS_NOW)
-    assert [fields["servers"] for message, fields in said if message is msgs.TOOLS_MCP_SERVERS] == [
-        "ptyd eager, cua lazy"]
+    [servers] = [fields["servers"] for message, fields in said if message is msgs.TOOLS_MCP_SERVERS]
+    assert set(servers.split(", ")) == {msgs.TOOLS_MCP_SERVER.text(name="ptyd", load="eager"),
+                                        msgs.TOOLS_MCP_SERVER.text(name="cua", load="lazy")}
 
     # Made lazy by the operator, its tools are loadable, not gone.
     said = chat.run("/tools session ptyd:lazy")
@@ -581,8 +592,9 @@ def test_tools_lists_an_eager_server_s_tools_and_its_load(chat, monkeypatch):
     assert not [message for message, _fields in said if message is msgs.TOOLS_REMOVED]
     said = chat.run("/tools")
     assert not {"ptyd__term_start", "ptyd__term_stop"} & names_of(said, msgs.TOOLS_NOW)
-    assert [fields["servers"] for message, fields in said if message is msgs.TOOLS_MCP_SERVERS] == [
-        "ptyd lazy, cua lazy"]
+    [servers] = [fields["servers"] for message, fields in said if message is msgs.TOOLS_MCP_SERVERS]
+    assert set(servers.split(", ")) == {msgs.TOOLS_MCP_SERVER.text(name="ptyd", load="lazy"),
+                                        msgs.TOOLS_MCP_SERVER.text(name="cua", load="lazy")}
 
 
 def test_the_agents_list_leaves_mcp_to_the_model_until_the_operator_bans_it(mcp_chat):

@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from js import entry, init_home, paths, settings_file
+from js import entry, init_home, messages as msgs, paths, settings_file
 
 # What a new home holds: the settings file's comment and an empty jsrc.
 _FRESH = {"settings.json": settings_file.new_file_text().encode(), "jsrc": b""}
@@ -165,7 +165,7 @@ def test_archive_leaves_only_a_tarball_holding_every_file(where, monkeypatch, ca
         assert tar.getmember(f"{moved.name}/etc/agents/link").linkname == "slim"
     assert _files(home) == _FRESH
     assert [path.name for path in home.parent.iterdir() if path.name.startswith(".")] == []
-    assert f"*** created {tarball}" in capsys.readouterr().out
+    assert msgs.INIT_HOME_ARCHIVED.words(path=tarball) in capsys.readouterr().out
 
 
 def test_when_tar_fails_nobody_is_asked_and_the_moved_home_stays(where, tmp_path, monkeypatch, capsys):
@@ -182,7 +182,7 @@ def test_when_tar_fails_nobody_is_asked_and_the_moved_home_stays(where, tmp_path
     assert _init(home, "-a") == 1
 
     assert _files(_moved(home)) == before
-    assert "Delete" not in capsys.readouterr().out
+    assert msgs.INIT_HOME_DELETE_ASK.words(path=_moved(home)) not in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("answer", ["\n", "n\n", "", None])
@@ -198,7 +198,7 @@ def test_anything_but_yes_keeps_the_moved_home(where, monkeypatch, capsys, answe
     assert _files(moved) == before
     assert init_home.tarball_name(moved, home.parent).is_file()
     out = capsys.readouterr().out
-    assert str(init_home.tarball_name(moved, home.parent)) in out and f"Delete: {moved} [y/N]" in out
+    assert str(init_home.tarball_name(moved, home.parent)) in out and msgs.INIT_HOME_DELETE_ASK.words(path=moved) in out
 
 
 def test_without_a_terminal_nobody_is_asked_and_the_moved_home_stays(where, capsys):
@@ -211,7 +211,7 @@ def test_without_a_terminal_nobody_is_asked_and_the_moved_home_stays(where, caps
     moved = _moved(home)
     assert _files(moved) == before
     assert init_home.tarball_name(moved, home.parent).is_file()
-    assert "Delete" not in capsys.readouterr().out
+    assert msgs.INIT_HOME_DELETE_ASK.words(path=_moved(home)) not in capsys.readouterr().out
 
 
 def test_archive_into_a_directory_puts_the_tarball_there_only(where, tmp_path, monkeypatch):
@@ -341,5 +341,5 @@ def test_after_a_start_init_makes_only_the_settings_file_and_the_jsrc(where):
     paths.configure_home(home)
     paths.ensure_home()
     laid = init_home.lay(home)
-    assert laid.made_files == ["settings.json", "jsrc"] and laid.made_dirs == []
-    assert init_home._made(laid) == "settings.json and jsrc"
+    assert sorted(laid.made_files) == ["jsrc", "settings.json"] and laid.made_dirs == []
+    assert all(name in init_home._made(laid) for name in laid.made_files)

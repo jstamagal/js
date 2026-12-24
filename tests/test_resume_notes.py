@@ -81,6 +81,16 @@ def _switch_note(previous: str, current: str) -> str:
                                            CURRENT=conversation.stamp_label(current, provider))
 
 
+def _with_note(text: str, note: str) -> list[str]:
+    """The words of a user message that carries ``text`` and ``note``,
+    whichever comes first and whatever space stands between them."""
+    return sorted([*text.split(), *note.split()])
+
+
+def _words(contents: list) -> list[list[str]]:
+    return [sorted(content.split()) for content in contents]
+
+
 # --- -m beats the stamp ----------------------------------------------------------
 
 
@@ -111,8 +121,8 @@ def test_a_prompt_resume_whose_stamp_has_no_login_runs_on_the_configured_model(m
     turns = _prompt(monkeypatch, ["--session", "elsewhere", "-p", "again"])
 
     assert turns.models == [configured]
-    lines = [line for line in capsys.readouterr().err.splitlines() if "openai/gpt-elsewhere" in line]
-    assert len(lines) == 1 and configured in lines[0]
+    told = capsys.readouterr().err
+    assert told.count("openai/gpt-elsewhere") == 1 and configured in told
 
 
 def test_a_repl_resume_whose_stamp_has_no_login_runs_on_the_configured_model(monkeypatch, capsys):
@@ -123,8 +133,8 @@ def test_a_repl_resume_whose_stamp_has_no_login_runs_on_the_configured_model(mon
 
     assert turns.models == [configured]
     out = capsys.readouterr()
-    lines = [line for line in (out.out + out.err).splitlines() if "openai/gpt-elsewhere" in line]
-    assert len(lines) == 1 and configured in lines[0]
+    told = out.out + out.err
+    assert told.count("openai/gpt-elsewhere") == 1 and configured in told
 
 
 def test_a_stamp_on_a_logged_in_provider_is_resumed(monkeypatch):
@@ -141,7 +151,7 @@ def test_a_repl_model_switch_puts_one_note_on_the_next_request(monkeypatch):
     turns = _repl(monkeypatch, ["--model", "model-x"], ["one", "/model model-y", "two", "three"])
 
     assert turns.models == ["model-x", "model-y", "model-y"]
-    assert turns.users == ["one", f"two\n\n{_switch_note('model-x', 'model-y')}", "three"]
+    assert _words(turns.users) == [["one"], _with_note("two", _switch_note('model-x', 'model-y')), ["three"]]
 
 
 def test_a_repl_switch_back_before_the_next_request_adds_no_note(monkeypatch):
@@ -179,7 +189,7 @@ def test_an_async_repl_model_switch_puts_one_note_on_the_next_request(monkeypatc
     monkeypatch.setattr(cli.runtime, "run_turn_async", turn)
     run_async(monkeypatch, from_env(), script, model="model-x")
 
-    assert users == ["one", f"two\n\n{_switch_note('model-x', 'model-y')}", "three"]
+    assert _words(users) == [["one"], _with_note("two", _switch_note('model-x', 'model-y')), ["three"]]
 
 
 def test_a_prompt_run_on_another_model_carries_the_note_once(monkeypatch):
@@ -188,7 +198,7 @@ def test_a_prompt_run_on_another_model_carries_the_note_once(monkeypatch):
     switched = _prompt(monkeypatch, ["--session", "s", "--model", "model-y", "-p", "two"])
     stayed = _prompt(monkeypatch, ["--session", "s", "-p", "three"])
 
-    assert switched.users == [f"two\n\n{_switch_note('model-x', 'model-y')}"]
+    assert _words(switched.users) == [_with_note("two", _switch_note('model-x', 'model-y'))]
     assert stayed.models == ["model-y"]
     assert stayed.users == ["three"]
 
@@ -238,7 +248,7 @@ def test_a_prompt_resume_after_a_cut_off_turn_carries_the_note_once(monkeypatch)
     first = _prompt(monkeypatch, ["--session", "cut", "-p", "go on"])
     second = _prompt(monkeypatch, ["--session", "cut", "-p", "and then"])
 
-    assert first.users == [f"go on\n\n{snippets.render('turn-cut-off')}"]
+    assert _words(first.users) == [_with_note("go on", snippets.render('turn-cut-off'))]
     assert second.users == ["and then"]
 
 
@@ -247,8 +257,9 @@ def test_a_repl_resume_after_a_cut_off_turn_carries_the_note_once(monkeypatch):
 
     turns = _repl(monkeypatch, ["--session", "cut"], ["go on", "and then"])
 
-    assert turns.users == [f"go on\n\n{snippets.render('turn-cut-off')}", "and then"]
-    assert load_replay_messages(path)[3]["content"] == f"go on\n\n{snippets.render('turn-cut-off')}"
+    noted = _with_note("go on", snippets.render('turn-cut-off'))
+    assert _words(turns.users) == [noted, ["and", "then"]]
+    assert _words([load_replay_messages(path)[3]["content"]]) == [noted]
 
 
 def test_a_resume_after_a_finished_turn_carries_no_note(monkeypatch):
@@ -275,8 +286,9 @@ def test_a_repl_cut_off_note_survives_a_first_turn_that_was_discarded(monkeypatc
     monkeypatch.setattr(cli.runtime, "run_turn_async", turn_stub(turn))
     assert cli.main(["--session", "cut"]) == 0
 
-    assert users[1:] == [f"again\n\n{snippets.render('turn-cut-off')}", "more"]
-    assert f"again\n\n{snippets.render('turn-cut-off')}" in [m.get("content") for m in load_replay_messages(path)]
+    noted = _with_note("again", snippets.render('turn-cut-off'))
+    assert _words(users[1:]) == [noted, ["more"]]
+    assert noted in _words([m["content"] for m in load_replay_messages(path)])
 
 
 # --- the stamp the model-switch note compares with ------------------------------------
@@ -353,7 +365,7 @@ def test_an_async_repl_note_survives_a_turn_that_was_discarded(monkeypatch, tmp_
     run_async(monkeypatch, from_env(), script)
 
     note = snippets.render('working-directory', PATH=target.resolve())
-    assert users == [f"one\n\n{note}", f"two\n\n{note}"]
+    assert _words(users) == [_with_note("one", note), _with_note("two", note)]
 
 
 # --- what every mode does when it opens a session ---------------------------------------
@@ -369,7 +381,7 @@ def test_a_changed_agent_prompt_is_told_once_in_the_next_message(monkeypatch, mo
     run = {"-p": lambda text: _prompt(monkeypatch, ["--session", "kept", "-p", text]),
            "repl": lambda text: _repl(monkeypatch, ["--session", "kept"], [text])}[mode]
 
-    assert run("two").users == [f"two\n\n{snippets.render('prompt-changed')}"]
+    assert _words(run("two").users) == [_with_note("two", snippets.render('prompt-changed'))]
     assert run("three").users == ["three"]
     roles = [message["role"] for message in load_replay_messages(path)]
     assert not any(a == b == "user" for a, b in zip(roles, roles[1:], strict=False))
@@ -381,8 +393,8 @@ def test_a_changed_agent_prompt_waits_for_a_repl_that_sent_nothing(monkeypatch):
     M.record_prompt_seen(path, "an older prompt")
 
     assert _repl(monkeypatch, ["--session", "kept"], []).users == []
-    assert _prompt(monkeypatch, ["--session", "kept", "-p", "two"]).users == [
-        f"two\n\n{snippets.render('prompt-changed')}"]
+    sent = _prompt(monkeypatch, ["--session", "kept", "-p", "two"]).users
+    assert _words(sent) == [_with_note("two", snippets.render('prompt-changed'))]
 
 
 @pytest.mark.parametrize("mode", ["-p", "repl"])
@@ -413,5 +425,6 @@ def test_an_unsaved_run_reads_the_session_and_writes_nothing(monkeypatch, mode):
     else:
         turns = _repl(monkeypatch, ["-n", "--session", "cut"], ["go on"])
 
-    assert (turns.models, turns.users) == (["model-x"], [f"go on\n\n{snippets.render('turn-cut-off')}"])
+    assert turns.models == ["model-x"]
+    assert _words(turns.users) == [_with_note("go on", snippets.render('turn-cut-off'))]
     assert path.read_bytes() == before

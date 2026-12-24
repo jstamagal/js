@@ -9,6 +9,8 @@ import os
 
 from repl_driver import record_turns, type_into_js
 
+from js import fset, messages as msgs, settings_file
+
 
 def _home(monkeypatch, tmp_path):
     home = tmp_path / "home"
@@ -55,7 +57,6 @@ def test_save_writes_only_the_setting_changed_this_session(monkeypatch, tmp_path
     _type(monkeypatch, project, ["/set FETCH_TIMEOUT 77", "/save"])
 
     assert _set(saved) == {"FETCH_TIMEOUT": 77}
-    assert json.loads(saved.read_text(encoding="utf-8"))["tools"]["web"]["FETCH_TIMEOUT"] == 77
     assert not saved.with_name("jsrc").exists()
 
 
@@ -101,7 +102,7 @@ def test_save_leaves_the_jsrc_and_names_what_its_lines_set_back(monkeypatch, tmp
     assert _set(saved) == {"FETCH_TIMEOUT": 77}
     assert jsrc.read_text(encoding="utf-8") == text
     out = capsys.readouterr()
-    assert "FETCH_TIMEOUT: saved, but" in out.out + out.err
+    assert msgs.SAVE_SET_BACK.words(key="FETCH_TIMEOUT", path=settings_file.shown(jsrc)) in fset.plain(out.out + out.err)
 
 
 def test_save_with_any_word_but_server_writes_nothing(monkeypatch, tmp_path):

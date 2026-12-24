@@ -26,7 +26,7 @@ def test_wrapped_file_url_uses_jail_checks(tmp_path, monkeypatch, wrapper, schem
 
     result = fetch.fetch(url, context=context, download_resolver=resolver)
 
-    assert result.startswith("ERROR: JailError:")
+    assert result.startswith("ERROR:") and str(outside) in result
     assert "outside sentinel" not in result
     urlopen.assert_not_called()
     resolver.assert_not_called()

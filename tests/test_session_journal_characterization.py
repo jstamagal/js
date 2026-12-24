@@ -74,9 +74,9 @@ def test_closing_note_rewrites_the_last_user_message(monkeypatch, tmp_path):
     assert [mark for mark in _marks(path) if mark.startswith("rollback_to:")] == ["rollback_to:2"]
     assert list(M.load_replay_messages(path)) == messages
     assert len(messages) == 3 and messages[-1]["role"] == "user"
-    question, _, note = messages[-1]["content"].partition("\n\n")
-    assert question == "unanswered"
-    assert note.startswith("<js-reminder>") and note.endswith("bye</js-reminder>")
+    question, _, note = messages[-1]["content"].partition("<js-reminder>")
+    assert question.strip() == "unanswered"
+    assert "bye" in note and note.endswith("</js-reminder>")
 
 
 @pytest.mark.parametrize("file_read", [False, True])

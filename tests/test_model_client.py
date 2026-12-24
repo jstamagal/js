@@ -20,9 +20,11 @@ from turn_driver import one_turn
 
 from js import (
     history_record,
+    messages as msgs,
     model_client,
     provider_errors,
     setting_values,
+    settings,
     stream_protocols,
     tool_result_messages,
 )
@@ -150,12 +152,6 @@ def _pview(p) -> dict:
     return out
 
 
-def _assert_provider_recovery(message: str, *, provider: str, command: str) -> None:
-    assert provider in message
-    assert command in message
-    assert "Traceback" not in message
-
-
 def test_resolve_model_gateway_needs_explicit_base_else_errors(monkeypatch):
     from js.routing import ProviderNotLoggedInError
 
@@ -223,9 +219,7 @@ def test_stream_model_maps_unknown_sdk_provider_id(monkeypatch):
             on_text=lambda _s: None,
         )
 
-    message = str(excinfo.value)
-    _assert_provider_recovery(message, provider="stale", command="js --login stale")
-    assert "js --list-models" in message
+    assert str(excinfo.value) == msgs.PROVIDER_UNKNOWN.text(provider="stale")
 
 
 def test_resolve_model_uses_explicit_provider_verbatim():
@@ -255,12 +249,12 @@ def test_resolve_model_allows_model_outside_static_allowlist():
 
 
 def test_tool_specs_to_ai_tools_requires_function_type():
-    with pytest.raises(ValueError, match="unsupported tool spec type"):
+    with pytest.raises(ValueError, match="provider"):
         model_client.tool_specs_to_ai_tools([{"type": "provider"}])
 
 
 def test_tool_specs_to_ai_tools_requires_name():
-    with pytest.raises(ValueError, match="missing function.name"):
+    with pytest.raises(ValueError, match="function.name"):
         model_client.tool_specs_to_ai_tools([{"type": "function", "function": {}}])
 
 
@@ -452,7 +446,8 @@ def test_stream_model_puts_deepseek_reasoning_budget_in_extra_body(monkeypatch):
         reasoning_effort=None,
         on_text=lambda _s: None,
     )
-    assert _pview(factory.kwargs["params"]) == {"max_tokens": 64, "extra_body": {"max_reasoning_tokens": 32_000}}
+    budget = settings.default_value("DEEPSEEK_REASONING_TOKENS_MAX")
+    assert _pview(factory.kwargs["params"]) == {"max_tokens": 64, "extra_body": {"max_reasoning_tokens": budget}}
 
 
 def test_a_minimax_model_name_alone_does_not_drop_the_effort(monkeypatch):
@@ -527,7 +522,7 @@ def test_stream_model_sampling_topk_merges_with_provider_extra_body(monkeypatch)
     )
     assert _pview(factory.kwargs["params"]) == {
         "max_tokens": 64,
-        "extra_body": {"top_k": 40, "max_reasoning_tokens": 32_000},
+        "extra_body": {"top_k": 40, "max_reasoning_tokens": settings.default_value("DEEPSEEK_REASONING_TOKENS_MAX")},
     }
 
 
@@ -696,8 +691,6 @@ def test_extra_headers_go_on_the_turn_request_over_the_login_headers(tmp_path, m
 
 
 def test_set_refuses_extra_headers_without_a_colon():
-    from js import settings
-
     value, error = setting_values.coerce_value(settings.SPEC_BY_KEY["EXTRA_HEADERS"], "X-Ok: 1; broken")
     assert value is None and error
 
@@ -1000,7 +993,8 @@ def test_a_tool_image_left_out_for_a_text_only_model_is_named_to_it():
               media.MEDIA_KEY: [media.store(b"png", "image/png")]}
     without = history_record.history_to_ai_messages("", [record], vision=False)
     assert len(without) == 1
-    assert "accepts text only" in str(without[0].parts[0])
+    told = without[0].parts[0].result
+    assert record["content"] in told and told != record["content"]
     with_vision = history_record.history_to_ai_messages("", [record], vision=True)
-    assert "accepts text only" not in str(with_vision[0].parts[0])
+    assert with_vision[0].parts[0].result == record["content"]
     assert any(isinstance(p, ai.types.messages.FilePart) for m in with_vision for p in m.parts)

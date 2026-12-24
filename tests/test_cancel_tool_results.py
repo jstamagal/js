@@ -69,7 +69,7 @@ def test_cancel_keeps_completed_results_and_stops_forward_work(tmp_path, monkeyp
     answered = {m["tool_call_id"]: m["content"] for m in messages if m["role"] == "tool"}
     assert answered == ({"c1": "result 1"} if async_handler else {"c1": "result 1", "c2": "result 2"})
     healed = memory.balance_orphaned_tool_calls(messages)
-    assert healed[-1]["content"] == "ERROR: tool result was not recorded (session interrupted)"
+    assert healed[-1]["content"] == memory.NOT_RECORDED
 
     path = tmp_path / "saved.jsonl"
     for message in messages:
@@ -132,9 +132,7 @@ def test_cancel_retains_completed_fan_out_and_sync_results_with_batch_cap(tmp_pa
     # What the batch cap clipped is in the turn's tool-results files.
     assert list(answered.values()) == result_caps.cap_batch_results(["F" * 1000, "L" * 1000], 300, context=context)
     healed = memory.balance_orphaned_tool_calls(messages)
-    assert next(m["content"] for m in healed if m.get("tool_call_id") == "f2") == (
-        "ERROR: tool result was not recorded (session interrupted)"
-    )
+    assert next(m["content"] for m in healed if m.get("tool_call_id") == "f2") == memory.NOT_RECORDED
 
 
 def test_cancel_interrupts_a_kernel_cell_left_in_flight(tmp_path, monkeypatch):

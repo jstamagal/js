@@ -29,11 +29,12 @@ def test_live_settings_survive_the_wire():
     assert _crossed(live) == live
 
 
-@pytest.mark.parametrize(("value", "message"), [
-    ({"MODEL_POLICY": {"rule": object()}}, r"live\.MODEL_POLICY\.rule: a object"),
-    ({"roots": [Path("/a")]}, r"live\.roots\[0\]: a PosixPath"),
-    ({"$tuple": ["taken for a tuple"]}, r"live: a dict"),
+@pytest.mark.parametrize(("value", "where", "kind"), [
+    ({"MODEL_POLICY": {"rule": object()}}, "live.MODEL_POLICY.rule", "object"),
+    ({"roots": [Path("/a")]}, "live.roots[0]", "PosixPath"),
+    ({"$tuple": ["taken for a tuple"]}, "live", "dict"),
 ])
-def test_a_value_json_cannot_carry_is_refused_by_where_it_sits(value, message):
-    with pytest.raises(TypeError, match=message):
+def test_a_value_json_cannot_carry_is_refused_by_where_it_sits(value, where, kind):
+    with pytest.raises(TypeError) as refused:
         config_wire.encode_value(value, "live")
+    assert where in str(refused.value) and kind in str(refused.value)

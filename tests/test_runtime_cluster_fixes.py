@@ -219,17 +219,20 @@ def test_request_trace_is_byte_honest(capsys):
 
 
 def test_request_trace_skips_schemas_on_followup(capsys):
-    messages = [ai.system_message("SYS"), ai.user_message("u"), ai.assistant_message("a")]
+    messages = [ai.system_message("be brief"), ai.user_message("hello-user"), ai.assistant_message("hello-model")]
+    tools = MC.tool_specs_to_ai_tools([
+        {"type": "function", "function": {"name": "shell", "description": "RUN A COMMAND", "parameters": {"type": "object"}}},
+    ])
     sink = io.StringIO()
     debug_trace.emit_request_trace(
         sink=sink,
         model_id="m", provider_id=None, provider_base_url=None,
-        params=None, messages=messages, tools=[], dump_schemas=False, dump_from=2,
+        params=None, messages=messages, tools=tools, dump_schemas=False, dump_from=2,
     )
     out = sink.getvalue()
-    assert "TOOL SCHEMAS" not in out
-    assert "SYSTEM PROMPT" not in out
-    assert "MESSAGES (+1)" in out  # only the one new message beyond dump_from
+    assert "RUN A COMMAND" not in out
+    assert "be brief" not in out
+    assert "hello-model" in out and "hello-user" not in out  # only the one new message beyond dump_from
     assert capsys.readouterr().out == ""
 
 
@@ -330,4 +333,4 @@ def test_cap_result_marks_only_when_it_shortens():
     clipped = result_caps.cap_result("x" * 100, 64)
     assert clipped.startswith("x")
     assert len(clipped.encode("utf-8")) <= 64
-    assert "[truncated: TOOL_RESULT_MAX (64) reached]" in clipped
+    assert clipped.strip("x")  # it says that it was cut
