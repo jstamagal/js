@@ -410,3 +410,4 @@ def test_a_definition_a_compaction_summarized_away_is_sent_again(tmp_path, monke
     turn.call()
     assert [m.parts[0].text for m in turn.calls[0]["messages"]] == ["SYSTEM", "summary", "DEFINED"]
     assert turn.kinds().count("tool_definitions_sent") == 2
+    assert turn.messages[-1]["author"] == "js"

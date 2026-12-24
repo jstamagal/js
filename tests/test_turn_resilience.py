@@ -458,6 +458,8 @@ def test_still_cut_off_after_escalation_gets_three_resume_nudges(monkeypatch, tm
     assert [m["content"] for m in kept] == ["part 2", "part 3", "part 4", "part 5"]
     assert all(m["incomplete_reason"] == "max_output_tokens" for m in kept)
     assert all(m.get("resume_nudge") for m in messages[2::2])
+    # The user wrote the first message, js the nudges.
+    assert [m.get("author") for m in messages[::2]] == [None, "js", "js", "js"]
     assert len(events.named("max_output_resume")) == 3
 
 

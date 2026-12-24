@@ -478,7 +478,7 @@ class ModelCaller:
         note_of = getattr(self._registry, "definitions_note", None)
         note = note_of(self._convo.messages) if callable(note_of) else ""
         if note:
-            self._convo.append(message_times.note_time({"role": "user", "content": note, "steered": True}))
+            self._convo.append(message_times.note_time(history_record.js_message(note, steered=True)))
             self._telemetry.event("tool_definitions_sent", chars=len(note))
 
     def _fail(self, error: Exception) -> None:

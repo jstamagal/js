@@ -177,3 +177,12 @@ def test_utf8_text_is_inlined(tmp_path, rehydrate):
     path = tmp_path / "text.txt"
     path.write_text("current text 日本語\n")
     assert "current text 日本語\n" in rehydrate(path)
+
+
+def test_the_reattached_files_are_a_message_of_js(tmp_path, monkeypatch):
+    path = tmp_path / "a.txt"
+    path.write_text("body of a")
+    context = ToolContext()
+    context.reads.remember(path, "read")
+    message = compaction_rehydration(monkeypatch, tmp_path, context)
+    assert "body of a" in message["content"] and message["author"] == "js"

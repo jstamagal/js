@@ -37,8 +37,7 @@ def last_user_message_index(messages: list[dict]) -> int | None:
     """Index of the message that opened the current turn. A steered message or
     a resume nudge joined a turn already running, so it does not open one."""
     for idx in range(len(messages) - 1, -1, -1):
-        message = messages[idx]
-        if message.get("role") == "user" and not message.get("steered") and not message.get("resume_nudge"):
+        if history_record.opens_turn(messages[idx]):
             return idx
     return None
 

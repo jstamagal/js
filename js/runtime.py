@@ -376,7 +376,7 @@ def _send_resume_nudge(convo: TurnConvo, *, n: int, limit: int,
                        suppress_output: bool) -> None:
     """Keep the partial reply and ask the model to carry on from where the
     cap cut it."""
-    nudge = {"role": "user", "content": snippets.render("output-limit-resume"), "resume_nudge": True}
+    nudge = history_record.js_message(snippets.render("output-limit-resume"), resume_nudge=True)
     convo.append(nudge)
     telemetry.event("max_output_resume", model=model, n=n, incomplete_reason=incomplete_reason)
     if not suppress_output:
@@ -496,7 +496,7 @@ def _steer_off_repeated_errors(due: list[tuple[str, int]], *, convo: TurnConvo,
     retrying each tool in ``due`` (tool, repeats)."""
     text = "\n".join(snippets.render('repeated-tool-error', TOOL=name, COUNT=count)
                      for name, count in due)
-    message = {"role": "user", "content": text, "steered": True}
+    message = history_record.js_message(text, steered=True)
     convo.append(message_times.note_time(message))
     for name, count in due:
         telemetry.event("tool_error_steered", tool=name, repeats=count)

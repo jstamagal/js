@@ -23,6 +23,7 @@ from . import (
     compaction_summary,
     context_budget,
     context_window,
+    history_record,
     jail,
     memory as M,
     messages as msgs,
@@ -151,7 +152,7 @@ def _post_compact_rehydration(cfg: Config, context: Any, room: context_window.At
     sections: list[str] = []
     spent = 0
     left = room.tokens - context_budget.estimate_message_tokens(
-        {"role": "user", "content": snippets.render("compaction-rehydrate", FILES="")},
+        history_record.js_message(snippets.render("compaction-rehydrate", FILES="")),
         chars_per_token=room.chars_per_token)
 
     def cost_of(text: str) -> int:
@@ -202,7 +203,7 @@ def _post_compact_rehydration(cfg: Config, context: Any, room: context_window.At
         spent += est
     if not sections:
         return None
-    return {"role": "user", "content": snippets.render("compaction-rehydrate", FILES="\n\n".join(sections))}
+    return history_record.js_message(snippets.render("compaction-rehydrate", FILES="\n\n".join(sections)))
 
 
 # --------------------------------------------------------------------------

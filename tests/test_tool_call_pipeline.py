@@ -143,6 +143,7 @@ def test_a_repeated_error_steers_once_and_never_ends_the_turn(tmp_path, monkeypa
     assert messages[steered[0] - 1]["tool_call_id"] == "c3"
     assert messages[steered[0] + 1].get("tool_calls")[0]["id"] == "c4"
     assert messages[-1] == {"role": "assistant", "content": "done"}
+    assert [message.get("author") for message in messages if message["role"] == "user"] == [None, "js"]
 
 
 @pytest.mark.parametrize("kind", KINDS)
