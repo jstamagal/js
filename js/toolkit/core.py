@@ -589,8 +589,8 @@ class ToolContext(_turn_settings.ContextSettings):
         """Work for the chat of ``session_file``: its read ledger and its
         spilled tool results are kept in the chat's directory. A session that
         is not saved (`/dev/null`) has none."""
-        session = Path(session_file).expanduser().resolve(strict=False)
-        chat = None if session == Path(os.devnull).resolve(strict=False) else session.parent
+        session = os.path.realpath(os.path.expanduser(session_file))
+        chat = None if session == os.path.realpath(os.devnull) else Path(session).parent
         previous, self.chat_dir = self.chat_dir, chat
         if chat == previous:
             return

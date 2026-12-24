@@ -261,6 +261,8 @@ def canonical_tool_args(raw: str) -> str:
 
 def sdk_safe_tool_args(raw: str) -> str:
     """Return args that the SDK integrity pass will accept without warnings."""
+    if is_json_object(raw):
+        return raw
     fixed = canonical_tool_args(raw)
     return fixed if is_json_object(fixed) else "{}"
 

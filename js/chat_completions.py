@@ -131,6 +131,20 @@ def _json(value: Any) -> bytes:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()
 
 
+# The last few tool lists sent, each with its JSON: a chat sends the same one
+# with every request, and so do the workers it starts.
+_tool_lists: tuple[tuple[list[dict[str, Any]], bytes], ...] = ()
+
+
+def _tools_json(tools: list[dict[str, Any]]) -> bytes:
+    global _tool_lists
+    written = next((written for known, written in _tool_lists if known == tools), None)
+    if written is None:
+        written = _json(tools)
+        _tool_lists = ((tools, written), *_tool_lists[:3])
+    return written
+
+
 class _Written:
     """What a turn's requests have written of its messages: the first
     ``count`` of them as ``json``, for a provider of this ``shape``, and the
@@ -180,24 +194,24 @@ class ChatProvider:
     def _request(self, body: bytes, extra_headers: dict[str, Any] | None) -> httpx2.Request:
         before, custom, after = _sdk_headers()
         auth = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
-        headers = httpx2.Headers({**auth, **before})
         if self.api_key == "" or "authorization" in map(str.lower, self.headers):
             custom = {name: value for name, value in custom.items() if name.lower() != "authorization"}
-        for name, value in {**custom, **self.headers, **after, "x-stainless-retry-count": "0", "x-stainless-read-timeout": "600",
-                            **(extra_headers or {})}.items():
-            headers[name] = value
-        if self.api_key is None and "Authorization" not in headers:
+        headers = {name.lower(): (name.lower(), value) for name, value in (*auth.items(), *before.items(), *{
+            **custom, **self.headers, **after, "x-stainless-retry-count": "0", "x-stainless-read-timeout": "600",
+            **(extra_headers or {})}.items())}
+        if self.api_key is None and "authorization" not in headers:
             # As the SDK says it; `provider_errors` knows the words.
             raise TypeError("Could not resolve authentication method")
-        base, mark, query = self.base_url.partition("?")
-        request = self.http_client.build_request(
-            "POST", f"{base.rstrip('/')}/chat/completions{mark}{query}", headers=headers.multi_items(), timeout=_TIMEOUT,
-            content=body)
         if self.headers:
             # Each name goes out once, the login's value over the SDK's and the key over both.
-            for name, value in {**self.headers, **auth}.items():
-                request.headers[name] = value
-        return request
+            headers.update((name.lower(), (name, value)) for name, value in {**self.headers, **auth}.items())
+        base, mark, query = self.base_url.partition("?")
+        client = self.http_client
+        # `client.build_request`, which merges these headers one at a time.
+        return httpx2.Request(
+            "POST", f"{base.rstrip('/')}/chat/completions{mark}{query}", cookies=client.cookies, content=body,
+            headers=[*(sent for sent in client.headers.raw if sent[0].decode().lower() not in headers), *headers.values()],
+            extensions={"timeout": _TIMEOUT.as_dict()})
 
     async def _body(self, model_id: str, messages: list[ai.messages.Message],
                     tools: Sequence[ai.types.tools.Tool] | None, params: Any) -> bytes:
@@ -214,7 +228,7 @@ class ChatProvider:
             head["service_tier"] = fields.pop("service_tier")
         body = {**head, "messages": None, **{name: fields[name] for name in sorted(fields)}, **extra}
         written = [(name, b"[%b]" % await self._written(messages) if name == "messages" and value is None
-                    else _json(value)) for name, value in body.items()]
+                    else _tools_json(value) if name == "tools" else _json(value)) for name, value in body.items()]
         return b"{%b}" % b",".join(b"%b:%b" % (_json(name), value) for name, value in written)
 
     async def _written(self, messages: list[ai.messages.Message]) -> bytes:
@@ -280,7 +294,7 @@ class ChatProvider:
             if not response.is_success:
                 await response.aread()
                 raise self._refused(response, model.id)
-            yield ai.events.StreamStart()
+            yield ai.events.StreamStart(message=_unset_message())
             chunks = self._chunks(response, model.id)
             try:
                 async for event in _reply_events(chunks, reasoning_blocks_sink.get() if self.reasoning_content else None):
@@ -424,11 +438,18 @@ def _usage(sent: dict[str, Any]) -> ai.types.usage.Usage:
     )
 
 
+def _unset_message() -> ai.messages.Message:
+    """The message an event has until `ai.models.Stream` puts the reply's own
+    there. It is the field's default, of which pydantic makes a deep copy for
+    every event that is not given one."""
+    return ai.events.ModelEvent.model_fields["message"].default
+
+
 async def _reply_events(chunks: AsyncIterator[dict[str, Any]],
                         blocks: ReasoningBlocks | None) -> AsyncGenerator[ai.events.Event]:
     """The reply as `ai` events, its thinking blocks shown to ``blocks``. One that never named its finish reason has no
     `StreamEnd`, which `ai.models.Stream` reports as an incomplete response."""
-    events = ai.events
+    events, unset = ai.events, _unset_message()
     text_open = reasoning_open = False
     calls: dict[Any, dict[str, Any]] = {}
     usage = finish = response_id = response_model = None
@@ -451,16 +472,16 @@ async def _reply_events(chunks: AsyncIterator[dict[str, Any]],
         if thinking:
             if not reasoning_open:
                 reasoning_open = True
-                yield events.ReasoningStart(block_id="reasoning")
-            yield events.ReasoningDelta(chunk=thinking, block_id="reasoning")
+                yield events.ReasoningStart(message=unset, block_id="reasoning")
+            yield events.ReasoningDelta(message=unset, chunk=thinking, block_id="reasoning")
         if text:
             if reasoning_open:
                 reasoning_open = False
-                yield events.ReasoningEnd(block_id="reasoning")
+                yield events.ReasoningEnd(message=unset, block_id="reasoning")
             if not text_open:
                 text_open = True
-                yield events.TextStart(block_id="text")
-            yield events.TextDelta(chunk=text, block_id="text")
+                yield events.TextStart(message=unset, block_id="text")
+            yield events.TextDelta(message=unset, chunk=text, block_id="text")
         for sent in delta.get("tool_calls") or ():
             call = calls.setdefault(sent.get("index"), {"id": None, "name": "", "open": False})
             call["id"] = sent.get("id") or call["id"]
@@ -469,23 +490,23 @@ async def _reply_events(chunks: AsyncIterator[dict[str, Any]],
             if function.get("arguments") and call["id"]:
                 if not call["open"]:
                     call["open"] = True
-                    yield events.ToolStart(tool_call_id=call["id"], tool_name=call["name"])
-                yield events.ToolDelta(chunk=function["arguments"], tool_call_id=call["id"])
+                    yield events.ToolStart(message=unset, tool_call_id=call["id"], tool_name=call["name"])
+                yield events.ToolDelta(message=unset, chunk=function["arguments"], tool_call_id=call["id"])
         if choice.get("finish_reason") is not None:
             finish = choice["finish_reason"]
             if reasoning_open:
                 reasoning_open = False
-                yield events.ReasoningEnd(block_id="reasoning")
+                yield events.ReasoningEnd(message=unset, block_id="reasoning")
             if text_open:
                 text_open = False
-                yield events.TextEnd(block_id="text")
+                yield events.TextEnd(message=unset, block_id="text")
             for call in calls.values():
                 if call["open"]:
                     call["open"] = False
-                    yield events.ToolEnd(tool_call_id=call["id"], tool_call=ai.types.messages.DUMMY_TOOL_CALL)
+                    yield events.ToolEnd(message=unset, tool_call_id=call["id"], tool_call=ai.types.messages.DUMMY_TOOL_CALL)
     if finish is None:
         return
     reason = _FINISH_REASONS.get(finish, "other")
     yield events.StreamEnd(
-        usage=usage, finish_reason=reason, response_id=response_id, response_model=response_model,
+        message=unset, usage=usage, finish_reason=reason, response_id=response_id, response_model=response_model,
         provider_metadata={"openai": {"finish_reason": finish}} if reason == "other" else None)
