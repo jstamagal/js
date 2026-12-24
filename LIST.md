@@ -3,15 +3,18 @@
 The notes named in brackets are in /home/ronald_rump/.js/home/defaultagent/deslop/jobs/
 
 1. /rewind, /say, /echo, /xecho, hooks with patterns and { } (rewind.md)
-2. Error handling: retry, switch or stop, Hermes' phrase list with credit; IMAGE_MODEL fallback (retry.md)
-3. grok_search: try it on grok-4.7-build-fast, refuse a reply made without searching (after-restart.md)
-4. Top and bottom bar: no solid navy, quiet like the rest of the screen; the teal agent line goes away by itself; terminal title is the chat's title. The owner has a second complaint about the bar still to say. Mock first.
-5. js and the REPL taken apart
-6. Kernel and toolbox rewrite, pictures first (kernel.md)
-7. Trash: gomi behind rm (trash.md)
-8. --cap and --leg (cap.md)
-9. Cleanup of 18 areas (cleanup.md), messages, comments (comments.md)
-10. JS Mark for both boxes; Antigravity subagents through agy
+2. The bugs from the review below: all but the cut-off reply (goes with 3) and read/patch (wait for the file tools). In the same job its "Can be deleted" and "Wrong text".
+3. Error handling: retry, switch or stop, Hermes' phrase list with credit; IMAGE_MODEL fallback; the cut-off reply lost at turn_call.py:275 (retry.md)
+4. grok_search: try it on grok-4.7-build-fast, refuse a reply made without searching (after-restart.md)
+5. Top and bottom bar: no solid navy, quiet like the rest of the screen; the teal agent line goes away by itself; terminal title is the chat's title. The owner has a second complaint about the bar still to say. Mock first.
+6. js and the REPL taken apart
+7. Decided by the owner: Pi's read, write and edit replace js's read, write and patch, in Rust. Being built and measured by another agent outside the repo; land it when its numbers are in. The read and patch bugs below go away with it. js is to end up all Rust, after it is pared down.
+   After it: fetch and browse become one fetch: plain first, a real browser when the page comes back empty or blocked or the model asks for it. browser_probe stays and takes the screenshots.
+8. Kernel and toolbox: rewrite, pictures first (kernel.md), or out; the owner decides
+9. Trash: gomi behind rm (trash.md)
+10. --cap and --leg (cap.md)
+11. Cleanup of 18 areas (cleanup.md), messages, comments (comments.md)
+12. JS Mark for both boxes; Antigravity subagents through agy
 
 Waiting on the owner
 - Cooldown for fallbacks: wanted or not
@@ -67,5 +70,5 @@ Tool changes under discussion
 - js-term and js-sessions: copy the built programs to tools/bin and find them with `resolve_binary`. terminal.py:45 and session_binary.py:33 name rust/target/release instead. Every installed release shares one tools/bin, so an older js would get newer programs.
 
 Waiting on the owner, added
-- Kernel and toolbox: item 6 says rewrite; taking the kernel out has also come up. If it goes, does the toolbox go with it?
-- edit: Pi's behaviour exactly, or js's, which leaves quotes and dashes alone?
+- Kernel and toolbox: item 8 says rewrite; taking the kernel out has also come up. If it goes, does the toolbox go with it?
+- edit: decided, Pi's. Open: does js keep refusing to overwrite a file that changed since it was read? Pi does not have it.
