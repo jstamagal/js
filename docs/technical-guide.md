@@ -65,7 +65,7 @@ persists each completed turn.
 | `js/repl.py` | the interactive REPL: startup (`start_repl`), the input loop, the turn queue and steering, the status bar, the switch to another chat |
 | `js/repl_commands.py` | the REPL's slash commands: dispatch over `js.commands.COMMANDS`, `/help`, `/load`, aliases and the startup run of the config files |
 | `js/repl_shell_commands.py`, `js/child_process.py` | a shell command typed in the REPL: `js NAME ...` in a process of its own, a job of the supervisor, its output in the window |
-| `js/repl_child.py` | the js that a run started from the REPL gets (`/bench`, `/commit`, `/expand`, a window's suite): it reads the open chat (`config.OpenChat`) from its stdin and runs on its model, key, settings and jail |
+| `js/repl_child.py` | the js that a shell command typed in the REPL, or a window's suite, runs in: it reads the open chat (`config.OpenChat`) from its stdin when the command answers for one (`of_chat`), runs on its model, key, settings and jail, and stops when that stdin ends, as it does with the REPL |
 | `js/repl_agent_commands.py` | `/tools`, `/skill`: the tools and skills a turn carries |
 | `js/repl_hook_commands.py` | `/on` and `/exec`: a command run on an event, and the shell command whose stdout is queued for the next user message |
 | `js/repl_job_commands.py` | `/jobs`: the supervisor's jobs and the subagent tree; `/cancel`: a job, the turn or the queued prompts |

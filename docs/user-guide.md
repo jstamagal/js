@@ -261,11 +261,14 @@ picker.
 the same words, the same `--help`, the same work. `/auth login`, `/expand FILE`
 and `/schedule` run in the REPL as they do in a shell, beside the chat: `/jobs`
 lists one that still runs and `/cancel ID` stops it. `/new` and `/quit` stop
-them too, and name what they stopped. The words are read as a shell reads them,
+them too, and name what they stopped. Closing the window or killing js stops
+them as well. The words are read as a shell reads them,
 so text with an `'` in it goes in double quotes. `/bench`, `/commit` and
 `/expand` run on what the chat you type them in has now: its model, endpoint,
-key, effort, `/set` settings and jail; what the line itself names wins, and so
-does a `commit` role for `/commit`. A command that needs an
+key, effort, `/set` settings and jail. A `commit` role goes before the chat's
+model for `/commit`, and what the line itself names goes before both. A
+key that the chat has for one address stays there when the line names another,
+as with `/set BASE_URL`. `/models` and `/agents` answer for that chat too. A command that needs an
 open chat says so in a shell, and `/completions` says why it is for a shell.
 Every command is a row in one table, `COMMANDS` in `js/commands.py`; `js
 --help`, `/help` and both Tab completions read it, so a new row there is a new
