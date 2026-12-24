@@ -8,7 +8,6 @@ import re
 from collections import Counter
 from collections.abc import Iterable
 from functools import lru_cache
-from string import punctuation
 from typing import Any
 
 from .core import CatalogEntry, Tool, ToolContext, sorted_json
@@ -206,18 +205,9 @@ def _body_field(item: CatalogEntry) -> str:
 
 @lru_cache(maxsize=256)
 def _term_counts(text: str) -> Counter[str]:
-    """How often ``text`` has each term of its `tokenize`. A catalog entry's
-    text does not change between the searches of a chat; 256 of them, more
-    than js has tools, take about a megabyte."""
-    counts: Counter[str] = Counter()
-    for word, times in Counter(text.split()).items():
-        bare = word.strip(punctuation)
-        if not (bare.isascii() and bare.isalnum() and bare.islower()):
-            for term in tokenize(word):
-                counts[term] += times
-        elif bare not in _STOP_WORDS:
-            counts[_stem(bare)] += times
-    return counts
+    """How often ``text`` has each term, kept for the next search of a chat:
+    256 texts, more than js has tools, take about a megabyte."""
+    return Counter(tokenize(text))
 
 
 def _bm25(fields: list[str], terms: list[str]) -> list[float]:

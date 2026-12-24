@@ -27,9 +27,6 @@ from .reads import merge_line_ranges, require_read
 # Where a change starts and ends in the text, and what goes there.
 Change = tuple[int, int, str]
 
-# How alike a line must be to be named as the closest one.
-_CLOSE = 0.6
-
 
 def _normalize_edit(raw: object, label: str) -> tuple[str, str, bool] | str:
     """Validate one edit's *shape* — the part that does not depend on file content.
@@ -71,15 +68,10 @@ def _closest(wanted: str, lines: set[str]) -> str:
     """What `difflib.get_close_matches` calls the closest of ``lines`` to
     ``wanted``, "" when none is close. The characters two lines share bound
     how alike they can be, so only the lines that could win are compared."""
-    letters = Counter(wanted)
-    bounds: list[tuple[float, str]] = []
-    for line in lines:
-        most = 2.0 * min(len(line), len(wanted)) / (len(line) + len(wanted))
-        if most >= _CLOSE:
-            shared = sum(map(min, map(line.count, letters), letters.values()))
-            bounds.append((2.0 * shared / (len(line) + len(wanted)), line))
-    matcher = difflib.SequenceMatcher(b=wanted)
-    best = (_CLOSE, "")
+    letters, size = Counter(wanted), len(wanted)
+    bounds = [(2.0 * sum(map(min, map(line.count, letters), letters.values())) / (len(line) + size), line)
+              for line in lines if min(len(line), size) / (len(line) + size) >= 0.3]
+    matcher, best = difflib.SequenceMatcher(b=wanted), (0.6, "")
     for bound, line in sorted(bounds, reverse=True):
         if bound < best[0]:
             break
