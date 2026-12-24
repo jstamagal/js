@@ -423,10 +423,7 @@ def branch_parent(metadata: Any) -> tuple[str, Any] | None:
 def link_name(session_file: Path) -> str:
     """How one record names another chat's session file: its path under the
     sessions directory, so the link survives the home moving."""
-    try:
-        return Path(session_file).relative_to(paths.sessions_root()).as_posix()
-    except ValueError:
-        return str(session_file)
+    return str(session_file).removeprefix(f"{paths.sessions_root()}/")
 
 
 def linked_file(name: str) -> Path:
@@ -439,15 +436,14 @@ def point_label(number: int) -> str:
     return f"#{number:04d}"
 
 
-def display_name(session_file: Path, root: Path | None = None) -> str:
+def display_name(session_file: Path) -> str:
     """The name `--session` takes for this file: its chat's path under its
     project's directory."""
-    try:
-        relative = chat_of(session_file).relative_to(paths.sessions_root() if root is None else root)
-    except ValueError:
+    chat, root = str(chat_of(session_file)), f"{paths.sessions_root()}/"
+    if not chat.startswith(root):
         return str(session_file)
-    parts = relative.parts
-    return "/".join(parts[1:] if len(parts) > 1 else parts)
+    project, _, name = chat[len(root):].partition("/")
+    return name or project
 
 
 def write_latest(agent_state_dir: Path, session_file: Path) -> None:
