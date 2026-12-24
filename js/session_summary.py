@@ -365,30 +365,33 @@ def _bar(share: float) -> tuple[str, str]:
     return msgs.SUMMARY_BAR_FILL.words() * full, rest
 
 
+def _aligned(rows: list[ModelRow], one: msgs.Message, many: msgs.Message) -> list[tuple[ModelRow, dict[str, Field], msgs.Said]]:
+    """Each row with the fields every table of models draws, padded so the
+    columns line up, and its number of calls through ``one`` or ``many``."""
+    tags, costs = [_tag(r) for r in rows], [_cost(r.tally) for r in rows]
+    name_width = max((len(r.model) + 1 + len(tag) for r, tag in zip(rows, tags, strict=True)), default=0) + 1
+    cost_width = max(map(len, costs), default=0)
+    count_width = max((len(f"{r.tally.calls:,}") for r in rows), default=0)
+    return [(row, {"model": row.model, "tag": tag, "pad": " " * (name_width - len(row.model) - 1 - len(tag)),
+                   "cost": cost.rjust(cost_width)}, _counted(row.tally.calls, one, many, count_width))
+            for row, tag, cost in zip(rows, tags, costs, strict=True)]
+
+
 def _model_rows(summary: Summary) -> list[list[fset.Run]]:
-    rows = summary.rows
+    rows = _aligned(summary.rows, msgs.SUMMARY_REQS_ONE, msgs.SUMMARY_REQS_MANY)
     if not rows:
         return []
-    tags = [_tag(r) for r in rows]
-    name_width = max(len(r.model) + 1 + len(tag) for r, tag in zip(rows, tags, strict=True)) + 1
-    costs = [_cost(r.tally) for r in rows]
-    cost_width = max(len(c) for c in costs)
-    calls_width = max(len(f"{r.tally.calls:,}") for r in rows)
-    reqs = [_counted(r.tally.calls, msgs.SUMMARY_REQS_ONE, msgs.SUMMARY_REQS_MANY, calls_width) for r in rows]
-    reqs_width = max(len(said.words()) for said in reqs)
-    numbers = [(format_tokens(r.tally.input_tokens), format_tokens(r.tally.cache_read_tokens),
-                format_tokens(r.tally.output_tokens)) for r in rows]
-    widths = [max(len(n[i]) for n in numbers) for i in range(3)]
-    priciest = max(r.tally.cost for r in rows)
+    reqs_width = max(len(reqs.words()) for _, _, reqs in rows)
+    tokens = [[format_tokens(count) for count in (row.tally.input_tokens, row.tally.cache_read_tokens,
+                                                  row.tally.output_tokens)] for row in summary.rows]
+    widths = [max(map(len, column)) for column in zip(*tokens, strict=True)]
+    priciest = max(row.tally.cost for row in summary.rows)
     out = []
-    for row, tag, cost, req, counts in zip(rows, tags, costs, reqs, numbers, strict=True):
+    for (row, common, reqs), counts in zip(rows, tokens, strict=True):
         filled, unfilled = _bar(row.tally.cost / priciest if priciest > 0 else 0.0)
-        input_tokens, cached, output_tokens = (value.rjust(width) for value, width in
-                                               zip(counts, widths, strict=True))
-        out.append(_runs(msgs.SUMMARY_MODEL, model=row.model, tag=tag,
-                         pad=" " * (name_width - len(row.model) - 1 - len(tag)), cost=cost.rjust(cost_width),
-                         filled=filled, unfilled=unfilled, reqs=_said_runs(req, reqs_width), input=input_tokens,
-                         cached=cached, output=output_tokens))
+        input_tokens, cached, output_tokens = map(str.rjust, counts, widths)
+        out.append(_runs(msgs.SUMMARY_MODEL, **common, filled=filled, unfilled=unfilled,
+                         reqs=_said_runs(reqs, reqs_width), input=input_tokens, cached=cached, output=output_tokens))
     return out
 
 
@@ -487,17 +490,8 @@ def run_runs(summary: Summary) -> list[list[fset.Run]]:
                        models=_counted(unpriced_models, msgs.RUN_MODELS_ONE, msgs.RUN_MODELS_MANY))]
     else:
         lines = [_runs(msgs.RUN_DONE, **common, cost=_money(total.cost), saved=_money(summary.savings))]
-    rows = summary.rows
-    tags = [_tag(r) for r in rows]
-    name_width = max((len(r.model) + 1 + len(tag) for r, tag in zip(rows, tags, strict=True)), default=0) + 1
-    costs = [_cost(r.tally) for r in rows]
-    cost_width = max((len(c) for c in costs), default=0)
-    count_width = max((len(f"{r.tally.calls:,}") for r in rows), default=0)
-    calls = [_counted(r.tally.calls, msgs.RUN_CALLS_ONE, msgs.RUN_CALLS_MANY, count_width) for r in rows]
-    for row, tag, cost, count in zip(rows, tags, costs, calls, strict=True):
-        lines.append(_runs(msgs.RUN_DONE_MODEL, prefix=prefix, model=row.model, tag=tag,
-                           pad=" " * (name_width - len(row.model) - 1 - len(tag)), cost=cost.rjust(cost_width),
-                           calls=count))
+    lines += [_runs(msgs.RUN_DONE_MODEL, prefix=prefix, calls=calls, **fields)
+              for _, fields, calls in _aligned(summary.rows, msgs.RUN_CALLS_ONE, msgs.RUN_CALLS_MANY)]
     return lines
 
 
