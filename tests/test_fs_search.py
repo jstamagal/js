@@ -541,6 +541,10 @@ def test_fs_search_explicit_hidden_path_still_searches_it(tmp_path):
 @pytest.mark.parametrize("glob,asks", [
     (".env", True),
     ("**/.github/*", True),
+    ("{.a/**,*.txt}", True),
+    ("{src,.github}/*.yml", True),
+    ("{src,./lib,..}/*", False),
+    ("..data/*", True),
     ("!.env", False),
     ("!.git/**", False),
     ("*.py", False),

@@ -67,7 +67,7 @@ def test_an_agent_directory_is_no_catalog_entry(tmp_path):
 
 def test_discovery_name_cannot_be_taken_by_an_alias(tmp_path):
     allowed = build_default_registry().select(["read:lazy", "browser_probe:lazy"])
-    surface = allowed.aliased({"read": "tool_discovery"}).lazy_surface(tmp_path)
+    surface = allowed.with_public_aliases({"read": "tool_discovery"}).lazy_surface(tmp_path)
 
     assert _spec_names(surface.openai_specs()) == _spec_names(allowed.lazy_surface(tmp_path).openai_specs())
     assert surface.resolve("tool_discovery").name == "tool_discovery"
@@ -424,7 +424,7 @@ def test_persisted_call_names_canonicalize_even_for_unloaded_lazy_tools(tmp_path
     from js.tool_calls import canonical_tool_call_name
 
     allowed = build_default_registry().select(["read:lazy", "browser_probe:lazy"])
-    surface = allowed.aliased({"browser_probe": "Probe"}).lazy_surface(tmp_path)
+    surface = allowed.with_public_aliases({"browser_probe": "Probe"}).lazy_surface(tmp_path)
     batch = surface.dispatch_registry()
     # browser_probe is lazy and unloaded: no Tool object in this batch,
     # but history must still record the canonical name for its alias.

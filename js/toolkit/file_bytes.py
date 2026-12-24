@@ -1,9 +1,11 @@
-"""A file's bytes as the file tools read them: a regular file read whole or to a limit, its content hash, and its line endings detected and normalized."""
+"""A file's bytes as the file tools read them: a regular file read whole or to a limit, its content hash, and its line endings taken off and put back."""
 
 from __future__ import annotations
 
+import difflib
 import hashlib
 import os
+import re
 import stat
 from pathlib import Path
 
@@ -39,12 +41,38 @@ def read_regular_bytes(path: Path, limit: int | None = None) -> bytes:
         os.close(fd)
 
 
-def detect_line_ending(text: str) -> str:
-    if "\r\n" in text:
-        return "\r\n"
-    return "\r" if "\r" in text and "\n" not in text else "\n"
+_ENDING = re.compile(r"\r\n|\r|\n")
 
 
-def normalize_line_endings(text: str, target: str) -> str:
-    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
-    return normalized.replace("\n", target)
+def lf(text: str) -> str:
+    """``text`` with every line ending, CRLF or CR, made LF."""
+    return text.replace("\r\n", "\n").replace("\r", "\n") if "\r" in text else text
+
+
+def line_endings(text: str) -> list[str]:
+    """The ending of each line of ``text`` in order; empty when all are LF."""
+    return _ENDING.findall(text) if "\r" in text else []
+
+
+def with_endings(text: str, endings: list[str]) -> str:
+    """LF ``text`` with ``endings``, as line_endings gives them, put back."""
+    if not endings:
+        return text
+    return "".join(line + ending for line, ending in zip(text.split("\n"), [*endings, ""], strict=True))
+
+
+def edited_endings(endings: list[str], first: int, old: str, new: str) -> list[str]:
+    """The line endings of ``new``, which replaces ``old``, the LF text whose
+    first ending is ``endings[first]``. A line the edit kept, or changed in
+    place, keeps its own; an added line takes the one before it, or the
+    nearest when it comes first."""
+    if len(set(endings)) == 1:
+        return endings[:1] * new.count("\n")
+    nearest = (endings[first:first + 1] or endings[-1:] or ["\n"])[0]
+    kept: list[str] = []
+    for _tag, i1, i2, j1, j2 in difflib.SequenceMatcher(
+        None, old.split("\n")[:-1], new.split("\n")[:-1]
+    ).get_opcodes():
+        for offset in range(j2 - j1):
+            kept.append(endings[first + i1 + offset] if i1 + offset < i2 else kept[-1] if kept else nearest)
+    return kept

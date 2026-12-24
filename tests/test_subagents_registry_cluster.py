@@ -16,7 +16,7 @@ import pytest
 
 from js import settings
 from js.toolkit import ToolContext, registry as registry_mod, subagent_gate, subagents
-from js.toolkit.registry import build_default_registry, select
+from js.toolkit.registry import build_default_registry
 
 # --------------------------------------------------------------------------
 # Item 2 — session_id + multiple tasks
@@ -289,7 +289,7 @@ def test_the_registry_a_subagent_selects_from_offers_no_model_override(monkeypat
 # --------------------------------------------------------------------------
 
 def test_exact_selector_miss_warns_on_stderr(capsys):
-    result = select(["reed:lazy"])
+    result = build_default_registry().select(["reed:lazy"])
     assert [tool.name for tool in result.tools] == []
     err = capsys.readouterr().err
     assert "reed" in err
@@ -304,7 +304,7 @@ def test_exact_selector_miss_names_the_agent(capsys):
 
 
 def test_glob_selector_miss_stays_silent(capsys):
-    result = select(["zzz_*:lazy"])
+    result = build_default_registry().select(["zzz_*:lazy"])
     assert [tool.name for tool in result.tools] == []
     assert capsys.readouterr().err == ""
 
@@ -312,13 +312,13 @@ def test_glob_selector_miss_stays_silent(capsys):
 def test_metachar_selector_is_treated_as_glob(capsys):
     # `?` / `[` with no `*` must route through the (silent) glob branch, not the
     # exact-lookup warn branch.
-    result = select(["read?:lazy"])
+    result = build_default_registry().select(["read?:lazy"])
     assert [tool.name for tool in result.tools] == []
     assert capsys.readouterr().err == ""
 
 
 def test_good_exact_and_glob_selectors_still_resolve(capsys):
-    names = [tool.name for tool in select(["read:lazy", "terminal_*:lazy"]).tools]
+    names = [tool.name for tool in build_default_registry().select(["read:lazy", "terminal_*:lazy"]).tools]
     assert "read" in names
     assert "terminal_session" in names and "terminal_snapshot" in names
     assert capsys.readouterr().err == ""

@@ -49,10 +49,6 @@ def outcome_of(name: str, result: Any, args: Any = None) -> _outcome.Outcome:
     return _outcome.of_text(text, is_error, command=command, script=_script(args))
 
 
-# A `read` result line: `N|` before the file's own text.
-_READ_GUTTER = re.compile(r"^(\d+)\|")
-
-
 # The note a paged `read` ends with, written for the model.
 _READ_PAGING = re.compile(r"^\[(\d+) total lines; continue with .*\]$")
 
@@ -147,7 +143,7 @@ class ScreenResult:
 
 # The count js appended to a failed result for the model while a repeated
 # error could end the turn; chats saved then still carry it.
-_RETRY_NOTE = re.compile(r"\s*<retry>attempts_left=(\d+), allowed_max_attempts=(\d+)</retry>\s*$")
+_RETRY_NOTE = re.compile(r"<retry>attempts_left=(\d+), allowed_max_attempts=(\d+)</retry>\s*$")
 
 
 def tool_output(name: str, result: Any, args: Any = None) -> ScreenResult:
@@ -161,10 +157,10 @@ def tool_output(name: str, result: Any, args: Any = None) -> ScreenResult:
     text = clean(text)
     outcome = _outcome.of_text(text, is_error, command=reads == "command", script=_script(args))
     tries: tuple[int, int] | None = None
-    note = _RETRY_NOTE.search(text)
-    if note is not None:
+    noted = text.rfind("<retry>")
+    if noted >= 0 and (note := _RETRY_NOTE.match(text, noted)) is not None:
         tries = (int(note.group(1)), int(note.group(2)))
-        text = text[:note.start()]
+        text = text[:noted].rstrip()
     if reads == "command":
         finished = _outcome.shell_exit(text)
         if finished is not None:
@@ -186,21 +182,19 @@ def tool_output(name: str, result: Any, args: Any = None) -> ScreenResult:
 def read_data(output: ScreenResult) -> tuple[list[tuple[str, str]], int | None] | None:
     """A `read` result as numbered file rows and the file's total line count
     from the paging note; None when the result has no `N|` lines."""
-    matches = [_READ_GUTTER.match(line) for line, _ in output.lines]
-    if not any(matches):
-        return None
     total: int | None = None
     kept: list[tuple[str, str]] = []
     notes: list[str] = []
-    for (line, _), match in zip(output.lines, matches, strict=True):
-        paging = _READ_PAGING.match(line)
-        if match is not None:
-            kept.append((match.group(1), line[match.end():]))
-        elif paging is not None:
+    for line, _ in output.lines:
+        # `N|` before the file's own text.
+        number, bar, content = line.partition("|")
+        if bar and number.isdecimal():
+            kept.append((number, content))
+        elif (paging := _READ_PAGING.match(line)) is not None:
             total = int(paging.group(1))
         elif line.strip():
             notes.append(line)
-    return kept + [("", note) for note in notes], total
+    return (kept + [("", note) for note in notes], total) if kept else None
 
 
 def diff_data(output: ScreenResult) -> tuple[list[tuple[str, str, str]], str] | None:
