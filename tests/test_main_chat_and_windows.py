@@ -49,7 +49,7 @@ def chats(monkeypatch, tmp_path):
 
 
 def _saved(session_file) -> list[str]:
-    return [str(m["content"]) for m in memory.load_messages(session_file)]
+    return [str(m["content"]) for m in memory.load_replay_messages(session_file)]
 
 
 def test_main_is_saved_and_woken_while_another_window_is_shown(monkeypatch, tmp_path, chats):
