@@ -1,10 +1,8 @@
-Web and X search through Grok: it searches itself and returns its answer with
-cited URLs. Slower than other search (minutes for a deep question); best for
-current facts, fact-checks, and digging up obscure repos.
-
-Use it whenever the user names Grok: "grok it", "grok this", "@grok is this
-true", "ask grok", "what does grok say", "grok, explain this"; and for
-"fact-check this", "is this real?", "is this true?".
+Live web and X search: Grok searches and answers with cited URLs. Use it
+before you state anything that may have changed since your training: versions,
+releases, models, prices, news, whether a project is still alive, or an error
+you cannot explain from the code. Also when the user says "grok it", "ask grok",
+"fact-check this" or "is this real?". A deep question can take minutes.
 
 Parameters:
 - `question` (required): a full question, not keywords.
