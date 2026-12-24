@@ -137,7 +137,7 @@ def detect_visual_mime(path: Path, header: bytes) -> str | None:
         return "image/png"
     if header.startswith(b"\xff\xd8\xff"):
         return "image/jpeg"
-    if header.startswith(b"GIF87a") or header.startswith(b"GIF89a"):
+    if header.startswith((b"GIF87a", b"GIF89a")):
         return "image/gif"
     if header.startswith(b"RIFF") and header[8:12] == b"WEBP":
         return "image/webp"
@@ -607,11 +607,11 @@ def _write_text(context: ToolContext, raw_path: str | None, content: str, *, ove
     if not raw_path:
         return "ERROR: file_path is required"
     target = context.resolve_path(raw_path, write=True)
-    if target.exists() and context.write_require_overwrite and not overwrite and not append:
+    replacing = target.exists()
+    if replacing and context.write_require_overwrite and not overwrite and not append:
         return (
             f'ERROR: {raw_path} already exists. To change part of it use patch; to replace it whole, read it first and pass overwrite=true.'
         )
-    replacing = target.exists()
     if replacing:
         try:
             current = file_bytes.read_regular_bytes(target)

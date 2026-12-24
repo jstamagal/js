@@ -100,11 +100,8 @@ def _rg_stream(
     watchdog.start()
     stderr_chunks: list[bytes] = []
     assert proc.stderr is not None
-
-    def read_stderr() -> None:
-        stderr_chunks.append(proc.stderr.read())
-
-    reader = threading.Thread(target=read_stderr, daemon=True, name="search-stderr")
+    reader = threading.Thread(target=lambda: stderr_chunks.append(proc.stderr.read()), daemon=True,
+                              name="search-stderr")
     reader.start()
     assert proc.stdout is not None
     try:
@@ -303,7 +300,8 @@ def fs_search(
     else:
         argv += ["--glob", _HIDDEN_GUARD_GLOB]
     # JAIL_HIDE paths inside the root stay out whatever the globs ask for.
-    for glob in _hidden_globs(root if root.is_dir() else root.parent, context):
+    base = root if stat.S_ISDIR(root_stat.st_mode) else root.parent
+    for glob in _hidden_globs(base, context):
         argv += ["--glob", glob]
     argv += ["--", str(root)]
 
@@ -311,11 +309,10 @@ def fs_search(
     # the path relative to rg's working directory, so `src/*.py` can never match
     # under an absolute root unless rg's cwd is that root. Absolute roots still
     # print absolute paths, so the output shape is unchanged.
-    rg_cwd = str(root) if root.is_dir() else str(root.parent)
     # Ask for one past the page so an exact-fit result is not reported as
     # truncated; only a genuine extra line proves more matches exist.
     lines, rc, stderr, timed_out = _rg_stream(
-        argv, skip + limit + 1, _RG_TIMEOUT_S, cwd=rg_cwd, context=context
+        argv, skip + limit + 1, _RG_TIMEOUT_S, cwd=str(base), context=context
     )
     if timed_out:
         return f"ERROR: search timed out after {_RG_TIMEOUT_S}s"

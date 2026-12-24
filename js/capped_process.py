@@ -121,6 +121,13 @@ class _StreamCapture:
         if not self._closed:
             self._file = handle
 
+    def _abandon_spill(self) -> None:
+        self._spilled = False
+        if self._file is not None:
+            with contextlib.suppress(OSError):
+                self._file.close()
+            self._file = None
+
     def feed(self, chunk: bytes) -> None:
         with self._lock:
             if self._total + len(chunk) > self._head_cap + self._tail_cap:
@@ -129,10 +136,7 @@ class _StreamCapture:
                 try:
                     self._file.write(chunk)
                 except OSError:
-                    self._spilled = False
-                    with contextlib.suppress(OSError):
-                        self._file.close()
-                    self._file = None
+                    self._abandon_spill()
             # `count` looks at every byte, `replace` jumps from line to line.
             self.newlines += len(chunk) - len(chunk.replace(b"\n", b""))
             self._total += len(chunk)
@@ -199,11 +203,7 @@ class _StreamCapture:
                         spilled.seek(start)
                         return spilled.read(end - start)
                 except OSError:
-                    self._spilled = False
-                    if self._file is not None:
-                        with contextlib.suppress(OSError):
-                            self._file.close()
-                        self._file = None
+                    self._abandon_spill()
             kept = bytes(self._head[start:min(end, head_len)])
             if end > tail_start:
                 kept += bytes(self._tail[max(start, tail_start) - tail_start:end - tail_start])
@@ -273,8 +273,7 @@ def _log_kill(proc: subprocess.Popen, members: list[int]) -> None:
     which command, the pids hit, and the js calls that led to the kill."""
 
     path = Path(_settings.live_value("KILL_LOG_FILE") or paths.kill_log_file()).expanduser()
-    args = proc.args if isinstance(proc.args, (list, tuple)) else [str(proc.args)]
-    args = [str(a) for a in args]
+    args = [str(a) for a in (proc.args if isinstance(proc.args, (list, tuple)) else [proc.args])]
 
     ignoring = jail._IGNORE_SIGINT
     wrapped = args[len(ignoring):] if args[:len(ignoring)] == ignoring else args
