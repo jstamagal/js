@@ -779,11 +779,6 @@ def var_lib_dir() -> Path:
     return var_dir() / "lib"
 
 
-def commit_backups_dir() -> Path:
-    """The uncommitted work `js --commit` copied aside, by repository."""
-    return var_lib_dir() / "commit-backups"
-
-
 def probes_dir(chat: Path | None = None) -> Path:
     """Where the browser and terminal tools put what they capture: chat
     ``chat``'s `probes/`, else, for a run that saves no chat, `var/lib/probes`."""

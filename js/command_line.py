@@ -5,6 +5,7 @@ Everything here that knows which options take a value asks the parser."""
 from __future__ import annotations
 
 import argparse
+import copy
 import functools
 import re
 import sys
@@ -76,8 +77,9 @@ def take_pieces(argv: list[str]) -> tuple[list[str], list[Piece]]:
     return rest, sorted(pieces, key=lambda piece: piece.order)
 
 
+@functools.cache
 def parser() -> argparse.ArgumentParser:
-    """The parser that defines the js command line."""
+    """The parser that defines the js command line, built once."""
     js = msgs.ArgumentParser(add_help=False, allow_abbrev=False, formatter_class=_HelpFormatter,
                              epilog=commands.listing())
     groups = {name: js.add_argument_group(name) for name in (
@@ -177,11 +179,17 @@ def parser() -> argparse.ArgumentParser:
     return js
 
 
-@functools.cache
-def _options() -> argparse.ArgumentParser:
-    """The parser, built once, for what it says about its options. Its help
-    is never shown."""
-    return parser()
+def borrow(other: argparse.ArgumentParser, *dests: str) -> None:
+    """Give another command's parser the js options that set ``dests``, in
+    that order: the same strings, help and exclusions."""
+    exclusive = {action: group for group in parser()._mutually_exclusive_groups for action in group._group_actions}
+    made: dict[object, argparse._MutuallyExclusiveGroup] = {}
+    for dest in dests:
+        action = next(action for action in parser()._actions if action.dest == dest)
+        group = exclusive.get(action)
+        if group is not None and group not in made:
+            made[group] = other.add_mutually_exclusive_group()
+        made.get(group, other)._add_action(copy.copy(action))
 
 
 @dataclass(frozen=True)
@@ -209,7 +217,7 @@ class Arg:
         is joined to the option with `=`."""
         if self.sep is not None:
             return (f"{self.option}{self.sep}{value}",)
-        if _option(_options(), value) is not None:
+        if _option(parser(), value) is not None:
             return (f"{self.option}={value}",)
         return (self.option, value)
 
@@ -217,7 +225,7 @@ class Arg:
 def read(argv: list[str]) -> list[Arg]:
     """`argv` as the js parser reads it. Every word from `--` on is a
     positional. A cluster of switches (`-qn`) is one Arg named by its first."""
-    js = _options()
+    js = parser()
     args: list[Arg] = []
     index = 0
     while index < len(argv):
@@ -293,7 +301,7 @@ def argv(*given: tuple[str, Any]) -> list[str]:
     """The words that give each (option, value) pair: nothing for None or
     False, the option alone for a switch, the option before each item for a
     repeated option, else the option and the value."""
-    actions = _options()._option_string_actions
+    actions = parser()._option_string_actions
     out: list[str] = []
     for option, value in given:
         action = actions[option]
@@ -312,7 +320,7 @@ def argv(*given: tuple[str, Any]) -> list[str]:
 def flag(dest: str) -> str:
     """The option that sets parser destination `dest`: its long form when it
     has one."""
-    for action in _options()._actions:
+    for action in parser()._actions:
         if action.dest == dest and action.option_strings:
             return action.option_strings[-1]
     raise KeyError(dest)

@@ -32,13 +32,14 @@ fresh (`persona._load_exchanges`, `agent_messages.initialize`):
   `-p`, no stdin, no session: the exchanges *are* the prompt; js prints the
   last answer and exits), the REPL's first turn, every `task` worker before
   its task text, and `--bench` setup (once, before the cases).
-- With `-p` and no user file naming `%%PROMPT%%`, the `-p` text is sent as
-  one more turn after the last exchange. When any user file names
-  `%%PROMPT%%` (not right after a backslash or a backtick), the text goes
-  there and no extra turn is sent, unless the run attaches files (`-f`,
-  `@path`), which ride on a final turn of their own. The check is a raw text
-  match on the files: it does not know whether that file will run or sits in
-  a longer code span.
+- The `-p` text is sent as one more turn after the last exchange, unless a
+  user file that was sent carried it (`agent_messages.takes_prompt`):
+  `%%PROMPT%%` stands in the file's prose, or in its inline code and what the
+  code printed holds the text, not as a piece of a longer word. A command that
+  only tests, counts or reformats the text does not take it, so it is sent
+  after. A run that attaches files (`-f`, `@path`) always sends the last turn:
+  they ride on it. Behind a backslash, in a code span, or in a file that ends
+  in a control word, `%%PROMPT%%` does not count.
 
 Fabricated pairs are the strongest way to set an output format or a persona's
 voice: the model sees itself having answered that way already (example 2).
@@ -99,7 +100,8 @@ Because the word must be the last line, any prose in that file (including
   process; it opens a new chat unless the command names one (`--loop` keeps
   `--session`; LOOP repeats drop it). `JS_LOOP_CHILD` tells a child a
   controller is watching, and it hands 75/76 back instead of looping on its
-  own.
+  own. A repeat runs in the jail of the run that asked for it, also when that
+  one had it from the chat it resumed.
 - The controller prints `=== js loop attempt N, completed C/LIMIT ===` on
   stdout, even when children use `--json`.
 
@@ -280,7 +282,7 @@ the scratch files stay for the repair.
 
 **P9. Fail into the prompt.** Every block catches its own errors, prints
 `FAILED: <step>: <last lines>` and exits 0, so the model is told exactly
-what broke (`promptexpand.run_capture` would otherwise drop the output of a
+what broke (`promptexpand` would otherwise drop the output of a
 silent non-zero exit).
 
 **P10. A repair map.** The prompts tell the model how to recover: finish

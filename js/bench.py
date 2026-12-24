@@ -668,7 +668,7 @@ class _Run:
                             prompt_text = said = P.expand_agent_text(
                                 bench.prompt, chat.cfg,
                                 parts=(P.PromptPart(str(bench.file), bench.prompt),) if bench.file else ())
-                            if agent_messages.control_word(prompt_text) == agent_messages.HALT:
+                            if agent_messages.control_word(bench.prompt, prompt_text) == agent_messages.HALT:
                                 raise _BenchHalt
                             if not quiet:
                                 first = (prompt_text.splitlines() or [""])[0][:80]

@@ -15,7 +15,6 @@ from js import (
     memory,
     paths,
     persona,
-    promptexpand,
     runtime,
     screen,
     session_store,
@@ -212,26 +211,34 @@ def test_shell_forwarded_prompt_counts_only_if_sent(tmp_path, monkeypatch, sourc
 
 @pytest.mark.parametrize(("source", "prompt", "expected"), [
     ("!{sh test -n '%%PROMPT%%' && printf setup}", "set", ["setup", "set"]),
+    ("!{sh printf set_up # %%PROMPT%%\n}", "set", ["set_up", "set"]),
+    ("!{sh echo %%PROMPT%%}", "a  b", ["a b", "a  b"]),
+    ("!{sh echo '%%PROMPT%%' | tail -1}", "seed\n%%HALT%%", ["%%HALT%%", "seed\n%%HALT%%"]),
+    ("say%%PROMPT%%now", "seed", ["sayseednow"]),
+    ("!{sh cat <<'E'\n%%PROMPT%%\nE\n}", "seed\n%%HALT%%", ["seed\n%%HALT%%"]),
+    ("!{sh p='%%PROMPT%%'; echo \"$p\"}", "seed", ["seed"]),
+    ("!{sh printf %s '\\%%PROMPT%%'}", "seed", ["%%PROMPT%%", "seed"]),
     ("!{sh printf '%s\\n%%%%PASS%%%%' '%%PROMPT%%'}", "%%PASS%%", ["%%PASS%%"]),
     ("!{sh echo '%%PROMPT%%'}", "seed", ["seed"]),
     ("!{sh echo '%%PROMPT%%'}", "%%HALT%%", ["%%HALT%%"]),
+    ("!{sh echo '%%PROMPT%%'}", "go\n%%LOOP%%", ["go\n%%LOOP%%"]),
     ("!{sh printf 'prefix=%s' '%%PROMPT%%'}", "raw seed", ["prefix=raw seed"]),
     ("  ```!bash\n  printf '%s' '%%PROMPT%%'\n  ```", "%%HALT%%", ["  %%HALT%%"]),
 ])
-def test_shell_prompt_provenance_comes_from_the_output_argument(tmp_path, monkeypatch, source, prompt, expected):
+def test_the_prompt_is_sent_once_when_a_user_file_holds_it_and_never_lost(tmp_path, monkeypatch, source, prompt, expected):
     _agent(tmp_path, monkeypatch, {"01-user.md": source})
     requests = _model(monkeypatch, ["ok"] * len(expected))
-    run_capture = promptexpand.run_capture
-    calls = []
-
-    def capture(argv, **kwargs):
-        calls.append(argv)
-        return run_capture(argv, **kwargs)
-
-    monkeypatch.setattr(promptexpand, "run_capture", capture)
     assert js(monkeypatch, "--no-save", "-p", prompt) == 0
     assert [request[-1] for request in requests] == [("user", text) for text in expected]
-    assert len(calls) == 1
+
+
+def test_a_directive_that_forwards_the_prompt_runs_once(tmp_path, monkeypatch):
+    ran = tmp_path / "ran"
+    _agent(tmp_path, monkeypatch, {"01-user.md": f"!{{sh echo x >> '{ran}'; echo '%%PROMPT%%'}}"})
+    requests = _model(monkeypatch, ["ok"])
+    assert js(monkeypatch, "--no-save", "-p", "seed") == 0
+    assert [request[-1] for request in requests] == [("user", "seed")]
+    assert ran.read_text() == "x\n"
 
 
 def test_headless_attachment_uses_room_left_after_startup(tmp_path, monkeypatch):
@@ -680,7 +687,7 @@ def test_exchanges_are_the_prompt_when_stdin_is_not_a_terminal_and_empty(tmp_pat
 
     _agent(tmp_path, monkeypatch, {"1-user.md": "one"})
     requests = _model(monkeypatch, ["first"])
-    monkeypatch.setattr(cli.sys, "stdin", io.StringIO(""))
+    monkeypatch.setattr(cli.sys, "stdin", io.TextIOWrapper(io.BytesIO()))
     assert cli.main(["--session", "seeded"]) == 0
     assert [request[-1] for request in requests] == [("user", "one")]
 
