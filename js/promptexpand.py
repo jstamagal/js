@@ -172,6 +172,9 @@ class Values(Mapping[str, str]):
     def __len__(self) -> int:
         return len({*self._under, *self._values})
 
+    def copy(self) -> dict[str, str]:
+        return {**self._under, **{name: self[name] for name in self._values}}
+
 
 def session_variables(cfg, more: Mapping[str, str] | None = None) -> Values:
     """Built-in values for the session, effective model, directories and project
@@ -431,7 +434,7 @@ class _Expansion:
         if self.confined is not None:
             argv = self.confined.wrap(argv, cwd)
         try:
-            proc = run_capped(argv, None, cwd=cwd, env=dict(self.environ), timeout=self.timeout_s,
+            proc = run_capped(argv, None, cwd=cwd, env=self.environ.copy(), timeout=self.timeout_s,
                               cap=self.max_output_bytes)
         except FileNotFoundError:
             raise PromptExpansionError(msgs.DIRECTIVE_NOT_ON_PATH.said(label=label, program=argv[0])) from None
