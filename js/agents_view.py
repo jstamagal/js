@@ -32,7 +32,7 @@ from dataclasses import dataclass
 
 from prompt_toolkit.formatted_text import ANSI, to_formatted_text
 
-from . import board, display, fset, messages as msgs, paths, text_layout
+from . import board, display, fset, messages as msgs, paths, rich_text, text_layout
 from .toolkit import task_jobs, task_tree
 from .toolkit.task_jobs import TaskJob, Worker
 
@@ -236,7 +236,7 @@ class AgentsView:
         key = (text, width)
         if key not in self._drawn:
             if display.markdown_enabled(None):
-                drawn = display.unmark_code(display.render_markdown(text, width)).rstrip("\n")
+                drawn = display.unmark_code(rich_text.render_markdown(text, width)).rstrip("\n")
             else:
                 drawn = text_layout.wrap_words(text, width)
             # Blank rows between its paragraphs would spend the few it has.

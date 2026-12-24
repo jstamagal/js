@@ -23,7 +23,7 @@ from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output.vt100 import Vt100_Output
 from wcwidth import wcwidth
 
-from js import demo, display, screen
+from js import demo, rich_text, screen
 from js.control_sequences import SGR
 
 # The answer whose last block showed "reseat607:00scaed if width stays
@@ -200,7 +200,7 @@ def _chunks(size: int) -> list[str]:
 def test_streamed_answer_on_the_terminal_reads_as_its_source(pieces, rows, cols):
     shown, width = asyncio.run(_stream_to_terminal(pieces, rows, cols))
 
-    rendered = SGR.sub("", display.render_markdown(ANSWER, width)).replace(_VS16, "")
+    rendered = SGR.sub("", rich_text.render_markdown(ANSWER, width)).replace(_VS16, "")
     expected = [line.rstrip() for line in rendered.rstrip("\n").split("\n")]
     top = shown.index(expected[0])
     assert shown[top:top + len(expected)] == expected

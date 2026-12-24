@@ -7,7 +7,8 @@ from collections.abc import Iterator
 from typing import Any
 
 from .control_sequences import clean
-from .display import agent_speaker, hang, render_markdown, user_line
+from .display import agent_speaker, hang, user_line
+from .rich_text import render_markdown
 from .text_layout import wrap_words
 
 

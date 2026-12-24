@@ -9,7 +9,7 @@
 
 ## Code blocks
 
-Built: `render_code_fence` (`js/display.py`) draws the code with no indent, padding or background. `CODE_STYLE` changes its colours.
+Built: `render_code_fence` (`js/rich_text.py`) draws the code with no indent, padding or background. `CODE_STYLE` changes its colours.
 
 ## Folding (Ctrl-O)
 

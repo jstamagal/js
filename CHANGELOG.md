@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- **`js -p` starts faster on Python 3.15.** It loads the modules a run uses, a third fewer than before: nothing that draws a screen or renders Markdown when the answer goes to a pipe.
+
 - **`--cap` stops a run started in the background by a script.** `js -p … &` in a shell script ignores ^C, and the cap stopped a run with one: it ran on, past any cap.
 
 - **js has one HTTP library.** `js generate`, the local-server probes and the price list use `httpx2`, as model calls and MCP servers already did, and `httpx`, `httpcore` and `certifi` are no longer dependencies. They now trust the certificates your system trusts (or `SSL_CERT_FILE` / `SSL_CERT_DIR`), not a bundled list.

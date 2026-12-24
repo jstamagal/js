@@ -22,6 +22,7 @@ dependencies = [
     "typesafe-sdk>=0.7.6",
     "markdown-it-py>=4.4.0",
     "agent-client-protocol>=1.1.0",
+    "wcwidth>=0.2.13",
 ]
 
 [project.optional-dependencies]

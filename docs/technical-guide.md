@@ -101,7 +101,8 @@ persists each completed turn.
 | `js/console.py` | js's console sink (`ConsoleSink`): draws output events on stdout or the screen, folds tool runs (`ToolTrace`); `trace_call`, `trace_result`, `emit_event` |
 | `js/turn_stream.py` | a turn's events (`TurnEvents`) and its streamed reply as output events (`StreamSink`) |
 | `js/output.py` | output events (`OutputEvent`), the `Sink` a turn emits them to (`Telemetry.sink`), the list of the loop's events and their fields |
-| `js/display.py` | answer text on its way to the terminal: the speakers' marks, Markdown rendering (`render_markdown`), the answer stream (`Display`), the colours (`Theme`) |
+| `js/display.py` | answer text on its way to the terminal: the speakers' marks, the answer stream (`Display`), the colours (`Theme`) |
+| `js/rich_text.py` | what is drawn with rich: Markdown (`render_markdown`), the colours (`Theme`), a console that renders to a string; loaded only when something is drawn |
 | `js/tool_display.py` | a tool exchange as the screen draws it (`render_exchange`, `render_fold`) |
 | `js/resume_view.py` | a resumed session's last exchanges, in the order a turn drew them (`resume_parts`) |
 | `js/text_layout.py` | text in terminal columns: `cells`, `cut_points`, wrapping, the terminal's width |

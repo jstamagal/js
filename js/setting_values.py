@@ -32,12 +32,15 @@ _TOOL_ALIAS_NAME_RE = re.compile(r"[A-Za-z0-9_-]+")
 
 def is_key_name(value: object) -> bool:
     """True for a key prompt_toolkit can bind: key names separated by spaces,
-    e.g. `c-v` or `escape v`. The form `PASTE_IMAGE_KEY` takes."""
-    from prompt_toolkit.key_binding import KeyBindings
-
+    e.g. `c-v` or `escape v`. The form `PASTE_IMAGE_KEY` takes. The plain names
+    are known here: asking prompt_toolkit loads all of it, at every start."""
     keys = value.split() if isinstance(value, str) else []
     if not keys:
         return False
+    if all(re.fullmatch(r"c-[a-z]|escape|.", key) for key in keys):
+        return True
+    from prompt_toolkit.key_binding import KeyBindings
+
     try:
         KeyBindings().add(*keys)
     except ValueError:
