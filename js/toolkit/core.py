@@ -700,3 +700,8 @@ async def call_tool_async(tool: Tool, args: dict[str, Any], context: ToolContext
 
 def compact_json(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"), default=str)
+
+
+def sorted_json(value: Any) -> str:
+    """The text two equal JSON values share, whatever the order of their keys."""
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
