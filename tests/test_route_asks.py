@@ -293,6 +293,10 @@ def test_a_chat_another_agent_takes_over_runs_that_agents_model_live_as_reopened
     reopened = replace(start(agent_id="new"), session_file=kept.session_file)
     settled = run_assembly.settle_for(run_assembly.REPL, reopened, resumed=run_assembly.resume(reopened, None, None))
     assert settled.config.model == goes_on
+    if goes_on == start().model:  # a model this run pins was no pin when the old agent ran
+        pinned = replace(start("MODEL=alpha/pinned", agent_id="new"), session_file=kept.session_file)
+        resumed = run_assembly.resume(pinned, None, None)
+        assert run_assembly.settle_for(run_assembly.REPL, pinned, resumed=resumed).config.model == "pinned"
 
     opened = run_assembly.settle_for(run_assembly.REPL, kept, resumed=run_assembly.resume(kept, None, None))
     chat = Chat(opened.config)

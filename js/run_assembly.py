@@ -205,7 +205,7 @@ def _go_on_as(cfg: Any, prompt_spec: P.PromptSpec, resumed: Resume, *, config_pi
     efforts = {old.reasoning_effort}
     if ask is not None:
         named = P.agent_ask(cfg, prompt_spec, None, config_pins=config_pins)
-        theirs = P.agent_ask(as_agent(cfg, resumed.left), old, None, config_pins=config_pins)
+        theirs = P.agent_ask(as_agent(cfg, resumed.left), old, None, config_pins=config_pins, run_pins=False)
         if theirs is not None:
             route = routing.resolve((*routing.asks_of(cfg), theirs))
             if ((route.model, route.provider_id) != (ask.model, ask.provider_id)

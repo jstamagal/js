@@ -407,13 +407,15 @@ def load_prompt_spec(
 
 
 
-def agent_ask(cfg, prompt_spec, model: str | None, *, config_pins: bool = True) -> routing.Ask | None:
+def agent_ask(cfg, prompt_spec, model: str | None, *, config_pins: bool = True,
+              run_pins: bool = True) -> routing.Ask | None:
     """What the agent's agent.yaml `model:` asks of ``cfg``'s route: nothing
     when this run names ``model`` or the operator pinned one. A JS_* env var
-    and --extra always pin; a `MODEL` in the settings files other than the
-    stock one pins only when ``config_pins``."""
+    and --extra pin unless ``run_pins`` is False, for a run before this one; a
+    `MODEL` in the settings files other than the stock one pins only when
+    ``config_pins``."""
     first = routing.asks_of(cfg)[0]
-    pinned = (first.source in (routing.ENV, routing.FLAG)
+    pinned = (run_pins and first.source in (routing.ENV, routing.FLAG)
               or config_pins and first.source == routing.CONFIG
               and first.model != settings.default_value("MODEL"))
     if model is not None or not prompt_spec.model or pinned:

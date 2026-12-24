@@ -163,7 +163,7 @@ def _show(name: str, *, as_json: bool) -> int:
     rows = [
         (msgs.SESSIONS_HEAD_TITLE, row["title"]),
         (msgs.SESSIONS_HEAD_AGENT, row["agent"]),
-        (msgs.SESSIONS_HEAD_MODEL, row["model"]),
+        (msgs.SESSIONS_HEAD_MODEL, (session_catalog.last_stamp(path) or {}).get("model") or row["model"]),
         (msgs.SESSIONS_HEAD_MODE, row["mode"]),
         (msgs.SESSIONS_HEAD_DIR, _directory(row)),
         (msgs.SESSIONS_HEAD_TURNS, str(row["user_turns"])),
