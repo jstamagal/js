@@ -19,3 +19,10 @@ def test_summarize_calls_sums_token_denominators():
     assert row["output_tokens"] == 30
     assert row["cached_tokens"] <= row["prompt_tokens"]  # ratio is now meaningful
     assert row["ttft_s"] == 0.5
+
+
+def test_a_reply_that_came_in_one_piece_is_not_in_the_speed():
+    calls = [{"output_tokens": 100, "generation_s": 2.0}, {"output_tokens": 500, "generation_s": 0.03}]
+    row = summarize_calls(calls)
+    assert (row["tok_per_s"], row["output_tokens"]) == (50.0, 600)
+    assert summarize_calls(calls[1:])["tok_per_s"] == 0.0
