@@ -409,7 +409,9 @@ Parameters:
   `fg:NAME`; without it and `wait_for`, the call waits for the program to
   settle (blocked reading input, output quiet).
 - `wait_ms`: the most the wait takes, default 10000, at most 120000. `look`
-  answers at once unless given a wait.
+  answers at once unless given a wait. ^C, Esc and a
+  message for the turn leave the wait at once and the program goes on; the next
+  call on the session waits for the wait that was left to end.
 - `view`: `diff` (the default for `send`), `full`, or `scrollback` (with
   `look`; `search` filters it by regex).
 - `cwd`: working directory for `start`.

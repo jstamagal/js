@@ -85,7 +85,7 @@ Parameters:
 - `session` (default `main`)
 - `command`, `text`, `keys` (key chords), `actions` (text, key, keys, paste, click, scroll, signal, pause_ms), `cwd`
 - `wait_for` (regex), `until` (`gone`, `exit`, `quiet:MS`, `fg:NAME`); neither: wait until the program settles
-- `wait_ms` (the most a wait takes: default 10000, max 120000; `look` without a wait answers at once)
+- `wait_ms` (the most a wait takes: default 10000, max 120000; `look` without a wait answers at once). ^C, Esc and a message for the agent leave the wait at once; the program goes on, and the next call waits for the one that was left to end
 - `view` (`diff`, `full`, `scrollback` with `search`)
 - `cols`/`rows`, at start and resize (defaults `TERMINAL_COLUMNS` 64 × `TERMINAL_ROWS` 36)
 

@@ -15,7 +15,7 @@ from turn_driver import config, reply
 
 from js import runtime
 from js.config import from_env
-from js.toolkit import python_kernel, shell, subagents
+from js.toolkit import python_kernel, shell, subagents, terminal
 from js.toolkit.core import MESSAGE_CAME, ToolContext, call_scope
 from js.toolkit.registry import _registry_from_tools
 
@@ -188,3 +188,39 @@ def test_a_line_typed_in_a_subagents_window_wakes_its_wait(context):
     with context.stoppable(lambda: None, wake=lambda: woken.append(list(window.inbox))):
         subagent_windows.SubagentWindow.send(window, "hello")
     assert woken == [["hello"]]
+
+
+@pytest.mark.parametrize("stopped", [False, True])
+def test_a_terminal_sessions_wait_is_left_and_the_program_goes_on(context, stopped):
+    def session(action, **args):
+        return timed(terminal.terminal_session, action, context=context, **args)
+
+    session("start", command="cat", wait_ms=2000)
+    try:
+        if stopped:
+            threading.Timer(0.3, context.stops.stop).start()
+        else:
+            tell(context, 0.3)
+        left, took = session("send", text="one\n", wait_for="never shown", wait_ms=3000)
+        assert took < 2 and "the program goes on" in left
+        assert left.startswith(MESSAGE_CAME) is not stopped
+        context.came.clear()
+        context.stops.rearm()
+        # The reply to the wait that was left is not taken for this one's.
+        shown, _ = session("send", text="two\n", wait_for="two", wait_ms=5000)
+        assert "two" in shown and "never shown" not in shown
+    finally:
+        terminal.close_terminal_sessions(context)
+
+
+def test_a_terminal_sessions_start_that_is_left_keeps_the_session(context):
+    tell(context, 0.3)
+    left, took = timed(terminal.terminal_session, "start", command="echo up; sleep 30", wait_for="never shown",
+                       wait_ms=3000, context=context)
+    try:
+        assert took < 2 and left.startswith(MESSAGE_CAME)
+        context.came.clear()
+        assert "up" in terminal.terminal_session("look", context=context)
+        assert context.terminal_sessions["main"].pid > 1
+    finally:
+        terminal.close_terminal_sessions(context)
