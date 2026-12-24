@@ -367,15 +367,15 @@ def _looks_text(data: bytes) -> bool:
 def _format_text_attachment(display_path: str, text: str, size: int, kept: int | None) -> str:
     """The attachment's text: a header naming the file, then its text fenced.
     ``kept`` is the bytes of a file that was cut; None when it goes whole."""
-    fence = _fence_for(text)
     header = f'Attached file: {display_path} ({size} bytes)'
     if kept is not None:
         header += f' [cut to its first {kept} bytes: the rest did not fit in the context window]'
-    return f'{header}\n{fence}\n{text}\n{fence}'
+    return f'{header}\n{fenced(text)}'
 
 
-def _fence_for(text: str) -> str:
+def fenced(text: str) -> str:
+    """``text`` as a code block, in a fence longer than any in it."""
     fence = "```"
     while fence in text:
         fence += "`"
-    return fence
+    return f"{fence}\n{text}\n{fence}"

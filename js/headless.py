@@ -126,7 +126,9 @@ class JsonEvents:
                       **tool_result_summary(payload.get("result"), str(payload.get("name") or ""),
                                            payload.get("args")))
         elif event == "usage":
-            self.usage.add(usage_mod.CallUsage(**{**{"model": "", "provider": None}, **{key: payload[key] for key in usage_mod.CallUsage.__dataclass_fields__ if key in payload}}))
+            self.usage.add(usage_mod.CallUsage(**{
+                "model": "", "provider": None,
+                **{key: payload[key] for key in usage_mod.CallUsage.__dataclass_fields__ if key in payload}}))
         elif event == "error":
             self.emit("error", message=payload.get("error"), retryable=bool(payload.get("retryable")))
 

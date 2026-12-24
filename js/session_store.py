@@ -46,7 +46,7 @@ import secrets
 import threading
 import time
 from collections import OrderedDict
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -226,12 +226,16 @@ def check_name(name: str) -> str:
     return name
 
 
-def _new_dir(path: Path) -> bool:
-    try:
-        path.mkdir()
-    except FileExistsError:
-        return False
-    return True
+def _claim_first(candidate: Callable[[int], Path]) -> Path:
+    """The first of ``candidate(1)``, ``candidate(2)``... that was free, held
+    by creating the directory, so two processes never get the same one."""
+    candidate(1).parent.mkdir(parents=True, exist_ok=True)
+    for number in range(1, _CLAIM_TRIES + 1):
+        directory = candidate(number)
+        with contextlib.suppress(FileExistsError):
+            directory.mkdir()
+            return directory
+    raise RuntimeError(msgs.SESSION_NOT_RESERVED.said(directory=candidate(1).parent))
 
 
 def _claimed(chat: Path) -> Path:
@@ -242,15 +246,9 @@ def _claimed(chat: Path) -> Path:
 
 def claim_dir(folder: Path, kind: str, now: float | None = None) -> Path:
     """Claim a new directory of `kind` in `folder` under a generated name
-    (`paths.chat_name`). The name is held by creating the directory, so two
-    processes never get the same one."""
+    (`paths.chat_name`)."""
     started = datetime.fromtimestamp(time.time() if now is None else now)
-    folder.mkdir(parents=True, exist_ok=True)
-    for number in range(1, _CLAIM_TRIES + 1):
-        chat = folder / paths.chat_name(kind, started, number)
-        if _new_dir(chat):
-            return chat
-    raise RuntimeError(msgs.SESSION_NOT_RESERVED.said(directory=folder))
+    return _claim_first(lambda number: folder / paths.chat_name(kind, started, number))
 
 
 def claim(folder: Path, kind: str, now: float | None = None) -> Path:
@@ -262,12 +260,7 @@ def claim(folder: Path, kind: str, now: float | None = None) -> Path:
 def claim_subagent(parent_chat: Path, agent: str) -> Path:
     """Claim the next run directory of subagent `agent` in the chat
     `parent_chat` and return its empty session file."""
-    (Path(parent_chat) / paths.AGENTS_DIR).mkdir(parents=True, exist_ok=True)
-    for number in range(1, _CLAIM_TRIES + 1):
-        chat = paths.subagent_dir(parent_chat, agent, number)
-        if _new_dir(chat):
-            return _claimed(chat)
-    raise RuntimeError(msgs.SESSION_NOT_RESERVED.said(directory=Path(parent_chat) / paths.AGENTS_DIR))
+    return _claimed(_claim_first(lambda number: paths.subagent_dir(parent_chat, agent, number)))
 
 
 def named(folder: Path, name: str | Path) -> Path:
@@ -755,28 +748,23 @@ def work_dir(agent_id: str, session_file: Path | None) -> Path:
     # A chat outside the sessions directory is named by its own directory.
     if Path(name).is_absolute():
         name = chat_label(Path(session_file))
-    for number in range(1, _CLAIM_TRIES + 1):
-        directory = paths.chat_work_dir(agent, name, number)
-        directory.parent.mkdir(parents=True, exist_ok=True)
-        if not _new_dir(directory):
-            continue
-        chat.mkdir(parents=True, exist_ok=True)
-        text = directory.relative_to(paths.home()).as_posix() + "\n"
-        try:
-            fd = os.open(record, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        except FileExistsError:
-            taken = _recorded_workspace(record)
-            if taken is not None:
-                # Another process gave this chat its workspace first.
-                directory.rmdir()
-                return taken
-            # The record names no workspace of the layout: this claim replaces it.
-            atomic.write(record, text.encode("utf-8"))
-            return directory
-        with os.fdopen(fd, "w", encoding="utf-8") as stream:
-            stream.write(text)
+    directory = _claim_first(lambda number: paths.chat_work_dir(agent, name, number))
+    chat.mkdir(parents=True, exist_ok=True)
+    text = directory.relative_to(paths.home()).as_posix() + "\n"
+    try:
+        fd = os.open(record, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        taken = _recorded_workspace(record)
+        if taken is not None:
+            # Another process gave this chat its workspace first.
+            directory.rmdir()
+            return taken
+        # The record names no workspace of the layout: this claim replaces it.
+        atomic.write(record, text.encode("utf-8"))
         return directory
-    raise RuntimeError(msgs.SESSION_NOT_RESERVED.said(directory=paths.chat_work_dir(agent, name).parent))
+    with os.fdopen(fd, "w", encoding="utf-8") as stream:
+        stream.write(text)
+    return directory
 
 
 def _recorded_workspace(record: Path) -> Path | None:
