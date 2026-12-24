@@ -1,27 +1,22 @@
-"""When the garbage collector stays out of the way: while js starts, and
-while it imports a large module."""
+"""How js starts: the garbage collector out of the way, and what the first
+prompt needs loaded while the operator types it."""
 
 from __future__ import annotations
 
-import atexit
 import contextlib
 import gc
 import importlib
-import sys
 import threading
-from types import ModuleType
 
-# More than js makes before its first prompt or its first request.
-_START_OBJECTS = 300_000
+# About what js and an SDK make before the first request.
+_START_OBJECTS = 200_000
 
 
 def start() -> None:
     """Hold collections back while js makes what stays for the life of the
     process: its modules and their classes. Looking through them as they pile
-    up finds next to nothing to free. The start is over when the SDK of a
-    model is loaded (`load`), or at `_START_OBJECTS`: what is there by then is
-    left out of every collection. So is, for the one Python makes as it exits,
-    all there is: the memory goes anyway."""
+    up finds next to nothing to free. What is there at `_START_OBJECTS` is left
+    out of every later collection."""
     thresholds = gc.get_threshold()
 
     def over(_phase: str, _info: dict) -> None:
@@ -31,21 +26,6 @@ def start() -> None:
 
     gc.callbacks.append(over)
     gc.set_threshold(_START_OBJECTS, *thresholds[1:])
-    atexit.register(gc.freeze)
-
-
-def load(name: str) -> ModuleType:
-    """Module ``name``, imported with garbage collection off, and all there is
-    by then left out of every later collection."""
-    if name in sys.modules or not gc.isenabled():
-        return importlib.import_module(name)
-    gc.disable()
-    try:
-        return importlib.import_module(name)
-    finally:
-        gc.freeze()
-        gc.enable()
-        gc.collect(0)  # finds nothing, and ends `start`
 
 
 # What the first prompt, its answer and its first tool call import, the first
@@ -78,7 +58,7 @@ def first_turn(provider_id: str | None, provider_base_url: str | None) -> None:
         with contextlib.suppress(Exception):
             wire = routing.resolve_wire(provider_id, base_url=provider_base_url)
             for name in (*_FIRST_TURN, *(() if wire.chat_completions else _SDK.get(wire.sdk, ())), *_FIRST_TOOL_CALL):
-                load(name)
+                importlib.import_module(name)
             tool_display.warm_highlighter()
 
     threading.Thread(target=run, daemon=True, name="js-first-turn").start()
