@@ -549,10 +549,11 @@ def config_files(project_dir: Path, sources: InvocationSources = InvocationSourc
     settings.local.json and jsrc.local; then the presets. A layer's jsrc
     runs over its settings file."""
     paths: list[Path] = []
-    if not sources.ignore_global_config and _paths.uses_home(project_dir):
+    reads_home, _chain, dirs = _paths.setup_scopes(project_dir)
+    if not sources.ignore_global_config and reads_home:
         paths.extend(_paths.home_config_files())
     if not sources.ignore_local_config:
-        for directory in _paths.project_dirs(project_dir):
+        for directory in dirs:
             paths.extend((directory / "settings.json", directory / "jsrc",
                           directory / "settings.local.json", directory / "jsrc.local"))
     # Presets layer on top of the base config files (still below env / --extra).
@@ -580,10 +581,11 @@ def instruction_files_for(project_dir: Path, setup_names: list[str], project_nam
     the chain starts at the farthest `.js/` below `$HOME` (`paths.project_chain`),
     and with none only the home is. Under isolation to a project `.js/` the
     home reads nothing."""
-    found = [_paths.home() / name for name in setup_names] if _paths.uses_home(project_dir) else []
-    setup = {directory.parent: directory for directory in _paths.project_dirs(project_dir)}
+    reads_home, chain, dirs = _paths.setup_scopes(project_dir)
+    found = [_paths.home() / name for name in setup_names] if reads_home else []
+    setup = {directory.parent: directory for directory in dirs}
     choices = [_instruction_choices(entry) for entry in project_names]
-    for directory in _paths.project_chain(project_dir):
+    for directory in chain:
         if directory in setup:
             found.extend(setup[directory] / name for name in setup_names)
         for names in choices:
