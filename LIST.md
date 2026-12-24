@@ -61,7 +61,7 @@ Wrong text
 - [ ] settings_ui.json says a deleted example tool comes back. Since 549f0c64 it does not.
 
 Tool changes under discussion
-- read, write, edit: a Rust version matching Pi 1.11.0 is written and compared, not yet in the repo. Code: /tmp/claude-1008/s/467295354075/scratchpad/pi-rust (a temp folder; a reboot can clear it), comparison in pi-parity beside it.
+- read, write, edit: a Rust version matching Pi 1.11.0 is written and compared, not yet in the repo. Code: ~/Projects/pi-files, comparison in its parity/ (unpack cases/*.json.zst into parity/, build with cargo build --release, then bash all.sh NAME...). Run again from there on 2026-12-24 with the same result.
   - Result, 2026-12-24: 49,353 calls through real Pi 1.11.0 and the Rust program, replies and saved files compared. 12 differ: 11 are image contents, which the Rust version only names, and one is /proc/cpuinfo, which changes by itself.
   - Edits of one file started together wait for each other, as in Pi: 0 of 1,200 lost.
   - Milliseconds on a 1,375-line file, js now / Pi / Rust inside a process / Rust started for each call: whole read 0.67 / 0.41 / 0.04 / 0.53, exact edit 0.47 / 0.58 / 0.42 / 0.58, loose edit 2.78 / 1.42 / 0.46 / 0.73, write 0.45 / 0.39 / 0.38 / 0.55.
