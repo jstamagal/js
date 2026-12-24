@@ -884,9 +884,8 @@ An assistant message whose reasoning came signed (an Anthropic thinking
 signature, an OpenAI Responses encrypted reasoning item) also carries `reasoning_parts`,
 each part's text and provider metadata, `reasoning_layout`, the order of the
 reply's parts, and `reasoning_from`, the provider and model that signed them. An
-OpenAI Responses reply keeps the item ids of its texts and calls in
-`part_metadata`. Replay sends the signed parts back only to that
-provider and model. A record after an edit to earlier history (tool-result
+OpenAI Responses reply keeps the `phase` of its texts in `part_metadata`. Replay
+sends the signed parts back only to that provider and model. A record after an edit to earlier history (tool-result
 clearing, the kept tail of a compaction, a user message whose attachments are
 left out) loses all of these; a compaction mark drops
 them from its kept tail on load.

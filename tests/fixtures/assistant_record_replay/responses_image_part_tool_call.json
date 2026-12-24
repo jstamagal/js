@@ -4,11 +4,7 @@
    "parts": [
     {
      "kind": "tool_call",
-     "provider_metadata": {
-      "openai": {
-       "item_id": "fc_1"
-      }
-     },
+     "provider_metadata": null,
      "tool_args": "{\"path\": \"a\"}",
      "tool_call_id": "call_1",
      "tool_name": "no_such_tool"
@@ -28,20 +24,15 @@
  ],
  "live_body": [
   {
-   "id": "fc_1",
-   "type": "item_reference"
+   "arguments": "{\"path\": \"a\"}",
+   "call_id": "call_1",
+   "name": "no_such_tool",
+   "type": "function_call"
   }
  ],
  "records": [
   {
    "content": "",
-   "part_metadata": [
-    {
-     "openai": {
-      "item_id": "fc_1"
-     }
-    }
-   ],
    "provider_metadata": {
     "openai": {
      "model": "m",
@@ -49,13 +40,6 @@
      "status": "completed"
     }
    },
-   "reasoning_from": {
-    "model": "gpt-test",
-    "provider": "openai-responses"
-   },
-   "reasoning_layout": [
-    "tool_call"
-   ],
    "role": "assistant",
    "tool_calls": [
     {
@@ -74,11 +58,7 @@
    "parts": [
     {
      "kind": "tool_call",
-     "provider_metadata": {
-      "openai": {
-       "item_id": "fc_1"
-      }
-     },
+     "provider_metadata": null,
      "tool_args": "{\"path\": \"a\"}",
      "tool_call_id": "call_1",
      "tool_name": "no_such_tool"
@@ -98,8 +78,10 @@
  ],
  "resumed_body": [
   {
-   "id": "fc_1",
-   "type": "item_reference"
+   "arguments": "{\"path\": \"a\"}",
+   "call_id": "call_1",
+   "name": "no_such_tool",
+   "type": "function_call"
   }
  ]
 }

@@ -56,6 +56,7 @@ A `thinking` key you put in `EXTRA_PARAMS` wins over the one js plans (`setdefau
 ### Reasoning in history
 
 - **Signed reasoning** (Anthropic thinking signatures, Responses encrypted content) is stored with its `{provider, model}` origin, and replayed only to that same provider and model (`reasoning.replays_signed_reasoning`).
+- **Responses** requests send `store: false`, ask for `reasoning.encrypted_content` and carry earlier items whole, never by id.
 - **Model families that reject replayed reasoning** on chat completions (`_REPLAY_REJECTED = ("glm",)`) have it stripped before send.
 - **Through CLIProxyAPI on the OpenAI wire** (transport `cliproxyapi`), Claude's thinking blocks travel as `reasoning_blocks`, and js asks for them with `include_reasoning: true` (`CLAUDE_PROXY_INCLUDE_REASONING on`).
 - **Other operator-run OpenAI endpoints** replay reasoning as `reasoning_content` (`ReasoningContentProtocol`).

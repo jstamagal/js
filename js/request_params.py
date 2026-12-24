@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import replace
 from typing import Any
 from urllib.parse import urlsplit
 
 from ai.models.core import params as ai_params
+from ai.providers.openai.params import OpenAIParams
 
 from . import model_metadata, reasoning, routing, sampling as sampling_mod, settings as _settings
 from .sampling import Sampling
@@ -38,6 +40,7 @@ def _build_inference_params(
     output: ai_params.OutputParams | None,
     extra_body: dict[str, Any],
     cache: ai_params.CacheParams | None = None,
+    provider_params: dict[type, Any] | None = None,
 ) -> ai_params.InferenceRequestParams | None:
     """Assemble an ``InferenceRequestParams`` from the parts, or None when there
     is nothing to send (so the provider keeps every default). The ``standard``
@@ -54,6 +57,8 @@ def _build_inference_params(
         kwargs["output"] = output
     if cache is not None:
         kwargs["cache"] = cache
+    if provider_params is not None:
+        kwargs["provider_params"] = provider_params
     merged_extra = {**sampler_extra, **(extra_body or {})}
     if merged_extra:
         kwargs["extra_body"] = merged_extra
@@ -74,6 +79,10 @@ _RESPONSES_SAMPLING = frozenset({"temperature", "top_p"})
 
 
 _CHAT_SAMPLING = frozenset({"temperature", "top_p", "presence_penalty"})
+
+
+# OpenAI's models that do not reason: asking one for encrypted reasoning is a 400.
+_NO_REASONING = re.compile(r"gpt-[34]|chat-latest")
 
 
 def effective_extra_body(provider_extra: dict[str, Any] | None) -> dict[str, Any]:
@@ -157,6 +166,15 @@ def build_request_params(
         else None
     )
 
+    provider_params = None
+    if wire.responses:
+        # Items go back whole, never by id: a ChatGPT login behind a proxy
+        # stores none, whatever the request asks.
+        provider_params = {OpenAIParams: OpenAIParams(store=False)}
+        if not _NO_REASONING.search(model_name):
+            output_params = replace(output_params or ai_params.OutputParams(),
+                                    include=frozenset({"reasoning.encrypted_content"}))
+
     # DeepSeek's own reasoning budget, as an extra_body field. Gated on the WIRE,
     # not the model id: an endpoint that validates its inputs rejects the whole
     # request over a key it does not know (`nvidia/deepseek-ai/...`: 400
@@ -227,6 +245,7 @@ def build_request_params(
         output=output_params,
         extra_body=extra_body,
         cache=cache_params,
+        provider_params=provider_params,
     )
 
 

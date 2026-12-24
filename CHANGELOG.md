@@ -24,6 +24,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **The mouse wheel scrolls the REPL**, whichever window or pane it is over, and no longer walks your prompt history. Drag to select: letting go copies the text without js's margins, frames and line breaks; two clicks copy a word, three a line. Shift keeps the terminal's own selection. With no clipboard program `/copy` and the mouse copy through the terminal (OSC 52). Tabs in code show as space, not `^I`.
 
+- **A chat with tool calls works on an OpenAI Responses login whose server stores nothing**, such as a ChatGPT login behind a proxy. js named its earlier calls by id and the second request died with `Item with id 'fc_…' not found`, reported as a missing model. It now sends them whole, with their encrypted reasoning.
+
 - **A line you type reaches the model while a command runs.** It waited for the command to end, up to `SHELL_WAIT`. Now the `shell` call returns with the command still running, the model reads the line, and it can wait for the command again. The same holds for the kernel's waits and a terminal session's, in a subagent's window and for `/agents send`. ^C still stops a command cut short this way.
 
 - **Stopping a turn gives back what you typed.** ^C dropped the lines waiting behind a turn or steering it. They go back to the input line, ahead of the text in it, as do lines the model had not answered yet and a prompt it had not begun to answer; a large paste comes back as its label. ^C on an idle line keeps the text for Up. A turn you stop also stays stopped: a background task that had finished by then no longer starts the next one by itself.

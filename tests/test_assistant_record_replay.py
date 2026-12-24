@@ -20,6 +20,7 @@ import os
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
+import ai
 import httpx2
 import pytest
 from turn_driver import one_turn
@@ -257,7 +258,7 @@ CASES: dict[str, Case] = {
     "responses_encrypted_reasoning_tool_call": _case(_RESPONSES, _responses([
         {"type": "reasoning", "id": "rs_1", "summary": [{"type": "summary_text", "text": "weigh it"}],
          "encrypted_content": "ENC1"},
-        _responses_message("msg_1", "Reading the file."),
+        {**_responses_message("msg_1", "Reading the file."), "phase": "commentary"},
         {"type": "function_call", "id": "fc_1", "call_id": "call_1", "name": "no_such_tool",
          "arguments": '{"path": "a"}'},
     ]), _responses_ok(), conversation_key="input"),
@@ -405,28 +406,110 @@ def test_a_live_turn_sends_the_message_a_resumed_session_rebuilds(name, monkeypa
     assert observed.live_body == observed.resumed_body
 
 
-def test_a_reply_item_openai_no_longer_holds_is_sent_again_in_full(monkeypatch, tmp_path):
-    """OpenAI keeps the items of a reply for 30 days; a chat resumed later names items that are gone."""
-    case = CASES["responses_encrypted_reasoning_tool_call"]
-    gone = httpx2.Response(404, json={"error": {
-        "message": "Item with id 'rs_1' not found. Items are not persisted when `store` is set to false. "
+def _not_held(item_id: str) -> httpx2.Response:
+    return httpx2.Response(404, json={"error": {
+        "message": f"Item with id '{item_id}' not found. Items are not persisted when `store` is set to false. "
                    "Try again with `store` set to true, or remove this item from your input.",
         "type": "invalid_request_error", "param": "input", "code": None}})
-    endpoint = _Endpoint((*case.replies, gone), _fallback(case))
-    cfg = _config(case, endpoint, monkeypatch, tmp_path)
-    context = ToolContext(cwd=tmp_path)
-    messages: list[dict] = [{"role": "user", "content": "go"}]
-    one_turn(cfg, SYSTEM, messages, runtime.Telemetry(None), tool_context=context, suppress_output=True)
-    messages.append({"role": "user", "content": "a month later"})
-    one_turn(cfg, SYSTEM, messages, runtime.Telemetry(None), tool_context=context, suppress_output=True)
 
-    assert len(endpoint.bodies) == 4
-    refused, resent = (_assistant_entries(body, "input") for body in endpoint.bodies[2:])
-    assert {"type": "item_reference", "id": "fc_1"} in refused
-    assert not any(entry.get("type") == "item_reference" for entry in resent)
-    assert {"type": "function_call", "call_id": "call_1", "name": "no_such_tool",
-            "arguments": '{"path": "a"}'} in resent
+
+class _StoresNothing(_Endpoint):
+    """A Responses server that keeps no item: it refuses one it would have to look up by id. Behind it a
+    secret scrubber rewrites long ids, so one sent along with its item is refused too."""
+
+    def respond(self, request: httpx2.Request) -> httpx2.Response:
+        for item in json.loads(request.content)["input"]:
+            if "id" in item:
+                self.bodies.append(json.loads(request.content))
+                return _not_held(item["id"])
+        return super().respond(request)
+
+
+def _thinks_then_calls(n: int) -> bytes:
+    return _responses([
+        {"type": "reasoning", "id": f"rs_{n}", "summary": [], "encrypted_content": f"ENC{n}"},
+        {**_responses_message(f"msg_{n}", f"Step {n}."), "phase": "commentary"},
+        {"type": "function_call", "id": f"fc_{n}", "call_id": f"call_{n}", "name": "no_such_tool",
+         "arguments": f'{{"path": "{n}"}}'}])
+
+
+def test_a_chat_goes_on_with_a_responses_server_that_stores_nothing(monkeypatch, tmp_path):
+    """Three calls in one turn, a resumed turn, and a turn on another model: no request is refused."""
+    case = _case(_RESPONSES, *map(_thinks_then_calls, (1, 2, 3)), _responses_ok(), _thinks_then_calls(4),
+                 conversation_key="input")
+    endpoint = _StoresNothing(case.replies, _fallback(case))
+    cfg = _config(case, endpoint, monkeypatch, tmp_path)
+    messages: list[dict] = []
+
+    def turn(cfg: Config, text: str) -> None:
+        messages.append({"role": "user", "content": text})
+        one_turn(cfg, SYSTEM, messages, runtime.Telemetry(None), tool_context=ToolContext(cwd=tmp_path),
+                 suppress_output=True)
+
+    turn(cfg, "go")
+    memory.persist_messages(cfg.session_file, messages)
+    messages = list(memory.load_replay_messages(cfg.session_file))
+    turn(cfg, "resumed")
+    turn(replace(cfg, model="gpt-other"), "on another model")
+
+    sent = [_assistant_entries(body, "input") for body in endpoint.bodies]
+    assert len(sent) == 7 and all(body["store"] is False for body in endpoint.bodies)
+    whole = [item for n in (1, 2, 3) for item in (
+        {"type": "reasoning", "summary": [], "encrypted_content": f"ENC{n}", "status": "completed"},
+        {"type": "message", "role": "assistant", "phase": "commentary",
+         "content": [{"type": "output_text", "text": f"Step {n}."}]},
+        {"type": "function_call", "call_id": f"call_{n}", "name": "no_such_tool", "arguments": f'{{"path": "{n}"}}'})]
+    assert sent[1:4] == [whole[:3], whole[:6], whole]
+    assert sent[4][:9] == sent[5][:9] == whole
+    assert [item["call_id"] for item in sent[6] if item.get("type") == "function_call"] == [
+        "call_1", "call_2", "call_3", "call_4"]
+    assert not any(item.get("type") == "reasoning" for item in sent[6])
+
+
+def test_streamed_summaries_keep_the_finished_reasoning_item(monkeypatch, tmp_path):
+    """The item a reasoning part starts with holds unfinished encrypted content; two summaries are one item."""
+    item = {"type": "reasoning", "id": "rs_1", "encrypted_content": "DONE",
+            "summary": [{"type": "summary_text", "text": text} for text in ("first", "second")]}
+    call = {"type": "function_call", "id": "fc_1", "call_id": "call_1", "name": "no_such_tool", "arguments": "{}"}
+    events = [("response.output_item.added", {"output_index": 0, "item": {
+        **item, "encrypted_content": "BEGUN", "summary": []}})]
+    for n, summary in enumerate(item["summary"]):
+        at = {"item_id": "rs_1", "output_index": 0, "summary_index": n}
+        events += [("response.reasoning_summary_part.added", {**at, "part": {"type": "summary_text", "text": ""}}),
+                   ("response.reasoning_summary_text.delta", {**at, "delta": summary["text"]}),
+                   ("response.reasoning_summary_part.done", {**at, "part": summary})]
+    events.append(("response.output_item.done", {"output_index": 0, "item": item}))
+    summaries = _sse([(name, {"type": name, "sequence_number": 0, **data}) for name, data in events])
+    case = _case(_RESPONSES, summaries + _responses([call]), conversation_key="input")
+    endpoint = _StoresNothing(case.replies, _fallback(case))
+    cfg = _config(case, endpoint, monkeypatch, tmp_path)
+    messages = [{"role": "user", "content": "go"}]
+    one_turn(cfg, SYSTEM, messages, runtime.Telemetry(None), tool_context=ToolContext(cwd=tmp_path),
+             suppress_output=True)
+
+    assert messages[1]["reasoning_content"] == "firstsecond"
+    assert [entry for entry in endpoint.bodies[1]["input"] if entry.get("type") == "reasoning"] == [
+        {key: value for key, value in item.items() if key != "id"}]
+
+
+def test_an_item_the_server_does_not_hold_is_not_a_missing_model(monkeypatch, tmp_path):
+    """The turn goes on without its reasoning; refused again, the error names no model."""
+    case = CASES["responses_encrypted_reasoning_tool_call"]
+    endpoint = _Endpoint((case.replies[0], _not_held("rs_1"), _responses_ok(), _not_held("fc_1")), _not_held("fc_1"))
+    cfg = _config(case, endpoint, monkeypatch, tmp_path)
+    messages: list[dict] = [{"role": "user", "content": "go"}]
+    one_turn(cfg, SYSTEM, messages, runtime.Telemetry(None), tool_context=ToolContext(cwd=tmp_path),
+             suppress_output=True)
+    refused, resent = (_assistant_entries(body, "input") for body in endpoint.bodies[1:])
+    assert refused[0]["encrypted_content"] == "ENC1"
+    assert [entry.get("type") for entry in resent] == [None, "function_call"]
     assert messages[-1]["content"] == "ok"
+
+    messages.append({"role": "user", "content": "again"})
+    with pytest.raises(ai.ProviderNotFoundError, match="Item with id 'fc_1' not found") as refusal:
+        one_turn(cfg, SYSTEM, messages, runtime.Telemetry(None), tool_context=ToolContext(cwd=tmp_path),
+                 suppress_output=True)
+    assert not isinstance(refusal.value, ai.ProviderModelNotFoundError)
 
 
 @pytest.mark.parametrize("damage", [
