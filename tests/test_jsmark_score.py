@@ -83,25 +83,27 @@ def test_a_reference_that_is_not_positive_is_no_reference():
     assert run.tests["tool.a"].cases[0].score is None
 
 
-def test_a_partial_reference_gives_no_test_mark_or_js_mark_score():
-    # one case of a test referenced, one not: the test is not scored from the one
-    run = score.mark_run("tool", [case("tool.a/x", [5] * 5), case("tool.a/y", [5] * 5),
-                                  case("tool.b/z", [5] * 5)], {"tool.a/x": 10.0, "tool.b/z": 10.0})
-    assert math.isnan(run.tests["tool.a"].score)
-    assert run.tests["tool.b"].score == pytest.approx(200)
-    assert math.isnan(run.score)
-    result = score.MarkResult("tool", [run])
+def test_a_case_the_baseline_lacks_is_timed_and_in_no_score():
+    # tool.a/new and tool.c are what the baseline's js cannot do
+    run = score.mark_run("tool", [case("tool.a/x", [5] * 5), case("tool.a/new", [5] * 5), case("tool.b/z", [20] * 5),
+                                  case("tool.c/new", [5] * 5)], {"tool.a/x": 10.0, "tool.b/z": 10.0})
+    assert run.tests["tool.a"].score == pytest.approx(200)
+    assert math.isnan(run.tests["tool.c"].score)
+    assert run.score == pytest.approx(100)            # 200 and 50
+    card = results.scorecard({"tool": score.MarkResult("tool", [run])}, {})
+    assert card["marks"]["tool"]["score"] == pytest.approx(100)
+    assert card["marks"]["tool"]["unreferenced"] == ["tool.a/new", "tool.c/new"]
+    assert [c["time_ms"] for c in card["cases"]["tool.c"]] == [5]
+
+
+def test_without_a_baseline_nothing_is_scored():
+    result = score.MarkResult("tool", [score.mark_run("tool", [case("tool.a/x", [5] * 5)], {})])
     assert not result.void and not result.scored and math.isnan(result.mean)
-    assert result.unreferenced() == ["tool.a/y"]
-    card = results.scorecard({"tool": result}, {})
-    assert card["marks"]["tool"]["score"] is None
-    assert card["marks"]["tool"]["tests"]["tool.a"]["score"] is None
 
 
-def test_a_repl_condition_without_reference_leaves_the_test_unscored():
-    ref = {"repl.t/c@idle": 10.0, "repl.t/c@hammered": 10.0}
-    cases = [case("repl.t/c", [10] * 3, condition=c) for c in score.CONDITIONS]
-    assert math.isnan(score.mark_run("repl", cases, ref).tests["repl.t"].score)
+def test_a_new_case_wrong_still_voids_its_mark():
+    run = score.mark_run("tool", [case("tool.a/x", [5] * 5), case("tool.a/new", [], wrong="no")], {"tool.a/x": 10.0})
+    assert run.void and run.score == 0
 
 
 def test_a_repl_run_with_one_condition_only_scores_that_condition():
@@ -129,6 +131,17 @@ def test_js_mark_weights_and_spread():
     assert spread == pytest.approx(0)
 
 
+def test_js_marks_spread_is_the_marks_spreads_by_weight():
+    # Tool Mark is 90 and 110 over two runs, the others 100 over three
+    out = {key: score.MarkResult(key, [score.mark_run(key, [case(f"{key}.t/c", [10])], {f"{key}.t/c": 10.0})] * 3)
+           for key in score.MARKS}
+    out["tool"] = score.MarkResult("tool", [score.mark_run("tool", [case("tool.t/c", [1000 / value])], {"tool.t/c": 10.0})
+                                            for value in (90, 110)])
+    mean, spread = score.js_mark(out)
+    assert mean == pytest.approx(100)
+    assert spread == pytest.approx(0.25 * math.sqrt(200))
+
+
 def test_change_within_twice_the_spread_is_noise():
     assert score.change((100, 2), (103, 2)) == "noise"
     assert score.change((100, 2), (105, 2)) == "better"
@@ -145,28 +158,94 @@ def _result(mark: str, value: float, cid: str | None = None) -> score.MarkResult
     return score.MarkResult(mark, [score.mark_run(mark, [case(cid, [value] * 5)], {})])
 
 
-def test_write_reference_is_one_commit(tmp_path):
-    path = tmp_path / "reference.json"
-    meta_a = {"commit": {"sha": "a" * 40}}
-    results.write_reference({"tool": _result("tool", 4.0)}, meta_a, path, whole=True)
-    # a partial run of the same commit adds its cases
-    results.write_reference({"cli": _result("cli", 6.0)}, meta_a, path)
-    assert json.loads(path.read_text())["cases"] == {"tool.t/c": 4.0, "cli.t/c": 6.0}
-    # a partial run of another commit cannot relabel it
-    with pytest.raises(ValueError, match="aaaa"):
-        results.write_reference({"cli": _result("cli", 7.0)}, {"commit": {"sha": "b" * 40}}, path)
-    # a whole run of another commit replaces it
-    results.write_reference({"cli": _result("cli", 7.0)}, {"commit": {"sha": "b" * 40}}, path, whole=True)
-    written = json.loads(path.read_text())
-    assert written["cases"] == {"cli.t/c": 7.0} and written["commit"]["sha"] == "b" * 40
+META = {"commit": {"sha": "a" * 40, "short": "a" * 8, "subject": "the old js", "dirty": False}, "bench": {},
+        "machine": {"name": "ryzen-1", "python": "3.15.3"}, "profile": {"name": "full"}, "backend": "pty", "tests": [],
+        "runs": 1, "started": "2026-12-24T01:02:03", "load": {"highest": 0.02, "noisy": False, "runs": {}}}
 
 
-def test_write_reference_refuses_a_void_mark(tmp_path):
+def _card(marks: dict[str, float], **meta) -> dict:
+    return results.scorecard({m: _result(m, ms) for m, ms in marks.items()}, {**META, "baseline": {}, **meta})
+
+
+@pytest.fixture
+def kept(tmp_path, monkeypatch):
+    monkeypatch.setattr(results, "BASELINES", tmp_path / "baselines")
+    monkeypatch.setattr(results, "SCORES", tmp_path / "scores.md")
+    return tmp_path
+
+
+EVERY = dict.fromkeys(score.MARKS, 4.0)
+
+
+def test_a_baseline_is_one_file_per_cpu_and_scores_its_own_run_100(kept):
+    card = _card(EVERY)
+    path = results.write_baseline(card)
+    assert path == kept / "baselines" / "ryzen-1.json"
+    baseline = results.load_baseline("ryzen-1")
+    assert baseline["cases"]["tool.t/c"] == 4.0
+    assert results.load_baseline("ryzen-2") == {"cases": {}}
+    again = results.rescored(card, baseline)
+    assert again["js_mark"]["score"] == pytest.approx(100)
+    assert again["baseline"]["commit"]["sha"] == "a" * 40
+    # and a js twice as fast 200
+    assert results.rescored(_card(dict.fromkeys(score.MARKS, 2.0)), baseline)["js_mark"]["score"] == pytest.approx(200)
+
+
+def test_a_mark_recorded_again_replaces_its_own_times_only(kept):
+    results.write_baseline(_card(EVERY, load={"runs": {"tool": [0.3], "cli": [0.01]}}))
+    assert results.load_baseline("ryzen-1")["load"]["noisy"]
+    results.write_baseline(_card({"tool": 6.0}, load={"runs": {"tool": [0.02]}}))
+    baseline = results.load_baseline("ryzen-1")
+    assert (baseline["cases"]["tool.t/c"], baseline["cases"]["cli.t/c"]) == (6.0, 4.0)
+    assert baseline["load"] == {"highest": 0.02, "noisy": False, "runs": {"tool": [0.02], "cli": [0.01]}}
+
+
+def test_a_void_mark_is_no_baseline(kept):
     bad = score.MarkResult("tool", [score.mark_run("tool", [case("tool.t/c", [], wrong="no")], {})])
-    path = tmp_path / "r.json"
-    with pytest.raises(ValueError):
-        results.write_reference({"tool": bad}, {"commit": {"sha": "a"}}, path, whole=True)
-    assert not path.exists()
+    with pytest.raises(SystemExit, match="void"):
+        results.write_baseline(results.scorecard({"tool": bad}, META))
+    assert not (kept / "baselines").exists()
+
+
+def test_the_scores_table_has_one_line_per_commit_and_cpu(kept):
+    results.write_baseline(_card(EVERY))
+    baseline = results.load_baseline("ryzen-1")
+
+    def add(ms: float, short: str, **meta) -> str:
+        card = _card(dict.fromkeys(score.MARKS, ms), commit={**META["commit"], "short": short, "subject": "a | b"}, **meta)
+        return results.add_score(results.rescored(card, baseline))
+
+    add(4.0, "old")
+    first = add(2.0, "new")
+    again = add(1.0, "new", load={"highest": 0.4, "noisy": True, "runs": {}})
+    lines = results.SCORES.read_text().splitlines()
+    assert first not in lines and lines[-1] == again and sum("| ryzen-1 |" in line for line in lines) == 2
+    assert again == ("| 2026-12-24 | new | ryzen-1 | 400 ±0 | 400 ±0 | 400 ±0 | 400 ±0 | 400 ±0 | **400 ±0** "
+                     "| 40% noisy | a \\| b |")
+
+
+@pytest.mark.parametrize("model, name", [
+    ("AMD Ryzen 9 9950X 16-Core Processor", "ryzen-9950x"), ("AMD Ryzen 5 9600X 6-Core Processor", "ryzen-9600x"),
+    ("AMD Ryzen 7 7840U w/ Radeon 780M Graphics", "ryzen-7840u"),
+    ("Intel(R) Core(TM) i7-12700K", "core-i7-12700k"), ("13th Gen Intel(R) Core(TM) i9-13900K", "core-i9-13900k"),
+    ("Intel(R) Xeon(R) CPU E5-2680 v4 @ 2.40GHz", "xeon-e5-2680-v4"), ("AMD EPYC 7763 64-Core Processor", "epyc-7763")])
+def test_a_baseline_is_named_for_its_cpu(model, name):
+    assert results.cpu_name(model) == name
+
+
+def test_a_result_does_not_say_whose_machine_it_was_taken_on(tmp_path):
+    import os
+    import platform
+    import pwd
+    import socket
+
+    who = pwd.getpwuid(os.getuid())
+    said = f"ERROR: {who.pw_dir}/.cache/x of {who.pw_name} on {socket.gethostname()}: no such file"
+    text = json.dumps({"machine": results.machine(), "commit": results.commit_of(results.REPO),
+                       "wrong": results.anonymous(said)})
+    assert "ERROR: ~/.cache/x of USER on HOST: no such file" in text
+    for secret in (who.pw_dir, socket.gethostname(), platform.release(), str(results.REPO)):
+        assert secret not in text
 
 
 def test_scorecard_text_names_void_and_unscored_marks():
@@ -176,18 +255,10 @@ def test_scorecard_text_names_void_and_unscored_marks():
     assert score.MARKS["cli"][0] in text
 
 
-def test_repl_reference_is_its_backends():
-    reference = {"backend": "evalterm", "cases": {"repl.t/c@idle": 3.0, "tool.read/x": 1.0}}
-    assert results.reference_cases(reference, "evalterm") == reference["cases"]
-    assert results.reference_cases(reference, "pty") == {"tool.read/x": 1.0}
-
-
-def test_partial_reference_cannot_relabel_old_repl_times(tmp_path):
-    path = tmp_path / "reference.json"
-    repl = _result("repl", 4.0)
-    results.write_reference({"repl": repl}, {"backend": "evalterm"}, path, whole=True)
-    updated = results.write_reference({"tool": _result("tool", 6.0)}, {"backend": "pty"}, path)
-    assert updated["backend"] == "evalterm"
-    assert results.reference_cases(updated, "pty") == {"tool.t/c": 6.0}
-    with pytest.raises(ValueError, match="evalterm"):
-        results.write_reference({"repl": repl}, {"backend": "pty"}, path)
+def test_repl_times_are_their_backends(kept):
+    results.write_baseline(_card(EVERY, backend="evalterm"))
+    baseline = results.load_baseline("ryzen-1")
+    assert results.baseline_cases(baseline, "evalterm") == baseline["cases"]
+    assert "repl.t/c" not in results.baseline_cases(baseline, "pty")
+    with pytest.raises(SystemExit, match="needs every mark"):
+        results.write_baseline(_card({"repl": 4.0}))

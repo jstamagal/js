@@ -65,7 +65,7 @@ class Env:
         self.chats += 1
         chat = self.work / "chats" / str(self.chats)
         chat.mkdir(parents=True, exist_ok=True)
-        ctx.attach_chat(chat / "session.jsonl")
+        self.js.attach_chat(ctx, chat / "session.jsonl")
         for name, value in fields.items():
             setattr(ctx, name, value)
         return ctx
@@ -149,7 +149,7 @@ def _sample(env: Env, case: ToolCase, state: dict) -> tuple[float, str]:
 
 
 def to_case(env: Env, case: ToolCase) -> Case:
-    state: dict = {"telemetry": env.js.runtime.Telemetry()}
+    state: dict = {"telemetry": env.js.telemetry()}
     state["registry"] = case.registry(env) if case.registry else env.surface
 
     def new_context():
@@ -936,7 +936,7 @@ def generate_cases(env: Env) -> list[ToolCase]:
                             "output": "media/out.png", "format": "png", "count": 2, "size": "1024x1024",
                             "quality": "high", "background": "opaque", "params": {"seed": 7}, "enhance": True,
                             "writer": "gpt-image", "enhance_model": "m", "enhance_url": url},
-             contains="media/gpt-image"),
+             contains="/gpt-image"),        # in media-agents/ up to 9d9fe389, now in media/
         case("t2i-diffusion", {"operation": "t2i", "prompt": "owl", "url": at("noct"), "width": 1024, "height": 768, "steps": 30, "cfg": 4.5,
                                "negative_prompt": "blurry", "seed": 42, "sampler": "euler", "scheduler": "karras",
                                "lora": ["ink=0.8"]},
@@ -969,8 +969,8 @@ def generate_cases(env: Env) -> list[ToolCase]:
         case("space", {"operation": "t2i", "prompt": "owl", "space": "owner/space", "api_name": "/generate"}),
         case("no-first-frame", {"operation": "i2v", "prompt": "owl", "url": at("grok-imagine-video")},
              expect="error"),
-        case("writer-outside-media", {"operation": "t2i", "prompt": "owl", "url": at("gpt-image-1.5"),
-                                      "writer": "defaultagent"}, expect="error"),
+        case("writer-outside-media-agents", {"operation": "t2i", "prompt": "owl", "url": at("gpt-image-1.5"),
+                                             "writer": "defaultagent"}, expect="error"),
     ]
 
 

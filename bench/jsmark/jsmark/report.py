@@ -20,10 +20,13 @@ def mark_line(name: str, mark: dict) -> str:
     if mark.get("void"):
         return f"{name:<14} VOID"
     if mark.get("score") is None:
-        missing = len(mark.get("unreferenced") or [])
-        reason = f": {missing} cases have no reference time" if missing else ""
-        return f"{name:<14} -  (not scored{reason})"
+        return f"{name:<14} -  (not scored)"
     return f"{name:<14} {_n(mark['score'])} ±{_n(mark['spread'])}"
+
+
+def load_line(load: dict) -> str:
+    said = f"other programs took up to {load['highest']:.0%} of the machine during a run"
+    return f"NOISY: {said}; run it again when the machine is free" if load["noisy"] else said
 
 
 def scorecard(card: dict, *, cases: int = 3) -> str:
@@ -31,19 +34,22 @@ def scorecard(card: dict, *, cases: int = 3) -> str:
     commit = card.get("commit", {})
     machine = card.get("machine", {})
     profile = card.get("profile", {})
-    ref = card.get("reference", {})
+    ref = card.get("baseline")
     out.append(f"commit     {commit.get('short', '?')} {commit.get('subject', '')}"
                + ("  (uncommitted changes)" if commit.get("dirty") else ""))
-    out.append(f"machine    {machine.get('host', '?')}: {machine.get('cpu', '?')}, {machine.get('cores', '?')} cores, "
-               f"{machine.get('memory_mb', 0) // 1024} GB")
+    out.append(f"machine    {machine.get('name', '?')}: {machine.get('threads', '?')} threads, "
+               f"{machine.get('memory_mb', 0) // 1024} GB, Python {machine.get('python', '?')}")
     out.append(f"profile    {profile.get('name', '?')}: {profile.get('description', '')}")
-    if ref.get("commit"):
-        out.append(f"reference  {(ref.get('commit') or {}).get('short', '?')} on {(ref.get('machine') or {}).get('cpu', '?')}, "
-                   f"profile {(ref.get('profile') or {}).get('name', '?')}, backend {ref.get('backend') or '?'}, "
-                   f"recorded {ref.get('recorded', '?')}")
+    if ref:
+        out.append(f"baseline   100 is {ref['commit']['short']} on this CPU, recorded {ref['recorded']}"
+                   + (" on a busy machine" if ref["load"]["noisy"] else ""))
     else:
-        out.append("reference  none recorded yet (run with --record-reference); cases are timed, not scored")
-    out.append(f"runs       {card.get('runs', score.RUNS)}; REPL backend {card.get('backend', '-')}")
+        out.append(f"baseline   none for {machine.get('name', '?')}: cases are timed, not scored. "
+                   "Record one: just jsmark --record-baseline")
+    out.append(f"runs       {', '.join(f'{mark} {n}' for mark, n in card.get('runs', {}).items())}; "
+               f"REPL backend {card.get('backend', '-')}")
+    if load := card.get("load"):
+        out.append(f"load       {load_line(load)}")
     out.append("")
     total = card.get("js_mark")
     marks = card.get("marks", {})
@@ -71,8 +77,8 @@ def scorecard(card: dict, *, cases: int = 3) -> str:
             conds = test.get("conditions") or {}
             if conds:
                 line += "   " + "  ".join(f"{c} {_n(v['score'])}" for c, v in conds.items())
-            if test.get("unreferenced"):
-                line += f"   ({test['unreferenced']} without a reference)"
+            if ref and test.get("unreferenced"):
+                line += f"   ({test['unreferenced']} not in the baseline)"
             out.append(line)
             for case in test.get("lowest", [])[:cases]:
                 where = case["id"].split("/", 1)[-1] + (f"@{case['condition']}" if case["condition"] else "")
@@ -81,9 +87,8 @@ def scorecard(card: dict, *, cases: int = 3) -> str:
                 elif case.get("score") is not None:
                     out.append(f"      {where:<38} {_n(case['score']):>6}  {_ms(case['time_ms']):>10}  "
                                f"ref {_ms(case['reference_ms'])}")
-        if mark.get("unreferenced"):
-            out.append(f"  ({len(mark['unreferenced'])} cases have no reference time and are not scored; "
-                       "record them with --record-reference)")
+        if ref and mark.get("unreferenced"):
+            out.append(f"  ({len(mark['unreferenced'])} cases are not in the baseline: timed, not scored)")
     return "\n".join(out)
 
 
@@ -92,6 +97,11 @@ def comparison(before: dict, after: dict) -> str:
     a change within twice the spread is noise."""
     out = [f"before  {before.get('commit', {}).get('short', '?')} {before.get('commit', {}).get('subject', '')}",
            f"after   {after.get('commit', {}).get('short', '?')} {after.get('commit', {}).get('subject', '')}", ""]
+    for name, card in (("before", before), ("after", after)):
+        if card.get("load", {}).get("noisy"):
+            out.insert(-1, f"{name} is {load_line(card['load'])}")
+    if before.get("machine", {}).get("name") != after.get("machine", {}).get("name"):
+        out.insert(-1, "the two ran on different CPUs, each scored against its own baseline")
 
     def row(name: str, b: dict | None, a: dict | None, indent: str = "") -> str:
         if not b or not a or b.get("score") is None or a.get("score") is None:

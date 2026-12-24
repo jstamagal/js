@@ -1,0 +1,12 @@
+# JS Mark scores
+
+Each line is one js measured whole on one CPU: every mark, the mean of its runs
+and their spread. 100 is that CPU's baseline, js at 0d9fbf24; 200 is twice as
+fast. Compare lines of the same CPU. `others` is the most of the machine that
+other programs took during a run: over 10% the line says noisy and is worth
+little. `just jsmark` adds the line ([how](../../docs/jsmark.md)).
+
+| measured | commit | CPU | REPL | Tool | Agent | CLI | Prompt | JS Mark | others | change |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 2026-12-24 | 0d9fbf24 | ryzen-9600x | 105 ±7 | 100 ±2 | 164 ±98 | 100 ±4 | 100 ±1 | **110 ±10** | 2% | test_board: the burst timing excludes a garbage collection of earlier tests' leftovers; uninstall's comment in order |
+| 2026-12-24 | 9d9fe389 | ryzen-9600x | 222 ±23 | 173 ±7 | 685 ±4 | 333 ±6 | 198 ±3 | **260 ±10** | 6% | scripts/claude2js copies a Claude Code chat into js |
