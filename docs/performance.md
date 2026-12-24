@@ -233,8 +233,8 @@ Still growing with the chat, and left alone:
   no cap. The first unfold of an exchange also draws its open form once
   (a pass over its whole output). With the stock cap the blocks are those
   in the last 5000 rows, so it does not grow at all.
-- **Drawing the chat in the first place** (19 s for ten chats in
-  two windows) is Markdown and tool rendering, once per block as it
+- **Drawing the chat in the first place**
+  is Markdown and tool rendering, once per block as it
   arrives; it is in step with what arrives, not with what is held.
 - **Memory.** With SCROLLBACK_LINES_MAX 0 every block and each form it has
   been drawn in is kept; at 10x that is a few MB a window.
@@ -277,6 +277,37 @@ What ten windows of 5,000 lines keep, each shown and paged back 60 pages:
 - **A view scrolled back laid out two more pages** on every key and every chunk
   that arrived below it, the page above its cursor and the last one, and threw
   them away.
+
+## Drawing an answer and a tool call, 2026-12-24
+
+Millions of CPU instructions once warm, 119 columns; "before" is cb1db265.
+
+| | before | after |
+|---|---|---|
+| a paragraph of prose with links and code in it | 17.1 | 7.0 |
+| a table | 43.7 | 9.0 |
+| a code block of 1,200 characters | 49.7 | 12.2 |
+| a list streamed four characters at a time | 883 | 220 |
+| the code block streamed the same way | 1546 | 379 |
+| a file `read`, shown whole | 552 | 69 |
+| 300 long lines of a command, shown whole | 534 | 66 |
+| a page up | 12.5 | 3.5 |
+
+- **rich made a text object of every piece, a style of every span and a
+  segment of every word.** Markdown and tool calls are rows of `(codes, text)`
+  now, `js/pieces.py`; rich reads only a style setting that is more than
+  attributes and hex colours.
+- **Pygments tried a lexer's regexes one by one**, a call each, and compiled
+  all of them before the first token. `js/code_colours.py` makes one regex of a
+  state's rules when the state is met.
+- **An open answer was parsed up to three times a redraw.** It is once, and the
+  text inside a block that is as it was keeps its tokens (`rich_text.Reading`).
+- **The row that counts a run of calls** split every shell command of the run
+  each time one more started or returned.
+
+Left alone: an open code block is highlighted whole at every redraw, some 10 M
+for each 1,000 characters, as what comes later can change the colour of what
+stands (the end of a comment). A finished block is never drawn again.
 
 ## The models.dev catalog
 
