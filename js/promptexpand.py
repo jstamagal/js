@@ -25,8 +25,7 @@ Expansion is a SINGLE pass: a directive's output is never re-scanned, so a value
 (or a command's stdout) that happens to contain another ``!{...}`` / ``{{...}}``
 cannot trigger further expansion. That is the injection guard. A directive that
 fails to resolve expands to nothing, with a one-line stderr warning, rather than
-aborting the load or reaching the model as raw text — call with
-``on_error="raise"`` for the strict behavior.
+aborting the load or reaching the model as raw text.
 
 Given a ``trace`` list, `expand_prompt` appends one `Directive` per directive
 it met: where it stands, what it became, and why it became nothing (a missing
@@ -64,14 +63,13 @@ import sys
 import tempfile
 import time
 from collections.abc import Callable, Mapping, Sequence
-from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 
 from . import jail, messages as msgs, paths, session_store, settings
 from .capped_process import run_capped, truncation_marker
 
-__all__ = ["expand_prompt", "session_variables", "PromptExpansionError", "Directive", "Confinement"]
+__all__ = ["expand_prompt", "names_variable", "session_variables", "Directive", "Confinement"]
 
 # What a traced directive did (`Directive.status`).
 OK = "ok"              # it produced text
@@ -110,17 +108,6 @@ class Directive:
     unknown: tuple[str, ...] = ()
 
 
-_RECORD: ContextVar[Directive | None] = ContextVar("js_expansion_record", default=None)
-
-
-def _note(**fields) -> None:
-    """Set ``fields`` on the directive being traced, when one is."""
-    record = _RECORD.get()
-    if record is not None:
-        for name, value in fields.items():
-            setattr(record, name, value)
-
-
 class PromptExpansionError(ValueError):
     """A directive could not be resolved (unknown subsystem, gated/failed code,
     unreadable file, malformed token).
@@ -135,10 +122,6 @@ class PromptExpansionError(ValueError):
 
 _NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _VARIABLE = re.compile(r"(?P<vbs>\\)?(?P<vtick>`)?%%(?P<variable>[A-Za-z_][A-Za-z0-9_]*)%%(?(vtick)`)")
-
-
-_WARNING: ContextVar = ContextVar("js_expansion_warning", default=None)
-_CODE_ENV: ContextVar[dict | None] = ContextVar("js_expansion_code_env", default=None)
 
 
 @dataclass(frozen=True)
@@ -160,10 +143,6 @@ class Confinement:
 
     def holds(self, offset: int) -> bool:
         return any(start <= offset < end for start, end in self.spans)
-
-
-# The confinement of the directive being resolved; None for one that runs as ever.
-_CONFINED: ContextVar[Confinement | None] = ContextVar("js_expansion_confined", default=None)
 
 
 def session_variables(cfg) -> dict[str, str]:
@@ -199,7 +178,7 @@ def session_variables(cfg) -> dict[str, str]:
 # independently and never re-scans the replacement (single pass / injection-safe).
 #
 # A leading backslash escapes any form: when present the
-# whole match is emitted verbatim minus that backslash (see _resolve) -- the only
+# whole match is emitted verbatim minus that backslash (see `_Expansion.resolve`) -- the only
 # escape that reaches the fenced block. A code span consumes matching complete
 # backtick runs on one line, keeping every directive inside it literal; a fenced
 # block spans lines, so the directives in it expand. The built-in scanner
@@ -226,84 +205,214 @@ _DIRECTIVE = re.compile(
     re.DOTALL,
 )
 
-# A literal printf template identifies the exact stdout range of its argument.
-# Arbitrary shell code can read a built-in without putting it on stdout.
-_SHELL_ECHO = re.compile(r"""echo[ \t]+(?P<quote>['"])%%(?P<name>[A-Z][A-Z0-9_]*)%%(?P=quote)""")
-_SHELL_PRINTF = re.compile(
-    r"""printf[ \t]+(?P<format_quote>['"])(?P<format>(?:(?!(?P=format_quote))[^\n])*)(?P=format_quote)"""
-    r"""[ \t]+(?P<arg_quote>['"])%%(?P<name>[A-Z][A-Z0-9_]*)%%(?P=arg_quote)"""
-)
-_PRINTF_LITERAL = r"(?:[^\\%]|%%|\\[nrt\\])*"
-_PRINTF_FORMAT = re.compile(rf"({_PRINTF_LITERAL})%s({_PRINTF_LITERAL})")
-_PRINTF_ESCAPES = {r"\n": "\n", r"\r": "\r", r"\t": "\t", r"\\": "\\", "%%": "%"}
-_PRINTF_ESCAPE = re.compile(r"\\[nrt\\]|%%")
+
+def _shown(m: re.Match) -> bool:
+    """Whether a match of `_DIRECTIVE` or `_VARIABLE` is written to be shown,
+    not run: behind a backslash or in a code span."""
+    groups = m.groupdict()
+    return any(groups.get(group) is not None
+               for group in ("literal_span", "bs", "ibs", "ebs", "vbs", "itick", "etick", "vtick"))
 
 
-def _shell_forwarded_span(body: str, stdout: str, variables: Mapping[str, str]) -> tuple[str, int, int] | None:
-    body = body.strip()
-    echo = _SHELL_ECHO.fullmatch(body)
-    if echo is not None:
-        value = variables.get(echo["name"], "")
-        if stdout and stdout == value.rstrip("\n"):
-            return echo["name"], 0, len(stdout)
-        return None
-    command = _SHELL_PRINTF.fullmatch(body)
-    if command is None or command["name"] not in variables:
-        return None
-    if command["format_quote"] == '"' and ("$" in command["format"] or "`" in command["format"]):
-        return None
-    fmt = _PRINTF_FORMAT.fullmatch(command["format"])
-    if fmt is None:
-        return None
-    before, after = (_PRINTF_ESCAPE.sub(lambda m: _PRINTF_ESCAPES[m[0]], part) for part in fmt.groups())
-    value = variables[command["name"]]
-    if value and stdout == (before + value + after).rstrip("\n"):
-        start = len(before)
-        end = min(start + len(value), len(stdout))
-        if end > start:
-            return command["name"], start, end
-    return None
+def names_variable(text: str, name: str, *, prose: bool = False) -> bool:
+    """Whether ``text`` takes built-in ``name``: one of its directives that
+    expands is it, or, without ``prose``, has it in the code it runs. What
+    the code does with it is not looked at."""
+    return any(variable["variable"] == name and not _shown(variable)
+               for m in _DIRECTIVE.finditer(text) if not _shown(m) and (m["variable"] is not None or not prose)
+               for variable in _VARIABLE.finditer(m[0]))
+
+
+def _directive_of(m: re.Match) -> Directive:
+    """A match of `_DIRECTIVE` as the `Directive` it is."""
+    for kind, group in ((SPAN, "literal_span"), (FENCED, "fsub"), (INLINE, "isub"), (VARIABLE, "variable"), (ENV, "env")):
+        if m[group] is not None:
+            return Directive(m.start(), m.end(), m[0], kind, "" if kind == SPAN else m[group].strip())
+    raise AssertionError(m)
+
+
+def _fence_body(m: re.Match) -> str:
+    """The body of a fenced directive without the fence's own indent.
+
+    A body that itself carries a fence opener is a malformed or nested
+    directive: running it would hand the shell a script the author never
+    wrote (the prefix before the stray ``` runs, then the expansion fails).
+    The match then runs past the unterminated directive into the next fence;
+    that fence and everything after it is prompt."""
+    body = "\n".join(line.removesuffix("\r").removeprefix(m["find"])
+                     for line in (m["fbody"] or "").replace("\r\n", "\n").split("\n"))
+    if re.search(r"(?m)^[ ]{0,3}```", body):
+        fence = re.compile(rf"(?m)^[ ]{{0,{len(m['find']) + 3}}}```")
+        foreign = fence.search(m[0], m[0].index("\n") + 1)
+        raise PromptExpansionError(msgs.DIRECTIVE_FENCED_DIRECTIVE_BODY_CARRIES_A_LINE_THE.words(),
+                                   remainder=m[0][foreign.start():])
+    return body
+
+
+class _Expansion:
+    """One pass over a text: what its directives are resolved with. Called
+    with each match of `_DIRECTIVE`, it gives the text that replaces it."""
+
+    def __init__(self, *, allow_code: bool, environ: Mapping[str, str], variables: Mapping[str, str],
+                 timeout_s: int, max_output_bytes: int, trace: list[Directive] | None,
+                 confinement: Confinement | None) -> None:
+        self.allow_code = allow_code
+        self.own_environ = environ
+        self.variables = variables
+        self.timeout_s = timeout_s
+        self.max_output_bytes = max_output_bytes
+        self.trace = trace
+        self.confinement = confinement
+        # How much longer the text is so far than what it was expanded from.
+        self.shift = 0
+        # Set for each directive: the environment it reads and its code runs
+        # with, and the confinement it is under, None for one that runs as ever.
+        self.environ = environ
+        self.confined: Confinement | None = None
+
+    def __call__(self, m: re.Match) -> str:
+        directive = _directive_of(m)
+        if self.confinement is not None:
+            self.confined = self.confinement if self.confinement.holds(m.start()) else None
+            self.environ = self.own_environ if self.confined is None else self.confined.environ
+        started = time.perf_counter()
+        try:
+            out = self.resolve(m, directive)
+        except PromptExpansionError as exc:
+            directive.reason = msgs.words_of(exc.args[0])
+            if directive.status == OK:
+                directive.status = FAILED
+            self.warn(msgs.DIRECTIVE_NOT_EXPANDED, error=exc)
+            out = exc.remainder
+        if self.trace is not None and (directive.kind != SPAN or any(mark in m[0] for mark in ("!{", "{{", "%%"))):
+            directive.seconds = time.perf_counter() - started
+            directive.output = out
+            directive.out_start = m.start() + self.shift
+            directive.out_end = directive.out_start + len(out)
+            if directive.status == OK and not out:
+                directive.status = EMPTY
+            self.trace.append(directive)
+        self.shift += len(out) - len(m[0])
+        return out
+
+    def warn(self, message: msgs.Message, **fields) -> None:
+        """Warn on stderr; a traced expansion has it in its records instead."""
+        if self.trace is None:
+            msgs.warn(message, **fields)
+
+    def resolve(self, m: re.Match, directive: Directive) -> str:
+        if _shown(m):
+            directive.status = LITERAL
+            if any(m[group] is not None for group in ("bs", "ibs", "ebs", "vbs")):
+                # Drop the escape backslash only. A fenced match may carry up to three
+                # spaces of markdown indent ahead of it, so slicing [1:] would eat a space.
+                return m[0].replace("\\", "", 1)
+            return m[0]
+        if directive.kind == FENCED:
+            # Put the markdown indent back. The fence may sit up to three
+            # spaces in because it is nested in a list; dropping the indent
+            # pulls the expansion out of that list and changes the structure
+            # of the prompt the model reads.
+            return m["find"] + self.run(directive, _fence_body(m))
+        if directive.kind == INLINE:
+            return self.run(directive, (m["iargs"] or "").strip())
+        if directive.kind == VARIABLE:
+            if directive.name not in self.variables:
+                directive.status = UNKNOWN
+            return self.variables.get(directive.name, m[0])
+        if not _NAME.fullmatch(directive.name):
+            directive.status = LITERAL
+            return m[0]  # not a real placeholder -> leave the literal alone
+        return self.lookup(directive)
+
+    def lookup(self, directive: Directive, name: str | None = None) -> str:
+        """The environment variable ``directive`` names, or ``name``."""
+        name = directive.name if name is None else name
+        if name not in self.environ:
+            directive.status = UNSET
+        return self.environ.get(name, "")
+
+    def run(self, directive: Directive, body: str) -> str:
+        """The output of the subsystem ``directive`` names, given ``body``
+        with its built-ins put in."""
+        def variable(m: re.Match) -> str:
+            if m["vbs"] is not None:
+                return m[0][1:]
+            if m["vtick"] is None and m["variable"] not in self.variables:
+                directive.unknown = (*directive.unknown, m[0])
+            return m[0] if m["vtick"] is not None else self.variables.get(m["variable"], m[0])
+
+        body = _VARIABLE.sub(variable, body)
+        name = directive.name
+        if name.lower() not in _SUBSYSTEMS:
+            raise PromptExpansionError(
+                msgs.DIRECTIVE_UNKNOWN_SUBSYSTEM.said(name=name, known=", ".join(sorted(_SUBSYSTEMS))))
+        is_code, runner = _SUBSYSTEMS[name.lower()]
+        if is_code and not self.allow_code:
+            directive.status = OFF
+            raise PromptExpansionError(msgs.DIRECTIVE_CODE_OFF.said(name=name))
+        try:
+            return runner(self, directive, body)
+        except OSError as exc:
+            raise PromptExpansionError(msgs.DIRECTIVE_.words(name=name, __name__=type(exc).__name__, exc=exc)) from exc
+
+    def capture(self, directive: Directive, argv: list[str], label: str, *,
+                cwd: str | None = None, strict: bool = False) -> str:
+        """The stdout of ``argv``. One that exits non-zero has its stdout used,
+        with a warning, unless it printed none or ``strict``."""
+        if self.confined is not None:
+            argv = self.confined.wrap(argv, cwd)
+        try:
+            proc = run_capped(argv, None, cwd=cwd, env=dict(self.environ), timeout=self.timeout_s,
+                              cap=self.max_output_bytes)
+        except FileNotFoundError:
+            raise PromptExpansionError(msgs.DIRECTIVE_NOT_ON_PATH.said(label=label, program=argv[0])) from None
+        except subprocess.TimeoutExpired:
+            raise PromptExpansionError(msgs.DIRECTIVE_TIMED_OUT.said(label=label, seconds=self.timeout_s)) from None
+        stdout = self.decode(proc.stdout, proc.stdout_truncated).rstrip("\n")
+        stderr = self.decode(proc.stderr, proc.stderr_truncated).strip()
+        directive.exit_code, directive.stderr = proc.returncode, stderr
+        if proc.returncode == 0:
+            return stdout
+        if proc.stdout and not strict:
+            directive.status = EXITED
+            directive.reason = msgs.DIRECTIVE_EXITED_OUTPUT_USED.words(label=label, code=proc.returncode)
+            self.warn(msgs.DIRECTIVE_EXITED_OUTPUT_USED, label=label, code=proc.returncode)
+            return stdout
+        if stderr:
+            raise PromptExpansionError(msgs.DIRECTIVE_EXITED.said(label=label, code=proc.returncode, stderr=stderr))
+        raise PromptExpansionError(msgs.DIRECTIVE_EXITED_SILENT.said(label=label, code=proc.returncode))
+
+    def decode(self, data: bytes, truncated: bool) -> str:
+        text = data.decode("utf-8", errors="replace")
+        return text.rstrip("\n") + f"\n{truncation_marker(self.max_output_bytes)}\n" if truncated else text
 
 
 def expand_prompt(
     text: str,
     *,
     allow_code: bool = False,
-    env: dict | None = None,
-    code_env: dict | None = None,
+    env: Mapping[str, str] | None = None,
     variables: Mapping[str, str] | None = None,
-    variable_spans: dict[str, list[tuple[int, int]]] | None = None,
     timeout_s: int | None = None,
     max_output_bytes: int | None = None,
-    on_error: str = "drop",
-    subsystems: Mapping | None = None,
-    warn=None,
     trace: list[Directive] | None = None,
     confinement: Confinement | None = None,
 ) -> str:
     """Expand ``%%VAR%%``, ``{{VAR}}``, inline and fenced subsystem directives.
 
-    ``on_error`` governs what happens when a single directive cannot be resolved
-    (unknown subsystem, a code subsystem while ``allow_code`` is false, an
-    execution/read failure, a malformed token):
+    A directive that cannot be resolved (unknown subsystem, a code subsystem
+    while ``allow_code`` is false, an execution or read failure, a malformed
+    token) expands to nothing, one line goes to stderr, and expansion goes on:
+    it never aborts the load, never reaches the model as raw directive text
+    and never affects the others — every match is resolved independently in a
+    single, non-re-scanned pass (the injection guard).
 
-      ``"drop"`` (default) -- that directive expands to nothing, one line goes
-      to stderr, and expansion goes on. A broken directive never aborts the
-      load and never reaches the model as raw directive text.
-      ``"raise"`` -- raise :class:`PromptExpansionError` at the first failure
-      (the strict behavior; used by tests).
-
-    Either way, one bad directive never affects the others — every match is
-    resolved independently in a single, non-re-scanned pass (the injection guard).
-
-    ``env`` substitutes only for the read-only lookups ({{VAR}} and !{env});
-    code subsystems (sh/bash/python/node/c) execute against the real process
-    environment unless ``code_env`` supplies an explicit child environment.
+    ``env`` is the environment ({{VAR}} and !{env}) lookups read and code runs
+    with, js's own when None.
 
     ``variables`` supplies the independent js built-ins, including substitutions
     in subsystem bodies. Unknown built-ins stay literal.
-    ``variable_spans`` collects direct built-in replacements and arguments
-    forwarded by a literal shell echo or printf template.
 
     ``timeout_s`` and ``max_output_bytes`` left None take the stock values of
     INLINE_CODE_TIMEOUT and SHELL_OUTPUT_MAX.
@@ -316,243 +425,42 @@ def expand_prompt(
     """
     if "{{" not in text and "!{" not in text and "```!" not in text and "%%" not in text:
         return text
-    if timeout_s is None:
-        timeout_s = settings.default_value("INLINE_CODE_TIMEOUT")
-    if max_output_bytes is None:
-        max_output_bytes = settings.default_value("SHELL_OUTPUT_MAX")
-
-    environ = os.environ if env is None else env
-    builtins = variables or {}
-    warning = (lambda *_args, **_fields: None) if trace is not None and warn is None else (
-        msgs.warn if warn is None else warn)
-    forwarded_span: tuple[str, int, int] | None = None
-    def dispatch(*args):
-        if subsystems is None:
-            return _run_subsystem(*args)
-        return _run_subsystem(*args, subsystems=subsystems)
-
-    def _variable(m: re.Match) -> str:
-        if m.group("vbs") is not None:
-            return m.group(0)[1:]
-        if m.group("vtick") is not None:
-            return m.group(0)
-        return builtins.get(m.group("variable"), m.group(0))
-
-    def _body_variable(m: re.Match) -> str:
-        if m.group("vbs") is None and m.group("vtick") is None and m.group("variable") not in builtins:
-            record = _RECORD.get()
-            if record is not None:
-                record.unknown = (*record.unknown, m.group(0))
-        return _variable(m)
-
-    def lookups() -> Mapping:
-        """The environment the directive being resolved reads."""
-        confined = _CONFINED.get()
-        return environ if confined is None else confined.environ
-
-    def _expand_body(name: str, body: str) -> str:
-        nonlocal forwarded_span
-        result = dispatch(name, _VARIABLE.sub(_body_variable, body), allow_code, lookups(), timeout_s,
-                          max_output_bytes)
-        if variable_spans is not None and name.lower() in {"sh", "bash"}:
-            forwarded_span = _shell_forwarded_span(body, result, builtins)
-        return result
-
-    def _resolve(m: re.Match) -> str:
-        if m.group("literal_span") is not None:
-            _note(status=LITERAL)
-            return m.group(0)
-        # \-escaped directive: emit it verbatim, minus the one escape backslash.
-        # Each branch carries its own escape group because the fenced branch has to
-        # sit behind a line-start lookbehind that a shared leading group would break.
-        if (m.group("bs") or m.group("ibs") or m.group("ebs")) is not None:
-            _note(status=LITERAL)
-            # Drop the escape backslash only. A fenced match may carry up to three
-            # spaces of markdown indent ahead of it, so slicing [1:] would eat a space.
-            return m.group(0).replace("\\", "", 1)
-        try:
-            if m.group("fsub") is not None:
-                # A body that itself carries a fence opener is a malformed or
-                # nested directive: running it would hand the shell a script
-                # the author never wrote (the prefix before the stray ``` runs,
-                # then the expansion fails). Leave the directive literal.
-                fbody = "\n".join(
-                    line.removesuffix("\r").removeprefix(m.group("find"))
-                    for line in (m.group("fbody") or "").replace("\r\n", "\n").split("\n")
-                )
-                if re.search(r"(?m)^[ ]{0,3}```", fbody):
-                    # The match runs past the unterminated directive into the
-                    # next fence; that fence and everything after it is prompt.
-                    whole = m.group(0)
-                    fence = re.compile(rf"(?m)^[ ]{{0,{len(m.group('find')) + 3}}}```")
-                    foreign = fence.search(whole, whole.index("\n") + 1)
-                    raise PromptExpansionError(
-                        msgs.DIRECTIVE_FENCED_DIRECTIVE_BODY_CARRIES_A_LINE_THE.words(),
-                        remainder=whole[foreign.start():],
-                    )
-                # Put the markdown indent back. The fence may sit up to three
-                # spaces in because it is nested in a list; dropping the indent
-                # pulls the expansion out of that list and changes the structure
-                # of the prompt the model reads.
-                return m.group("find") + _expand_body(m.group("fsub"), fbody)
-            # A directive wrapped in a backtick code span is documentation, not a
-            # request to run -- hand it back verbatim (backticks included).
-            if m.group("itick") is not None or m.group("etick") is not None:
-                _note(status=LITERAL)
-                return m.group(0)
-            if m.group("isub") is not None:
-                return _expand_body(m.group("isub"), (m.group("iargs") or "").strip())
-            if m.group("variable") is not None:
-                if m.group("vbs") is None and m.group("vtick") is None and m.group("variable") not in builtins:
-                    _note(status=UNKNOWN)
-                return _variable(m)
-            # {{...}} env shorthand
-            name = m.group("env").strip()
-            if not _NAME.fullmatch(name):
-                _note(status=LITERAL)
-                return m.group(0)  # not a real placeholder -> leave the literal alone
-            if name not in lookups():
-                _note(status=UNSET)
-            return lookups().get(name, "")
-        except PromptExpansionError as exc:
-            if on_error == "raise":
-                raise
-            record = _RECORD.get()
-            if record is not None:
-                record.reason = msgs.words_of(exc.args[0]) if exc.args else str(exc)
-                if record.status == OK:
-                    record.status = FAILED
-            warning(msgs.DIRECTIVE_NOT_EXPANDED, error=exc)
-            return exc.remainder
-
-    shift = 0
-
-    def _resolve_with_metadata(m: re.Match) -> str:
-        nonlocal shift, forwarded_span
-        forwarded_span = None
-        record = _record_of(m) if trace is not None else None
-        if record is None:
-            out = _resolve(m)
-        else:
-            record_token = _RECORD.set(record)
-            started = time.perf_counter()
-            try:
-                out = _resolve(m)
-            finally:
-                record.seconds = time.perf_counter() - started
-                _RECORD.reset(record_token)
-            record.output = out
-            record.out_start = m.start() + shift
-            record.out_end = record.out_start + len(out)
-            if record.status == OK and not out:
-                record.status = EMPTY
-            trace.append(record)
-        if variable_spans is not None:
-            start = m.start() + shift
-            name = m.group("variable")
-            if name in builtins and m.group("vbs") is None and m.group("vtick") is None:
-                variable_spans.setdefault(name, []).append((start, start + len(out)))
-            elif forwarded_span is not None:
-                name, left, right = forwarded_span
-                start += len(m.group("find") or "")
-                variable_spans.setdefault(name, []).append((start + left, start + right))
-        shift += len(out) - (m.end() - m.start())
-        return out
-
-    token = _WARNING.set(warning)
-    code_token = _CODE_ENV.set(code_env)
-    try:
-        resolve = _resolve if trace is None and variable_spans is None else _resolve_with_metadata
-        if confinement is None:
-            return _DIRECTIVE.sub(resolve, text)
-
-        def resolve_where_it_stands(m: re.Match) -> str:
-            confined = _CONFINED.set(confinement if confinement.holds(m.start()) else None)
-            try:
-                return resolve(m)
-            finally:
-                _CONFINED.reset(confined)
-
-        return _DIRECTIVE.sub(resolve_where_it_stands, text)
-    finally:
-        _CODE_ENV.reset(code_token)
-        _WARNING.reset(token)
-
-
-def _record_of(m: re.Match) -> Directive | None:
-    """The `Directive` a match of `_DIRECTIVE` is traced as; None for a code
-    span that holds no directive."""
-    source = m.group(0)
-    if m.group("literal_span") is not None:
-        if "!{" not in source and "{{" not in source and "%%" not in source:
-            return None
-        return Directive(m.start(), m.end(), source, SPAN, "")
-    if m.group("fsub") is not None:
-        return Directive(m.start(), m.end(), source, FENCED, m.group("fsub"))
-    if m.group("isub") is not None:
-        return Directive(m.start(), m.end(), source, INLINE, m.group("isub"))
-    if m.group("variable") is not None:
-        return Directive(m.start(), m.end(), source, VARIABLE, m.group("variable"))
-    return Directive(m.start(), m.end(), source, ENV, m.group("env").strip())
+    return _DIRECTIVE.sub(_Expansion(
+        allow_code=allow_code,
+        environ=os.environ if env is None else env,
+        variables=variables or {},
+        timeout_s=settings.default_value("INLINE_CODE_TIMEOUT") if timeout_s is None else timeout_s,
+        max_output_bytes=settings.default_value("SHELL_OUTPUT_MAX") if max_output_bytes is None else max_output_bytes,
+        trace=trace,
+        confinement=confinement,
+    ), text)
 
 
 # --------------------------------------------------------------------------- #
-# Subsystem registry
+# Subsystem registry: each runner takes the expansion, its directive and the
+# body, and gives the output.
 # --------------------------------------------------------------------------- #
-
-def _run_subsystem(
-    name: str,
-    body: str,
-    allow_code: bool,
-    environ: dict,
-    timeout_s: int,
-    max_output_bytes: int,
-    *,
-    subsystems: Mapping | None = None,
-) -> str:
-    subsystems = _SUBSYSTEMS if subsystems is None else subsystems
-    key = name.lower()
-    spec = subsystems.get(key)
-    if spec is None:
-        raise PromptExpansionError(
-            msgs.DIRECTIVE_UNKNOWN_SUBSYSTEM.said(name=name, known=", ".join(sorted(subsystems)))
-        )
-    is_code, runner = spec
-    if is_code and not allow_code:
-        _note(status=OFF)
-        raise PromptExpansionError(msgs.DIRECTIVE_CODE_OFF.said(name=name))
-    try:
-        if is_code:
-            # Built-in runners use this expansion's child environment.
-            return runner(body, timeout_s=timeout_s, max_output_bytes=max_output_bytes)
-        return runner(body, environ=environ, timeout_s=timeout_s)
-    except OSError as exc:
-        raise PromptExpansionError(msgs.DIRECTIVE_.words(name=name, __name__=type(exc).__name__, exc=exc)) from exc
-
 
 # ---- read-only subsystems (always on) ----
 
-def _sub_env(body: str, *, environ: dict, timeout_s: int) -> str:
+def _sub_env(expansion: _Expansion, directive: Directive, body: str) -> str:
     name = body.strip()
     if not _NAME.fullmatch(name):
         raise PromptExpansionError(msgs.DIRECTIVE_ENV_NEEDS_NAME.said(body=body))
-    if name not in environ:
-        _note(status=UNSET)
-    return environ.get(name, "")
+    return expansion.lookup(directive, name)
 
 
-def _sub_file(body: str, *, environ: dict, timeout_s: int) -> str:
+def _sub_file(expansion: _Expansion, directive: Directive, body: str) -> str:
     path = Path(os.path.expanduser(body.strip()))
-    confined = _CONFINED.get()
     try:
-        if confined is not None:
-            path = confined.readable(path)
+        if expansion.confined is not None:
+            path = expansion.confined.readable(path)
         return path.read_text(encoding="utf-8")
     except jail.JailError as exc:
-        _note(status=MISSING, reason=str(exc))
+        directive.status, directive.reason = MISSING, str(exc)
         return ""
     except OSError as exc:
-        _note(status=MISSING, reason=f"{path}: {exc.strerror or exc}")
+        directive.status, directive.reason = MISSING, f"{path}: {exc.strerror or exc}"
         return ""
     except ValueError as exc:
         # A non-UTF-8 file raises UnicodeDecodeError (a ValueError), not
@@ -563,142 +471,56 @@ def _sub_file(body: str, *, environ: dict, timeout_s: int) -> str:
 
 
 # ---- code subsystems (gated) ----
+#
+# A snippet written to a file lives in a temp dir (so it never litters the
+# project), but it RUNS in the invocation cwd: a directive that probes the
+# environment must see the directory js was launched from, not the throwaway
+# one. This matches the bare ``!{sh}``/``!{bash}`` runners.
 
-def _decode_capped(data: bytes, *, truncated: bool, max_output_bytes: int) -> str:
-    text = data.decode("utf-8", errors="replace")
-    if truncated:
-        text = text.rstrip("\n") + f"\n{truncation_marker(max_output_bytes)}\n"
-    return text
-
-
-def run_capture(
-    argv, *, cwd=None, timeout_s: int, label: str, max_output_bytes: int, strict: bool = False
-) -> str:
-    confined = _CONFINED.get()
-    env = _CODE_ENV.get()
-    if confined is not None:
-        env = dict(confined.environ)
-        argv = confined.wrap(list(argv), cwd)
-    try:
-        proc = run_capped(
-            argv,
-            cwd=cwd,
-            env=env,
-            timeout=timeout_s,
-            cap=max_output_bytes,
-        )
-    except FileNotFoundError:
-        raise PromptExpansionError(msgs.DIRECTIVE_NOT_ON_PATH.said(label=label, program=argv[0])) from None
-    except subprocess.TimeoutExpired:
-        raise PromptExpansionError(msgs.DIRECTIVE_TIMED_OUT.said(label=label, seconds=timeout_s)) from None
-    stdout = _decode_capped(
-        proc.stdout,
-        truncated=proc.stdout_truncated,
-        max_output_bytes=max_output_bytes,
-    )
-    stderr = _decode_capped(
-        proc.stderr,
-        truncated=proc.stderr_truncated,
-        max_output_bytes=max_output_bytes,
-    )
-    _note(exit_code=proc.returncode, stderr=stderr.strip())
-    if proc.returncode != 0:
-        if not strict and stdout:
-            _note(status=EXITED,
-                  reason=msgs.DIRECTIVE_EXITED_OUTPUT_USED.words(label=label, code=proc.returncode))
-            (_WARNING.get() or msgs.warn)(msgs.DIRECTIVE_EXITED_OUTPUT_USED, label=label, code=proc.returncode)
-            return stdout.rstrip("\n")
-        err = stderr.strip()
-        if err:
-            raise PromptExpansionError(msgs.DIRECTIVE_EXITED.said(label=label, code=proc.returncode, stderr=err))
-        raise PromptExpansionError(msgs.DIRECTIVE_EXITED_SILENT.said(label=label, code=proc.returncode))
-    return stdout.rstrip("\n")
-
-
-def _sub_sh(body: str, *, timeout_s: int, max_output_bytes: int) -> str:
-    return run_capture(
-        ["sh", "-c", body],
-        timeout_s=timeout_s,
-        label="!{sh}",
-        max_output_bytes=max_output_bytes,
-    )
-
-
-def _sub_bash(body: str, *, timeout_s: int, max_output_bytes: int) -> str:
-    return run_capture(
-        ["bash", "-c", body],
-        timeout_s=timeout_s,
-        label="!{bash}",
-        max_output_bytes=max_output_bytes,
-    )
-
-
-def _snippet_dir() -> Path:
-    """Where a snippet's file is written: js's scratch directory, or for a
-    confined directive the directory the jail shows (`Confinement.scratch`)."""
-    confined = _CONFINED.get()
-    return paths.tmp_dir() if confined is None else confined.scratch
-
-
-def _interpreted(label: str, interp_argv, ext: str):
-    """Build a runner: write body to a temp <ext> file, run `interp file`.
-
-    The snippet lives in a temp dir (so it never litters the project), but it
-    RUNS in the invocation cwd (``cwd=None`` inherits it) — a directive that
-    probes the environment must see the directory js was launched from, not the
-    throwaway compile dir. This matches the bare ``!{sh}``/``!{bash}`` runners.
-    """
-    def runner(body: str, *, timeout_s: int, max_output_bytes: int) -> str:
-        with tempfile.TemporaryDirectory(dir=_snippet_dir()) as d:
-            src = Path(d) / f"snippet{ext}"
-            src.write_text(body, encoding="utf-8")
-            return run_capture(
-                [*interp_argv, str(src)],
-                timeout_s=timeout_s,
-                label=label,
-                max_output_bytes=max_output_bytes,
-            )
+def _shell(name: str):
+    """A runner that hands the body to shell ``name``."""
+    def runner(expansion: _Expansion, directive: Directive, body: str) -> str:
+        return expansion.capture(directive, [name, "-c", body], f"!{{{name}}}")
     return runner
 
 
-def _compiled(label: str, compiler: str, ext: str):
-    """Build a runner: write body to temp <ext>, `compiler src -o exe`, run exe.
+def _snippet_dir(expansion: _Expansion) -> tempfile.TemporaryDirectory:
+    """A directory for a snippet's file: in js's scratch directory, or for a
+    confined directive in the one the jail shows (`Confinement.scratch`)."""
+    confined = expansion.confined
+    return tempfile.TemporaryDirectory(dir=paths.tmp_dir() if confined is None else confined.scratch)
 
-    Compilation stays in the temp dir; the built exe RUNS in the invocation cwd
-    (``cwd=None``) so it observes the real working directory, like ``_interpreted``.
-    """
-    def runner(body: str, *, timeout_s: int, max_output_bytes: int) -> str:
-        cc = shutil.which(compiler) or compiler
-        with tempfile.TemporaryDirectory(dir=_snippet_dir()) as d:
+
+def _interpreted(name: str, interpreter: str, ext: str):
+    """A runner that writes the body to a temp <ext> file and runs
+    ``interpreter`` on it."""
+    def runner(expansion: _Expansion, directive: Directive, body: str) -> str:
+        with _snippet_dir(expansion) as d:
             src = Path(d) / f"snippet{ext}"
-            exe = Path(d) / "snippet.out"
             src.write_text(body, encoding="utf-8")
-            run_capture(
-                [cc, str(src), "-o", str(exe)],
-                cwd=d,
-                timeout_s=timeout_s,
-                label=f"{label} compile",
-                max_output_bytes=max_output_bytes,
-                strict=True,
-            )
-            return run_capture(
-                [str(exe)],
-                timeout_s=timeout_s,
-                label=label,
-                max_output_bytes=max_output_bytes,
-            )
+            return expansion.capture(directive, [interpreter, str(src)], f"!{{{name}}}")
     return runner
+
+
+def _sub_c(expansion: _Expansion, directive: Directive, body: str) -> str:
+    """Write the body to a temp .c file, compile it there, run what came out."""
+    with _snippet_dir(expansion) as d:
+        src, exe = Path(d) / "snippet.c", Path(d) / "snippet.out"
+        src.write_text(body, encoding="utf-8")
+        expansion.capture(directive, [shutil.which("cc") or "cc", str(src), "-o", str(exe)], "!{c} compile",
+                          cwd=d, strict=True)
+        return expansion.capture(directive, [str(exe)], "!{c}")
 
 
 # (is_code, runner). Add a language by adding one line here.
 _SUBSYSTEMS: dict = {
     "env": (False, _sub_env),
     "file": (False, _sub_file),
-    "sh": (True, _sub_sh),
-    "bash": (True, _sub_bash),
-    "python": (True, _interpreted("!{python}", [sys.executable], ".py")),
-    "py": (True, _interpreted("!{py}", [sys.executable], ".py")),
-    "node": (True, _interpreted("!{node}", ["node"], ".js")),
-    "js": (True, _interpreted("!{js}", ["node"], ".js")),
-    "c": (True, _compiled("!{c}", "cc", ".c")),
+    "sh": (True, _shell("sh")),
+    "bash": (True, _shell("bash")),
+    "python": (True, _interpreted("python", sys.executable, ".py")),
+    "py": (True, _interpreted("py", sys.executable, ".py")),
+    "node": (True, _interpreted("node", "node", ".js")),
+    "js": (True, _interpreted("js", "node", ".js")),
+    "c": (True, _sub_c),
 }

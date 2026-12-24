@@ -17,8 +17,10 @@ the refusal case hits it.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -66,12 +68,12 @@ class Agents:
     def __init__(self, work: Path) -> None:
         for name, value in SETTINGS.items():
             os.environ[f"JS_{name}"] = value
-        from js import owning_loop, run_assembly, runtime, settings
+        from js import run_assembly, runtime, settings
         from js.config import InvocationSources
         from js.conversation import Conversation
         from js.toolkit import ToolContext, task_jobs
 
-        self.owning_loop, self.R, self.runtime, self.settings = owning_loop, run_assembly, runtime, settings
+        self.R, self.runtime, self.settings = run_assembly, runtime, settings
         self.Conversation, self.ToolContext, self.jobs = Conversation, ToolContext, task_jobs
         self.work = work
         self.log = Path(os.environ["JSMARK_MODEL_LOG"])
@@ -83,10 +85,18 @@ class Agents:
         self.settled = run_assembly.settle_for(run_assembly.PROMPT, cfg, resumed=run_assembly.resume(cfg, None, None))
         self.n = 0
         self.shared: dict = {}
+        # One loop for every turn, as a REPL has: the subagents a turn leaves
+        # running go on on it.
+        self.loop = asyncio.new_event_loop()
+        threading.Thread(target=self.loop.run_forever, name="jsmark loop", daemon=True).start()
+
+    def on_loop(self, coro):
+        return asyncio.run_coroutine_threadsafe(coro, self.loop).result()
 
     def close(self) -> None:
         if self.shared.get("chat") is not None:
             self.stop_all(self.shared["chat"])
+        self.loop.call_soon_threadsafe(self.loop.stop)
 
     def depth_max(self) -> int:
         return int(self.settings.default_value("SUBAGENT_DEPTH_MAX"))
@@ -111,8 +121,7 @@ class Agents:
         text = "jsmark:call b64=" + model_mod.encode(calls)
         started = time.monotonic_ns()
         extra = {"tool_registry": chat.jsmark_registry} if getattr(chat, "jsmark_registry", None) else {}
-        self.owning_loop.run_owning_loop(chat.turn({"role": "user", "content": text},
-                                                   **self.settled.turn_kwargs(**extra)))
+        self.on_loop(chat.turn({"role": "user", "content": text}, **self.settled.turn_kwargs(**extra)))
         ended = time.monotonic_ns()
         results = [m for m in chat.messages if m.get("role") == "tool"]
         return started, ended, str(results[-1].get("content") if results else "")
@@ -137,17 +146,24 @@ class Agents:
 
     def stop_all(self, chat) -> None:
         owner = chat.context.task_owner
-        for job in self.jobs.jobs(owner):
-            if job.running():
-                kill = self.jobs.kill_tree(job)
-                self.jobs.wait_killed(kill, 10)
+
+        async def kill() -> list:
+            return [self.jobs.kill_tree(job) for job in self.jobs.jobs(owner) if job.running()]
+
+        kills = self.on_loop(kill())
+        self.until(lambda: not any(each.remaining() for each in kills), 10)
         self.jobs.forget(owner)
 
-    def wait_all(self, chat, timeout: float = 30) -> None:
-        owner = chat.context.task_owner
+    def until(self, done: Callable[[], bool], timeout: float) -> None:
+        """Wait up to ``timeout`` seconds for ``done``: by looking, which the
+        js of every commit under test allows."""
         deadline = time.monotonic() + timeout
-        for job in self.jobs.jobs(owner):
-            self.jobs.wait(job, max(0.1, deadline - time.monotonic()))
+        while not done() and time.monotonic() < deadline:
+            time.sleep(0.0005)
+
+    def wait_all(self, chat, timeout: float = 30) -> None:
+        jobs = self.jobs.jobs(chat.context.task_owner)
+        self.until(lambda: not any(job.running() for job in jobs), timeout)
 
     def job_handles(self, chat) -> dict[str, str]:
         """task, worker, subtree and finished handles of the chat's jobs."""
@@ -395,8 +411,7 @@ def _failing(ax: Agents) -> tuple[list[float], str]:
     started, _ended, _result = ax.turn(chat, task([worker(ids[0], fail=1)]))
     jobs = ax.jobs.jobs(chat.context.task_owner)
     try:
-        for job in jobs:
-            ax.jobs.wait(job, 30)
+        ax.until(lambda: not any(job.running() for job in jobs), 30)
         ended = time.monotonic_ns()
         states = [w.state for job in jobs for w in job.workers]
         if "error" not in states:

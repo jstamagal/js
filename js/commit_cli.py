@@ -4,16 +4,16 @@ from __future__ import annotations
 
 import contextlib
 import io
-import os
 import shlex
 import shutil
+import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 
 from . import (
     commit_helper,
     messages as msgs,
-    paths as _paths,
+    paths,
     prompt_run,
     run_assembly,
     snippets,
@@ -27,62 +27,43 @@ from .toolkit import ToolContext
 AGENT = "util/commit"
 
 
-def _commit_backup_root() -> Path:
-    return _paths.commit_backups_dir()
+# The snapshots `_snapshot_worktree` keeps in the repository, newest last.
+SNAPSHOTS = "refs/js/snapshots"
+SNAPSHOTS_KEPT = 10
 
 
-def _worktree_patch(repo_dir: Path, commit_helper) -> str:
-    """The unified diff of every tracked uncommitted change.
+def _snapshot_worktree(repo_dir: Path) -> str | None:
+    """Commit all uncommitted work, untracked files included, to a ref of its
+    own before the agent touches the tree, through a copy of the index: the
+    branch, the index and the files stay as they are.
 
-    `git diff HEAD` is staged+unstaged against the last commit. A repo with no
-    commits yet has no HEAD, so fall back to staged+unstaged separately.
+    The commit agent can revert files while splitting commits; a snapshot means
+    any failure path is recoverable: `git restore -s REF -- FILE`. Returns the
+    ref, or None on a clean tree.
     """
-    flags = (*commit_helper._DIFF_FLAGS, "--binary")
-    diff = commit_helper.git("diff", *flags, "HEAD", check=False, repo=repo_dir)
-    if diff.returncode == 0:
-        return diff.stdout
-    staged = commit_helper.git("diff", "--cached", *flags, check=False, repo=repo_dir)
-    unstaged = commit_helper.git("diff", *flags, check=False, repo=repo_dir)
-    return (staged.stdout if staged.returncode == 0 else "") + (unstaged.stdout if unstaged.returncode == 0 else "")
+    def git(*args: str, **options) -> str:
+        return commit_helper.git(*args, repo=repo_dir, **options).stdout.strip()
 
-
-def _prune_commit_backups(root: Path) -> None:
-    dirs = sorted((d for d in root.iterdir() if d.is_dir()), key=lambda p: p.name)
-    for old in dirs[:-10]:
-        shutil.rmtree(old, ignore_errors=True)
-
-
-def _snapshot_worktree(repo_dir: Path) -> Path | None:
-    """Copy all uncommitted work into a timestamped backup before the agent touches the tree.
-
-    The commit agent can revert files while splitting commits; a snapshot means any
-    failure path is recoverable. Returns the backup dir, or None on a clean tree.
-    """
-    import hashlib
-
-
-    patch = _worktree_patch(repo_dir, commit_helper)
-    others = commit_helper.git("ls-files", "--others", "--exclude-standard", "-z", check=False, repo=repo_dir)
-    untracked = [p for p in others.stdout.split("\0") if p] if others.returncode == 0 else []
-    if not patch.strip() and not untracked:
+    index = repo_dir / git("rev-parse", "--git-path", "index")
+    with tempfile.TemporaryDirectory(dir=paths.tmp_dir()) as scratch:
+        env = {"GIT_INDEX_FILE": str(Path(scratch, "index"))}
+        if index.exists():
+            # With its mtime, which git tells a file changed since by.
+            shutil.copy2(index, env["GIT_INDEX_FILE"])
+        # A file git cannot read must not cost the others their snapshot.
+        git("add", "--all", "--ignore-errors", check=False, env=env)
+        tree = git("write-tree", env=env)
+    # A repository with no commits has no HEAD.
+    committed = git("rev-parse", "--quiet", "--verify", "HEAD^{tree}", check=False)
+    if tree == (committed or git("mktree", stdin="")):
         return None
-
-    repo_key = hashlib.sha256(os.fsencode(repo_dir.resolve())).hexdigest()
-    repo_backups = _commit_backup_root() / repo_key
-    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
-    backup_dir = repo_backups / stamp
-    backup_dir.mkdir(parents=True, exist_ok=True)
-    if patch:
-        (backup_dir / "tracked.patch").write_bytes(patch.encode("utf-8", "surrogateescape"))
-    for rel in untracked:
-        dest = backup_dir / "untracked" / rel
-        try:
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(repo_dir / rel, dest, follow_symlinks=False)
-        except OSError:
-            continue  # a vanished/unreadable file must not abort the whole snapshot
-    _prune_commit_backups(repo_backups)
-    return backup_dir
+    js = {f"GIT_{who}_{what}": "js" for who in ("AUTHOR", "COMMITTER") for what in ("NAME", "EMAIL")}
+    commit = git("commit-tree", tree, *(("-p", "HEAD") if committed else ()), "-m", "js --commit snapshot", env=js)
+    ref = f"{SNAPSHOTS}/{datetime.now(UTC):%Y%m%dT%H%M%S%fZ}"
+    git("update-ref", ref, commit)
+    for old in git("for-each-ref", "--format=%(refname)", SNAPSHOTS).splitlines()[:-SNAPSHOTS_KEPT]:
+        git("update-ref", "-d", old)
+    return ref
 
 
 def run_commit(target: str | None,
@@ -114,12 +95,12 @@ def run_commit(target: str | None,
             return 1
 
     try:
-        backup_dir = _snapshot_worktree(target_dir)
+        snapshot = _snapshot_worktree(target_dir)
     except Exception as e:  # noqa: BLE001 — a snapshot failure must never block the commit run
         msgs.warn(msgs.SNAPSHOT_FAILED, error=f"{type(e).__name__}: {e}")
     else:
-        if backup_dir is not None:
-            msgs.say(msgs.SNAPSHOT_SAVED, path=backup_dir)
+        if snapshot is not None:
+            msgs.say(msgs.SNAPSHOT_SAVED, path=snapshot)
 
     survey_out = io.StringIO()
     survey_err = io.StringIO()

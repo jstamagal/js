@@ -207,7 +207,7 @@ def _worker() -> int:
     with open(os.devnull, "rb") as null:
         os.dup2(null.fileno(), 0)
         request = json.loads(next(decisions))
-        sys.stdin = io.StringIO(request["prompt"])
+        sys.stdin = io.TextIOWrapper(io.BytesIO(request["prompt"].encode("utf-8", "replace")), encoding="utf-8")
         lock = threading.Lock()
         # The server's lines after the request: a steer at any time, an
         # approval decision after each approval asked for.

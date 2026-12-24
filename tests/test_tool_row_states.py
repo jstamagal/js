@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import re
 import shlex
+import shutil
 import subprocess
 from types import SimpleNamespace
 
@@ -185,7 +186,7 @@ def _outcome(command: str, result, **answers) -> outcome.Outcome:
 ])
 @pytest.mark.parametrize("program", ["bash", "zsh"])
 def test_a_shell_call_comes_out_by_its_command_and_the_model_sees_only_the_exit(tmp_path, command, state, program):
-    if shell._resolve_shell(program) is None:
+    if shutil.which(program) is None:
         pytest.skip(f"{program} is unavailable")
     context = ToolContext(cwd=tmp_path)
     context.shell_program = program
@@ -206,7 +207,7 @@ def test_a_shell_call_comes_out_by_its_command_and_the_model_sees_only_the_exit(
 ])
 @pytest.mark.parametrize("program", ["bash", "zsh"])
 def test_a_command_that_prints_and_exits_with_an_answer_comes_out_no(tmp_path, command, state, program):
-    if shell._resolve_shell(program) is None:
+    if shutil.which(program) is None:
         pytest.skip(f"{program} is unavailable")
     (tmp_path / "a").write_text("a\n")
     (tmp_path / "a.txt").write_text("a\n")
@@ -224,7 +225,7 @@ def test_a_command_that_prints_and_exits_with_an_answer_comes_out_no(tmp_path, c
 ])
 def test_a_pipeline_reports_the_exit_and_merged_output_the_shell_gives(tmp_path, program, operator, pipeline,
                                                                        code, state):
-    shell_path = shell._resolve_shell(program)
+    shell_path = shutil.which(program)
     if shell_path is None:
         pytest.skip(f"{program} is unavailable")
     command = pipeline.format(pipe=operator)
@@ -250,7 +251,7 @@ def test_a_pipeline_reports_the_exit_and_merged_output_the_shell_gives(tmp_path,
     ("printf x | grep absent | head", outcome.OK, 0),
 ])
 def test_a_pipeline_answer_comes_from_its_last_stage(tmp_path, program, command, state, code):
-    if shell._resolve_shell(program) is None:
+    if shutil.which(program) is None:
         pytest.skip(f"{program} is unavailable")
     context = ToolContext(cwd=tmp_path, shell_program=program)
     result = shell.shell(command, context=context)
@@ -275,7 +276,7 @@ def test_shell_tool_preserves_pipeline_execution(tmp_path, command):
 
 @pytest.mark.parametrize("program", ["bash", "zsh"])
 def test_classified_pipeline_preserves_stdout_and_runs_once(tmp_path, program):
-    shell_path = shell._resolve_shell(program)
+    shell_path = shutil.which(program)
     if shell_path is None:
         pytest.skip(f"{program} is unavailable")
     context = ToolContext(cwd=tmp_path, shell_program=program)

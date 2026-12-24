@@ -1,11 +1,11 @@
-"""A coroutine run to its end on an event loop of its own, with the SDK's asyncgen-teardown noise filtered from that loop's exception handler."""
+"""An event loop of a sync caller's own, for one coroutine or several, with the SDK's asyncgen-teardown noise filtered from that loop's exception handler."""
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from typing import Any
 
 # The loop's own teardown protocol, not anybody's failure. `shutdown_asyncgens`
@@ -60,8 +60,11 @@ def _asyncgen_shutdown_filter(previous: Callable[..., None] | None) -> Callable[
     return handler
 
 
-def run_owning_loop(coro: Any) -> Any:
-    """``asyncio.run(coro)``, minus one upstream traceback on the way out.
+@contextlib.contextmanager
+def owned_loop() -> Iterator[asyncio.Runner]:
+    """An event loop of the caller's own, for all the coroutines it runs on
+    it; what still runs when the block ends is cancelled. `asyncio.Runner`,
+    minus one upstream traceback on the way out.
 
     A completed turn used to print a `RuntimeError` traceback after its own
     telemetry line, because `asyncio.run`'s last act is `shutdown_asyncgens()`
@@ -75,7 +78,7 @@ def run_owning_loop(coro: Any) -> Any:
     """
     runner = asyncio.Runner()
     try:
-        return runner.run(coro)
+        yield runner
     finally:
         # The model calls' shared HTTP clients die with this loop; close their
         # connections on it. Only a process that made a model call has them.
@@ -85,3 +88,9 @@ def run_owning_loop(coro: Any) -> Any:
                 runner.run(model_client.close_shared_http_clients())
         install_asyncgen_shutdown_filter(runner.get_loop())
         runner.close()
+
+
+def run_owning_loop(coro: Any) -> Any:
+    """``asyncio.run(coro)`` on an `owned_loop`."""
+    with owned_loop() as runner:
+        return runner.run(coro)

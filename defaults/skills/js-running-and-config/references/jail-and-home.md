@@ -23,6 +23,8 @@ jail).
 
 - **Under bubblewrap**: every tool that starts a process — `shell`, the
   Python kernel (and the toolbox on it), `terminal`, `pi_bash`,
+  the browsers of `browse` and `browser_probe` (the latter with the GPU:
+  `/dev/dri`, and `/sys` read-only),
   MCP stdio servers (one that cannot start in the jail is off
   for the run, and its `tool_discovery` entry says why in one line).
 - **Path-checked** (no bwrap; a path outside is one `ERROR: … is outside the
@@ -32,7 +34,7 @@ jail).
 - **Not jailed**: MCP HTTP servers (js does not start them; a jailed agent
   reaches one over the shared network), `exec` and `on` hooks, inline prompt
   directives and envctx (they run while the prompt is built), the commit
-  helper's git, `browser_probe`'s Chromium.
+  helper's git.
 - File tools see less than the shell: DIR, binds, the private tmp, spilled
   tool results and PATH dirs. `read /etc/passwd` is refused while
   `shell cat /etc/passwd` works (the system is read-only, not hidden).
@@ -136,10 +138,12 @@ prompt at the jail. `%%JS_WORK%%` names a directory the jail cannot show.
 
 - Subagents run in-process: same jail, same binds, the parent's cwd; every
   `on_context` setting (JAIL_* included) is inherited.
-- **Resume re-jails only through the picker** (bare `js --session`, or a
-  REPL `/session` switch). `--session NAME`, `--last` and the printed
-  `Continue:` line carry no `-C`: add `-C DIR` again. `JAIL_BIND` is re-read
-  from DIR's settings; `/jail add` binds return only under the same jail root.
+- **A chat started under `-C` is resumed in its jail**, however it is named:
+  the picker, `--session`, `--last`, `--session-key`, `JS_SESSION` (also from a
+  `.env`) or a REPL `/session` switch. `-C` on the command line wins. The
+  `Continue:` line names it too. `JAIL_BIND` is re-read from DIR's settings;
+  `/jail add` binds return only under the same jail root.
+- `%%LOOP%%` and `--loop` repeats run in the jail of the run before them.
 - Sessions are filed under DIR's project: `var/sessions/<slug of DIR's root>/`.
 - The jail tests (`tests/test_jail.py`) cannot run inside a jail: nested
   bwrap is skipped.
@@ -169,7 +173,7 @@ every Continue line.
     log/                logs that belong to no chat (kill.log, board.log, schedule/)
     cache/              rebuildable: models-cache.json, modelsdotdev/, images/<sha256>,
                         agents/<agent>/{latest.json,run.lock}, jail/<pid>-…/, sessions.sqlite
-    lib/                commit-backups/, notes/, probes/
+    lib/                notes/, probes/
     archive/            js rotate / js cleanup output
   tmp/                  scratch; top-level entries older than TMP_AGE_MAX (86400 s) removed at start
   home/<agent>/<chat>/  the chat's workspace = $JS_WORK (made when named)

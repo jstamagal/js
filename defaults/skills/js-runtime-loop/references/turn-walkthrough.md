@@ -273,12 +273,12 @@ transcript, it is the loop, not the operator.
 | Mid-batch | results of calls that finished (`DispatchProgress.records`), capped and appended in `_record_tool_results`'s `finally` | queued calls (never started), plus orphan markers for them |
 | Waiting on approval | — | pending decisions cancelled |
 
-How a running sync call is stopped: `turn_dispatch._interrupt_inflight` cancels
-approval, then calls `python_kernel.interrupt_inflight`,
-`shell.interrupt_inflight` (kills the command's process tree, re-signalled every
-50 ms until the call returns) and `file_search.interrupt_inflight`. The loop
-waits on the shielded worker future, so the batch is drained before the
-cancellation goes up.
+How a running sync call is stopped: `dispatch_batch` cancels approval, then
+calls `context.stops.stop()`, which ends every wait a tool registered with
+`context.stoppable(stop)` (kills a command's process tree, SIGINTs a kernel
+cell, shuts an HTTP connection; `shell` `wait` only stops waiting) and each one
+begun afterwards as it begins. The loop waits on the shielded worker future, so
+the batch is drained before the cancellation goes up.
 
 REPL `_do_turn` on CancelledError:
 - emits the `cancel` event
@@ -294,7 +294,7 @@ job and drops the queued lines **and the steer inbox**.
 |---|---|---|
 | REPL | `_supervised_turn.take_steer` | `STEER_MODE now`: lines typed mid-turn (joined, skill-expanded, attachments built), plus finished background-task notes |
 | `-p` | `prompt_run` `finished_tasks` (`turn_kwargs.setdefault("steer", ...)`) | finished background-task notes |
-| Subagent (no `steered` flag) | its window's steer and its job worker's steer, joined by `subagents._joined_steer` | lines typed in the subagent's window, messages sent to the worker |
+| Subagent (no `steered` flag) | its window's lines, its inbox and its tasks' results, read together by the `steer` of `subagents._run_one_task_async` | lines typed in the subagent's window, messages sent to the worker |
 | Swarm | `swarm` member `steer` | its bus inbox, rendered as one steered message |
 | ACP | `PromptClient.steer` in the js child (`prompt_run`); the parent's `acp_turn.TurnInput.steer` writes it to the child's stdin | a prompt that arrives within `ACP_STEER_TIMEOUT` after a `cancel` |
 
@@ -305,7 +305,8 @@ leftover lines run as the next message.
 
 ## Threads and loops
 
-- One event loop per front end. `-p` and `--bench` use `owning_loop.run_owning_loop(coro)`, which
+- One event loop per front end. `-p` holds one `owning_loop.owned_loop()` for all its turns and the
+  subagents they start; `--bench` uses `owning_loop.run_owning_loop(coro)` per run. Either
   is `asyncio.Runner`, then `model_client.close_shared_http_clients()` on that
   loop, then a filter for the SDK's asyncgen-shutdown noise.
 - The REPL sets a 32-thread default executor (`js-dispatch`) for commands and

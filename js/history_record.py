@@ -411,6 +411,25 @@ def opens_turn(message: dict) -> bool:
     return message.get("role") == "user" and not message.get("steered") and not message.get("resume_nudge")
 
 
+def turn_answer(messages: list[dict]) -> str:
+    """The answer of the turn that ended ``messages``: the text of its last
+    assistant message, after the text of each one before it that the output
+    cap cut short. "" when they have none."""
+    parts: list[str] = []
+    resumed = True
+    for message in reversed(messages):
+        role = message.get("role")
+        if role == "assistant" and resumed:
+            content = message.get("content")
+            parts.append(content if isinstance(content, str) else "")
+            resumed = False
+        elif message.get("resume_nudge"):
+            resumed = True
+        elif role == "user" or parts:
+            break
+    return "".join(reversed(parts))
+
+
 def restart_thinking_turn(messages: list[dict], *, require_tool_calls: bool) -> int:
     """Recast an unrestorable assistant turn as user context with completed results.
 

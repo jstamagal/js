@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 import re
@@ -16,6 +17,7 @@ import yaml
 
 from . import messages as msgs, output, paths, snippets
 from .cli_options import current
+from .toolkit import policy
 
 # A name outside this set is unusable (it lands in ids, tags and /skill
 # lines), so the skill is skipped.
@@ -72,9 +74,8 @@ class SkillMetadata:
                 if any(fnmatchcase(part, pattern) for part in parts):
                     return True
                 continue
-            for end in range(1, len(parts) + 1):
-                if _glob_match(parts[:end], tuple(pattern.split("/"))):
-                    return True
+            if _glob_match(parts, (*pattern.split("/"), "**")):
+                return True
         return False
 
 
@@ -196,7 +197,7 @@ def load_skill(
     if metadata is None or not (metadata.model_invocable or user):
         return None
     text = metadata.path.read_text(encoding="utf-8", errors="replace")
-    _, body, _ = _split_frontmatter(text)
+    _, body = _split_frontmatter(text)
     activation = ToolActivationResult()
     activate = getattr(tool_registry, "activate_tools", None)
     if metadata.tools and callable(activate):
@@ -272,23 +273,15 @@ def _glob_match(parts: tuple[str, ...], pattern: tuple[str, ...]) -> bool:
 
     Dynamic programming over (parts index, pattern index): ``**`` may consume
     any number of components, so naive recursion is exponential in repeated
-    ``**``; the memo keeps every (i, j) pair to one evaluation.
+    ``**``; the cache keeps every (i, j) pair to one evaluation.
     """
-    memo: dict[tuple[int, int], bool] = {}
-
+    @functools.cache
     def match(i: int, j: int) -> bool:
-        key = (i, j)
-        hit = memo.get(key)
-        if hit is not None:
-            return hit
         if j == len(pattern):
-            result = i == len(parts)
-        elif pattern[j] == "**":
-            result = any(match(k, j + 1) for k in range(i, len(parts) + 1))
-        else:
-            result = i < len(parts) and fnmatchcase(parts[i], pattern[j]) and match(i + 1, j + 1)
-        memo[key] = result
-        return result
+            return i == len(parts)
+        if pattern[j] == "**":
+            return any(match(k, j + 1) for k in range(i, len(parts) + 1))
+        return i < len(parts) and fnmatchcase(parts[i], pattern[j]) and match(i + 1, j + 1)
 
     return match(0, 0)
 
@@ -386,7 +379,7 @@ def _indexed(path: Path, source: str) -> SkillMetadata:
 
 def _index_skill(path: Path, source: str) -> SkillMetadata:
     text = path.read_text(encoding="utf-8", errors="replace")
-    manifest, body, _ = _split_frontmatter(text)
+    manifest, body = _split_frontmatter(text)
     derived_name = path.parent.name
     name = _string_field(manifest, "name") or derived_name
     _validate_name(name)
@@ -411,31 +404,28 @@ def _index_skill(path: Path, source: str) -> SkillMetadata:
     )
 
 
-def _split_frontmatter(text: str) -> tuple[dict[str, Any], str, int]:
-    offset = int(text.startswith("\ufeff"))
-    text = text[offset:]
+def _split_frontmatter(text: str) -> tuple[dict[str, Any], str]:
+    text = text.removeprefix("\ufeff")
     if not text.startswith("---") or text[:4] not in {"---\n", "---\r"}:
-        return {}, text, offset
+        return {}, text
     match = re.search(r"\r?\n---[ \t]*(?:\r?\n|$)", text[3:])
     if match is None:
         raise ValueError(msgs.SKILL_FRONTMATTER_FRONTMATTER_IS_MISSING_A_CLOSING.format())
-    start = 3 + match.start()
-    end = 3 + match.end()
-    yaml_text = text[text.find("\n") + 1:start]
+    yaml_text = text[text.find("\n") + 1:3 + match.start()]
     try:
-        manifest = yaml.safe_load(yaml_text) if yaml_text.strip() else {}
+        manifest = policy.load_yaml(yaml_text) if yaml_text.strip() else {}
     except yaml.YAMLError as exc:
         # Installed skills use plain descriptions with colons and unquoted
         # path globs. Quote those scalar values before retrying YAML.
         try:
-            manifest = yaml.safe_load(_quote_plain_description(_quote_path_globs(yaml_text)))
+            manifest = policy.load_yaml(_quote_plain_description(_quote_path_globs(yaml_text)))
         except yaml.YAMLError:
             raise ValueError(msgs.SKILL_FRONTMATTER_INVALID_YAML_FRONTMATTER.format(value=_yaml_problem(exc))) from exc
     if manifest is None:
         manifest = {}
     if not isinstance(manifest, dict):
         raise ValueError(msgs.SKILL_FRONTMATTER_FRONTMATTER_MUST_BE_A_MAPPING.format())
-    return manifest, text[end:], end + offset
+    return manifest, text[3 + match.end():]
 
 
 def _quote_plain_description(yaml_text: str) -> str:

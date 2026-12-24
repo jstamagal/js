@@ -53,6 +53,7 @@ def ran(monkeypatch, tmp_path):
     (["--list-sessions", "--json", "--last"], "list-sessions", 0),
     (["--list-sessions", "--json", "-s", "named"], msgs.LIST_EXCLUSIVE, 2),
     (["--last", "-s", "named"], msgs.LAST_WITH_SESSION, 2),
+    (["--last", "--session-key", "k"], msgs.LAST_WITH_SESSION, 2),
     (["--last", "--list-agents"], msgs.NO_PREVIOUS_SESSION, 2),
     (["--list-agents", "--login", "deepseek"], ("login", "deepseek"), 0),
     (["--list-agents", "--login"], ("login",), 0),

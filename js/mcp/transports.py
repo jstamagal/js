@@ -13,7 +13,7 @@ from typing import Any
 
 import httpx2
 
-from ..capped_process import _session_members, _signal_tree
+from ..capped_process import _signal_tree, session_members
 from .client import LATEST_PROTOCOL_VERSION, TransportError
 
 # Takes a server's command line and its configured environment values and
@@ -137,7 +137,7 @@ class StdioTransport:
                 with contextlib.suppress(ProcessLookupError):
                     process.terminate()
                 await self._exits(process, self._terminate_timeout)
-            if process.returncode is None or _session_members(process.pid):
+            if process.returncode is None or session_members(process.pid):
                 _signal_tree(process._transport.get_extra_info("subprocess"))
             # A helper that left the session can still hold the pipes.
             process._transport.close()

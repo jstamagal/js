@@ -105,7 +105,12 @@ def test_a_worker_says_on_its_board_how_it_ended(tmp_path):
     async def answer(_idx, _item):
         return "All green.\nDetails follow."
 
-    assert asyncio.run(worker.run(answer, 0, None)) == "All green.\nDetails follow."
+    async def ended() -> str:
+        worker.started_as(asyncio.create_task(worker.run(answer, 0, None)))
+        await task_jobs.wait_async(worker, 5)
+        return worker.answer()
+
+    assert asyncio.run(ended()) == "All green.\nDetails follow."
     [line] = [swarm.Msg.loads(raw) for raw in main.room.log.read_text().splitlines()]
     assert (line.sender, line.kind, line.delivered) == ("t1.1", board.RESULT, False)
     assert line.body.startswith("finished after ") and line.body.endswith(": All green.")

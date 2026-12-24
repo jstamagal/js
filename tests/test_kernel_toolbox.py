@@ -792,7 +792,8 @@ def test_a_cell_abandoned_by_a_cancelled_turn_leaves_the_kernel_idle(ctx):
         time.sleep(0.05)
     assert python_kernel.busy_handle(ctx.kernel_session) is not None
 
-    assert python_kernel.interrupt_inflight(ctx) is True
+    ctx.stops.stop()
+    ctx.stops.rearm()
 
     worker.join(30)
     assert not worker.is_alive()
@@ -829,11 +830,14 @@ def test_an_interrupt_sent_before_the_kernel_starts_the_cell_still_stops_it(ctx)
     assert not blocker.finished
     target = session.submit("import time\ntime.sleep(30)")
 
-    assert python_kernel.interrupt_inflight(ctx) is True
-    (Path(ctx.cwd) / "gate").touch()
-
     started = time.monotonic()
-    python_kernel.collect_until(session, target, started + 20)
+    waiting = threading.Thread(target=python_kernel.collect_until, args=(session, target, started + 20))
+    waiting.start()
+    while not session.stops.waiting_on():
+        time.sleep(0.01)
+    ctx.stops.stop()
+    (Path(ctx.cwd) / "gate").touch()
+    waiting.join()
     assert target.finished
     assert time.monotonic() - started < 15
     assert all(m["content"].get("ename") == "KeyboardInterrupt"

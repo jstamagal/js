@@ -24,10 +24,13 @@ import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from .. import messages as msgs, paths, session_store, snippets
 from .task_jobs import task_label
+
+if TYPE_CHECKING:
+    from .core import ToolContext
 
 # The line a task call's result starts a job with.
 _STARTED = re.compile(r"task (t\d+) started: \d+ subagents? of agent `([^`]+)` \(([^)]*)\)")
@@ -273,14 +276,14 @@ def interrupted(session_file: Path) -> list[Interrupted]:
     return kept
 
 
-def adopt(session_file: Path, owner: str) -> list:
+def adopt(session_file: Path, context: ToolContext) -> list:
     """The subagents ``session_file``'s chat left mid-turn, as interrupted
-    workers of ``owner``'s task tree (`task_jobs.adopt_interrupted`)."""
+    workers of ``context``'s task tree (`task_jobs.adopt_interrupted`)."""
     from . import task_jobs
 
     if Path(session_file) == Path(os.devnull):
         return []
-    return task_jobs.adopt_interrupted(interrupted(Path(session_file)), owner)
+    return task_jobs.adopt_interrupted(interrupted(Path(session_file)), context)
 
 
 def _folder(worker: Any) -> str:

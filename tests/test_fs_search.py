@@ -49,7 +49,7 @@ def test_rg_stream_drains_large_walk_diagnostics_without_losing_hits():
         "print('match.txt:1:needle'); sys.exit(2)"
     )
     lines, code, stderr, timed_out = file_search._rg_stream(
-        [sys.executable, "-c", script], want=100, timeout=2,
+        [sys.executable, "-c", script], want=100, timeout=2, context=ToolContext(),
     )
 
     assert not timed_out

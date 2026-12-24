@@ -10,8 +10,9 @@ import sys
 import tempfile
 import time
 from collections.abc import Callable, Iterable
+from pathlib import Path
 
-from . import command_line, messages as msgs, settings as _settings, snippets
+from . import command_line, jail, messages as msgs, settings as _settings, snippets
 from .capped_process import descendants
 
 _DURATION = re.compile(r"([1-9][0-9]*)([mMhH])\Z")
@@ -23,6 +24,8 @@ HALT_EXIT = 76
 CONTROL_EXITS = (LOOP_EXIT, HALT_EXIT)
 # Set in the environment of a run the controller starts. That run takes it out
 # of its environment as it starts, so the commands it runs do not inherit it.
+# Its value is the file the run writes the root of its jail to when it ends
+# on LOOP, or `_FRESH_CHILD` for a repeat that was given its -C.
 _CHILD_ENV = "JS_LOOP_CHILD"
 _FRESH_CHILD = "fresh"
 _child_mode: str | None = None
@@ -40,10 +43,14 @@ def clear_session_env() -> None:
         os.environ.pop("JS_SESSION", None)
 
 
-def _fresh_argv(argv: list[str], *, lock_held: bool = False) -> list[str]:
-    fresh = []
+def _fresh_argv(argv: list[str], jail_root: str, *, lock_held: bool = False) -> list[str]:
+    """``argv`` for a repeat in a chat of its own, in the jail at ``jail_root``
+    that the run before it was in ("" for none). A resumed chat has its jail
+    from its own record, and a relative -C DIR was read somewhere else."""
+    fresh = ["-C", jail_root] if jail_root else []
     for arg in command_line.read(argv):
-        if arg.dest in ("session", "session_key", "last") or (lock_held and arg.dest == "lock"):
+        if (arg.dest in ("session", "session_key", "last") or (jail_root and arg.dest == "cd")
+                or (lock_held and arg.dest == "lock")):
             continue
         if arg.dest == "last_prompt":
             fresh.append("--prompt=" + (arg.value if arg.value is not None else "-"))
@@ -61,12 +68,18 @@ def after_run(code: int, argv: list[str], *, bench: list[str] | None, prompt: st
     runs for as long as each one ends on LOOP. Each repeat opens a session of
     its own and reads ``stdin``, what the run read from its stdin. ``relay``
     takes the stdout lines of each repeat."""
-    if code not in CONTROL_EXITS or _child_mode is not None:
+    if code not in CONTROL_EXITS:
+        return code
+    active = jail.active()
+    jail_root = "" if active is None else str(active.root)
+    if _child_mode is not None:
+        if code == LOOP_EXIT and _child_mode != _FRESH_CHILD and jail_root:
+            Path(_child_mode).write_text(jail_root, encoding="utf-8", errors="surrogateescape")
         return code
     if code == HALT_EXIT:
         return 0
     # This process keeps its agent lock while it controls the repeats.
-    fresh = _fresh_argv(argv, lock_held=True)
+    fresh = _fresh_argv(argv, jail_root, lock_held=True)
     return run(fresh, "", bench=bench, prompt=prompt, settings=settings(), while_looping=True,
                stdin_data=stdin, relay=relay)
 
@@ -137,7 +150,8 @@ def run(argv: list[str], limit: str, *, bench: list[str] | None, prompt: str | N
     if (prompt is None and bench is None and not stdin_data and not while_looping
             and "--commit" not in args):
         args += ["-p", snippets.render("fresh-session")]
-    env = {**os.environ, _CHILD_ENV: "1"}
+    told = tempfile.NamedTemporaryFile(prefix="js-loop-", encoding="utf-8", errors="surrogateescape", mode="r")
+    env = {**os.environ, _CHILD_ENV: told.name}
     if while_looping:
         env.pop("JS_SESSION", None)
         env[_CHILD_ENV] = _FRESH_CHILD
@@ -192,7 +206,7 @@ def run(argv: list[str], limit: str, *, bench: list[str] | None, prompt: str | N
                 return 0
             if code in (0, LOOP_EXIT):
                 if code == LOOP_EXIT and env[_CHILD_ENV] != _FRESH_CHILD:
-                    args = _fresh_argv(args)
+                    args = _fresh_argv(args, told.read())
                     env.pop("JS_SESSION", None)
                     env[_CHILD_ENV] = _FRESH_CHILD
                 completed += 1

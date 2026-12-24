@@ -33,7 +33,7 @@ def work(tmp_path, monkeypatch):
     directory.mkdir()
     monkeypatch.chdir(directory)
     monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
-    monkeypatch.setattr(sys, "stdin", io.StringIO(""))
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO()))
     return directory
 
 
@@ -130,7 +130,7 @@ def test_the_system_prompt_is_the_one_the_repl_sends(agent, monkeypatch, capsys)
     assert cli.main(["--agent", "probe", "-n", *ROUTE]) == 0
     capsys.readouterr()
 
-    monkeypatch.setattr(sys, "stdin", io.StringIO(""))
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO()))
     record = _expanded(capsys, "--agent", "probe", *ROUTE)
     assert record["mode"] == "repl"
     assert record["system"] == systems[0]

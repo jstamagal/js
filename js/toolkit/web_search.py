@@ -17,14 +17,15 @@ import json
 import re
 import socket
 import subprocess
-import threading
+import tempfile
 import urllib.parse
 import urllib.request
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
 from .. import logins as _logins, settings as _settings
-from ..capped_process import run_capped
+from ..capped_process import CappedProcessResult, run_capped
 from ..tool_binaries import resolve_binary
 from .core import Tool, ToolContext
 from .descriptions import load_description, load_parameter_description
@@ -32,55 +33,101 @@ from .presentation import Presentation
 from .results import truncate
 from .sanitize import int_or_default, text_or_default
 
-# The connections of each HTTP request running now, keyed by id() of the
-# ToolContext that made it; a cancelled turn shuts them down (see
-# interrupt_inflight).
-_RUNNING: dict[int, list[list[http.client.HTTPConnection]]] = {}
-_RUNNING_LOCK = threading.Lock()
+# A header that carries a credential, by its name.
+_CREDENTIAL_HEADER = re.compile(r"auth|cookie|token|key|secret|credential", re.IGNORECASE)
 
 
-def interrupt_inflight(context: Any) -> int:
-    """Abort the HTTP requests of the search calls running on ``context``.
-
-    The runtime calls this on the event loop when the turn running the call is
-    cancelled. The worker thread cannot be cancelled; shutting the request's
-    socket down makes it fail now, so the call returns its ERROR instead of
-    waiting out its timeout. Returns how many requests were reached.
-    """
-    with _RUNNING_LOCK:
-        requests = list(_RUNNING.get(id(context), ()))
-    for connections in requests:
-        for connection in list(connections):
-            sock = connection.sock
-            if sock is not None:
-                with contextlib.suppress(OSError):  # closed already
-                    socket.socket.shutdown(sock, socket.SHUT_RDWR)
-    return len(requests)
+def credentials(headers: Mapping[str, str]) -> set[str]:
+    """The names in ``headers`` that carry a credential."""
+    return {name for name in headers if _CREDENTIAL_HEADER.search(name)}
 
 
-class _Keeping(urllib.request.HTTPHandler, urllib.request.HTTPSHandler):
-    """Opens http and https URLs, keeping each connection in ``connections``."""
+def same_server(url: str, other: str) -> bool:
+    """Whether credentials sent to ``url`` may go to ``other``: the same
+    scheme, host and port, or the https of a plain http host."""
+    (scheme, host, port), there = (
+        (part.scheme, part.hostname, part.port or {"http": 80, "https": 443}.get(part.scheme))
+        for part in map(urllib.parse.urlsplit, (url, other)))
+    return there in ((scheme, host, port), ("https", host, 443 if port == 80 else port))
 
-    def __init__(self, connections: list[http.client.HTTPConnection]):
+
+class Connections(urllib.request.HTTPHandler, urllib.request.HTTPSHandler, urllib.request.HTTPRedirectHandler):
+    """Opens the http and https URLs of one tool call on connections `stop`
+    can end from another thread, whether they are connecting, in the TLS
+    handshake or waiting for the server. A redirect to another server leaves
+    the request's credentials behind."""
+
+    def __init__(self) -> None:
         super().__init__()
-        self.connections = connections
+        self.stopped = False
+        # A second handle on each socket: the connection's own changes hands
+        # when TLS wraps it.
+        self._sockets: list[socket.socket] = []
 
-    def _keep(self, cls: type[http.client.HTTPConnection]) -> Any:
+    def _connect(self, address: tuple[str, int], timeout: Any = None, _source: Any = None) -> socket.socket:
+        """`socket.create_connection`, each socket kept before it connects."""
+        error = OSError("getaddrinfo returns an empty list")
+        for family, kind, proto, _name, target in socket.getaddrinfo(*address, type=socket.SOCK_STREAM):
+            sock = socket.socket(family, kind, proto)
+            self._sockets.append(sock.dup())
+            try:
+                if self.stopped:
+                    raise OSError("cancelled")
+                sock.settimeout(timeout)
+                sock.connect(target)
+                return sock
+            except OSError as exc:
+                error = exc
+                sock.close()
+        raise error
+
+    def _opened(self, cls: type[http.client.HTTPConnection]) -> Any:
         def connection(*args: Any, **kwargs: Any) -> http.client.HTTPConnection:
-            self.connections.append(made := cls(*args, **kwargs))
+            made = cls(*args, **kwargs)
+            made._create_connection = self._connect
             return made
         return connection
 
     def http_open(self, req: urllib.request.Request) -> Any:
-        return self.do_open(self._keep(http.client.HTTPConnection), req)
+        return self.do_open(self._opened(http.client.HTTPConnection), req)
 
     def https_open(self, req: urllib.request.Request) -> Any:
-        return self.do_open(self._keep(http.client.HTTPSConnection), req, context=self._context)
+        return self.do_open(self._opened(http.client.HTTPSConnection), req, context=self._context)
+
+    def redirect_request(self, req: urllib.request.Request, fp: Any, code: int, msg: str, headers: Any,
+                         newurl: str) -> urllib.request.Request | None:
+        new = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new is not None and not same_server(req.full_url, newurl):
+            for name in credentials(new.headers):
+                del new.headers[name]
+        return new
+
+    def stop(self) -> None:
+        """Shut every connection down, and each opened from now on."""
+        self.stopped = True
+        for sock in list(self._sockets):
+            with contextlib.suppress(OSError):  # not connected yet, or no longer
+                sock.shutdown(socket.SHUT_RDWR)
+
+    def close(self) -> None:
+        for sock in self._sockets:
+            sock.close()
 
 
-def _urlopen(request: urllib.request.Request, timeout: float) -> Any:
-    """`urlopen`, keeping the connections it opens in ``request.connections``."""
-    return urllib.request.build_opener(_Keeping(request.connections)).open(request, timeout=timeout)
+@contextlib.contextmanager
+def connections(context: ToolContext) -> Iterator[Connections]:
+    """The connections of one tool call, stopped when its turn is cancelled."""
+    made = Connections()
+    try:
+        with context.stoppable(made.stop):
+            yield made
+    finally:
+        made.close()
+
+
+def urlopen(request: urllib.request.Request, timeout: float, opened: Connections) -> Any:
+    """`urllib.request.urlopen` on ``opened``."""
+    return urllib.request.build_opener(opened).open(request, timeout=timeout)
 
 
 def _http_body(
@@ -96,10 +143,7 @@ def _http_body(
 ) -> bytes | str:
     """Fetch a response body, or an ERROR string with ``secrets`` taken out.
     ``retry_without_auth`` asks once more without the Authorization header
-    when the server refuses the key (401, 403).
-
-    The request's connections are kept under ``context`` while it runs, so a
-    cancelled turn can abort it (`interrupt_inflight`)."""
+    when the server refuses the key (401, 403)."""
     data = None
     all_headers = {"User-Agent": context.user_agent, **(headers or {})}
     if payload is not None:
@@ -111,15 +155,11 @@ def _http_body(
             detail = detail.replace(secret, "[REDACTED]")
         return detail
 
-    key, connections = id(context), []
-    with _RUNNING_LOCK:
-        _RUNNING.setdefault(key, []).append(connections)
-    try:
+    with connections(context) as opened:
         while True:
             req = urllib.request.Request(url, data=data, headers=all_headers, method=method)
-            req.connections = connections
             try:
-                with _urlopen(req, timeout) as resp:
+                with urlopen(req, timeout, opened) as resp:
                     return resp.read()
             except urllib.error.HTTPError as exc:
                 if retry_without_auth and exc.code in (401, 403) and "Authorization" in all_headers:
@@ -130,13 +170,7 @@ def _http_body(
                     detail = redacted(exc.read().decode("utf-8", errors="replace"))
                 return f"ERROR: HTTP {exc.code} from {urllib.parse.urlparse(url).netloc}: {detail[:200]}"
             except Exception as exc:  # noqa: BLE001
-                return f"ERROR: {type(exc).__name__}: {redacted(str(exc))}"
-    finally:
-        with _RUNNING_LOCK:
-            running = _RUNNING.get(key, [])
-            running.remove(connections)
-            if not running:
-                _RUNNING.pop(key, None)
+                return "ERROR: cancelled" if opened.stopped else f"ERROR: {type(exc).__name__}: {redacted(str(exc))}"
 
 
 def _http_json(url: str, **request: Any) -> dict[str, Any] | str:
@@ -515,7 +549,14 @@ def absolutize(markdown: str, base_url: str) -> str:
     return _MD_LINKED_IMAGE.sub(_fix, _MD_LINK.sub(_fix, markdown))
 
 
-def _obscura_status(binary: str, url: str, timeout: float, context: ToolContext | None = None) -> int | None:
+def _obscura(argv: list[str], context: ToolContext, **options: Any) -> CappedProcessResult:
+    """Run obscura as every tool's command runs: under `js -C` in the jail,
+    so a file:// page, and what it reads, is what the jail shows. Its worker
+    program is beside it."""
+    return run_capped(argv, context, cwd=str(context.cwd), extra_ro=(Path(argv[0]).parent,), **options)
+
+
+def _obscura_status(binary: str, url: str, timeout: float, context: ToolContext) -> int | None:
     """The HTTP status browse is about to render, asked with the same identity
     that will render it.
 
@@ -550,12 +591,13 @@ def _obscura_status(binary: str, url: str, timeout: float, context: ToolContext 
         argv.append("--allow-private-network")
     argv += ["fetch", "--file", "-", "--timeout", str(max(1, int(timeout)))]
     try:
-        proc = subprocess.run(
-            argv, input=f"{url}\n", capture_output=True, text=True, timeout=timeout + 5
-        )
+        with tempfile.TemporaryFile() as urls:
+            urls.write(f"{url}\n".encode())
+            urls.seek(0)
+            done = _obscura(argv, context, timeout=timeout + 5, cap=65536, stdin=urls)
     except Exception:  # noqa: BLE001 -- missing binary, timeout, anything
         return None
-    for line in reversed(proc.stdout.splitlines()):
+    for line in reversed(done.stdout.decode("utf-8", errors="replace").splitlines()):
         stripped = line.strip()
         if not stripped.startswith("{"):
             continue
@@ -629,12 +671,7 @@ def browse(
             # Success is `shot_path.exists()`, which a stale file would
             # otherwise answer for obscura.
             shot_path.unlink(missing_ok=True)
-        result = run_capped(
-            argv,
-            timeout=process_timeout,
-            cwd=str(context.cwd),
-            cap=context.max_tool_result_bytes,
-        )
+        result = _obscura(argv, context, timeout=process_timeout, cap=context.max_tool_result_bytes)
     except subprocess.TimeoutExpired:
         return f"ERROR: browse timed out after {process_timeout} seconds fetching {_redacted_url(url)}"
     except Exception as exc:  # noqa: BLE001

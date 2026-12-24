@@ -156,7 +156,7 @@ def test_a_scan_that_emits_nothing_is_still_killed_at_the_deadline():
 
     def run() -> None:
         started = time.monotonic()
-        box["result"] = _rg_stream(["sh", "-c", "sleep 30"], want=1000, timeout=1)
+        box["result"] = _rg_stream(["sh", "-c", "sleep 30"], want=1000, timeout=1, context=ToolContext())
         box["elapsed"] = time.monotonic() - started
 
     thread = threading.Thread(target=run, daemon=True)

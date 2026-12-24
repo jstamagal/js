@@ -110,8 +110,9 @@ Deep dive, including caps, error streaks and read coverage: [references/tool-dis
 - **^C mid-stream**: `StreamSink.commit_partial` appends what streamed as an
   assistant record with `incomplete_reason: "cancelled"`.
 - **^C mid-batch**: queued calls never start. Running sync calls cannot be
-  killed as threads, so `_interrupt_inflight` kills the shell command's process
-  tree, interrupts the kernel cell and stops `fs_search`, then waits for them.
+  killed as threads, so the cancel ends what each is blocked on
+  (`ToolContext.stoppable`: a command, kernel cell, search or HTTP request),
+  then waits for them.
   Finished results are recorded. The REPL then saves, marks `turn_interrupted`
   and gives calls that never ran orphan results
   (`memory.balance_orphaned_tool_calls`). A turn with no progress is discarded
@@ -272,7 +273,7 @@ timing. Driving turns from tests and from your own Python:
 | `js/events.py` | `CANONICAL_EVENT_NAMES`, `EventHooks`, `RefusableOnly`, `Approve`/`Approval` |
 | `js/loop_controller.py` | `--loop` runner, `after_run`, `LOOP_EXIT`=75 / `HALT_EXIT`=76 |
 | `js/agent_messages.py` | startup exchanges, control words |
-| `js/owning_loop.py` | `run_owning_loop`: a coroutine on its own loop, cleanly closed |
+| `js/owning_loop.py` | `owned_loop`: a sync caller's own loop, cleanly closed; `run_owning_loop`: one coroutine on one |
 | `js/conversation.py` | `Conversation` (library-level session + turn), mode/model-switch notes, between-turn compaction |
 | `js/run_assembly.py` | `settle`, `SettledRun.turn_kwargs`, `resume`, `route` |
 | `js/debug_trace.py` | `open_trace`, `DebugTraceSink`, `StderrTee`, `emit_request_trace` |

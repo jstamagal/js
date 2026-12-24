@@ -524,7 +524,6 @@ project.
       agents/<agent>/run.lock      # --lock
       jail/              # the jail's private directories
     lib/                 # state that belongs to no chat
-      commit-backups/    # uncommitted work js --commit copied aside
       notes/             # :n and :w
       probes/            # what the probe tools wrote in a run that saves no chat
     archive/             # what js rotate compressed, mirroring var/
@@ -931,8 +930,9 @@ loaded or changed since reaches the model in a message (see the tool system).
 `session_start`, `-p`'s and a subagent's). The
 hash covers the agent prompt files before directive expansion, so output such
 as a clock does not count as a change. When the hash differs from the previous
-launch's mark, js appends one `<js-reminder>` user message saying the
-prompt files changed on disk and the session keeps its original prompt. A
+launch's mark, one `<js-reminder>` says the prompt files changed on disk and
+the session keeps its original prompt: on the next user message in the REPL
+and `-p`, in a message of its own by `js` in a subagent's chat. A
 session with no earlier `prompt_seen:` mark gets no notice.
 
 `turn_mode:<mode>` records the mode a turn ran in: `repl`, or `-p` for a

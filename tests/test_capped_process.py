@@ -36,7 +36,7 @@ def test_run_capped_timeout_attaches_captured_stdout_and_stderr():
                 "-c",
                 "printf 'IMPORTANT_PROGRESS_LINE\\n'; "
                 "printf 'IMPORTANT_ERROR_LINE\\n' >&2; sleep 30",
-            ],
+            ], None,
             timeout=0.2,
             cwd=None,
             cap=4096,
@@ -53,7 +53,7 @@ def test_run_capped_timeout_attaches_captured_stdout_and_stderr():
 def test_run_capped_timeout_retains_truncation_metadata():
     with pytest.raises(CappedProcessTimeout) as raised:
         run_capped(
-            ["/bin/sh", "-c", "head -c 4096 /dev/zero; sleep 30"],
+            ["/bin/sh", "-c", "head -c 4096 /dev/zero; sleep 30"], None,
             timeout=0.2,
             cwd=None,
             cap=64,
@@ -64,7 +64,7 @@ def test_run_capped_timeout_retains_truncation_metadata():
     assert raised.value.stderr_truncated is False
 
 
-def test_run_capped_stops_readers_when_grandchild_keeps_pipes_open(monkeypatch):
+def test_run_capped_stops_its_reader_when_grandchild_keeps_pipes_open(monkeypatch):
     real_thread = threading.Thread
     created_threads = []
 
@@ -84,15 +84,15 @@ def test_run_capped_stops_readers_when_grandchild_keeps_pipes_open(monkeypatch):
     monkeypatch.setattr(capped_process.threading, "Thread", ObservedThread)
     monkeypatch.setattr(capped_process, "READER_GRACE_S", 0.1)
     result = run_capped(
-        ["/bin/sh", "-c", "sleep 30 & printf '%s\\n' \"$!\""],
+        ["/bin/sh", "-c", "sleep 30 & printf '%s\\n' \"$!\""], None,
         timeout=5,
         cwd=None,
         cap=4096,
     )
     grandchild_pid = int(result.stdout.strip())
     try:
-        assert len(created_threads) == 2
-        assert all(thread.finished.is_set() for thread in created_threads)
+        assert len(created_threads) == 1
+        assert created_threads[0].finished.wait(1)
     finally:
         try:
             os.kill(grandchild_pid, signal.SIGTERM)
@@ -105,7 +105,7 @@ def test_stopping_readers_never_closes_a_file_opened_under_a_freed_fd(monkeypatc
     # grace. Each time a descriptor is released, another thread opens a file
     # and gets that number back; that file must still be open afterwards.
     monkeypatch.setattr(capped_process, "READER_GRACE_S", 0.1)
-    job = capped_process.start_capped(["/bin/sh", "-c", "sleep 30 &"], cwd=None, cap=4096)
+    job = capped_process.start_capped(["/bin/sh", "-c", "sleep 30 &"], None, cwd=None, cap=4096)
     real_close = os.close
     reopened = []
 
@@ -127,8 +127,7 @@ def test_stopping_readers_never_closes_a_file_opened_under_a_freed_fd(monkeypatc
     finally:
         monkeypatch.setattr(os, "close", real_close)
     try:
-        for thread in job._threads:
-            thread.join(5)
+        job._reader.join(5)
         lost = []
         for fd, inode in reopened:
             try:
@@ -160,15 +159,15 @@ def test_a_reader_busy_past_the_grace_keeps_its_pipe_until_it_exits(monkeypatch)
         real_feed(self, chunk)
 
     monkeypatch.setattr(capped_process._StreamCapture, "feed", stuck_feed)
-    job = capped_process.start_capped(["/bin/sh", "-c", "echo out; sleep 30 &"], cwd=None, cap=4096)
+    job = capped_process.start_capped(["/bin/sh", "-c", "echo out; sleep 30 &"], None, cwd=None, cap=4096)
     try:
         assert entered.wait(5)
         assert job.wait(5) is not None
-        stdout_reader = job._threads[0]
-        assert stdout_reader.is_alive()
+        reader = job._reader
+        assert reader.is_alive()
         assert not job.proc.stdout.closed
         release.set()
-        stdout_reader.join(5)
+        reader.join(5)
         assert job.proc.stdout.closed
     finally:
         release.set()
@@ -181,7 +180,7 @@ def test_a_reader_busy_past_the_grace_keeps_its_pipe_until_it_exits(monkeypatch)
 def test_kill_reaches_a_grandchild_that_moved_to_its_own_process_group():
     # `timeout` puts itself in a new process group inside the session.
     job = capped_process.start_capped(
-        ["/bin/sh", "-c", "timeout 30 sh -c 'echo $$; exec sleep 30'; true"], cwd=None, cap=4096)
+        ["/bin/sh", "-c", "timeout 30 sh -c 'echo $$; exec sleep 30'; true"], None, cwd=None, cap=4096)
     deadline = time.monotonic() + 5
     while not job.stream("stdout").snapshot()[0].strip() and time.monotonic() < deadline:
         time.sleep(0.01)
@@ -202,10 +201,35 @@ def test_kill_reaches_a_grandchild_that_moved_to_its_own_process_group():
         pytest.fail("the grandchild outlived the kill")
 
 
+def test_a_kill_leaves_alone_what_an_exited_command_started():
+    job = capped_process.start_capped(
+        ["/bin/sh", "-c", "sleep 30 >/dev/null 2>&1 & echo $!"], None, cwd=None, cap=4096)
+    deadline = time.monotonic() + 5
+    while job.running():
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
+    result = job.kill()
+    daemon = int(result.stdout)
+    try:
+        assert result.returncode == 0
+        os.kill(daemon, 0)
+    finally:
+        os.kill(daemon, signal.SIGKILL)
+
+
+def test_stop_waiting_ends_a_wait_and_leaves_the_command_running():
+    job = capped_process.start_capped(["/bin/sh", "-c", "sleep 1; echo done"], None, cwd=None, cap=4096)
+    threading.Timer(0.1, job.stop_waiting).start()
+    started = time.monotonic()
+    assert job.wait(30) is None
+    assert time.monotonic() - started < 0.9
+    assert job.wait(30).stdout == b"done\n"
+
+
 def test_a_kill_is_logged_with_its_command(tmp_path, monkeypatch):
     log = tmp_path / "kill.log"
     monkeypatch.setenv("JS_KILL_LOG_FILE", str(log))
-    job = capped_process.start_capped(["/bin/sh", "-c", "sleep 30"], cwd=None, cap=4096)
+    job = capped_process.start_capped(["/bin/sh", "-c", "sleep 30"], None, cwd=None, cap=4096)
     job.kill()
     assert f"pid={job.pid}" in log.read_text()
     assert "sleep 30" in log.read_text()
