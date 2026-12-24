@@ -698,9 +698,8 @@ def refresh(session_file: Path, *, index: bool = True) -> None:
 
 
 def refresh_soon(session_file: Path) -> None:
-    """`refresh` after a record of its own, a name or a mark. On a running
-    loop a thread does it, so a long chat holds up neither typing nor
-    drawing; the end of the loop waits for it."""
+    """`refresh` after a write. On a running loop a thread does it, so a long
+    chat holds up neither typing nor drawing; the end of the loop waits for it."""
     try:
         loop = asyncio.get_running_loop()
     except RuntimeError:
