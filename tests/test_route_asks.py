@@ -270,6 +270,14 @@ def test_a_gateway_id_goes_whole_to_the_pinned_provider(home):
     assert route(run_assembly.route(cfg, "openai/gpt")) == ("openai/gpt", "alpha", *ALPHA)
 
 
+def test_a_gateway_id_goes_whole_to_the_provider_m_named_when_one_is_pinned(home, monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "router-key")
+    configure(home, MODEL="m", PROVIDER="alpha")
+    cfg = run_assembly.route(start(), "beta/n")
+    assert route(run_assembly.route(cfg, "openrouter/x")) == ("openrouter/x", "beta", *BETA)
+    assert Chat(cfg).model("openrouter/x").route == ("openrouter/x", "beta", *BETA)
+
+
 def test_a_logged_in_prefix_beats_the_pinned_provider(home):
     configure(home, MODEL="beta/n", PROVIDER="alpha")
     assert route(start()) == ("n", "beta", *BETA)

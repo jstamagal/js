@@ -206,7 +206,7 @@ def has_prefix_env_key(provider: providers.ProviderDef | None, env: Mapping[str,
 class _Point:
     """Where the asks read so far lead, before the login fills in. ``chosen``:
     an ask so far named a URL, or a provider itself and not in front of a
-    model id; ``pinned``: the PROVIDER setting names the provider in use.
+    model id; ``pinned``: the PROVIDER setting did.
     ``general``: ``api_key`` was asked for before anything was chosen, so it
     is the key for whichever provider a model id names. ``exact``: ``model`` was said
     with its provider, or as the endpoint's own id."""
@@ -227,7 +227,7 @@ class _Point:
 def _moved(at: _Point, provider_id: str, **changes: Any) -> _Point:
     """``at`` on another provider: the URL, key and headers stay behind."""
     return replace(at, **{"provider_id": provider_id, "base_url": None, "api_key": None, "headers": {},
-                          "pinned": False, "general": False, **changes})
+                          "general": False, **changes})
 
 
 def _step(at: _Point, ask: Ask, env: Mapping[str, str], sources: Mapping[str, str]) -> _Point:
@@ -285,9 +285,9 @@ def resolve(asks: Iterable[Ask], env: Mapping[str, str] | None = None) -> ModelR
       a general key is there for it, or, with no PROVIDER set, when its own
       environment key may route it. An environment key alone authorises
       nothing else.
-    - Otherwise such an id goes whole to the provider PROVIDER names, as a
-      gateway's own id, unless the ask says otherwise (`Ask.here`, `strict`);
-      or the route is `ModelRoute.unlogged`.
+    - Otherwise, with PROVIDER set, such an id goes whole to the provider in
+      use, as a gateway's own id, unless the ask says otherwise (`Ask.here`,
+      `strict`); or the route is `ModelRoute.unlogged`.
     - The provider's login, then its environment and defaults, fill in the
       URL, key and headers nobody asked for.
     """
