@@ -47,7 +47,7 @@ A py-spy profile of the owner's REPL, with only 45 samples, so the shares are ro
 **Cross-process pieces**
 - `js/board.py` and `js/swarm.py`: seats, inboxes and the log are files, so `send`, `post` and `ask` already work across processes. `open_main` names the room with the pid. `swarm.Agent()` joins and starts a pulse thread, so a second `Agent` object for the same seat in another process is fine; swarm runners do exactly that.
 - `js/swarm_run.py`: swarm agents do run as processes, but up to 16 share one runner process (`AGENTS_PER_PROCESS`), events are JSON lines on stdout (`AgentEvents`), there is a control pipe, and the REPL never shows them. Reusable patterns: `Runner.run_agent`, turn cancel (`act`), `_end_runners`.
-- `js/repl_benchmark.py`: runs a child process for a window through `_payload` and `_work`; `_stop` sends SIGINT to the group, then SIGKILL to the group and its descendants.
+- `js/repl_benchmark.py`: runs a child process for a window through `child_run.payload` and `rebuild`; `_stop` sends SIGINT to the group, then SIGKILL to the group and its descendants.
 - `js/usage.py`: `charge` adds to in-memory `_TOTALS` and appends a `usage` record to every session in the chain, including the parent's `session.jsonl`.
 - `js/jail.py`: the jail is per Python process, not an OS namespace. `enter` makes a new private /tmp for each pid, runs a bwrap self-test and registers an atexit cleanup; `adopt` takes the parent's over instead.
 
