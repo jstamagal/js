@@ -14,7 +14,7 @@ import copy
 import json
 import re
 import shlex
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -356,9 +356,10 @@ _COMMENTED = re.compile(r"""((?:\\.|'[^']*'|"(?:\\.|[^"\\])*"|[^\\'"])+?)\s+#.*"
 MAX_LOAD_DEPTH = 16
 
 
-def load_path(arg: str, base: Path) -> tuple[Path | None, str | None]:
-    """Resolve a `load` argument (one shell-quoted path, trailing `# comment`
-    allowed) against ``base``. Returns ``(path, error)``."""
+def load_path(arg: str, base: Path, stack: Sequence[Path]) -> tuple[Path | None, str | None]:
+    """The file a `load` argument (one shell-quoted path, trailing `# comment`
+    allowed) names, against ``base``, for the files of ``stack`` that load one
+    another. Returns ``(path, error)``."""
     commented = _COMMENTED.fullmatch(arg)
     try:
         parts = shlex.split(commented[1] if commented else arg)
@@ -369,7 +370,11 @@ def load_path(arg: str, base: Path) -> tuple[Path | None, str | None]:
     path = Path(parts[0]).expanduser()
     if not path.is_absolute():
         path = base / path
-    return path.resolve(strict=False), None
+    path = path.resolve(strict=False)
+    error = (msgs.LOAD_TOO_DEEP.said(max=MAX_LOAD_DEPTH) if len(stack) >= MAX_LOAD_DEPTH
+             else msgs.LOAD_CYCLE.said(path=path) if path in stack
+             else None if path.is_file() else msgs.LOAD_NOT_FOUND.said(path=path))
+    return path, error
 
 
 # ---------------------------------------------------------------------------

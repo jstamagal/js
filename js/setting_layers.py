@@ -189,13 +189,7 @@ def apply_jsrc(path: Path, settings: dict, stack: list[Path], warnings: list[str
             if parsed is not None and parsed[0] == "load":
                 # A loaded file's lines sit in the jsrc layer too, resolved
                 # against the containing file, at the point the load stands.
-                target, error = setcmd.load_path(parsed[1], path.parent)
-                if error is None and len(stack) >= setcmd.MAX_LOAD_DEPTH:
-                    error = msgs.LOAD_TOO_DEEP.said(max=setcmd.MAX_LOAD_DEPTH)
-                elif error is None and target in stack:
-                    error = msgs.LOAD_CYCLE.said(path=target)
-                elif error is None and not target.is_file():
-                    error = msgs.LOAD_NOT_FOUND.said(path=target)
+                target, error = setcmd.load_path(parsed[1], path.parent, stack)
                 if error is None:
                     error = apply_jsrc(target, settings, stack, warnings, commands=commands, baseline=baseline)
                 if error is not None:
