@@ -435,10 +435,7 @@ def patch(
     if not batch:
         if old is None or new is None:
             return "ERROR: old_string and new_string are required"
-        single = _normalize_edit({"old_string": old, "new_string": new, "replace_all": replace_all}, "")
-        if isinstance(single, str):
-            return single
-        pending = [single]
+        pending = [(str(old), str(new), bool(replace_all))]
     else:
         if not isinstance(edits, list) or not edits:
             return "ERROR: edits must be a non-empty list of {old_string, new_string} objects"

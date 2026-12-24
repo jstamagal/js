@@ -43,15 +43,9 @@ def _result_page_bytes(context: ToolContext) -> int:
     """Bytes of text one tool result can carry to the model whole: half the
     tighter of the inline spill cap and the hard result cap, leaving room for
     the text around it. 0 when neither cap is set."""
-    caps = [
-        cap
-        for cap in (
-            int(getattr(context, "max_tool_result_inline_bytes", 0) or 0),
-            int(getattr(context, "max_tool_result_bytes", 0) or 0),
-        )
-        if cap > 0
-    ]
-    return min(caps) // 2 if caps else 0
+    caps = [int(getattr(context, name, 0) or 0)
+            for name in ("max_tool_result_inline_bytes", "max_tool_result_bytes")]
+    return min((cap for cap in caps if cap > 0), default=0) // 2
 
 
 def changed_since_read(
@@ -143,7 +137,7 @@ def detect_visual_mime(path: Path, header: bytes) -> str | None:
         return "image/png"
     if header.startswith(b"\xff\xd8\xff"):
         return "image/jpeg"
-    if header.startswith(b"GIF87a") or header.startswith(b"GIF89a"):
+    if header.startswith((b"GIF87a", b"GIF89a")):
         return "image/gif"
     if header.startswith(b"RIFF") and header[8:12] == b"WEBP":
         return "image/webp"
@@ -268,17 +262,8 @@ def _remember_byte_read(target: Path, context: ToolContext, data: bytes, start: 
     content_hash = file_bytes.hash_bytes(data)
     total = file_bytes.count_lines(data)
     first, last = file_bytes.whole_lines(data, start, end)
-    if first <= last:
-        context.reads.remember(
-            target,
-            content_hash,
-            start_line=first,
-            end_line=last,
-            total_lines=total,
-            whole_file=first == 1 and last == total,
-        )
-    else:
-        context.reads.remember(target, content_hash, total_lines=total, whole_file=False)
+    context.reads.remember(target, content_hash, start_line=first, end_line=last, total_lines=total,
+                           whole_file=first == 1 and last == total)
     context.reads.remember_content(target, content_hash, data)
 
 
@@ -622,11 +607,11 @@ def _write_text(context: ToolContext, raw_path: str | None, content: str, *, ove
     if not raw_path:
         return "ERROR: file_path is required"
     target = context.resolve_path(raw_path, write=True)
-    if target.exists() and context.write_require_overwrite and not overwrite and not append:
+    replacing = target.exists()
+    if replacing and context.write_require_overwrite and not overwrite and not append:
         return (
             f'ERROR: {raw_path} already exists. To change part of it use patch; to replace it whole, read it first and pass overwrite=true.'
         )
-    replacing = target.exists()
     if replacing:
         try:
             current = file_bytes.read_regular_bytes(target)

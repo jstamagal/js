@@ -39,8 +39,6 @@ if TYPE_CHECKING:
 
 
 Handler = Callable[..., Any]
-# A tool result that carries an image: prefix, host path, mime, text stub.
-
 
 # What the running call's tool hands the screen beside its result (`view`).
 _VIEW: contextvars.ContextVar[dict | None] = contextvars.ContextVar("js_tool_call_view", default=None)
@@ -193,9 +191,9 @@ class ToolResult:
             if kind == "text":
                 lines.append(str(block.get("text", "")))
             elif kind in {"image", "audio"}:
-                lines.append('[{kind} {value_1} omitted from history]'.format(kind=kind, value_1=block.get('mimeType', 'application/octet-stream')))
+                lines.append(f"[{kind} {block.get('mimeType', 'application/octet-stream')} omitted from history]")
             elif kind == "resource_link":
-                lines.append('[resource link {block_get_name}: {block_get_uri}]'.format(block_get_name=block.get('name', ''), block_get_uri=block.get('uri', '')))
+                lines.append(f"[resource link {block.get('name', '')}: {block.get('uri', '')}]")
             elif kind == "resource":
                 resource = block.get("resource")
                 if isinstance(resource, dict):
@@ -696,11 +694,7 @@ def _as_jail_shows(result: Any) -> Any:
         shown = _jail.shown(result)
     if shown == result:
         return result
-    return _replace_result_text(result, shown)
-
-
-def _replace_result_text(result: str, text: str) -> str:
-    return Output(text) if isinstance(result, Output) else text
+    return Output(shown) if isinstance(result, Output) else shown
 
 
 async def call_tool_async(tool: Tool, args: dict[str, Any], context: ToolContext) -> Any:

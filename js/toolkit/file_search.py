@@ -100,11 +100,8 @@ def _rg_stream(
     watchdog.start()
     stderr_chunks: list[bytes] = []
     assert proc.stderr is not None
-
-    def read_stderr() -> None:
-        stderr_chunks.append(proc.stderr.read())
-
-    reader = threading.Thread(target=read_stderr, daemon=True, name="search-stderr")
+    reader = threading.Thread(target=lambda: stderr_chunks.append(proc.stderr.read()), daemon=True,
+                              name="search-stderr")
     reader.start()
     assert proc.stdout is not None
     try:
@@ -168,17 +165,6 @@ def _glob_asks_for_hidden(pattern: str | None) -> bool:
     return not text.startswith("!") and _HIDDEN_NAME.search(text) is not None
 
 
-def _stat_stamp(path: Path) -> tuple[int, int, int] | None:
-    """Identity of the file a search described, so the dedup cache stops
-    describing a tree that moved underneath it: any edit, external write, or
-    replaced file changes at least mtime or size."""
-    try:
-        info = path.stat()
-    except OSError:
-        return None
-    return (info.st_mtime_ns, info.st_size, info.st_ino)
-
-
 def fs_search(
     pattern: str,
     path: str | None = None,
@@ -229,7 +215,7 @@ def fs_search(
     # directory roots. A regular-file root's stamp does establish what the hit
     # described (st_ino catches a rename-over that preserves size and mtime).
     memoized = context.search_deduplicate and not stat.S_ISDIR(root_stat.st_mode)
-    stamp = _stat_stamp(root) if memoized else None
+    stamp = (root_stat.st_mtime_ns, root_stat.st_size, root_stat.st_ino) if memoized else None
     cache_key = repr((pattern, str(root), glob, mode, before_context, after_context, context_lines, show_line_numbers, case_insensitive, file_type, head_limit, offset, multiline, stamp))
     cached = context.search_cache.get(cache_key) if memoized else None
     if cached is not None:
@@ -314,7 +300,8 @@ def fs_search(
     else:
         argv += ["--glob", _HIDDEN_GUARD_GLOB]
     # JAIL_HIDE paths inside the root stay out whatever the globs ask for.
-    for glob in _hidden_globs(root if root.is_dir() else root.parent, context):
+    base = root if stat.S_ISDIR(root_stat.st_mode) else root.parent
+    for glob in _hidden_globs(base, context):
         argv += ["--glob", glob]
     argv += ["--", str(root)]
 
@@ -322,11 +309,10 @@ def fs_search(
     # the path relative to rg's working directory, so `src/*.py` can never match
     # under an absolute root unless rg's cwd is that root. Absolute roots still
     # print absolute paths, so the output shape is unchanged.
-    rg_cwd = str(root) if root.is_dir() else str(root.parent)
     # Ask for one past the page so an exact-fit result is not reported as
     # truncated; only a genuine extra line proves more matches exist.
     lines, rc, stderr, timed_out = _rg_stream(
-        argv, skip + limit + 1, _RG_TIMEOUT_S, cwd=rg_cwd, context=context
+        argv, skip + limit + 1, _RG_TIMEOUT_S, cwd=str(base), context=context
     )
     if timed_out:
         return f"ERROR: search timed out after {_RG_TIMEOUT_S}s"

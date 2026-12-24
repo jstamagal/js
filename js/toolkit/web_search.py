@@ -201,25 +201,16 @@ def _http_json(url: str, **request: Any) -> dict[str, Any] | str:
     return parsed
 
 
+_JSON_KINDS = {type(None): "null", bool: "boolean", dict: "object", list: "array", str: "string",
+               int: "number", float: "number"}
+
+
 def _json_kind(value: Any) -> str:
-    if value is None:
-        return "null"
-    if isinstance(value, bool):
-        return "boolean"
-    if isinstance(value, dict):
-        return "object"
-    if isinstance(value, list):
-        return "array"
-    if isinstance(value, str):
-        return "string"
-    if isinstance(value, (int, float)):
-        return "number"
-    return type(value).__name__
+    return _JSON_KINDS[type(value)]
 
 
 def _key(name: str, context: ToolContext) -> str | None:
-    value = (getattr(context, name.lower()) or "").strip()
-    return value or None
+    return (getattr(context, name.lower()) or "").strip() or None
 
 
 # The setting each keyed search tool reads its API key from.
@@ -234,9 +225,7 @@ def missing_api_key(tool_name: str, context: ToolContext) -> str | None:
     if tool_name == "grok_search":
         return _grok_route(context)[1] or None
     setting = API_KEY_SETTINGS.get(tool_name)
-    if setting is None or _key(setting, context) is not None:
-        return None
-    return setting
+    return setting if setting and _key(setting, context) is None else None
 
 
 def _bounded_int(raw: Any, default: int, *, minimum: int, maximum: int | None = None) -> int:
@@ -430,10 +419,8 @@ def _context7_names(result: dict[str, Any]) -> set[str]:
 
 
 def _context7_plausible(library: str, result: dict[str, Any]) -> bool:
-    words = _context7_words(library)
-    if not words:
-        return False
-    return "".join(words) in _context7_names(result)
+    name = "".join(_context7_words(library))
+    return bool(name) and name in _context7_names(result)
 
 
 def _context7_rank(result: dict[str, Any]) -> tuple[float, int, float]:
@@ -518,13 +505,10 @@ def docs_search(
 
 def _is_private_ip_literal(url: str) -> bool:
     host = urllib.parse.urlsplit(url).hostname
-    if host is None:
-        return False
     try:
-        address = ipaddress.ip_address(host)
+        return ipaddress.ip_address(host or "").is_private
     except ValueError:
         return False
-    return address.is_private or address.is_loopback or address.is_link_local
 
 
 def _redacted_url(url: str) -> str:

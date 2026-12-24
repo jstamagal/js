@@ -250,12 +250,7 @@ class ToolRecord:
 
     @property
     def authors(self) -> list[str]:
-        seen: list[str] = []
-        for entry in self.history:
-            who = _history_model(entry)
-            if who not in seen:
-                seen.append(who)
-        return seen
+        return list(dict.fromkeys(map(_history_model, self.history)))
 
     def summary(self) -> str:
         chain = " -> ".join(self.authors) or "unknown"
@@ -361,11 +356,9 @@ def write_revision(
     if not any(isinstance(node, definitions) and node.name == name for node in tree.body):
         return f"ERROR: source must define a top-level function or class named {name!r}"
 
-    if layer is None:
-        resolved = save_layer(cwd, scope, name)
-        if isinstance(resolved, str):
-            return resolved
-        layer = resolved
+    layer = layer or save_layer(cwd, scope, name)
+    if isinstance(layer, str):
+        return layer
     if not _jail_writes(layer):
         return (f"ERROR: {layer.directory} is outside the jail (js -C {_jail.active().root}), "
                 "so this run cannot save there")
@@ -402,12 +395,12 @@ def write_revision(
         except OSError as exc:
             return f"ERROR: could not archive revision {prior}: {exc}"
 
-    when = time.strftime("%Y-%m-%d", time.localtime(stamp if stamp is not None else time.time()))
+    when = time.strftime("%Y-%m-%d", time.localtime(stamp))
     history.append({"revision": revision, "model": model or "unknown",
                     "date": when, "note": note})
     meta = {"name": name, "revision": revision, "history": history}
     try:
-        target.write_text(_render_header(meta) + "\n\n" + body.rstrip() + "\n", encoding="utf-8")
+        target.write_text(_render_header(meta) + "\n\n" + body + "\n", encoding="utf-8")
     except OSError as exc:
         return f"ERROR: could not write {target}: {exc}"
 

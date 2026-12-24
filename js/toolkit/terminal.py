@@ -242,6 +242,10 @@ def _left(session: str, context: ToolContext) -> str:
     return f'{came}[{session}] the wait ended early and the program goes on; action="look" shows its screen'
 
 
+def _file_name(session: str) -> str:
+    return re.sub(r"[^a-zA-Z0-9_.-]+", "-", session).strip("-") or "main"
+
+
 def _start(context: ToolContext, sessions: dict[str, _Session], session: str, command: str,
            cwd: str, width: int, height: int, until: dict | None, wait: int) -> str:
     engine = engine_path()
@@ -265,8 +269,7 @@ def _start(context: ToolContext, sessions: dict[str, _Session], session: str, co
                      tty=True)
     recordings = paths.terminal_snapshots_dir(context.chat_dir)
     recordings.mkdir(parents=True, exist_ok=True)
-    safe_session = re.sub(r"[^a-zA-Z0-9_.-]+", "-", session).strip("-") or "main"
-    record = Path(tempfile.mkdtemp(prefix=f"{safe_session}-", dir=recordings))
+    record = Path(tempfile.mkdtemp(prefix=f"{_file_name(session)}-", dir=recordings))
     try:
         with (record / "engine.log").open("wb") as log:
             # Its own session: ^C at js's terminal is not for the engine.
@@ -430,9 +433,8 @@ def terminal_snapshot(
     if raw_output_path:
         target = context.resolve_path(raw_output_path, write=True)
     else:
-        safe_session = re.sub(r"[^a-zA-Z0-9_.-]+", "-", session).strip("-") or "main"
         snapshots = jail.shown_dir(paths.terminal_snapshots_dir(context.chat_dir), context.chat_dir)
-        target = snapshots / f"{safe_session}-{snapshot_n:02d}.png"
+        target = snapshots / f"{_file_name(session)}-{snapshot_n:02d}.png"
     try:
         context.changed(target)
         target.parent.mkdir(parents=True, exist_ok=True)

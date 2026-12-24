@@ -67,11 +67,6 @@ class Connection:
         self._replies: set[asyncio.Task[None]] = set()
         self._reader = asyncio.create_task(self._read(), name="mcp-reader")
 
-    @property
-    def requests_in_flight(self) -> int:
-        """Requests sent and not yet answered, timed out or cancelled."""
-        return len(self._pending)
-
     async def request(self, method: str, params: Mapping[str, Any], *, timeout: float | None = None,
                       progress_token: str | None = None) -> Any:
         """The server's result for ``method``. A server that reports progress

@@ -67,14 +67,14 @@ def test_request_timeout_preserves_server_state_and_does_not_retry(method):
             assert client.connection is original_peer
             assert client.initialized
             assert process.returncode is None
-            assert original_peer.requests_in_flight == 0
+            assert not original_peer._pending
             result = await client.call_tool("stats", {}, timeout=2)
             assert result["structuredContent"][method] == 1
             assert await client.list_tools(timeout=2) == []
             assert client.connection is original_peer
             assert transports[0].process is process
             assert len(transports) == 1
-            assert original_peer.requests_in_flight == 0
+            assert not original_peer._pending
         finally:
             await client.close()
         assert all(transport.process.returncode == 0 for transport in transports)

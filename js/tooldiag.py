@@ -42,46 +42,26 @@ def render_table(registry: ToolRegistry, surface: list[str]) -> str:
         f"surface: {', '.join(surface)} ({len(surface)} tools)",
         f"{'tool':<20}{'raw.md':>10}{'rendered':>10}{'schema':>10}{'total':>10}",
     ]
-    for name, raw, rendered, schema in rows:
-        lines.append(f"{name:<20}{raw:>10}{rendered:>10}{schema:>10}{rendered + schema:>10}")
-    total_raw = sum(row[1] for row in rows)
-    total_rendered = sum(row[2] for row in rows)
-    total_schema = sum(row[3] for row in rows)
-    lines.append(
-        f"{'TOTAL':<20}{total_raw:>10}{total_rendered:>10}{total_schema:>10}"
-        f"{total_rendered + total_schema:>10}"
-    )
+    rows.append(("TOTAL", *(sum(row[at] for row in rows) for at in (1, 2, 3))))
+    lines += [f"{name:<20}{raw:>10}{rendered:>10}{schema:>10}{rendered + schema:>10}"
+              for name, raw, rendered, schema in rows]
     return "\n".join(lines)
-
-
-def _registry(entries: tuple[str, ...]) -> ToolRegistry | None:
-    registry = build_default_registry()
-    if entries:
-        registry = registry.select(entries)
-        if not registry.tools:
-            return None
-    return registry
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = msgs.ArgumentParser(prog="js.tooldiag", description=msgs.TOOLDIAG_DESCRIPTION.words())
-    parser.add_argument(
-        "--surface",
-        default=None,
-        help=msgs.OPT_TOOLDIAG_SURFACE.words(),
-    )
+    parser.add_argument("--surface", default=None, help=msgs.OPT_TOOLDIAG_SURFACE.words())
     args = parser.parse_args(argv)
     try:
         entries = policy.parse_text(args.surface or "", "--surface")
-        if args.surface is not None and not entries:
-            # `--surface ,` named nothing; the full table would answer another question.
-            msgs.warn(msgs.TOOLDIAG_NO_TOOLS)
-            return 1
-        registry = _registry(entries)
+        registry = build_default_registry()
+        if entries:
+            registry = registry.select(entries)
     except policy.ToolPolicyError as exc:
         msgs.warn(msgs.FAILED, error=exc)
         return 2
-    if registry is None:
+    # `--surface ,` named nothing; the full table would answer another question.
+    if not registry.tools or (args.surface is not None and not entries):
         msgs.warn(msgs.TOOLDIAG_NO_TOOLS)
         return 1
     print(render_table(registry, [tool.name for tool in registry.tools]))

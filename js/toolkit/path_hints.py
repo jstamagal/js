@@ -41,7 +41,7 @@ def _same_tail_paths(context: ToolContext, target: Path) -> list[Path]:
     hidden = jail.hider(context)
     queue = deque(roots)
     visited: set[Path] = set()
-    found: list[tuple[int, int, Path]] = []
+    found: list[tuple[int, Path]] = []
     scanned = 0
     while queue and scanned < _PATH_HINT_SCAN_MAX:
         directory = queue.popleft()
@@ -60,19 +60,15 @@ def _same_tail_paths(context: ToolContext, target: Path) -> list[Path]:
                         while (shared < len(tail) and shared < len(path.parts) - 1
                                and path.parts[-shared - 1] == tail[-shared - 1]):
                             shared += 1
-                        found.append((shared, len(found), path))
+                        found.append((shared, path))
                     if entry.name not in _PATH_HINT_SKIP_DIRS and entry.is_dir(follow_symlinks=False):
                         queue.append(Path(entry.path))
         except OSError:
             continue
-    found.sort(key=lambda item: (-item[0], item[1]))
-    shown: list[Path] = []
-    for _shared, _order, path in found:
-        if path != target and not hidden(path) and _jail_shows(context, path):
-            shown.append(path)
-            if len(shown) == _PATH_HINT_SHOWN:
-                break
-    return shown
+    found.sort(key=lambda item: -item[0])
+    shown = (path for _shared, path in found
+             if path != target and not hidden(path) and _jail_shows(context, path))
+    return list(islice(shown, _PATH_HINT_SHOWN))
 
 
 def missing_path_hint(context: ToolContext, target: Path) -> str:
@@ -95,11 +91,10 @@ def missing_path_hint(context: ToolContext, target: Path) -> str:
         close = [name for name in difflib.get_close_matches(target.name, names, n=_PATH_HINT_SHOWN * 2, cutoff=0.6)
                  if not hidden(ancestor / name)][:_PATH_HINT_SHOWN]
         if close:
-            lines.append('Close names there: {names}'.format(names=", ".join(close)))
+            lines.append('Close names there: ' + ", ".join(close))
     same_tail = _same_tail_paths(context, target)
     if same_tail:
-        lines.append('Existing paths that end the same way:{paths}'.format(
-            paths="".join(f"\n  {path}" for path in same_tail)))
+        lines.append('Existing paths that end the same way:' + "".join(f"\n  {path}" for path in same_tail))
     return "".join(f"\n{line}" for line in lines)
 
 

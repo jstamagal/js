@@ -32,26 +32,6 @@ class CappedProcessResult:
     stderr_truncated: bool = False
 
 
-class CappedProcessTimeout(subprocess.TimeoutExpired):
-    """Timeout carrying the killed status and capped-stream metadata."""
-
-    def __init__(
-        self,
-        cmd: list[str],
-        timeout: int,
-        *,
-        returncode: int,
-        output: bytes,
-        stderr: bytes,
-        stdout_truncated: bool,
-        stderr_truncated: bool,
-    ) -> None:
-        super().__init__(cmd, timeout, output=output, stderr=stderr)
-        self.returncode = returncode
-        self.stdout_truncated = stdout_truncated
-        self.stderr_truncated = stderr_truncated
-
-
 def utf8_end(buf: bytes | bytearray) -> int:
     """Length of ``buf`` without a trailing, incomplete UTF-8 character."""
     for back in range(1, min(4, len(buf)) + 1):
@@ -141,6 +121,13 @@ class _StreamCapture:
         if not self._closed:
             self._file = handle
 
+    def _abandon_spill(self) -> None:
+        self._spilled = False
+        if self._file is not None:
+            with contextlib.suppress(OSError):
+                self._file.close()
+            self._file = None
+
     def feed(self, chunk: bytes) -> None:
         with self._lock:
             if self._total + len(chunk) > self._head_cap + self._tail_cap:
@@ -149,10 +136,7 @@ class _StreamCapture:
                 try:
                     self._file.write(chunk)
                 except OSError:
-                    self._spilled = False
-                    with contextlib.suppress(OSError):
-                        self._file.close()
-                    self._file = None
+                    self._abandon_spill()
             if self.spill_path is not None:
                 # `count` looks at every byte, `replace` jumps from line to line.
                 self.newlines += len(chunk) - len(chunk.replace(b"\n", b""))
@@ -220,11 +204,7 @@ class _StreamCapture:
                         spilled.seek(start)
                         return spilled.read(end - start)
                 except OSError:
-                    self._spilled = False
-                    if self._file is not None:
-                        with contextlib.suppress(OSError):
-                            self._file.close()
-                        self._file = None
+                    self._abandon_spill()
             kept = bytes(self._head[start:min(end, head_len)])
             if end > tail_start:
                 kept += bytes(self._tail[max(start, tail_start) - tail_start:end - tail_start])
@@ -294,8 +274,7 @@ def _log_kill(proc: subprocess.Popen, members: list[int]) -> None:
     which command, the pids hit, and the js calls that led to the kill."""
 
     path = Path(_settings.live_value("KILL_LOG_FILE") or paths.kill_log_file()).expanduser()
-    args = proc.args if isinstance(proc.args, (list, tuple)) else [str(proc.args)]
-    args = [str(a) for a in args]
+    args = [str(a) for a in (proc.args if isinstance(proc.args, (list, tuple)) else [proc.args])]
 
     ignoring = jail._IGNORE_SIGINT
     wrapped = args[len(ignoring):] if args[:len(ignoring)] == ignoring else args
@@ -522,7 +501,7 @@ def run_capped(
     stdin: Any = subprocess.DEVNULL,
 ) -> CappedProcessResult:
     """Run ``argv`` (`start_capped`) to completion. Raises
-    ``CappedProcessTimeout`` like ``subprocess.run``, with the whole process
+    ``subprocess.TimeoutExpired`` like ``subprocess.run``, with the whole process
     tree killed and whatever was captured attached. With a ``context`` a
     cancelled turn kills it too."""
     job = start_capped(argv, context, cwd=cwd, env=env, cap=cap, extra_ro=extra_ro, stdin=stdin)
@@ -534,15 +513,7 @@ def run_capped(
         raise
     if result is None:
         killed = job.kill()
-        raise CappedProcessTimeout(
-            argv,
-            timeout,
-            returncode=killed.returncode,
-            output=killed.stdout,
-            stderr=killed.stderr,
-            stdout_truncated=killed.stdout_truncated,
-            stderr_truncated=killed.stderr_truncated,
-        ) from None
+        raise subprocess.TimeoutExpired(argv, timeout, output=killed.stdout, stderr=killed.stderr)
     return result
 
 

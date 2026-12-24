@@ -230,10 +230,7 @@ def expand(entries: Iterable[Any], config: ToolsConfig, where: str) -> tuple[Rul
     def walk(items: Iterable[Any], where: str, via: tuple[str, ...], stack: tuple[str, ...]) -> None:
         for raw in items:
             entry = parse_entry(raw, where)
-            if entry.noun != "tag":
-                rules.append(Rule(entry, via, where))
-                continue
-            if entry.tag in INTRINSIC_TAGS:
+            if entry.noun != "tag" or entry.tag in INTRINSIC_TAGS:
                 rules.append(Rule(entry, via, where))
                 continue
             if entry.tag not in config.tags:

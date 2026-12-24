@@ -204,17 +204,12 @@ class ToolBridge:
 
     def _answer(self, conn: socket.socket) -> None:
         conn.settimeout(REQUEST_TIMEOUT)
-        chunks: list[bytes] = []
         try:
-            while True:
-                chunk = conn.recv(1 << 16)
-                if not chunk:
-                    break
-                chunks.append(chunk)
+            data = b"".join(iter(lambda: conn.recv(1 << 16), b""))
         except OSError:
             return
         try:
-            request = json.loads(b"".join(chunks).decode("utf-8"))
+            request = json.loads(data.decode("utf-8"))
         except (UnicodeDecodeError, ValueError, RecursionError):
             request = None
         try:

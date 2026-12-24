@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from bisect import bisect_left
 from collections.abc import Sequence
 from dataclasses import replace
 
@@ -43,11 +44,8 @@ def with_catalog(tool: Tool, skills: Sequence[SkillMetadata]) -> Tool | None:
     name = dict(tool.params["name"])
     if enum_bytes <= _CATALOG_BYTES_MAX:
         name["enum"] = names
-    catalog = _fitted_catalog(skills, _CATALOG_BYTES_MAX - enum_bytes)
-    if catalog:
-        listing = catalog
-    else:
-        listing = 'Search available skills with tool_discovery and kind="skill".'
+    listing = (_fitted_catalog(skills, _CATALOG_BYTES_MAX - enum_bytes)
+               or 'Search available skills with tool_discovery and kind="skill".')
     description = tool.description.rstrip("\n") + "\n\n" + listing
     return replace(tool, description=description, params={**tool.params, "name": name})
 
@@ -74,16 +72,11 @@ def _fitted_catalog(skills: Sequence[SkillMetadata], budget: int) -> str:
         return catalog
     def clipped(limit: int) -> str:
         return catalog_block([replace(s, description=_clipped(s.description, limit)) for s in skills])
-    low, high = 0, max(len(s.description) for s in skills)
-    if byte_size(clipped(low)) > budget:
+    if byte_size(clipped(0)) > budget:
         return ""
-    while low < high:
-        mid = (low + high + 1) // 2
-        if byte_size(clipped(mid)) <= budget:
-            low = mid
-        else:
-            high = mid - 1
-    return clipped(low)
+    longest = max(len(s.description) for s in skills)
+    fits = bisect_left(range(longest, 0, -1), True, key=lambda limit: byte_size(clipped(limit)) <= budget)
+    return clipped(longest - fits)
 
 
 def tools() -> tuple[Tool, ...]:

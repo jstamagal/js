@@ -174,8 +174,7 @@ def _line_count(text: str) -> int:
 
 
 def _absolute(context: Any, raw: str) -> Path:
-    path = Path(os.path.expanduser(raw))
-    return path if path.is_absolute() else Path(context.cwd) / path
+    return Path(context.cwd, os.path.expanduser(raw))
 
 
 def _resolve(context: Any, raw: str) -> Path | None:
@@ -219,9 +218,8 @@ def _orientation(context: Any, target_raw: str | None) -> list[str]:
         writable = [str(active.root)]
         writable += [str(b.path) for b in active.binds(context.jail_bind) if b.rw]
         writable += ["/tmp", str(paths.tmp_root())]
-        lines = ['You: agent {agent}, model {model}; cwd {cwd}; jail root {root} (writable: {writable}).'.format(
-            agent=agent, model=model, cwd=context.cwd, root=active.root,
-            writable=", ".join(dict.fromkeys(writable)))]
+        lines = [f'You: agent {agent}, model {model}; cwd {context.cwd}; jail root {active.root} '
+                 f'(writable: {", ".join(dict.fromkeys(writable))}).']
     if target_raw:
         resolved = _resolve(context, target_raw)
         if resolved is None:
@@ -246,15 +244,13 @@ def held_note(context: Any, held: Held, file_path: str | None, *, partial: bool 
             read_first = "read the target with the read tool, then "
         if context.write_require_overwrite:
             args["overwrite"] = True
-    shown_path = jail.shown(str(held.path))
-    lines = held.text.splitlines() or [""]
+    values = {"SIZE": f"{held.size:,}", "LINES": f"{_line_count(held.text):,}", "PATH": jail.shown(str(held.path)),
+              "ID": held.id, "READ_FIRST": read_first}
     if partial:
         args.update(append=True, content="<the rest>")
-    call = json.dumps(args, ensure_ascii=False)
-    if partial:
-        head = snippets.render('held-content-partial', SIZE=f'{held.size:,}', LINES=f'{_line_count(held.text):,}', PATH=shown_path, ID=held.id, LAST_LINE=json.dumps(lines[-1][-120:], ensure_ascii=False), CALL=call, READ_FIRST=read_first)
-    else:
-        head = snippets.render('held-content', SIZE=f'{held.size:,}', LINES=f'{_line_count(held.text):,}', PATH=shown_path, ID=held.id, CALL=call, READ_FIRST=read_first)
+        values["LAST_LINE"] = json.dumps((held.text.splitlines() or [""])[-1][-120:], ensure_ascii=False)
+    head = snippets.render("held-content-partial" if partial else "held-content",
+                           CALL=json.dumps(args, ensure_ascii=False), **values)
     return "\n\n" + "\n".join([head, *_orientation(context, finish_path if raw else None)])
 
 

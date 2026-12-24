@@ -12,11 +12,10 @@ from .. import jail, session_store
 from ..capped_process import start_capped
 from .core import Tool, ToolContext, ToolResult, view
 from .descriptions import load_description, load_parameter_description
+from .pi_files import _MAX_BYTES, _MAX_LINES, _size
 from .presentation import Presentation, command_counts
 from .shell import shell_environment
 
-_MAX_BYTES = 50 * 1024
-_MAX_LINES = 2000
 _MAX_SECONDS = 2_147_483_647 / 1000
 
 
@@ -45,9 +44,9 @@ def _output(stream) -> str:
     content = "\n".join(reversed(kept))
     full = f"Full output: {path}" if path else "Could not save the full output"
     if partial:
-        info = f"Showing last {len(content.encode()) / 1024:.1f}KB of line {start}"
+        info = f"Showing last {_size(len(content.encode()))} of line {start}"
     else:
-        limit = "" if len(kept) == _MAX_LINES else " (50.0KB limit)"
+        limit = "" if len(kept) == _MAX_LINES else f" ({_size(_MAX_BYTES)} limit)"
         info = f"Showing lines {start}-{total_lines} of {total_lines}{limit}"
     return f"{content}\n\n[{info}. {full}]"
 
