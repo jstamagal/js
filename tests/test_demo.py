@@ -156,8 +156,8 @@ def test_a_demo_scrollback_keeps_every_line_and_clears():
     scrollback.append("".join(f"{n}\n" for n in range(lines)))
     scrollback.flush()
     assert scrollback.text.startswith("0\n")
-    span = scrollback.exchange_open("open\n")
-    scrollback.exchange_close(span, "folded\n", "whole\n")
+    span = scrollback.exchange("open\n")
+    span.close("folded\n", "whole\n")
 
     scrollback.clear()
 

@@ -19,7 +19,7 @@ from prompt_toolkit.output import DummyOutput
 from repl_driver import run_async
 from task_results import without_digest
 
-from js import cli, screen, screen_scrollback, status_bar
+from js import cli, demo, screen, screen_scrollback, status_bar
 from js.config import from_env
 from js.memory import load_replay_messages
 from js.toolkit import ToolContext, subagents, task_jobs
@@ -302,9 +302,10 @@ def test_prints_in_a_writing_context_land_in_that_window(monkeypatch):
     async def main():
         loop = asyncio.get_running_loop()
         main_sb, other = screen_scrollback.Scrollback(), screen_scrollback.Scrollback()
-        out = screen._ScreenStdout(loop, main_sb, None)
+        app = demo.Unseen(80)
+        out = screen._ScreenStdout(screen.Pane(loop, main_sb, app), None)
         out.write("one\n")
-        with screen.writing(other):
+        with screen.writing(screen.Pane(loop, other, app)):
             out.write("two\n")
         out.write("three\n")
         await _settle()

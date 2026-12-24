@@ -4,7 +4,7 @@
 demo` prints it (`js.demo_cli`). Both draw into a scrollback
 (`screen_scrollback.Scrollback`) through the code a chat draws with: output
 events through the console sink (`console.ConsoleSink`) and the screen's own
-surfaces (`screen.drawing_into`), messages through their /fset formats,
+surfaces (`screen.Pane`), messages through their /fset formats,
 `/set`'s own listing, and the REPL screen and the pickers painted by
 prompt_toolkit off a terminal (`screen.snapshot`). Only the inputs are
 samples: an answer's text, a tool call's arguments and its result.
@@ -95,8 +95,8 @@ class Stage:
     drawn: dict[str, set[str]] = field(default_factory=lambda: defaultdict(set))
 
     def __post_init__(self) -> None:
-        self.telemetry = screen.drawing_into(SimpleNamespace(), self.loop, self.scrollback,
-                                             self.app)
+        self.pane = screen.Pane(self.loop, self.scrollback, self.app)
+        self.telemetry = SimpleNamespace(pane=self.pane, lock=threading.RLock())
         self.sink = _Recorder(console.ConsoleSink(self.telemetry), self.drawn["events"])
 
     def emit(self, name: str, /, **fields: Any) -> None:
@@ -414,7 +414,7 @@ def _states(stage: Stage, context: Any, level: int) -> None:
     settings = context.config.settings
     command = {"command": "just test"}
     stage.item(msgs.DEMO_STATE_LIVE)
-    stage.telemetry.exchange_factory().open(tool_display.render_exchange(
+    stage.pane.exchange().open(tool_display.render_exchange(
         "shell", command, None, level=level, preview=tool_display.preview_lines(settings), settings=settings,
         live=["tests/test_display.py ........", "tests/test_fset.py ......", "tests/test_demo.py ..."],
         elapsed="12s"))
@@ -984,7 +984,7 @@ def render(groups: Iterable[str], settings: dict, *, columns: int | None = None,
     network_display.install_sink(network_display.NetSink(
         level=lambda: _settings.knob(settings, "NET_DISPLAY"), emit=lambda line: print(line, flush=True)))
     try:
-        with screen.capture_stdio(stage.loop, scrollback):
+        with screen.capture_stdio(stage.pane):
             draw(stage, groups, interactive=False)
     finally:
         network_display.install_sink(installed)
@@ -1022,6 +1022,10 @@ class DemoWindow:
         return self.view.scrollback
 
     @property
+    def pane(self) -> screen.Pane:
+        return self.view.pane
+
+    @property
     def number(self) -> int:
         return self.view.number
 
@@ -1048,7 +1052,7 @@ class DemoWindow:
             return
         groups, refused = parse_groups(words)
         if refused is not None:
-            with screen.writing(self.scrollback):
+            with screen.writing(self.pane):
                 msgs.say_said(refused)
             return
         self.groups = groups
@@ -1079,7 +1083,7 @@ class DemoWindow:
 
             stage = Stage(self.scrollback, loop, app, self._state.settings, getattr(self._state, "keymap", None))
             loop.call_soon_threadsafe(start)
-            with screen.writing(self.scrollback):
+            with screen.writing(self.pane):
                 draw(stage, self.groups, interactive=True)
             loop.call_soon_threadsafe(finish)
 

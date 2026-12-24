@@ -37,6 +37,7 @@ import asyncio
 import contextlib
 import copy
 import os
+import threading
 import time
 import weakref
 from collections.abc import Awaitable, Callable
@@ -147,6 +148,10 @@ class SubagentWindow(_Launched):
         return self.view.scrollback
 
     @property
+    def pane(self) -> screen.Pane:
+        return self.view.pane
+
+    @property
     def number(self) -> int:
         return self.view.number
 
@@ -164,9 +169,7 @@ class SubagentWindow(_Launched):
 
     def telemetry(self, session_file: Path) -> Any:
         """A Telemetry whose answer, reasoning and tool exchanges draw in this window."""
-
-        return screen.drawing_into(runtime.Telemetry(session_file=session_file), self._owner.loop, self.scrollback,
-                                   self._owner.app)
+        return runtime.Telemetry(session_file=session_file, pane=self.pane, lock=threading.RLock())
 
     @contextlib.contextmanager
     def writing(self):
@@ -174,14 +177,14 @@ class SubagentWindow(_Launched):
         it is this window's agent's."""
         token = _running_in.set(self)
         try:
-            with screen.writing(self.scrollback):
+            with screen.writing(self.pane):
                 yield
         finally:
             _running_in.reset(token)
 
     def notice(self, telemetry: Any, event: output.OutputEvent) -> None:
         """Draw a lifecycle notice here unless the caller already drew it here."""
-        if screen.writing_to.get() is not self.scrollback:
+        if screen.writing_to.get() is not self.pane:
             with self.writing():
                 output.sink_of(telemetry).emit(event)
 
@@ -401,7 +404,7 @@ class SubagentWindows:
 
     def attach(self, app: Any) -> None:
         self.app = app
-        self.windows.invalidate = app.invalidate
+        self.windows.attach(self.loop, app)
 
     def open(self, launch: dict) -> SubagentWindow | None:
         """A hidden window for the subagent ``launch`` describes, the window
