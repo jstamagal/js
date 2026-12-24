@@ -1,5 +1,5 @@
 """The demo draws one of everything js draws, through the code a chat
-draws with: every message, every stock tool at each TOOLS_DISPLAY level,
+draws with: every message, every stock tool at each TOOL_DISPLAY level,
 every colour, every display setting and every event the console draws; in
 the theme and settings in force; in a window of the REPL screen that a
 changed /fset redraws and `q` closes, and printed by `js demo`."""
@@ -45,12 +45,18 @@ def test_every_message_entry_is_drawn_under_its_section():
     assert sorted(placed) == sorted(msgs.ENTRIES)
 
 
-def test_every_stock_tool_is_drawn_at_each_tools_display_level():
+def test_every_stock_tool_is_drawn_at_each_tool_display_level():
     _text, stage = _render("tools")
 
     names = {tool.name for tool in stock_tools()}
     for level in (1, 2, 3):
         assert stage.drawn[f"tools {level}"] == names
+
+
+def test_each_level_is_drawn_as_itself_whatever_the_operators_own_level():
+    alone, _stage = _render("tools")
+    settings.bind_screen_settings({"TOOL_DISPLAY": 1})
+    assert _render("tools")[0] == alone
 
 
 def test_the_tools_draw_a_call_of_each_outcome():
@@ -81,13 +87,13 @@ def test_every_colour_entry_and_palette_slot_is_drawn():
 
 
 def test_every_display_setting_is_listed_with_its_value():
-    text, _stage = _render("colors", TOOLS_PREVIEW_LINES=7)
+    text, _stage = _render("colors", TOOL_PREVIEW_LINES=7)
 
     plain = SGR.sub("", text)
     for spec in settings.REGISTRY:
         if settings.is_display(spec.key):
             assert re.search(rf"\b{spec.key}\b", plain), spec.key
-    assert re.search(r"\bTOOLS_PREVIEW_LINES\s+7\b", plain)
+    assert re.search(r"\bTOOL_PREVIEW_LINES\s+7\b", plain)
 
 
 def test_each_sample_result_reads_as_its_tool_reads_a_result():

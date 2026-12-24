@@ -194,6 +194,7 @@ def test_same_repl_set_override_updates_anchor_then_request_budget(monkeypatch, 
     (cfg.prompts_dir / "01-prompt.md").write_text("SYSTEM\n", encoding="utf-8")
     live = settings.seed_defaults()
     live["CONTEXT_SIZE"] = 128000
+    live["NET_DISPLAY"] = 3    # the run line shows the window
     monkeypatch.setattr(context_window, "resolve_context_window", lambda *args: None)
     answered = asyncio.Event()
 
@@ -207,8 +208,8 @@ def test_same_repl_set_override_updates_anchor_then_request_budget(monkeypatch, 
     async def conversation(enter):
         await enter("first")
         await within(answered.wait(), "the first turn's model call")
-        [first] = supervisor.get_current().jobs("turn")
-        await within(asyncio.wait({first.task}), "the first turn to end")
+        if running := [job.task for job in supervisor.get_current().jobs("turn")]:
+            await within(asyncio.wait(running), "the first turn to end")
         immediate.append(await output_of(enter, capsys, "/set CONTEXT_SIZE 1000000"))
         await enter("second")
 

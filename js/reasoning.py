@@ -25,6 +25,7 @@ the endpoints js targets, not vendor docs:
 
 from __future__ import annotations
 
+import base64
 import re
 from dataclasses import dataclass
 
@@ -215,6 +216,23 @@ def minimax_thinking(model_name: str, effort: str | None,
 # history record keeps them with the provider and model they came from and they
 # are replayed only to that same provider and model. Anywhere else the record's
 # plain ``reasoning_content`` follows the rules above.
+
+def is_narration(signature: object) -> bool:
+    """Whether the Claude thinking block with ``signature`` is narration: what
+    the model said before a tool call, which the API sums up in a block of its
+    own. Nothing else in the block or its stream events tells the two apart;
+    the signature's header names the kind."""
+    try:
+        return isinstance(signature, str) and b"B\x09narration" in base64.b64decode(signature[:64])
+    except ValueError:
+        return False
+
+
+def narrates(metadata: object) -> bool:
+    """`is_narration` of a reasoning part, by its provider metadata."""
+    own = metadata.get("anthropic") if isinstance(metadata, dict) else None
+    return is_narration(own.get("signature")) if isinstance(own, dict) else False
+
 
 def reasoning_origin(provider_id: str | None, model_id: str | None) -> dict:
     """The origin a signed reasoning record is stored under."""

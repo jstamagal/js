@@ -20,6 +20,7 @@ import ai
 from . import (
     compaction_attempt,
     compaction_settings,
+    history_record,
     media,
     messages as msgs,
     model_client,
@@ -133,7 +134,7 @@ def serialize_conversation(messages: list[dict], *, tool_result_chars: int) -> s
     parts: list[str] = []
     for message in messages:
         role = message.get("role")
-        text = _content_text(message.get("content"))
+        text = _content_text(history_record.said(message))
         if role == "user":
             if text.startswith(_FILES_OPEN):
                 paths = re.findall(r"^### (.+)$", text, re.MULTILINE)

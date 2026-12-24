@@ -16,6 +16,8 @@ import threading
 from dataclasses import dataclass
 from typing import Any
 
+from .reasoning import narrates
+
 # A word run (any script) or one punctuation/symbol character. The old first
 # branch was ASCII-only and the second excluded \w, so CJK and accented letters
 # matched neither and were never counted: 800 chars of Japanese estimated at the
@@ -202,6 +204,8 @@ def estimate_message_tokens(message: dict, *, chars_per_token: float = 4.0) -> i
     for part in message.get("reasoning_parts") or []:
         if isinstance(part, dict) and part.get("provider_metadata"):
             total += estimate_text_tokens(_jsonish(part["provider_metadata"]), chars_per_token=chars_per_token)
+            if narrates(part["provider_metadata"]):
+                total += estimate_text_tokens(part.get("text", ""), chars_per_token=chars_per_token)
     if role == "tool":
         total += estimate_text_tokens(message.get("tool_call_id", ""), chars_per_token=chars_per_token)
         total += estimate_text_tokens(message.get("name", ""), chars_per_token=chars_per_token)

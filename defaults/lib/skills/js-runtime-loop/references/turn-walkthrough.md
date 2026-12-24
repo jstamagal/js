@@ -66,7 +66,7 @@ async def run_turn_async(cfg, system, messages, telemetry,
 - `approve`: `(call_dict) -> None | str` (or awaitable). A string refuses the
   call, and the model reads that string as the result.
 - `checkpoint`: `() -> None`, run with `asyncio.to_thread` after each batch.
-- `call_stats`: a list that gets one dict per model call (`ttft_s`, `stream_s`,
+- `call_stats`: a list that gets one dict per model call (`ttft_s`, `stream_s`, `generation_s`,
   `output_tokens`, `prompt_tokens`, `cached_tokens`, `tok_per_s`,
   `finish_reason`, `n_tool_calls`). `--bench` and `--stats-json` read it.
 - `_UNSET` vs `None` for effort / max output: `_UNSET` means "use cfg", and

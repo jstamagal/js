@@ -195,14 +195,14 @@
     },
     "show": {
       "_comment": "How much of each turn the screen shows.",
-      "_REASONING_DISPLAY": "Reasoning display: 0 hidden; 1, the default, streams, then folds to `N tok reasoning` when the answer starts; 2 leave visible; 3 leave visible with the provider's token count. The count is the provider's or none. The fold_toggle key, Ctrl-O unless KEYBINDS_FILE moves it, folds and unfolds the marked block in the screen; fold_all, Alt-O, every block. Folding is the screen's: in js -p, 1 to 3 print the text and then the count line. Display only; session reasoning is always retained.",
-      "REASONING_DISPLAY": 1,
-      "_NET_DISPLAY": "Network display in the async screen: 0 nothing; 1 failures and what changes the session: a compaction request, a resend with a larger output cap, refused reasoning dropped; 2 also prompt cache breaks; 3 also Connecting/Connected lines for every other request, catalog refreshes and per-call stream stats. Retries, the line that gives up on them and the wait for a first byte show at every level.",
+      "_REASONING_DISPLAY": "reasoning display: 0 off, 1 shown, folded when the answer starts, 2 shown, 3 shown with its token count",
+      "REASONING_DISPLAY": 0,
+      "_NET_DISPLAY": "network display: 0 off, 1 failures and what changes the session, 2 also prompt cache breaks, 3 also every request with its speed",
       "NET_DISPLAY": 2,
-      "_TOOLS_DISPLAY": "Tool exchange display: 0 nothing; 1 what matters: quiet calls fold into one row per tool, an agent's bookkeeping is one row of what it did and how it came out: task's list, poll, wait, send, kill, pause and resume, a task started, tasks, who, tool_discovery, skill, subscribe and wake_me; a command shows its output while it runs and one row after, a patch shows its diff, a failure its error; 2 every call with the first TOOLS_PREVIEW_LINES result lines; 3 every call whole. At 1 and 2 in the async screen, the fold_toggle key, Ctrl-O, unfolds the marked folded row or preview to its whole form and folds it back; fold_all, Alt-O, does this for every row. Under js -p quiet calls are a row each and a subagent run also gets a row when it starts. Completed task replies and bookkeeping errors show up to TOOLS_PREVIEW_LINES lines, with any retry count after the error. The session transcript keeps every call whole.",
-      "TOOLS_DISPLAY": 1,
-      "_TOOLS_QUIET": "Tools whose calls TOOLS_DISPLAY 1 shows as one row and folds: a JSON list of tool names. A tool named here folds even when it is bookkeeping with a row of its own.",
-      "TOOLS_QUIET": [
+      "_TOOL_DISPLAY": "tool call display: 0 off, 1 one row counting a run of calls, 2 each call with its first TOOL_PREVIEW_LINES result lines, 3 each call whole",
+      "TOOL_DISPLAY": 1,
+      "_TOOL_QUIET": "tools js -p shows as one row a call at TOOL_DISPLAY 1: a JSON list of names",
+      "TOOL_QUIET": [
         "read",
         "fs_search",
         "fetch",
@@ -216,7 +216,7 @@
         "take_task",
         "terminal_snapshot"
       ],
-      "_SHELL_QUIET": "Shell commands TOOLS_DISPLAY 1 treats as quiet, by first word or first two: a JSON list.",
+      "_SHELL_QUIET": "shell commands js -p shows as one row a call at TOOL_DISPLAY 1, by first word or first two: a JSON list",
       "SHELL_QUIET": [
         "cd",
         "ls",
@@ -245,15 +245,15 @@
         "git show",
         "git branch"
       ],
-      "_TOOLS_PREVIEW_LINES": "Lines of a result, a diff or a program shown before the rest is hidden at TOOLS_DISPLAY 1 and 2. On the screen the fold_toggle key, Ctrl-O, unfolds the marked one; under js -p they stay hidden.",
-      "TOOLS_PREVIEW_LINES": 12,
+      "_TOOL_PREVIEW_LINES": "Lines of a result, a diff or a program shown before the rest is hidden at TOOL_DISPLAY 1 and 2. On the screen the fold_toggle key, Ctrl-O, unfolds the marked one; under js -p they stay hidden.",
+      "TOOL_PREVIEW_LINES": 12,
       "_SHELL_LIVE_LINES_MAX": "Lines of a running shell command's output shown live.",
       "SHELL_LIVE_LINES_MAX": 6,
       "_ARGUMENT_CHARACTERS_MAX": "Characters of a tool argument shown on its one-line row.",
       "ARGUMENT_CHARACTERS_MAX": 40,
       "_TRACE": "Pretty-print the tool-call trace line as the model runs.",
       "TRACE": true,
-      "_KERNEL_VERBOSITY": "How much of each kernel/toolbox call is rendered to your terminal. quiet: errors and interrupts only. normal: code, output, timing, namespace. verbose: stdout, stderr and display split out, plus kernel lifecycle and toolbox activity. Affects only what you see; the model always receives the full result.",
+      "_KERNEL_VERBOSITY": "kernel cell display: quiet errors only, normal code and output, verbose also stdout and stderr apart and kernel starts; in the REPL at TOOL_DISPLAY 1 only verbose draws a cell",
       "KERNEL_VERBOSITY": "normal",
       "_KERNEL_LINES_MAX": "Line cap per section of the kernel's terminal render, so a 4000-line cell cannot scroll the screen away. Only the screen caps it, as a fold the fold_toggle key, Ctrl-O, unfolds to the whole render; anywhere else nothing can unfold it, so it prints whole. The hidden count is shown, and the model still gets the untrimmed output.",
       "KERNEL_LINES_MAX": 24,
@@ -271,7 +271,7 @@
       "_MARKDOWN_HARD_BREAKS": "on: a single newline in a reply breaks the line.",
       "MARKDOWN_HARD_BREAKS": true,
       "_MARKDOWN_INLINE_PADDING": "Padding drawn either side of inline code.",
-      "MARKDOWN_INLINE_PADDING": " ",
+      "MARKDOWN_INLINE_PADDING": "",
       "_MARKDOWN_HEADING_TWO_STYLE": "Rich style of a level-two markdown heading.",
       "MARKDOWN_HEADING_TWO_STYLE": "underline",
       "_MARKDOWN_HEADING_THREE_STYLE": "Rich style of a level-three markdown heading.",
@@ -316,7 +316,7 @@
       "WINDOW_MAX": 100,
       "_WINDOW_CLOSE": "When a subagent's window closes by itself, once its agent has finished, failed or been cancelled and the window is off screen. ended: at once, or when you leave it if it is on screen. seen: once its output has also been on screen. never: only with /window kill or kill_finished, or for a new window. A named window stays in every mode. /window closed lists the closed windows and /window reopen N brings one back, its output and its conversation with it.",
       "WINDOW_CLOSE": "ended",
-      "_BOARD_LINES_MAX": "Rows of the board panel at the top of the REPL screen: what the main agent's seat received on the board, that is its subagents' posts, questions, results and observer flags, and what js say sends. One message a row, newest at the bottom: its sender's handle, its kind and its first line. It shows the latest messages, at most a quarter of the screen, and is hidden until a message comes. 0 hides it. Reading the board takes nothing from the agent, which still gets every message. Its colours are the /fset entries COLOR_BOARD_TEXT and COLOR_BOARD_BACKGROUND, its line the format BOARD_PANEL_LINE.",
+      "_BOARD_LINES_MAX": "board panel rows at the top of the REPL screen, a subagent's newest note each, at most a quarter of the screen: 0 hides it",
       "BOARD_LINES_MAX": 4
     },
     "colours": {

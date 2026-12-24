@@ -62,9 +62,9 @@ def test_display_settings_set_in_the_repl_reach_a_subagent_already_running(tmp_p
 
     _set(state, cfg, "KERNEL_VERBOSITY quiet")
     _set(state, cfg, "KERNEL_LINES_MAX 3")
-    _set(state, cfg, "TOOLS_DISPLAY 0")
-    _set(state, cfg, "TOOLS_PREVIEW_LINES 2")
-    _set(state, cfg, 'TOOLS_QUIET ["jev"]')
+    _set(state, cfg, "TOOL_DISPLAY 0")
+    _set(state, cfg, "TOOL_PREVIEW_LINES 2")
+    _set(state, cfg, 'TOOL_QUIET ["jev"]')
     _set(state, cfg, 'SHELL_QUIET ["make"]')
     _set(state, cfg, "SHELL_LIVE_LINES_MAX 2")
     _set(state, cfg, "REASONING_DISPLAY 0")
@@ -72,7 +72,7 @@ def test_display_settings_set_in_the_repl_reach_a_subagent_already_running(tmp_p
 
     assert python_kernel.resolve_verbosity(child) == "quiet"
     assert kernel_display.render_max_lines(child) == 3
-    assert tool_display.tools_level(drawn) == 0
+    assert tool_display.tool_level(drawn) == 0
     assert tool_display.preview_lines(drawn) == 2
     assert call_kind("jev", {"question": "q"}, drawn) == "quiet"
     assert call_kind("shell", {"command": "make"}, drawn) == "quiet"
@@ -125,10 +125,10 @@ class _Row:
         self.closed = rendered
 
 
-@pytest.mark.parametrize("change", ["TOOLS_DISPLAY 0", 'TOOLS_QUIET ["jev"]'])
+@pytest.mark.parametrize("change", ["TOOL_DISPLAY 0", 'TOOL_QUIET ["jev"]'])
 def test_a_row_drawn_before_a_set_is_closed_when_its_call_returns(tmp_path, change):
     state, cfg, child = _repl(tmp_path)
-    _set(state, cfg, "TOOLS_DISPLAY 1")
+    _set(state, cfg, "TOOL_DISPLAY 1")
     _Row.rows = []
     telemetry = runtime.Telemetry(None)
     telemetry.pane = SimpleNamespace(exchange=_Row)

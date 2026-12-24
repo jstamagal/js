@@ -103,7 +103,7 @@ class PromptInputs:
     stdin_attachment: bytes | None = None
     stats_json: str | None = None
     stats_csv: str | None = None
-    # A plain `js -p`: under -d it ends with the session summary's lines. A
+    # A plain `js -p`: under --debug it ends with the session summary's lines. A
     # side mode that runs its turn through here (--commit) leaves it False.
     plain: bool = False
     caller_key: str | None = None
@@ -183,7 +183,7 @@ class _Run:
             settings=cfg.settings,
             events=standalone_hooks.table(cfg, config_files(cfg.project_dir or Path.cwd(), inputs.sources)),
         )
-        # -d shows the conversation as the REPL draws it: each user line, typed or
+        # --debug shows the conversation as the REPL draws it: each user line, typed or
         # fired from the agent's files, ahead of the answer it got.
         self.echo_user = display_mod.echo_user if inputs.debug else None
         self.call_stats: list[dict] = []
@@ -243,7 +243,7 @@ class _Run:
         inputs, cfg, telemetry, state, context = self.inputs, self.cfg, self.telemetry, self.state, self.chat.context
         self.started_at = time.time()
         if inputs.plain and inputs.debug and inputs.save and inputs.events is None and inputs.client is None:
-            # A plain -p -d run's end on stderr: never without -d, in a side mode,
+            # A plain -p --debug run's end on stderr: never without --debug, in a side mode,
             # under --json or for a protocol client.
             at_exit.callback(session_summary.print_run_lines, cfg.session_file, self.started_at)
         trace_sink = telemetry.trace_sink = debug_trace.open_trace(inputs.debug_file)
@@ -287,7 +287,7 @@ class _Run:
             # left running goes on from turn to turn; it ends with the run.
             with owning_loop.owned_loop() as loop:
                 try:
-                    # Under -d the concise trace and the streamed answer are live on the terminal.
+                    # Under --debug the trace and the streamed answer are live on the terminal.
                     with contextlib.nullcontext() if inputs.debug else self._captured(trace_sink):
                         loop.run(turns())
                 except (KeyboardInterrupt, asyncio.CancelledError):
@@ -512,5 +512,5 @@ async def _stop_subagents(owner: str, running: list[asyncio.Task]) -> None:
 
 
 def _say_board(root: Path) -> None:
-    """A `-d` run's line, at its first subagent: how to follow the board."""
+    """A `--debug` run's line, at its first subagent: how to follow the board."""
     msgs.say(msgs.BOARD_FOLLOW, room=root.name, log=settings_file.shown(board.log_file()))

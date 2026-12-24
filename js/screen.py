@@ -292,7 +292,6 @@ class Windows:
         view = self._new(self._free(), screen_scrollback.Scrollback(), owner)
         main = self.main
         view.scrollback.toggle_key = main.scrollback.toggle_key if main is not None else ""
-        view.scrollback.choose_keys = main.scrollback.choose_keys if main is not None else ""
         self.invalidate()
         return view
 
@@ -1053,7 +1052,7 @@ def build_app(
     agents_pane = (_agents_pane(agents, input_buffer, handlers, panes, _watched, _watched(status_bar.pane_style))
                    if agents is not None else None)
     bind_actions(kb, keymap, handlers if handler_factory is None else handler_factory(handlers))
-    scrollback.toggle_key, scrollback.choose_keys = screen_scrollback.fold_key_names(keymap)
+    scrollback.toggle_key = screen_scrollback.fold_key_name(keymap)
 
     @_watched
     def _status_text() -> str:
@@ -1233,7 +1232,7 @@ def _screen_size() -> Size:
 def _board_panel(board, watched: Callable[..., Callable], style: Callable[[], str]) -> ConditionalContainer:
     """The board panel at the top of the screen: ``board``'s rows on
     ``style`` (COLOR_BOARD_TEXT on COLOR_BOARD_BACKGROUND), the full width,
-    one row a message; hidden while it has none to show."""
+    one row a subagent; hidden while it has none to show."""
 
     def _rows() -> int:
         return board.rows(_screen_size().rows)

@@ -6,6 +6,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- **What Claude says before a tool call is shown.** Newer models send a longer remark as a thinking block that sums it up, and js took it for reasoning: with reasoning hidden, minutes went by without a word. It is the agent's own words now, in place, on the screen, in subagent windows, in `-p --debug` and `--json-stream`, in `session.txt`, for `/copy` and in a resumed chat, and still goes back to the provider as it came.
+
+- **`TOOLS_DISPLAY`, `TOOLS_QUIET` and `TOOLS_PREVIEW_LINES` are `TOOL_DISPLAY`, `TOOL_QUIET` and `TOOL_PREVIEW_LINES`**, as the other `TOOL_` settings. The old names are unknown settings: rename them in your settings files.
+
+- **The REPL is calm.** The tool calls between two pieces of text are one dim row that says what they did: `read 3 files, edited 2 files +12 −3, ran 4 commands · 1 failed`. A call that failed has its command and the end of its error under it, a command that runs for more than a second its last lines, a subagent one row that changes when it ends; a kernel cell is counted, not drawn as a panel; Ctrl-O opens the row to every call, whole (`TOOL_DISPLAY` 1, the default). Reasoning is hidden unless `REASONING_DISPLAY` says otherwise. The start is one line, the run line shows at `NET_DISPLAY` 3, code has no rules around it and inline code no padding, and links and code are drawn in colours that read on a dark and on a light terminal. A resumed chat leaves out the reminders js wrote itself, and `/new` no longer calls its new chat an empty session.
+
+- **The board panel has one row a subagent**, its newest note, in white on teal, and the row goes once the subagent has ended and the main agent has its result. `COLOR_BOARD_BACKGROUND` and `COLOR_BOARD_TEXT` change it.
+
+- **`--debug` shows everything**, in the REPL too: tool calls, requests and reasoning at 3. `-d` is ignored.
+
+- **Tokens per second count the time the model wrote**, from its first token to its last, reasoning and tool calls included. The wait for the first token was in it, so a slow start read as a slow model. A reply that comes in one piece counts for none.
+
+- **A turn does not wait for the disk.** The chat is written at once and synced in the background; a sync that failed is reported at the next save.
+
+- **A prompt over 100k tokens is charged at its long-prompt price** where the model has one. The price list has them under a new key, which js did not read.
+
 - **A line you type reaches the model while a command runs.** It waited for the command to end, up to `SHELL_WAIT`. Now the `shell` call returns with the command still running, the model reads the line, and it can wait for the command again. The same holds for the kernel's waits and a terminal session's, in a subagent's window and for `/agents send`. ^C still stops a command cut short this way.
 
 - **Stopping a turn gives back what you typed.** ^C dropped the lines waiting behind a turn or steering it. They go back to the input line, ahead of the text in it, as do lines the model had not answered yet and a prompt it had not begun to answer; a large paste comes back as its label. ^C on an idle line keeps the text for Up. A turn you stop also stays stopped: a background task that had finished by then no longer starts the next one by itself.

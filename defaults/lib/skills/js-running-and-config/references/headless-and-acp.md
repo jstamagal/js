@@ -77,7 +77,7 @@ piped they get `Prompt is empty.` and exit 2.
 ## What goes where
 
 - **stdout: only the final answer**, printed once at the end (Markdown
-  rendered per `MARKDOWN`). With `-d` the trace and the answer stream live
+  rendered per `MARKDOWN`). With `--debug` the trace and the answer stream live
   to stdout instead.
 - **stderr**: the `*** run host=… model=…` header, per-call timing lines,
   tool lines, warnings, `js_session`, and the Continue line:
@@ -89,7 +89,7 @@ piped they get `Prompt is empty.` and exit 2.
 - `-q` removes the Continue line only. `-n` prints
   `*** Session not saved. Resume unavailable.` instead.
 - Under `--json`/`--json-stream`, stdout is JSON only; everything else
-  (even a `-d` answer) goes to stderr.
+  (even a `--debug` answer) goes to stderr.
 
 ## Exit codes
 
@@ -110,7 +110,7 @@ piped they get `Prompt is empty.` and exit 2.
  "turns": [{"name": "prompt", "prompt": "hi", "max_tokens": null, "ok": true, "error": null,
             "calls": 1, "ttft_s": 0.0176, "wall_s": 0.1422, "stream_s": 0.0185,
             "output_tokens": 2, "prompt_tokens": 5, "cached_tokens": 0,
-            "tok_per_s": 108.2, "finish_reason": "stop"}],
+            "tok_per_s": 0.0, "finish_reason": "stop"}],
  "answer": "FAKE ANSWER", "session": "demo", "effort": "medium",
  "usage": {"calls": 1, "input_tokens": 5, "output_tokens": 2, "cache_read_tokens": 0,
            "cache_write_tokens": 0, "reasoning_tokens": 0, "cost": 0.0, "unpriced_calls": 1,
@@ -187,7 +187,7 @@ settled run; `js/prompt_run.py` runs it), but it binds process-wide state
 
 - **Start**: `js --acp [--agent A] [--model P/M] [-u SPEC] [--home DIR] [-r WORD] [--extra K=V] [--preset P] [--tools L] [--isolate]`.
   Refused beside it: `-C`, `-p`, `-lp`, `-f`, `--session`, `--session-key`,
-  `--last`, `-n`, `--json*`, `-q`, `-d`, `--debug-file`, `--stats-*`, every
+  `--last`, `-n`, `--json*`, `-q`, `--debug`, `--debug-file`, `--stats-*`, every
   mode flag, listings, `--login/--logout`, positionals. The kept options go
   to every turn.
 - **Transport**: ACP v1 JSON-RPC over stdio, 4 MiB message limit; js's own

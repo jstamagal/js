@@ -12,7 +12,7 @@ import pytest
 from prompt_toolkit.output import DummyOutput
 from repl_driver import stub_screen, turn_stub
 
-from js import cli, runtime, screen, screen_scrollback
+from js import cli, runtime, screen, screen_scrollback, session_store
 from js.memory import load_replay_messages
 
 SGR = re.compile(r"\x1b\[[0-9;]*m")
@@ -132,7 +132,7 @@ def test_resume_notices_and_last_exchanges_are_in_the_scrollback_before_the_prom
     assert "Resumed" not in terminal.getvalue()
 
 
-def test_an_empty_session_says_so_in_the_scrollback(monkeypatch, tmp_path):
+def test_an_empty_session_says_so_in_the_scrollback_unless_new_made_it(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(cli.sys.stdin, "isatty", lambda: True)
     seen: list[str] = []
@@ -147,6 +147,11 @@ def test_an_empty_session_says_so_in_the_scrollback(monkeypatch, tmp_path):
 
     assert "Empty session" in seen[0]
     assert "Empty session" not in terminal.getvalue()
+
+    # /new starts js again on the path of the chat it made.
+    fresh = session_store.claim(session_store.folder_for_chat(_session_file(tmp_path)), "repl")
+    assert cli.main(["--session", str(fresh)]) == 0
+    assert "Empty session" not in seen[1]
 
 
 # --------------------------------------------------------------------------

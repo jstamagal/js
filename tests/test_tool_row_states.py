@@ -16,7 +16,9 @@ from repl_driver import pane_on
 from js import (
     console,
     fset,
+    output,
     runtime,
+    screen,
     screen_scrollback,
     session_text,
     setcmd,
@@ -31,7 +33,7 @@ from js.history_record import history_to_ai_messages
 from js.tool_errors import ToolErrorTracker
 from js.toolkit import outcome, shell
 from js.toolkit.core import Output, ToolContext, ToolOutput, ToolResult
-from js.toolkit.tool_screen import ScreenResult, outcome_of, tool_output
+from js.toolkit.tool_screen import ScreenResult, outcome_of, stands_alone, tool_output
 
 SGR = re.compile(r"\x1b\[[0-9;]*m")
 TABLE = turn_settings.answer_exits(settings.default_value("SHELL_ANSWER_EXITS"))
@@ -428,7 +430,7 @@ def _traced_on_screen(calls) -> str:
     telemetry = runtime.Telemetry(None)
     telemetry.pane = pane_on(scroll)
     context = ToolContext(cwd="/tmp")
-    context.config = SimpleNamespace(settings={"TOOLS_DISPLAY": 1})
+    context.config = SimpleNamespace(settings={"TOOL_DISPLAY": 1})
     for name, args, result in calls:
         opened = console.trace_call(telemetry, context, name, args)
         console.trace_result(telemetry, context, name, result, args=args, exchange=opened)
@@ -437,24 +439,52 @@ def _traced_on_screen(calls) -> str:
     return SGR.sub("", scroll.text)
 
 
-def test_an_answer_of_no_stays_in_its_fold_row_and_an_error_stands_apart():
+def test_a_run_of_calls_is_one_row_and_only_what_failed_opens_under_it():
     no = _no()
-    error = _shell_result(2, "rg: /x: No such file or directory")
-    shown = _traced_on_screen([("shell", {"command": "rg one"}, no), ("shell", {"command": "rg two"}, no)])
+    error = _shell_result(2, "one\nrg: /x: No such file or directory")
+    shown = _traced_on_screen([("shell", {"command": "rg one"}, no), ("read", {"file_path": "a.py"}, "1|x")])
     rows = [row for row in shown.splitlines() if row.strip()]
-    assert len(rows) == 1 and settings.default_value("EXCHANGE_MARK_NO") in rows[0]
+    assert len(rows) == 1 and "1 pattern" in rows[0] and "1 file" in rows[0] and "failed" not in rows[0]
 
-    shown = _traced_on_screen([("shell", {"command": "rg one"}, no), ("shell", {"command": "rg two"}, error)])
-    headers = [row for row in shown.splitlines() if "shell" in row]
-    assert len(headers) == 2
-    assert any(settings.default_value("EXCHANGE_MARK_FAILED") in row for row in headers)
+    shown = _traced_on_screen([("shell", {"command": "rg one"}, no), ("shell", {"command": "cd /srv && rg two"}, error)])
+    head, call, *output = [row.strip() for row in shown.splitlines() if row.strip()]
+    assert "2 patterns" in head and "1 failed" in head
+    assert call.startswith("rg two") and "2" in call and "rg one" not in shown
+    assert output == ["one", "rg: /x: No such file or directory"]
 
 
-def test_a_fold_row_is_marked_no_only_when_every_call_answered_no():
-    calls = [{"command": "rg one"}, {"command": "rg two"}]
-    mark_of = {key: settings.default_value(key) for key in ("EXCHANGE_MARK_OK", "EXCHANGE_MARK_NO")}
-    assert _header(tool_display.render_fold("shell", calls, answered=[True, True])).startswith(mark_of["EXCHANGE_MARK_NO"])
-    assert _header(tool_display.render_fold("shell", calls, answered=[True, False])).startswith(mark_of["EXCHANGE_MARK_OK"])
+@pytest.mark.parametrize(("level", "drawn"), [("normal", False), ("verbose", True)])
+def test_a_run_counts_a_kernel_cell_and_marks_the_one_that_raised(monkeypatch, level, drawn):
+    scroll = screen_scrollback.Scrollback()
+    pane = pane_on(scroll)
+    monkeypatch.setattr("sys.stderr", screen._ScreenStdout(pane, None))
+    sink = console.ConsoleSink(runtime.Telemetry(None, pane=pane))
+    context = ToolContext(cwd="/tmp")
+    for code, error in (("fine()", ""), ("broken()", "Traceback\n\nKeyError: 'paper'")):
+        call = output.Key()
+        sink.emit(output.event("tool_call", call=call, name="kernel", args={"code": code}, malformed=False, context=context))
+        sink.emit(output.event("kernel_execution", context=context, level=level, code=code, stdout="PRINTED\n", stderr="",
+                               display="", error=error, elapsed=0.1, cell=1, added=[], removed=[], namespace=[], images=[]))
+        sink.emit(output.event("tool_result", call=call, name="kernel", args={"code": code}, result=error or "PRINTED",
+                               malformed=False, context=context, view=None))
+    scroll.flush()
+    shown = SGR.sub("", scroll.text)
+    assert "2 cells" in shown and "1 failed" in shown and "KeyError: 'paper'" in shown
+    assert ("PRINTED" in shown) is drawn
+
+
+def test_only_a_call_that_says_something_or_draws_a_picture_keeps_a_row_of_its_own():
+    assert stands_alone("generate", {"operation": "image"}) and stands_alone("post", {"text": "found it"})
+    for name, args in (("shell", {"command": "make"}), ("some_mcp_tool", {}), ("task", {"action": "list"}),
+                       ("task", {"tasks": ["a"]}), ("skill", {"name": "x"})):
+        assert not stands_alone(name, args), name
+
+
+def test_a_run_counts_the_subagents_it_started_not_the_calls_that_started_them():
+    [row] = [row for row in _traced_on_screen([("task", {"tasks": ["a", "b"], "agent_id": "coder"}, "HANDLE t1 RUNNING"),
+                                               ("task", {"tasks": ["c"], "agent_id": "coder"}, "HANDLE t2 RUNNING"),
+                                               ("skill", {"name": "x"}, "text")]).splitlines() if row.strip()]
+    assert "3 subagents" in row and "1 skill" in row
 
 
 # --- what is counted ---------------------------------------------------------

@@ -6,7 +6,7 @@ end, a board message, a changed settings file, an idle compaction, a title, a
 cache refresh) prints nothing: the chat gets the agent's answer to it.
 
 The run line shows when the run starts and again when what it runs on
-changes; the keys that move the fold mark are named once.
+changes, at NET_DISPLAY 3.
 
 Each test runs the whole REPL on its real screen, 200 columns by 50 rows (the
 owner's terminal is that wide), typed into key by key (`run_on_screen`), with
@@ -332,7 +332,7 @@ def test_a_worker_that_finished_is_said_in_its_window_and_one_that_failed_in_the
     assert ends(main, "error") == 1
 
 
-def test_the_run_line_shows_once_until_what_it_runs_on_changes(monkeypatch, tmp_path):
+def test_the_run_line_at_net_display_3_shows_once_until_what_it_runs_on_changes(monkeypatch, tmp_path):
     _model(monkeypatch)
     seen = {}
 
@@ -344,30 +344,12 @@ def test_the_run_line_shows_once_until_what_it_runs_on_changes(monkeypatch, tmp_
         await screen.enter("four")
         seen["after effort"] = screen.scrollback.text
 
-    run_on_screen(monkeypatch, _config(tmp_path), script)
+    run_on_screen(monkeypatch, _config(tmp_path, NET_DISPLAY=3), script)
 
     run = msgs.RUN_LINE.text(fields="").strip()
     assert seen["three turns"].count(run) == 1
     assert seen["after effort"].count(run) == 2
     assert "effort=high" in seen["after effort"].rpartition(run)[2]
-
-
-def test_the_keys_that_move_the_fold_mark_are_named_once(monkeypatch, tmp_path):
-    _model(monkeypatch)
-    seen = {}
-
-    async def script(screen):
-        for line in ("one", "two", "three"):
-            await screen.enter(line)
-        screen.paint()
-        seen["text"] = screen.scrollback.text
-        seen["reasoning"] = seen["text"].count(msgs.REASONING_HEADING.text())
-
-    run_on_screen(monkeypatch, _config(tmp_path, REASONING_DISPLAY=1), script)
-
-    keys = msgs.FOLD_HINT_CHOOSE.text(keys="Alt-Up/Alt-Down")
-    assert seen["reasoning"] == 3
-    assert seen["text"].count(keys) == 1
 
 
 class _Convo:

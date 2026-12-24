@@ -50,21 +50,21 @@ class Presentation:
     lexer: str | None = None
     # The body is a file's text: numbered rows, even when it is one line.
     body_is_file: bool = False
-    # Arguments the header leaves out below TOOLS_DISPLAY 3: text the result's
+    # Arguments the header leaves out below TOOL_DISPLAY 3: text the result's
     # diff or the header's note shows.
     unlisted: tuple[str, ...] = ()
     # The argument holding what the call says: left off the header and shown
-    # at TOOLS_DISPLAY 1 in place of the result, which only acknowledges it.
+    # at TOOL_DISPLAY 1 in place of the result, which only acknowledges it.
     said: str | None = None
     # The dim note the header opens its other arguments with: "range", the
     # line or byte range read; "lines", the body's line count; "edits", how
     # many `edits` the call carries.
     note: str | None = None
-    # What TOOLS_DISPLAY 1 shows of a call (`call_kind`): "loud", "command"
+    # What TOOL_DISPLAY 1 shows of a call (`call_kind`): "loud", "command"
     # or "diff".
     kind: str = "loud"
     # The row of a call made only to look at or steer the caller's own work,
-    # its bookkeeping: TOOLS_DISPLAY 1 shows such a call as one row, the
+    # its bookkeeping: TOOL_DISPLAY 1 shows such a call as one row, the
     # tool's name and then `row(args, text)`, what the call did and how it
     # came out, its result folded behind the fold_toggle key. ``text``
     # is None while the call runs, then its result's text. None for a call
@@ -76,11 +76,10 @@ class Presentation:
     # around stdout and stderr; "file", a `read`'s numbered `N|` rows;
     # "diff", a `patched …` summary over a unified diff.
     result: str = "text"
-    # What a fold row counts, a key of `messages.TOOL_FOLD_NOUNS`.
-    fold_noun: str = "call"
-    # A fold row names a call by its command's program rather than by the
-    # head of its key argument.
-    fold_by_program: bool = False
+    # What the row of a run of calls counts this call as, a key of
+    # `tool_display.COUNTED`, or a function of its arguments giving one;
+    # "" counts it by the tool's name.
+    counts: str | Callable[[dict], str] = ""
     # The tail of its output shows while it runs.
     live: bool = False
     # The result names the files the call wrote, a path a line: on the
@@ -150,3 +149,23 @@ def looks_around(args: dict, settings: Any) -> bool:
     return True
 
 
+# What a shell command counts as (`Presentation.counts`) by the program it runs; any other is "run".
+_PROGRAMS = {
+    **dict.fromkeys(("grep", "rg", "ag", "ack", "find", "fd", "git grep"), "search"),
+    **dict.fromkeys(("cat", "head", "tail", "less", "nl", "wc", "bat", "sed"), "read"),
+    **dict.fromkeys(("ls", "tree", "du", "eza"), "list"),
+}
+# It writes a file, so it is no reading: a redirect (not to /dev/null or another stream), tee, sed -i, find -delete.
+_WRITES = re.compile(r"(?<![0-9&])>>?\s*(?!/dev/null\b|&)\S|\btee\b|\bsed\s+(?:-\w+\s+)*-i|\s-(?:delete|exec)\b")
+
+
+def command_counts(args: dict) -> str:
+    """What a call's shell command counts as, by the first program in it that is not `cd` or `export`."""
+    command = args.get("command")
+    if not isinstance(command, str) or _WRITES.search(command):
+        return "run"
+    for part in re.split(r"\s*(?:&&|\|\||;|\||\n)\s*", command.strip()):
+        words = part.split()
+        if words and words[0] not in ("cd", "export", "set", "echo"):
+            return _PROGRAMS.get(" ".join(words[:2])) or _PROGRAMS.get(words[0], "run")
+    return "run"

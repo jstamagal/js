@@ -60,11 +60,11 @@ class Supervisor:
     def jobs(self, kind: str | None = None) -> list[Job]:
         """Snapshot of live jobs, optionally filtered by kind, id-ordered."""
         return [j for j in sorted(self._jobs.values(), key=lambda j: j.id)
-                if kind is None or j.kind == kind]
+                if (kind is None or j.kind == kind) and not j.task.done()]
 
     def turn_active(self) -> bool:
         """True if a main turn is currently running (used to queue new input)."""
-        return any(not j.task.done() for j in self.jobs("turn"))
+        return bool(self.jobs("turn"))
 
 
 _current: Supervisor | None = None

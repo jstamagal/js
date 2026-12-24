@@ -454,7 +454,7 @@ class _Run:
             msgs.warn(msgs.FAILED, error=msgs.BENCH_FRESH_DIR_VALUES.said(value=fresh, values=", ".join(FRESH_DIR_MODES)))
             return 2
         cfg = replace(settled.config, settings={**settled.config.settings, "REASONING_DISPLAY": 3,
-                                                "TOOLS_DISPLAY": 3, "TOOLS_QUIET": [], "SHELL_QUIET": [],
+                                                "TOOL_DISPLAY": 3, "TOOL_QUIET": [], "SHELL_QUIET": [],
                                                 "MARKDOWN": False})
         prompt_spec = settled.prompt_spec
         events = self.events

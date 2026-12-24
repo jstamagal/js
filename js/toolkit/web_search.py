@@ -717,7 +717,7 @@ def tools() -> tuple[Tool, ...]:
             },
             required=("query",),
             read_only=True,
-            presentation=Presentation(key=("query",), fold_noun="search"),
+            presentation=Presentation(key=("query",), counts="web"),
         ),
         Tool(
             "grok_search",
@@ -731,7 +731,7 @@ def tools() -> tuple[Tool, ...]:
             },
             required=("question",),
             read_only=True,
-            presentation=Presentation(key=("question",), fold_noun="search"),
+            presentation=Presentation(key=("question",), counts="web"),
         ),
         Tool(
             "docs_search",
@@ -744,7 +744,7 @@ def tools() -> tuple[Tool, ...]:
             },
             required=("library",),
             read_only=True,
-            presentation=Presentation(key=("topic",), fold_noun="search"),
+            presentation=Presentation(key=("topic",), counts="web"),
         ),
         Tool(
             "browse",
@@ -768,6 +768,6 @@ def tools() -> tuple[Tool, ...]:
             required=("url",),
             # Each call is its own obscura process; only a screenshot writes a file.
             read_only_when=lambda args: not text_or_default(args.get("screenshot")).strip(),
-            presentation=Presentation(key=("url",), fold_noun="page"),
+            presentation=Presentation(key=("url",), counts="page"),
         ),
     )

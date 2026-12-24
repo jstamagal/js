@@ -30,7 +30,7 @@ def test_default_price_tier_sorts_before_context_premium(monkeypatch, default_mi
     assert tiers[0] is default and tiers[1] is premium
 
 
-@pytest.mark.parametrize("prompt,cost", [(100_000, 0.1), (200_000, 2.0), (1_000_000, 10.0)])
+@pytest.mark.parametrize("prompt,cost", [(100_000, 0.1), (200_000, 0.2), (200_001, 2.00001), (1_000_000, 10.0)])
 def test_actual_usage_is_priced_with_default_and_premium_tiers(monkeypatch, prompt, cost):
     default = Cost(input=1.0, output=2.0, min_context=None)
     premium = Cost(input=10.0, output=20.0, min_context=200_000)

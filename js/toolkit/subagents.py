@@ -1359,6 +1359,7 @@ def tools(flags: tuple[str, ...] = ("model_override",),
             _task_params(flags),
             required=("agent_id",),
             prepare_args=_named_or_blank,
-            presentation=Presentation(key=("agent_id",), row=task_row),
+            presentation=Presentation(key=("agent_id",), row=task_row,
+                                      counts=lambda args: "agent" if isinstance(args.get("tasks"), list) else ""),
         ),
     )

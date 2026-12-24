@@ -147,6 +147,24 @@ def assistant_record(message: ai.messages.Message, calls: Sequence[PendingToolCa
     return record
 
 
+def said(message: dict) -> Any:
+    """What an assistant record says: its content, with Claude's narration
+    (`reasoning.is_narration`) where it stood. The record keeps that among its
+    reasoning, as the provider gets it back."""
+    content = message.get("content")
+    narrated = [thought["text"] for thought in message.get("reasoning_parts") or ()
+                if reasoning.narrates(thought.get("provider_metadata"))]
+    narrated += [block.get("thinking") or "" for block in message.get("reasoning_blocks") or ()
+                 if reasoning.is_narration(block.get("signature"))]
+    if not narrated:
+        return content
+    parts = _reply_parts(message)
+    if parts is None:
+        return "".join(narrated) + (content or "")
+    return "".join(part.text for part in parts if isinstance(part, ai.types.messages.TextPart)
+                   or isinstance(part, ai.types.messages.ReasoningPart) and reasoning.narrates(part.provider_metadata))
+
+
 def _is_message_part(value: Any) -> bool:
     return hasattr(value, "kind")
 
@@ -325,7 +343,7 @@ def history_to_ai_messages(
                 reasoning_text = msg.get("reasoning_content")
                 if reasoning_text and (preserve_reasoning or calls):
                     parts.append(ai.thinking(str(reasoning_text)))
-                if content := msg.get("content"):
+                if content := said(msg):
                     parts.extend(_coerce_parts(content))
                 parts.extend(_tool_call_part(tc) for tc in calls)
             if not calls and not any(isinstance(part, ai.types.messages.TextPart) and part.text
@@ -380,14 +398,14 @@ def drop_signed_reasoning(messages: list[dict], start: int = 0) -> int:
     A signature (an Anthropic thinking signature, an OpenAI Responses encrypted item) is
     bound to the history before it, so once js edits an earlier message the
     signed reasoning after that edit cannot be replayed. Each changed message
-    is replaced by a copy that keeps ``reasoning_content``. Returns how many
+    is replaced by a copy that keeps ``reasoning_content`` and what it `said`. Returns how many
     messages changed.
     """
     changed = 0
     for index in range(max(0, start), len(messages)):
         msg = messages[index]
         if isinstance(msg, dict) and any(key in msg for key in SIGNED_REASONING_KEYS):
-            messages[index] = {k: v for k, v in msg.items() if k not in SIGNED_REASONING_KEYS}
+            messages[index] = {k: v for k, v in (msg | {"content": said(msg)}).items() if k not in SIGNED_REASONING_KEYS}
             changed += 1
     return changed
 
@@ -420,7 +438,7 @@ def turn_answer(messages: list[dict]) -> str:
     for message in reversed(messages):
         role = message.get("role")
         if role == "assistant" and resumed:
-            content = message.get("content")
+            content = said(message)
             parts.append(content if isinstance(content, str) else "")
             resumed = False
         elif message.get("resume_nudge"):
@@ -464,7 +482,7 @@ def restart_thinking_turn(messages: list[dict], *, require_tool_calls: bool) -> 
             flush_context()
             rewritten.append(msg)
         else:
-            context.append({key: value for key, value in msg.items()
+            context.append({key: value for key, value in (msg | {"content": said(msg)}).items()
                             if key in {"role", "content", "tool_calls", "tool_call_id", "name"}})
     flush_context()
     messages[start:end] = rewritten

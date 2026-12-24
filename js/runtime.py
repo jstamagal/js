@@ -347,7 +347,7 @@ def _record_assistant(reply: ModelReply, *, cfg: Config, request: ModelRequest, 
         provider_metadata=result.provider_metadata, incomplete_reason=incomplete_reason,
         provider_id=request.provider_id, model_id=request.model,
     )
-    text = record["content"]
+    text = history_record.said(record)
     convo.append(message_times.note_time(record))
     # Recorded in full now; a later ^C in this turn must not re-append it.
     sink.clear()

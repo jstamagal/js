@@ -440,7 +440,7 @@ class _Transcript:
             self.user_records += turn
             self.entries[number] = Row(number, role, ts, USER, lines or [""], id=record_id, typed=typed, turn=turn)
         elif role == "assistant":
-            lines = _lines(_content_text(message.get("content")))
+            lines = _lines(_content_text(history_record.said(message)))
             if not calls:
                 if lines:
                     self.entries[number] = Row(number, role, ts, ASSISTANT, lines, model=model, id=record_id)

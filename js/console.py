@@ -21,6 +21,7 @@ from . import (
     network_display,
     output,
     screen_scrollback,
+    stats,
     text_layout,
     tool_display,
     toolkit as T,
@@ -29,7 +30,7 @@ from .reasoning_display import ReasoningDisplay, StderrReasoning
 from .screen import Windows, writing_to
 from .toolkit import shell, task_jobs
 from .toolkit.core import ToolContext
-from .toolkit.tool_screen import ScreenResult, call_kind, declared, tool_output
+from .toolkit.tool_screen import ScreenResult, call_kind, declared, stands_alone, tool_output
 
 if TYPE_CHECKING:
     from .runtime import Telemetry
@@ -55,7 +56,7 @@ def _print_trace(telemetry: Any, text: str) -> None:
 _LIVE_TICK_S = 0.5
 _LIVE_AFTER_S = 1.0
 # A call with more lines than this in its program and result is long: its
-# preview at TOOLS_DISPLAY 2 shows less than all of it.
+# preview at TOOL_DISPLAY 2 shows less than all of it.
 _LONG_ROWS = 40
 
 
@@ -65,35 +66,32 @@ def _elapsed_text(seconds: float) -> str:
 
 
 @dataclass
-class _Fold:
-    """The quiet calls of one tool in the current run, shown as one row."""
+class _Run:
+    """The calls between two things that are not calls, one block on the screen."""
 
-    name: str
-    # Each call as (key, args); the key is the call's own object, so two calls
-    # with equal arguments stay apart.
-    calls: list[tuple[object, dict | None]] = field(default_factory=list)
-    # id(key) -> the whole form of a call that returned.
-    wholes: dict[int, screen_scrollback.Whole] = field(default_factory=dict)
-    # id(key) of each call that worked and answered no.
-    answered: set[int] = field(default_factory=set)
-    running: int = 0
-    exchange: Any = None
+    exchange: Any
+    calls: list[tool_display.RunCall] = field(default_factory=list)
 
-    def drop(self, key: object) -> None:
-        """Forget the call ``key``."""
-        self.calls = [call for call in self.calls if call[0] is not key]
-        self.wholes.pop(id(key), None)
-        self.answered.discard(id(key))
+    @property
+    def running(self) -> bool:
+        return any(call.running for call in self.calls)
+
+    def draw(self, *, close: bool = False) -> None:
+        """Show it as it is now; the calls that have returned unfold at once."""
+        wholes = [call.whole for call in self.calls if call.whole is not None]
+        whole = screen_scrollback.Whole(lambda: "".join(map(str, wholes))) if wholes else None
+        (self.exchange.close if close else self.exchange.update)(tool_display.render_run(self.calls), whole)
 
 
 @dataclass
 class _OpenCall:
-    """A call `_trace_call` has shown and `_trace_result` will finish."""
+    """A call `ToolTrace.call` has shown and `ToolTrace.result` will finish:
+    in a run (``joined``, ``run``) or in an ``exchange`` of its own."""
 
     name: str
     args: dict | None
-    malformed: bool = False
-    fold: _Fold | None = None
+    joined: tool_display.RunCall | None = None
+    run: _Run | None = None
     exchange: Any = None
     done: threading.Event = field(default_factory=threading.Event)
 
@@ -101,105 +99,71 @@ class _OpenCall:
 class ToolTrace:
     """What one turn shows of its tool calls.
 
-    At TOOLS_DISPLAY 1 the quiet calls between two things that are not quiet are
-    a run: each tool's calls in it share one row, drawn when the first of them
-    starts and redrawn as calls join it. Only a window (`Telemetry.pane`) has
-    runs; on plain stdout every call has a row of its own."""
+    At TOOL_DISPLAY 1 the calls between two things that are not calls are a
+    run: one row that counts them, drawn when the first starts and redrawn as
+    calls join it and return. Only a window (`Telemetry.pane`) has runs; on
+    plain stdout every call has a row of its own."""
 
     def __init__(self, telemetry: Any) -> None:
         self._telemetry = telemetry
-        self._folds: dict[str, _Fold] = {}
+        self._run: _Run | None = None
 
     @property
     def _pane(self) -> Any:
         return getattr(self._telemetry, "pane", None)
 
-    def _fold_text(self, fold: _Fold) -> str:
-        if not fold.calls:
-            return ""
-        return tool_display.render_fold(fold.name, [args for _key, args in fold.calls], running=fold.running,
-                                        answered=[id(key) in fold.answered for key, _args in fold.calls])
-
-    def _draw(self, fold: _Fold) -> None:
-        text, whole = self._fold_text(fold), self._fold_whole(fold)
-        opening = fold.exchange is None
-        if opening:
-            fold.exchange = self._pane.exchange()
-            fold.exchange.open(text)
-        if whole is not None or not opening:
-            # The calls that have returned unfold at once, before the run ends.
-            fold.exchange.update(text, whole)
-
-    def _fold_whole(self, fold: _Fold) -> screen_scrollback.Whole | None:
-        """Every call of a fold row whole, as TOOLS_DISPLAY 3 draws it; None
-        for a row left with no call that returned."""
-        wholes = [fold.wholes[id(key)] for key, _args in fold.calls if id(key) in fold.wholes]
-        return screen_scrollback.Whole(lambda: "".join(map(str, wholes))) if wholes else None
-
-    def _close(self, fold: _Fold) -> None:
-        fold.exchange.close(self._fold_text(fold), self._fold_whole(fold))
-
     def settle(self) -> None:
-        """End the run: the next quiet call starts a new row. Caller holds its `output.lock_of`."""
-        folds, self._folds = self._folds, {}
-        for fold in folds.values():
-            if not fold.running:
-                self._close(fold)
+        """End the run: the next call starts a new one. Caller holds its `output.lock_of`."""
+        run, self._run = self._run, None
+        if run is not None and not run.running:
+            run.draw(close=True)
 
-    def _join(self, name: str, args: dict | None, call: object) -> _Fold:
-        """``call``, which is running, in its tool's row of the current run.
-        Caller holds its `output.lock_of`."""
-        fold = self._folds.setdefault(name, _Fold(name))
-        fold.calls.append((call, args))
-        fold.running += 1
-        return fold
-
-    def _returned(self, fold: _Fold, call: object, whole: screen_scrollback.Whole | None, answered: bool) -> None:
-        """``call``, one of the calls ``fold`` counts as running, returned;
-        without ``whole`` it failed and leaves the row. Caller holds its
-        `output.lock_of`."""
-        fold.running -= 1
-        if whole is None:
-            fold.drop(call)
-        else:
-            fold.wholes[id(call)] = whole
-            if answered:
-                fold.answered.add(id(call))
-        self._draw(fold)
-        if self._folds.get(fold.name) is not fold and not fold.running:
-            # Its run ended while this call ran: the row closes now.
-            self._close(fold)
+    def _join(self, name: str, args: dict | None) -> _OpenCall:
+        """A call that is starting, in the current run. Caller holds its `output.lock_of`."""
+        if self._run is None:
+            self._run = _Run(self._pane.exchange())
+        opened = _OpenCall(name, args, tool_display.RunCall(name, args), self._run)
+        self._run.calls.append(opened.joined)
+        return opened
 
     def call(self, tool_context: ToolContext | None, name: str, args: dict | None,
              malformed: bool) -> _OpenCall | None:
         settings = _tool_settings(tool_context)
-        level = tool_display.tools_level(settings)
+        level = tool_display.tool_level(settings)
         if level <= 0:
             return None
-        opened = _OpenCall(name, args, malformed)
         with output.lock_of(self._telemetry):
-            # Quiet calls fold only on the screen, where the fold keys unfold them.
-            if (level == 1 and not malformed and self._pane is not None
-                    and call_kind(name, args, settings) == "quiet"):
-                opened.fold = self._join(name, args, opened)
-                self._draw(opened.fold)
-                return opened
-            self.settle()
-            if self._pane is not None:
-                opened.exchange = self._pane.exchange()
-                opened.exchange.open(tool_display.render_exchange(
-                    name, args, None, level=level, preview=tool_display.preview_lines(settings),
-                    malformed=malformed, settings=settings))
-            elif call_kind(name, args, settings) == "agent":
-                # Plain stdout draws a call once it ends; a subagent run can take
-                # minutes, so it gets a row now too.
-                _print_trace(self._telemetry, tool_display.render_exchange(
-                    name, args, None, level=level, preview=tool_display.preview_lines(settings),
-                    malformed=malformed, settings=settings))
-        if opened.exchange is not None and declared(name).live:
+            if level == 1 and self._pane is not None and not stands_alone(name, args, settings):
+                opened = self._join(name, args)
+                opened.run.draw()
+            else:
+                opened = _OpenCall(name, args)
+                self.settle()
+                draw = functools.partial(tool_display.render_exchange, name, args, None, level=level,
+                                         preview=tool_display.preview_lines(settings), malformed=malformed, settings=settings)
+                if self._pane is not None:
+                    opened.exchange = self._pane.exchange()
+                    opened.exchange.open(draw())
+                elif call_kind(name, args, settings) == "agent":
+                    # Plain stdout draws a call once it ends; a subagent run can take
+                    # minutes, so it gets a row now too.
+                    _print_trace(self._telemetry, draw())
+        if self._pane is not None and declared(name).live:
             threading.Thread(target=self._follow, args=(opened, tool_context),
                              name="js-live-output", daemon=True).start()
         return opened
+
+    def counts_cell(self, tool_context: ToolContext | None, level: str, code: str = "", error: str = "") -> bool:
+        """Whether the run's row stands for what the kernel shows of a call
+        at KERNEL_VERBOSITY ``level``, whose result says it all. A cell that
+        raised ``error`` is a failed call."""
+        if self._pane is None or tool_display.tool_level(_tool_settings(tool_context)) != 1:
+            return False
+        with output.lock_of(self._telemetry):
+            for call in self._run.calls if error and self._run is not None else ():
+                if call.running and (call.args or {}).get("code") == code:
+                    call.error = error
+        return level != "verbose"
 
     def _follow(self, opened: _OpenCall, tool_context: ToolContext | None) -> None:
         """Redraw a running command with the tail of its output until it ends."""
@@ -209,8 +173,6 @@ class ToolTrace:
             return
         while not opened.done.wait(_LIVE_TICK_S):
             settings = _tool_settings(tool_context)
-            # Its row is on the screen at any level: a /set redraws it as it now draws.
-            level = max(1, tool_display.tools_level(settings))
             rows = int(display.setting(settings, "SHELL_LIVE_LINES_MAX"))
             tail = shell.live_tail(tool_context, command, rows)
             if tail is None:
@@ -219,8 +181,13 @@ class ToolTrace:
             with output.lock_of(self._telemetry):
                 if opened.done.is_set():
                     return
+                if opened.joined is not None:
+                    opened.joined.tail, opened.joined.elapsed = lines, _elapsed_text(seconds)
+                    opened.run.draw()
+                    continue
+                # Its row is on the screen at any level: a /set redraws it as it now draws.
                 opened.exchange.update(tool_display.render_exchange(
-                    opened.name, opened.args, None, level=level,
+                    opened.name, opened.args, None, level=max(1, tool_display.tool_level(settings)),
                     preview=tool_display.preview_lines(settings), settings=settings,
                     live=lines, elapsed=_elapsed_text(seconds)))
 
@@ -233,30 +200,27 @@ class ToolTrace:
         # The display settings are read now: a /set since the call started
         # draws its result. What the call put on the screen is finished.
         settings = _tool_settings(tool_context)
-        level = tool_display.tools_level(settings)
-        drawn = opened is not None and (opened.exchange is not None or opened.fold is not None)
+        level = tool_display.tool_level(settings)
         if level <= 0:
-            if not drawn:
+            if opened is None or (opened.exchange is None and opened.joined is None):
                 if opened is not None:
                     opened.done.set()
                 return
-            # Its row is on the screen: it closes as TOOLS_DISPLAY 1 draws it.
+            # Its row is on the screen: it closes as TOOL_DISPLAY 1 draws it.
             level = 1
         can_unfold = self._pane is not None
         if screen is None:
             screen = tool_output(name, result, args)
         draw_whole = functools.partial(tool_display.render_exchange, name, args, result, level=3, malformed=malformed,
                                        settings=settings, pictures=True)
-        fold = opened.fold if opened is not None else None
-        # A call shown as it started stays where it was shown: in its
-        # fold row, or in a row of its own.
-        quiet = fold is not None or (opened is None and level == 1 and not malformed and can_unfold
-                                     and call_kind(name, args, settings) == "quiet")
-        if quiet and not screen.failed:
+        # A call shown as it started stays where it was shown: in its run, or in a row of its own.
+        if opened.joined is not None if opened is not None else level == 1 and can_unfold and not stands_alone(name, args, settings):
             with output.lock_of(self._telemetry):
-                call = opened if opened is not None else object()
-                self._returned(fold or self._join(name, args, call), call,
-                               screen_scrollback.Whole(draw_whole), bool(screen.answer))
+                call = opened or self._join(name, args)
+                call.done.set()
+                call.joined.finish(screen, screen_scrollback.Whole(draw_whole))
+                # Its run ended while this call ran: the row closes now.
+                call.run.draw(close=call.run is not self._run and not call.run.running)
             return
         # Pictures of the media a call wrote are drawn only on the screen:
         # plain stdout is `js -p`'s output.
@@ -274,14 +238,7 @@ class ToolTrace:
         with output.lock_of(self._telemetry):
             if opened is not None:
                 opened.done.set()
-            if fold is not None:
-                self._returned(fold, opened, None, False)
-            if quiet:
-                # A failed quiet call stands on its own row, inside the run.
-                row = self._pane.exchange()
-                row.open(finished)
-                row.close(finished, whole)
-            elif opened is not None and opened.exchange is not None:
+            if opened is not None and opened.exchange is not None:
                 opened.exchange.close(finished, whole)
             else:
                 self.settle()
@@ -343,7 +300,7 @@ def run_line_rows(fields: list[str]) -> list[str]:
 
 
 def call_stats_fields(*, label: str, elapsed_s: float, finish: Any, tool_calls: int, tokens: int,
-                      first_token_s: float | None, prompt_tokens: int, cached_tokens: int,
+                      first_token_s: float | None, generation_s: float, prompt_tokens: int, cached_tokens: int,
                       trace: bool | None = None, suppressed: bool = False) -> dict | None:
     """CALL_STATS's holes from a call_stats event's fields; None when js's
     views do not show this call's statistics."""
@@ -353,7 +310,8 @@ def call_stats_fields(*, label: str, elapsed_s: float, finish: Any, tool_calls: 
             return None
     return {
         "label": f"{label}: " if label else "", "ms": int(elapsed_s * 1000), "finish": finish,
-        "tool_calls": tool_calls, "tokens": tokens, "tps": (tokens / elapsed_s) if elapsed_s > 0 else 0.0,
+        "tool_calls": tool_calls, "tokens": tokens,
+        "speed": f"  {tps:.0f} tok/s" if (tps := stats.rate(tokens, generation_s)) else "",
         "ttft": f"  ttft {int(first_token_s * 1000)}ms" if first_token_s is not None else "",
         "cache": (f"  cache {100.0 * cached_tokens / prompt_tokens:.0f}%"
                   if prompt_tokens > 0 and cached_tokens > 0 else ""),
@@ -378,6 +336,8 @@ class ConsoleSink:
         self._open: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
         self._streams: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
         self._retry_repeat = contextvars.ContextVar("console_retry_repeat", default=None)
+        # The row of each subagent that runs, by its handle.
+        self._subagents: dict[str, Any] = {}
         # The run line drawn last: it is drawn again only when it changes.
         self._run_fields: list[str] | None = None
 
@@ -412,8 +372,10 @@ class ConsoleSink:
 
     def _on_run_line(self, *, fields: list[str]) -> None:
         # Shown as the run starts and again when what it runs on changes
-        # (model, effort, endpoint, tools), not before every turn.
-        if fields == self._run_fields:
+        # (model, effort, endpoint, tools), not before every turn; in the
+        # REPL only at NET_DISPLAY 3.
+        net = network_display.net_level()
+        if fields == self._run_fields or net is not None and net < 3:
             return
         self._run_fields = list(fields)
         for row in run_line_rows(fields):
@@ -489,20 +451,43 @@ class ConsoleSink:
         network_display.always(network_display.LabelledLine(label, line) if label else line)
 
     def _on_subagent_start(self, **fields: Any) -> None:
-        msgs.say(msgs.SUBAGENT_STARTED, file=sys.stderr, flush=True, **subagent_started_fields(fields))
+        self._subagent(msgs.SUBAGENT_STARTED, subagent_started_fields(fields), fields.get("handle", ""))
 
     def _on_subagent_end(self, **fields: Any) -> None:
-        # The board panel says a worker of the main agent finished: a line here would push the chat.
-        if fields["outcome"] == "ok" and getattr(self._telemetry, "pane", None) and writing_to.get() is None:
+        # The board panel says a worker of the main agent finished: only its row here changes, a line would push the chat.
+        if (fields["outcome"] == "ok" and fields.get("handle", "") not in self._subagents
+                and getattr(self._telemetry, "pane", None) and writing_to.get() is None):
             return
-        msgs.say(msgs.SUBAGENT_FINISHED, file=sys.stderr, flush=True, **subagent_finished_fields(fields))
+        self._subagent(msgs.SUBAGENT_FINISHED, subagent_finished_fields(fields), fields.get("handle", ""), fields["outcome"])
 
-    def _on_kernel_execution(self, *, context: Any, **fields: Any) -> None:
-        kernel_display.render_execution(context, **fields)
+    def _subagent(self, message: msgs.Message, said: dict, handle: str, outcome: str = "") -> None:
+        """How a subagent stands: a line, or in a window one row it keeps
+        until it ends as ``outcome``."""
+        pane = getattr(self._telemetry, "pane", None)
+        if pane is None:
+            msgs.say(message, file=sys.stderr, flush=True, **said)
+            return
+        over = text_layout.cells(message.words(**said)) + 4 - text_layout.block_width()
+        if over > 0:
+            said["label"] = text_layout.elide(said["label"], max(text_layout.cells(said["label"]) - over, 1))
+        runs = screen_scrollback.coloured(message.body_runs(**said), "COLOR_ERROR" if outcome == "error" else "COLOR_DIM")
+        with output.lock_of(self._telemetry):
+            row = self._subagents.pop(handle, None)
+            if row is None:
+                self._trace.settle()
+                row = pane.exchange()
+            if not outcome:
+                self._subagents[handle] = row
+            (row.close if outcome else row.open)(f"    {fset.to_ansi(runs)}\n")
+
+    def _on_kernel_execution(self, *, context: Any, level: str, code: str, error: str, **fields: Any) -> None:
+        if not self._trace.counts_cell(context, level, code, error):
+            kernel_display.render_execution(context, level=level, code=code, error=error, **fields)
 
     def _on_kernel_note(self, *, context: Any, kind: str, level: str, content: Any,
                         style: str, verbose_only: bool) -> None:
-        kernel_display.render_note(context, kind, level, content, style=style, verbose_only=verbose_only)
+        if not self._trace.counts_cell(context, level):
+            kernel_display.render_note(context, kind, level, content, style=style, verbose_only=verbose_only)
 
     def _on_user_echo(self, *, text: str) -> None:
         sys.stdout.write(msgs.for_stream(display.user_line(text)))

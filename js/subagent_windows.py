@@ -48,6 +48,7 @@ from typing import Any
 from . import (
     agents_view,
     compaction,
+    console,
     fset,
     memory,
     messages as msgs,
@@ -182,8 +183,9 @@ class SubagentWindow(_Launched):
     def notice(self, telemetry: Any, event: output.OutputEvent) -> None:
         """Draw a lifecycle notice here unless the caller already drew it here."""
         if screen.writing_to.get() is not self.pane:
+            # A sink of its own: how the run ended is a row under it, not a change to its first.
             with self.writing():
-                output.sink_of(telemetry).emit(event)
+                console.ConsoleSink(telemetry).emit(event)
 
     def running(self, context: Any, task: str = "") -> None:
         """The subagent's task, the current one, has started in the window

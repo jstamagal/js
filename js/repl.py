@@ -234,14 +234,8 @@ def _startup_banner(cfg: Config, state: ReplState, notices: list[str], errors: l
     text = motd.pick(settings.knob(state.settings, "MOTD_FILE"), settings.knob(state.settings, "MOTD_DIR"))
     return "\n".join([
         *([motd.lines_for_scrollback(text.rstrip("\r\n")) + motd.RESET] if text else []),
-        msgs.STARTUP_TITLE.line(),
-        msgs.STARTUP_AGENT.line(agent=cfg.agent_id),
-        msgs.STARTUP_MODEL.line(model=state.route(cfg).model),
-        msgs.STARTUP_PROMPT.line(prompt=", ".join(map(str, cfg.prompts_dir)) if isinstance(cfg.prompts_dir, tuple) else cfg.prompts_dir),
-        msgs.STARTUP_MEMORY.line(memory=cfg.session_file),
+        msgs.STARTUP_TITLE.line(model=state.route(cfg).model, agent=cfg.agent_id),
         *_isolation_lines(),
-        "",
-        msgs.STARTUP_HINT.line(),
         "",
         *notices,
         *(msgs.failure_line(error) for error in errors),
@@ -676,7 +670,6 @@ class Turns:
                 user_message = await asyncio.to_thread(self._build, text, attachments, turn_cfg, before)
         except asyncio.CancelledError:
             repl_state.emit_repl_event(state, self.telemetry, "cancel", reason="cancelled")
-            print()
             msgs.say(msgs.TURN_ABORTED)
             if typed:
                 self.give_back(message)
@@ -769,7 +762,6 @@ class Turns:
         except asyncio.CancelledError:
             repl_state.emit_repl_event(state, telemetry, "cancel", reason="cancelled")
             discarded = self._discard_unstarted(chat, user_message, notes, prior_request)
-            print()
             msgs.say(msgs.TURN_ABORTED if discarded else msgs.TURN_INTERRUPTED_KEPT)
             if unsent := typed if discarded else self._untake(chat):
                 self.give_back(unsent)
@@ -960,7 +952,7 @@ class Repl:
         ending.callback(board.close, self._seat)
         # What that seat receives, on the screen's board panel: read from the
         # board's log, so the agent's inbox is left as it is.
-        panel = board_panel.BoardPanel(self._seat)
+        panel = board_panel.BoardPanel(self._seat, lambda: task_jobs.jobs(main.task_owner))
         # Each subagent a turn launches gets a window.
         windows = self.windows = subagent_windows.SubagentWindows(
             screen.Windows(), sup, run_benchmark=self._benchmark_runner(cli_options.current()))
@@ -1345,7 +1337,7 @@ class Repl:
                 # A call the session holds no result for is drawn as it was left, running.
                 console.settle_tool_trace(replay)
                 print(msgs.for_stream(tool_display.render_exchange(
-                    name, args, None, level=tool_display.tools_level(live), preview=tool_display.preview_lines(live),
+                    name, args, None, level=tool_display.tool_level(live), preview=tool_display.preview_lines(live),
                     settings=live)), end="")
                 continue
             opened = console.trace_call(replay, context, name, args)

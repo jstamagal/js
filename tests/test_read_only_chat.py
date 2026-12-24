@@ -86,7 +86,7 @@ def _scripted(monkeypatch, *replies):
     def model(**kwargs):
         calls.append(_sent(kwargs))
         answer = queue.pop(0)
-        # The answer streams as a provider's does, so -d shows it live.
+        # The answer streams as a provider's does, so --debug shows it live.
         if answer.text and kwargs.get("on_text") is not None:
             kwargs["on_text"](answer.text)
         return answer
@@ -116,13 +116,13 @@ def test_a_held_chat_resumes_read_only_in_prompt_mode_and_writes_nothing_to_it(m
     try:
         before = _tree(chat)
         calls = _scripted(monkeypatch, reply(shell), reply(text="PELICAN"))
-        assert js(monkeypatch, "-d", "--session", "held", "-p", "Which word?") == 0
+        assert js(monkeypatch, "--debug", "--session", "held", "-p", "Which word?") == 0
         assert _tree(chat) == before
     finally:
         _release(other)
     shown = capsys.readouterr()
     err = shown.err
-    # -d streams the run to the terminal and the answer is on stdout, as for
+    # --debug streams the run to the terminal and the answer is on stdout, as for
     # a chat of its own.
     assert "PELICAN" in shown.out
     # Said once, in place of the refusal; no Continue line offers the chat.

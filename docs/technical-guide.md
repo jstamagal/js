@@ -103,7 +103,7 @@ persists each completed turn.
 | `js/output.py` | output events (`OutputEvent`), the `Sink` a turn emits them to (`Telemetry.sink`), the list of the loop's events and their fields |
 | `js/display.py` | answer text on its way to the terminal: the speakers' marks, the answer stream (`Display`), the colours (`Theme`) |
 | `js/rich_text.py` | what is drawn with rich: Markdown (`render_markdown`), the colours (`Theme`), a console that renders to a string; loaded only when something is drawn |
-| `js/tool_display.py` | a tool exchange as the screen draws it (`render_exchange`, `render_fold`) |
+| `js/tool_display.py` | a tool exchange as the screen draws it (`render_exchange`), and a run of them as one row (`render_run`) |
 | `js/resume_view.py` | a resumed session's last exchanges, in the order a turn drew them (`resume_parts`) |
 | `js/text_layout.py` | text in terminal columns: `cells`, `cut_points`, wrapping, the terminal's width |
 | `js/control_sequences.py` | model and tool text kept from acting as terminal control sequences (`StreamCleaner`, `clean`) |
@@ -123,7 +123,7 @@ persists each completed turn.
 | `js/compaction_attempt.py` | one compaction attempt (`attempt`): its notices (`printing`) and its record in the chat's `session.jsonl` |
 | `js/usage.py` | per-session token and cost totals, the `usage` records, the meter a turn charges its calls to |
 | `js/run_cap.py` | `--cap`: the run's time and token budget, what each call spends of it, the stop it takes at zero, exit 124 |
-| `js/session_summary.py` | the run's summary from the chat's records, subagents' included: the box `/stats` and the REPL's exit print, the `-:-` lines of `js -p -d` |
+| `js/session_summary.py` | the run's summary from the chat's records, subagents' included: the box `/stats` and the REPL's exit print, the `-:-` lines of `js -p --debug` |
 | `js/headless.py` | `js -p --json-stream`: typed runtime events as JSON Lines (docs/headless-json.md); `json_run` wraps a run so stdout ends with its result |
 | `js/messages.py` | every string the operator reads, as named entries; the banner slot; each entry's default format |
 | `js/persona.py` | prompt-directory concatenation and `agent.yaml` |
@@ -251,7 +251,7 @@ cached model lists, not the network: a provider with no cached list is a note.
 numeric `N` (any width; `-` or `_` separators). Matching numbers form an
 exchange: the user file is recorded as a user message, then the agent file as
 an assistant message, without calling the model. A user file without a matching
-agent file runs a normal model turn; it shows only with `-d`. An agent file
+agent file runs a normal model turn; it shows only with `--debug`. An agent file
 without a user file records an assistant message on its own. Bare `user.md`
 and `agent.md` are exchange 0. Two files defining the same numeric role are an
 error.

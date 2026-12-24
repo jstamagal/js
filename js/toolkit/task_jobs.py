@@ -372,9 +372,8 @@ class Worker:
 
     def latest_text(self) -> str:
         """The text it last wrote, stripped; "" before it wrote any."""
-        return next((m["content"].strip() for m in reversed(list(self.messages or ()))
-                     if m.get("role") == "assistant" and isinstance(m.get("content"), str)
-                     and m["content"].strip()), "")
+        return next((text.strip() for m in reversed(list(self.messages or ())) if m.get("role") == "assistant"
+                     and isinstance(text := history_record.said(m), str) and text.strip()), "")
 
     def detail(self) -> list[str]:
         """What a detailed look shows beneath its line: its task, the tools
@@ -596,7 +595,7 @@ def trim(owner: str) -> None:
     for root in held.jobs:
         tree = root.subtree_jobs()
         if root.parent is None and not any(
-                job.running() or _waiting_restart(job) or (_result_due(job) and job.owner in _OWNERS) for job in tree):
+                job.running() or _waiting_restart(job) or (result_due(job) and job.owner in _OWNERS) for job in tree):
             done.append((max(job.finished_at or 0.0 for job in tree), root))
     done.sort(key=itemgetter(0))
     for _, root in done[:-KEEP_FINISHED_JOBS]:
@@ -920,7 +919,7 @@ def jobs(owner: str) -> list[TaskJob]:
     return [] if held is None else list(held.jobs)
 
 
-def _result_due(job: TaskJob) -> bool:
+def result_due(job: TaskJob) -> bool:
     """Whether ``job``'s result comes back on its own and the model has not had it."""
     return (job.depth == 0 or job.cut_short) and not job.delivered and not job.noted
 
@@ -930,7 +929,7 @@ def outstanding(owner: str) -> list[TaskJob]:
     model has not had: running, or finished with no note sent yet. Those are
     the main agent's (depth 0), and a subagent's foreground jobs it stopped
     waiting on to answer a message (``cut_short``)."""
-    return [job for job in jobs(owner) if _result_due(job)]
+    return [job for job in jobs(owner) if result_due(job)]
 
 
 def unread(owner: str) -> bool:

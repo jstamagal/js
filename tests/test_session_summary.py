@@ -1,5 +1,5 @@
 """The session summary: the box /stats and the REPL's exit print, and the
-lines a `js -p -d` run ends with, summed from the chat's own records."""
+lines a `js -p --debug` run ends with, summed from the chat's own records."""
 
 from __future__ import annotations
 
@@ -234,7 +234,7 @@ def test_a_role_code_names_a_colour_entry_or_is_refused():
     assert fset.format_error("%{NOT_A_COLOUR}x", 0) is not None
 
 
-# --- js -p -d -------------------------------------------------------------------
+# --- js -p --debug --------------------------------------------------------------
 
 def _prompt(monkeypatch, tmp_path):
     monkeypatch.setenv("HOME", str(tmp_path))
@@ -245,10 +245,10 @@ def _prompt(monkeypatch, tmp_path):
     monkeypatch.setattr(session_summary.time, "time", __import__("time").time)
 
 
-def test_a_prompt_run_under_d_ends_with_the_summary_on_stderr(monkeypatch, tmp_path, capsys):
+def test_a_prompt_run_under_debug_ends_with_the_summary_on_stderr(monkeypatch, tmp_path, capsys):
     _prompt(monkeypatch, tmp_path)
 
-    assert js(monkeypatch, "--session", "done", "-d", "-p", "Reply with DONE_OK") == 0
+    assert js(monkeypatch, "--session", "done", "--debug", "-p", "Reply with DONE_OK") == 0
 
     captured = capsys.readouterr()
     done = [line for line in captured.err.splitlines() if line.startswith("-:- done in ")]
@@ -257,8 +257,8 @@ def test_a_prompt_run_under_d_ends_with_the_summary_on_stderr(monkeypatch, tmp_p
     assert "-:-" not in captured.out and "js session" not in captured.out + captured.err
 
 
-@pytest.mark.parametrize("flags", [(), ("--json", "-d")])
-def test_a_prompt_run_without_d_or_under_json_prints_no_summary(monkeypatch, tmp_path, capsys, flags):
+@pytest.mark.parametrize("flags", [(), ("--json", "--debug")])
+def test_a_prompt_run_without_debug_or_under_json_prints_no_summary(monkeypatch, tmp_path, capsys, flags):
     _prompt(monkeypatch, tmp_path)
 
     js(monkeypatch, "--session", "quiet", *flags, "-p", "Reply with DONE_OK")
@@ -347,7 +347,7 @@ def test_bold_is_drawn_where_a_format_asks_for_it(tmp_path, monkeypatch, capsys)
     assert fset.plain(before) == fset.plain(after)
 
 
-# --- only a plain js -p -d ----------------------------------------------------------------
+# --- only a plain js -p --debug ------------------------------------------------------------
 
 def test_a_run_through_prompt_run_in_a_side_mode_prints_no_summary(monkeypatch, tmp_path, capsys):
     _prompt(monkeypatch, tmp_path)
@@ -366,7 +366,7 @@ def test_js_commit_under_d_prints_no_summary(monkeypatch, tmp_path, capsys):
     commit_cli.run_commit(str(target), debug=True, model="cpa/claude-opus-5-5")
 
     captured = capsys.readouterr()
-    # The commit chat made a model call: a plain -p -d run would sum it.
+    # The commit chat made a model call: a plain -p --debug run would sum it.
     charged = [path for path in tmp_path.rglob("session.jsonl") if usage.load(path).calls]
     assert charged
     assert "-:-" not in captured.out + captured.err and "done in" not in captured.err

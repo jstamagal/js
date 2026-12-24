@@ -175,7 +175,7 @@ def _answer(arg: str, state: ReplState, window, usage: msgs.Message,
         msgs.say(usage)
         return None
     answers = [text for m in messages if m.get("role") == "assistant"
-               if (text := resume_view.content_text(m.get("content"))).strip()]
+               if (text := resume_view.content_text(history_record.said(m))).strip()]
     if len(answers) < n:
         msgs.say(missing, n=n)
         return None

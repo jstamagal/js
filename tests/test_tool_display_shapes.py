@@ -12,9 +12,10 @@ import re
 
 from js import fset, tool_display
 from js.toolkit import tool_screen
+from js.toolkit.presentation import command_counts
 
 SGR = re.compile(r"\x1b\[[0-9;]*m")
-NOTHING_QUIET = {"TOOLS_QUIET": []}
+NOTHING_QUIET = {"TOOL_QUIET": []}
 UNKNOWN = "mcp_unknown_tool"
 SHELL_RESULT = "{out}\n[exit {code}, 0.3s]"
 PATCHED = ("patched /tmp/a.py (1 edit, hash abc123)\n--- a/x\n+++ b/x\n"
@@ -63,7 +64,7 @@ def test_an_unknown_tool_shows_its_path_lists_its_arguments_and_shows_its_result
 
 
 def test_read_shows_its_path_its_range_apart_and_its_result_as_numbered_file_rows():
-    """The range stays off the argument list below TOOLS_DISPLAY 3."""
+    """The range stays off the argument list below TOOL_DISPLAY 3."""
     args = {"file_path": "/srv/data/notes.txt", "start_line": 4, "end_line": 6}
     rows = _rows("read", args, READ_RESULT, level=3)
     header = _header(_rows("read", args, READ_RESULT, level=2))
@@ -75,7 +76,7 @@ def test_read_shows_its_path_its_range_apart_and_its_result_as_numbered_file_row
 
 
 def test_patch_shows_its_result_as_a_numbered_diff_and_leaves_the_edit_text_off_the_header():
-    """Below TOOLS_DISPLAY 3, which lists every argument whole."""
+    """Below TOOL_DISPLAY 3, which lists every argument whole."""
     args = {"file_path": "/srv/a.py", "old_string": "old text", "new_string": "new text"}
     for level in (1, 3):
         rows = _rows("patch", args, PATCHED, level=level)
@@ -126,10 +127,14 @@ def test_a_failed_shell_command_shows_its_exit_and_last_line_even_when_quiet():
     assert len(rows) == 2 and "2" in rows[1] and "no such file" in rows[1]
 
 
-def test_shell_names_a_folded_call_by_its_program():
-    assert tool_display.fold_label("shell", {"command": "git status --short"}) == "git status"
-    assert tool_display.fold_label("shell", {"command": "ls -la /tmp"}) == "ls"
-    assert tool_display.fold_label("terminal_session", {"command": "ls -la /tmp"}) == "ls -la /tmp"
+def test_a_shell_command_counts_as_what_its_first_program_does():
+    for command, kind in (("rg -n x src | head", "search"), ("cd /srv && git grep x", "search"), ("cat a b", "read"),
+                          ("sed -n 1,9p a.py", "read"), ("ls -la", "list"), ("git status --short", "run"), ("", "run"),
+                          # What writes a file is no reading.
+                          ("cat > a <<EOF\nx\nEOF", "run"), ("sed -i s/a/b/ a.py", "run"), ("find . -delete", "run"),
+                          ("rg x 2>/dev/null", "search"), ("rg x 2>&1 | tail", "search")):
+        assert command_counts({"command": command}) == kind, command
+    assert command_counts({"command": None}) == "run"
 
 
 def test_a_program_shows_its_first_line_on_the_header_and_all_of_it_as_a_panel():
@@ -150,11 +155,10 @@ def test_kernel_and_toolbox_print_their_result_on_the_header_at_level_one():
         assert len(rows) == 2 and "result row 5" in rows[1], name
 
 
-def test_fetch_and_browse_show_the_url_and_fold_by_host():
+def test_fetch_and_browse_show_the_url():
     for name in ("fetch", "browse"):
         args = {"url": "https://example.org/some/page", "path": "/srv/ignored"}
         assert "https://example.org/some/page" in _header(_rows(name, args, "page text", level=1))
-        assert tool_display.fold_label(name, args) == "example.org"
 
 
 # -- search ----------------------------------------------------------------
@@ -171,7 +175,6 @@ def test_a_search_shows_what_it_looks_for_on_the_header():
         header = _header(_rows(name, args, FIVE_LINES, level=1))
         assert value in header and not _listed(header, key), name
         assert _listed(header, "path"), name
-        assert tool_display.fold_label(name, args) == value, name
 
 
 # -- subagent and swarm tools -----------------------------------------------
@@ -210,5 +213,5 @@ def test_skill_shows_its_name():
 
 
 def test_a_quiet_call_of_any_tool_is_one_row():
-    rows = _rows("read", {"file_path": "/srv/n.txt"}, READ_RESULT, level=1, settings={"TOOLS_QUIET": ["read"]})
+    rows = _rows("read", {"file_path": "/srv/n.txt"}, READ_RESULT, level=1, settings={"TOOL_QUIET": ["read"]})
     assert len(rows) == 1 and "/srv/n.txt" in rows[0]

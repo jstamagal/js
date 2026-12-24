@@ -25,7 +25,7 @@ from ..control_sequences import SGR, StreamCleaner
 from ..tool_binaries import TOOLS_DIR
 from .core import MESSAGE_CAME, MESSAGE_WAIT_S, Tool, ToolContext, ToolOutput, view as _view
 from .descriptions import load_description, load_parameter_description
-from .presentation import Presentation, looks_around
+from .presentation import Presentation, command_counts, looks_around
 from .reads import FOR_MODEL
 from .sanitize import int_or_default, text_or_default
 
@@ -426,6 +426,6 @@ def tools() -> tuple[Tool, ...]:
             required=(),
             presentation=Presentation(key=("command",), body="command", lexer="bash", unlisted=("description",),
                                       kind="command", quiet_when=looks_around, result="command",
-                                      fold_noun="look", fold_by_program=True, live=True),
+                                      counts=command_counts, live=True),
         ),
     )

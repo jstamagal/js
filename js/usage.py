@@ -131,7 +131,8 @@ def _count(value: Any) -> int:
 
 def call_cost(tokens: dict[str, int], tiers: Iterable[Any] | None) -> float | None:
     """Dollars for one call's `tokens` at the catalog `tiers` (dollars per
-    million tokens, each from its `min_context` up), or None without tiers.
+    million tokens, each for a prompt over its `min_context`), or None
+    without tiers. The whole call is charged at the one tier.
     Cache reads and writes are priced at their own rates, or the input rate
     when the catalog gives none."""
     tiers = list(tiers or ())
@@ -140,7 +141,7 @@ def call_cost(tokens: dict[str, int], tiers: Iterable[Any] | None) -> float | No
     prompt = tokens["input_tokens"]
     tier = tiers[0]
     for candidate in tiers:
-        if (getattr(candidate, "min_context", 0) or 0) <= prompt:
+        if (getattr(candidate, "min_context", 0) or 0) < prompt:
             tier = candidate
     read, write = tokens["cache_read_tokens"], tokens["cache_write_tokens"]
     fresh = max(0, prompt - read - write)

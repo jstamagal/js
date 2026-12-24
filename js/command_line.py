@@ -107,7 +107,8 @@ def parser() -> argparse.ArgumentParser:
     groups['RUNNING'].add_argument("-u", "--url", dest="url", metavar="SPEC",
                         help=msgs.OPT_URL.words())
     groups['RUNNING'].add_argument("-C", dest="cd", metavar="DIR", help=msgs.OPT_CD.words())
-    groups['OUTPUT & DEBUG'].add_argument("-d", "--debug", action="store_true", help=msgs.OPT_DEBUG.words())
+    groups['OUTPUT & DEBUG'].add_argument("--debug", action="store_true", help=msgs.OPT_DEBUG.words())
+    groups['OUTPUT & DEBUG'].add_argument("-d", dest="ignored", action="store_true", help=msgs.OPT_IGNORED.words())
     groups['OUTPUT & DEBUG'].add_argument("--debug-file", dest="debug_file", metavar="PATH", help=msgs.OPT_DEBUG_FILE.words())
     session_group = groups["SESSIONS"].add_mutually_exclusive_group()
     session_group.add_argument("-s", "--session", nargs="?", const="", metavar="NAME", help=msgs.OPT_SESSION.words())

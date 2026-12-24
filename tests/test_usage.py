@@ -93,13 +93,15 @@ def test_local_model_named_like_an_api_model_is_not_charged_the_api_price():
     assert call.cost == 0
 
 
-def test_a_price_tier_applies_from_its_minimum_context():
+def test_a_price_tier_applies_over_its_minimum_context():
     tiers = [type("T", (), dict(min_context=0, input=1.0, output=2.0, cache_read=None, cache_write=None)),
              type("T", (), dict(min_context=200_000, input=10.0, output=20.0, cache_read=None, cache_write=None))]
     tokens = {"input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0, "cache_write_tokens": 0}
 
     assert usage.call_cost({**tokens, "input_tokens": 1_000_000}, tiers) == pytest.approx(10.0)
     assert usage.call_cost({**tokens, "input_tokens": 100_000}, tiers) == pytest.approx(0.1)
+    assert usage.call_cost({**tokens, "input_tokens": 200_000}, tiers) == pytest.approx(0.2)
+    assert usage.call_cost({**tokens, "input_tokens": 200_001}, tiers) == pytest.approx(2.00001)
 
 
 # --- session totals ----------------------------------------------------------------

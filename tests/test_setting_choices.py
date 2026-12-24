@@ -32,7 +32,7 @@ def _choices(key: str) -> setting_choices.Choices:
 def test_the_named_settings_have_choices():
     for key in ("STEER_MODE", "HISTORY_ORDER", "EDITING_MODE", "KERNEL_VERBOSITY", "PARANOID_MODE",
                 "BENCH_FRESH_DIR", "ROTATE_FORMAT", "ANTHROPIC_THINKING_DISPLAY",
-                "ANTHROPIC_REQUIRED_EFFORT", "REASONING_DISPLAY", "NET_DISPLAY", "TOOLS_DISPLAY",
+                "ANTHROPIC_REQUIRED_EFFORT", "REASONING_DISPLAY", "NET_DISPLAY", "TOOL_DISPLAY",
                 "EFFORT", "PROVIDER", "MARKDOWN"):
         assert _choices(key).values
 
@@ -63,7 +63,7 @@ def test_the_default_of_every_setting_with_choices_is_one_of_them(key):
 @pytest.mark.parametrize("key, typed, nearest", [
     ("KERNEL_VERBOSITY", "verbos", "verbose"),
     ("STEER_MODE", "batc", "batch"),
-    ("TOOLS_DISPLAY", "7", "3"),
+    ("TOOL_DISPLAY", "7", "3"),
     ("ROTATE_FORMAT", "xzz", "xz"),
 ])
 def test_a_refusal_names_the_nearest_choice(key, typed, nearest):
@@ -83,7 +83,7 @@ def test_effort_lists_the_ladder_and_takes_any_one_word():
 
 
 def test_each_display_level_says_what_it_does():
-    for key in ("REASONING_DISPLAY", "NET_DISPLAY", "TOOLS_DISPLAY"):
+    for key in ("REASONING_DISPLAY", "NET_DISPLAY", "TOOL_DISPLAY"):
         found = _choices(key)
         assert found.values == ("0", "1", "2", "3")
         assert all(found.meanings[value].words() for value in found.values)
@@ -214,7 +214,7 @@ def test_help_fset_theme_lists_every_theme(capsys):
     assert all(theme in out for theme in fset.themes())
 
 
-@pytest.mark.parametrize("key", ["KERNEL_VERBOSITY", "TOOLS_DISPLAY", "STEER_MODE", "EFFORT"])
+@pytest.mark.parametrize("key", ["KERNEL_VERBOSITY", "TOOL_DISPLAY", "STEER_MODE", "EFFORT"])
 def test_help_set_lists_every_choice(key, capsys):
     assert repl_commands._help_set(key) is None
     out = capsys.readouterr().out
@@ -245,7 +245,7 @@ def test_tab_completes_every_theme_after_fset_theme():
 
 def test_tab_completes_a_setting_s_choices_in_any_case():
     assert _completer().candidates("/set KERNEL_VERBOSITY ")[0] == sorted(setting_choices.KERNEL_VERBOSITIES)
-    assert _completer().candidates("/set tools_display ")[0] == ["0", "1", "2", "3"]
+    assert _completer().candidates("/set tool_display ")[0] == ["0", "1", "2", "3"]
     assert _completer().candidates("/set MARKDOWN o")[0] == ["off", "on"]
 
 

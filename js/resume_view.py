@@ -8,6 +8,7 @@ from typing import Any
 
 from .control_sequences import clean
 from .display import agent_speaker, hang, user_line
+from .history_record import author, said
 from .rich_text import render_markdown
 from .text_layout import wrap_words
 
@@ -40,8 +41,8 @@ def resume_parts(messages: list[dict], count: int, *, width: int,
     hung off the agent's mark as Markdown at `width` (plain text when
     `markdown` is off), ("call", (name, args, result)) for each tool call,
     result None when none came back. An exchange starts at a user message
-    that was not steered into a turn; js's own request to go on after a reply
-    the output limit cut (``resume_nudge``) is not the user's, and not drawn."""
+    that was not steered into a turn. What js or an agent wrote (`author`) is
+    not drawn: the turn did not show it either."""
     messages = [message for message in messages if not message.get("resume_nudge")]
     starts = [i for i, message in enumerate(messages)
               if message.get("role") == "user" and not message.get("steered")]
@@ -52,9 +53,10 @@ def resume_parts(messages: list[dict], count: int, *, width: int,
                if message.get("role") == "tool" and message.get("tool_call_id")}
     for message in tail:
         role = message.get("role")
-        text = clean(content_text(message.get("content"))).strip("\n")
+        text = clean(content_text(said(message))).strip("\n")
         if role == "user":
-            yield "text", user_line(text)
+            if author(message) is None:
+                yield "text", user_line(text)
         elif role == "assistant":
             if text.strip():
                 mark, indent = agent_speaker()

@@ -55,7 +55,7 @@ def tools(*, result_wrapper=_offering_path_skills) -> tuple[Tool, ...]:
             read_only=True,
             prepare_args=prepare_read_arguments,
             presentation=Presentation(unlisted=("range", "start_line", "end_line", "start_byte", "end_byte"),
-                                      note="range", result="file", fold_noun="file"),
+                                      note="range", result="file", counts="read"),
         ),
         Tool(
             "write",
@@ -70,7 +70,7 @@ def tools(*, result_wrapper=_offering_path_skills) -> tuple[Tool, ...]:
                 "append": {"type": "boolean", "default": False, "description": load_parameter_description('write', 'append')},
             },
             required=("file_path",),
-            presentation=Presentation(body="content", body_is_file=True, note="lines", kind="diff"),
+            presentation=Presentation(body="content", body_is_file=True, note="lines", kind="diff", counts="edit"),
         ),
         Tool(
             "fs_search",
@@ -96,7 +96,7 @@ def tools(*, result_wrapper=_offering_path_skills) -> tuple[Tool, ...]:
             },
             required=("pattern",),
             read_only=True,
-            presentation=Presentation(key=("pattern",), fold_noun="search"),
+            presentation=Presentation(key=("pattern",), counts="search"),
         ),
         Tool("remove", load_description("remove"), remove, {"path": {"type": "string", "description": load_parameter_description('remove', 'path')}}, required=("path",)),
         Tool(
@@ -129,6 +129,6 @@ def tools(*, result_wrapper=_offering_path_skills) -> tuple[Tool, ...]:
             },
             required=("file_path",),
             presentation=Presentation(unlisted=("old_string", "new_string", "edits"), note="edits",
-                                      kind="diff", result="diff"),
+                                      kind="diff", result="diff", counts="edit"),
         ),
     )

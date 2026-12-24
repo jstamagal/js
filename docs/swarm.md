@@ -8,7 +8,7 @@ they work. The bus is `js/swarm.py`, the runner `js/swarm_run.py` (see
 A program outside js reads and posts on the bus through `js.swarm.Room`.
 
 `jswarm` (`tools/jswarm`, on PATH after `just install`) is the command line
-for it: `jswarm -n 8 -C DIR -p TASK` takes js's `-a -m -u -r -d --extra`, runs
+for it: `jswarm -n 8 -C DIR -p TASK` takes js's `-a -m -u -r --debug --extra`, runs
 N agents jailed in DIR with a short swarm note on each seat, has the first lay
 the plan out on the board, and stops them all once every one is asleep with
 the board done (or at `-t` minutes). When every one is asleep with work left,

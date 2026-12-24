@@ -152,7 +152,7 @@ def join(parent: swarm.Agent | OwnerSeat, handle: str, *, live: bool = False) ->
 
 
 # Called once, with the room, when the first subagent of the process takes
-# its seat: a `-d` run prints how to follow the board.
+# its seat: a `--debug` run prints how to follow the board.
 announce: Callable[[Path], None] | None = None
 
 
@@ -452,18 +452,16 @@ class Recent:
 
 
 class Received:
-    """What one seat received, oldest first, read as its room's log grows:
-    what the REPL's board panel shows of the main agent's seat. A message
-    counts when it was dropped in the seat's inbox, or when it is a worker's
-    `RESULT` line, whose result reaches the seat's agent with its task's.
-    Reading the log takes nothing from the inbox."""
-
-    KEEP = 100
+    """The newest message one seat received from each sender, read as its
+    room's log grows: what the REPL's board panel shows of the main agent's
+    seat. A message counts when it was dropped in the seat's inbox, or when
+    it is a worker's `RESULT` line, whose result reaches the seat's agent
+    with its task's. Reading the log takes nothing from the inbox."""
 
     def __init__(self, seat: swarm.Agent) -> None:
         self.seat = seat
         self.at = 0
-        self.messages: list[swarm.Msg] = []
+        self.newest: dict[str, swarm.Msg] = {}
 
     def counts(self, msg: swarm.Msg) -> bool:
         name = self.seat.name
@@ -475,8 +473,8 @@ class Received:
         """Take in what the log gained since the last read; whether the seat
         received anything in it."""
         messages, self.at = _logged(self.seat.room.log, self.at)
-        came = [msg for msg in messages if self.counts(msg)]
-        self.messages = (self.messages + came)[-self.KEEP:]
+        came = {msg.sender: msg for msg in messages if self.counts(msg)}
+        self.newest |= came
         return bool(came)
 
 

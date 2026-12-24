@@ -225,9 +225,9 @@ REPL commands:
 /alias [name [command]]       list, show or define a command alias
 /exec <command>               run a shell command; its stdout goes with the next message
 /set EFFORT high
-/set REASONING_DISPLAY 2     show reasoning and leave it visible (1, the default, folds it)
-/set TOOLS_DISPLAY 3         show every tool call and its whole result
-/set TOOLS_DISPLAY 1         fold reads and searches, show diffs, running commands and failures
+/set REASONING_DISPLAY 2     show reasoning and leave it visible (0, the default, hides it)
+/set TOOL_DISPLAY 3         show every tool call and its whole result
+/set TOOL_DISPLAY 1         fold reads and searches, show diffs, running commands and failures
 /set COMPACTION_AUTO off
 /on turn_start set COMPACTION_AUTO off
 /agent prompt                  print the system prompt, up to its first 2048 characters
@@ -385,11 +385,13 @@ working directory back, and under the same `-C` it puts the `/jail add` paths ba
 same project; the old one resumes like any chat. A session that is not saved
 (`js -n`) is only cleared.
 
-Reasoning streams in and folds to one line, `N tok reasoning`, when the answer
-starts: `REASONING_DISPLAY` 1, the default. `0` hides it, `2` leaves it visible,
+Reasoning is hidden: `REASONING_DISPLAY` 0, the default. At `1` it streams in and
+folds to one line, `N tok reasoning`, when the answer starts, `2` leaves it visible,
 and `3` also puts the provider's token count on the open block. Off the screen (`js -p`) nothing can unfold a block, so reasoning never folds there: levels 1 to 3 print its text, and the count line after it when the provider gives one. In the screen, **Ctrl-O** unfolds or folds one block, reasoning or a folded tool row (see [Folds](#folds)),
 without changing the input line. `/save` persists the setting. Hiding or folding
-reasoning never removes it from session history or provider replay.
+reasoning never removes it from session history or provider replay. What the
+agent says before a tool call is never reasoning: Claude sends a longer remark as
+a summary in a thinking block, and js shows it as the agent's words at every level.
 
 The line above the input is the status bar: `[HH:MM] provider/model context`
 on the left, `agent/session cache N% cost` on the right, and while a turn runs a
@@ -441,19 +443,16 @@ written. For example `/fset STATUS_FORMAT "%c %m %e%|%w %$"` gives
 | `%\|` | the right-aligned group starts here | |
 | `%%` | a `%` | |
 
-What came for the main agent on the board is pinned at the top of the
-screen, in the board panel: one row a message, newest at the bottom, its
-sender's handle, its kind and its first line, cut to the width. That is
-its subagents' posts (`post`), questions (`ask`), observer flags
-(`observer`), the line js posts when one of them ends (`result: finished
-after 4m12s: …`), and what `js say` sends (`owner say`). The panel shows
-the latest `BOARD_LINES_MAX` (default 4, at most a quarter of the screen)
-and is hidden until the first message comes; `/set BOARD_LINES_MAX 0` hides
-it. It reads the board's log, so the agent still gets every message as
-before. Its colours are `/fset COLOR_BOARD_TEXT` (empty: the terminal's own
-text) and `/fset COLOR_BOARD_BACKGROUND` (empty: a hair lighter than the
-screen's background, the one the terminal reports when `COLOR_BACKGROUND`
-is empty); `/fset BOARD_PANEL_LINE` is the row's format.
+The board panel, pinned at the top of the screen, has a row for each of the
+main agent's subagents: its handle and the first line of its newest note, cut
+to the width. A note is a post (`post`), a question (`ask`), an observer flag
+(`observer`), or the line js posts when the subagent ends (`result: finished
+after 4m12s: …`). The row goes once the subagent has ended and the main agent
+has its result. The panel shows the `BOARD_LINES_MAX` subagents heard from last
+(default 4, at most a quarter of the screen); `/set BOARD_LINES_MAX 0` hides
+it. It reads the board's log, so the agent still gets every message. Its
+colours are `/fset COLOR_BOARD_TEXT` (white) and `/fset COLOR_BOARD_BACKGROUND`
+(teal); `/fset BOARD_PANEL_LINE` is the row's format.
 
 Each turn ends with a line across the scrollback, drawn when the turn is done,
 cancelled or failed, so turns read apart: `/fset TURN_RULE tight` (the
@@ -607,7 +606,7 @@ seconds since that request; at 3 every other model request, subagents
 included, also prints `*** Connecting` and `*** Connected ... Nms`,
 and the per-call stream stats line (`ms finish tok tok/s cache`)
 prints as well. In the screen that stats
-line follows `NET_DISPLAY`; `-p` still shows it with `-d`.
+line follows `NET_DISPLAY`; `-p` still shows it with `--debug`.
 
 `/set EDITING_MODE vi` makes the input line a vi buffer (the default is
 `emacs`, where Enter sends). In vi mode typing starts in insert mode, Enter is a
@@ -653,7 +652,7 @@ A line typed while a turn runs is handled by `STEER_MODE`:
 - `batch`: the lines wait for the turn to end and then go in as ONE message.
 - `one`: each line is its own turn, in order.
 
-Tool exchanges follow `TOOLS_DISPLAY`. Each one sits behind a bar down its left
+Tool exchanges follow `TOOL_DISPLAY`. Drawn on its own, one sits behind a bar down its left
 edge, amber while the call runs, green when it finished, amber when it worked
 and answered no, red when it failed, with a mark (`…`, `✓`, `−`, `✗`). An
 answer of no is a shell exit `SHELL_ANSWER_EXITS` lists, as rg's 1 when
@@ -663,43 +662,34 @@ nothing matched; its row says what it means (`no match`, `files differ`,
 first line of a command, a URL). Exchanges stack with no blank row between.
 
 - `0` shows nothing.
-- `1` (the default) shows what matters. Quiet calls are one row, and a run of
-  them folds into one row per tool: `read 6 files`, with the file names beside
-  it. The quiet tools are `TOOLS_QUIET`; a shell command is quiet when every
-  command in it is in `SHELL_QUIET` and it writes to no file and runs nothing
-  behind (`&`) or inside (`$(...)`) them (`ls -la`, `git status | head`). A call an agent makes only to look at or steer its
-  own work is one row of its own, what it did and how it came out, its result
-  behind Ctrl-O: the `task` tool's actions (`task  list  2 tasks, 3 subagents:
-  1 running, 2 done`), a `task` call that started subagents (`task  run t3
-  2 × coder: t3.1, t3.2`), `tasks`, `who`, `tool_discovery`, `skill`,
-  `subscribe` and `wake_me`. Any other shell command shows the last lines of its
-  output while it runs, once it has run for a second, and becomes one row with
-  its last line when it ends. A `patch` shows its diff, a `send` the message
-  sent, any other tool its result, each cut at `TOOLS_PREVIEW_LINES` lines on
-  the screen, where Ctrl-O shows the rest of the marked one.
-  A failed call shows its error, on its own row out of its fold; a quiet call
-  that answered no stays in its fold, its name there in amber. In the
-  `js -p` trace, completed task replies and bookkeeping errors show their
-  details up to `TOOLS_PREVIEW_LINES`, with any retry count after the error.
+- `1` (the default) counts. The calls between two pieces of text are one row
+  that says what they did: `read 3 files, edited 2 files +12 −3, ran 4 commands
+  · 1 failed`. A call that failed has its command or path under that row, with
+  the last lines of its error. A command that has run for a second shows the
+  last lines of its output there while it runs; a kernel cell is counted too,
+  its panel drawn only at `KERNEL_VERBOSITY verbose`. Each subagent has a row under
+  the run that started it, which changes when it ends. Only a message sent and a
+  picture have a row of their own. Ctrl-O opens the marked row to every call in
+  it, whole.
 - `2` shows every call on its own with its program and the first
-  `TOOLS_PREVIEW_LINES` lines of the result.
+  `TOOL_PREVIEW_LINES` lines of the result.
 - `3` shows every call with its whole result.
 
 On the REPL screen an exchange is redrawn in place as it changes, and Ctrl-O
-unfolds the marked folded row or preview. Elsewhere (`js -p`, a pipe) nothing can unfold
+unfolds the marked row or preview. Elsewhere (`js -p`, a pipe) nothing can unfold
 a row, and each call is printed once, when it finishes, as its level draws it:
-at `1` a quiet call is a row of its own instead of joining a row per tool, and
-a result, diff or message is cut at `TOOLS_PREVIEW_LINES` as on the screen; at
+at `1` each call has a row, a call that only looks around (a tool in
+`TOOL_QUIET`, a shell command made only of `SHELL_QUIET` ones) nothing more,
+and any other its result, diff or message cut at `TOOL_PREVIEW_LINES`; at
 `2` every result is cut there; only `3` prints every call whole. A subagent run
 also gets a row when it starts. `session.jsonl` keeps every call and the result the model got.
 
 ### Folds
 
 On the screen a block that folds (reasoning, a folded tool row, a result cut
-at `TOOLS_PREVIEW_LINES`, a long kernel cell) carries a hint on its first row.
-One block in the window is marked: its hint is `▸ Ctrl-O to expand` (`▸ Ctrl-O
-to fold` once open), in `COLOR_ACCENT`; every other says `Alt-Up/Alt-Down to
-choose`. **Ctrl-O** (`fold_toggle`) unfolds or folds the marked block and only
+at `TOOL_PREVIEW_LINES`, a long kernel cell) can be opened. One block in
+the window is marked, and says `▸ Ctrl-O to expand` (`▸ Ctrl-O to fold` once
+open) on its first row. **Ctrl-O** (`fold_toggle`) unfolds or folds the marked block and only
 that one.
 
 - The mark sits on the block that folds whose first row is lowest among the
@@ -730,7 +720,7 @@ The colours are /fset `COLOR_*` entries (`/fset COLOR_TOOL #1fb4ff`); `/fset THE
 
 `/demo` opens a window that draws one of everything js shows through the
 code a chat draws it with: the conversation, every tool at each
-`TOOLS_DISPLAY` level and in each state (ok, an answer of no, an error),
+`TOOL_DISPLAY` level and in each state (ok, an answer of no, an error),
 every `***` line and every message, the status bar, the split screen, the
 window list, keys and help, the agents pane and the pickers, and every
 `COLOR_*` entry and palette slot in its own colour. `/demo tools` shows one
@@ -745,7 +735,7 @@ draw it in another theme or width, and `--extra KEY=VALUE` under another
 setting. It calls no model.
 
 In a chat's `session.txt` every call is a line of its own whatever
-`TOOLS_DISPLAY` says, so `grep ' tool:shell '` finds every shell call. Tool output, tool arguments and
+`TOOL_DISPLAY` says, so `grep ' tool:shell '` finds every shell call. Tool output, tool arguments and
 model text are stripped of escape sequences and control bytes before the
 terminal sees them.
 
@@ -1038,9 +1028,11 @@ own `session` names the run. Relative stats paths resolve from the run
 directory. `--bench SELECTOR --json` prints that object alone; `--json-stream`
 streams events and ends with it.
 
-`--debug` streams the concise trace and the answer to stdout. `--debug-file` writes
+`--debug` shows everything: `TOOL_DISPLAY`, `NET_DISPLAY` and
+`REASONING_DISPLAY` at 3, in the REPL and under `-p`, where the answer also
+streams to stdout as it comes. `-d` is ignored. `--debug-file` writes
 the full request trace (system prompt, tool schemas, messages) to a file and
-keeps stdout clean. They are mutually exclusive. With `TRACE`
+keeps stdout clean. `--debug` and `--debug-file` are mutually exclusive. With `TRACE`
 on, a plain one-shot run shows the trace on stderr and keeps stdout answer-only.
 
 `-q` / `--quiet` suppresses the `*** Continue: ...` resume hint that one-shot mode

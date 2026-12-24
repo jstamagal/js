@@ -544,6 +544,6 @@ def tools() -> tuple[Tool, ...]:
             },
             required=("url",),
             read_only_when=_fetch_is_read_only,
-            presentation=Presentation(key=("url",), fold_noun="page"),
+            presentation=Presentation(key=("url",), counts="page"),
         ),
     )

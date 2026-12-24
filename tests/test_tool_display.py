@@ -1,4 +1,4 @@
-"""Tool exchanges at TOOLS_DISPLAY 0-3, and control-byte cleaning."""
+"""Tool exchanges at TOOL_DISPLAY 0-3, and control-byte cleaning."""
 
 from __future__ import annotations
 
@@ -74,7 +74,7 @@ def test_pi_exchange_headers_use_suite_labels():
     assert _plain(_running("fs_search", {}, 2))[0].split()[1] == "fs_search"
 
 
-def test_292_line_result_at_each_tools_level():
+def test_292_line_result_at_each_tool_level():
     rows = [f"row {index} of the file" for index in range(1, 293)]
 
     assert _shown("read", RESULT_292, 0) == ""
@@ -145,7 +145,7 @@ def _registry() -> ToolRegistry:
 def test_ui_tools_zero_prints_nothing_for_an_exchange(capsys, tmp_path, monkeypatch):
     def shown(level: int) -> str:
         turn = run(tmp_path, monkeypatch, _registry(), [[("c1", "lines", "{}")]],
-                   cfg=config(tmp_path, {"TOOLS_DISPLAY": level}), sink=ExchangeConsole(), trace=True)
+                   cfg=config(tmp_path, {"TOOL_DISPLAY": level}), sink=ExchangeConsole(), trace=True)
         assert turn.results() == {"c1": "a\nb\nc"}
         return capsys.readouterr().out
 
@@ -182,7 +182,7 @@ def _traced(calls, *, level: int = 1) -> list[str]:
 
     telemetry = runtime.Telemetry(None)
     context = ToolContext(cwd="/tmp")
-    context.config = SimpleNamespace(settings={"TOOLS_DISPLAY": level})
+    context.config = SimpleNamespace(settings={"TOOL_DISPLAY": level})
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
         for name, args, result in calls:
@@ -202,7 +202,7 @@ def _traced_on_screen(calls) -> list[str]:
     telemetry = runtime.Telemetry(None)
     telemetry.pane = pane_on(scroll)
     context = ToolContext(cwd="/tmp")
-    context.config = SimpleNamespace(settings={"TOOLS_DISPLAY": 1})
+    context.config = SimpleNamespace(settings={"TOOL_DISPLAY": 1})
     for name, args, result in calls:
         opened = console.trace_call(telemetry, context, name, args)
         console.trace_result(telemetry, context, name, result, args=args, exchange=opened)
@@ -255,6 +255,7 @@ def test_ctrl_o_unfolds_a_folded_tool_row_and_folds_it_back():
     span = scroll.exchange(folded)
     span.close(folded, expanded=whole)
     scroll.append("after\n")
+    scroll.mark_on_screen(0, scroll.line_count)
 
     def rows() -> list[str]:
         return [row for row in SGR.sub("", scroll.text).splitlines() if row.strip()]
@@ -273,7 +274,7 @@ def test_a_folded_long_result_keeps_no_parsed_copy_of_it(monkeypatch):
     closed, parsed = [], []
 
     class Exchange:
-        def open(self, rendered):
+        def update(self, rendered, expanded=None):
             pass
 
         def close(self, rendered, expanded=None):
@@ -288,11 +289,12 @@ def test_a_folded_long_result_keeps_no_parsed_copy_of_it(monkeypatch):
     telemetry = runtime.Telemetry(None)
     telemetry.pane = SimpleNamespace(exchange=Exchange)
     context = ToolContext(cwd="/tmp")
-    context.config = SimpleNamespace(settings={"TOOLS_DISPLAY": 1})
+    context.config = SimpleNamespace(settings={"TOOL_DISPLAY": 1})
     args = {"command": "make"}
     result = "".join(f"line {n}\n" for n in range(500)) + "[exit 0, 0.1s]"
     opened = console.trace_call(telemetry, context, "shell", args)
     console.trace_result(telemetry, context, "shell", result, args=args, exchange=opened)
+    console.settle_tool_trace(telemetry)
     gc.collect()
 
     assert parsed and all(screen() is None for screen in parsed)
@@ -315,7 +317,7 @@ def test_a_level_one_exchange_hands_the_screen_its_whole_form(monkeypatch):
     telemetry = runtime.Telemetry(None)
     telemetry.pane = SimpleNamespace(exchange=Exchange)
     context = ToolContext(cwd="/tmp")
-    context.config = SimpleNamespace(settings={"TOOLS_DISPLAY": 1})
+    context.config = SimpleNamespace(settings={"TOOL_DISPLAY": 1})
     result = "one\ntwo\nthree\n[exit 0, 0.1s]"
     opened = console.trace_call(telemetry, context, "shell", {"command": "make"})
     console.trace_result(telemetry, context, "shell", result, args={"command": "make"}, exchange=opened)
@@ -343,7 +345,7 @@ def test_a_quiet_call_still_running_when_a_loud_one_starts_keeps_its_whole_form(
     telemetry = runtime.Telemetry(None)
     telemetry.pane = SimpleNamespace(exchange=Exchange)
     context = ToolContext(cwd="/tmp")
-    context.config = SimpleNamespace(settings={"TOOLS_DISPLAY": 1})
+    context.config = SimpleNamespace(settings={"TOOL_DISPLAY": 1})
     read_args, shell_args = {"path": "/w/a.py"}, {"command": "make"}
     reading = console.trace_call(telemetry, context, "read", read_args)
     making = console.trace_call(telemetry, context, "shell", shell_args)
@@ -371,7 +373,7 @@ def test_a_failed_repeat_of_a_quiet_call_leaves_the_earlier_result_in_the_whole_
     telemetry = runtime.Telemetry(None)
     telemetry.pane = SimpleNamespace(exchange=Exchange)
     context = ToolContext(cwd="/tmp")
-    context.config = SimpleNamespace(settings={"TOOLS_DISPLAY": 1})
+    context.config = SimpleNamespace(settings={"TOOL_DISPLAY": 1})
     one, two = {"path": "/w/a.py"}, {"path": "/w/a.py"}
     first = console.trace_call(telemetry, context, "read", one)
     console.trace_result(telemetry, context, "read", "1|alpha_line", args=one, exchange=first)
@@ -427,7 +429,7 @@ def test_a_finished_quiet_call_unfolds_before_its_run_ends(monkeypatch):
     telemetry = runtime.Telemetry(None)
     telemetry.pane = pane_on(scroll)
     context = ToolContext(cwd="/tmp")
-    context.config = SimpleNamespace(settings={"TOOLS_DISPLAY": 1})
+    context.config = SimpleNamespace(settings={"TOOL_DISPLAY": 1})
     for _ in range(2):
         opened = console.trace_call(telemetry, context, "read", {"path": "/w/a.py"})
         console.trace_result(telemetry, context, "read", "1|alpha_line", args={"path": "/w/a.py"}, exchange=opened)
@@ -462,7 +464,7 @@ def test_a_quiet_call_shown_only_when_it_returns_unfolds_at_once():
     telemetry = runtime.Telemetry(None)
     telemetry.pane = pane_on(scroll)
     context = ToolContext(cwd="/tmp")
-    context.config = SimpleNamespace(settings={"TOOLS_DISPLAY": 1})
+    context.config = SimpleNamespace(settings={"TOOL_DISPLAY": 1})
     console.trace_result(telemetry, context, "read", "1|nested_line", args={"path": "/w/a.py"})
     assert scroll.toggle_all()
     assert "nested_line" in SGR.sub("", scroll.text)
@@ -473,7 +475,7 @@ def test_plain_stdout_shows_a_subagent_start():
 
     telemetry = runtime.Telemetry(None)
     context = ToolContext(cwd="/tmp")
-    context.config = SimpleNamespace(settings={"TOOLS_DISPLAY": 1, "TOOLS_PREVIEW_LINES": 3})
+    context.config = SimpleNamespace(settings={"TOOL_DISPLAY": 1, "TOOL_PREVIEW_LINES": 3})
     big = "\n".join(f"line {n}" for n in range(500))
     out = io.StringIO()
     with contextlib.redirect_stdout(out):

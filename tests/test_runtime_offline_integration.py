@@ -1429,7 +1429,7 @@ def _trace_registry():
 
 def _tools_context(level: int) -> ToolContext:
     context = ToolContext(cwd="/tmp")
-    context.config = SimpleNamespace(settings={"TOOLS_DISPLAY": level, "TOOLS_PREVIEW_LINES": 3})
+    context.config = SimpleNamespace(settings={"TOOL_DISPLAY": level, "TOOL_PREVIEW_LINES": 3})
     return context
 
 
@@ -1439,8 +1439,8 @@ def _marker_lines(lines: list[str]) -> list[str]:
 
 def _traced_turn(tmp_path, monkeypatch, registry: ToolRegistry, batch: list[tuple[str, str, str]],
                  level: int) -> None:
-    """Run one turn of ``batch`` with the exchanges drawn on stdout at TOOLS_DISPLAY ``level``."""
-    cfg = config(tmp_path, {"TOOLS_DISPLAY": level, "TOOLS_PREVIEW_LINES": 3})
+    """Run one turn of ``batch`` with the exchanges drawn on stdout at TOOL_DISPLAY ``level``."""
+    cfg = config(tmp_path, {"TOOL_DISPLAY": level, "TOOL_PREVIEW_LINES": 3})
     run_scripted_turn(tmp_path, monkeypatch, registry, [batch], cfg=cfg, sink=ExchangeConsole(), trace=True)
 
 

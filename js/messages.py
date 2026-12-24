@@ -696,7 +696,7 @@ COST_MODEL = Message("  {model}: {calls}, {tokens} tokens, {cost}", banner=False
 COST_UNPRICED = Message("no price")
 COST_PARTLY_PRICED = Message("{cost} + {calls} with no price")
 # The session summary (`js.session_summary`): the box /stats and the REPL's
-# exit print, and the lines a -p -d run ends with. Every glyph, word and
+# exit print, and the lines a -p --debug run ends with. Every glyph, word and
 # layout is here; defaults/etc/fset colours them with the COLOR_SUMMARY_* roles.
 SUMMARY_TOP = Message("┌──────[ js session ]──────────────────────---─--──-- -- -   -", banner=False)
 SUMMARY_DIVIDER = Message("├──────[ models ]──────────---─--──-- -- -", banner=False)
@@ -775,7 +775,6 @@ ALIAS_UNKNOWN_COMMAND = Message("alias {name}: unknown command {verb}")
 KEY_UNBOUND = "unbound"
 _HINT_ACTIONS = {
     "TURN_RUNNING": {"^C": ("interrupt",)},
-    "STARTUP_HINT": {"Ctrl-D": ("eof",)},
     "PICKER_KEYS": {"↑↓/jk": ("up", "down"), "pgup/pgdn": ("page_up", "page_down"),
                     "/": ("search",), "enter": ("choose",), "q/esc": ("quit",)},
     "PICKER_KEYS_CHECKLIST": {"↑↓/jk": ("up", "down"), "/": ("search",), "space": ("toggle",),
@@ -974,7 +973,7 @@ COMPLETIONS_OPT_SHELL = Message("bash, zsh or fish", banner=False)
 # `js board` and `js say` (`js.board_cli`).
 BOARD_DESCRIPTION = Message("Print the board log's latest entries and follow it as agents post: every board of "
                             "every run, or one.", banner=False)
-BOARD_OPT_WHICH = Message("a room (the start of its name, as `-d` prints it) or a seat (main, t1.2): "
+BOARD_OPT_WHICH = Message("a room (the start of its name, as `--debug` prints it) or a seat (main, t1.2): "
                           "only that board", banner=False)
 BOARD_OPT_LINES = Message("how many of the latest entries to print first (default 40)", banner=False)
 BOARD_OPT_NO_FOLLOW = Message("print them and stop", banner=False)
@@ -1037,6 +1036,7 @@ SHORT_HELP = Message(
     '  --you-are TEXT          Use TEXT as the persona.\n'
     '  -n, --no-save           Run without saving a resumable session.\n'
     '  -q                      Omit the Continue command.\n'
+    '  --debug                 Show every tool call, request and thought whole.\n'
     '  --debug-file PATH       Write the full request trace.\n'
     '  --help-full             Show every option, grouped by job.\n',
     banner=False)
@@ -1081,8 +1081,9 @@ OPT_CD = Message(
     "entries, a private /tmp, the network on. File tools refuse paths outside DIR and the "
     "bound paths. Needs bwrap.")
 OPT_DEBUG = Message(
-    "In prompt mode, stream the concise per-turn diagnostics and the answer live to the terminal: "
-    "run header, tool-call lines, per-call timing.")
+    "Show everything: every tool call whole, every model request with its speed, all reasoning. "
+    "With -p, the answer live too.")
+OPT_IGNORED = Message("Ignored.")
 OPT_DEBUG_FILE = Message(
     "Also write the full byte-honest request trace to PATH: unclipped system prompt, full tool-schema JSON "
     "with descriptions, the messages sent each call, and per-call timings. The clean final answer still "
@@ -1401,13 +1402,8 @@ NOT_SAVED_NO_RESUME = Message("-n: not saved, so this run cannot be resumed.")
 # --- REPL startup ------------------------------------------------------------
 
 # Each a line of the REPL's opening lines; js/fset gives them their colours.
-STARTUP_TITLE = Message("me — js agent", banner=False)
-STARTUP_AGENT = Message("Agent:  {agent}", banner=False)
-STARTUP_MODEL = Message("Model:  {model}", banner=False)
-STARTUP_PROMPT = Message("Prompt: {prompt}", banner=False)
-STARTUP_MEMORY = Message("Memory: {memory}", banner=False)
+STARTUP_TITLE = Message("js · {model} · {agent} · /help", banner=False)
 STARTUP_ISOLATED = Message("Config: isolated at {layer} ({by})", banner=False)
-STARTUP_HINT = Message("Type exit or Ctrl-D to quit. /help lists commands.", banner=False)
 RESUMED_MODEL = Message("Model: {model}")
 RESUME_MODEL_FALLBACK = Message("No login for {stamped}, the model this session last ran on. Continuing on {model}.")
 RESUMED = Message("Resumed: {messages}.")
@@ -1425,7 +1421,7 @@ NO_SUCH_AGENT = Message(
 
 # The turn's own report lines. `label` is "" or the caller's, "Subagent 2: ".
 RUN_LINE = Message("run  {fields}")
-CALL_STATS = Message("{label}{ms}ms  finish={finish}  tool_calls={tool_calls}  {tokens} tok  {tps:.1f} tok/s{ttft}{cache}")
+CALL_STATS = Message("{label}{ms}ms  finish={finish}  tool_calls={tool_calls}  {tokens} tok{speed}{ttft}{cache}")
 MCP_EAGER_SERVER_DOWN = Message("MCP server {server!r} is eager but did not start, so its tools are not on the surface: {error}")
 RESPONSE_INCOMPLETE = Message("Response incomplete: {reason}")
 MAX_OUTPUT_ESCALATED = Message("Reply hit its output cap of {before}; sending again with {after}.")
@@ -2335,10 +2331,10 @@ CHOICE_NET_0 = Message("nothing", banner=False)
 CHOICE_NET_1 = Message("failures and what changes the session", banner=False)
 CHOICE_NET_2 = Message("also prompt cache breaks", banner=False)
 CHOICE_NET_3 = Message("also every request's connection, catalog refreshes, stream stats", banner=False)
-CHOICE_TOOLS_0 = Message("nothing", banner=False)
-CHOICE_TOOLS_1 = Message("what matters: quiet calls fold into one row per tool", banner=False)
-CHOICE_TOOLS_2 = Message("every call, with the first TOOLS_PREVIEW_LINES result lines", banner=False)
-CHOICE_TOOLS_3 = Message("every call whole", banner=False)
+CHOICE_TOOL_0 = Message("nothing", banner=False)
+CHOICE_TOOL_1 = Message("one row that counts a run of calls, failures under it", banner=False)
+CHOICE_TOOL_2 = Message("every call, with the first TOOL_PREVIEW_LINES result lines", banner=False)
+CHOICE_TOOL_3 = Message("every call whole", banner=False)
 
 # --- Provider failures -------------------------------------------------------
 
@@ -2460,7 +2456,6 @@ REASONING_COUNT = Message("{tokens} tok", banner=False)
 # names that key; every other names the keys that move the mark.
 FOLD_HINT_EXPAND = Message("▸ {key} to expand", banner=False)
 FOLD_HINT_FOLD = Message("▸ {key} to fold", banner=False)
-FOLD_HINT_CHOOSE = Message("{keys} to choose", banner=False)
 FOLD_NONE = Message("Nothing in this window folds.")
 
 # --- Tool exchanges ----------------------------------------------------------
@@ -2559,7 +2554,7 @@ DEMO_WINDOW = Message("the demo", banner=False)
 DEMO_WINDOW_SHOWS = Message("showing {groups}", banner=False)
 DEMO_ABOUT_CONVERSATION = Message("a user line, an answer in every Markdown element, reasoning, steering",
                                   banner=False)
-DEMO_ABOUT_TOOLS = Message("every tool at each TOOLS_DISPLAY level, each state, folds, diffs, the kernel",
+DEMO_ABOUT_TOOLS = Message("every tool at each TOOL_DISPLAY level, each state, a run of calls, diffs, the kernel",
                            banner=False)
 DEMO_ABOUT_NOTICES = Message("every *** line: subagents, compaction, retries, usage, then every message",
                              banner=False)
@@ -2573,12 +2568,12 @@ DEMO_ANSWER = Message("an answer, MARKDOWN on", banner=False)
 DEMO_ANSWER_PLAIN = Message("an answer, MARKDOWN off", banner=False)
 DEMO_REASONING = Message("reasoning at REASONING_DISPLAY {level}", banner=False)
 DEMO_STEERED = Message("a line typed during a turn, steering it", banner=False)
-DEMO_TOOLS_EVERY = Message("every tool at TOOLS_DISPLAY {level}", banner=False)
-DEMO_TOOLS_STATES = Message("each state at TOOLS_DISPLAY {level}", banner=False)
-DEMO_TOOLS_QUIET = Message("quiet calls folded to one row a tool, at TOOLS_DISPLAY 1", banner=False)
-DEMO_TOOLS_LONG = Message("a long result folded, at TOOLS_DISPLAY {level}", banner=False)
-DEMO_TOOLS_NONE = Message("TOOLS_DISPLAY 0 draws no exchange at all.", banner=False)
-DEMO_KERNEL = Message("the kernel at KERNEL_VERBOSITY {verbosity}", banner=False)
+DEMO_TOOLS_EVERY = Message("every tool at TOOL_DISPLAY {level}", banner=False)
+DEMO_TOOLS_STATES = Message("each state at TOOL_DISPLAY {level}", banner=False)
+DEMO_TOOLS_RUN = Message("a run of calls at TOOL_DISPLAY 1: one row counts them, what failed shows under it", banner=False)
+DEMO_TOOLS_LONG = Message("a long result folded, at TOOL_DISPLAY {level}", banner=False)
+DEMO_TOOLS_NONE = Message("TOOL_DISPLAY 0 draws no exchange at all.", banner=False)
+DEMO_KERNEL = Message("the kernel at KERNEL_VERBOSITY {verbosity} and TOOL_DISPLAY 2", banner=False)
 DEMO_STATE_LIVE = Message("running, its output live", banner=False)
 DEMO_STATE_OK = Message("ok", banner=False)
 DEMO_STATE_NO = Message("an answer of no: the command worked and its exit says no", banner=False)
@@ -2592,8 +2587,8 @@ DEMO_STATE_MALFORMED = Message("arguments that are not JSON", banner=False)
 DEMO_STATE_IMAGE = Message("an image result", banner=False)
 DEMO_STATE_AGENT = Message("a subagent call still running", banner=False)
 DEMO_KINDS = Message("*** lines: info, warning, error", banner=False)
-DEMO_RUN_LINE = Message("the run line", banner=False)
-DEMO_SUBAGENTS = Message("subagents starting and ending", banner=False)
+DEMO_RUN_LINE = Message("the run line, which NET_DISPLAY 3 and up shows", banner=False)
+DEMO_SUBAGENTS = Message("subagents: a row each, which changes when it ends", banner=False)
 DEMO_SUBAGENT_ONE = Message("one subagent, in a window", banner=False)
 DEMO_SUBAGENT_FAN_OUT = Message("a fan-out of three: only the first to find no window free says so", banner=False)
 DEMO_SUBAGENT_NESTED = Message("a subagent a subagent started, named by its run's path", banner=False)
@@ -2824,17 +2819,6 @@ TOOL_LINES_SHOWN = Message("{shown} shown", banner=False)
 TOOL_BYTE_RANGE = Message("bytes {value}-{value2}", banner=False)
 
 TOOL_LINE_RANGE = Message("lines {value}-{value2}", banner=False)
-
-TOOL_FOLD_COUNT = Message("{value} {value2}", banner=False)
-
-# What a fold row counts, by a tool's `Presentation.fold_noun`: singular, plural.
-TOOL_FOLD_NOUNS = {
-    "call": ("call", "calls"),
-    "file": ("file", "files"),
-    "search": ("search", "searches"),
-    "page": ("page", "pages"),
-    "look": ("look", "looks"),
-}
 
 TOOL_LINE_NOUN = Message("line", banner=False)
 

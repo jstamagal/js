@@ -231,7 +231,7 @@ automatically when opened. Details: `reference/disk-layout.md`.
 | file | holds |
 |---|---|
 | `js/paths.py` | home layout, `project_namespace`, `project_slug`, `chat_name`, `subagent_dir`, file-name constants |
-| `js/session_store.py` | chat directories: claim, named, `find`, display names, `latest.json`, append with flock + fsync, `$JS_WORK` |
+| `js/session_store.py` | chat directories: claim, named, `find`, display names, `latest.json`, append with flock, fsync on a thread of its own, `$JS_WORK` |
 | `js/session_catalog.py` | start records, titles, model switches, `last_stamp`, branches, leases / in-flight |
 | `js/memory.py` | the journal: message and mark records, `load_replay_messages`, `retained_messages`, `persist_messages`, marks, `HARNESS_USER_TAGS` |
 | `js/history_record.py` | message shape: assistant records, reasoning, media parts, how records become SDK messages |

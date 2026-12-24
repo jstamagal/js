@@ -94,9 +94,10 @@ def open_run(session: str | None, sources: InvocationSources, mode: str, *, save
     repl_workspace_commands.restore_workspace(cfg)
     if opened.messages:
         notices.append(msgs.RESUMED.said(messages=msgs.plural(len(opened.messages), "prior message")))
-    elif session is not None:
+    elif session is not None and not os.path.isabs(session):
         # Asked for a specific session and got nothing. Silence here reads as a
-        # successful resume, so an empty one has to say so.
+        # successful resume, so an empty one has to say so; not the new chat
+        # /new starts js on, by its path.
         notices.append(msgs.EMPTY_SESSION.said(path=cfg.session_file))
     if save:
         if opened.messages and opened.saved:
