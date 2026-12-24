@@ -1106,6 +1106,13 @@ def screen_cases(sf: dict) -> list[ReplCase]:
                  covers={"action": ["scroll_up"]}, reset=lambda s: (s.term.send("\x1b[6~" * 40), s.settle_view())),
         ReplCase("paging", "page-down", lambda s: (_scrollback(s), _paged_up(s, 6), _page(s, "\x1b[6~", c))[2],
                  covers={"action": ["scroll_down"]}, reset=lambda s: (s.term.send("\x1b[6~" * 40), s.settle_view())),
+        *(ReplCase("paging", name, lambda s, key=key, up=up: (_scrollback(s), None if up else _paged_up(s, 6), s.key(key, c))[2],
+                   covers={"action": [action]}, reset=lambda s: (s.term.send("\x1b[6~" * 40), s.settle_view()))
+          for name, action, key, up in (
+              ("half-page-up", "scroll_half_up", "\x1b[5;3~", True), ("half-page-down", "scroll_half_down", "\x1b[6;3~", False),
+              ("line-up", "scroll_line_up", "\x1b[1;5A", True), ("line-down", "scroll_line_down", "\x1b[1;5B", False)) if action in actions),
+        *([ReplCase("paging", "top-of-reply", _to_reply, covers={"action": ["scroll_reply"]},
+                    reset=lambda s: (s.term.send("\x1b[6~" * 40), s.settle_view()))] if "scroll_reply" in actions else []),
         # a redraw draws what was there: timed to the end of its output (the frame it commits)
         K("scrolling", "redraw", "\x0c", None, covers={"action": ["redraw"]}),
         ReplCase("scrolling", "page-to-top", lambda s: (_scrollback(s), s.key("\x1b[5~" * 40, c))[1]),
@@ -1215,6 +1222,16 @@ def _page(s: Session, key: str, holds, tries: int = 3) -> float | None:
         if ms is not None:
             return ms
     return None
+
+
+def _to_reply(s: Session) -> float | None:
+    """From the end of an answer longer than the screen to its first line."""
+    tag = s.token()
+    s.turn(f"jsmark:answer n=200 tag={tag}", shows(f"{tag}-end"))
+    s.idle_prompt()
+    if s.screen.contains(f"{tag}-0000"):
+        raise WrongResult("the answer fits on the screen")
+    return s.key("\x1b[1;3H", lambda sc, b: sc.contains(f"{tag}-0000"))
 
 
 def _scrollback(s: Session) -> None:

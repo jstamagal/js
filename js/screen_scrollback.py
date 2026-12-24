@@ -329,6 +329,8 @@ class Reply(_Block):
         super().__init__()
         self._owner = owner
         self.thought = thought
+        # The block that took its place when it ended, to unfold to ``thought``.
+        self.became: Exchange | None = None
         self.empty()
 
     def empty(self) -> None:
@@ -482,15 +484,15 @@ class Scrollback:
 
     def cursor_row(self) -> int:
         """The line the cursor is on: the last while it follows the tail."""
-        if self._anchor is None:
-            return self._newlines
-        block, offset = self._anchor
-        start = self.first_line(block)
-        return 0 if start is None else start + offset
+        return self._newlines if self._anchor is None else self.anchored_line(self._anchor)
 
     def following(self) -> bool:
         """Whether it shows its tail as text arrives."""
         return self._anchor is None
+
+    def streaming(self) -> bool:
+        """Whether an answer is still coming in."""
+        return bool(self._replies)
 
     def _follow(self) -> None:
         """Follow the tail again: nothing is below the view."""
@@ -534,8 +536,12 @@ class Scrollback:
         return block, row - (ends[index] - block.rows)
 
     def anchored_line(self, anchor: tuple[_Block, int]) -> int:
-        """The current line for a saved location, or the top if it was trimmed."""
+        """The current line for a saved location, or the top if it was trimmed.
+        In a block that is shorter for now, as a reply is between two of its
+        parts, it is the last line there."""
         block, offset = anchor
+        if isinstance(block, Reply) and block.became is not None:
+            block = block.became
         start = self.first_line(block)
         return 0 if start is None else start + min(offset, block.rows)
 
@@ -574,8 +580,11 @@ class Scrollback:
         return self._current_ends()[index] - self._gone - block.rows
 
     def reply_line(self) -> int | None:
-        """The line the newest reply starts on; None when none is here."""
-        return None if self._last_reply is None else self.first_line(self._last_reply)
+        """The line the newest reply starts on, under its thinking when that
+        is unfolded; None when none is here."""
+        reply = self._last_reply
+        start = None if reply is None else self.first_line(reply)
+        return None if start is None else start + reply.extra
 
     def folds_on_screen(self, top: int, bottom: int) -> list[_Span]:
         """The blocks that fold with a row in lines ``top`` to ``bottom``, in
@@ -694,8 +703,6 @@ class Scrollback:
         rows, extra = block.rows, block.extra
         draw()
         self._grew(block.seq - self._first, block.rows - rows, block.extra - extra)
-        if self._anchor is not None and self._anchor[0] is block and self._anchor[1] > block.rows:
-            self._anchor = (block, block.rows)
 
     def append(self, text: str) -> None:
         self._pending += _drawable(text)
@@ -828,6 +835,7 @@ class Scrollback:
                 answer.expanded = reply.thought + answer.text
                 self._blocks[index] = answer
                 self._spans[answer] = None
+                reply.became = answer
                 if self._last_reply is reply:
                     self._last_reply = answer
                 if self._anchor is not None and self._anchor[0] is reply:

@@ -249,6 +249,47 @@ def test_a_fold_in_the_middle_of_an_answer_keeps_its_row_until_more_of_it_comes(
     run_on_screen(monkeypatch, _config(tmp_path, BOARD_LINES_MAX=0), script)
 
 
+def test_the_top_of_an_answer_stays_on_screen_when_the_answer_ends(monkeypatch, tmp_path):
+    begun, more = asyncio.Event(), asyncio.Event()
+
+    async def wake(on_text):
+        on_text(NOTED)
+        begun.set()
+        await more.wait()
+        on_text("\n\nThe end.")
+        return reply(text=NOTED + "\n\nThe end.")
+
+    _model(monkeypatch, wake=wake)
+
+    async def script(screen):
+        await screen.enter("tell me")
+        _say()
+        await within(begun.wait(), "the wake's turn")
+        await until(lambda: "Noted" in screen.scrollback.text, "the answer to begin")
+        # A draft of a few rows, erased once the view is there: the window is taller than when the key moved it.
+        screen._pipe.send_text("and " * 200)
+        await until(lambda: len(screen.app.current_buffer.text) == 800, "the draft")
+        screen.paint()
+        screen.press("scroll_reply")
+        screen._pipe.send_text("\x15")
+        await until(lambda: not screen.app.current_buffer.text, "the draft to go")
+        screen.paint()
+        held = screen.shown(), screen.rows()[1:]
+        assert "Noted" in screen.rows()[0]
+        more.set()
+        await screen.idle()
+        screen.paint()
+        assert (screen.shown(), screen.rows()[1:]) == held
+
+        # The key finds the answer under its thinking too.
+        screen.press("fold_toggle")
+        assert "Thinking it over." in screen.scrollback.text
+        screen.press("scroll_reply")
+        assert "Noted" in screen.rows()[0]
+
+    run_on_screen(monkeypatch, _config(tmp_path, BOARD_LINES_MAX=0), script)
+
+
 def test_a_running_commands_clock_does_not_end_a_folds_hold(monkeypatch, tmp_path):
     _model(monkeypatch)
 
