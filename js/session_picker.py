@@ -12,6 +12,7 @@ branches one at a message; js does the branch here.
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 import os
 from dataclasses import dataclass
@@ -54,17 +55,6 @@ class Choice:
     message_id: str | None = None
 
 
-def _in_terminal(run):
-    """``run()``, on the terminal: under the REPL's running application its
-    input and drawing stop while ``run`` has the terminal, and it is redrawn
-    after. Called off the REPL's event loop thread."""
-
-    async def nested():
-        return await asyncio.get_running_loop().run_in_executor(None, run)
-
-    return picker.with_terminal(run, nested)
-
-
 def query_args(cwd: str | Path, query: str = "") -> list[str]:
     """What the binary's `query` and `pick` take to list the chats of `query`
     as a picker opened in `cwd` does."""
@@ -82,8 +72,10 @@ def picker_args(cwd: str | Path, query: str = "") -> list[str]:
 def pick_session(cwd: str | Path, query: str = "") -> Choice | None:
     """Run the picker on the terminal and return the choice, or None when closed."""
     session_index.catch_up()
-    args = picker_args(cwd, query)
-    found = _in_terminal(lambda: session_binary.run_tty(args))
+    run = functools.partial(session_binary.run_tty, picker_args(cwd, query))
+    # Under the REPL's running application its input and drawing stop while the
+    # binary has the terminal, and it is redrawn after.
+    found = picker.with_terminal(run, functools.partial(asyncio.to_thread, run))
     if not isinstance(found, dict) or found.get("action") not in (RESUME, BRANCH):
         return None
     return Choice(found["action"], found["path"], found.get("cwd"), found.get("agent"), bool(found.get("jailed")),

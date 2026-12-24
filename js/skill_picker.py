@@ -37,7 +37,6 @@ SKILL_KEYMAPS: dict[str, keys.Keymap] = {
 }
 
 
-_Closed = picker._Closed
 CLOSED = picker.CLOSED
 
 
@@ -107,14 +106,14 @@ class SkillPicker:
 
     # -- keys --------------------------------------------------------------------
 
-    def press(self, key: str) -> tuple[str, ...] | _Closed | None:
+    def press(self, key: str) -> tuple[str, ...] | object | None:
         """Apply one key. A tuple (the chosen SKILLS_DISABLED) or CLOSED ends
         the picker; None keeps it open."""
         action = keys.action_for(self.keymaps[self.screen], key)
         if action == "interrupt":
             return CLOSED
         if self.screen == "search":
-            return self._search_key(key)
+            return picker.search_key(self, key)
         if action in _MOVES:
             self.move(_MOVES[action])
         elif action in ("first", "last"):
@@ -133,9 +132,6 @@ class SkillPicker:
         elif action == "quit":
             return CLOSED
         return None
-
-    def _search_key(self, key: str) -> None:
-        picker.search_key(self, key)
 
     # -- view --------------------------------------------------------------------
 
@@ -179,11 +175,8 @@ class SkillPicker:
         return picker.list_application(self, _style(), input=input, output=output)
 
 
-def pick_skills(cwd: str | Path, disabled: Iterable[str] = (), *, input=None, output=None) -> tuple[str, ...] | None:
+def pick_skills(cwd: str | Path, disabled: Iterable[str] = ()) -> tuple[str, ...] | None:
     """Run the picker over every skill discovered from ``cwd`` and return the
     new SKILLS_DISABLED value, or None when closed."""
-
-    state = SkillPicker(skills.discover_skills(Path(cwd)).skills, disabled)
-    app = state.application(input=create_input(sys.__stdin__) if input is None else input,
-                            output=create_output(sys.__stdout__) if output is None else output)
-    return picker.run_modal(app)
+    return picker.run_modal(SkillPicker(skills.discover_skills(Path(cwd)).skills, disabled).application(
+        input=create_input(sys.__stdin__), output=create_output(sys.__stdout__)))

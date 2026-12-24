@@ -79,18 +79,6 @@ def _ref(run: _Run, word: str):
     return view.number if view is not None else None
 
 
-def _op_list(run: _Run, arg) -> None:
-    run.lines += list_lines(run.windows, run.keymap)
-
-
-def _op_closed(run: _Run, arg) -> None:
-    run.lines += closed_lines(run.windows)
-
-
-def _op_keys(run: _Run, arg) -> None:
-    run.lines += key_lines(run.keymap)
-
-
 def _op_help(run: _Run, word: str | None):
     if word is None:
         run.lines += help_lines()
@@ -100,18 +88,6 @@ def _op_help(run: _Run, word: str | None):
         return msgs.WINDOW_UNKNOWN_OP.said(op=word)
     run.lines += help_lines(op)
     return None
-
-
-def _op_new(run: _Run, arg):
-    return run.windows.new(run.agent)
-
-
-def _op_agent(run: _Run, agent: str):
-    return set_window_agent(run.state, run.cfg, run.screen.current, agent)
-
-
-def _op_model(run: _Run, model: str | None):
-    return window_model(model or "", run.state, run.cfg, run.screen.view())
 
 
 def _op_kill(run: _Run, arg):
@@ -131,30 +107,10 @@ def _op_kill_finished(run: _Run, arg) -> None:
     run.lines.append((msgs.WINDOW_CLEARED, {"windows": msgs.plural(run.windows.close_ended(), "window")}))
 
 
-def _op_reopen(run: _Run, word: str):
-    return run.windows.reopen(word)
-
-
 def _op_hide(run: _Run, arg):
     if not run.screen.hide():
         return msgs.WINDOW_LAST_ON_SCREEN.said(number=run.screen.current)
     return None
-
-
-def _op_hide_others(run: _Run, arg) -> None:
-    run.screen.hide_others()
-
-
-def _op_show(run: _Run, number: int):
-    run.screen.show(number)
-
-
-def _op_swap(run: _Run, number: int):
-    run.screen.swap(number)
-
-
-def _op_refnum(run: _Run, number: int):
-    run.screen.switch(number)
 
 
 def _op_goto(run: _Run, place: int):
@@ -163,14 +119,6 @@ def _op_goto(run: _Run, place: int):
         return msgs.WINDOW_NOT_ON_SCREEN.said(number=place)
     run.screen.switch(visible[place - 1])
     return None
-
-
-def _op_next(run: _Run, arg) -> None:
-    run.screen.cycle(1)
-
-
-def _op_previous(run: _Run, arg) -> None:
-    run.screen.cycle(-1)
 
 
 def _op_back(run: _Run, arg):
@@ -206,26 +154,6 @@ def _op_number(run: _Run, number: int):
     return None
 
 
-def _op_move(run: _Run, step: int) -> None:
-    run.screen.move(step)
-
-
-def _op_grow(run: _Run, rows: int) -> None:
-    run.screen.resize(by=rows)
-
-
-def _op_shrink(run: _Run, rows: int) -> None:
-    run.screen.resize(by=-rows)
-
-
-def _op_size(run: _Run, rows: int) -> None:
-    run.screen.resize(rows)
-
-
-def _op_balance(run: _Run, arg) -> None:
-    run.screen.balance()
-
-
 @dataclass(frozen=True)
 class Op:
     """One /window op: the argument it takes (None for none), what it does,
@@ -241,33 +169,35 @@ class Op:
 
 # Every op, in the order `/window help` and `/window keys` list them.
 OPS: dict[str, Op] = {
-    "list": Op(None, _op_list, msgs.WINDOW_OP_LIST, "/window list"),
-    "new": Op(None, _op_new, msgs.WINDOW_OP_NEW, "/window new agent reviewer name rv"),
-    "agent": Op(AGENT, _op_agent, msgs.WINDOW_OP_AGENT, "/window 3 agent do"),
-    "model": Op(MODEL, _op_model, msgs.WINDOW_OP_MODEL, "/window 3 model provider/model", optional=True),
+    "list": Op(None, lambda run, _: run.lines.extend(list_lines(run.windows, run.keymap)), msgs.WINDOW_OP_LIST, "/window list"),
+    "new": Op(None, lambda run, _: run.windows.new(run.agent), msgs.WINDOW_OP_NEW, "/window new agent reviewer name rv"),
+    "agent": Op(AGENT, lambda run, agent: set_window_agent(run.state, run.cfg, run.screen.current, agent),
+                msgs.WINDOW_OP_AGENT, "/window 3 agent do"),
+    "model": Op(MODEL, lambda run, model: window_model(model or "", run.state, run.cfg, run.screen.view()),
+                msgs.WINDOW_OP_MODEL, "/window 3 model provider/model", optional=True),
     "kill": Op(None, _op_kill, msgs.WINDOW_OP_KILL, "/window 3 kill"),
     "kill_others": Op(None, _op_kill_others, msgs.WINDOW_OP_KILL_OTHERS, "/window kill_others"),
     "kill_finished": Op(None, _op_kill_finished, msgs.WINDOW_OP_KILL_FINISHED, "/window kill_finished"),
-    "closed": Op(None, _op_closed, msgs.WINDOW_OP_CLOSED, "/window closed"),
-    "reopen": Op(CLOSED, _op_reopen, msgs.WINDOW_OP_REOPEN, "/window reopen 1"),
+    "closed": Op(None, lambda run, _: run.lines.extend(closed_lines(run.windows)), msgs.WINDOW_OP_CLOSED, "/window closed"),
+    "reopen": Op(CLOSED, lambda run, word: run.windows.reopen(word), msgs.WINDOW_OP_REOPEN, "/window reopen 1"),
     "hide": Op(None, _op_hide, msgs.WINDOW_OP_HIDE, "/window hide"),
-    "hide_others": Op(None, _op_hide_others, msgs.WINDOW_OP_HIDE_OTHERS, "/window hide_others"),
-    "show": Op(WINDOW, _op_show, msgs.WINDOW_OP_SHOW, "/window show 3"),
-    "swap": Op(WINDOW, _op_swap, msgs.WINDOW_OP_SWAP, "/window swap rv"),
-    "refnum": Op(WINDOW, _op_refnum, msgs.WINDOW_OP_REFNUM, "/window refnum 3"),
+    "hide_others": Op(None, lambda run, _: run.screen.hide_others(), msgs.WINDOW_OP_HIDE_OTHERS, "/window hide_others"),
+    "show": Op(WINDOW, lambda run, number: run.screen.show(number), msgs.WINDOW_OP_SHOW, "/window show 3"),
+    "swap": Op(WINDOW, lambda run, number: run.screen.swap(number), msgs.WINDOW_OP_SWAP, "/window swap rv"),
+    "refnum": Op(WINDOW, lambda run, number: run.screen.switch(number), msgs.WINDOW_OP_REFNUM, "/window refnum 3"),
     "goto": Op(NUMBER, _op_goto, msgs.WINDOW_OP_GOTO, "/window goto 2"),
-    "next": Op(None, _op_next, msgs.WINDOW_OP_NEXT, "/window next"),
-    "previous": Op(None, _op_previous, msgs.WINDOW_OP_PREVIOUS, "/window previous"),
+    "next": Op(None, lambda run, _: run.screen.cycle(1), msgs.WINDOW_OP_NEXT, "/window next"),
+    "previous": Op(None, lambda run, _: run.screen.cycle(-1), msgs.WINDOW_OP_PREVIOUS, "/window previous"),
     "back": Op(None, _op_back, msgs.WINDOW_OP_BACK, "/window back"),
     "up": Op(None, _op_up, msgs.WINDOW_OP_UP, "/window up"),
     "name": Op(NAME, _op_name, msgs.WINDOW_OP_NAME, "/window name rv"),
     "number": Op(NUMBER, _op_number, msgs.WINDOW_OP_NUMBER, "/window number 4"),
-    "move": Op(NUMBER, _op_move, msgs.WINDOW_OP_MOVE, "/window move -1"),
-    "grow": Op(NUMBER, _op_grow, msgs.WINDOW_OP_GROW, "/window grow 5"),
-    "shrink": Op(NUMBER, _op_shrink, msgs.WINDOW_OP_SHRINK, "/window shrink 5"),
-    "size": Op(NUMBER, _op_size, msgs.WINDOW_OP_SIZE, "/window size 12"),
-    "balance": Op(None, _op_balance, msgs.WINDOW_OP_BALANCE, "/window balance"),
-    "keys": Op(None, _op_keys, msgs.WINDOW_OP_KEYS, "/window keys"),
+    "move": Op(NUMBER, lambda run, step: run.screen.move(step), msgs.WINDOW_OP_MOVE, "/window move -1"),
+    "grow": Op(NUMBER, lambda run, rows: run.screen.resize(by=rows), msgs.WINDOW_OP_GROW, "/window grow 5"),
+    "shrink": Op(NUMBER, lambda run, rows: run.screen.resize(by=-rows), msgs.WINDOW_OP_SHRINK, "/window shrink 5"),
+    "size": Op(NUMBER, lambda run, rows: run.screen.resize(rows), msgs.WINDOW_OP_SIZE, "/window size 12"),
+    "balance": Op(None, lambda run, _: run.screen.balance(), msgs.WINDOW_OP_BALANCE, "/window balance"),
+    "keys": Op(None, lambda run, _: run.lines.extend(key_lines(run.keymap)), msgs.WINDOW_OP_KEYS, "/window keys"),
     "help": Op(OP, _op_help, msgs.WINDOW_OP_HELP, "/window help reopen", optional=True),
 }
 
@@ -334,7 +264,7 @@ def _apply(run: _Run, steps: list[tuple[str, Any]]) -> Outcome:
     slow: list[Coroutine] = []
     refused = None
     for op, arg in steps:
-        if OPS[op].arg == WINDOW or op == "refnum":
+        if OPS[op].arg == WINDOW:
             number = _ref(run, arg)
             if number is None:
                 refused = msgs.NO_SUCH_WINDOW.said(number=arg)
@@ -343,7 +273,7 @@ def _apply(run: _Run, steps: list[tuple[str, Any]]) -> Outcome:
         outcome = OPS[op].run(run, arg)
         if inspect.iscoroutine(outcome):
             slow.append(outcome)
-        elif outcome is not None:
+        elif isinstance(outcome, str):
             refused = outcome
             break
     return _finish(slow, refused) if slow else refused
