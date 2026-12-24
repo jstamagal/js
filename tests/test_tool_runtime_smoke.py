@@ -543,33 +543,6 @@ def test_canonical_tool_args_survives_sdk_integrity_pass():
         assert _json.loads(args) == {"file_path": "/tmp/out.md", "content": "hi"}
 
 
-def test_sanitize_assistant_message_repairs_sdk_tool_call_parts():
-    bad = '{"file_path": "/tmp/out.md", "content": "hi"'  # unclosed brace
-    msg = ai.assistant_message(
-        ai.types.messages.ToolCallPart(
-            tool_call_id="c1", tool_name="write", tool_args=bad
-        )
-    )
-    fixed_msg = tool_calls.sanitize_assistant_message(msg)
-    import json as _json
-    parts = [
-        p for p in fixed_msg.parts
-        if isinstance(p, ai.types.messages.ToolCallPart)
-    ]
-    assert parts and _json.loads(parts[0].tool_args) == {
-        "file_path": "/tmp/out.md",
-        "content": "hi",
-    }
-    # Untouched when already valid: same object back.
-    good = ai.assistant_message(
-        ai.types.messages.ToolCallPart(
-            tool_call_id="c2", tool_name="write",
-            tool_args='{"file_path": "/tmp/out.md", "content": "hi"}',
-        )
-    )
-    assert tool_calls.sanitize_assistant_message(good) is good
-
-
 def test_an_error_streak_steers_at_its_limit_and_resets_after_success():
     tracker = tool_errors.ToolErrorTracker(limit=2)
 

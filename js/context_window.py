@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any
@@ -10,12 +9,9 @@ from typing import Any
 from . import (
     compaction_settings,
     context_budget,
-    model_client,
     model_metadata,
-    output,
     providers,
     settings as _settings,
-    toolkit as T,
 )
 from .config import Config
 
@@ -207,73 +203,18 @@ def attachment_room(cfg: Config, system: str = "", messages: list[dict] | None =
     finally:
         _CONTEXT_WINDOW_OVERRIDES.reset(token)
     registry = getattr(context, "tool_registry", None) or registry
-    tracker = getattr(context, "context_budget_state", None)
-    chars_per_token = (tracker.chars_per_token if tracker is not None
-                       else compaction_settings.get_float(cfg, "COMPACTION_CHARS_PER_TOKEN"))
-    try:
-        tools = model_client.tool_specs_to_ai_tools(registry.openai_specs()) if registry is not None else None
-        if tracker is not None:
-            used, _ = tracker.current_context_tokens(system=system, messages=messages or [], tools=tools)
-        else:
-            used = context_budget.estimate_request_tokens(
-                system=system, messages=messages or [], tools=tools, chars_per_token=chars_per_token).total_tokens
-    except Exception as exc:  # noqa: BLE001 - an estimate must never block a message
-        output.failed_once("attachment room estimate", exc)
-        used = estimated_prompt_tokens(cfg, system, messages or [])
-    return AttachmentRoom(effective_context_window(cfg, window), used, chars_per_token)
+    tokens = token_state(cfg, context)
+    used, _ = tokens.current_context_tokens(
+        system=system, messages=messages or [], tools=registry.openai_specs() if registry is not None else None)
+    return AttachmentRoom(effective_context_window(cfg, window), used, tokens.chars_per_token)
 
 
-def message_text_for_estimate(message: dict) -> str:
-    return json.dumps(message, ensure_ascii=False, separators=(",", ":"), default=str)
-
-
-def history_chars(messages: list[dict]) -> int:
-    return sum(len(message_text_for_estimate(m)) for m in messages)
-
-
-def estimate_tokens(messages: list[dict], chars_per_token: float = 4.0) -> int:
-    ratio = chars_per_token if chars_per_token and chars_per_token > 0 else 4.0
-    return int(history_chars(messages) / ratio)
-
-
-def estimated_prompt_tokens(cfg: Config, system: str, messages: list[dict]) -> int:
-    """Local estimate of what the next request will cost, in tokens.
-
-    Only used when the provider reported nothing — which is exactly the case
-    after a turn that failed for being too large. Without this the trigger
-    reads 0, does nothing, and the history that caused the failure survives
-    into the next attempt unchanged.
-    """
-    cpt = compaction_settings.get_float(cfg, "COMPACTION_CHARS_PER_TOKEN")
-    try:
-        return (
-            context_budget.estimate_messages_tokens(messages or [], chars_per_token=cpt)
-            + context_budget.estimate_system_tokens(system or "", chars_per_token=cpt)
-        )
-    except Exception as exc:  # noqa: BLE001 - an estimate must never break the turn
-        output.failed_once("compaction token estimate", exc)
-        return 0
-
-
-def calibrated_chars_per_token(cfg: Config, system: str, messages: list[dict], context: Any = None) -> float:
-    """Configured chars_per_token, corrected against real provider counts.
-
-    tail_tokens and min_savings_tokens used the raw 4.0 estimate while the
-    trigger that called them used provider tokens. On a tool-heavy session the
-    estimator drifts far enough that "keep 16k of tail" kept something quite
-    different from 16k.
-    """
-    configured = compaction_settings.get_float(cfg, "COMPACTION_CHARS_PER_TOKEN")
-    try:
-        # The tracker lives on the tool context (set in run_turn_async), not in
-        # module scope — reading a global here would silently always miss.
-        context = context or T.STOCK_CONTEXT
-        tracker = context.context_budget_state
-        if tracker is None:
-            return configured
-        registry = context.tool_registry
-        tools = model_client.tool_specs_to_ai_tools(registry.openai_specs()) if registry else None
-        return tracker.calibrated_chars_per_token(messages=messages, system=system, tools=tools)
-    except Exception as exc:  # noqa: BLE001 - calibration must never break compaction
-        output.failed_once("compaction chars-per-token calibration", exc)
-        return configured
+def token_state(cfg: Config, context: Any = None) -> context_budget.TokenState:
+    """The token count of ``context``'s conversation, which lasts across its
+    turns, counting at COMPACTION_CHARS_PER_TOKEN. Without a ``context``, a
+    count of its own."""
+    state = getattr(context, "context_budget_state", None) or context_budget.TokenState()
+    state.chars_per_token = compaction_settings.get_float(cfg, "COMPACTION_CHARS_PER_TOKEN")
+    if context is not None:
+        context.context_budget_state = state
+    return state

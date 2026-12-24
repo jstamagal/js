@@ -16,8 +16,8 @@ from repl_driver import run_async
 from turn_driver import config, reply
 
 from js import (
-    compaction,
     compaction_summary,
+    model_client,
     runtime,
     status_bar,
     usage,
@@ -177,7 +177,7 @@ def test_compaction_summary_calls_are_charged_to_the_session(tmp_path, monkeypat
     async def summary(**kw):
         return _reply(text="## Goal\nsummary", use=_usage(5000, 300))
 
-    monkeypatch.setattr(compaction.model_client, "stream_model_async", summary)
+    monkeypatch.setattr(model_client, "stream_model_async", summary)
     asyncio.run(compaction_summary.summarize(cfg, "gpt-5", [{"role": "user", "content": "x"}], "", ""))
 
     assert usage.totals(cfg.session_file).input_tokens == 5000

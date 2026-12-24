@@ -8,7 +8,7 @@ import pytest
 from ai.providers import history_utils
 from turn_driver import recording, registry, run
 
-from js import tool_args, tool_calls
+from js import history_record, tool_args, tool_calls
 from js.toolkit.core import Tool
 from js.toolkit.registry import ToolRegistry
 
@@ -82,21 +82,32 @@ def test_calls_sharing_an_id_get_results_of_their_own(tmp_path, monkeypatch, ide
         assert sorted(args["path"] for args in received) == ["A", "B"]
 
 
+def _sent(message, calls):
+    """The message a later request sends for the reply ``message``, its calls normalized to ``calls``."""
+    record = history_record.assistant_record(
+        message, calls, reasoning_content="", reasoning_blocks=None, provider_metadata=None,
+        incomplete_reason=None, provider_id="p", model_id="m")
+    [sent] = history_record.history_to_ai_messages("", [record], provider_id="p", model_id="m")
+    return sent
+
+
 def test_positions_survive_dedup_and_ids_already_in_the_batch():
     raw = [("same", '{"path":"A"}'), ("same", '{"path":"A"}'),
            ("same", '{"path":"B"}'), ("same_2", '{"path":"C"}'),
            ("same", '{"path":"D"}')]
     calls = [P(identifier, "read", [args]) for identifier, args in raw]
     message = ai.assistant_message(*[ai.types.messages.ToolCallPart(
-        tool_call_id=identifier, tool_name="read", tool_args=args, provider_metadata={"source": index},
+        tool_call_id=identifier, tool_name="read", tool_args=args, provider_metadata={"p": {"source": index}},
     ) for index, (identifier, args) in enumerate(raw)])
     retained, stats = tool_calls.normalize_tool_call_batch(calls, _read_registry())
     assert [call.id for call in retained] == ["same", "same_3", "same_2", "same_4"]
     assert stats.duplicate == 1
-    projected = tool_calls.assistant_message_with_tool_calls(message, retained)
-    assert [part.tool_call_id for part in projected.tool_calls] == ["same", "same_3", "same_2", "same_4"]
-    assert [part.provider_metadata["source"] for part in projected.tool_calls] == [0, 2, 3, 4]
-    assert [part.tool_args for part in projected.tool_calls] == [args for _, args in (raw[0], *raw[2:])]
+    sent = _sent(message, retained)
+    assert [part.tool_call_id for part in sent.tool_calls] == ["same", "same_3", "same_2", "same_4"]
+    assert [part.tool_args for part in sent.tool_calls] == [args for _, args in (raw[0], *raw[2:])]
+    # The item an endpoint stored for a part names the ids the reply had: it
+    # is sent back only up to the first call the batch dropped.
+    assert [part.provider_metadata for part in sent.tool_calls] == [{"p": {"source": 0}}, None, None, None]
 
 
 def test_signed_reasoning_after_a_renamed_call_is_left_out():
@@ -108,7 +119,7 @@ def test_signed_reasoning_after_a_renamed_call_is_left_out():
     message = ai.assistant_message(preceding, *[ai.types.messages.ToolCallPart(
         tool_call_id="same", tool_name="read", tool_args=call.arguments(),
     ) for call in calls], signed)
-    projected = tool_calls.assistant_message_with_tool_calls(message, retained)
-    assert len(projected.tool_calls) == 2
-    assert signed not in projected.parts
-    assert projected.parts[0] is preceding
+    sent = _sent(message, retained)
+    assert len(sent.tool_calls) == 2
+    assert [part.text for part in sent.parts if part.kind == "reasoning"] == ["before"]
+    assert sent.parts[0].provider_metadata == preceding.provider_metadata

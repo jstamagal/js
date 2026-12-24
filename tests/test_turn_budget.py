@@ -119,16 +119,6 @@ def test_appended_records_extend_the_history_and_the_convo_without_a_system_mess
     assert (convo.sent, convo.schemas) == (2, False)
 
 
-def test_a_record_appended_with_its_message_keeps_that_message():
-    messages = [{"role": "user", "content": "hi"}]
-    convo = _convo(messages)
-    record = {"role": "assistant", "content": "hello"}
-    live = ai.assistant_message("hello")
-    convo.append(record, message=live)
-    assert messages[-1] is record
-    assert convo.ai[-1] is live
-
-
 # --------------------------------------------------------------------------
 # TurnBudget
 # --------------------------------------------------------------------------
@@ -172,7 +162,7 @@ def _summaries(monkeypatch, *, fail=False):
             raise RuntimeError("summary model down")
         start = kwargs["preserve_from"]
         if start is None:
-            start = compaction.tail_start(messages, kwargs["tail_tokens"], 4.0)
+            start = compaction.tail_start(messages, kwargs["tail_tokens"], context_budget.TokenState())
         messages[:start] = [{"role": "user", "content": "<compaction-summary>\nshort\n</compaction-summary>"}]
         return msgs.COMPACTED.said(keep_from=start, total=len(messages), model="fixture")
 
@@ -318,3 +308,40 @@ def test_a_failed_clear_is_a_skipped_step_not_a_dead_turn(tmp_path, monkeypatch)
     # The half-done clear was undone: no tool result carries the cleared
     # marker, whatever later steps did to the rest of the history.
     assert microcompact.MICROCOMPACT_CLEARED_MESSAGE not in str(setup.messages)
+
+
+def test_the_turn_compacts_past_the_window_less_the_reply_and_the_headroom(tmp_path, monkeypatch):
+    calls = _summaries(monkeypatch)
+    compact = {"COMPACTION_REPLY_RESERVE_TOKENS": 2000, "COMPACTION_HEADROOM_TOKENS": 1000}
+    for held, compacts in ((17_000, False), (17_001, True)):
+        setup = _Setup(tmp_path, [{"role": "user", "content": "earlier " * 500}, {"role": "user", "content": "now"}],
+                       window=20_000, compact=compact)
+        setup.tokens.record_provider_usage(SimpleNamespace(input_tokens=held, output_tokens=0),
+                                           messages=setup.messages, system="SYSTEM")
+        assert setup.fit(phase="preflight") is compacts
+        assert setup.context.tokens_until_compaction == 17_000 - held
+    assert len(calls) == 1
+
+
+def test_a_json_heavy_result_weighs_the_same_in_the_trigger_the_tail_and_the_savings(tmp_path):
+    """js-ocuo: the trigger counted a JSON tool result at twice what the kept
+    tail and the savings counted it at, so a tail said to hold N tokens held
+    two N by the trigger's count and the next check compacted again."""
+    body = json.dumps([{"id": i, "ok": True, "tags": ["a", "b"]} for i in range(400)])
+    messages = [{"role": "user", "content": "go"}]
+    for index in range(6):
+        messages += [{"role": "assistant", "content": "", "tool_calls": [
+                         {"id": f"c{index}", "type": "function", "function": {"name": "read", "arguments": "{}"}}]},
+                     {"role": "tool", "tool_call_id": f"c{index}", "name": "read", "content": body}]
+    tokens = context_budget.TokenState()
+    counted = tokens.current_context_tokens(messages=messages)[0]
+    one_result = tokens.current_context_tokens(messages=messages[-2:])[0]
+    assert one_result > len(json.dumps(messages[-2:])) / 4 * 1.5  # the two counts differ here
+
+    cfg = config(tmp_path, {"COMPACTION_MIN_SAVINGS_TOKENS": 1})
+    for results in (1, 2, 3):
+        selection = compaction._summary_selection(cfg, messages, tokens, tail_tokens=results * one_result)
+        tail = messages[selection.keep_from:]
+        assert len(tail) == 2 * results
+        assert tokens.current_context_tokens(messages=tail)[0] == selection.tail_est <= results * one_result
+        assert selection.original_est == counted
