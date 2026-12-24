@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
+import itertools
 import os
 import shlex
 import shutil
@@ -62,7 +63,7 @@ def find(directory: Path) -> Repository | None:
     agent that can write the file may name any directory."""
     from . import paths
 
-    for top in (directory, *directory.parents):
+    for top in itertools.chain([directory], directory.parents):
         marker = top / ".git"
         if not os.path.lexists(marker):
             continue
@@ -173,21 +174,20 @@ def jailed(directory: Path | str, *, write: bool = False,
         config, files = _global_config(str(Path.home()), os.environ.get("XDG_CONFIG_HOME"), os.environ.get("GIT_CONFIG_GLOBAL"))
         (private / "gitconfig").write_text(config, encoding="utf-8", errors="surrogateescape")
         environment["GIT_CONFIG_GLOBAL"] = str(private / "gitconfig")
-        box = jail.Jail(root=root, bwrap=bwrap, private=private, added=added, writable=tree is not None, results=False)
+        box = jail.Jail(root=root, bwrap=bwrap, private=private, added=added, writable=tree is not None, results=False,
+                        unhidden=tuple(map(str, needed)))
 
         def argv() -> list[str]:
             # Stock jail settings: run_settings reads DIR's, and asks this module about DIR.
             settings.use_stock_values()
-            hidden = [entry for entry in settings.default_value("JAIL_HIDE")
-                      if not any(path.is_relative_to(jail.real_path(jail.parse_hide(entry))) for path in needed)]
             return box.argv([], cwd=directory if directory.is_dir() else None, env_path=environment.get("PATH", ""),
-                            extra_ro=files, hide=hidden)
+                            extra_ro=files)
 
         words = contextvars.copy_context().run(argv)
         # argv() ends the mounts at the first `--`, the command it runs the jail's guard with.
         end = words.index("--")
         extra = ["--unshare-net", "--unshare-pid", "--proc", "/proc"]
-        if root.is_relative_to(paths.tmp_root().resolve(strict=False)):
+        if jail._under(str(root), os.path.realpath(paths.tmp_root())):
             # The jail's private ~/.js/tmp lies over it.
             extra += [word for bind in [jail.Bind(root, box.writable), *added]
                       for word in ("--bind" if bind.rw else "--ro-bind", str(bind.path), str(bind.path))]

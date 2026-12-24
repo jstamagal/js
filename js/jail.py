@@ -595,13 +595,13 @@ class _Layout:
 
     @cached_property
     def _hide_entries(self) -> list[str]:
-        """The valid `JAIL_HIDE` entries as written. Invalid ones are skipped;
-        `/set` refuses them."""
+        """The valid `JAIL_HIDE` entries as written, but those `Jail.unhidden`
+        is in. Invalid ones are skipped; `/set` refuses them."""
         out: list[str] = []
         js_home = str(paths.default_home())
         for item in _settings.default_value("JAIL_HIDE") if self.hide is None else self.hide:
             path = spelled_out(str(item).strip())
-            if path:
+            if path and not any(_under(at, self.real(path)) for at in self.jail.unhidden):
                 out.append(path)
                 if path == js_home:
                     out.append(str(paths.home()))
@@ -670,9 +670,11 @@ class Jail:
     bwrap: str
     private: Path                       # holds the jail's /tmp and ~/.js/tmp
     added: list[Bind] = field(default_factory=list)   # /jail add binds
-    # What `js.jailed_git` turns off for its own: DIR writable, the chats' tool results shown.
+    # What `js.jailed_git` turns off for its own: DIR writable, the chats' tool results shown,
+    # a `JAIL_HIDE` entry that would hide one of ``unhidden``.
     writable: bool = True
     results: bool = True
+    unhidden: tuple[str, ...] = ()
     tmp_covered: bool = False           # the last command's /tmp is a read-only bind
     # The setup layers inside DIR, read-only in the jail (`guard`), and the
     # working directories they were looked up for.
