@@ -5,6 +5,7 @@ import sys
 
 import pytest
 
+from js.control_sequences import StreamCleaner, clean
 from js.toolkit import outcome, shell
 from js.toolkit.core import ToolContext
 
@@ -55,3 +56,13 @@ def test_actual_shell_output_strips_osc_and_charset_without_losing_text(tmp_path
         assert "\x1b" not in result
         assert "\x07" not in result
         assert "TITLE" not in result
+
+
+def test_text_cut_anywhere_into_chunks_cleans_the_same():
+    text = ("a\x1b[31mred\x1b[0m\x1b]8;;https://example.test\x1b\\link\x1b]8;;\x07 \x1b(0q\x1bP1;2|hid\x9cden"
+            "\x9b2Jend\x1b[3é \x1b]never ended \x01title")
+    assert clean(text) == "aredlink qdenendé never ended title"
+    for size in range(1, len(text)):
+        cleaner = StreamCleaner()
+        pieces = [cleaner.feed(text[at:at + size]) for at in range(0, len(text), size)]
+        assert "".join(pieces) + cleaner.flush() == clean(text), size

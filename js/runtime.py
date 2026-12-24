@@ -52,7 +52,6 @@ from . import (
     usage as usage_mod,
 )
 from .config import Config, vision_enabled_for_model
-from .reasoning_display import ReasoningDisplay
 from .sampling import Sampling
 from .toolkit import policy as tool_policy
 from .toolkit.core import ToolContext
@@ -98,18 +97,13 @@ class Telemetry:
     session_file: Path | None = None
     trace_sink: object = None  # a .write()-able sink for the full request trace, or None
     # Where the turn's output events go (`output.Sink`); None means js's own:
-    # the console, which the three factories below steer.
+    # the console, which draws in ``pane``.
     sink: Any = None
-    # Builds the reasoning display for a screen that owns the terminal; None
-    # means reasoning is written to sys.stderr.
-    reasoning_factory: Callable[[int], ReasoningDisplay] | None = None
-    # Builds the answer Display for a screen that owns the terminal; None means
-    # a Display over sys.stdout.
-    display_factory: Callable[[bool], Any] | None = None
-    # Builds the holder of one tool exchange on a screen that can redraw what
-    # it has shown: `open(text)` when the call starts, `close(text)` when it
-    # ends. None means the exchange is written to sys.stdout as it happens.
-    exchange_factory: Callable[[], Any] | None = None
+    # The window of the REPL's screen it draws in (`screen.Pane`); None writes
+    # to sys.stdout and sys.stderr as things happen.
+    pane: Any = None
+    # The stream an answer is written to with no pane; None is sys.stdout.
+    answer_stream: Any = None
     # js's own sink for this telemetry, made on its first event (`output.sink_of`).
     own_sink: Any = field(default=None, init=False, repr=False)
     event_observer: Callable[[str, dict], None] | None = None

@@ -4,7 +4,9 @@ runs wrapped to a width, and the width of the terminal itself."""
 
 from __future__ import annotations
 
+import itertools
 import shutil
+from bisect import bisect_right
 
 from prompt_toolkit.utils import get_cwidth
 
@@ -42,16 +44,7 @@ def field_rows(parts: list[fset.Run], width: int) -> list[list[fset.Run]]:
         spans.append((position, position + len(piece)))
         position += len(piece) + len(FIELD_BREAK)
     if len(pieces) == 1:
-        rows, start = [], 0
-        for index, end in enumerate(cut_points(plain, width)):
-            if index:
-                # The spaces at a break are the break: they start no row.
-                start = end - len(plain[start:end].lstrip(" "))
-                if start >= end:
-                    continue
-            rows.append(_slice_runs(parts, start, len(plain[:end].rstrip(" ")) if end < len(plain) else end))
-            start = end
-        return rows
+        return [_slice_runs(parts, low, high) for low, high in word_rows(plain, width)]
     head_low, head_high = spans[0]
     head = plain[head_low:head_high]
     rows: list[list[fset.Run]] = []
@@ -102,18 +95,10 @@ def hanging_rows(parts: list[fset.Run], width: int, indent: int) -> list[str]:
     width = max(2, width)
     indent = indent if 0 <= indent <= width - 2 else min(4, width // 2, width - 2)
     rows: list[str] = []
-    for number, line in enumerate(fset.split_lines([(colour, text.expandtabs(TAB)) for colour, text in parts])):
-        plain = fset.to_plain(line)
-        start = 0
-        room = width - indent if number else width
-        for index, end in enumerate(cut_points(plain, room, width - indent)):
-            low = start
-            if index:
-                low += len(plain[start:end]) - len(plain[start:end].lstrip(" "))
-            high = end if end == len(plain) else len(plain[:end].rstrip(" "))
-            prefix = " " * indent if number or index else ""
-            rows.append(prefix + fset.to_ansi(_slice_runs(line, low, high)))
-            start = end
+    for line in fset.split_lines([(colour, text.expandtabs(TAB)) for colour, text in parts]):
+        room = width - indent if rows else width
+        for low, high in word_rows(fset.to_plain(line), room, width - indent):
+            rows.append((" " * indent if rows else "") + fset.to_ansi(_slice_runs(line, low, high)))
     return rows
 
 
@@ -145,53 +130,44 @@ def cut_points(plain: str, room: int, rest: int | None = None, *, words: bool = 
     each row, the last one ``len(plain)``. The first row holds ``room``
     columns, the rest ``rest`` (``room`` by default). With ``words`` a row
     ends after its last space that fits, else at the column; a row always
-    holds at least one character. One pass, with running column counts.
+    holds at least one character.
     Every wrapping in js goes through here."""
-    rest = room if rest is None else rest
-    if len(plain) <= room and plain.isascii() and plain.isprintable():
-        return [len(plain)]
+    # The columns used up to the end of each character.
+    if plain.isascii() and plain.isprintable():
+        used = range(1, len(plain) + 1)
+    else:
+        used = list(itertools.accumulate(map(get_cwidth, plain)))
     cuts: list[int] = []
-    start, used, space, width = 0, 0, -1, room
-    widths = [get_cwidth(char) for char in plain]
-    for index, cell in enumerate(widths):
-        if used + cell > width and index > start:
-            end = space + 1 if words and space >= start else index
-            cuts.append(end)
-            start, space, width, used = end, -1, rest, 0
-            # The text carried onto the new row holds no space; cut it again
-            # wherever it is wider than that row.
-            for carried in range(end, index):
-                if used + widths[carried] > width and carried > start:
-                    cuts.append(carried)
-                    start, used = carried, 0
-                used += widths[carried]
-            if used + cell > width and index > start:
-                cuts.append(index)
-                start, used = index, 0
-        if plain[index] == " ":
-            space = index
-        used += cell
-    cuts.append(len(plain))
-    return cuts
+    start, before = 0, 0
+    while True:
+        end = max(start + 1, bisect_right(used, before + room))
+        if end >= len(plain):
+            return [*cuts, len(plain)]
+        start = (plain.rfind(" ", start, end) + 1 if words else 0) or end
+        cuts.append(start)
+        before = used[start - 1]
+        room = rest if rest is not None else room
+
+
+def word_rows(plain: str, room: int, rest: int | None = None) -> list[tuple[int, int]]:
+    """Where the rows of ``plain``, cut at its words (`cut_points`), start and
+    end. The spaces at a break are the break: they end no row and start none,
+    and a row of nothing else is none."""
+    rows: list[tuple[int, int]] = []
+    start = 0
+    for end in cut_points(plain, room, rest):
+        row = plain[start:end]
+        low = end - len(row.lstrip(" ")) if start else 0
+        if low < end or not start:
+            rows.append((low, end if end == len(plain) else start + len(row.rstrip(" "))))
+        start = end
+    return rows
 
 
 def wrap_words(text: str, width: int) -> str:
     """``text`` with each line wider than ``width`` columns broken at the
-    last space that fits, or at the column when no space does. The spaces at
-    a break are the break: they end no row and start none."""
-    out: list[str] = []
-    for line in text.expandtabs(TAB).split("\n"):
-        start = 0
-        cuts = cut_points(line, width)
-        for index, end in enumerate(cuts):
-            row = line[start:end]
-            start = end
-            if index:
-                row = row.lstrip(" ")
-                if not row:
-                    continue
-            out.append(row.rstrip(" ") if index < len(cuts) - 1 else row)
-    return "\n".join(out)
+    last space that fits, or at the column when no space does (`word_rows`)."""
+    return "\n".join(line[low:high] for line in text.expandtabs(TAB).split("\n") for low, high in word_rows(line, width))
 
 
 def terminal_width() -> int:

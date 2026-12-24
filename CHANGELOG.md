@@ -22,6 +22,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **`--verify` reports a `--tools` entry the run would refuse**, an empty `-f -` with no prompt is an empty prompt, and a failure inside `--loop` is no longer shown as wrong usage.
 
+- **Nothing is drawn in the middle of an answer any more.** While a reply streams, a command's output, the line you send, "Queued. 1 ahead." and a subagent's lines are drawn above it, not between its paragraphs. A view that is scrolled up stands still when lines above it change or are dropped.
+
+- **An idle REPL computes no frames, and a window keeps a quarter of the memory.** The screen is redrawn when a line on it reads otherwise, not on every tick of the clock; a frame for a typed key takes a quarter of the work it did; and only the rows on screen are kept laid out (`docs/performance.md`).
+
 - **An agent is on a swarm's bus while it runs, and no longer.** `who`, `js.swarm members`, `quiet` and `*` leave out an agent that ended or was killed, and a name that was only written to; such an agent showed as working, or as `no answer at rollcall`, and kept `quiet` from ever coming true. A recruit no longer starts with its recruiter's seat file, which told it that it was its recruiter, and an alarm that comes due while messages are held is part of their wake. `js.swarm send`, `members`, `quiet`, `cells` and `post` start without loading all of js.
 
 - **A paste or an image in the input line is one thing, not text that looks like one.** One Backspace deletes `[paste #1 +40 lines]` or `[image #1]` whole. Text you type or paste that reads like such a label is sent as it stands: it no longer turns into an earlier paste, or attaches an earlier image. `:e` shows a paste's text and keeps the line's images where their labels stand.
