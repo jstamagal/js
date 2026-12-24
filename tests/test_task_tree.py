@@ -19,7 +19,7 @@ import pytest
 from task_loop import finish, result_of, until as _until
 from task_results import without_digest
 
-from js import runtime, supervisor, usage
+from js import memory, runtime, supervisor, usage
 from js.tool_errors import ToolErrorTracker
 from js.toolkit import ToolContext, bus_tools, subagent_gate, subagents, task_jobs, task_tree
 
@@ -363,6 +363,20 @@ def test_a_kill_stops_everything_beneath_it_and_reports_it(main, repl_loop):
         assert worker.handle in killed
     assert job.cancelled()
     assert task_jobs.completion_notes(main.task_owner) == []
+
+
+def test_a_killed_tree_leaves_what_each_subagent_had_done_in_its_chat(main, repl_loop):
+    loop = repl_loop
+    job = _start(loop, main, ["lead", "spawner"])
+    _until(lambda: sum(worker.latest_text().startswith("working on") for worker in job.nodes()) == 3, "each has begun")
+    nodes = {worker.prompt: worker for worker in job.nodes()}
+
+    _call(loop, main, action="kill", handle=job.id)
+
+    said = {prompt: [message["content"] for message in memory.load_replay_messages(worker.session_file)
+                     if message["role"] == "assistant"] for prompt, worker in nodes.items()}
+    assert said == {"lead": [], "dig a": ["working on dig a"], "dig b": ["working on dig b"],
+                    "spawner": ["spawned"], "orphan": ["working on orphan"]}
 
 
 def test_a_subagent_kill_leaves_its_siblings_and_takes_its_own_tree(main, repl_loop):
