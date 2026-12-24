@@ -127,9 +127,7 @@ def skill_content(metadata: SkillMetadata, instructions: str, notes: Iterable[st
         if more:
             lines.append(f"<!-- {more} more files not listed -->")
         lines.append("</skill_resources>")
-    lines += list(notes)
-    lines += ["", instructions.strip("\n")]
-    lines.append("</skill_content>")
+    lines += [*notes, "", instructions.strip("\n"), "</skill_content>"]
     return "\n".join(lines)
 
 
