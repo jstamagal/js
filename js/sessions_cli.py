@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sqlite3
 import sys
 import time
 from collections import Counter
@@ -84,7 +85,7 @@ def main(argv: list[str]) -> int:
             return _rename(args.name, title)
         args = parser().parse_args(argv)
         return _list(" ".join(args.words), as_json=args.json)
-    except (ValueError, OSError, session_binary.Missing, session_binary.Failed) as exc:
+    except (ValueError, OSError, sqlite3.Error, session_binary.Missing, session_binary.Failed) as exc:
         msgs.warn(msgs.FAILED, error=msgs.of_error(exc))
         return 1
 

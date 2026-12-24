@@ -12,7 +12,15 @@ from pathlib import Path
 import index_entries
 import pytest
 
-from js import memory as M, session_binary, session_index, session_store, session_text, settings
+from js import (
+    memory as M,
+    session_binary,
+    session_index,
+    session_store,
+    session_text,
+    sessions_cli,
+    settings,
+)
 from js.session_catalog import append_title, record_model_switch, record_session_start
 
 STAMP = M.stamp_for("deepseek-v4-flash", "deepseek", "high")
@@ -162,6 +170,18 @@ def test_a_chat_saves_while_the_same_js_lists_the_chats(tmp_path, monkeypatch):
     listing.join(10)
     save.join(10)
     assert not listing.is_alive() and not save.is_alive(), "the listing and the save wait for each other"
+
+
+def test_js_sessions_says_that_it_cannot_write_the_index(tmp_path, capsys):
+    _say(_session(tmp_path / "a"), "hello", "hi")
+    _by_path()
+    session_index.close()
+    session_index.db_path().chmod(0o444)
+
+    assert sessions_cli.main([]) == 0
+    _say(_session(tmp_path / "b"), "more", "yes")
+    assert sessions_cli.main([]) == 1
+    assert "readonly" in capsys.readouterr().err
 
 
 def test_a_deleted_session_leaves_the_catalog(tmp_path):
