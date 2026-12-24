@@ -12,7 +12,6 @@ child stops itself and all it started.
 """
 from __future__ import annotations
 
-import contextlib
 import os
 import pickle
 import signal
@@ -34,7 +33,7 @@ from . import (
     routing,
     settings,
 )
-from .capped_process import descendants
+from .capped_process import descendants, kill_pids
 
 # The settings whose variables say which endpoint and key a run uses.
 _ENDPOINT_SETTINGS = ("API_KEY", "BASE_URL", "EXTRA_HEADERS")
@@ -112,9 +111,7 @@ def _end_with_repl() -> None:
         children = {pid for pid, _ in descendants(os.getpid())}
         os.killpg(0, signal.SIGINT)
         time.sleep(_END_S)
-        for pid in children | {pid for pid, _ in descendants(os.getpid())}:
-            with contextlib.suppress(ProcessLookupError):
-                os.kill(pid, signal.SIGKILL)
+        kill_pids(children | {pid for pid, _ in descendants(os.getpid())})
         os.killpg(0, signal.SIGKILL)
 
     threading.Thread(target=watch, daemon=True).start()
