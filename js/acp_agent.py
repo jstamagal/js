@@ -65,6 +65,8 @@ class Session:
     mcp_servers: dict
     # The options the client was last told.
     options: list[acp.SessionConfigOptionSelect] = field(default_factory=list)
+    # The command line of the next turn, as of then.
+    flags: list[str] = field(default_factory=list)
     turn: asyncio.Task | None = None
     cancelled: bool = False
     updates: TurnUpdates | None = None
@@ -281,8 +283,10 @@ class Agent:
             picks, now, default = self._settled(chat)
             models = [f"{provider}/{name}" for provider, names in logins.load_model_cache().items()
                       if provider for name in names if name] if paths.uses_home(cwd) else []
-            agents = [entry.name for entry in agent_catalog.entries(paths.agent_roots(cwd))
-                      if entry.kind == "chat" and entry.healthy]
+            roots = paths.agent_roots(cwd)
+            kinds = {name: agent_catalog.about(found)[1] for root in roots for name, found in paths.walk_agent_dirs(root)}
+            agents = [entry.name for entry in agent_catalog.entries(
+                roots, names=[name for name, kind in kinds.items() if kind == "chat"]) if entry.healthy]
         chosen = _chosen(chat)
 
         def select(key: str, name: str, category: str | None, unset: str, choices: dict[str, str]) -> None:
@@ -310,15 +314,10 @@ class Agent:
         if AGENT_CONFIG_ID not in self.pinned and len(agents) > 1:
             select(AGENT_CONFIG_ID, "Agent", None, "default", {
                 name: name for name in agents if name != default[AGENT_CONFIG_ID]})
+        flags = {MODEL_CONFIG_ID: "--model", EFFORT_CONFIG_ID: "--reasoning", AGENT_CONFIG_ID: "--agent"}
+        session.flags = [*self.options, *(f"{flag}={picks[key]}" for key, flag in flags.items() if key in picks)]
         session.options = options
         return options
-
-    def _flags(self, cwd: Path, chat: Path) -> list[str]:
-        """The command line of the next turn of ``chat``."""
-        with self._as_a_turn(cwd):
-            picks, _, _ = self._settled(chat)
-        flags = {MODEL_CONFIG_ID: "--model", EFFORT_CONFIG_ID: "--reasoning", AGENT_CONFIG_ID: "--agent"}
-        return [*self.options, *(f"{flag}={picks[key]}" for key, flag in flags.items() if key in picks)]
 
     def _tell_commands(self, session_id: str, cwd: Path) -> None:
         """Tell the client, after the answer it waits for, what the session's commands are."""
@@ -529,7 +528,7 @@ class Agent:
 
         updates, steers = session.updates, session.steers
         # A terminal may have put the chat on others since.
-        told, options = session.options, self._flags(session.cwd, marker)
+        told = session.options
         if (now := self._options(session, marker)) != told:
             await self.connection.session_update(session_id=session_id, update=update(
                 "config_option_update", configOptions=[
@@ -537,7 +536,7 @@ class Agent:
         try:
             while True:
                 await run_turn(
-                    cwd=session.cwd, session_id=marker.name, text=text, options=options,
+                    cwd=session.cwd, session_id=marker.name, text=text, options=session.flags,
                     mcp_servers=session.mcp_servers, emit=updates.emit, approve=updates.approve,
                     steers=steers, files=files, typed=typed,
                 )
