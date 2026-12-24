@@ -74,19 +74,39 @@ def microcompact(
 _OPERATION = "tool-result-clearing"
 
 
-def _clear_and_save(attempt: CompactionAttempt, messages: list[dict], *, keep_recent: int) -> tuple[int, int]:
-    before = messages.copy()
-    cleared, reclaimed = microcompact(messages, keep_recent=keep_recent)
-    if cleared:
-        stamp = M.config_stamp(attempt.cfg)
-        try:
-            M.persist_messages(attempt.cfg.session_file, before, stamp=stamp)
-            M.persist_messages(attempt.cfg.session_file, messages, stamp=stamp)
-        except BaseException:
-            # The session on disk did not take the clearing; neither does the live history.
-            messages[:] = before
-            raise
-    return cleared, reclaimed
+def _clear_and_save(attempt: CompactionAttempt, messages: list[dict], keep_recent: int,
+                    again: Callable[[], bool] = lambda: False) -> tuple[int, int, bool]:
+    """Clear old tool results, with half as many kept intact each time for as
+    long as ``again()`` says so and more than one is, and save what each round
+    left. Returns (results_cleared, chars_reclaimed, the last ``again()``)."""
+    file, stamp = attempt.cfg.session_file, M.config_stamp(attempt.cfg)
+    # Clearing changes no call and no id, so a whole history stays one. Of
+    # another, a save reads back more than it wrote (a result for each call
+    # without one), which the next round has to start from.
+    whole = M.whole(messages)
+    first, earlier = messages.copy(), []
+    total = reclaimed = 0
+    try:
+        while True:
+            before = messages.copy()
+            cleared, chars = microcompact(messages, keep_recent=keep_recent)
+            if cleared and whole:
+                earlier.append(before)
+            elif cleared:
+                M.persist_messages(file, before, stamp=stamp)
+                M.persist_messages(file, messages, stamp=stamp)
+            total += cleared
+            reclaimed += chars
+            if not (more := again()) or keep_recent <= 1:
+                break
+            keep_recent = max(1, keep_recent // 2)
+        if earlier:
+            M.persist_messages(file, messages, stamp=stamp, earlier=earlier)
+    except BaseException:
+        # The session on disk did not take the clearing; neither does the live history.
+        messages[:] = first
+        raise
+    return total, reclaimed, more
 
 
 def recover_overflow(
@@ -103,7 +123,7 @@ def recover_overflow(
                  "provider_error": provider_errors.provider_error_fields(error)},
     ) as current:
         current.notice("start", msgs.CLEARING_OVERFLOW_START.words(round_=round_, keep_recent=keep_recent))
-        cleared, reclaimed = _clear_and_save(current, messages, keep_recent=keep_recent)
+        cleared, reclaimed, _ = _clear_and_save(current, messages, keep_recent)
         result = (msgs.CLEARING_OVERFLOW_RESULT.words(cleared=cleared, reclaimed=reclaimed)
                   if cleared else msgs.CLEARING_NO_RESULTS.words())
         current.finish("success" if cleared else "skipped", result)
@@ -126,16 +146,7 @@ def clear_for_budget(
         return 0, 0
     with attempt(cfg, _OPERATION, emit=emit, trigger=trigger) as current:
         current.notice("start", msgs.CLEARING_BUDGET_START.words(value=trigger.get('phase'), keep_recent=keep_recent))
-        total = 0
-        reclaimed = 0
-        while True:
-            cleared, chars = _clear_and_save(current, messages, keep_recent=keep_recent)
-            total += cleared
-            reclaimed += chars
-            still_over = over_budget()
-            if not still_over or keep_recent <= 1:
-                break
-            keep_recent = max(1, keep_recent // 2)
+        total, reclaimed, still_over = _clear_and_save(current, messages, keep_recent, over_budget)
         result = (msgs.CLEARING_BUDGET_RESULT.words(total=total, reclaimed=reclaimed)
                   + (msgs.CLEARING_STILL_OVER_BUDGET.words() if still_over else ""))
         current.finish("success" if total else "skipped", result)
