@@ -184,7 +184,7 @@ every Continue line.
     lib/                notes/, probes/
     archive/            js rotate / js cleanup output
   tmp/                  scratch; top-level entries older than TMP_AGE_MAX (86400 s) removed at start
-  home/<agent>/<chat>/  the chat's workspace = $JS_WORK (made when named)
+  home/<agent>/<chat>/  the chat's workspace = $JS_WORK (made with the prompt)
 ```
 
 Made at every start (`paths.layout_dirs`): `bin etc etc/agents lib

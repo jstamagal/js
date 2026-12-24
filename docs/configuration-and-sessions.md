@@ -700,7 +700,7 @@ from agent + resolved working directory + caller key; repeated runs get the same
 isolated.
 
 `--no-save` uses `os.devnull`. In headless prompt and pipe mode it prints
-`*** Session not saved. Resume unavailable.` once on stderr after the run while
+`*** -n: not saved, so this run cannot be resumed.` once on stderr after the run while
 keeping stdout answer-only. It does not warn in the interactive REPL, where
 `--no-save` reads a session named with `--session` and writes nothing. This is an
 expensive throwaway choice because the next run cannot resume and must re-read
