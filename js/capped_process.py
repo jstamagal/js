@@ -32,26 +32,6 @@ class CappedProcessResult:
     stderr_truncated: bool = False
 
 
-class CappedProcessTimeout(subprocess.TimeoutExpired):
-    """Timeout carrying the killed status and capped-stream metadata."""
-
-    def __init__(
-        self,
-        cmd: list[str],
-        timeout: int,
-        *,
-        returncode: int,
-        output: bytes,
-        stderr: bytes,
-        stdout_truncated: bool,
-        stderr_truncated: bool,
-    ) -> None:
-        super().__init__(cmd, timeout, output=output, stderr=stderr)
-        self.returncode = returncode
-        self.stdout_truncated = stdout_truncated
-        self.stderr_truncated = stderr_truncated
-
-
 def utf8_end(buf: bytes | bytearray) -> int:
     """Length of ``buf`` without a trailing, incomplete UTF-8 character."""
     for back in range(1, min(4, len(buf)) + 1):
@@ -521,7 +501,7 @@ def run_capped(
     stdin: Any = subprocess.DEVNULL,
 ) -> CappedProcessResult:
     """Run ``argv`` (`start_capped`) to completion. Raises
-    ``CappedProcessTimeout`` like ``subprocess.run``, with the whole process
+    ``subprocess.TimeoutExpired`` like ``subprocess.run``, with the whole process
     tree killed and whatever was captured attached. With a ``context`` a
     cancelled turn kills it too."""
     job = start_capped(argv, context, cwd=cwd, env=env, cap=cap, extra_ro=extra_ro, stdin=stdin)
@@ -533,15 +513,7 @@ def run_capped(
         raise
     if result is None:
         killed = job.kill()
-        raise CappedProcessTimeout(
-            argv,
-            timeout,
-            returncode=killed.returncode,
-            output=killed.stdout,
-            stderr=killed.stderr,
-            stdout_truncated=killed.stdout_truncated,
-            stderr_truncated=killed.stderr_truncated,
-        ) from None
+        raise subprocess.TimeoutExpired(argv, timeout, output=killed.stdout, stderr=killed.stderr)
     return result
 
 

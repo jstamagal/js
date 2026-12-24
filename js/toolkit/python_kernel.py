@@ -151,10 +151,8 @@ class CellHandle:
                                         compare=False)
 
     def first_line(self) -> str:
-        for line in self.code.strip().splitlines():
-            if line.strip():
-                return line.strip()[:80]
-        return "(no code)"
+        lines = (line.strip() for line in self.code.splitlines())
+        return next((line[:80] for line in lines if line), "(no code)")
 
     def age(self) -> float:
         return self.elapsed if self.finished else time.monotonic() - self.started
@@ -594,10 +592,6 @@ class CellOutput:
     told: bool = False   # a message cut the wait short
     died: bool = False
     elapsed: float = 0.0
-
-    def text(self) -> str:
-        parts = [self.stdout, self.stderr, self.display, self.error]
-        return "".join(part for part in parts if part)
 
 
 def _save_image(session: KernelSession, mime: str, payload: str) -> Path | None:
