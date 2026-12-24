@@ -222,9 +222,6 @@ class EffortPicker(ListView):
         self.custom = current if current not in EFFORTS else None
         self.allowed = reasoning.supported_efforts(model.rpartition("/")[2] or model)
 
-    def title(self) -> Line:
-        return [("title", self._title)]
-
     def _word(self, effort: str | None) -> str:
         return self.words.get(effort, effort)
 
