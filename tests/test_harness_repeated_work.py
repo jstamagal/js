@@ -13,6 +13,7 @@ from prompt_toolkit.application import create_app_session
 from prompt_toolkit.history import InMemoryHistory
 from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output import DummyOutput
+from prompt_toolkit.utils import get_cwidth
 from rich.syntax import Syntax
 
 from js import (
@@ -51,7 +52,7 @@ def test_several_colours_from_one_read_are_each_colour_looked_up_alone():
 
 @pytest.mark.parametrize("text", ["", "plain ascii", "x" * 300, "tab\there", "café", "漢字 wide", "bell\x07"])
 def test_cells_counts_columns_the_same_for_ascii_and_any_other_text(text):
-    assert text_layout.cells(text) == sum(text_layout.get_cwidth(char) for char in fset.plain(text).expandtabs(text_layout.TAB))
+    assert text_layout.cells(text) == sum(get_cwidth(char) for char in fset.plain(text).expandtabs(text_layout.TAB))
 
 
 @pytest.mark.parametrize("text", ["short", "exactly ten", "a much longer line that has to wrap somewhere"])

@@ -241,7 +241,8 @@ def test_a_task_list_through_the_repl_is_one_row_and_drawn_once(workers, monkeyp
     async def script(on_line):
         ctx = runtime.T.STOCK_CONTEXT
         for item in ("alpha", "beta", LABEL):
-            await subagents.task_async(tasks=[item], agent_id="coder", context=ctx)
+            receipt = await subagents.task_async(tasks=[item], agent_id="coder", context=ctx)
+            assert not receipt.startswith("ERROR"), receipt
         await on_line("what is running")
         while len(calls) < 2:
             await asyncio.sleep(0.01)
