@@ -26,7 +26,7 @@ from . import (
     toolkit as T,
 )
 from .reasoning_display import ReasoningDisplay, StderrReasoning
-from .screen import Windows
+from .screen import Windows, writing_to
 from .toolkit import shell, task_jobs
 from .toolkit.core import ToolContext
 from .toolkit.tool_screen import ScreenResult, call_kind, declared, tool_output
@@ -492,6 +492,9 @@ class ConsoleSink:
         msgs.say(msgs.SUBAGENT_STARTED, file=sys.stderr, flush=True, **subagent_started_fields(fields))
 
     def _on_subagent_end(self, **fields: Any) -> None:
+        # The board panel says a worker of the main agent finished: a line here would push the chat.
+        if fields["outcome"] == "ok" and getattr(self._telemetry, "pane", None) and writing_to.get() is None:
+            return
         msgs.say(msgs.SUBAGENT_FINISHED, file=sys.stderr, flush=True, **subagent_finished_fields(fields))
 
     def _on_kernel_execution(self, *, context: Any, **fields: Any) -> None:

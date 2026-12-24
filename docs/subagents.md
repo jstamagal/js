@@ -157,7 +157,9 @@ subagent has ended (user guide, "Windows"); the window overview and the
 split-screen window line name it by the same path and label. When every
 window holds a running agent, the first of a task call's subagents to find
 none free says `no window: WINDOW_MAX (N) windows are open`, the rest say
-nothing of a window. The end line says `ok`, `error` or `cancelled`. The
+nothing of a window. The end line says `ok`, `error` or `cancelled`; the
+main chat gets it only when it is not `ok`, as the board panel and the agents
+pane say who finished. The
 lines are the output events `subagent_start` and `subagent_end`
 (`js/output.py`), formatted through the `SUBAGENT_STARTED` and
 `SUBAGENT_FINISHED` entries. A subagent with no window to show it draws
