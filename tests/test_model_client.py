@@ -836,11 +836,18 @@ def test_a_growing_turn_sends_what_its_history_sent_whole_would(monkeypatch, pro
                 model_id="claude", provider_id=provider_id, provider_base_url="http://x/v1", provider_api_key="k",
                 messages=messages, tools=None, max_output_tokens=None, reasoning_effort=None, on_text=lambda _c: None)
         assert sent[-2] == sent[-1]
-    convo.append(calls("a"), result("a"))
-    with pytest.raises(history_utils.IntegrityError, match="duplicate-tool-call"):
-        model_client.stream_model(
-            model_id="claude", provider_id=provider_id, provider_base_url="http://x/v1", provider_api_key="k",
-            messages=convo.ai, tools=None, max_output_tokens=None, reasoning_effort=None, on_text=lambda _c: None)
+    # An id used again is refused before it goes out: one of a call long sent, and one of the newest.
+    for repeated in ("a", "e"):
+        if repeated == "e":
+            convo = TurnConvo("sys", [{"role": "user", "content": "go"}, calls("e"), result("e")],
+                              provider_id=provider_id, model="claude")
+        convo.append(calls(repeated), result(repeated))
+        before = len(sent)
+        with pytest.raises(history_utils.IntegrityError, match="duplicate-tool-call"):
+            model_client.stream_model(
+                model_id="claude", provider_id=provider_id, provider_base_url="http://x/v1", provider_api_key="k",
+                messages=convo.ai, tools=None, max_output_tokens=None, reasoning_effort=None, on_text=lambda _c: None)
+        assert len(sent) == before
 
 
 def _reply(monkeypatch, chunks, **kwargs):
@@ -865,6 +872,12 @@ def test_content_sent_as_typed_chunks_streams_as_text_and_reasoning(monkeypatch)
     assert ("".join(reasoning), "".join(text)) == ("17*23=391", "391")
 
 
+@pytest.mark.parametrize("content", [[], [{"type": "text", "text": "ok"}]])
+def test_reasoning_beside_a_content_list_is_kept(monkeypatch, content):
+    result = _reply(monkeypatch, [_cpa_chunk({"content": content, "reasoning": "why"}), _cpa_chunk({}, finish="stop")])
+    assert (result.reasoning, result.text) == ("why", "ok" if content else "")
+
+
 def test_the_reply_blocks_reach_the_stream_result(monkeypatch):
     result = _reply(monkeypatch, [
         _cpa_chunk({"content": "hi", "reasoning_blocks": [{"index": 0, "type": "thinking", "thinking": "x"}]}),
@@ -873,14 +886,17 @@ def test_the_reply_blocks_reach_the_stream_result(monkeypatch):
     assert result.reasoning_blocks == [{"type": "thinking", "thinking": "x", "signature": "s"}]
 
 
+@pytest.mark.parametrize("ends", [None, b"\r", b"\r\n"])
 @pytest.mark.parametrize("size", [1, 7, 10_000])
-def test_a_chat_reply_reads_the_same_however_the_network_cuts_it(size):
-    """Line ends of either kind, a comment, a line separator inside the JSON
+def test_a_chat_reply_reads_the_same_however_the_network_cuts_it(size, ends):
+    """Line ends of every kind, a comment, a line separator inside the JSON
     and a character split between two reads."""
     import asyncio
 
     body = (": ping\r\n\r\ndata: {\"a\": \"h\u00e9\u2028\u0085\"}\r\n\r\n"
             "event: x\ndata: 1\ndata: 2\n\ndata:[DONE]\n\n").encode()
+    if ends is not None:
+        body = body.replace(b"\r\n", b"\n").replace(b"\n", ends)
 
     async def received():
         for start in range(0, len(body), size):
@@ -890,6 +906,17 @@ def test_a_chat_reply_reads_the_same_however_the_network_cuts_it(size):
         return [data async for data in chat_completions._event_data(received())]
 
     assert asyncio.run(read()) == ['{"a": "h\u00e9\u2028\u0085"}', "1\n2", "[DONE]"]
+
+
+def test_bytes_after_done_do_not_cost_the_reply(monkeypatch):
+    body = "".join(f"data: {json.dumps(chunk)}\n\n" for chunk in (_cpa_chunk({"content": "whole"}), _cpa_chunk({}, "stop")))
+    client = httpx2.AsyncClient(transport=httpx2.MockTransport(
+        lambda _request: httpx2.Response(200, content=body.encode() + b"data: [DONE]\n\ndata: \xff\xfe\n\n")))
+    monkeypatch.setattr(model_client, "_shared_http_client", lambda _key: client)
+    result = model_client.stream_model(
+        model_id="m", provider_id=None, provider_base_url="http://x/v1", provider_api_key="k",
+        messages=[ai.user_message("hi")], tools=None, max_output_tokens=None, reasoning_effort=None, on_text=lambda _c: None)
+    assert (result.text, result.finish_reason) == ("whole", "stop")
 
 
 def test_a_turn_stores_the_reply_blocks_on_its_assistant_message(monkeypatch, tmp_path):

@@ -190,8 +190,9 @@ class ChatProvider:
         if self.api_key is None and "Authorization" not in headers:
             # As the SDK says it; `provider_errors` knows the words.
             raise TypeError("Could not resolve authentication method")
+        base, mark, query = self.base_url.partition("?")
         request = self.http_client.build_request(
-            "POST", self.base_url.rstrip("/") + "/chat/completions", headers=headers.multi_items(), timeout=_TIMEOUT,
+            "POST", f"{base.rstrip('/')}/chat/completions{mark}{query}", headers=headers.multi_items(), timeout=_TIMEOUT,
             content=body)
         if self.headers:
             # Each name goes out once, the login's value over the SDK's and the key over both.
@@ -234,8 +235,8 @@ class ChatProvider:
         end = next((at for at in range(len(messages) - 1, kept.count, -1)
                     if messages[at].role in ("user", "assistant")), kept.count)
         closed, open_ = messages[kept.count:end], messages[end:]
-        closed_ids = _call_ids(closed)
-        if not kept.ids.isdisjoint(closed_ids | _call_ids(open_)):
+        closed_ids, open_ids = _call_ids(closed), _call_ids(open_)
+        if closed_ids & open_ids or not kept.ids.isdisjoint(closed_ids | open_ids):
             return await self._entries(messages)  # refuses the repeated id
         if closed:
             entries = await self._entries(closed)
@@ -292,14 +293,16 @@ class ChatProvider:
 
     async def _chunks(self, response: httpx2.Response, model_id: str) -> AsyncGenerator[dict[str, Any]]:
         """The JSON of each event of the reply, up to `[DONE]`."""
-        events = _event_data(response.aiter_bytes())
+        body = response.aiter_bytes()
+        events = _event_data(body)
         try:
             async for data in events:
                 if data.startswith("[DONE]"):
-                    # The rest of the body has to be read for the connection to serve the next request.
-                    with suppress(TimeoutError, *_TRANSPORT_ERRORS):
+                    # The rest of the body has to be read for the connection to serve the
+                    # next request. The reply is whole, whatever is wrong with the rest.
+                    with suppress(Exception):
                         async with asyncio.timeout(0.1):
-                            async for _rest in events:
+                            async for _rest in body:
                                 pass
                     return
                 try:
@@ -324,7 +327,7 @@ class ChatProvider:
 
     def _refused(self, response: httpx2.Response, model_id: str) -> ai.ProviderAPIError:
         message, body = f"Error code: {response.status_code}", response.text.strip()
-        with suppress(ValueError):
+        with suppress(ValueError, RecursionError):
             body = json.loads(body)
         if isinstance(body, dict):
             body = body.get("error", body)
@@ -371,33 +374,38 @@ async def _event_data(body: AsyncIterator[bytes]) -> AsyncGenerator[str]:
     """The `data` of each server-sent event in ``body``. js reads no other field."""
     part: list[bytes] = []  # a line whose end has not come yet
     data: list[str] = []
+    halved = False  # the last line ended in \r, which may be half of a \r\n
     async for received in body:
+        if halved and received:
+            halved = False
+            received = received.removeprefix(b"\n")
         part.append(received)
         if b"\n" not in received and b"\r" not in received:
             continue
         # bytes.splitlines, unlike str's, ends a line only where the format does.
-        lines = b"".join(part).splitlines(keepends=True)
-        # A last \r may be half of a \r\n.
-        part = [] if lines[-1].endswith(b"\n") else [lines.pop()]
+        whole = b"".join(part)
+        lines = whole.splitlines()
+        halved = whole.endswith(b"\r")
+        part = [] if halved or whole.endswith(b"\n") else [lines.pop()]
         for line in lines:
             if line.startswith(b"data:"):
-                data.append(line[5:].rstrip(b"\r\n").removeprefix(b" ").decode())
-            elif data and not line.rstrip(b"\r\n"):
+                data.append(line[5:].removeprefix(b" ").decode())
+            elif data and not line:
                 yield "\n".join(data)
                 data = []
 
 
-def _typed_content(delta: dict[str, Any], content: list[Any]) -> tuple[str, str]:
+def _typed_content(content: list[Any]) -> tuple[str, str]:
     """The text and the thinking of a `content` sent as a list of typed
     chunks (Mistral reasoning: `[{"type": "thinking", "thinking": [...]},
     {"type": "text", ...}]`)."""
     def texts(parts: Any) -> str:
         if isinstance(parts, str):
             return parts
-        return "".join(p.get("text") or "" for p in parts or () if p.get("type") == "text")
+        return "".join(p.get("text") or "" for p in parts or () if isinstance(p, dict) and p.get("type") == "text")
 
-    thinking = "".join(texts(p.get("thinking")) for p in content if p.get("type") == "thinking")
-    return texts(content), (delta.get("reasoning_content") or "") + thinking
+    thinking = "".join(texts(p.get("thinking")) for p in content if isinstance(p, dict) and p.get("type") == "thinking")
+    return texts(content), thinking
 
 
 def _without_none(value: Any) -> Any:
@@ -407,11 +415,12 @@ def _without_none(value: Any) -> Any:
 
 
 def _usage(sent: dict[str, Any]) -> ai.types.usage.Usage:
+    completion, prompt = sent.get("completion_tokens_details"), sent.get("prompt_tokens_details")
     return ai.types.usage.Usage(
         input_tokens=sent.get("prompt_tokens") or 0,
         output_tokens=sent.get("completion_tokens") or 0,
-        reasoning_tokens=(sent.get("completion_tokens_details") or {}).get("reasoning_tokens"),
-        cache_read_tokens=(sent.get("prompt_tokens_details") or {}).get("cached_tokens"),
+        reasoning_tokens=completion.get("reasoning_tokens") if isinstance(completion, dict) else None,
+        cache_read_tokens=prompt.get("cached_tokens") if isinstance(prompt, dict) else None,
         raw=_without_none(sent),
     )
 
@@ -437,7 +446,9 @@ async def _reply_events(chunks: AsyncIterator[dict[str, Any]],
         delta = choice.get("delta") or {}
         text, thinking = delta.get("content"), delta.get("reasoning") or delta.get("reasoning_content")
         if isinstance(text, list):
-            text, thinking = _typed_content(delta, text)
+            text, typed = _typed_content(text)
+            if typed and not delta.get("reasoning"):
+                thinking = (thinking or "") + typed
         if thinking:
             if not reasoning_open:
                 reasoning_open = True
