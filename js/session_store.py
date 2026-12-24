@@ -690,6 +690,7 @@ def _disk() -> ThreadPoolExecutor:
 
 
 _disk_errors: dict[str, OSError] = {}
+_encode = json.JSONEncoder(separators=(",", ":"), default=str).encode
 
 
 def _sync(session_file: Path, key: str) -> None:
@@ -741,8 +742,7 @@ def append_all(session_file: Path, records: list[dict[str, Any]], *, sync: bool 
         # A line a crashed writer left unfinished is closed first, so these
         # records do not run into it.
         data = b"\n" if size > chain.offset else b""
-        data += b"".join((json.dumps(record, separators=(",", ":"), default=str) + "\n").encode("utf-8")
-                         for record in written)
+        data += "".join([_encode(record) + "\n" for record in written]).encode("utf-8")
         try:
             _write(stream, data)
         except OSError:

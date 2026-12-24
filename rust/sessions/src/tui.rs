@@ -215,19 +215,35 @@ fn paint(lines: &[Line], columns: usize, rows: usize, palette: &Palette) -> Vec<
     out.into_bytes()
 }
 
+/// Ends when js has brought the index up to date: it closes its end of the
+/// pipe on stdin then.
+fn caught_up() -> Receiver<()> {
+    let (outbox, inbox) = mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
+        let _ = outbox.send(());
+    });
+    inbox
+}
+
 /// Run the picker until a choice or a close. The choice comes back as the
-/// JSON line js reads.
+/// JSON line js reads. While js is `catching_up` it lists and searches what
+/// the index has, and reads all of it again at the end.
 pub fn run(
     mut picker: Picker,
-    connection: &rusqlite::Connection,
+    mut connection: rusqlite::Connection,
     home: PathBuf,
+    sessions_root: &str,
     theme: &Theme,
+    catching_up: bool,
 ) -> Result<serde_json::Value, String> {
+    let mut catching_up = catching_up.then(caught_up);
+    let mut touched = false;
     let palette = Palette::new(theme);
     let mut term = Terminal::enter()?;
     let mut top = 0usize;
     let mut dirty = true;
-    // Started once the first frame is up.
+    // Started once the first frame is up and the index is up to date.
     let mut reader: Option<Reader> = None;
     let mut prefetch: Option<Receiver<(String, Scores)>> = None;
     loop {
@@ -245,6 +261,15 @@ pub fn run(
                 dirty = true;
             }
         }
+        if catching_up.as_ref().is_some_and(|caught_up| caught_up.try_recv().is_ok()) {
+            catching_up = None;
+            // Opened anew: js replaces the file when it finds it damaged.
+            connection = index::open(&home)?;
+            let sessions = index::sessions(&connection, &picker.root, sessions_root)?;
+            let keep = if touched { picker.keep() } else { None };
+            picker.read_again(sessions, &connection, keep);
+            dirty = true;
+        }
         if dirty {
             let (columns, rows) = terminal::size().map(|(c, r)| (c as usize, r as usize)).unwrap_or((80, 24));
             let (lines, new_top) = picker.frame(rows, top);
@@ -252,12 +277,13 @@ pub fn run(
             term.write(&paint(&lines, columns, rows, &palette));
             dirty = false;
         }
-        if reader.is_none() {
+        if reader.is_none() && catching_up.is_none() {
             reader = Some(Reader::start(home.clone())?);
             prefetch = Some(start_prefetch(&home, &picker.root, Arc::clone(&picker.by_path)));
             continue;
         }
-        let wait = if picker.pending.is_empty() { Duration::from_secs(3600) } else { Duration::from_millis(15) };
+        let waiting = catching_up.is_some() || !picker.pending.is_empty();
+        let wait = if waiting { Duration::from_millis(15) } else { Duration::from_secs(3600) };
         if !event::poll(wait).map_err(|e| e.to_string())? {
             continue;
         }
@@ -269,8 +295,9 @@ pub fn run(
                         picker.add_prefetched(expression, scores);
                     }
                 }
+                touched = true;
                 let before = picker.screen;
-                match picker.press(connection, key) {
+                match picker.press(&connection, key) {
                     Outcome::Open => {}
                     Outcome::Closed => return Ok(serde_json::json!({"action": "cancel"})),
                     Outcome::Chosen(choice) => return Ok(choice_value(&picker, &choice)),

@@ -2,7 +2,8 @@
 a bare `js --session`.
 
 The picker is the `js-sessions` binary (`js.session_binary`): js brings the
-session index up to date, hands it the terminal with the home, the start
+session index up to date, for chats that only grew while the picker is on the
+screen already, hands it the terminal with the home, the start
 directory, the query, the picker's settings and the theme, and reads back
 the choice. Under the REPL prompt_toolkit lets go of the terminal while it
 runs (`in_terminal`) and takes it back after. A choice resumes a session or
@@ -71,11 +72,23 @@ def picker_args(cwd: str | Path, query: str = "") -> list[str]:
 
 def pick_session(cwd: str | Path, query: str = "") -> Choice | None:
     """Run the picker on the terminal and return the choice, or None when closed."""
-    session_index.catch_up()
-    run = functools.partial(session_binary.run_tty, picker_args(cwd, query))
+    grown = session_index.catch_up_but_grown()
+    failed: list[Exception] = []
+
+    def catch_up() -> None:
+        try:
+            session_index.catch_up((grown, []))
+        except Exception as exc:  # noqa: BLE001 - said once the picker is off the screen
+            failed.append(exc)
+
+    args = picker_args(cwd, query)
+    run = (functools.partial(session_binary.run_tty, [*args, "--catching-up"], meanwhile=catch_up) if grown
+           else functools.partial(session_binary.run_tty, args))
     # Under the REPL's running application its input and drawing stop while the
     # binary has the terminal, and it is redrawn after.
     found = picker.with_terminal(run, functools.partial(asyncio.to_thread, run))
+    for exc in failed:
+        msgs.warn(msgs.ERROR_OF_KIND, kind=type(exc).__name__, error=exc)
     if not isinstance(found, dict) or found.get("action") not in (RESUME, BRANCH):
         return None
     return Choice(found["action"], found["path"], found.get("cwd"), found.get("agent"), bool(found.get("jailed")),

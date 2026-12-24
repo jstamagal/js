@@ -73,12 +73,12 @@ class _Pty:
     """A program on a terminal of its own: keys in, what it drew out."""
 
     def __init__(self, argv: list[str], *, env: dict[str, str] | None = None, cwd: Path | None = None,
-                 stdout: int | None = None) -> None:
+                 stdin: int | None = None, stdout: int | None = None) -> None:
         master, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 160, 0, 0))
         self.child = subprocess.Popen(
-            argv, stdin=slave, stdout=slave if stdout is None else stdout, stderr=slave, env=env, cwd=cwd,
-            start_new_session=True, preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0))
+            argv, stdin=slave if stdin is None else stdin, stdout=slave if stdout is None else stdout, stderr=slave,
+            env=env, cwd=cwd, start_new_session=True, preexec_fn=lambda: fcntl.ioctl(2, termios.TIOCSCTTY, 0))
         os.close(slave)
         self.master = master
         self.drawn = bytearray()
@@ -162,6 +162,28 @@ def test_b_lists_the_messages_and_enter_branches_at_the_highlighted_one(home):
 @pytest.mark.parametrize("key", [b"q", b"\x1b", b"\x03"])
 def test_q_esc_and_ctrl_c_close_with_no_choice(home, key):
     assert _pick(key) == {"action": "cancel"}
+
+
+def test_a_search_typed_while_the_index_catches_up_finds_what_was_said_last(home):
+    path = home["zebra"]
+    M.append_message(path, {"role": "user", "content": "a quagga at last"})
+    assert session_index.catch_up_but_grown() == [path.resolve()]
+    caught_up, end = os.pipe()
+    terminal = _Pty([str(session_binary.binary()), *session_picker.picker_args(Path.cwd()), "--catching-up"],
+                    stdin=caught_up, stdout=subprocess.PIPE)
+    os.close(caught_up)
+    terminal.wait_for(FRAME_END, raw=True)
+    for key in b"/quagga":
+        terminal.wait_for(FRAME_END, start=(start := terminal.press(bytes([key]))), raw=True)
+    assert "zebra" not in terminal.text(start)
+    session_index.catch_up()
+    start = len(terminal.drawn)
+    os.close(end)
+    terminal.wait_for("a quagga at last", start=start)
+    terminal.wait_for(FRAME_END, start=terminal.press(b"\r"), raw=True)
+    terminal.press(b"\r")
+    assert terminal.finish() == 0
+    assert json.loads(terminal.child.stdout.read())["path"] == str(path.resolve())
 
 
 def _js_env(tmp_path: Path) -> dict[str, str]:
