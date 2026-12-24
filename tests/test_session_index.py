@@ -130,6 +130,14 @@ def test_rebuilding_the_index_keeps_sessions_with_lone_surrogates_searchable(tmp
     assert path.read_bytes() == source
 
 
+def test_a_chat_whose_tool_call_spells_half_an_emoji_is_listed_and_searched(tmp_path):
+    path = _session(tmp_path / "proj")
+    _call(path, "look", "echo \ud83d needle", "out")
+
+    assert "needle" in session_store.text_path(path).read_text(encoding="utf-8")
+    assert set(_search("needle")) == {_key(path)}
+
+
 def test_a_chat_saves_while_the_same_js_lists_the_chats(tmp_path, monkeypatch):
     path = _session(tmp_path / "proj")
     _say(path, "first", "one")

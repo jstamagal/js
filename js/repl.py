@@ -1479,7 +1479,10 @@ def start_repl(args: argparse.Namespace, sources: InvocationSources, agent: str 
             session.telemetry.trace_sink.close()
         if not any(reminder in state.pending_notes for reminder in opened.reminders):
             opened.told()
-    session_text.refresh(session.turns.cfg.session_file)
+    try:
+        session_text.refresh(session.turns.cfg.session_file)
+    except Exception as exc:  # noqa: BLE001 - it is derived: the summary and a switch to another chat go on
+        msgs.warn(msgs.ERROR_OF_KIND, kind=type(exc).__name__, error=exc)
     code = 0
     if (cap := run_cap.active()) is not None and cap.ran_out is not None:
         message, fields = cap.ran_out_line()

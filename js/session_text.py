@@ -153,12 +153,14 @@ def _call_line(arguments: Any) -> str:
 
 
 def _arguments(arguments: Any) -> Any:
-    """A call's arguments, parsed when they are JSON text."""
+    """A call's arguments, parsed when they are JSON text: well-formed, as
+    the record is (`_Transcript.read`), since the text can spell half an emoji."""
     if isinstance(arguments, str):
         try:
-            return json.loads(arguments)
+            parsed = json.loads(arguments)
         except json.JSONDecodeError:
-            pass
+            return arguments
+        return _well_formed(parsed) if "\\u" in arguments else parsed
     return arguments
 
 
