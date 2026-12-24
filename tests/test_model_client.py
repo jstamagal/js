@@ -902,6 +902,17 @@ def test_a_chat_reply_reads_the_same_however_the_network_cuts_it(size, ends):
     assert asyncio.run(read()) == ['{"a": "h\u00e9\u2028\u0085"}', "1\n2", "[DONE]"]
 
 
+def test_bytes_after_done_do_not_cost_the_reply(monkeypatch):
+    body = "".join(f"data: {json.dumps(chunk)}\n\n" for chunk in (_cpa_chunk({"content": "whole"}), _cpa_chunk({}, "stop")))
+    client = httpx2.AsyncClient(transport=httpx2.MockTransport(
+        lambda _request: httpx2.Response(200, content=body.encode() + b"data: [DONE]\n\ndata: \xff\xfe\n\n")))
+    monkeypatch.setattr(model_client, "_shared_http_client", lambda _key: client)
+    result = model_client.stream_model(
+        model_id="m", provider_id=None, provider_base_url="http://x/v1", provider_api_key="k",
+        messages=[ai.user_message("hi")], tools=None, max_output_tokens=None, reasoning_effort=None, on_text=lambda _c: None)
+    assert (result.text, result.finish_reason) == ("whole", "stop")
+
+
 def test_a_turn_stores_the_reply_blocks_on_its_assistant_message(monkeypatch, tmp_path):
     import ai.types.usage
     from turn_driver import config

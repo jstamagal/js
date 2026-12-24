@@ -292,14 +292,16 @@ class ChatProvider:
 
     async def _chunks(self, response: httpx2.Response, model_id: str) -> AsyncGenerator[dict[str, Any]]:
         """The JSON of each event of the reply, up to `[DONE]`."""
-        events = _event_data(response.aiter_bytes())
+        body = response.aiter_bytes()
+        events = _event_data(body)
         try:
             async for data in events:
                 if data.startswith("[DONE]"):
-                    # The rest of the body has to be read for the connection to serve the next request.
-                    with suppress(TimeoutError, *_TRANSPORT_ERRORS):
+                    # The rest of the body has to be read for the connection to serve the
+                    # next request. The reply is whole, whatever is wrong with the rest.
+                    with suppress(Exception):
                         async with asyncio.timeout(0.1):
-                            async for _rest in events:
+                            async for _rest in body:
                                 pass
                     return
                 try:
