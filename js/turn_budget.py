@@ -43,9 +43,10 @@ def last_user_message_index(messages: list[dict]) -> int | None:
 
 
 class TurnConvo:
-    """``ai`` is the SDK form of ``messages`` for one turn. A rewrite of the
-    history replaces ``ai`` with a new list, so a request trace holding the
-    old list keeps what was sent before the rewrite."""
+    """``ai`` is the SDK form of ``messages`` for one turn, built when it is
+    first asked for. A rewrite of the history replaces ``ai`` with a new list,
+    so a request trace holding the old list keeps what was sent before the
+    rewrite."""
 
     def __init__(self, system: str, messages: list[dict], *, provider_id: str | None, model: str,
                  vision: bool = False, tool_aliases: Mapping[str, str] | None = None):
@@ -55,15 +56,20 @@ class TurnConvo:
         self._model = model
         self._vision = vision
         self._tool_aliases = tool_aliases or {}
-        self.ai: list[Any] = []
         self.rebuild()
 
     def rebuild(self) -> None:
-        """Build ``ai`` again from the history, and trace the next request
-        from its first message with the tool schemas."""
-        self.ai = self._render_history(self.system, self.messages)
+        """Have ``ai`` built again from the history, and trace the next
+        request from its first message with the tool schemas."""
+        self._ai: history_record.SentMessages | None = None
         self.sent = 0
         self.schemas = True
+
+    @property
+    def ai(self) -> history_record.SentMessages:
+        if self._ai is None:
+            self._ai = history_record.SentMessages(self._render_history(self.system, self.messages))
+        return self._ai
 
     @property
     def vision(self) -> bool:
@@ -79,8 +85,9 @@ class TurnConvo:
         `history_record.history_to_ai_messages` builds from them to ``ai``.
         A batch of tool records goes in one call, so their media follow all of
         the batch's tool messages."""
+        if self._ai is not None:
+            self._ai.extend(self.render(list(records)))
         self.messages.extend(records)
-        self.ai.extend(self.render(list(records)))
 
     def render(self, records: list[dict]) -> list[Any]:
         """The SDK messages ``records`` add after this convo's system prompt,
@@ -122,10 +129,9 @@ class _Check:
     phase: str
     force: bool
     trigger: dict
-    # How far the request was over the input limit, and what its history was
-    # estimated at then. What a rewrite removed is the drop in that estimate.
+    # How far the request was over the input limit, and its history then.
     excess: int
-    history_tokens: int
+    history: list[dict]
     changed: bool = False
     summary_failed: bool = False
 
@@ -205,7 +211,7 @@ class TurnBudget:
                      "context_window": window,
                      "effective_input_limit": limit,
                      "forced_recovery": force},
-            excess=-(remaining or 0), history_tokens=self._tokens.estimate(messages),
+            excess=-(remaining or 0), history=list(messages),
         )
 
         # 1. Old tool-result bodies are the bulk of a long turn and cost no
@@ -285,8 +291,12 @@ class TurnBudget:
         compaction.history_rewritten(self._context)
 
     def _over_budget(self, check: _Check) -> bool:
-        """Whether the history as it is now is still over the input limit."""
-        return check.excess > check.history_tokens - self._tokens.estimate(self._convo.messages)
+        """Whether the history as it is now is still over the input limit. A
+        rewrite puts new records in place of the ones it changes, so only
+        those are estimated."""
+        before = {id(message): message for message in check.history}
+        added = [message for message in self._convo.messages if before.pop(id(message), None) is None]
+        return check.excess > self._tokens.estimate(list(before.values())) - self._tokens.estimate(added)
 
     def _clear(self, check: _Check) -> bool:
         """Clear old tool-result bodies; True when that brought the request
