@@ -133,11 +133,12 @@ def run_path(session_file: Path) -> str:
     """A subagent run's path from the chat that started the tree: the run
     directories down to it, without their `agents/`, as
     `defaultagent-02/do-01`; a chat that is no subagent run's, its name."""
-    chat = chat_of(session_file)
-    names = [chat.name]
-    while chat.parent.name == paths.AGENTS_DIR and chat.parent.parent.parent.name == paths.AGENTS_DIR:
-        chat = chat.parent.parent
-        names.append(chat.name)
+    parts = str(session_file).split("/")
+    at = len(parts) - 2
+    names = [parts[at]]
+    while at >= 3 and parts[at - 1] == paths.AGENTS_DIR and parts[at - 3] == paths.AGENTS_DIR:
+        at -= 2
+        names.append(parts[at])
     return "/".join(reversed(names))
 
 
