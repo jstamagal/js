@@ -632,32 +632,17 @@ class ToolContext(_turn_settings.ContextSettings):
 
 
 def coerce_value(value: Any, schema_type: str | None) -> Any:
-    if schema_type is None or value is None:
+    """What passes the schema and still must not reach a handler: nan and
+    infinity, and 2.0 for an integer. Strings are `tool_args.coerce_to_schema`'s."""
+    if schema_type not in ("integer", "number") or not isinstance(value, float):
         return value
-    numeric = schema_type in ("integer", "number")
-    if numeric and isinstance(value, float) and not math.isfinite(value):
+    if not math.isfinite(value):
         raise ValueError(f"{schema_type} argument must be finite")
-    if schema_type == "integer" and isinstance(value, float) and not value.is_integer():
+    if schema_type == "number":
+        return value
+    if not value.is_integer():
         raise ValueError("integer argument must be a whole number")
-    try:
-        if schema_type == "integer" and not isinstance(value, bool) and not isinstance(value, int):
-            return int(value)
-        if schema_type == "number" and not isinstance(value, (int, float, bool)):
-            value = float(value)
-        if schema_type == "string" and not isinstance(value, str):
-            return str(value)
-        if schema_type == "boolean" and not isinstance(value, bool):
-            if isinstance(value, str):
-                lowered = value.strip().lower()
-                if lowered in {"1", "true", "yes", "y", "on"}:
-                    return True
-                if lowered in {"0", "false", "no", "n", "off"}:
-                    return False
-    except (TypeError, ValueError):
-        pass
-    if numeric and isinstance(value, float) and not math.isfinite(value):
-        raise ValueError(f"{schema_type} argument must be finite")
-    return value
+    return int(value)
 
 
 def call_tool(tool: Tool, args: dict[str, Any], context: ToolContext) -> Any:
