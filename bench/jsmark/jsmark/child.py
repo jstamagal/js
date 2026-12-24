@@ -4,7 +4,7 @@
 
 The runner starts this with the js under test first on PYTHONPATH and the
 bench's home as JS_HOME. Each case's samples go to ``--out`` as one JSON
-line (``{"id", "samples", "wrong"}``); ``--list`` writes the enumeration
+line (``{"id", "samples", "wrong"}``, and with ``--counts`` what each cost); ``--list`` writes the enumeration
 instead: what that js can do and what each case exercises, which the
 completeness tests read. js's own output goes to stderr.
 """
@@ -20,7 +20,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import data, standins
+from . import counters, data, standins
 from .cases import Case, matches, measure
 
 
@@ -60,7 +60,12 @@ def tool_env(work: Path):
 
     typesafe_sdk.TypeSafeClient = standins.JevClient
     # grok_search goes through the saved cpa login; the bench home has none.
-    web_search._grok_route = lambda context: (f"http://127.0.0.1:{port}", "jsmark-standin-key", "")
+    base, key = f"http://127.0.0.1:{port}", "jsmark-standin-key"
+    if hasattr(web_search, "routing"):
+        route = web_search.routing.ModelRoute(model="grok", provider_id="cpa", base_url=base, api_key=key)
+        web_search._grok_route = lambda context: (route, "")
+    else:                                    # the js 100 stands for
+        web_search._grok_route = lambda context: (base, key, "")
     # browse hands obscura a fixed settle window (a constant, not a setting);
     # timed as written every browse case would measure that sleep.
     web_search._BROWSE_SETTLE_SECONDS = 0
@@ -121,7 +126,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out", required=True)
     ap.add_argument("--test", action="append", default=[])
     ap.add_argument("--list", action="store_true")
+    ap.add_argument("--counts", action="store_true")
     args = ap.parse_args(argv)
+    counter = counters.Counter() if args.counts else None      # before js starts a thread
     import faulthandler
     import signal
 
@@ -146,16 +153,16 @@ def main(argv: list[str] | None = None) -> int:
         for case in chosen:
             began = time.perf_counter()
             try:
-                samples, wrong = measure(case)
+                samples, wrong, counts = measure(case, counter)
             except Exception as exc:  # noqa: BLE001 - a case that raises is a wrong result, named
-                samples, wrong = [], f"raised {type(exc).__name__}: {exc}"[:300]
+                samples, wrong, counts = [], f"raised {type(exc).__name__}: {exc}"[:300], []
             if case.finish is not None:
                 try:
                     case.finish()
                 except Exception as exc:  # noqa: BLE001
                     wrong = wrong or f"could not stop what it left running: {exc}"[:300]
             out.write(json.dumps({"id": case.id, "samples": [round(s, 4) for s in samples], "wrong": wrong,
-                                  "wall": round(time.perf_counter() - began, 3)}) + "\n")
+                                  "counts": counts, "wall": round(time.perf_counter() - began, 3)}) + "\n")
             out.flush()
         out.write(json.dumps({"done": True, "seconds": round(time.perf_counter() - started, 3),
                               "cases": len(chosen)}) + "\n")
