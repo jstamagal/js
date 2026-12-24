@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-- **The stock agents that write media prompts are under `media/`**, named like the other groups (`subagents/`, `util/`): `js generate -a media/gpt-image`, and your own copy goes in `~/.js/etc/agents/media/`. The folder was `media-agents/`; that name no longer works.
+- **The stock agents that write media prompts are under `media/`, and the swarm's watcher is one of `util/`.** The media ones are named like the other groups (`subagents/`, `util/`): `js generate -a media/gpt-image`, and your own copy goes in `~/.js/etc/agents/media/`. The folder was `media-agents/`; that name no longer works. The watcher of `jswarm -W` is the agent `util/swarm-watcher`: your own is a copy in `~/.js/etc/agents/util/swarm-watcher/`, no longer `~/.js/etc/swarm/watcher.md`, and its `agent.yaml` can set `reasoning:` and `max_tokens:`. It is loaded when jswarm starts; a `--watcher-prompt FILE` is still read at every look.
 
 - **Typing goes on whatever js is doing.** A line sent while a slow command runs (`/exec`, `/name auto`, a picker) shows at once, ^C drops it, and quick commands and `/exit` do not wait for the slow one. Reading a large `@image` no longer holds the input line, and ^C stops it. `/copy`, `/view` and `/stats` typed in a subagent's window are about that window's chat. `/cancel t1` stops a background task by its handle, `/set API_KEY …` stays out of the prompt history, a resumed chat's tail leaves out js's own request to go on, and `/session` says so instead of ending js when the chat is jailed in a directory that is gone.
 

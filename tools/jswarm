@@ -17,6 +17,7 @@ that directory and goes on with the same agents and sessions.
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import json
 import os
 import queue
@@ -50,10 +51,10 @@ every model named.
 
 -W MODEL (or an endpoint URL, as -u takes) adds a watcher: each time the swarm
 goes quiet it judges whether the goal is met and either ends the run or posts
-the next step on the board. Every look is logged to RUN/slices.md. Its prompt
-is ~/.js/etc/swarm/watcher.md when that exists, else js's own:
-  {stock}
---watcher-prompt FILE picks another.
+the next step on the board. Every look is logged to RUN/slices.md. The watcher
+is js's agent {agent}; your copy in
+~/.js/etc/agents/{agent}/ replaces it. --watcher-prompt FILE
+gives it another prompt.
 
 Watch a run from another shell:
   tail -f RUN/bus/log.jsonl           every message on the bus
@@ -227,7 +228,7 @@ class Swarm:
         self.why = ""
         # events.jsonl while the run is up.
         self.log = None
-        self.watcher_route = self.watcher_prompt = None
+        self.watcher_route = self.watcher_agent = self.watcher_prompt = None
         self.watcher_values: dict = {}
         self.lines: queue.Queue = queue.Queue()
 
@@ -411,13 +412,15 @@ class Swarm:
         goal = str(self.spec.get("goal") or task)
         self.note(f"{quiet}; the watcher looks (look {number})")
         try:
-            system = self.watcher_prompt.read_text(encoding="utf-8")
+            watcher = self.watcher_agent
+            if self.watcher_prompt:
+                watcher = dataclasses.replace(watcher, system=self.watcher_prompt.read_text(encoding="utf-8"))
             shown = swarm_watcher.digest(
                 look=number, task=task, goal=goal, slices=slices.read_text(encoding="utf-8") if slices.is_file()
                 else "", cells=self.room.cells(), claims=self.room.claims(), finals=self.finals,
                 work=Path(self.spec["jail"]),
                 since=str(self.spec.get("start_head") or ""))
-            verdict = swarm_watcher.look(self.watcher_route, self.watcher_values, system, shown)
+            verdict = swarm_watcher.look(self.watcher_route, self.watcher_values, watcher, shown)
         except Exception as exc:  # noqa: BLE001 - a watcher that cannot answer ends the run, it does not crash it
             verdict = swarm_watcher.Verdict("done", f"{type(exc).__name__}: {exc}", note="the watcher failed")
         swarm_watcher.log_slice(slices, number, verdict)
@@ -527,7 +530,7 @@ class Swarm:
 
 def main() -> int:
     ap = argparse.ArgumentParser(prog="jswarm", description=__doc__.split("\n\n")[0],
-                                 epilog=EXAMPLES.format(stock=paths.defaults_dir() / swarm_watcher.PROMPT_FILE), formatter_class=argparse.RawDescriptionHelpFormatter)
+                                 epilog=EXAMPLES.format(agent=swarm_watcher.AGENT), formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("-n", type=int, default=4, metavar="N", help="how many agents (default 4)")
     ap.add_argument("-p", "--prompt", nargs="?", const="-", help="the task; '-' or no value reads stdin")
     ap.add_argument("-f", "--file", help="read the task from FILE (with -p, both are the task)")
@@ -548,7 +551,7 @@ def main() -> int:
                     help="a watcher model (as -m, or an endpoint URL as -u) that judges the goal each time the "
                          "swarm goes quiet: it ends the run or posts the next step")
     ap.add_argument("--watcher-prompt", metavar="FILE",
-                    help="the watcher's prompt (default: ~/.js/etc/swarm/watcher.md, else js's own)")
+                    help=f"the watcher's prompt, read again at every look (default: the agent {swarm_watcher.AGENT}'s)")
     args = ap.parse_args()
 
     paths.configure_home()
@@ -575,21 +578,25 @@ def main() -> int:
             ap.error(str(exc))
     swarm = Swarm(args, spec, chat)
     if args.watcher:
-        values = run_settings(Path(spec["jail"]))
+        jail = Path(spec["jail"])
+        values = run_settings(jail)
         try:
             swarm.watcher_route = swarm_watcher.route(args.watcher, values)
-            swarm.watcher_prompt = swarm_watcher.prompt_file(args.watcher_prompt)
+            swarm.watcher_agent = swarm_watcher.agent(swarm.watcher_route, values, jail)
         except (ValueError, OSError) as exc:
             ap.error(f"-W: {exc}")
-        if not swarm.watcher_prompt.is_file():
-            ap.error(f"--watcher-prompt: {swarm.watcher_prompt} is not a file")
+        if args.watcher_prompt:
+            swarm.watcher_prompt = Path(args.watcher_prompt).expanduser().resolve()
+            if not swarm.watcher_prompt.is_file():
+                ap.error(f"--watcher-prompt: {swarm.watcher_prompt} is not a file")
         swarm.watcher_values = values
     roster = ", ".join(f"{a['name']} {a.get('model') or a['opts'].get('MODEL') or 'default'}"
                        for a in spec["agents"])
     swarm.note(f"{len(spec['agents'])} agents in {spec['jail']} (jailed): {roster}")
     swarm.note(f"run: {chat}")
     if args.watcher:
-        swarm.note(f"watcher: {swarm.watcher_route.model}, prompt {swarm.watcher_prompt}")
+        prompt = swarm.watcher_prompt or paths.agent_dirs(swarm_watcher.AGENT, paths.agent_roots(jail))[0]
+        swarm.note(f"watcher: {swarm.watcher_route.model}, prompt {prompt}")
     return swarm.run()
 
 

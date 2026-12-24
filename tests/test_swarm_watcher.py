@@ -14,7 +14,7 @@ from pathlib import Path
 import ai
 import pytest
 
-from js import routing, swarm, swarm_watcher
+from js import paths, routing, swarm, swarm_watcher
 from js.model_client import ModelStreamResult, ModelToolCall
 
 JSWARM = Path(__file__).resolve().parent.parent / "tools" / "jswarm"
@@ -41,15 +41,17 @@ def _text(text: str) -> ModelStreamResult:
 
 class Model:
     """The watcher's model: each call answers the next of ``replies`` and
-    keeps the messages it was sent."""
+    keeps what it was called with."""
 
     def __init__(self, monkeypatch, *replies: ModelStreamResult) -> None:
         self.replies = list(replies)
         self.sent: list[list] = []
+        self.calls: list[dict] = []
         monkeypatch.setattr(swarm_watcher.model_client, "stream_model", self)
 
     def __call__(self, **kwargs):
         self.sent.append(kwargs["messages"])
+        self.calls.append(kwargs)
         assert {t.name for t in kwargs["tools"]} == {"done", "next", "goal"}
         return self.replies.pop(0)
 
@@ -79,7 +81,7 @@ def run(tmp_path, monkeypatch):
     args = argparse.Namespace(watcher="stub/model", minutes=None, debug=False)
     s = jswarm.Swarm(args, spec, chat)
     s.watcher_route = routing.ModelRoute("model", "stub", None, None)
-    s.watcher_prompt = swarm_watcher.prompt_file()
+    s.watcher_agent = swarm_watcher.agent(s.watcher_route, {}, work)
     s.log = open(chat / "events.jsonl", "a", encoding="utf-8")
     s.began = 0.0
     seats = [swarm.Agent(s.room.root / name) for name in ("a1", "a2")]
@@ -202,22 +204,37 @@ def test_slices_grow_one_entry_per_look(run, monkeypatch):
     assert [line.rsplit(": ", 1)[1] for line in _slices(run)] == ["next", "next", "next", "done"]
 
 
-def test_the_home_prompt_file_replaces_the_shipped_one(run, monkeypatch, tmp_path):
-    shipped = swarm_watcher.prompt_file()
-    assert shipped.read_text(encoding="utf-8").startswith("# You watch a swarm")
-    own = swarm_watcher.paths.etc_dir() / "swarm" / "watcher.md"
-    own.parent.mkdir(parents=True)
-    own.write_text("MY WATCHER", encoding="utf-8")
-    assert swarm_watcher.prompt_file() == own
-    given = tmp_path / "given.md"
-    given.write_text("GIVEN", encoding="utf-8")
-    assert swarm_watcher.prompt_file(str(given)) == given
-
-    run.watcher_prompt = swarm_watcher.prompt_file()
+def test_the_stock_agent_is_sent_as_its_file_reads(run, monkeypatch):
     model = Model(monkeypatch, _call("done", evidence="ok"))
     _sleep_all(run)
     run.watch(None)
-    assert model.system(0) == "MY WATCHER"
+    stock = paths.stock_agents_dir() / "util" / "swarm-watcher" / "01-prompt.md"
+    assert model.system(0) == stock.read_text(encoding="utf-8")
+
+
+def test_the_homes_copy_replaces_the_stock_agent(run, monkeypatch):
+    own = paths.global_agents_dir() / "util" / "swarm-watcher"
+    own.mkdir(parents=True)
+    (own / "01-prompt.md").write_text("MY WATCHER, %%CURRENT_SESSION_AGENT%%\n", encoding="utf-8")
+    (own / "agent.yaml").write_text("reasoning: high\nmax_tokens: 900\n", encoding="utf-8")
+    run.watcher_agent = swarm_watcher.agent(run.watcher_route, {}, Path(run.spec["jail"]))
+    model = Model(monkeypatch, _call("done", evidence="ok"))
+    _sleep_all(run)
+    run.watch(None)
+    assert model.system(0) == "MY WATCHER, util/swarm-watcher\n"
+    assert (model.calls[0]["reasoning_effort"], model.calls[0]["max_output_tokens"]) == ("high", 900)
+
+
+def test_a_prompt_file_is_sent_as_it_stands_and_read_again_at_every_look(run, monkeypatch, tmp_path):
+    run.watcher_prompt = tmp_path / "given.md"
+    run.watcher_prompt.write_text("GIVEN %%CURRENT_SESSION_AGENT%%", encoding="utf-8")
+    model = Model(monkeypatch, _call("next", prompt="go on"), _call("done", evidence="ok"))
+    _sleep_all(run)
+    run.watch(None)
+    run.watcher_prompt.write_text("CHANGED", encoding="utf-8")
+    _sleep_all(run)
+    run.watch(None)
+    assert [model.system(0), model.system(1)] == ["GIVEN %%CURRENT_SESSION_AGENT%%", "CHANGED"]
 
 
 def test_the_digest_shows_the_board_and_the_commits_since_the_start(run, monkeypatch):

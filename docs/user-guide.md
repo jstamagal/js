@@ -1629,8 +1629,8 @@ agents under a `subagents/` directory (stock `defaults/etc/agents/subagents/`, o
 `etc/agents/subagents/` in the home or a project) and refuses any other; its
 description lists them. `media/` holds the prompt writers only `js
 generate` and the `generate` tool run, and `util/` the agents js commands run
-by name (`util/commit`, `util/cleanup`). Every other agent is yours to run
-with `-a`, `/agent` or `--bench`; no agent is a tool.
+by name (`util/commit`, `util/cleanup`, `util/swarm-watcher`). Every other
+agent is yours to run with `-a`, `/agent` or `--bench`; no agent is a tool.
 
 `js --list-agents` is the agent catalog: every agent across those layers, grouped
 by namespace, with its kind, its layer, what it is for and whether it works.

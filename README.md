@@ -43,8 +43,8 @@ jswarm -n 4 -W cpa/glm-5.3 -C ~/foo -p "make the parser pass its tests"
 ```
 
 `-W MODEL` adds a watcher that, each time the swarm goes quiet, ends the run or
-posts the next step; its prompt is `defaults/etc/swarm/watcher.md`, replaced by
-`~/.js/etc/swarm/watcher.md`.
+posts the next step; it is the agent `util/swarm-watcher`, replaced by your
+copy in `~/.js/etc/agents/util/swarm-watcher/`.
 
 ## What `just install` Sets Up
 

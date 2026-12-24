@@ -31,7 +31,8 @@ An agent's place decides who runs it:
 - `media/` holds the prompt writers of media generation. Only
   `js generate` and the `generate` tool run them.
 - `util/` holds the agents js commands run by name: `util/cleanup` (`js
-  cleanup`) and `util/commit` (`js --commit`).
+  cleanup`), `util/commit` (`js --commit`) and `util/swarm-watcher`
+  (`jswarm -W MODEL`).
 - Every other agent (`defaultagent`, `slim`, the home's personas and
   benchmarks) is for the operator: `js -a`, `/agent`, `js --bench`. No agent
   is a tool.
@@ -216,7 +217,7 @@ What exists today:
 - bundled prompt dirs in `defaults/etc/agents/`: `defaultagent` and `slim` at the
   top; `subagents/` (the agents `task` runs); `media/` (the media prompt writers of `js
   generate` and the `generate` tool); `util/` (`util/commit` for `js
-  --commit`, `util/cleanup` for `js cleanup`).
+  --commit`, `util/cleanup` for `js cleanup`, `util/swarm-watcher` for `jswarm -W`).
 - `js cleanup` runs its rules as code, then the `util/cleanup` agent only to
   describe archived work and settle the checkouts the rules left.
 
