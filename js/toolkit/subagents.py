@@ -119,14 +119,6 @@ def running_count() -> int:
     return _running
 
 
-def _route(model: str, provider: str | None) -> str:
-    """``provider/model`` as a route names it; the model alone when it already
-    carries the provider or there is none."""
-    if not provider or model.startswith(f"{provider}/"):
-        return model
-    return f"{provider}/{model}"
-
-
 def _launch_fields(idx: int, total: int, agent: str, cfg: Any, tools: int, worker: task_jobs.Worker,
                    why: dict[str, Any]) -> dict[str, Any]:
     """What the subagent_start event says of a child about to run: what it
@@ -146,7 +138,7 @@ def _launch_fields(idx: int, total: int, agent: str, cfg: Any, tools: int, worke
         "total": total,
         "model": cfg.model,
         "provider": cfg.provider_id,
-        "route": _route(cfg.model, cfg.provider_id),
+        "route": providers.qualified_model_id(cfg.provider_id, cfg.model),
         "effort": cfg.reasoning_effort or "",
         "tools": tools,
         "session": session_store.chat_label(session) if saved else "",
@@ -480,7 +472,7 @@ async def go_on_as(chat: Any, parent: ToolContext, agent: str, model_route: Mode
     chat.registry = context.tool_registry = registry
     chat.system, context.agent_id, worker.agent = system, agent, agent
     compaction.history_rewritten(context)
-    worker.model, worker.effort = _route(cfg.model, cfg.provider_id), cfg.reasoning_effort or ""
+    worker.model, worker.effort = providers.qualified_model_id(cfg.provider_id, cfg.model), cfg.reasoning_effort or ""
 
 
 def _noted(chat: Any, text: str) -> dict:
