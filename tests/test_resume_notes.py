@@ -17,6 +17,7 @@ from js import (
     context_window,
     conversation,
     memory as M,
+    model_metadata,
     routing,
     run_assembly,
     runtime,
@@ -30,9 +31,9 @@ from js.session_catalog import first_metadata, last_stamp
 
 @pytest.fixture(autouse=True)
 def offline(monkeypatch, tmp_path):
-    monkeypatch.setattr(runtime.model_metadata, "accepts_image_input", lambda *a, **k: False)
+    monkeypatch.setattr(model_metadata, "accepts_image_input", lambda *a, **k: False)
     monkeypatch.setattr(context_window, "resolve_context_window", lambda *a, **k: 1_000_000)
-    monkeypatch.setattr(runtime.model_metadata, "resolve_max_output", lambda *a, **k: 4096)
+    monkeypatch.setattr(model_metadata, "resolve_max_output", lambda *a, **k: 4096)
     work = tmp_path / "work"
     work.mkdir()
     monkeypatch.chdir(work)

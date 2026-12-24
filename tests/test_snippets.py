@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 from turn_driver import one_turn
 
-from js import context_window, paths, run_assembly, snippets
+from js import context_window, model_metadata, paths, run_assembly, snippets
 from js.toolkit import descriptions
 
 
@@ -166,7 +166,7 @@ def test_missing_runtime_snippet_exits_two(monkeypatch, tmp_path, capsys, mode):
     monkeypatch.setattr(run_assembly, "from_env", lambda *a, **k: cfg)
     monkeypatch.setattr(runtime.T, "STOCK_CONTEXT", ToolContext(cwd=tmp_path))
     monkeypatch.setattr(context_window, "resolve_context_window", lambda *a, **k: 1_000_000)
-    monkeypatch.setattr(runtime.model_metadata, "resolve_max_output", lambda *a, **k: 4096)
+    monkeypatch.setattr(model_metadata, "resolve_max_output", lambda *a, **k: 4096)
     real_find = paths.find
     monkeypatch.setattr(paths, "find", lambda relative: (
         tmp_path / "absent" / relative if str(relative).startswith("snippets/") else real_find(relative)
@@ -227,7 +227,7 @@ def test_tool_dispatch_propagates_snippet_configuration_failure(monkeypatch, tmp
     monkeypatch.setattr(runtime.model_client, "stream_model_async", lambda **kwargs: (
         model_tool_call_result("fixture", ["{}"])))
     monkeypatch.setattr(context_window, "resolve_context_window", lambda *a, **k: 1_000_000)
-    monkeypatch.setattr(runtime.model_metadata, "resolve_max_output", lambda *a, **k: 4096)
+    monkeypatch.setattr(model_metadata, "resolve_max_output", lambda *a, **k: 4096)
     with pytest.raises(snippets.SnippetError, match="absent"):
         one_turn(
             offline_config(tmp_path), "SYSTEM", [{"role": "user", "content": "go"}],

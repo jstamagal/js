@@ -235,7 +235,10 @@ def append_title(session_file: Path, title: str, *, auto: bool = False) -> None:
 def record_model_switch(session_file: Path, *, stamp: dict[str, Any], previous: dict[str, Any]) -> None:
     """Record a `/model` switch: `stamp` is what the session runs on now and
     `previous` what it ran on before, each shaped as an assistant message's
-    stamp (model, provider, reasoning)."""
+    stamp (model, provider, reasoning). Nothing is written when they are the
+    same or the chat keeps no file."""
+    if stamp == previous or session_file == Path(os.devnull):
+        return
     session_store.append(session_file, {"kind": _MODEL_SWITCH_KIND, "ts": time.time(),
                                         "stamp": dict(stamp), "previous": dict(previous)})
     session_text.refresh_soon(session_file)

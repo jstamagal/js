@@ -290,7 +290,7 @@ async def compact_now(
     tokens = context_window.token_state(cfg, context)
     selection = _summary_selection(cfg, messages, tokens, tail_tokens=tail_tokens, preserve_from=preserve_from,
                                    window=(trigger or {}).get("context_window")
-                                   or compaction_settings.get_int(cfg, "CONTEXT_SIZE", 0))
+                                   or compaction_settings.get_int(cfg, "CONTEXT_SIZE"))
     automatic = (trigger or {}).get("phase") in _AUTOMATIC_PHASES
     if automatic and not (trigger or {}).get("forced_recovery") and selection.skipped is not None:
         return selection.skipped

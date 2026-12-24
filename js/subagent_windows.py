@@ -268,9 +268,7 @@ class SubagentWindow(_Launched):
             if (worker := chat.context.task_worker) is not None:
                 worker.model = providers.qualified_model_id(cfg.provider_id, cfg.model)
                 worker.effort = cfg.reasoning_effort or ""
-            stamp = chat.stamp
-            if stamp != before and cfg.session_file != Path(os.devnull):
-                record_model_switch(cfg.session_file, stamp=stamp, previous=before)
+            record_model_switch(cfg.session_file, stamp=chat.stamp, previous=before)
         self._owner.windows.invalidate()
 
     def set_agent(self, agent: str) -> None:

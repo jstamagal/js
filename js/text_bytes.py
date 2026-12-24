@@ -1,5 +1,5 @@
-"""UTF-8 accounting for model-facing text budgets, and a cut to a number of
-characters (`elide`).
+"""UTF-8 accounting for model-facing text budgets, and cuts to a number of
+characters (`elide`, `elide_words`).
 
 A lone surrogate (from `json.loads('"\\ud800"')` or a surrogateescape read)
 has no UTF-8 form; it counts and cuts as the `?` that `errors="replace"`
@@ -12,6 +12,17 @@ def elide(text: str, limit: int) -> str:
     """``text`` in at most ``limit`` characters, ending in … when it is cut.
     `text_layout.elide` counts terminal cells."""
     return text if len(text) <= limit else text[:limit - 1] + "…"
+
+
+def elide_words(text: str, limit: int) -> str:
+    """`elide` that cuts between words where it can, and drops the
+    punctuation left before the …."""
+    if len(text) <= limit:
+        return text
+    cut = text[:max(limit - 1, 0)]
+    if " " in cut and text[limit - 1] != " ":
+        cut = cut[:cut.rindex(" ")]
+    return cut.rstrip(" ,.;:-") + "…"
 
 
 def _utf8(text: str) -> bytes:

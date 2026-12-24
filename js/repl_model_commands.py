@@ -4,9 +4,7 @@ the provider's models and `refresh` of the model catalog."""
 from __future__ import annotations
 
 import asyncio
-import os
 from collections.abc import Callable
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 from . import (
@@ -42,8 +40,7 @@ def switch(state: ReplState, cfg: Config, change: Callable[[], None]) -> dict:
     previous = live_stamp(cfg, state)
     change()
     stamp = live_stamp(cfg, state)
-    if stamp != previous and cfg.session_file != Path(os.devnull):
-        record_model_switch(cfg.session_file, stamp=stamp, previous=previous)
+    record_model_switch(cfg.session_file, stamp=stamp, previous=previous)
     return stamp
 
 

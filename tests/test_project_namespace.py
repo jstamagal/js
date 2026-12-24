@@ -12,7 +12,16 @@ from pathlib import Path
 import pytest
 from turn_driver import reply
 
-from js import cli, context_window, memory as M, paths, persona, runtime, session_store
+from js import (
+    cli,
+    context_window,
+    memory as M,
+    model_metadata,
+    paths,
+    persona,
+    runtime,
+    session_store,
+)
 from js.config import from_env
 from js.memory import load_replay_messages
 from js.session_catalog import first_metadata, record_session_start
@@ -20,9 +29,9 @@ from js.session_catalog import first_metadata, record_session_start
 
 @pytest.fixture(autouse=True)
 def offline(monkeypatch):
-    monkeypatch.setattr(runtime.model_metadata, "accepts_image_input", lambda *a, **k: False)
+    monkeypatch.setattr(model_metadata, "accepts_image_input", lambda *a, **k: False)
     monkeypatch.setattr(context_window, "resolve_context_window", lambda *a, **k: 1_000_000)
-    monkeypatch.setattr(runtime.model_metadata, "resolve_max_output", lambda *a, **k: 4096)
+    monkeypatch.setattr(model_metadata, "resolve_max_output", lambda *a, **k: 4096)
     for name in ("JS_DEFAULT_AGENT", "JS_SESSION", "JS_MODEL"):
         monkeypatch.delenv(name, raising=False)
     result = reply(text="OK")

@@ -13,7 +13,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from . import atomic, messages as msgs
+from . import messages as msgs, settings_file
 
 # CSV column order; JSON rows carry the same keys (plus any caller extras).
 ROW_FIELDS = (
@@ -81,14 +81,8 @@ def summarize_calls(call_stats: list[dict], *, wall_s: float | None = None) -> d
     }
 
 
-def _replace(path: str | Path, text: str) -> None:
-    """``path``, through any link, replaced whole; an existing file's mode is kept."""
-    target = Path(path).resolve(strict=False)
-    atomic.write(target, text.encode("utf-8"), mode=target.stat().st_mode & 0o7777 if target.exists() else None)
-
-
 def write_json(path: str | Path, payload: dict) -> None:
-    _replace(path, json.dumps(payload, indent=2, default=str) + "\n")
+    settings_file.write_text(path, json.dumps(payload, indent=2, default=str) + "\n", mode=None)
 
 
 def write_csv(path: str | Path, rows: list[dict], fields: tuple[str, ...] = ROW_FIELDS) -> None:
@@ -96,7 +90,7 @@ def write_csv(path: str | Path, rows: list[dict], fields: tuple[str, ...] = ROW_
     writer = csv.DictWriter(text, fieldnames=list(fields), extrasaction="ignore")
     writer.writeheader()
     writer.writerows(rows)
-    _replace(path, text.getvalue())
+    settings_file.write_text(path, text.getvalue(), mode=None)
 
 
 def write_requested(json_path, csv_path, payload, rows, *, announce: bool = False,

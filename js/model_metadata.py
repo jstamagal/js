@@ -14,7 +14,6 @@ import ipaddress
 import json
 import re
 import time
-from contextvars import ContextVar
 from dataclasses import dataclass
 from functools import lru_cache, wraps
 from threading import RLock
@@ -34,18 +33,6 @@ from . import (
     settings as _settings,
 )
 from .model_catalog import CatalogStatus, ModelRow
-
-_policy_settings: ContextVar[dict | None] = ContextVar("js_metadata_settings", default=None)
-
-
-def bind_settings(settings: dict | None) -> None:
-    """Use this invocation or turn's live store for metadata policy."""
-    _policy_settings.set(settings)
-    _settings.bind_live_settings(settings)
-
-
-def _policy(key: str):
-    return _settings.knob(_policy_settings.get(), key)
 
 # A local server that has not answered in this many seconds is not up.
 _LOCAL_PROBE_MAX_S = 3.0
@@ -319,7 +306,7 @@ def probe_local_context_window(
     An explicit ``provider_id`` is the route's provider and wins over a
     provider-like prefix in the model name: ``Alibaba/Qwen3.8-27B`` behind a
     local openai-compatible server is probed at that server, not at Alibaba."""
-    if not _policy("MODEL_CONTEXT_PROBE"):
+    if not _settings.live_value("MODEL_CONTEXT_PROBE"):
         return None
     target = _probe_target(model_id, provider_id, base_url)
     if target is None:
@@ -559,7 +546,7 @@ def ensure_fresh_catalog() -> CatalogStatus | None:
     with _catalog_lock:
         path = paths.model_catalog_db_path()
         db = (path, paths.file_stamp(path))
-        auto, age_max = _policy("MODEL_CATALOG_AUTO_REFRESH"), float(_policy("MODEL_CATALOG_AGE_MAX"))
+        auto, age_max = _settings.live_value("MODEL_CATALOG_AUTO_REFRESH"), float(_settings.live_value("MODEL_CATALOG_AGE_MAX"))
         key = (db, paths.file_stamp(paths.model_catalog_status_path()), auto, age_max)
         checked = _checked.get(key)
         if checked is not None and time.monotonic() - checked[0] < CATALOG_CHECK_S:

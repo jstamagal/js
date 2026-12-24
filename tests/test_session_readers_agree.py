@@ -3,6 +3,7 @@ line one of them can read is a line all of them read, and a chat is read once.""
 
 import io
 import json
+from pathlib import Path
 
 import pytest
 
@@ -63,7 +64,7 @@ def test_records_give_the_offset_each_line_ends_at():
 
 
 def test_a_lookup_reads_only_what_was_appended_since_the_last(chat, monkeypatch):
-    memory.append_workspace_mark(chat, root=None, cwd="/w", binds=[])
+    memory.append_workspace_mark(chat, Path("/w"))
     memory.record_turn_mode(chat, "yolo")
     assert memory.last_workspace(chat)["cwd"] == "/w"
     read = []
