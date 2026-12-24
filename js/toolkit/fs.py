@@ -43,15 +43,9 @@ def _result_page_bytes(context: ToolContext) -> int:
     """Bytes of text one tool result can carry to the model whole: half the
     tighter of the inline spill cap and the hard result cap, leaving room for
     the text around it. 0 when neither cap is set."""
-    caps = [
-        cap
-        for cap in (
-            int(getattr(context, "max_tool_result_inline_bytes", 0) or 0),
-            int(getattr(context, "max_tool_result_bytes", 0) or 0),
-        )
-        if cap > 0
-    ]
-    return min(caps) // 2 if caps else 0
+    caps = [int(getattr(context, name, 0) or 0)
+            for name in ("max_tool_result_inline_bytes", "max_tool_result_bytes")]
+    return min((cap for cap in caps if cap > 0), default=0) // 2
 
 
 def changed_since_read(
@@ -268,17 +262,8 @@ def _remember_byte_read(target: Path, context: ToolContext, data: bytes, start: 
     content_hash = file_bytes.hash_bytes(data)
     total = file_bytes.count_lines(data)
     first, last = file_bytes.whole_lines(data, start, end)
-    if first <= last:
-        context.reads.remember(
-            target,
-            content_hash,
-            start_line=first,
-            end_line=last,
-            total_lines=total,
-            whole_file=first == 1 and last == total,
-        )
-    else:
-        context.reads.remember(target, content_hash, total_lines=total, whole_file=False)
+    context.reads.remember(target, content_hash, start_line=first, end_line=last, total_lines=total,
+                           whole_file=first == 1 and last == total)
     context.reads.remember_content(target, content_hash, data)
 
 

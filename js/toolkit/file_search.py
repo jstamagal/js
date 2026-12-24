@@ -168,17 +168,6 @@ def _glob_asks_for_hidden(pattern: str | None) -> bool:
     return not text.startswith("!") and _HIDDEN_NAME.search(text) is not None
 
 
-def _stat_stamp(path: Path) -> tuple[int, int, int] | None:
-    """Identity of the file a search described, so the dedup cache stops
-    describing a tree that moved underneath it: any edit, external write, or
-    replaced file changes at least mtime or size."""
-    try:
-        info = path.stat()
-    except OSError:
-        return None
-    return (info.st_mtime_ns, info.st_size, info.st_ino)
-
-
 def fs_search(
     pattern: str,
     path: str | None = None,
@@ -229,7 +218,7 @@ def fs_search(
     # directory roots. A regular-file root's stamp does establish what the hit
     # described (st_ino catches a rename-over that preserves size and mtime).
     memoized = context.search_deduplicate and not stat.S_ISDIR(root_stat.st_mode)
-    stamp = _stat_stamp(root) if memoized else None
+    stamp = (root_stat.st_mtime_ns, root_stat.st_size, root_stat.st_ino) if memoized else None
     cache_key = repr((pattern, str(root), glob, mode, before_context, after_context, context_lines, show_line_numbers, case_insensitive, file_type, head_limit, offset, multiline, stamp))
     cached = context.search_cache.get(cache_key) if memoized else None
     if cached is not None:

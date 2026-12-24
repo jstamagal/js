@@ -174,8 +174,7 @@ def _line_count(text: str) -> int:
 
 
 def _absolute(context: Any, raw: str) -> Path:
-    path = Path(os.path.expanduser(raw))
-    return path if path.is_absolute() else Path(context.cwd) / path
+    return Path(context.cwd, os.path.expanduser(raw))
 
 
 def _resolve(context: Any, raw: str) -> Path | None:
