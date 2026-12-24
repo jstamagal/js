@@ -43,23 +43,24 @@ def available(cwd: Path, values: dict) -> list[dict[str, str]]:
     return [{**each, "description": (each["description"] or each["name"])[:DESCRIPTION_CHARS]} for each in found]
 
 
-async def run(text: str, state: ReplState, cfg: Config, *,
+async def run(text: str, typed: str, state: ReplState, cfg: Config, *,
               turn_running: bool = False) -> tuple[str | None, str | None]:
     """What ``text``, a prompt or a steer, asks for: the message for the
-    model, or None and what the command it is came to. What the client put
-    beside a command (`BESIDE`) goes to the model with what the command
-    says; js's own commands do not read it."""
+    model, or None and what the command it is came to. Only what the user
+    ``typed`` of it names a skill: a file beside it may hold any `$NAME`.
+    What the client put beside a command (`BESIDE`) goes to the model with
+    what the command says; js's own commands do not read it."""
     text, _, beside = text.partition(BESIDE)
-    message, answer = await _run(text, state, cfg, turn_running)
+    message, answer = await _run(text, typed, state, cfg, turn_running)
     return (message if message is None or not beside else f"{message}\n\n{beside}"), answer
 
 
-async def _run(text: str, state: ReplState, cfg: Config, turn_running: bool) -> tuple[str | None, str | None]:
+async def _run(text: str, typed: str, state: ReplState, cfg: Config, turn_running: bool) -> tuple[str | None, str | None]:
     from . import repl_commands
 
     line = text.strip()
     if not line.startswith("/"):
-        return _with_skills(text, _catalog(Path.cwd(), state.settings)), None
+        return _with_skills(text, typed, _catalog(Path.cwd(), state.settings)), None
     verb, _, rest = line[1:].partition(" ")
     # `/compact auto off` would hold for this worker, so for nothing.
     if verb in OFFERED and not (verb == "compact" and rest.split()[:1] == ["auto"]):
@@ -83,10 +84,10 @@ async def _run(text: str, state: ReplState, cfg: Config, turn_running: bool) -> 
     return text, None
 
 
-def _with_skills(text: str, catalog: skills.SkillCatalog) -> str:
-    """``text`` after the instructions of each skill it names."""
+def _with_skills(text: str, typed: str, catalog: skills.SkillCatalog) -> str:
+    """``text`` after the instructions of each skill ``typed`` names."""
     named: dict[str, str] = {}
-    for word in _MENTION.findall(text):
+    for word in _MENTION.findall(typed):
         name = word.rstrip(".:-")
         if (skill := catalog.get(name)) is not None and skill.name not in named:
             with contextlib.suppress(skills.SkillInvocationError):

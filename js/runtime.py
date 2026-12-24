@@ -227,10 +227,11 @@ def _prepare_turn_context(context: ToolContext, cfg: Config, request: ModelReque
     context.vision_enabled = context.config.vision_enabled
     # Subagents started through this context answer to this turn's tool_call guards.
     context.tool_call_hooks = event_hooks
-    # Each turn owns its cancellation scope; child decisions also pass through
-    # the parent's approval on the parent's loop.
+    # Each turn owns its cancellation scope. A subagent asks what its parent
+    # asks, on the parent's loop, and goes on asking when the parent's turn is
+    # cut: it runs on.
     if isinstance(approve, event_mod.Approval):
-        context.tool_approval = event_mod.Approval(approve.refusal, approve.loop)
+        context.tool_approval = event_mod.Approval(approve.approve, approve.loop)
     else:
         context.tool_approval = (None if approve is None
                                  else event_mod.Approval(approve, asyncio.get_running_loop()))

@@ -142,7 +142,7 @@ new `start`).
 | `retry` | `attempt`, `attempts`, `delay`, `message` |
 | `error` | `message` (no colour, no `***`), `retryable` |
 | `end` | the `--json` object |
-| `approval`, `steered` | ACP worker streams only (`call`; `count`) |
+| `approval`, `steered` | ACP worker streams only (`id`, `call`; `count`) |
 
 Argument parsing and early startup errors can exit with only stderr. Inside the JSON wrapper, a failure before the turn is still `start` → `error` → `end`. A non-zero
 exit with no error event gets one built from the last stderr line.
@@ -205,14 +205,15 @@ settled run; `js/prompt_run.py` runs it), but it binds process-wide state
 - **Commands** (`js/acp_commands.py`): `available_commands_update` after
   `session/new`, `load` and `resume` offers `compact`, `stats`, `name`, the command files
   and each skill as `$NAME`. The worker runs them; `$NAME` anywhere in a
-  prompt, `/skill NAME` and `/$NAME` load a skill. Other REPL commands answer
+  prompt's text blocks (not an embedded file's), `/skill NAME` and `/$NAME`
+  load a skill. Other REPL commands answer
   that they are the REPL's; `/text` that is no command goes to the model.
 - **Sessions**: `session/new` makes a uuid4 hex id and the chat
   `var/sessions/<project of cwd>/<id>/`. No shared or constant session name:
   each ACP session is its own chat. `cwd` must be an existing absolute dir.
 - **Each prompt is a fresh worker process**:
   `python -I -m js.acp_turn <options> --session=<id> --json-stream -p -` in
-  the session's cwd. History carries over through the chat; in-memory shell
+  the session's cwd. It ends itself when the server is gone. History carries over through the chat; in-memory shell
   and kernel handles do not. One prompt at a time per session (flock on
   `<chat>/model`); a second gets "already running".
 - **Content**: text, base64 images (saved to `<chat>/attachments/`),
@@ -236,7 +237,8 @@ settled run; `js/prompt_run.py` runs it), but it binds process-wide state
   (allow_always: that tool, until the session ends) and `deny`
   (reject_once); any other answer refuses the call.
 - **Cancel vs steer**: after a `session/cancel` the turn starts no model call
-  and no tool (`acp_turn._Client`). With no tool or subagent running it ends
+  and no tool (`acp_turn._Client`). Its subagents are paused, and a call one
+  asks for is asked again after the steer. With no tool or subagent running it ends
   and the open prompt is then answered `stopReason: "cancelled"`; what the
   model had said stays in the chat. With one running, the prompt is answered
   at once and what runs goes on for `ACP_STEER_TIMEOUT` (stock 2 s). A

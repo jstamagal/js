@@ -65,6 +65,9 @@ class Session:
     allowed: set[str] = field(default_factory=set)
     # After a cancel: ends the turn unless a prompt steers it first.
     stop: asyncio.TimerHandle | None = None
+    # How many cancels came: one that comes while a prompt waits for the turn
+    # before it is that prompt's.
+    cancels: int = 0
 
 
 def _servers(definitions: list) -> dict:
@@ -93,9 +96,10 @@ def _servers(definitions: list) -> dict:
     return servers
 
 
-def _prompt_parts(blocks: list, marker: Path) -> tuple[str, list[str]]:
-    """The text of a prompt and the files it attaches. An image is written
-    under the session's ``marker`` directory, where the worker reads it."""
+def _prompt_parts(blocks: list, marker: Path) -> tuple[str, list[str], str]:
+    """The text of a prompt, the files it attaches, and what of the text the
+    user typed. An image is written under the session's ``marker`` directory,
+    where the worker reads it."""
     parts, files = [], []
     for block in blocks:
         if isinstance(block, acp.TextContentBlock):
@@ -122,7 +126,8 @@ def _prompt_parts(blocks: list, marker: Path) -> tuple[str, list[str]]:
         raise RequestError.invalid_params({"message": "Prompt must contain text, an image or a resource reference"})
     # A command is the first block alone; what is beside it is not its argument.
     command = BESIDE if isinstance(blocks[0], acp.TextContentBlock) and parts[0].lstrip().startswith("/") else "\n\n"
-    return command.join([parts[0], "\n\n".join(parts[1:])]) if len(parts) > 1 else "".join(parts), files
+    typed = "\n\n".join(block.text for block in blocks if isinstance(block, acp.TextContentBlock))
+    return command.join([parts[0], "\n\n".join(parts[1:])]) if len(parts) > 1 else "".join(parts), files, typed
 
 
 def _cwd(value: str) -> Path:
@@ -405,18 +410,22 @@ class Agent:
         if session is None:
             raise RequestError.invalid_params({"message": "Unknown session"})
         marker = _restored(acp_sessions.marker(session.cwd, session_id))
-        text, files = _prompt_parts(prompt, marker)
+        text, files, typed = _prompt_parts(prompt, marker)
+        cancels = session.cancels
         if session.stop is not None:
             # A cancel and then a prompt is the client steering the turn: it
             # goes on with the prompt, unless it was idle and has ended.
             await self._at_rest(session)
+        if session.cancelled and session.turn is not None:
+            # Too late to steer it: it is being stopped.
+            await asyncio.wait({session.turn})
         if session.turn is not None and not session.turn.done():
             if session.stop is None:
                 raise RequestError.invalid_request({"message": "A prompt is already running for this session"})
             session.stop.cancel()
             session.stop = None
             await session.updates.resume()
-            await session.steers.steer(text, files)
+            await session.steers.steer(text, files, typed)
         else:
             if session.stop is not None:
                 # The turn that cancel was for has ended: its timer is not this turn's.
@@ -427,7 +436,7 @@ class Agent:
             session.cancelled = False
             session.updates = TurnUpdates(self.connection, session_id, session.cwd, session.allowed, self.shows)
             session.steers = TurnInput()
-            session.turn = asyncio.create_task(self._turns(session, session_id, text, files, marker))
+            session.turn = asyncio.create_task(self._turns(session, session_id, text, files, typed, marker))
 
             def ended(turn: asyncio.Task) -> None:
                 held.close()
@@ -435,10 +444,14 @@ class Agent:
                     turn.exception()  # a turn no request is waiting on still ends observed
 
             session.turn.add_done_callback(ended)
+        if session.cancels != cancels:
+            holding = asyncio.create_task(self._hold(session))
+            self._telling.add(holding)
+            holding.add_done_callback(self._telling.discard)
         return await self._follow(session)
 
     async def _turns(self, session: Session, session_id: str, text: str, files: list[str],
-                     marker: Path) -> None:
+                     typed: str, marker: Path) -> None:
         """The turn of ``text`` and ``files``, then one more for each steer no worker took:
         it came after the last tool boundary."""
         from .acp_turn import run_turn
@@ -450,11 +463,11 @@ class Agent:
                 await run_turn(
                     cwd=session.cwd, session_id=session_id, text=text, options=options,
                     mcp_servers=session.mcp_servers, emit=updates.emit, approve=updates.approve,
-                    steers=steers, files=files,
+                    steers=steers, files=files, typed=typed,
                 )
                 if not steers.waiting:
                     return
-                text, files = steers.take_waiting()
+                text, files, typed = steers.take_waiting()
         except asyncio.CancelledError:
             with suppress(Exception):
                 await updates.send_held()
@@ -519,9 +532,13 @@ class Agent:
         and then the prompt: what is running, a tool or a subagent, goes on for
         ACP_STEER_TIMEOUT seconds, and the open prompt request is answered at
         once. With nothing running the turn ends, and then it is answered."""
-        session = self.sessions.get(session_id)
-        if (session is None or session.turn is None or session.turn.done()
-                or session.cancelled or session.stop is not None):
+        if (session := self.sessions.get(session_id)) is not None:
+            session.cancels += 1
+            await self._hold(session)
+
+    async def _hold(self, session: Session) -> None:
+        """Let the session's turn start nothing more, and end it when no prompt comes."""
+        if session.turn is None or session.turn.done() or session.cancelled or session.stop is not None:
             return
         wait = int(settings.knob(run_settings(session.cwd), "ACP_STEER_TIMEOUT"))
         if wait <= 0:

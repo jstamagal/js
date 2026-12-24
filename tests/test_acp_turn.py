@@ -3,8 +3,11 @@
 import asyncio
 import json
 import os
+import queue
 import sys
+import threading
 from pathlib import Path
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -40,13 +43,10 @@ def test_steers_during_worker_attach_arrive_once_in_order():
                 release.set()
                 await attach
         await steers.steer("third")
-        assert received == [
-            {"steer": "first", "files": ["a.txt"]},
-            {"steer": "second", "files": ["b.txt"]},
-            {"steer": "third", "files": []},
-        ]
+        assert [(each["steer"], each["files"]) for each in received] == [
+            ("first", ["a.txt"]), ("second", ["b.txt"]), ("third", [])]
         steers._taken(2)
-        assert steers.take_waiting() == ("third", [])
+        assert steers.take_waiting()[:2] == ("third", [])
 
     asyncio.run(run())
 
@@ -295,6 +295,59 @@ Path("approval-pipe-closed").touch()
     assert (tmp_path / "approval-pipe-closed").is_file()
 
 
+def test_an_answer_reaches_the_call_it_was_given_for(monkeypatch):
+    asked, answers = queue.Queue(), queue.Queue()
+    stream = SimpleNamespace(emit=lambda _kind, **question: asked.put(question))
+    monkeypatch.setattr(headless, "active", stream)
+    client = acp_turn._Client()
+    reader = threading.Thread(target=client.read, args=(iter(answers.get, None),), daemon=True)
+    reader.start()
+
+    def ask(*names):
+        """The calls ``names``, asked for at the same time, and what each was told."""
+        told = {}
+        calls = [threading.Thread(target=lambda name=name: told.update({name: client._ask({"name": name})}), daemon=True)
+                 for name in names]
+        for call in calls:
+            call.start()
+        return told, calls, {(each := asked.get(timeout=5))["call"]["name"]: each for _ in names}
+
+    # Which of the two waits first is chance, so more than once.
+    for order in [("run", "refuse"), ("refuse", "run")] * 20:
+        told, calls, questions = ask("run", "refuse")
+        for name in order:
+            answers.put(json.dumps({"id": questions[name].get("id"), "refusal": "no" if name == "refuse" else None}))
+        for call in calls:
+            call.join(5)
+        assert told == {"run": None, "refuse": "no"}
+
+    told, calls, _ = ask("one", "two")
+    answers.put(None)
+    for call in calls:
+        call.join(5)
+    assert set(told) == {"one", "two"}
+    assert all(told.values())
+
+
+def test_a_worker_that_dies_with_a_question_open_fails_the_turn(tmp_path, monkeypatch):
+    _replace_worker(monkeypatch, """
+import json
+print(json.dumps({"type": "approval", "id": 1, "call": {"name": "read"}}), flush=True)
+raise SystemExit(3)
+""")
+
+    async def nothing(_):
+        await asyncio.Future()
+
+    async def run():
+        async with asyncio.timeout(10):
+            await acp_turn.run_turn(cwd=tmp_path, session_id="session", text="question",
+                                    options=[], mcp_servers={}, emit=nothing, approve=nothing)
+
+    with pytest.raises(acp_turn.TurnError):
+        asyncio.run(run())
+
+
 @pytest.mark.parametrize(("incomplete", "expected"), [
     ("max_output_tokens", "max_tokens"),
     ("content_filter", "refusal"),
@@ -433,6 +486,46 @@ def test_a_subagent_s_calls_end_as_they_went_and_each_reply_is_a_message(tmp_pat
         if isinstance(each, acp.AgentMessageChunk):
             said[each.message_id] = said.get(each.message_id, "") + each.content.text
     assert list(said.values()) == ["It looks.", "It looked."]
+
+
+def test_a_cancel_holds_a_subagent_and_a_steer_lets_it_finish(tmp_path, monkeypatch):
+    cancelled = threading.Event()
+    script = _script(_call("task", tasks=["HELPER, work"], agent_id="do"), ({"content": "It works."}, "stop"),
+                     *[({"content": "Going on."}, "stop")] * 4,
+                     worker=(_call("shell", command="touch one; sleep 0.5"), _call("shell", command="touch two"),
+                             *[({"content": "Worked."}, "stop")] * 2))
+
+    def reply(body, number):
+        # The user's model is writing when the cancel comes.
+        if "HELPER" not in str(body["messages"][1]) and body["messages"][-1]["role"] == "tool":
+            cancelled.wait(20)
+        return script(body, number)
+
+    with model_server(reply) as (base_url, requests):
+        workspace = _workspace(tmp_path, monkeypatch, base_url, "task:eager")
+        one, two = workspace / "one", workspace / "two"
+
+        async def run():
+            agent = acp_agent.Agent([])
+            agent.on_connect(_Client())
+            session = (await agent.new_session(str(workspace))).session_id
+            async with asyncio.timeout(60):
+                turn = asyncio.create_task(agent.prompt(session, _said("have it done")))
+                while not one.exists():
+                    await asyncio.sleep(0.02)
+                await agent.cancel(session)
+                cancelled.set()
+                await turn
+                await asyncio.sleep(1.2)
+                held = not two.exists(), len(requests)
+                await agent.prompt(session, _said("go on"))
+            return held
+
+        held, asked = asyncio.run(run())
+        # Its first call ended in that time, and the model was not asked for its next.
+        assert held
+        assert asked == 3
+        assert two.exists()
 
 
 def test_a_client_with_terminals_and_subagents_is_told_a_commands_output_and_whose_sessions_a_task_started(

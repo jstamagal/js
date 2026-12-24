@@ -14,7 +14,7 @@ from uuid import uuid4
 from acp import schema as acp
 
 from . import headless
-from .acp_turn import DIFF_MAX_CHARS, shown
+from .acp_turn import DIFF_MAX_CHARS, LaterError, shown
 
 NOT_RUN = "Not run: the user stopped the turn"
 TOOL_KINDS = {
@@ -275,7 +275,9 @@ class TurnUpdates:
         # An `on tool_call` handler may have rewritten the arguments since.
         made.fields = {**self.tool_fields(call), "title": self.tool_fields(call)["title"]
                        if key[0] is None or made.session_id != self.session_id else made.fields["title"]}
-        refusal = None if made.fields["name"] in self.allowed else await self._ask(made, self._proposed(call))
+        refusal = await self._ask(made, self._proposed(call))
+        if refusal is NOT_RUN and key[0] is not None:
+            raise LaterError  # a subagent waits for the steer and asks again
         if refusal is not None:
             if key[0] is not None:
                 # The main agent's calls end with their result, a subagent's here.
@@ -290,6 +292,8 @@ class TurnUpdates:
         if self.quiet.is_set():
             return NOT_RUN
         name = made.fields["name"]
+        if name in self.allowed:
+            return None
         asked = asyncio.ensure_future(self.connection.request_permission(
             session_id=made.session_id,
             tool_call=acp.ToolCallUpdate(tool_call_id=made.row, status="pending", content=proposed, **made.fields),

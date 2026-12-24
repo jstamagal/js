@@ -168,7 +168,7 @@ of the REPL too: in T3, **Settings → Providers → js → Native sessions**.
 Deleting one there takes it off the client's list and keeps it in js.
 
 The `/` menu has `/compact`, `/stats`, `/name` and your command files, the `$`
-menu your skills. `$NAME` anywhere in a message loads that skill. Any other
+menu your skills. `$NAME` anywhere in what you type loads that skill. Any other
 REPL command answers that it works in the REPL.
 
 Text, reasoning and tool activity stream into the thread: the diff of an edit,
@@ -177,16 +177,18 @@ subagent does, how full the context is and what it cost, a compaction and a
 retried request.
 When js requests permission for a tool, T3 applies the thread's permission
 mode. A message sent while a turn runs steers it: T3 sends a cancel and then
-the prompt. After a cancel js starts no model call and no tool. A tool or
-subagent that is running goes on, and the prompt joins the turn when the tool
-is done; with no prompt within `ACP_STEER_TIMEOUT` seconds (2) it is stopped.
+the prompt. After a cancel js starts no model call and no tool, a subagent
+neither. A tool that is running goes on, a subagent waits at its next step,
+and the prompt joins the turn when the tool is done and lets the subagents go
+on; with no prompt within `ACP_STEER_TIMEOUT` seconds (2) all of it is stopped.
 When nothing is running the cancel ends the turn, what the model had said so
 far stays in the conversation, and the prompt starts the next one.
 Each turn runs in a fresh
 worker in the session directory. Conversation history and workspace files
 carry across prompts. In-memory shell, terminal and kernel handles last for
-the turn that opened them, and what a command left running ends with it. The ACP input supports text, images and text
-resources.
+the turn that opened them. A process a command started with `&` goes on after
+the turn, a stop and the end of js; stop it yourself. The ACP input supports
+text, images and text resources.
 
 In Zed, add js to `settings.json` and pick it in the agent panel's `+` menu:
 

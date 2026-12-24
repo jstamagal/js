@@ -1,5 +1,6 @@
 import asyncio
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from acp import RequestError
@@ -306,3 +307,36 @@ def test_an_image_in_a_prompt_is_a_file_the_turn_attaches(cached_models, monkeyp
     asyncio.run(scenario())
     assert seen == [("look", [b"image"]), ("", [b"image"])]
 
+
+def test_a_cancel_right_after_the_steer_stops_the_steer(cached_models, monkeypatch):
+    ran = []
+
+    async def run_turn(*, steers, emit, **_):
+        while not steers.holding:
+            await asyncio.sleep(0.01)
+        await asyncio.sleep(0.1)
+        while steers.holding:
+            steers.held.set()
+            await asyncio.sleep(0.01)
+        await asyncio.sleep(0.2)
+        if not steers.holding:
+            ran.append("second")
+
+    async def scenario():
+        monkeypatch.setattr(acp_turn, "run_turn", run_turn)
+        agent = acp_agent.Agent([])
+        agent.on_connect(SimpleNamespace(session_update=AsyncMock()))
+        session = (await agent.new_session(str(cached_models))).session_id
+        first = asyncio.create_task(agent.prompt(session, [TextContentBlock(text="first")]))
+        await asyncio.sleep(0.05)
+        stopping = asyncio.create_task(agent.cancel(session))
+        await asyncio.sleep(0.02)
+        second = asyncio.create_task(agent.prompt(session, [TextContentBlock(text="second")]))
+        await asyncio.sleep(0.02)
+        await agent.cancel(session)
+        await stopping
+        async with asyncio.timeout(10):
+            return (await first).stop_reason, (await second).stop_reason
+
+    assert asyncio.run(scenario()) == ("cancelled", "cancelled")
+    assert ran == []

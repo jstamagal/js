@@ -54,11 +54,16 @@ def test_a_skill_and_a_command_file_the_user_picks_reach_the_model(tmp_path, mon
         command = tmp_path / "profile" / "etc" / "commands" / "review.md"
         command.parent.mkdir(parents=True)
         command.write_text("LOOK AT $ARGUMENTS\n")
-        offered, _answers, _updates = _chat(workspace, "<wrapped>please $haiku</wrapped> about $5", "/review the diff")
+        # A file beside the prompt is not what the user typed.
+        script = acp.EmbeddedResourceContentBlock(type="resource", resource=acp.TextResourceContents(
+            uri="file:///run.sh", text="echo $haiku"))
+        offered, _answers, _updates = _chat(workspace, "<wrapped>please $haiku</wrapped> about $5", "/review the diff",
+                                            [*_said("what does it do?"), script])
     assert {"$haiku", "review"} <= set(offered)
-    first, second = [str(body["messages"][-1]["content"]) for _, body in requests]
+    first, second, third = [str(body["messages"][-1]["content"]) for _, body in requests]
     assert "THREE LINES" in first and "please $haiku</wrapped> about $5" in first
     assert "LOOK AT the diff" in second
+    assert "echo $haiku" in third and "THREE LINES" not in third
 
 
 def test_an_effort_the_client_chose_is_the_one_the_model_is_asked_for(tmp_path, monkeypatch):
