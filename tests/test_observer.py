@@ -189,7 +189,7 @@ def test_a_prompt_run_waits_for_its_observers_and_only_a_flag_is_a_turn(tmp_path
         if system == "WORKER SYSTEM":
             messages.append({"role": "assistant", "content": report})
             return
-        turns.append(messages[-1]["content"])
+        turns.append(dict(messages[-1]))
         messages.append({"role": "assistant", "content": "done"})
         if len(turns) == 1:
             main = kwargs["tool_context"]
@@ -200,9 +200,11 @@ def test_a_prompt_run_waits_for_its_observers_and_only_a_flag_is_a_turn(tmp_path
     worker_chat = _worker_chat(tmp_path)
     assert js(monkeypatch, "-n", "-p", "look") == 0
     assert not observer.pending(runtime.T.STOCK_CONTEXT.task_owner)
-    assert turns[0] == "look" and len(turns) == (2 if wakes else 1)
+    assert turns[0]["content"] == "look" and len(turns) == (2 if wakes else 1)
+    assert "author" not in turns[0]
     if wakes:
-        assert "flag: I said I ran the test suite" in turns[1]
+        assert "flag: I said I ran the test suite" in turns[1]["content"]
+        assert turns[1]["author"] == "js"
 
 
 def test_a_subagent_waits_for_the_observers_of_the_workers_it_started(tmp_path, monkeypatch):

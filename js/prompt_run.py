@@ -445,8 +445,8 @@ class _Run:
             notes = self._task_notes()
             if not notes:
                 continue
-            message = {"role": "user",
-                       "content": snippets.render("background-task-wake" if finished else "board-wake").strip()}
+            message = history_record.js_message(
+                snippets.render("background-task-wake" if finished else "board-wake").strip())
             for note in notes:
                 message = attach.with_note(message, note)
             await self._turn(message, message["content"])
