@@ -44,7 +44,7 @@ EMPTY_UNSET = "unset"    # param deliberately not sent; provider default wins ("
 class SettingSpec:
     """One setting. ``key`` is its name, UPPER_SNAKE (`MODEL`): what the
     settings dict holds it under and the name its `set` takes. Its env var is
-    ``JS_<KEY>`` (`canonical_env_name`)."""
+    ``JS_<KEY>`` (`env_names_for`)."""
 
     key: str
     type: str            # "str" | "int" | "float" | "bool" | "json" | "map"
@@ -402,17 +402,11 @@ def spec_for(name: str) -> SettingSpec | None:
     return SPEC_BY_KEY.get(name) or SPEC_BY_FOLDED.get(spelling.fold(name)) or alias_spec(name)
 
 
-def canonical_env_name(key: str) -> str:
-    """The env var for a setting: ``NAME`` -> ``JS_NAME`` (a dotted display
-    setting ``a.b`` -> ``JS_A_B``)."""
-    return "JS_" + key.upper().replace(".", "_")
-
-
 def env_names_for(spec: SettingSpec) -> tuple[str, ...]:
     """Env vars that feed ``spec``, highest precedence first: ``JS_<KEY>``,
     then ``JS_<KEY>`` in its other spellings (`js.spelling`), then
     ``spec.env``, if any."""
-    names = spelling.spellings(canonical_env_name(spec.key))
+    names = spelling.spellings("JS_" + spec.key)
     if spec.env and spec.env not in names:
         return (*names, spec.env)
     return names
@@ -485,8 +479,6 @@ def _stock() -> _Stock:
     path = PACKAGE_SETTINGS
     if _stock_cache is not None and _stock_cache.path is path:
         return _stock_cache
-    import json
-
     from . import settings_file  # lazy: settings_file imports this module
 
     try:
@@ -499,7 +491,6 @@ def _stock() -> _Stock:
         raise _defaults_error(msgs.DEFAULTS_BROKEN, error=str(exc)) from None
     if layer.unknown:
         raise _defaults_error(msgs.DEFAULTS_BROKEN, error=layer.unknown[0])
-    document = json.loads(text)
     places: dict[str, tuple[str, str]] = {}
     help_text: dict[str, str] = {}
     order: dict[str, int] = {}
@@ -509,13 +500,12 @@ def _stock() -> _Stock:
     def shape_error(where: str) -> BaseException:
         return _defaults_error(msgs.DEFAULTS_BAD_LINE, location=path, error=msgs.DEFAULTS_SHAPE.said(where=where))
 
-    for tab, tab_body in document.items():
+    for tab, tab_body in layer.document.items():
         if tab.startswith("_"):
             continue
         if not isinstance(tab_body, dict) or tab != tab.lower():
             raise shape_error(tab)
         tabs[tab] = str(tab_body.get("_comment", ""))
-        order.setdefault(tab, len(tabs))
         for section, body in tab_body.items():
             if section.startswith("_"):
                 continue
@@ -546,7 +536,7 @@ def package_settings() -> dict:
 def layout_index(key: str) -> int | None:
     """Where setting ``key`` sits in `defaults/settings.json`, counting from
     0; None for no setting."""
-    return _stock().order.get(key) if key in _stock().places else None
+    return _stock().order.get(key)
 
 
 def tabs() -> list[str]:

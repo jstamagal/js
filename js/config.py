@@ -35,9 +35,7 @@ from .paths import validate_agent_id as validate_agent_id
 def _norm_effort(raw: str | None) -> str | None:
     """An effort value as it is sent: the word as typed, without surrounding
     whitespace. Unset or empty is None."""
-    if raw is None:
-        return None
-    return raw.strip() or None
+    return (raw or "").strip() or None
 
 
 # Vision-capable model-name fragments the SDK registry does not cover (proxy-
@@ -58,9 +56,7 @@ _VISION_NAME_ANTI = (
 
 def _vision_by_name(model: str) -> bool:
     name = model.lower()
-    if any(anti in name for anti in _VISION_NAME_ANTI):
-        return False
-    return any(hint in name for hint in _VISION_NAME_HINTS)
+    return any(hint in name for hint in _VISION_NAME_HINTS) and not any(anti in name for anti in _VISION_NAME_ANTI)
 
 
 # Models whose endpoint refused a request for carrying an image, this process.
@@ -266,15 +262,8 @@ class Config(_turn_settings.ConfigSettings):
                                if self.prompt_roots else _paths.stock_agents_dir() / _paths.agent_path(self.agent_id))
         # A key that is not a setting (an old name such as retry_attempts)
         # would be read by nothing; refuse it as `set` does.
-        unknown = _unknown_setting_keys(self.settings)
-        if unknown:
-            raise ValueError(msgs.UNKNOWN_SETTING.said(key=", ".join(unknown)))
-
-
-
-def _unknown_setting_keys(store: dict) -> list[str]:
-    """The keys of ``store`` that are not settings."""
-    return sorted(map(str, store.keys() - _settings.SPEC_BY_KEY.keys()))
+        if unknown := self.settings.keys() - _settings.SPEC_BY_KEY.keys():
+            raise ValueError(msgs.UNKNOWN_SETTING.said(key=", ".join(sorted(map(str, unknown)))))
 
 
 # The chat kind of each start mode a run records (`session_catalog.session_leases`).
@@ -285,12 +274,6 @@ def chat_kind_for(mode: str | None) -> str:
     """The kind a new chat started in ``mode`` is named for; `prompt` when
     the mode is not known."""
     return _MODE_KINDS.get(mode or "", "prompt")
-
-
-def _reserve_session(agent_dir: Path, sessions_dir: Path, kind: str) -> Path:
-    path = _session_store.claim(sessions_dir, kind)
-    _session_store.write_latest(agent_dir, path)
-    return path
 
 
 def derive_session_name(agent_id: str, cwd: Path, caller_key: str) -> str:
@@ -328,14 +311,9 @@ def _existing_tail_match(root: Path, relative_path: Path, resolved_root: Path, f
 
     Only ever resolves to a file that already exists; never creates."""
     parts = relative_path.parts
-    for start in range(first, len(parts)):
-        candidate = root.joinpath(*parts[start:], _session_store.SESSION_FILE)
-        if not _archive.exists(candidate):
-            continue
-        if not _resolved(candidate).is_relative_to(resolved_root):
-            continue
-        return candidate
-    return None
+    candidates = (root.joinpath(*parts[start:], _session_store.SESSION_FILE) for start in range(first, len(parts)))
+    return next((path for path in candidates if _archive.exists(path) and _resolved(path).is_relative_to(resolved_root)),
+                None)
 
 
 def _resolved(session_file: Path) -> Path:
@@ -477,19 +455,14 @@ def _preset_config_paths(sources: InvocationSources, project_dir: Path) -> list[
     wins over the home's and the ones above it. Missing files are simply
     skipped by the loader, so an unused preset is a no-op (the CLI warns when
     a name matches nothing)."""
-    paths: list[Path] = []
-    for raw in sources.presets:
-        name = raw.strip()
-        if not name:
-            continue
-        directories = []
-        if not sources.ignore_global_config and _paths.uses_home(project_dir):
-            directories.append(_paths.home())
-        if not sources.ignore_local_config:
-            directories.extend(_paths.project_dirs(project_dir))
-        for directory in directories:
-            paths.extend((directory / f"settings.{name}.json", directory / f"jsrc.{name}"))
-    return paths
+    names = [name for raw in sources.presets if (name := raw.strip())]
+    if not names:
+        return []
+    reads_home, _chain, dirs = _paths.setup_scopes(project_dir)
+    directories = [*((_paths.home(),) if reads_home and not sources.ignore_global_config else ()),
+                   *(() if sources.ignore_local_config else dirs)]
+    return [directory / file for name in names for directory in directories
+            for file in (f"settings.{name}.json", f"jsrc.{name}")]
 
 
 # This process's command line. The CLI records it once (`set_invocation`);
@@ -574,7 +547,7 @@ def instruction_files_for(project_dir: Path, setup_names: list[str], project_nam
     its `.js/` reads ``setup_names`` too, and the directory itself reads each
     ``project_names`` entry (PROJECT_INSTRUCTION_FILES), the first present
     name of the entry. Nothing above the root is read; outside a repository
-    the chain starts at the farthest `.js/` below `$HOME` (`paths.project_chain`),
+    the chain starts at the farthest `.js/` below `$HOME` (`paths.setup_scopes`),
     and with none only the home is. Under isolation to a project `.js/` the
     home reads nothing."""
     reads_home, chain, dirs = _paths.setup_scopes(project_dir)
@@ -715,7 +688,8 @@ def from_env(
             from .session_catalog import session_leases
 
             chat_kind = chat_kind_for((getattr(session_leases, "start", None) or {}).get("mode"))
-        session_file = _reserve_session(state_dir, sessions_dir, chat_kind)
+        session_file = _session_store.claim(sessions_dir, chat_kind)
+        _session_store.write_latest(state_dir, session_file)
     else:
         session_file = Path(os.devnull)
 

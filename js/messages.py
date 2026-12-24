@@ -65,7 +65,7 @@ class Message:
         Operator /fset formats retain their own wording.
         """
         replacements = {}
-        for label, actions in _HINT_ACTIONS.get(self.name, {}).items():
+        for label, actions in _HINT_ACTIONS[self.name].items():
             if any(keymap.get(action, ()) != defaults.get(action, ()) for action in actions):
                 sequences = dict.fromkeys(seq for action in actions for seq in keymap.get(action, ()))
                 replacements[label] = "/".join(describe_keys(seq) for seq in sequences) or KEY_UNBOUND
@@ -105,12 +105,12 @@ class Message:
 
     def format(self) -> str:
         """The entry's /fset format: the one set, else `default_format`."""
-        if self.key_labels:
-            labels = {label: fset.escape(text) for label, text in self.key_labels}
-            found = fset.lookup(self.name, transform_default=lambda text: _replace_key_labels(text, labels)) if self.name else None
-        else:
-            found = fset.lookup(self.name) if self.name else None
-        return self.default_format() if found is None else found
+        found = fset.lookup(self.name) if self.name else None
+        if found is None:
+            return self.default_format()
+        if self.key_labels and self.name not in fset.overrides():
+            return _replace_key_labels(found, {label: fset.escape(text) for label, text in self.key_labels})
+        return found
 
     def runs(self, **fields: Any) -> list[fset.Run]:
         """The message through its /fset format as colour runs (`js.fset.runs`).
@@ -263,8 +263,7 @@ def line_for(message: Message, /, *, file: Any = None, **fields: Any) -> str:
 
 def say(message: Message, /, *, file: Any = None, flush: bool = False, **fields: Any) -> None:
     """Print `message` to stdout, or to `file`."""
-    stream = file if file is not None else sys.stdout
-    print(line_for(message, file=stream, **fields), file=stream, flush=flush)
+    print(line_for(message, file=file, **fields), file=file, flush=flush)
 
 
 def words_of(text: str) -> str:
@@ -797,15 +796,6 @@ ALIAS_TOO_DEEP = Message("alias {name}: expands more than {max} aliases deep, so
 ALIAS_UNKNOWN_COMMAND = Message("alias {name}: unknown command {verb}")
 KEY_UNBOUND = "unbound"
 _HINT_ACTIONS = {
-    "TURN_RUNNING": {"^C": ("interrupt",)},
-    "PICKER_KEYS": {"↑↓/jk": ("up", "down"), "pgup/pgdn": ("page_up", "page_down"),
-                    "/": ("search",), "enter": ("choose",), "q/esc": ("quit",)},
-    "PICKER_KEYS_CHECKLIST": {"↑↓/jk": ("up", "down"), "/": ("search",), "space": ("toggle",),
-                              "a": ("all",), "n": ("none",), "enter": ("choose",), "q": ("quit",)},
-    "PICKER_KEYS_CHECKLIST_EDIT": {"↑↓/jk": ("up", "down"), "/": ("search",), "space": ("toggle",),
-                                   "a": ("all",), "n": ("none",), "e": ("edit",),
-                                   "enter": ("choose",), "q": ("quit",)},
-    "PICKER_KEYS_SEARCH": {"enter": ("choose",), "esc": ("back",)},
     "PICK_HELP": {"tab": ("focus",), "↑↓": ("up", "down"), "enter": ("choose",),
                   "f": ("fetch",), "esc/q": ("quit",)},
     "SKILLS_KEYS": {"space": ("toggle",), "enter": ("choose",), "/": ("search",), "esc": ("back",)},

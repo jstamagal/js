@@ -155,12 +155,7 @@ def parse_line(line: str) -> tuple[str, str] | None:
 def read_file(path: Path) -> dict[str, str]:
     """The entries an fset file sets: `fset NAME value` lines; `#` comments and
     blank lines are skipped."""
-    entries: dict[str, str] = {}
-    for line in path.read_text(encoding="utf-8").splitlines():
-        parsed = parse_line(line)
-        if parsed is not None:
-            entries[parsed[0]] = parsed[1]
-    return entries
+    return dict(filter(None, map(parse_line, path.read_text(encoding="utf-8").splitlines())))
 
 
 def _entries(path: Path) -> dict[str, str]:
@@ -250,7 +245,7 @@ def _layers() -> tuple[dict[str, str], dict[str, str]]:
     return last[2]
 
 
-def lookup(name: str, *, transform_default=None, layers: tuple[dict[str, str], dict[str, str]] | None = None) -> str | None:
+def lookup(name: str, *, layers: tuple[dict[str, str], dict[str, str]] | None = None) -> str | None:
     """Entry ``name``'s value: the operator's, the theme's, else the default;
     None when none of them sets it. ``layers`` is a `_layers()` already read."""
     if name in _overrides:
@@ -260,8 +255,7 @@ def lookup(name: str, *, transform_default=None, layers: tuple[dict[str, str], d
     theme, stock = layers or _layers()
     if name in theme:
         return theme[name]
-    value = stock.get(name)
-    return transform_default(value) if value is not None and transform_default is not None else value
+    return stock.get(name)
 
 
 def entry_value(name: str) -> str | None:

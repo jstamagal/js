@@ -65,8 +65,10 @@ class Layer:
     """What one settings file sets: ``settings``, a store as every one is,
     value by setting, None for a `null`; ``fset``, the
     /fset entries, None for one the file clears; ``unknown``, a line for each
-    name in it that js does not have, which sets nothing."""
+    name in it that js does not have, which sets nothing; ``document``, the
+    JSON object as it is, comments and all."""
 
+    document: dict = field(default_factory=dict)
     settings: dict = field(default_factory=dict)
     fset: dict[str, str | None] = field(default_factory=dict)
     unknown: list[str] = field(default_factory=list)
@@ -163,7 +165,7 @@ def parse(text: str, path: Path) -> Layer:
             location=_location(where, text, key), key=key)) from None
     if not isinstance(data, dict):
         raise SettingsFileError(msgs.SETTINGS_FILE_NOT_OBJECT.said(location=where))
-    layer = Layer()
+    layer = Layer(data)
     _read_section(data, layer, text, where)
     return layer
 
@@ -430,8 +432,7 @@ def load_document(path: Path) -> dict:
     if not Path(path).exists():
         return {SECTION_COMMENT: msgs.SETTINGS_FILE_NEW_COMMENT.words()}
     text = Path(path).read_text(encoding="utf-8-sig")
-    parse(text, Path(path))
-    return json.loads(text)
+    return parse(text, Path(path)).document
 
 
 @contextmanager

@@ -82,8 +82,7 @@ def backup_name(home: Path, tarballs: Path | None = None, today: datetime.date |
     stamp = (today or datetime.date.today()).isoformat()
     candidate = home.with_name(f"{home.name}-{stamp}")
     number = 1
-    while any(path.exists() or path.is_symlink()
-              for path in (candidate, tarball_name(candidate, tarballs or home.parent))):
+    while any(map(os.path.lexists, (candidate, tarball_name(candidate, tarballs or home.parent)))):
         number += 1
         candidate = home.with_name(f"{home.name}-{stamp}-{number}")
     return candidate

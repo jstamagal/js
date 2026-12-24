@@ -21,45 +21,22 @@ from . import atomic, config, paranoid, paths as _paths, settings as _settings
 
 FILENAME = ".env"
 
-_ESCAPES = {'"': '"', "\\": "\\", "/": "/", "b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t"}
+# The quoted value a text starts with: up to the first quote with nothing but
+# a comment after it, one between double quotes not escaped.
+_SINGLE_QUOTED = re.compile(r"'(.*?)'(?=\s*(?:#|\Z))", re.DOTALL)
+_DOUBLE_QUOTED = re.compile(r'"((?:\\["\\/bfnrt]|[^"]|"(?!\s*(?:#|\Z)))*+)"')
+_ESCAPE = re.compile(r'\\(?:(["\\/])|([bfnrt])|u([0-9A-Fa-f]{4}))')
+_CONTROLS = {"b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t"}
 
 
-def _closes(tail: str) -> bool:
-    """Whether a quote with ``tail`` after it ends the value: nothing or a comment follows."""
-    tail = tail.lstrip()
-    return not tail or tail.startswith("#")
-
-
-def _double_quoted(quoted: str) -> str | None:
-    """The value of ``quoted``, which starts with a double quote, up to the
-    first unescaped quote with nothing but a comment after it; None when
-    there is none. JSON's escapes are decoded (`\\uXXXX` with four hex digits,
-    a surrogate pair as one character); any other backslash, and any other
-    character, is kept as it is. Raises ValueError when the value holds NUL
-    or a lone surrogate, which no environment variable can."""
-    out: list[str] = []
-    index = 1
-    while index < len(quoted):
-        char = quoted[index]
-        if char == '"' and _closes(quoted[index + 1:]):
-            break
-        if char == "\\" and index + 1 < len(quoted):
-            follower = quoted[index + 1]
-            if follower in _ESCAPES:
-                out.append(_ESCAPES[follower])
-                index += 2
-                continue
-            digits = quoted[index + 2:index + 6]
-            if follower == "u" and re.fullmatch(r"[0-9A-Fa-f]{4}", digits):
-                out.append(chr(int(digits, 16)))
-                index += 6
-                continue
-        out.append(char)
-        index += 1
-    else:
-        return None
+def _unescaped(text: str) -> str:
+    """``text`` with JSON's escapes decoded (`\\uXXXX` with four hex digits, a
+    surrogate pair as one character); any other backslash is kept as it is.
+    Raises ValueError when that gives NUL or a lone surrogate, which no
+    environment variable can hold."""
+    decoded = _ESCAPE.sub(lambda m: m[1] or _CONTROLS.get(m[2]) or chr(int(m[3], 16)), text)
     # A \uD83D\uDE00 pair becomes one character; a lone surrogate raises.
-    decoded = "".join(out).encode("utf-16", "surrogatepass").decode("utf-16")
+    decoded = decoded.encode("utf-16", "surrogatepass").decode("utf-16")
     if "\0" in decoded:
         raise ValueError("NUL in a .env value")
     return decoded
@@ -71,14 +48,10 @@ def _unquote(value: str) -> str:
     unquoted text. Raises ValueError for a double-quoted value no
     environment variable can hold."""
     quoted = value.lstrip()
-    if quoted.startswith('"'):
-        decoded = _double_quoted(quoted)
-        if decoded is not None:
-            return decoded
-    elif quoted.startswith("'"):
-        for index in range(1, len(quoted)):
-            if quoted[index] == "'" and _closes(quoted[index + 1:]):
-                return quoted[1:index]
+    if found := _DOUBLE_QUOTED.match(quoted):
+        return _unescaped(found[1])
+    if found := _SINGLE_QUOTED.match(quoted):
+        return found[1]
     # Unquoted values stop at a whitespace-separated comment.
     return re.split(r"\s+#", value, maxsplit=1)[0].strip()
 

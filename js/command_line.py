@@ -52,18 +52,17 @@ def take_pieces(argv: list[str]) -> tuple[list[str], list[Piece]]:
         if word == "--":
             rest += argv[index:]
             break
+        index += 1
         found = PIECE.fullmatch(word)
         if found is None:
             rest.append(word)
-            index += 1
             continue
         kind, order = found.group(1), int(found.group(2))
-        following = argv[index + 1] if index + 1 < len(argv) else None
-        if following is not None and (following == "-" or not following.startswith("-")):
-            value, index = following, index + 2
+        value = argv[index] if index < len(argv) else "--"
+        if value == "-" or not value.startswith("-"):
+            index += 1
         elif kind == "p":
-            # Like -p alone: the text is stdin.
-            value, index = "-", index + 1
+            value = "-"  # Like -p alone: the text is stdin.
         else:
             raise ValueError(msgs.PIECE_NEEDS_FILE.text(option=word))
         pieces.append(Piece(kind, order, value))
@@ -341,10 +340,7 @@ def argv(*given: tuple[str, Any]) -> list[str]:
 def flag(dest: str) -> str:
     """The option that sets parser destination `dest`: its long form when it
     has one."""
-    for action in parser()._actions:
-        if action.dest == dest and action.option_strings:
-            return action.option_strings[-1]
-    raise KeyError(dest)
+    return next(action.option_strings[-1] for action in parser()._actions if action.dest == dest)
 
 
 def options_argv(options: Any) -> list[str]:

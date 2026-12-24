@@ -70,7 +70,7 @@ def test_layers_below_the_border_still_stack(mono):
 def test_a_border_cuts_off_the_layers_above_it(mono):
     root, package = mono
     _write(package / ".isolate")
-    assert paths.project_chain(package) == (package,)
+    assert paths.setup_scopes(package)[1] == (package,)
     assert paths.project_dirs(package) == (package / ".js",)
 
 
@@ -196,7 +196,7 @@ def test_isolate_preserves_a_nearer_marker(tmp_path, parent_layer):
     paths.configure_isolate(True)
 
     assert paths.isolation(project) == paths.Isolation(project, marker)
-    assert paths.project_chain(project) == (project,)
+    assert paths.setup_scopes(project)[1] == (project,)
     assert not paths.uses_home(project)
 
 

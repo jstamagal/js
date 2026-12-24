@@ -298,28 +298,25 @@ def fset_command(arg: str, *, said: bool = True, columns: int | None = None) -> 
     name = name.upper()
     if not name:
         return CommandResult(handled=True, lines=fset_rows())
-    if name.startswith("-") and len(name) > 1:
-        entry = _fset.name_for(name[1:])
-        if entry is None:
-            return CommandResult(handled=True, error=msgs.FSET_UNKNOWN.said(name=name[1:]))
-        changed = _fset.unset_entry(entry)
-        return CommandResult(handled=True, changed=changed, lines=fset_rows(entry) if said else [])
-    if not value:
-        rows = fset_rows(name)
-        if not rows:
-            return CommandResult(handled=True, error=msgs.FSET_UNKNOWN.said(name=name))
-        if (entry := _fset.name_for(name)) is not None:
-            rows += _choice_lines(setting_choices.fset_listing(
-                entry, current=_fset.lookup(entry) or "", width=_listing_width(columns)))
-        return CommandResult(handled=True, lines=rows)
+    clear = name.startswith("-") and len(name) > 1
+    name = name[1:] if clear else name
     entry = _fset.name_for(name)
-    if entry is None:
+    if entry is None and (clear or value):
         return CommandResult(handled=True, error=msgs.FSET_UNKNOWN.said(name=name))
-    name = entry
-    error = _fset.set_entry(name, jsrc_line.from_line_literal(value))
-    if error is not None:
-        return CommandResult(handled=True, error=msgs.FSET_REFUSED.said(name=name, error=error))
-    return CommandResult(handled=True, changed=True, lines=fset_rows(name) if said else [])
+    if clear:
+        return CommandResult(handled=True, changed=_fset.unset_entry(entry), lines=fset_rows(entry) if said else [])
+    if value:
+        error = _fset.set_entry(entry, jsrc_line.from_line_literal(value))
+        if error is not None:
+            return CommandResult(handled=True, error=msgs.FSET_REFUSED.said(name=entry, error=error))
+        return CommandResult(handled=True, changed=True, lines=fset_rows(entry) if said else [])
+    rows = fset_rows(name)
+    if not rows:
+        return CommandResult(handled=True, error=msgs.FSET_UNKNOWN.said(name=name))
+    if entry is not None:
+        rows += _choice_lines(setting_choices.fset_listing(
+            entry, current=_fset.lookup(entry) or "", width=_listing_width(columns)))
+    return CommandResult(handled=True, lines=rows)
 
 
 # ---------------------------------------------------------------------------
