@@ -5,7 +5,7 @@ once to an absolute directory. Project `.js/` directories (laid out as below)
 stay with their project: each one from the project root (`project_root`)
 down to the working directory is a layer over the home, the nearest winning.
 Outside a git repository each `.js/` from the working directory up to, not
-including, `$HOME` is one (`project_chain`). A `.isolate` marker is a border: no
+including, `$HOME` is one (`setup_scopes`). A `.isolate` marker is a border: no
 layer above it is read, the home included (`isolation`).
 
 The home is laid out like a Unix filesystem:
@@ -133,7 +133,7 @@ def home_named() -> bool:
 
 def custom_home() -> bool:
     """Whether this profile is separate from the operator's default profile."""
-    return home() != (default_home()).resolve(strict=False)
+    return home() != default_home().resolve(strict=False)
 
 
 def gitdir_of(marker: Path) -> Path | None:
@@ -372,15 +372,6 @@ def uses_home(cwd: Path | None = None) -> bool:
     return isolation(cwd) is None
 
 
-def project_chain(cwd: Path | None = None) -> tuple[Path, ...]:
-    """Every directory from the project root down to ``cwd`` (default: here),
-    root first. Under isolation it starts at the border directory. Outside
-    any repository it starts at the farthest directory at or above ``cwd``,
-    below `$HOME` (`_dirs_with`), that holds a project `.js/`, and is empty
-    when none does."""
-    return setup_scopes(cwd)[1]
-
-
 def project_dirs(cwd: Path | None = None) -> tuple[Path, ...]:
     """Each project `.js/` from the root down to ``cwd``, lowest first, that
     exists. A `.js/` that is the home (or, under another profile or another
@@ -389,8 +380,12 @@ def project_dirs(cwd: Path | None = None) -> tuple[Path, ...]:
 
 
 def setup_scopes(cwd: Path | None = None) -> tuple[bool, tuple[Path, ...], tuple[Path, ...]]:
-    """`uses_home`, `project_chain` and `project_dirs` of ``cwd``, from one
-    walk up the tree."""
+    """`uses_home`, the project chain and `project_dirs` of ``cwd``, from one
+    walk up the tree. The chain is every directory from the project root down
+    to ``cwd`` (default: here), root first. Under isolation it starts at the
+    border directory. Outside any repository it starts at the farthest
+    directory at or above ``cwd``, below `$HOME` (`_dirs_with`), that holds a
+    project `.js/`, and is empty when none does."""
     current = _here(cwd)
     found = isolation(current)
     root = _git_root(current) if found is None else found.directory
@@ -732,11 +727,11 @@ def global_toolbox_dir() -> Path:
     return home() / BIN_REL
 
 
-def old_shape_layers(cwd: Path | None = None) -> tuple[Path, ...]:
-    """Each project `.js/` around ``cwd`` still in the shape before `etc/`
+def old_shape_layers() -> tuple[Path, ...]:
+    """Each project `.js/` around the working directory still in the shape before `etc/`
     and `lib/`: a real directory `agents/`, `skills/`, `commands/` or
     `toolbox/` at its top. js does not read those."""
-    return tuple(directory for directory in project_dirs(cwd)
+    return tuple(directory for directory in project_dirs()
                  if any((directory / name).is_dir() and not (directory / name).is_symlink()
                         for name in OLD_LAYER_DIRS))
 
@@ -747,7 +742,7 @@ def make_layer_links(layer: Path) -> list[str]:
     made = []
     for name, target in LAYER_LINKS:
         link = layer / name
-        if link.exists() or link.is_symlink():
+        if os.path.lexists(link):
             continue
         try:
             link.symlink_to(target, target_is_directory=True)

@@ -123,12 +123,11 @@ class _Report:
     def say(self) -> None:
         if not self.made:
             msgs.say(msgs.INIT_NOTHING_MADE, directory=self.directory, kept=", ".join(self.kept))
-            return
-        if not self.kept:
+        elif not self.kept:
             msgs.say(msgs.INIT_MADE, made=", ".join(self.made), directory=self.directory)
-            return
-        msgs.say(msgs.INIT_MADE_LEFT_ALONE, made=", ".join(self.made), directory=self.directory,
-                 kept=", ".join(self.kept))
+        else:
+            msgs.say(msgs.INIT_MADE_LEFT_ALONE, made=", ".join(self.made), directory=self.directory,
+                     kept=", ".join(self.kept))
 
 
 def _skeleton(report: _Report) -> None:

@@ -287,7 +287,7 @@ class KeysView(ListView):
 
         def clear() -> None:
             try:
-                dotenv.unset(self.app.env_file, row.name)
+                dotenv.set_value(self.app.env_file, row.name, None)
             except OSError as exc:
                 self.app.say(msgs.LOGIN_FAILED.text(error=exc), "bad")
                 return

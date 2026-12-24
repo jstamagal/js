@@ -46,7 +46,7 @@ def test_outside_a_repository_every_js_up_to_home_is_a_layer(tmp_path):
     _write(project / ".js" / "jsrc", "set BANNER project\nset EFFORT high\n")
     _write(work / ".js" / "jsrc", "set BANNER work\n")
     assert paths.project_root(work) is None
-    assert paths.project_chain(work) == (project, project / "shots", work)
+    assert paths.setup_scopes(work)[1] == (project, project / "shots", work)
     assert paths.project_dirs(work) == (project / ".js", work / ".js")
     assert paths.project_dirs(project) == (project / ".js",)
     values = run_settings(work)
@@ -56,7 +56,7 @@ def test_outside_a_repository_every_js_up_to_home_is_a_layer(tmp_path):
 def test_outside_a_repository_a_directory_with_no_js_above_it_has_no_layer(tmp_path):
     work = tmp_path / "loose"
     work.mkdir()
-    assert paths.project_chain(work) == () and paths.project_dirs(work) == ()
+    assert paths.setup_scopes(work)[1] == () and paths.project_dirs(work) == ()
 
 
 def test_the_accounts_own_js_is_no_project_layer_under_a_moved_home(tmp_path, monkeypatch):
@@ -72,7 +72,7 @@ def test_the_accounts_own_js_is_no_project_layer_under_a_moved_home(tmp_path, mo
     monkeypatch.setenv("HOME", str(user))
     case = work / "agent" / "0"
     case.mkdir(parents=True)
-    assert paths.project_chain(case) == () and paths.project_dirs(case) == ()
+    assert paths.setup_scopes(case)[1] == () and paths.project_dirs(case) == ()
     assert account / ".js" not in paths.layers(case)
     (work / "agent" / ".js").mkdir()
     assert paths.project_dirs(case) == (work / "agent" / ".js",)
@@ -93,7 +93,7 @@ def test_chain_runs_from_the_root_down_to_the_working_directory(mono):
     for directory in (root, package):
         (directory / ".js").mkdir()
     assert paths.project_root(package) == root.resolve()
-    assert paths.project_chain(package) == (root, root / "packages", package)
+    assert paths.setup_scopes(package)[1] == (root, root / "packages", package)
     assert paths.project_dirs(package) == (root / ".js", package / ".js")
 
 

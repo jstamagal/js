@@ -1,4 +1,4 @@
-"""`dotenv.set_value` and `dotenv.unset`: one name's line changes in place,
+"""`dotenv.set_value`: one name's line changes in place or goes,
 every other line stays, and the file is left mode 600."""
 
 from __future__ import annotations
@@ -73,7 +73,7 @@ def test_unset_takes_every_line_of_the_name_out(tmp_path):
     env.write_text(BEFORE + "TAVILY_API_KEY=again\n")
     env.chmod(0o644)
 
-    assert dotenv.unset(env, "TAVILY_API_KEY") is True
+    assert dotenv.set_value(env, "TAVILY_API_KEY", None) is True
 
     assert env.read_text() == "# keys for js\n\nexport EXA_API_KEY='exa' # inline\nOTHER=1\n"
     assert _mode(env) == 0o600
@@ -83,7 +83,7 @@ def test_unset_of_a_name_not_there_changes_nothing(tmp_path):
     env = tmp_path / ".env"
     env.write_text(BEFORE)
 
-    assert dotenv.unset(env, "NOPE") is False
+    assert dotenv.set_value(env, "NOPE", None) is False
     assert env.read_text() == BEFORE
-    assert dotenv.unset(tmp_path / "missing.env", "NOPE") is False
+    assert dotenv.set_value(tmp_path / "missing.env", "NOPE", None) is False
     assert not (tmp_path / "missing.env").exists()

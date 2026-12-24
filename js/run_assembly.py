@@ -89,14 +89,8 @@ class SettledRun:
 
     def turn_kwargs(self, **more: Any) -> dict[str, Any]:
         """The `runtime.run_turn_async` arguments for this run, with ``more`` on top."""
-        kwargs: dict[str, Any] = {
-            "tool_registry": self.registry,
-            "sampling": login_defaults.sampling(self.config),
-        }
-        if self.effort is not None:
-            kwargs["reasoning_effort_override"] = self.effort
-        kwargs.update(more)
-        return kwargs
+        effort = {} if self.effort is None else {"reasoning_effort_override": self.effort}
+        return {"tool_registry": self.registry, "sampling": login_defaults.sampling(self.config), **effort, **more}
 
 
 def registry_for(cfg: Any) -> Any:
@@ -493,13 +487,6 @@ def from_env(
 
 def _held_elsewhere(session: str | None) -> int | None:
     """The pid of another process holding the existing chat ``session`` (or
-    `JS_SESSION`) names, as `config.from_env` resolves it; None when it names
-    none or no other process holds it."""
-    session = session or os.environ.get("JS_SESSION")
-    if not session:
-        return None
-    try:
-        path = config.locate_session_file(session_store.project_folder(Path.cwd()), session, start=Path.cwd())
-    except ValueError:
-        return None
-    return session_catalog.holder(path) if path.is_file() else None
+    `JS_SESSION`) names; None when it names none or no other process holds it."""
+    path = _existing(session)
+    return session_catalog.holder(path) if path is not None and path.is_file() else None

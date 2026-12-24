@@ -154,12 +154,7 @@ def parse_line(line: str) -> tuple[str, str] | None:
 def read_file(path: Path) -> dict[str, str]:
     """The entries an fset file sets: `fset NAME value` lines; `#` comments and
     blank lines are skipped."""
-    entries: dict[str, str] = {}
-    for line in path.read_text(encoding="utf-8").splitlines():
-        parsed = parse_line(line)
-        if parsed is not None:
-            entries[parsed[0]] = parsed[1]
-    return entries
+    return dict(filter(None, map(parse_line, path.read_text(encoding="utf-8").splitlines())))
 
 
 def _entries(path: Path) -> dict[str, str]:
@@ -188,7 +183,6 @@ def theme_path(name: str) -> Path | None:
     if not name or "/" in name or name in {".", ".."}:
         return None
     return paths.find(Path("themes") / name)
-
 
 
 def theme_entries(name: str) -> dict[str, str]:
@@ -250,7 +244,7 @@ def _layers() -> tuple[dict[str, str], dict[str, str]]:
     return last[2]
 
 
-def lookup(name: str, *, transform_default=None, layers: tuple[dict[str, str], dict[str, str]] | None = None) -> str | None:
+def lookup(name: str, *, layers: tuple[dict[str, str], dict[str, str]] | None = None) -> str | None:
     """Entry ``name``'s value: the operator's, the theme's, else the default;
     None when none of them sets it. ``layers`` is a `_layers()` already read."""
     if name in _overrides:
@@ -260,8 +254,7 @@ def lookup(name: str, *, transform_default=None, layers: tuple[dict[str, str], d
     theme, stock = layers or _layers()
     if name in theme:
         return theme[name]
-    value = stock.get(name)
-    return transform_default(value) if value is not None and transform_default is not None else value
+    return stock.get(name)
 
 
 def entry_value(name: str) -> str | None:
@@ -534,16 +527,7 @@ Word = str | list[Run]
 
 def _split_word(value: Word) -> list[Word]:
     """``value`` cut at each single space into words."""
-    if isinstance(value, str):
-        return value.split(" ")
-    words: list[Word] = [[]]
-    for colour, text in value:
-        for index, piece in enumerate(text.split(" ")):
-            if index:
-                words.append([])
-            if piece:
-                words[-1].append((colour, piece))
-    return words
+    return value.split(" ") if isinstance(value, str) else split_lines(value, " ")
 
 
 def words(fields: list[Word]) -> list[Word]:
@@ -676,11 +660,11 @@ def colour_on() -> bool:
     return not os.environ.get("NO_COLOR")
 
 
-def split_lines(parts: list[Run]) -> list[list[Run]]:
-    """Runs cut at each newline into the runs of each line."""
+def split_lines(parts: list[Run], at: str = "\n") -> list[list[Run]]:
+    """Runs cut at each newline, or each ``at``, into the runs of each line."""
     lines: list[list[Run]] = [[]]
     for colour, text in parts:
-        for index, piece in enumerate(text.split("\n")):
+        for index, piece in enumerate(text.split(at)):
             if index:
                 lines.append([])
             if piece:
