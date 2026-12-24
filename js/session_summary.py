@@ -35,13 +35,12 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import sys
 import time
 from collections import Counter
 from dataclasses import dataclass, field, fields
 from pathlib import Path
-from typing import IO, Any
+from typing import Any
 
 from . import (
     fset,
@@ -138,50 +137,25 @@ class Summary:
 
 # --- reading the records ----------------------------------------------------------
 
-_HEAD = re.compile(rb'\{"id":"[^"]*","parent":(?:null|"[^"]*"),"kind":"([^"]*)",(?:"version":\d+,)?"ts":(\d+(?:\.\d+)?),')
-_OF_A_RUN = ("message", usage_mod.RECORD_KIND)
-
-
 def _records(path: Path, since: float) -> tuple[bool, list[dict]]:
     """Whether the chat has messages or calls from before ``since``, and its
-    records from the first one stamped since then on. Those ahead of it are
-    told by the head of their line: a run in a long chat reads its own part.
-    The messages a clearing saved again are not among them."""
-    earlier, start = False, 0
+    records, less the messages each clearing of old tool results saved again.
+    Those are one write: the mark that takes them back, then the first result
+    it cleared, then every message after it."""
+    records: list[dict] = []
+    rolled_back = again = False
     try:
         with open(path, "rb") as stream:
-            for line in stream:
-                if (head := _HEAD.match(line)) is None or (ts := float(head[2])) >= since:
-                    break
-                earlier = earlier or (ts > 0 and head[1].decode() in _OF_A_RUN)
-                start += len(line)
-            records = _first_saved(stream, start)
+            for _, _, record in session_store.records(stream):
+                if record is None:
+                    continue
+                again = again and record.get("kind") == "message" or rolled_back and _cleared(record)
+                if not again:
+                    records.append(record)
+                rolled_back = str(record.get("marker")).startswith("rollback_to:")
     except OSError:
         return False, []
-    return earlier or any((_ts(r) or since) < since for r in records if r.get("kind") in _OF_A_RUN), records
-
-
-def _first_saved(stream: IO[bytes], start: int) -> list[dict]:
-    """The records from the byte ``start`` on, less the messages each clearing
-    of old tool results saved again. Those are one write: the mark that takes
-    them back, then the first result it cleared, then every message after it."""
-    records: list[dict] = []
-    while True:
-        rolled_back = False
-        for end, _, record in session_store.records(stream, start):
-            if record is None:
-                continue
-            if rolled_back and _cleared(record):
-                break
-            records.append(record)
-            rolled_back = str(record.get("marker")).startswith("rollback_to:")
-        else:
-            return records
-        stream.seek(start := end)
-        for line in stream:
-            if (head := _HEAD.match(line)) is None or head[1] != b"message":
-                break
-            start += len(line)
+    return any((_ts(r) or since) < since for r in records if r.get("kind") in ("message", usage_mod.RECORD_KIND)), records
 
 
 def _cleared(record: dict) -> bool:
