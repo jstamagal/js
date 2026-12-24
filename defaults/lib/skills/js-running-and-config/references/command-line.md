@@ -109,7 +109,6 @@ name for this run).
 | `--session-key KEY` | Stable chat `derived-<sha256(agent, cwd, KEY)>`. |
 | `-n`, `--no-save` | No chat is saved, so it cannot be resumed. stderr says `Session not saved. Resume unavailable.` |
 | `--last` | This agent's most recently started session. |
-| `--list-sessions` | Requires `--json`. |
 
 ### CONFIG
 | Option | Meaning |
@@ -163,6 +162,7 @@ REPL runs the same table as `/NAME ...`.
 | `js auth` | Logins: `login [NAME]` (flags: no screen; none: the login screen, needs a TTY), `logout NAME`, `list`, `models NAME`. | `js auth login deepseek --api-key-env VAR --test`; `js auth list --json`. |
 | `js providers` | Every provider js knows and where its key comes from: `login`, `env`, `registry`, `custom`. | `js providers [--json]`. |
 | `js agents` | The agent catalog: each agent's kind, layer, description and problems, grouped by namespace; FILTER takes kinds and health words, `NS/` and globs. `show NAME` prints one: files, model, tools, problems, notes. `new NAME` makes `<home>/etc/agents/NAME/` with an empty `01-prompt.md`; `-t "*:ban, tool glob*, tool:lazy"` (agent.yaml's entries, commas or spaces, bare = `:eager`), `-m`, `-r`, `--max-tokens`, `--secondary-model`, `--kind`, `--description` set agent.yaml keys, `-p` the prompt, `-j JSON` all of it as one object. | `js agents subagent,healthy`; `js agents --json` gives `{"agents": [...]}`; `js agents show defaultagent [--json]`. |
+| `js sessions` | The saved chats. `[WORD...]` lists them (the picker's query language: words, `today`, `'>10'`, `agent:NAME`, `dir:PATH`, `mode:MODE`), `show NAME`, `rename NAME TITLE`, `search [WORD...]` the picker (needs a TTY). | `js sessions week compaction`; `js sessions --json` is every chat. |
 | `js init` | In a project: `git init` if needed, then `.js/` skeleton (`jsrc`, `etc/agents`, `etc/commands`, `lib/skills`, `bin`, links); `--full` adds README, MIT LICENSE, .gitignore. In the home: missing dirs and an empty `jsrc`; `-b` moves the home aside, `-a [DIR]` also tars and verifies it. | Never overwrites. `js --home X init` always means the home; for a project with a test home use `JS_HOME=X js init`. Refused in `$HOME` itself. |
 | `js rotate` | Move sessions and logs older than AGE (`ROTATE_AGE`, stock `30d`) to `<home>/var/archive`, compressed; they stay listable and resume restores them. | `js rotate [--dry-run] [--restore [SESSION]] [AGE]`. Refuses an old-layout home. |
 | `js cleanup` | Archive old work in the agent workspaces (`<home>/home/<agent>`, or `CLEANUP_DIRS`, or DIR args) on a clock; a jailed `util/cleanup` agent describes what moved. | `js cleanup [--dry-run] [--no-model] [-m M] [-r R] [DIR…]`. |

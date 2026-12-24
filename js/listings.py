@@ -1,4 +1,4 @@
-"""The `--list-*` printers: sessions, agents and models, as text or JSON."""
+"""`js --list-models`, as text or JSON."""
 
 from __future__ import annotations
 
@@ -8,42 +8,17 @@ import fnmatch
 import json
 import operator
 import re
-import sys
 from collections.abc import Callable
 
 from . import (
     logins,
     messages as msgs,
     model_metadata,
-    paths as _paths,
     providers,
-    session_binary,
-    session_index,
 )
 from .config import (
     Config,
 )
-
-
-def run_list_sessions(args: argparse.Namespace) -> int:
-    """`js --list-sessions --json`. It names no session and runs nothing, so a
-    prompt, session, agent or other mode beside it exits 2."""
-    ambiguous = any(
-        (
-            args.prompt is not None,
-            args.session is not None,
-            args.session_key is not None,
-            args.agent is not None,
-            args.commit,
-            args.compact is not None,
-            args.bench is not None,
-            args.target is not None,
-        )
-    )
-    if ambiguous:
-        msgs.warn(msgs.LIST_EXCLUSIVE)
-        return 2
-    return print_session_list()
 
 
 def run_list_models(args: argparse.Namespace, config: Callable[[], Config]) -> int:
@@ -77,14 +52,6 @@ def run_list_models(args: argparse.Namespace, config: Callable[[], Config]) -> i
         else:
             msgs.warn(msgs.FAILED, error=f"{type(e).__name__}: {e}")
         return 1
-
-
-def print_session_list() -> int:
-    """Every session as one JSON array, newest file first: the index caught
-    up, then `js-sessions list` (its README names the fields)."""
-    session_index.catch_up()
-    sys.stdout.write(session_binary.run_text(["list", "--home", str(_paths.home())]))
-    return 0
 
 
 def _models_cached_or_live(provider_id: str, cfg: Config | None) -> list[str]:

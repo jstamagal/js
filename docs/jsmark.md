@@ -126,7 +126,7 @@ the three, and the scorecard shows the three beside it.
 | Help | /help on its own and on every command, setting and fset entry |
 | Settings | /set, /save: showing one, setting, clearing, wildcard listing |
 | Fset and themes | /fset on every kind of entry, switching THEME and CODE_STYLE |
-| Session commands | /session, /name, /new, /stats, /copy, /view |
+| Session commands | /sessions, /name, /new, /stats, /copy, /view |
 | Compaction | /compact in each form, and automatic compaction arriving |
 | Model commands | /model, /model list, /model refresh |
 | Agent commands | /agent, /agent prompt, /tools, /skill |

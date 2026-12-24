@@ -803,7 +803,7 @@ def command_cases(sf: dict) -> list[ReplCase]:
         out.append(L("fset-and-themes", f"code-style-{slug(style)}", f"/fset CODE_STYLE {style}",
                      shows(f"CODE_STYLE: {style}")))
     out += [
-        L("session-commands", "session", "/session", c, covers={"command": ["session"]},
+        L("session-commands", "sessions", "/sessions", c, covers={"command": ["sessions"]},
           reset=_escape),
         L("session-commands", "name", "/name jsmark-named-chat", c, covers={"command": ["name"]}),
         L("session-commands", "stats", "/stats", c, covers={"command": ["stats"]}),
@@ -1178,9 +1178,9 @@ def screen_cases(sf: dict) -> list[ReplCase]:
         ReplCase("status-bar", "idle-again", _idle_again),
         # a picker is timed to its first frame (c); a key for it waits until it has the screen
         # (`_picker`): under the hammer js opens it late, and a key sent before goes to the input line
-        ReplCase("pickers", "session-open", lambda s: s.line("/session", c), reset=_escape),
-        ReplCase("pickers", "session-move", lambda s: (_picker(s, "/session"), s.key("\x1b[B", c))[1], reset=_escape),
-        ReplCase("pickers", "session-close", lambda s: (_picker(s, "/session"),
+        ReplCase("pickers", "session-open", lambda s: s.line("/sessions search", c), reset=_escape),
+        ReplCase("pickers", "session-move", lambda s: (_picker(s, "/sessions search"), s.key("\x1b[B", c))[1], reset=_escape),
+        ReplCase("pickers", "session-close", lambda s: (_picker(s, "/sessions search"),
                                                         s.key("\x1b", lambda sc, b: at_prompt(sc)))[1],
                  reset=_escape),
         ReplCase("pickers", "model-open", lambda s: s.line("/model", c), reset=_escape),

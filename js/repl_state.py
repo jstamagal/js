@@ -92,7 +92,7 @@ class ReplState:
     # The main turns and the sent lines that wait for one, while the REPL runs.
     turns: Turns | None = None
     running: bool = True
-    # The session `/session` chose to continue in.
+    # The session `/sessions search` chose to continue in.
     switch_session: SessionTarget | None = None
     # When this REPL run started (epoch): what /stats and the exit summary cover.
     started: float = field(default_factory=time.time)

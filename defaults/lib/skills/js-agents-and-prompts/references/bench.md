@@ -180,11 +180,11 @@ not be written; 2 usage, selector or load errors; 130 interrupted.
 
 ```sh
 jq -r '.benchmarks[] | [.name, .ok, .output_tokens, .tok_per_s, .session] | @tsv' out.json
-js --list-sessions --json | jq '.[] | select(.mode == "bench")'
+js sessions mode:bench
 less "$JS_HOME/var/sessions/<project>/<session>/session.txt"
 ```
 
-`--list-sessions --json` records carry `name`, `folder`, `path`, `agent`,
+`js sessions --json` records carry `name`, `folder`, `path`, `agent`,
 `model`, `mode`, `cwd`, `user_turns`, `title`, `mtime`. To follow up on a case
 chat, use `js -a AGENT --session bench-.../CHAT` or choose the chat in the
 session picker; to finish a run, use its Resume line.

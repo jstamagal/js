@@ -1,4 +1,5 @@
-"""The session picker: `/session` in the REPL and a bare `js --session`.
+"""The session picker: `js sessions search`, `/sessions search` in the REPL and
+a bare `js --session`.
 
 The picker is the `js-sessions` binary (`js.session_binary`): js brings the
 session index up to date, hands it the terminal with the home, the start
@@ -63,11 +64,17 @@ def _in_terminal(run):
     return picker.with_terminal(run, nested)
 
 
+def query_args(cwd: str | Path, query: str = "") -> list[str]:
+    """What the binary's `query` and `pick` take to list the chats of `query`
+    as a picker opened in `cwd` does."""
+    return ["--home", str(paths.home()), "--cwd", str(cwd), "--user-home", str(paths.user_home()),
+            "--query", query,
+            "--settings", json.dumps({name: settings.live_value(name) for name in _SETTINGS})]
+
+
 def picker_args(cwd: str | Path, query: str = "") -> list[str]:
     """The binary's `pick` command line for a picker opened in `cwd`."""
-    return ["pick", "--home", str(paths.home()), "--cwd", str(cwd), "--user-home", str(paths.user_home()),
-            "--query", query,
-            "--settings", json.dumps({name: settings.live_value(name) for name in _SETTINGS}),
+    return ["pick", *query_args(cwd, query),
             "--theme", json.dumps({key: fset.hex_for(role) or "" for key, role in _THEME.items()})]
 
 

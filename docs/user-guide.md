@@ -234,7 +234,7 @@ REPL commands:
 /agent prompt                  print the system prompt
 /tools                         the model's tools now; /tools rules: each tool's state and the rule behind it
 /tools session *:ban, shell    this chat's tools: agent.yaml entries applied in order, a later one winning
-/session [query]               open the session picker
+/sessions [word...]            list the saved chats; /sessions search opens the picker, rename NAME TITLE names one
 /skill                         open the skill picker: switch each skill on or off (SKILLS_DISABLED)
 /stats                         this run's summary box, the chat's tokens and cost by model, the messages in context
 /compact auto on|off           turn auto-compaction on or off
@@ -956,7 +956,7 @@ it: the turn and every running subagent are cancelled, the chat is saved so
 it resumes, one line names the cap (`*** --cap 20s ran out after 20s: the run
 stopped.`), and js exits 124, the code of `timeout(1)`; the REPL closes. The
 model is told nothing about the cap. `--cap` is refused with `--loop`,
-`--bench`, `--commit`, `--compact`, `--verify` and `--acp`. A `/session`
+`--bench`, `--commit`, `--compact`, `--verify` and `--acp`. A `/sessions search`
 switch carries what is left of the cap into the js it starts.
 
 `--json` writes one final JSON object with the answer, session, provider, model,
@@ -973,8 +973,8 @@ contain every word, case-insensitive, like `grep -i deepseek | grep -i flash`;
 output) / 4 dollars per million tokens at the lowest tier, is in range; an
 unpriced model drops out. A provider that cannot be
 listed is skipped, and no match prints one line saying so and exits 1.
-`--list-sessions` requires `--json`; `js providers` and `js auth list` print text
-or, with `--json`, JSON.
+`js sessions`, `js providers` and `js auth list` print text or, with `--json`,
+JSON.
 `--verify --json` reports configuration errors as JSON. A command without the
 requested JSON form exits 2 and names the command.
 
@@ -1053,7 +1053,7 @@ as a chat of its own inside the run's directory, `bench-YYYY-MM-DD-HH-MM[-N]`
 in the start directory's project, named `<agent>-<file stem>` (`/` in the agent
 written `__`), with its `session.jsonl` and `session.txt`; an
 agent's setup exchange is one more such chat, the `setup` row of the JSON.
-`--list-sessions` lists them, and `--session bench-.../NAME` selects one for a
+`js sessions mode:bench` lists them, and `--session bench-.../NAME` selects one for a
 follow-up. A run that stops early (Ctrl-C, a crash, a provider error) prints
 `Resume: js --bench ... --session bench-...`; running it skips the benchmarks
 that finished, continues the interrupted one from its chat and runs the rest.
@@ -1797,7 +1797,7 @@ Saved sessions are filed by the project js started in:
 `<project>` is the project root (the nearest `.git`), else the start
 directory, as an absolute path with `/` and `_` replaced by `-`. Use
 `--session NAME` to continue a saved session from any directory, and `/name
-<text>` to title one. A bare `js --session`, or `/session` in the REPL, opens
+<text>` to title one. A bare `js --session`, or `js sessions search`, opens
 the session picker: every session, the one last written to first, with search. See [configuration-and-sessions.md](configuration-and-sessions.md).
 
 The memory layer is append-only JSONL plus control marks:

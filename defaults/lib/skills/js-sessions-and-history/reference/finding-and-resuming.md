@@ -4,16 +4,16 @@ Code: `js/command_line.py` (flags), `js/config.py` (`locate_session_file`),
 `js/session_store.py` (names, `find`, `latest.json`), `js/session_catalog.py`
 (start records, titles, branches, liveness), `js/session_index.py`
 (SQLite index), `rust/sessions/` (the `js-sessions` binary: the picker, its
-search grammar and kinds, `--list-sessions`; its README is the contract),
-`js/session_picker.py` (runs the picker), `js/repl_session_commands.py` (slash
+search grammar and kinds, the lists of `js sessions`; its README is the contract),
+`js/sessions_cli.py` (`js sessions`), `js/session_picker.py` (runs the picker), `js/repl_session_commands.py` (slash
 commands), `js/run_assembly.py` (what a resume restores; `resume_command`, the
 Continue line of `-p` and the REPL's Resume line), `js/prompt_history.py`.
 
 ## Flags that do not exist
 
 There is **no** `--continue`/`-c`, `--resume`, `--new` or `--fork`. There is no
-lookup by hash or record id. There are no REPL commands `/sessions`, `/resume`,
-`/new`, `/title`, `/rename`, `/lastlog`, `/clear`, `/undo` or `/fork`. There are no model-written titles.
+lookup by hash or record id. There are no REPL commands `/resume`,
+`/title`, `/rename`, `/lastlog`, `/clear`, `/undo` or `/fork`. There are no model-written titles.
 
 ## The session flags
 
@@ -22,7 +22,6 @@ lookup by hash or record id. There are no REPL commands `/sessions`, `/resume`,
                        Bare: open the session picker.
 --session-key KEY      stable name derived from agent, cwd and KEY (exclusive with --session)
 -n, --no-save          skip saving a resumable chat
---list-sessions        list saved sessions; requires --json
 --last                 resume the most recently used session of this agent
 -lp [PROMPT]           --last -p PROMPT
 --compact SESSION      compact an existing session offline (-p FOCUS, -m MODEL)
@@ -111,7 +110,7 @@ saved. Resume unavailable.`
 | **model** | **the last stamp**, not the start model: the newest of an assistant `stamp`, a `/model` switch, or a start record's model. `--model` beats it. If that provider has no login: `No login for P/M, the model this session last ran on. Continuing on X.` agent.yaml `model:` applies to fresh sessions only |
 | reasoning effort | yes, from the stamp, unless `-r` is given |
 | system prompt | the recorded `system:` mark, byte for byte (keeps the provider's prompt cache valid). Changed prompt files on disk add one `prompt-changed` reminder and the notice `Agent prompt changed on disk. Session keeps the one it started with.` `--system-prompt*`, `--you-are`, `--append-system-prompt` and `--chat` replace it |
-| agent | **no** for `--session NAME` (it runs `--agent` or `DEFAULT_AGENT`; that is why Continue lines carry `--agent`). Yes through the picker, `/session`, `/new`, and for `--chat` sessions |
+| agent | **no** for `--session NAME` (it runs `--agent` or `DEFAULT_AGENT`; that is why Continue lines carry `--agent`). Yes through the picker, `/new`, and for `--chat` sessions |
 | `-C` jail root | yes when the first launch used `-C`, however the chat is named; `-C` on the command line beats it |
 | `/jail add` binds, `/cd` cwd | from the newest `workspace:` mark; binds only when a jail with the same root is active |
 | chat mode (`--chat`) | yes |
@@ -121,15 +120,15 @@ saved. Resume unavailable.`
 | usage totals | continue from the newest `usage` record |
 | cut-off last turn | queues the `turn-cut-off` reminder on the next message |
 
-## `--list-sessions --json`
+## `js sessions --json`
 
 ```bash
-js --list-sessions --json | jq -r '.[] | select(.folder=="-home-me-js") | "\(.mtime|strflocaltime("%F %R")) \(.agent) \(.mode) \(.user_turns) \(.name)"' | head
+js sessions --json | jq -r '.[] | select(.folder=="-home-me-js") | "\(.mtime|strflocaltime("%F %R")) \(.agent) \(.mode) \(.user_turns) \(.name)"' | head
 ```
 
-- Requires `--json` (`--json-stream` refused); cannot combine with `-p`,
-  `--session`, `--agent`, … (`LIST_EXCLUSIVE`).
-- Walks every chat file (subagent runs and swarm members included), not the
+- With words (`js sessions week agent:reviewer --json`) only the chats the
+  picker would list for them, in its order.
+- Without words, walks every chat file (subagent runs and swarm members included), not the
   index; sorted by mtime, newest first; one JSON array.
 - Fields: `agent, name, folder, path, mtime, size, user_turns, in_flight,
   archived, cwd, caller_key, job_id, model, mode, title`.
@@ -172,7 +171,7 @@ sqlite3 -readonly "$DB" "SELECT json_extract(info,'$.agent'), json_extract(info,
   ORDER BY json_extract(info,'$.last') DESC LIMIT 10;"
 ```
 
-## Picker search grammar (`/` in the picker, or `/session <query>`)
+## Picker search grammar (`/` in the picker, `js sessions WORD...`)
 
 Terms are ANDed:
 - words → FTS5, each word a prefix; `"exact phrase"`;
@@ -188,8 +187,8 @@ under `agents/`, or a `task-` chat), **script** (mode in `SESSION_SCRIPT_MODES`,
 turn, ≤ `SESSION_QUICK_TOOL_CALLS_MAX` 2 calls, final reply <
 `SESSION_QUICK_REPLY_CHARACTERS_MAX` 1000 chars).
 
-There is no CLI flag that searches sessions; use the SQLite query above, `rg`
-over `session.txt`, or the picker.
+`js sessions WORD...` prints what the picker would list. For the lines themselves use
+the SQLite query above or `rg` over `session.txt`.
 
 ## The picker
 
@@ -210,7 +209,7 @@ REPL re-execs js on it (`Switching to session NAME in DIR`).
 
 | command | effect |
 |---|---|
-| `/session [query]` | the picker (refused while a turn runs) |
+| `/sessions [WORD...]` | the list, `show NAME`, `rename NAME TITLE`; `search [WORD...]` is the picker (refused while a turn runs) |
 | `/name [title]` | append a `title` record; bare prints it |
 | `/new` | leave this chat whole, claim a new chat of the same kind, re-exec into it |
 | `/compact [-m model] [focus]` | compact now (see `compaction-and-context.md`) |

@@ -1,6 +1,6 @@
 """The interactive REPL: startup, the loop that reads lines while a turn
 runs, the turns it runs one at a time, steering, the status bar, and the
-`/session` switch that replaces the process once the screen has closed.
+switch to another chat that replaces the process once the screen has closed.
 Slash commands live in `js.repl_commands`, the live state in `js.repl_state`."""
 
 from __future__ import annotations
@@ -149,7 +149,7 @@ def print_exit_summary(cfg: Config, state: ReplState) -> None:
     print_resume_hint(cfg, state)
 
 
-# The session `/session` chose, run once the REPL has closed: {"target"}.
+# The session `/sessions search` chose, run once the REPL has closed: {"target"}.
 pending_switch: dict[str, object] = {}
 
 

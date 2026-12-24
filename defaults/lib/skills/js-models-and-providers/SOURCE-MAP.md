@@ -19,7 +19,7 @@
 | `js/auth_cli.py` | `js auth login/logout/models/list`: login from flags with no screen, the default-model pick, `--test`; opens the login screen with no flags |
 | `js/login_cli.py` | What the login screen and `js auth` share besides the store: the providers to log in to, a gateway's wire dialects, the test request |
 | `js/providers_cli.py` | `js providers`: every provider js knows and where its key comes from |
-| `js/listings.py` | `--list-models`, `--list-sessions` printers |
+| `js/listings.py` | the `--list-models` printer |
 | `js/model_metadata.py` | catalog lookups: `lookup_limits`, `resolve_max_output`, `accepts_image_input`, local context probes, `model_prices`, `--refresh-model-catalog` |
 | `js/model_matching.py` | `match_routed`: name normalization, maker-first, window vote, `-latest` family matching |
 | `js/model_catalog.py` | the models.dev catalog file: status, staleness, download, `rows`; run as `python -m js.model_catalog`, the detached refresher |

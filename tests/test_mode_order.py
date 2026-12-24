@@ -31,7 +31,6 @@ def ran(monkeypatch, tmp_path):
         return lambda *args, **kwargs: calls.append(name) or code
 
     monkeypatch.setattr(verify, "verify", lambda agent: calls.append("verify") or [])
-    monkeypatch.setattr(listings, "print_session_list", record("list-sessions"))
     monkeypatch.setattr(listings, "print_model_list", record("list-models"))
     monkeypatch.setattr(listings, "models_json", lambda *args: calls.append("list-models") or {})
     monkeypatch.setattr(model_metadata, "force_refresh_model_catalog", lambda: calls.append("refresh") or True)
@@ -44,9 +43,7 @@ def ran(monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize("argv, first, code", [
-    (["--verify", "--list-sessions", "--json"], "verify", 0),
-    (["--list-sessions", "--json", "--last"], "list-sessions", 0),
-    (["--list-sessions", "--json", "-s", "named"], msgs.LIST_EXCLUSIVE, 2),
+    (["--verify", "--list-models", "--json"], "verify", 0),
     (["--last", "-s", "named"], msgs.LAST_WITH_SESSION, 2),
     (["--last", "--session-key", "k"], msgs.LAST_WITH_SESSION, 2),
     (["--last", "--list-models"], msgs.NO_PREVIOUS_SESSION, 2),

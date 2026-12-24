@@ -62,7 +62,7 @@ persists each completed turn.
 | `js/board.py` | the agent board: every agent's seat on the bus, what workers post and ask, `js board` and `js say` (`board_cli.py`) |
 | `js/board_watch.py`, `js/board_shim.c`, `js/board_hook.py` | what js posts for a worker: files changed outside its folder, commits and pushes |
 | `js/observer.py` | the observer: a finished worker's own request continued with an audit prompt, its flag posted to the worker's board |
-| `js/repl.py` | the interactive REPL: startup (`start_repl`), the input loop, the turn queue and steering, the status bar, the `/session` switch |
+| `js/repl.py` | the interactive REPL: startup (`start_repl`), the input loop, the turn queue and steering, the status bar, the switch to another chat |
 | `js/repl_commands.py` | the REPL's slash commands: dispatch over `js.commands.COMMANDS`, `/help`, `/load`, aliases and the startup run of the config files |
 | `js/repl_shell_commands.py`, `js/child_process.py` | a shell command typed in the REPL: `js NAME ...` in a process of its own, a job of the supervisor, its output in the window |
 | `js/repl_agent_commands.py` | `/tools`, `/skill`: the tools and skills a turn carries |
@@ -73,7 +73,7 @@ persists each completed turn.
 | `js/repl_window_commands.py` | `/window`: ircII's op chain over `screen.Windows` and the subagent windows; `/agent`, a window's agent and the system prompt; `/demo`, the demo's window |
 | `js/demo.py`, `js/demo_cli.py` | the demo: one of everything js draws, through the console sink, the screen's surfaces and `screen.snapshot`, into a scrollback; its walks (every message, stock tool, colour, display setting and console event) recorded in `Stage.drawn`; the `/demo` window (`DemoWindow`), redrawn by a changed setting (`apply_settings_result`); `js demo`, the same printed |
 | `js/repl_model_commands.py` | `/model`: the picker, a switch by name, `list` and `refresh`; the model stamp a turn would write (`live_stamp`) |
-| `js/repl_session_commands.py` | `/new`, `/stats`, `/copy`, `/view`, `/session`, `/name`, `/compact`, `/quit`: the session file and the conversation in it |
+| `js/repl_session_commands.py` | `/new`, `/stats`, `/copy`, `/view`, `/sessions`, `/name`, `/compact`, `/quit`: the session file and the conversation in it |
 | `js/repl_settings_commands.py` | `/set`, `/fset`, `/save`: the effective `/set` view, what `/save` compares against (`mark_saved`), and live state following a changed setting (`apply_settings_result`) |
 | `js/repl_workspace_commands.py` | `/cd`, `/jail add`, `/jail drop`: where the session works, and a resumed session put back there (`restore_workspace`) |
 | `js/repl_state.py` | the REPL's live state (`ReplState`), its assembly, the command-table row (`Command`), and carrying live settings into the route and tool registry |
@@ -114,10 +114,11 @@ persists each completed turn.
 | `js/turn_budget.py` | the turn's SDK conversation (`TurnConvo`) and the context budget it is held to (`TurnBudget`) |
 | `js/turn_call.py` | one model call with its retries, overflow recovery, escalated resend and signed-reasoning resend (`ModelCaller`) |
 | `js/memory.py` | locked JSONL persistence and loader control marks |
-| `js/session_text.py` | a session's parse (`_Transcript`), which every lookup of a mark, title or stamp reads: the `session.txt` beside it, and what the index stores for it (summary with its preview and `--list-sessions` fields, message rows, search lines) |
+| `js/session_text.py` | a session's parse (`_Transcript`), which every lookup of a mark, title or stamp reads: the `session.txt` beside it, and what the index stores for it (summary with its preview and `js sessions --json` fields, message rows, search lines) |
 | `js/session_index.py` | the index `var/cache/sessions.sqlite`: stored when a turn is saved, a chat is named or `/model` switches (`store`), caught up before a listing (`catch_up`), rebuilt when damaged or of another layout |
 | `js/session_binary.py` | the `js-sessions` binary (`rust/sessions`): where it is, running a mode; missing is an error naming `just install` |
-| `js/session_picker.py` | `/session` and bare `js --session`: the binary on the terminal (handed over by the REPL's prompt_toolkit), its choice turned into the session js continues in, a branch made |
+| `js/sessions_cli.py` | `js sessions`: the chats a query lists, as a table or JSON; `show`, `rename`, and `search`, the picker |
+| `js/session_picker.py` | `js sessions search`, `/sessions search` and bare `js --session`: the binary on the terminal (handed over by the REPL's prompt_toolkit), its choice turned into the session js continues in, a branch made |
 | `js/message_times.py` | when each message happened, noted as it happens and taken when its record is written |
 | `js/compaction.py` | the "history is too big" decision and the summary that replaces it (`compact_now`) |
 | `js/compaction_settings.py` | the compaction settings a run reads, each with its stock default when unset or out of range |
@@ -182,7 +183,8 @@ text in `var/cache/sessions.sqlite` when a turn is saved, a chat is named or
 
 - `js-sessions stale` walks the sessions (live and rotated) and names the
   files the index is behind on; `session_index.catch_up` parses those.
-- `js-sessions list` is `js --list-sessions --json`.
+- `js-sessions list` is `js sessions --json`; `js-sessions query` is what
+  `js sessions WORD...` keeps.
 - `js-sessions pick` is the picker; `js/session_picker.py` runs it on the
   terminal with the home, the directory, the query, the `SESSION_*` settings
   and the theme, and reads back resume, branch or cancel.

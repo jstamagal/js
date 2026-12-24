@@ -54,6 +54,8 @@ VALUES = {
 WORDS = {
     ("js agents", "filter"): ("+agents",),
     ("js agents show", "name"): ("+agents",),
+    ("js sessions show", "name"): ("+sessions",),
+    ("js sessions rename", "name"): ("+sessions",),
     ("js auth login", "target"): ("+logins", "%providers"),
     ("js auth logout", "name"): ("+logins",),
     ("js auth models", "target"): ("+logins",),

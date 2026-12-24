@@ -34,7 +34,7 @@
 | `/alias` | `alias [name [command]]`, `alias -name` | list, show, define or remove. `$*` is the arguments (appended when absent); the body's `$NAME`s expand at run time; nesting is limited to 16 | `repl_commands._cmd_alias` |
 | `/model` | `model [[provider/]name \| list [N] \| refresh]` | switch the focused chat through the saved-login gate, or to a model role by its name; bare opens the picker in any window; `list` the provider's models (default 50); `refresh` force-refreshes the models.dev catalog; both the same in every window | `repl_window_commands.window_model`, `repl_model_commands._cmd_model` |
 | `/new` | `new` | claims a new chat of the same kind and re-execs js into it; an unsaved session is only cleared | `repl_session_commands._cmd_new` |
-| `/session` | `session [query]` | session picker; choosing one re-execs js there (`repl.exec_session`) | `repl_session_commands._cmd_session` |
+| `/sessions` | `sessions [WORD... \| search [WORD...] \| show NAME \| rename NAME TITLE]` | the saved chats, as `js sessions`; `search` is the session picker, and choosing one re-execs js there (`repl.exec_session`) | `repl_session_commands.cmd_sessions` |
 | `/name` | `name [title]` | set or print the session title | `repl_session_commands._cmd_name` |
 | `/stats` | `stats` | this run's summary box, then the chat's tokens and cost, total and per model, then the message count in context; outside the REPL the cost alone | `repl_session_commands._cmd_stats` |
 | `/copy` | `copy [N]` | Nth-last answer to the clipboard: `COPY_COMMAND`, else `wl-copy` (Wayland), else `xclip` (X11), else the terminal (OSC 52) | `repl_session_commands._cmd_copy` |
@@ -53,7 +53,7 @@
 | `/exec` | `exec <command>` | run a shell command (`EXEC_TIMEOUT`, `EXEC_OUTPUT_MAX`); its stdout is queued for the next user message. As an `on` handler it gets the event JSON on stdin; under `tool_call`, exit 2 refuses the call and exit 3 rewrites its arguments | `repl_hook_commands._cmd_exec` |
 
 Flags on the rows:
-- `turn_state`: new, session, compact (but not `compact auto`), cd. `/jail` is not one: `/jail drop` itself refuses while a turn runs, `/jail add` does not.
+- `turn_state`: new, sessions (only `search`), compact (but not `compact auto`), cd. `/jail` is not one: `/jail drop` itself refuses while a turn runs, `/jail add` does not.
 - `stands_alone`: exec, name, stats.
 - `in_window`: model, stats, copy, view, compact.
 - `/cancel`, `/window` and bare `/jobs open` print "… is unavailable outside the REPL." when there is no screen.

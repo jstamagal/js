@@ -652,7 +652,7 @@ js --session parser-fix -p "apply the review corrections"
 js --session repl-2026-11-28-15-35/agents/explore-01 -p "go on"
 ```
 
-`--session` with no name, and `/session` in the REPL, open the session picker
+`--session` with no name, and `js sessions search`, open the session picker
 (below).
 
 A resumed session continues on the model, provider and reasoning level of its
@@ -734,8 +734,8 @@ in the chat directory beside its record.
 
 ## The Session Picker
 
-`js --session` (no name) or `/session [query]` in the REPL lists every session
-across every directory and agent, in the order `SESSION_SORT` names (`last`,
+`js sessions search [WORD...]` (`/sessions search` in the REPL) or `js --session`
+with no name lists every session across every directory and agent, in the order `SESSION_SORT` names (`last`,
 the default: the one last written to first, so a resumed session moves to the
 top). The time column shows what the list is ordered by: when the session was
 last written to, or when it started under the `started` order; the header
@@ -745,8 +745,17 @@ the last column, and a branch shows `⎇` and the message it split at there.
 Under the highlighted session two lines show the operator's last text (js
 reminders left out) and the agent's last status line, the one that begins
 with `SESSION_STATUS_MARK` (📌), else the last line of its last text; both are
-taken when the session is written. `js --list-sessions --json` lists the
-saved sessions as JSON.
+taken when the session is written.
+
+`js sessions` prints the same list without a screen: the newest first, and
+with words the chats that match them, in the picker's query language and order
+(`js sessions agent:reviewer week`). `--json` prints one array, each chat with
+`agent`, `name`, `folder`, `path`, `mtime`, `size`, `user_turns`, `in_flight`,
+`archived`, `cwd`, `caller_key`, `job_id`, `model`, `mode` and `title`; with no
+words it holds every chat, subagent runs and those the picker hides included.
+`js sessions show NAME` prints one chat and where its files are, and
+`js sessions rename NAME TITLE` gives it a title, as `/name` does for the open
+one.
 
 The picker is the `js-sessions` binary, built from `rust/` by `just install`
 (`rust/sessions/README.md` is how js and it talk). A checkout where it is not
@@ -802,7 +811,7 @@ The list and the search read `~/.js/var/cache/sessions.sqlite`: each session's
 summary, its message rows, and an FTS5 table of its text with prefix indexes.
 Every write to a session updates its entry (a turn's saves between tool
 batches wait for the turn's end). Before the picker opens (and before
-`--list-sessions`), `js-sessions stale` names each file whose size or mtime
+`js sessions` lists), `js-sessions stale` names each file whose size or mtime
 differs from its entry and each entry whose file is gone; js reads those files
 again and drops those entries. A missing, unreadable, or older-layout index is
 built again from the sessions, which on a home of a few thousand sessions
@@ -891,7 +900,7 @@ left out) loses all of these; a compaction mark drops
 them from its kept tail on load.
 
 `/name <text>` appends a `title` record; `/name` alone prints the title. The
-newest title is the session's name in `--list-sessions --json`. A title js wrote
+newest title is the session's `title` in `js sessions`. A title js wrote
 (`AUTO_TITLE`, `/name auto`) carries `"auto": true`: a check
 (`AUTO_TITLE_CHECK`) replaces only those.
 
@@ -1073,10 +1082,10 @@ the bytes after (each of the largest files compressed from its first 8 MiB),
 and changes nothing. A real run prints one line: files, bytes before, bytes
 after, how many it skipped.
 
-A rotated session stays in the picker, in `--list-sessions --json` (with
+A rotated session stays in the picker, in `js sessions --json` (with
 `"archived": true`; `size` is then the archive's) and in search, and its
 transcript reads from the archive. Resuming it (`--session`, `--last`, the
-picker, `/session`) puts every file of the chat back at its live path
+picker) puts every file of the chat back at its live path
 first and says so in one line on stderr, as does anything that loads or
 appends to the conversation; a rotated log is put back when it is next
 written.

@@ -240,9 +240,13 @@ def standalone(line: str) -> Command | None:
 
 def waits_for_turn(command: Command, arg: str) -> bool:
     """Whether ``command`` with ``arg`` is refused while a turn runs: a
-    `turn_state` command, but for `/compact auto on|off`, which sets a setting."""
-    return (command.turn_state
-            and not (command is COMMANDS["compact"] and repl_session_commands.sets_auto(arg)))
+    `turn_state` command, but for `/compact auto on|off`, which sets a setting,
+    and /sessions with no picker."""
+    if command is COMMANDS["compact"]:
+        return not repl_session_commands.sets_auto(arg)
+    if command is COMMANDS["sessions"]:
+        return repl_session_commands.opens_picker(arg)
+    return command.turn_state
 
 
 async def finished(outcome: Outcome) -> str | None:

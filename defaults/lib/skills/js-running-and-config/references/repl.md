@@ -38,7 +38,7 @@ blocked.
 | `/model list [N]`, `/model refresh` | List the provider's models / refresh models.dev. Logins are `js auth` / `js auth login`'s; `/set PROVIDER`, `BASE_URL` and `API_KEY` change this session's endpoint. |
 | `/new` | Keep this chat, start a new one of the same kind, re-exec into it with this run's options (`-m`, `--extra`, `--preset`, ...). |
 | `/agent [NAME]`, `/agent prompt` | The agent of the window you are in; with NAME it goes on in a new conversation with NAME (window 1: a new chat, re-exec'd as `/new` is). `prompt`: the system prompt. |
-| `/session [query]` | Picker; choosing re-execs js there (restoring its `-C`). |
+| `/sessions [WORD...]` | The saved chats, as `js sessions` prints them; `show NAME`, `rename NAME TITLE`; `search [WORD...]` is the picker, and choosing re-execs js there (restoring its `-C`). |
 | `/name [title]` | Session title. |
 | `/compact [-m model] [focus]` | Compact the focused idle chat (workers need a saved chat); focus `up to here` forces it. |
 | `/compact auto on\|off` | `set COMPACTION_AUTO`, in any window and mid-turn. |

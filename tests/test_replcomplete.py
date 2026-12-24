@@ -56,12 +56,12 @@ def test_a_new_table_entry_completes_with_no_completer_change(monkeypatch, tmp_p
 def test_aliases_complete_as_commands(monkeypatch, tmp_path):
     completer = _repl_completer(monkeypatch, tmp_path, ["/alias sesame save"])
 
-    assert {"/sesame", "/session"} <= set(completer.candidates("/se")[0])
+    assert {"/sesame", "/sessions"} <= set(completer.candidates("/se")[0])
 
 
 def test_shared_prefix_yields_all_for_rotation(completer):
     cands = completer.candidates("/s")[0]
-    assert {"/save", "/session", "/set", "/skill", "/stats"} <= set(cands)
+    assert {"/save", "/sessions", "/set", "/skill", "/stats"} <= set(cands)
 
 
 def test_agent_prefix_rotates_agent_and_agents(completer):

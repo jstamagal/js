@@ -25,7 +25,6 @@ from js import (
     compaction_settings,
     context_window,
     conversation,
-    listings,
     messages as msgs,
     model_metadata,
     owning_loop,
@@ -35,6 +34,7 @@ from js import (
     runtime,
     screen,
     session_store,
+    sessions_cli,
     settings,
     snippets,
 )
@@ -1411,7 +1411,7 @@ def test_list_json_covers_nested_records_without_config(monkeypatch, tmp_path, c
     record_session_start(nested, cwd=tmp_path, caller_key="job-key", job_id=9, agent="agent")
     monkeypatch.setattr(run_assembly, "from_env", lambda *_args, **_kwargs: pytest.fail("list loaded config"))
 
-    assert listings.print_session_list() == 0
+    assert sessions_cli.main(["--json"]) == 0
     records = json.loads(capsys.readouterr().out)
     assert {(item["agent"], item["name"]) for item in records} == {
         (None, "legacy"),
@@ -1436,17 +1436,9 @@ def test_list_is_newest_first_across_folders(monkeypatch, tmp_path, capsys):
         path.write_text('{"role":"user","content":"hi"}\n', encoding="utf-8")
         os.utime(path, (now - age, now - age))
 
-    assert listings.print_session_list() == 0
+    assert sessions_cli.main(["--json"]) == 0
     records = json.loads(capsys.readouterr().out)
     assert [item["name"] for item in records] == ["b-new", "a-mid", "b-old"]
-
-
-def test_list_flag_prints_the_session_list(monkeypatch):
-    calls: list[bool] = []
-    monkeypatch.setattr(listings, "print_session_list", lambda: calls.append(True) or 0)
-
-    assert cli.main(["--list-sessions", "--json"]) == 0
-    assert calls == [True]
 
 
 def test_list_reports_subprocess_session_live_only_while_process_alive(monkeypatch, tmp_path, capsys):
@@ -1469,13 +1461,13 @@ def test_list_reports_subprocess_session_live_only_while_process_alive(monkeypat
         while not ready.exists() and time.monotonic() < deadline:
             time.sleep(0.01)
         assert ready.exists()
-        assert listings.print_session_list() == 0
+        assert sessions_cli.main(["--json"]) == 0
         assert json.loads(capsys.readouterr().out)[0]["in_flight"] is True
     finally:
         process.terminate()
         process.wait(timeout=5)
 
-    assert listings.print_session_list() == 0
+    assert sessions_cli.main(["--json"]) == 0
     assert json.loads(capsys.readouterr().out)[0]["in_flight"] is False
 
 

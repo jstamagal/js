@@ -952,7 +952,7 @@
       "label": "Recent History on Resume",
       "help": "Past exchanges to show. 0 shows none.",
       "example": "10",
-      "details": "When you reopen a saved chat, how many of its last exchanges are drawn above the prompt so you can see where you left off. An exchange is one message of yours and everything that answered it, tool calls included. 0 shows none. Read when js opens the chat: js --last, --session, or picking one with /session.",
+      "details": "When you reopen a saved chat, how many of its last exchanges are drawn above the prompt so you can see where you left off. An exchange is one message of yours and everything that answered it, tool calls included. 0 shows none. Read when js opens the chat: js --last, --session, or picking one with /sessions search.",
       "when": "restart"
     },
     "MARKDOWN": {

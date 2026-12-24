@@ -869,8 +869,6 @@ CMD_STATS = Message("Show this run's summary (tool calls, time, tokens and dolla
                     "then the whole chat's tokens and cost by model, then the messages in context.")
 CMD_COPY = Message("Copy the last answer, or the one N back, to the clipboard as plain text.")
 CMD_VIEW = Message("Open the last answer, or the one N back, in the editor without sending anything.")
-CMD_SESSION = Message("Open the session picker; words after it start a search. Picking another session "
-                      "restarts js in it, in that session's directory.")
 CMD_NAME = Message("Pin a title on this session, or print the one it has. /name auto has the tiny role write one from the whole chat.")
 CMD_JOBS = Message("List the running jobs with the ids /cancel takes, then the tree of subagents. stop, pause or "
                    "resume HANDLE acts on one; send HANDLE TEXT messages it; restart [HANDLE] reruns "
@@ -986,6 +984,7 @@ COMMANDS_HELP = Message("Show the options of a command.", banner=False)
 COMMANDS_ROW = Message("  js {name}   {summary}", banner=False)
 COMMAND_GENERATE = Message("Generate images, video, music and speech.", banner=False)
 COMMAND_AGENTS = Message("List the agents, show what one is, or make a new one.", banner=False)
+COMMAND_SESSIONS = Message("List the saved chats, search them in the picker, show one or rename it.", banner=False)
 COMMAND_INIT = Message("Make this directory a js project, or make the js home's directories.", banner=False)
 COMMAND_ROTATE = Message("Move old sessions and logs to ~/.js/var/archive; --restore puts them back.", banner=False)
 COMMAND_CLEANUP = Message("Archive old work in the agent workspaces on a clock, with its junk gone.", banner=False)
@@ -1041,7 +1040,7 @@ SHORT_HELP = Message(
     '  js --chat -p "question"              Chat with no tools or environment.\n'
     '  js --session NAME -p "continue"      Resume a session.\n'
     '  js --last -p "continue"              Resume this agent\'s latest session.\n'
-    '  js --list-sessions --json            Inspect saved sessions.\n'
+    '  js sessions [WORD...]                List saved chats; js sessions search picks one.\n'
     '  js agents                            List agents: what each is for, and whether it works.\n'
     '  js --list-models                     List runnable provider/model names.\n'
     '  js --list-models qwen \'<1.00\'        Narrow by words and by blended price:\n'
@@ -1206,10 +1205,8 @@ ACP_UNSUPPORTED = Message("--acp cannot be combined with {option}.")
 ACP_HELP_UNSUPPORTED = Message("Run help separately from --acp.")
 OPT_JSON = Message("Print the completed run or listing as one JSON object.")
 OPT_JSON_STREAM = Message("Stream JSON Lines while the run executes.")
-OPT_LIST_SESSIONS = Message("List saved sessions; requires --json.")
 JSON_FLAGS_EXCLUSIVE = Message("--json and --json-stream cannot be used together")
 JSON_UNSUPPORTED = Message("{mode} is not supported with {command}")
-LIST_REQUIRES_JSON = Message("{command} requires --json")
 SWARM_CLI = Message("Post on a swarm bus, list who is on it, ask whether it is quiet, see or post work, "
                     "or run a spec of agents in one process.")
 SWARM_SEND = Message("Post a message. A text of - or no text reads stdin.")
@@ -1229,6 +1226,48 @@ OPT_REFRESH_MODEL_CATALOG = Message("Force-refresh js's local models.dev catalog
 OPT_COMMIT = Message(
     "Run the built-in commit agent against the target dir, the cwd by default. A missing repo is initialized.")
 OPT_COMPACT = Message("Compact an existing session id or path offline, append-only.")
+# `js sessions`.
+SESSIONS_USAGE = Message("js sessions [WORD...] [--json]", banner=False)
+SESSIONS_DESCRIPTION = Message(
+    "List the saved chats, the newest first. Words keep the chats that hold them, best match first.\n"
+    "\n"
+    "commands:\n"
+    "  search [WORD...]    open the picker, which continues the chat you choose\n"
+    "  show NAME           one chat: its title, agent, model, directory and files\n"
+    "  rename NAME TITLE   give a chat a title", banner=False)
+SESSIONS_EPILOG = Message(
+    "examples:\n"
+    "  js sessions today\n"
+    "  js sessions agent:defaultagent 'dir:~/js/**' compaction\n"
+    "  js sessions rename repl-2026-10-04-19-47 framebuffer lag\n"
+    "  js --session repl-2026-10-04-19-47", banner=False)
+SESSIONS_OPT_WORD = Message(
+    "text in the chat, a \"phrase\", a day (today, yesterday, week, 2026-10, 2026-10-04), a number of turns ('>10'), "
+    "agent:NAME, dir:PATH, model:NAME or mode:MODE", banner=False)
+SESSIONS_OPT_JSON = Message("print one JSON array; without words, every chat, subagent runs included", banner=False)
+SESSIONS_OPT_NAME = Message("the chat, as js --session takes it", banner=False)
+SESSIONS_SHOW_DESCRIPTION = Message("Print what one chat is: its title, agent, model, directory and files.", banner=False)
+SESSIONS_SHOW_OPT_JSON = Message("print it as one JSON object", banner=False)
+SESSIONS_RENAME_DESCRIPTION = Message("Give a chat a title. The name --session takes stays.", banner=False)
+SESSIONS_RENAME_EMPTY = Message("The title is empty.")
+SESSIONS_RENAME_OPT_TITLE = Message("the new title", banner=False)
+SESSIONS_SEARCH_DESCRIPTION = Message("Open the picker: search the chats, read one, continue it or branch it.", banner=False)
+SESSIONS_HEAD_LAST = Message("last", banner=False)
+SESSIONS_HEAD_TURNS = Message("turns", banner=False)
+SESSIONS_HEAD_AGENT = Message("agent", banner=False)
+SESSIONS_HEAD_DIR = Message("dir", banner=False)
+SESSIONS_HEAD_NAME = Message("name", banner=False)
+SESSIONS_HEAD_TITLE = Message("title", banner=False)
+SESSIONS_HEAD_MODEL = Message("model", banner=False)
+SESSIONS_HEAD_MODE = Message("mode", banner=False)
+SESSIONS_HEAD_FILE = Message("file", banner=False)
+SESSIONS_HEAD_TRANSCRIPT = Message("transcript", banner=False)
+SESSIONS_MORE = Message("{count} more. Words narrow the list; --json prints every chat.", banner=False)
+SESSIONS_NONE = Message("No saved chats to list. --json prints every one, empty and very short chats and subagent runs included.")
+SESSIONS_NONE_MATCH = Message("No chat matches {query!r}.")
+SESSIONS_OPEN_NOW = Message("Open in a running js.", banner=False)
+SESSIONS_ROTATED = Message("Rotated into the archive; continuing it brings it back.", banner=False)
+
 # `js agents`.
 AGENTS_USAGE = Message("js agents [FILTER] [--json]", banner=False)
 AGENTS_DESCRIPTION = Message(
@@ -1430,9 +1469,6 @@ QUEUED = Message("Queued. {ahead} ahead.")
 BAD_URL_SPEC = Message("-u: {error}")
 BAD_BASE_URL = Message("JS_BASE_URL: {error}")
 JAIL_REFUSED = Message("{error}")
-LIST_EXCLUSIVE = Message(
-    "--list-sessions only lists: run it without -p, --session, --session-key, --agent, --commit, --compact, "
-    "--bench or --target.")
 LAST_WITH_SESSION = Message("--last and {option} are mutually exclusive.")
 NO_PREVIOUS_SESSION = Message("--last: agent {agent} has no session to resume yet. Run without --last to start one.")
 DEBUG_FLAGS_EXCLUSIVE = Message("--debug and --debug-file are mutually exclusive.")
@@ -2588,7 +2624,7 @@ SKILLS_OFF = Message("[ ]", banner=False)
 # The picker itself is the js-sessions binary (rust/sessions); these are what js says around it.
 SESSIONS_BINARY_MISSING = Message("The session picker is not built: {path} is missing. Build it with `just install` (or `just rust-build`) in {repo}.")
 SESSIONS_INDEXING = Message("Indexing {count} sessions for the picker…")
-SESSIONS_NEEDS_TERMINAL = Message("The session picker needs a terminal. Name a session: --session NAME.")
+SESSIONS_NEEDS_TERMINAL = Message("The session picker needs a terminal. js sessions lists the chats; --session NAME continues one.")
 SESSIONS_ALREADY_HERE = Message("Already in that session.")
 SESSIONS_SWITCHING = Message("Switching to session {name} in {dir}")
 SESSIONS_DIR_GONE = Message("The session's directory is gone: {dir} Resuming in: {cwd}")

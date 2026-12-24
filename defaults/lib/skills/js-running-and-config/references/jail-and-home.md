@@ -140,7 +140,7 @@ prompt at the jail. `%%JS_WORK%%` names a directory the jail cannot show.
   `on_context` setting (JAIL_* included) is inherited.
 - **A chat started under `-C` is resumed in its jail**, however it is named:
   the picker, `--session`, `--last`, `--session-key`, `JS_SESSION` (also from a
-  `.env`) or a REPL `/session` switch. `-C` on the command line wins. The
+  `.env`) or a `/sessions search` switch. `-C` on the command line wins. The
   `Continue:` line names it too. `JAIL_BIND` is re-read from DIR's settings;
   `/jail add` binds return only under the same jail root.
 - `%%LOOP%%` and `--loop` repeats run in the jail of the run before them.

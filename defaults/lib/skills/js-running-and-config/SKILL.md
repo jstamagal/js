@@ -149,7 +149,7 @@ the older `JS_CONTEXT_WINDOW` is still read), and per model
 
 `js --session NAME` (create or resume) · `js --last` / `js -lp "…"` (this
 agent's latest) · bare `js --session` (picker, needs a TTY, re-applies `-C`)
-· `js --list-sessions --json` · `--session-key KEY` (stable
+· `js sessions [WORD...] [--json]` · `--session-key KEY` (stable
 `derived-<hash>` per agent+cwd+key). A typo in NAME starts an empty chat.
 
 ## Settings in one screen
@@ -208,7 +208,7 @@ references/jail-and-home.md.
    hangs. Use `</dev/null`.
 5. Expecting a REPL from a non-TTY: you get headless and `Prompt is empty.`
 6. `--json` and looking for the error text: it is on stderr only.
-7. `--list-sessions` without `--json` (refused). No listing takes `--json-stream`.
+7. No listing takes `--json-stream`.
 8. `js acp`, `js --init`, `js --rotate`: these do not exist. Use `js --acp`, `js init`, `js rotate`.
 9. A command after an option: `js -q rotate`. The command must be the first
    word (only `--home` may precede it).

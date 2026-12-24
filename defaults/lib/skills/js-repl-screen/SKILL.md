@@ -40,7 +40,7 @@ start_repl (js/repl.py)                    once per process
     screen.capture_stdio                   -> sys.stdout/stderr = the scrollback
     Turns (state.turns)                    -> the sent lines that wait, run in order
     status_bar.tick task                   -> repaints 10x/s busy, 1x/s idle
-  print_resume_hint; maybe exec_session (/session, /new re-exec js)
+  print_resume_hint; maybe exec_session (/sessions search, /new re-exec js)
 ```
 
 The screen has these regions, top to bottom (`screen.build_app`):
