@@ -529,10 +529,12 @@ class Windows:
     def _moved(self, view: View) -> None:
         """A key moved ``view``: lay it out there now, so that a key read
         before the next frame acts on what it shows. The frame draws the same
-        rows."""
+        rows, and what the bars say of the view, also when the input line
+        changes in the same frame."""
         if self.shown_lines(view) is not None:
             view.window.place()
             self._mark_fold(view)
+            self.invalidate()
 
     def scroll(self, rows: int) -> None:
         """Move the current window's view ``rows`` lines down (up when negative)."""
