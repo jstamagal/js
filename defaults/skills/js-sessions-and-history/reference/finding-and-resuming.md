@@ -216,7 +216,7 @@ REPL re-execs js on it (`Switching to session NAME in DIR`).
 | `/new` | leave this chat whole, claim a new chat of the same kind, re-exec into it |
 | `/compact [-m model] [focus]` | compact now (see `compaction-and-context.md`) |
 | `/stats` | this run's summary box (also printed when the REPL ends); usage totals by kind and model; message count |
-| `/copy [N]` | Nth last answer to the clipboard (`COPY_COMMAND`, `wl-copy`, `xclip`) |
+| `/copy [N]` | Nth last answer to the clipboard (`COPY_COMMAND`, `wl-copy`, `xclip`, OSC 52) |
 | `/view [N]` | Nth last answer opened in the editor (`EDITOR_PROGRAM`); nothing is sent or saved |
 | `/quit [note]` | the note is folded into the last user message as a `<js-reminder>`; `exit`, `quit`, `:q` also quit |
 | `/cd`, `/jail add`, `/jail drop` | change cwd / jail binds; each writes a `workspace:` mark that resume restores |

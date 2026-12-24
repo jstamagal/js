@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- **The mouse wheel scrolls the REPL**, whichever window or pane it is over, and no longer walks your prompt history. Drag to select: letting go copies the text without js's margins, frames and line breaks; two clicks copy a word, three a line. Shift keeps the terminal's own selection. With no clipboard program `/copy` and the mouse copy through the terminal (OSC 52). Tabs in code show as space, not `^I`.
+
 - **At the bottom the screen follows everything again**, answers in turns js starts itself included, and a fold no longer ends that. Scrolled up it stays put until you reach the end or send a line, which now goes to the bottom. What js does by itself no longer prints in the chat: a finished background task (the board panel says it), a changed settings file, the idle compaction, cache refreshes, and retries for a chat title or the observer.
 
 - **Typing goes on whatever js is doing.** A line sent while a slow command runs (`/exec`, `/name auto`, a picker) shows at once, ^C drops it, and quick commands and `/exit` do not wait for the slow one. Reading a large `@image` no longer holds the input line, and ^C stops it. `/copy`, `/view` and `/stats` typed in a subagent's window are about that window's chat. `/cancel t1` stops a background task by its handle, `/set API_KEY …` stays out of the prompt history, a resumed chat's tail leaves out js's own request to go on, and `/session` says so instead of ending js when the chat is jailed in a directory that is gone.

@@ -172,10 +172,18 @@ def word_rows(plain: str, room: int, rest: int | None = None) -> list[tuple[int,
     return rows
 
 
-def wrap_words(text: str, width: int) -> str:
+def wrap_words(text: str, width: int, *, wrap: str = "", split: str = "") -> str:
     """``text`` with each line wider than ``width`` columns broken at the
-    last space that fits, or at the column when no space does (`word_rows`)."""
-    return "\n".join(line[low:high] for line in text.expandtabs(TAB).split("\n") for low, high in word_rows(line, width))
+    last space that fits, or at the column when no space does (`word_rows`).
+    A row broken off the one above starts with ``wrap`` or, inside a word,
+    with ``split``."""
+    rows: list[str] = []
+    for line in text.expandtabs(TAB).split("\n"):
+        end = 0
+        for low, high in word_rows(line, width):
+            rows.append(("" if not low else split if low == end else wrap) + line[low:high])
+            end = high
+    return "\n".join(rows)
 
 
 def terminal_width() -> int:

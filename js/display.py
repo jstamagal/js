@@ -21,6 +21,7 @@ from markdown_it.token import Token
 
 from . import fset, output, settings as _settings
 from .control_sequences import CODE_ROW, SGR, StreamCleaner, clean
+from .copy_rows import DRAWN, LINE, SPLIT, WRAP, marked
 from .rich_text import parse, render_markdown
 from .text_layout import TAB, block_width, cells, char_width, cut_points, terminal_width, wrap_words
 
@@ -57,7 +58,7 @@ def turn_rule() -> str:
     if rule is None:
         return ""
     glyph, blank_rows = rule
-    return "\n" * blank_rows + fset.paint("COLOR_TURN_RULE", glyph * block_width()) + "\n"
+    return "\n" * blank_rows + marked(DRAWN) + fset.paint("COLOR_TURN_RULE", glyph * block_width()) + "\n"
 
 
 def hang(text: str, mark: str, indent: int, *, first: bool = True) -> str:
@@ -67,20 +68,21 @@ def hang(text: str, mark: str, indent: int, *, first: bool = True) -> str:
     (`CODE_ROW`) stays at column 0, so it copies as written; a mark due on
     one goes on a row of its own above it."""
     rows = text.split("\n")
+    line = marked(LINE)
     for index, row in enumerate(rows):
         if row.startswith(CODE_ROW):
             code = row[len(CODE_ROW):]
             if first:
-                code, first = mark.rstrip() + "\n" + code, False
+                code, first = marked(DRAWN) + mark.rstrip() + "\n" + code, False
             rows[index] = code
             continue
         plain = SGR.sub("", row)
         if not plain:
             continue
         if first and plain.strip():
-            rows[index], first = mark + row, False
+            rows[index], first = mark + line + row, False
         else:
-            rows[index] = " " * indent + row
+            rows[index] = " " * indent + line + row
     return "\n".join(rows)
 
 
@@ -93,9 +95,9 @@ def user_line(text: str) -> str:
     """One user message as the conversation shows it, word-wrapped to the
     text column."""
     mark, indent = user_speaker()
-    text = wrap_words(clean(text), block_width() - indent)
+    text = wrap_words(clean(text), block_width() - indent, wrap=WRAP, split=SPLIT)
     body = "\n".join(fset.strong("COLOR_USER", line) if line else "" for line in text.split("\n"))
-    return hang(body, mark, indent) + "\n"
+    return hang(marked(body), mark, indent) + "\n"
 
 
 def echo_user(text: str) -> None:
@@ -171,10 +173,12 @@ class _PlainFlow:
     """Text flowed under a speaker's ``mark`` as it arrives, word-wrapped to
     the text column ``indent``: a word is held until the space or newline
     after it shows whether it fits on the row, and a word as wide as a whole
-    row goes out a row at a time as it grows. A tab is spaces to the next stop."""
+    row goes out a row at a time as it grows. A tab is spaces to the next stop.
+    ``marks``: its rows carry the marks a copy reads (`js.copy_rows`)."""
 
-    def __init__(self, mark: str, indent: int) -> None:
+    def __init__(self, mark: str, indent: int, *, marks: bool = False) -> None:
         self._mark, self._indent = mark, indent
+        self._line, self._wrap, self._split = map(marked, (LINE, WRAP, SPLIT)) if marks else ("", "", "")
         self._room = 0  # columns of a row
         self._used = 0  # columns the row holds
         self._spaces = 0  # spaces held after them
@@ -199,7 +203,7 @@ class _PlainFlow:
                 cell = char_width(char)
                 if self._word_cells + cell > self._room:
                     # The held word fills a row by itself: it goes out now.
-                    out.append(self._place_word() + self._new_row())
+                    out.append(self._place_word() + self._new_row(self._split))
                 self._word += char
                 self._word_cells += cell
         return "".join(out)
@@ -209,9 +213,9 @@ class _PlainFlow:
         self._measure()
         return self._place_word() + self._place_spaces()
 
-    def _new_row(self) -> str:
+    def _new_row(self, mark: str) -> str:
         self._used = self._spaces = 0
-        return "\n" + " " * self._indent
+        return "\n" + " " * self._indent + mark
 
     def _place_spaces(self) -> str:
         """The spaces held after the row's last word, as many as the row has
@@ -229,18 +233,18 @@ class _PlainFlow:
         self._word, self._word_cells = "", 0
         out = ""
         if self._row_start:
-            out = self._mark or " " * self._indent
+            out = (self._mark or " " * self._indent) + self._line
             self._mark, self._row_start = "", False
         if self._used + self._spaces + size > self._room and (not out or self._spaces):
             # It does not fit after what the row holds, its leading spaces
             # included: those stay on this row, the word starts the next.
-            out += self._place_spaces() + self._new_row()
+            out += self._place_spaces() + self._new_row(self._wrap)
         if self._used + self._spaces + size > self._room:
             # The terminal is narrower than when the word came in, or than one
             # wide character: the word breaks at the column.
             start = 0
             for end in cut_points(word, self._room - self._used - self._spaces, self._room, words=False)[:-1]:
-                out += " " * self._spaces + word[start:end] + self._new_row()
+                out += " " * self._spaces + word[start:end] + self._new_row(self._split)
                 start = end
             word = word[start:]
             size = cells(word)
@@ -313,7 +317,7 @@ class Display:
         """Hang the stream off `mark`: its first row starts with it and every
         other row starts `indent` columns in."""
         self._speaker, self._spoke = (mark if self._colour else fset.plain(mark), indent), False
-        self._flow = _PlainFlow(*self._speaker)
+        self._flow = _PlainFlow(*self._speaker, marks=self._colour)
 
     def _width(self) -> int:
         assert self.live is not None

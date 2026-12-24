@@ -42,7 +42,7 @@ blocked.
 | `/compact [-m model] [focus]` | Compact the focused idle chat (workers need a saved chat); focus `up to here` forces it. |
 | `/compact auto on\|off` | `set COMPACTION_AUTO`, in any window and mid-turn. |
 | `/stats` | This run's summary box; the calls, tokens and cost by model of the chat in the window you are in; its message count in context. |
-| `/copy [N]` | Nth-last answer of the chat in the window you are in, to the clipboard (`COPY_COMMAND`, wl-copy, xclip). |
+| `/copy [N]` | Nth-last answer of the chat in the window you are in, to the clipboard (`COPY_COMMAND`, wl-copy, xclip, OSC 52). A mouse drag copies what it marks. |
 | `/view [N]` | That answer opened in the editor; nothing is sent or saved. |
 | `/tools [verb [NAME...]]` | Bare: the verbs and the model's tools now (and each MCP server, eager or lazy). `session ENTRY...` changes this chat's tools with agent.yaml's entries, matched as the agent's tool policy matches them (name, aliases, or the name the model sees); `show NAME` prints what the model is sent; `edit NAME` edits a description; `reset` goes back to the agent's own; `rules` prints the policy table. |
 | `/skill [name [request]]` | Bare: the skill picker (`SKILLS_DISABLED`); with a name, run it as a turn. |

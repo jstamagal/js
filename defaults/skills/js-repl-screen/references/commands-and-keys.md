@@ -35,7 +35,7 @@
 | `/session` | `session [query]` | session picker; choosing one re-execs js there (`repl.exec_session`) | `repl_session_commands._cmd_session` |
 | `/name` | `name [title]` | set or print the session title | `repl_session_commands._cmd_name` |
 | `/stats` | `stats` | this run's summary box, then the chat's tokens and cost, total and per model, then the message count in context; outside the REPL the cost alone | `repl_session_commands._cmd_stats` |
-| `/copy` | `copy [N]` | Nth-last answer to the clipboard: `COPY_COMMAND`, else `wl-copy` (Wayland), else `xclip` (X11) | `repl_session_commands._cmd_copy` |
+| `/copy` | `copy [N]` | Nth-last answer to the clipboard: `COPY_COMMAND`, else `wl-copy` (Wayland), else `xclip` (X11), else the terminal (OSC 52) | `repl_session_commands._cmd_copy` |
 | `/view` | `view [N]` | Nth-last answer in a temporary file under the home's `tmp/`, opened in the editor (`exline.editor_argv`) with the screen suspended; nothing is sent or saved, the file is removed after | `repl_session_commands._cmd_view` |
 | `/compact` | `compact [-m model] [focus] \| auto on\|off` | compact the focused idle chat (workers need a saved chat); the focus text `up to here` forces it; `auto on\|off` sets `COMPACTION_AUTO`, in any window and mid-turn | `repl_session_commands._cmd_compact`, `SubagentWindow.compact` |
 | `/quit` | `quit [note]` | quit; a note is appended to the last user message for the next launch | `repl_session_commands._cmd_quit` |
@@ -117,7 +117,7 @@ Defaults:
 | `escape up` / `escape down` | `fold_previous` / `fold_next` | move the fold mark to the block above / below it on screen |
 | `escape o` | `fold_all` | unfold every block that folds in the current window, or fold them all when none is folded |
 | `c-l` | `redraw` | `renderer.clear()` |
-| `pageup` / `pagedown` | `scroll_up` / `scroll_down` | the current window, by its height − 2 |
+| `pageup` / `pagedown` | `scroll_up` / `scroll_down` | the current window, by its height − 2; the wheel scrolls the window it is over by 3 rows |
 | `tab` | `complete` | |
 | `c-w 1`…`c-w 9` | `window_1`…`window_9` | show window N |
 | `c-w w` / `c-w c-w` | `window_focus_next` | focus the next visible pane in screen order, wrapping to the top |

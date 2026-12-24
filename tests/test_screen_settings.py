@@ -11,12 +11,15 @@ def test_registered_scrollback_limit_retains_only_recent_lines():
 def test_exit_arm_uses_registered_timeout(monkeypatch):
     from types import SimpleNamespace
 
+    from prompt_toolkit.application import Application
+    from prompt_toolkit.input import DummyInput
     from prompt_toolkit.keys import Keys
+    from prompt_toolkit.output import DummyOutput
 
     fset.bind_settings({"EXIT_ARM_TIMEOUT": 17.0})
     app, _ = screen.build_app(prompt="", history=None, completer=None,
                               on_line=lambda line: None, on_interrupt=lambda: False,
-                              on_eof=lambda: None, application_factory=lambda **kwargs: SimpleNamespace(invalidate=lambda: None, **kwargs))
+                              on_eof=lambda: None, application_factory=lambda **kwargs: Application(input=DummyInput(), output=DummyOutput(), **kwargs))
     # The input's first interrupt arms the expiry timer.
     buffer = app.layout.current_buffer
     buffer.text = "unfinished"

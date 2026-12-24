@@ -32,7 +32,7 @@ The layout is an `HSplit` inside a `FloatContainer`. Top to bottom:
 7. A float: `MultiColumnCompletionsMenu` at the cursor.
 
 Application flags:
-- `full_screen=True` and `mouse_support=False`, so the terminal's own selection works on what is visible, and the wheel does not scroll the scrollback (PageUp/PageDown do).
+- `full_screen=True` and `mouse_support=True`: `js.mouse` takes the mouse's events (see [The mouse](#the-mouse-jsmousepy)); prompt_toolkit turns the reporting off on exit, on suspend and while a program has the terminal, `Mouse.given_back` on SIGTERM.
 - `color_depth=DEPTH_24_BIT` always. Without it, `TERM=linux` would snap colours to 16.
 - `min_redraw_interval = 1/SCREEN_REDRAWS_MAX`.
 - `style=DynamicStyle`: the status style (`COLOR_STATUS_TEXT` on `COLOR_STATUS_BACKGROUND`, bold) and the screen background (`COLOR_BACKGROUND`), re-read on every repaint. Under `NO_COLOR`, the bar is `bold reverse`.
@@ -82,6 +82,14 @@ the life of the app, for what is printed without a pane in hand:
 - **A fold at the tail** keeps the block on its row (`hold`) until the next output (`_arriving`); a span redrawn on the rows it has, such as a running command's clock, is no output.
 - **What js does by itself prints nothing.** A chat title, a cache refresh, an idle compaction, the observer and a subagent without a window run under `output.Unattended`; a wake, a finished worker and a changed settings file have no line. What failed and the owner must know of does.
 - **`Reply`** is an answer as it streams: `commit` finishes text, `update` redraws the part after it, `end` lets later text follow it. Above an open one only whole lines are shown; one not yet ended waits.
+
+## The mouse (`js/mouse.py`)
+
+- **Where events go.** `Mouse.take` takes them out of what `key_processor.feed_multiple` is given, so none is a key: `Ctrl-W`, a wheel notch, `2` is still `Ctrl-W 2`. `report_drags` asks for presses, the wheel and moves with a button held (`?1002h`), not every move.
+- **The wheel** moves the window under the pointer `WHEEL_ROWS` rows (`Windows.turn`, `ScrollbackWindow.turn`), the current one over anything that does not scroll; over the agents pane it moves the pane's row (`KeysPane.wheel`), over the completions their columns. `ScrollbackWindow.skip` is how many rows of the top line are above the window, so a line taller than it scrolls too. The pickers do not take the mouse: the terminal sends them the wheel as arrow keys.
+- **A selection** is held as places in the scrollback (block, line, cell), so it stays on its text while output arrives or the wheel turns. `ScrollbackWindow.over` draws it. Letting go copies; the next key or press clears it. Two clicks select a word, three a line. Shift leaves the drag to the terminal. The middle button pastes.
+- **What a copy holds** (`js/copy_rows.py`): a renderer that draws a margin, a mark, a frame or a line break puts a mark of no width there (`LINE`, `WRAP`, `SPLIT`, `DRAWN`), which `marked` turns into an escape that draws nothing; `text_of` reads them back. A new renderer that wraps or frames text needs them, or its copy has the frame in it.
+- **The clipboard** (`js/clipboard.py`): `COPY_COMMAND`, else `wl-copy` or `xclip`, else the terminal (OSC 52).
 
 ## Top bar (`status_bar.topbar_format`, `Repl.topbar`)
 

@@ -845,6 +845,15 @@ older match, Enter or Esc to take it into the input line, Ctrl-G to give up.
 The newest `HISTORY_SIZE` prompts are loaded. A collapsed paste is
 written out whole.
 
+The mouse wheel scrolls the window it is over, three rows a notch, also while
+a reply streams; over the agents pane it moves the row, and it never touches
+the input line. Drag over a window to select, and turn the wheel meanwhile to
+select more than a screen; letting go copies the text without the margins,
+frames and line breaks js drew around it. Two clicks copy a word, three a whole
+line, and the middle button pastes. The copy goes where `/copy` sends it:
+`COPY_COMMAND`, else `wl-copy` or `xclip`, else the terminal, over ssh too.
+Hold Shift to have the terminal's own selection, menu and links.
+
 `~/.js/keys` (`KEYBINDS_FILE`) remaps the REPL screen's keys, in jsrc's grammar:
 
 ```
