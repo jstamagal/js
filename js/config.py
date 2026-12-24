@@ -416,19 +416,15 @@ def locate_session_file(sessions_dir: Path, session: str, *, create: bool = Fals
         raise ValueError(msgs.SESSION_NAME_NESTED.said(session=session))
 
     sessions_dir.mkdir(parents=True, exist_ok=True)
-    parent = sessions_dir
-    for component in relative_path.parts:
-        parent /= component
-        try:
-            parent.mkdir()
-        except FileExistsError:
-            if not parent.is_dir():
-                raise ValueError(msgs.CONFIG_SESSION_PARENT_MUST_BE_A_DIRECTORY.format(session=session)) from None
-        if not parent.resolve(strict=True).is_relative_to(resolved_sessions_dir):
-            raise ValueError(msgs.CONFIG_SESSION_PATH_MUST_BE_INSIDE.format(root=sessions_dir, session=session))
     try:
-        with concrete_path.open("x", encoding="utf-8"):
-            pass
+        chat.mkdir()
+    except FileExistsError:
+        if not chat.is_dir():
+            raise ValueError(msgs.CONFIG_SESSION_PARENT_MUST_BE_A_DIRECTORY.format(session=session)) from None
+    if not chat.resolve(strict=True).is_relative_to(resolved_sessions_dir):
+        raise ValueError(msgs.CONFIG_SESSION_PATH_MUST_BE_INSIDE.format(root=sessions_dir, session=session))
+    try:
+        concrete_path.touch(exist_ok=False)
     except FileExistsError:
         if not concrete_path.is_file() or not concrete_path.resolve(strict=True).is_relative_to(resolved_sessions_dir):
             raise ValueError(msgs.CONFIG_SESSION_PATH_MUST_BE_A_JSONL_FILE_307.format(sessions_dir=sessions_dir, session=session)) from None
@@ -614,7 +610,7 @@ def configured_ask(settings: dict, env: Mapping[str, str], sources: InvocationSo
     MODEL came from; an empty JS_MODEL names no model."""
     model = settings.get("MODEL")
     url_model = setting_layers.endpoint_model(env)
-    if any(tuple(setting_layers.parse_extra_arg(arg)[0]) == ("MODEL",) for arg in sources.extras):
+    if any(setting_layers.parse_extra_arg(arg)[0] == ("MODEL",) for arg in sources.extras):
         source = _routing.FLAG
     elif url_model or any(env.get(name) for name in _settings.env_names_for(_settings.SPEC_BY_KEY["MODEL"])):
         source = _routing.ENV

@@ -263,33 +263,28 @@ def read(argv: list[str]) -> list[Arg]:
     index = 0
     while index < len(argv):
         word = argv[index]
+        index += 1
         if word == "--":
-            args += [Arg((rest,), value=rest) for rest in argv[index:]]
+            args += [Arg((rest,), value=rest) for rest in argv[index - 1:]]
             break
         found = _option(js, word)
         if found is None:
             args.append(Arg((word,), value=word))
-            index += 1
             continue
         action, option, sep, inline = found
         if action is None:
             args.append(Arg((word,), option))
-            index += 1
-            continue
-        if action.nargs not in (None, "?", 0):
+        elif action.nargs not in (None, "?", 0):
             raise ValueError(f"{option} takes nargs={action.nargs!r}, which read() does not know")
-        if action.nargs == 0:
+        elif action.nargs == 0:
             args.append(Arg((word,), option, action.dest))
-            index += 1
         elif sep is not None:
             args.append(Arg((word,), option, action.dest, inline, sep))
+        elif index < len(argv) and argv[index] != "--" and _option(js, argv[index]) is None:
+            args.append(Arg((word, argv[index]), option, action.dest, argv[index]))
             index += 1
-        elif index + 1 < len(argv) and argv[index + 1] != "--" and _option(js, argv[index + 1]) is None:
-            args.append(Arg((word, argv[index + 1]), option, action.dest, argv[index + 1]))
-            index += 2
         else:
             args.append(Arg((word,), option, action.dest))
-            index += 1
     return args
 
 

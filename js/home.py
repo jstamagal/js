@@ -103,12 +103,9 @@ def settle_strays(home: Path | None = None) -> list[str]:
     found = old_dirs(home)
     if not found or not current_layout(home):
         return []
-    kept = []
     for name in found:
         _prune(home / name)
-        if (home / name).is_dir() and not (home / name).is_symlink():
-            kept.append(name)
-    return kept
+    return old_dirs(home)
 
 
 def elsewhere_links() -> list[tuple[Path, str]]:

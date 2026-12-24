@@ -191,7 +191,6 @@ def theme_path(name: str) -> Path | None:
     return paths.find(Path("themes") / name)
 
 
-
 def theme_entries(name: str) -> dict[str, str]:
     """The palette slots theme ``name`` sets; none for no theme."""
     if not name:
@@ -529,16 +528,7 @@ Word = str | list[Run]
 
 def _split_word(value: Word) -> list[Word]:
     """``value`` cut at each single space into words."""
-    if isinstance(value, str):
-        return value.split(" ")
-    words: list[Word] = [[]]
-    for colour, text in value:
-        for index, piece in enumerate(text.split(" ")):
-            if index:
-                words.append([])
-            if piece:
-                words[-1].append((colour, piece))
-    return words
+    return value.split(" ") if isinstance(value, str) else split_lines(value, " ")
 
 
 def words(fields: list[Word]) -> list[Word]:
@@ -671,11 +661,11 @@ def colour_on() -> bool:
     return not os.environ.get("NO_COLOR")
 
 
-def split_lines(parts: list[Run]) -> list[list[Run]]:
-    """Runs cut at each newline into the runs of each line."""
+def split_lines(parts: list[Run], at: str = "\n") -> list[list[Run]]:
+    """Runs cut at each newline, or each ``at``, into the runs of each line."""
     lines: list[list[Run]] = [[]]
     for colour, text in parts:
-        for index, piece in enumerate(text.split("\n")):
+        for index, piece in enumerate(text.split(at)):
             if index:
                 lines.append([])
             if piece:

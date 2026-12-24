@@ -120,7 +120,7 @@ def quoted(value: str) -> str:
     return json.dumps(value, ensure_ascii=True)
 
 
-def _rewrite(path: Path, name: str, value: str | None) -> bool:
+def set_value(path: Path, name: str, value: str | None) -> bool:
     """Set ``name`` to ``value`` in the `.env` at ``path`` (None takes it
     out): its first assignment line is rewritten where it stands, any later
     one is dropped, and with none the line is appended. Every other line
@@ -156,19 +156,6 @@ def _rewrite(path: Path, name: str, value: str | None) -> bool:
     return True
 
 
-def set_value(path: Path, name: str, value: str) -> bool:
-    """Write `name=value` into the `.env` at ``path``, in place of the line
-    that sets ``name`` now, else at the end; the file is made when there is
-    none. Whether it changed."""
-    return _rewrite(path, name, value)
-
-
-def unset(path: Path, name: str) -> bool:
-    """Take every line that sets ``name`` out of the `.env` at ``path``.
-    Whether there was one."""
-    return _rewrite(path, name, None)
-
-
 def candidate_files(cwd: Path | None = None, *, settings: dict | None = None) -> list[Path]:
     """`.env` files to consult, highest precedence first.
 
@@ -178,10 +165,7 @@ def candidate_files(cwd: Path | None = None, *, settings: dict | None = None) ->
     """
     start = (cwd or Path.cwd()).resolve(strict=False)
     directories = (start, *start.parents) if _settings.knob(settings, "DOTENV_WALK_UP") else (start,)
-    files: list[Path] = [parent / FILENAME for parent in directories]
-    files.append(_paths.global_env_file())
-    seen: set[Path] = set()
-    return [path for path in files if not (path in seen or seen.add(path))]
+    return list(dict.fromkeys([*(parent / FILENAME for parent in directories), _paths.global_env_file()]))
 
 
 def load(cwd: Path | None = None, environ: dict[str, str] | None = None, *, settings: dict | None = None,

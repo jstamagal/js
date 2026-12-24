@@ -361,10 +361,7 @@ def reset_warnings() -> None:
 
 def _warn_missing_binaries() -> None:
     for name, why in _EXPECTED_BINARIES:
-        if name in _warned_binaries:
-            continue
-        binary = resolve_binary(name)
-        if binary is None:
+        if name not in _warned_binaries and resolve_binary(name) is None:
             _warned_binaries.add(name)
             msgs.warn(msgs.BINARY_MISSING, name=name, user=why)
 
@@ -378,9 +375,7 @@ def main(argv: list[str] | None = None) -> int:
             code = 2
         repl = sys.modules.get(f"{__package__}.repl")
         if repl is not None and repl.pending_switch:
-            pending = dict(repl.pending_switch)
-            repl.pending_switch.clear()
-            repl.exec_session(pending["target"])
+            repl.exec_session(repl.pending_switch.pop("target"))
         return code
     finally:
         run_cap.end()
