@@ -298,6 +298,11 @@ event itself, as `^` does in ircII. `/on` lists the handler with its `^`, and
 | `^pre_compact` | the lines that say a compaction starts |
 | `^post_compact` | the lines that say what it did |
 
+When a `^` handler fails (an unknown command, an `exec` that exits non-zero), its
+error is printed, `*** on ^response echo hi failed: …`, and what js prints for
+that event shows as if the handler were not there. A reply kept back for
+`^response` then comes whole, once it is complete.
+
 `^` changes nothing for `turn_start`, the `mcp_*` events and `error`. An error
 always shows, as do a refused or failed tool call and the reason a compaction
 was skipped. `^` is about what is printed, not what is done: the line is still

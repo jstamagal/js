@@ -225,6 +225,10 @@ class _Run:
             self.cfg, prefix=self.inputs.resume_prefix, flags=flags,
             explicit_endpoint=self.inputs.sources.explicit_endpoint))
 
+    def say_summary(self) -> None:
+        if not self.state.events.keeps_back("exit_summary"):
+            session_summary.print_run_lines(self.cfg.session_file, self.started_at)
+
     def _notice(self, message: msgs.Message, **fields: Any) -> None:
         """A line on stderr an `on ^EVENT` handler may keep back."""
         console.emit_event(self.telemetry, "notice", message=message, fields=fields, stderr=True, flush=True)
@@ -250,11 +254,10 @@ class _Run:
         fail or are interrupted."""
         inputs, cfg, telemetry, state, context = self.inputs, self.cfg, self.telemetry, self.state, self.chat.context
         self.started_at = time.time()
-        if (inputs.plain and inputs.debug and inputs.save and inputs.events is None and inputs.client is None
-                and not state.events.keeps_back("exit_summary")):
+        if inputs.plain and inputs.debug and inputs.save and inputs.events is None and inputs.client is None:
             # A plain -p -d run's end on stderr: never without -d, in a side mode,
             # under --json or for a protocol client.
-            at_exit.callback(session_summary.print_run_lines, cfg.session_file, self.started_at)
+            at_exit.callback(self.say_summary)
         trace_sink = telemetry.trace_sink = debug_trace.open_trace(inputs.debug_file)
 
         # The main agent's seat on the board: its workers' posts and `js say`

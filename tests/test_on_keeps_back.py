@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from dataclasses import replace
 
 import pytest
-from repl_driver import run_on_screen, until
+from repl_driver import repl_state, run_on_screen, until
 from turn_driver import config, js, one_turn, reply
 
 from js import (
@@ -96,6 +97,74 @@ def test_a_turn_prints_all_but_what_the_event_prints(turn, event, gone):
     assert {part for part in everything if part not in held} == gone
     assert ran_quiet == ran_plain
     assert [m["content"] for m in same_history] == [m["content"] for m in history]
+
+
+@pytest.mark.parametrize("event", ["turn_end", "cancel", "session_start", "session_end", "pre_compact",
+                                   "post_compact", "prompt", "stream", "response", "tool_call", "tool_result"])
+def test_a_handler_with_an_unknown_command_says_so_and_gives_the_output_back(monkeypatch, cfg, tmp_path, capsys, turn, event):
+    # What js prints with no handler is what it prints once the handler failed.
+    failed = msgs.ON_HANDLER_FAILED.words(event=event, command="echo hi", error=msgs.EVENT_HANDLER_COMMAND_UNSUPPORTED.words(value="echo"))
+
+    def shown(handler: str) -> str:
+        state, _spec = repl_state(cfg)
+        if handler:
+            assert setcmd.on_command(state.events, handler).error is None
+        capsys.readouterr()
+        telemetry = state.telemetry = runtime.Telemetry(None, hooks=state.events)
+        if event in ("prompt", "stream", "response", "tool_call", "tool_result"):
+            text = turn(state.events)[0]
+        elif event == "session_start":
+            text = repl._startup_banner(cfg, state, [], [])
+            state.events.emit(event)
+        elif event == "session_end":
+            state.messages = [{"role": "user", "content": "go"}]
+            state.events.emit(event)
+            repl.print_exit_summary(cfg, state)
+            text = ""
+        elif event in ("pre_compact", "post_compact"):
+            async def summary(*args, **kwargs):
+                return "short"
+
+            monkeypatch.setattr(compaction_summary, "summarize", summary)
+            state.messages = [{"role": role, "content": "long " * 9000} for role in ("user", "assistant") * 4]
+            keep = config(tmp_path, {"COMPACTION_KEEP_RECENT_TOKENS": 10})
+            with output.using_sink(output.sink_of(telemetry)):
+                asyncio.run(conversation.compact_and_say(keep, "", state.messages, **compaction.compact_hooks(state, keep)))
+            text = ""
+        else:
+            state.events.emit(event)
+            name, fields = {"turn_end": ("turn_rule", {}), "cancel": ("notice", {
+                "message": msgs.TURN_ABORTED, "fields": {}, "stderr": False, "flush": False})}[event]
+            console.emit_event(telemetry, name, **fields)
+            text = ""
+        text += "".join(capsys.readouterr())
+        return re.sub(r"\b[0-9a-f]{12}\b|\d+(\.\d+)?(ms| tok/s)", "N", text)
+
+    plain, gave_back = shown(""), shown(f"^{event} echo hi")
+
+    assert failed in gave_back
+    said = [line for line in gave_back.splitlines() if failed not in line]
+    assert sorted(filter(None, said)) == sorted(filter(None, plain.splitlines()))
+
+
+def test_the_repl_shows_the_reply_a_failed_handler_kept_back(monkeypatch, cfg):
+    async def model(**kwargs):
+        kwargs["on_text"]("the whole reply")
+        return reply(text="the whole reply")
+
+    monkeypatch.setattr(runtime.model_client, "stream_model_async", model)
+
+    async def script(live):
+        for event in ("input", "response"):
+            await live.enter(f"/on ^{event} echo hi")
+        live.scrollback.clear()
+        for count in (1, 2):
+            await live.enter("hello there")
+            shown = live.scrollback.text
+            assert shown.count("the whole reply") == shown.count("hello there") == count
+            assert shown.count("on ^response echo hi failed") == count
+
+    run_on_screen(monkeypatch, cfg, script)
 
 
 def test_a_refused_call_shows_whatever_is_kept_back(turn):

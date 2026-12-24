@@ -49,13 +49,25 @@ DEFAULT_OUTPUT: dict[str, frozenset[str]] = {
     "stream": frozenset({"answer"}),
     "tool_call": frozenset({"tool_call", "kernel_execution"}),
     "tool_result": frozenset({"tool_result", "kernel_execution"}),
-    "response": frozenset({"answer"}),
+    "response": frozenset({"answer", "answer_end"}),
     "turn_end": frozenset({"turn_rule"}),
     "cancel": frozenset({"TURN_ABORTED", "TURN_INTERRUPTED", "TURN_INTERRUPTED_KEPT"}),
     "session_start": frozenset({"banner"}),
     "session_end": frozenset({"exit_summary", "CONTINUE_HINT"}),
     "pre_compact": frozenset({"summary start", "NET_COMPACTING"}),
     "post_compact": frozenset({"summary success", "COMPACTION_DONE"}),
+}
+
+# The output js prints before the event it is printed for: held until the
+# event's handlers have run, as one that fails gives it back (`EventHooks.hold`).
+PRINTED_FIRST: dict[str, str] = {
+    "run_line": "prompt",
+    "answer": "response",
+    "answer_end": "response",
+    "tool_result": "tool_result",
+    "kernel_execution": "tool_result",
+    "summary start": "pre_compact",
+    "summary success": "post_compact",
 }
 
 _EVENT_SET = frozenset(CANONICAL_EVENT_NAMES)
@@ -143,6 +155,18 @@ def parse_event_token(raw: str) -> tuple[str | None, bool]:
     return normalize_event_name(token), suppress
 
 
+@dataclass(frozen=True)
+class _Held:
+    """Output kept back before its event: ``show`` draws it, ``drop`` what is
+    left of it when it stays kept back. ``key`` is the tool call's id, or ""."""
+
+    event: str
+    name: str
+    key: str
+    show: Callable[[], None]
+    drop: Callable[[], None] | None
+
+
 class EventHooks:
     """In-memory ON hook table.
 
@@ -160,6 +184,9 @@ class EventHooks:
         self._dispatcher = dispatcher
         self._admit = admit
         self._observers: list[Callable[[str, dict], None]] = []
+        self._held: list[_Held] = []
+        # The `^` handlers that failed, each with the tool call it failed for, or "".
+        self._failed: set[tuple[EventHook, str]] = set()
 
     def observe(self, observer: Callable[[str, dict], None]) -> Callable[[], None]:
         """Call ``observer(event, payload)`` on every emit until the returned
@@ -193,12 +220,47 @@ class EventHooks:
     def handlers_for(self, event: str) -> list[EventHook]:
         return list(self._hooks[event])
 
-    def keeps_back(self, name: str, among: Iterable[str] = DEFAULT_OUTPUT) -> bool:
+    def keeps_back(self, name: str, among: Iterable[str] = DEFAULT_OUTPUT, *, key: str = "") -> bool:
         """Whether a `^` handler has one of the events ``among`` that js
-        prints ``name`` for (`DEFAULT_OUTPUT`). Not while a handler runs: the
+        prints ``name`` for (`DEFAULT_OUTPUT`), and did not fail when it last
+        ran, or ran for the tool call ``key``. Not while a handler runs: the
         events of what it does reach no handler."""
         return current_call() is None and any(
-            hook.suppress for event in among if name in DEFAULT_OUTPUT[event] for hook in self._hooks[event])
+            hook.suppress and (hook, key) not in self._failed
+            for event in among if name in DEFAULT_OUTPUT[event] for hook in self._hooks[event])
+
+    def hold(self, event: str, name: str, show: Callable[[], None], *, key: str = "",
+             drop: Callable[[], None] | None = None) -> None:
+        """Keep output ``name`` until the handlers of ``event`` have run."""
+        if any(hook.suppress for hook in self._hooks[event]):
+            self._held.append(_Held(event, name, key, show, drop))
+        elif drop is not None:
+            drop()
+
+    def _settle(self, event: str, payload: dict) -> None:
+        """Show or drop what was held for ``event``. A new turn drops what a
+        cancelled one left."""
+        if event == "turn_start":
+            due = [held for held in self._held if held.event in ("response", "tool_result")]
+        else:
+            due = [held for held in self._held if held.event == event and held.key in ("", payload.get("id"))]
+        self._held = [held for held in self._held if held not in due]
+        for held in due:
+            if event != "turn_start" and not self.keeps_back(held.name, key=held.key):
+                held.show()
+            elif held.drop is not None:
+                held.drop()
+
+    def _note(self, result: EventHandlerResult, payload: dict) -> None:
+        """Note whether a `^` handler failed, and say so on stderr: for the
+        chunks of a stream once, until it works again."""
+        failure = (result.hook, payload["id"] if result.hook.event in ("tool_call", "tool_result") else "")
+        if result.error is None:
+            self._failed.discard(failure)
+            return
+        if result.hook.event != "stream" or failure not in self._failed:
+            msgs.warn(msgs.ON_HANDLER_FAILED, event=result.hook.event, command=result.hook.handler, error=msgs.words_of(result.error))
+        self._failed.add(failure)
 
     def emit(self, event: str, **payload) -> EventEmission:
         """Announce ``event`` and run its handlers; one emitted while a
@@ -231,6 +293,9 @@ class EventHooks:
                 # The next handler reads the call as this one left it.
                 emission.payload["arguments"] = result.arguments
             emission.results.append(result)
+            if hook.suppress:
+                self._note(result, emission.payload)
+        self._settle(event, emission.payload)
         return emission
 
     def all(self) -> dict[str, list[EventHook]]:
@@ -250,8 +315,12 @@ class RefusableOnly:
             return self._hooks.emit(event, **payload)
         return EventEmission(event=event, payload=dict(payload), hooks=[])
 
-    def keeps_back(self, name: str, among: Iterable[str] = REFUSABLE_EVENTS) -> bool:
-        return self._hooks.keeps_back(name, among)
+    def keeps_back(self, name: str, among: Iterable[str] = REFUSABLE_EVENTS, *, key: str = "") -> bool:
+        return self._hooks.keeps_back(name, among, key=key)
+
+    def hold(self, event: str, name: str, show: Callable[[], None], *, key: str = "",
+             drop: Callable[[], None] | None = None) -> None:
+        """Nothing js prints before a refusable event waits for it."""
 
 
 # A program that assembles js from its parts can hold each tool call until a

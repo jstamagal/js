@@ -821,7 +821,7 @@ CMD_ON = Message("Bare, list the handlers. /on EVENT command runs the command ea
                  "/exec can refuse or rewrite the call.")
 # `/help on`: what `^` does, then the output it keeps back by event (`events.DEFAULT_OUTPUT`).
 HELP_ON = Message("The command replaces what js prints for the event. js still does what it does: your line is "
-                  "sent, the tool runs, the history is compacted. Errors and refusals always show.", banner=False)
+                  "sent, the tool runs, the history is compacted. Errors and refusals always show. When the command fails, its error is printed and js's own output shows.", banner=False)
 HELP_ON_EVENT = Message("^{event:<14} {output}", banner=False)
 HELP_ON_NOTHING = Message("^ changes nothing for {events}: an error always shows, and js prints nothing "
                           "for the others.", banner=False)
@@ -2265,6 +2265,7 @@ SETTING_ROW = Message("{key} {value}")
 SETTING_LIVE = Message("{line}  live: {source}", banner=False)
 NO_EVENT_HANDLERS = Message("No event handlers.")
 ON_NEEDS_TWO = Message("on needs an event and a handler.")
+ON_HANDLER_FAILED = Message("on ^{event} {command} failed: {error}")
 ON_HANDLER_NEEDS_REPL = Message("on {event}: {command} needs the REPL and does not run outside it.")
 SET_NEEDS_TWO = Message("set needs a key and a value: {line!r}")
 EXPECTED_CHOICE = Message("{value!r} is not a choice; nearest: {nearest}")

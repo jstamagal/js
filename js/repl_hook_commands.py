@@ -94,8 +94,8 @@ def _exec_ended(command: str, timeout: int, call: events.HandlerCall | None, sta
                     print(outcome.stdout.rstrip("\n"))
                     msgs.say(msgs.EXEC_QUEUED, lines=msgs.plural(len(outcome.stdout.strip().splitlines()), "line"))
             return None
-    if call is not None:
-        # An `on` handler's errors otherwise reach only the debug log.
+    if call is not None and not call.hook.suppress:
+        # An `on` handler's errors otherwise reach only the debug log; a `^` one's are said for it.
         msgs.say_said(failure)
     return failure
 

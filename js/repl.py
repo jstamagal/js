@@ -232,12 +232,11 @@ def _isolation_lines() -> list[str]:
 def _startup_banner(cfg: Config, state: ReplState, notices: list[str], errors: list[str]) -> str:
     """What the REPL prints into its scrollback when it is up: the MOTD
     (`js.motd`) raw with its colours reset after, then the startup line,
-    notices and errors. An `on ^session_start` handler leaves the last two."""
+    notices and errors. An `on ^session_start` handler leaves the last two,
+    and one that fails gives back the rest."""
     said = [*notices, *(msgs.failure_line(error) for error in errors)]
-    if state.events.keeps_back("banner"):
-        return "\n".join(said)
     text = motd.pick(settings.knob(state.settings, "MOTD_FILE"), settings.knob(state.settings, "MOTD_DIR"))
-    return "\n".join([
+    opening = "\n".join([
         *([motd.lines_for_scrollback(text.rstrip("\r\n")) + motd.RESET] if text else []),
         msgs.STARTUP_TITLE.line(),
         msgs.STARTUP_AGENT.line(agent=cfg.agent_id),
@@ -248,8 +247,11 @@ def _startup_banner(cfg: Config, state: ReplState, notices: list[str], errors: l
         "",
         msgs.STARTUP_HINT.line(),
         "",
-        *said,
     ])
+    if state.events.keeps_back("banner"):
+        state.events.hold("session_start", "banner", lambda: print(opening))
+        return "\n".join(said)
+    return "\n".join([opening, *said])
 
 
 def _prompt_origin(cfg: Config) -> prompt_history.Origin:
@@ -1045,8 +1047,7 @@ class Repl:
             status=self.status,
             topbar=self.topbar,
             editing_mode=lambda: settings.knob(state.settings, "EDITING_MODE"),
-            echo=lambda line: (self._takes(line) and _echoes(line, state)
-                               and not (windows.on_screen() is None and state.events.keeps_back("user_echo"))),
+            echo=lambda line: self._takes(line) and _echoes(line, state) and not self._holds_echo(line),
             on_ex=self._on_ex,
             key_bindings=merge_key_bindings([clipimage.key_bindings(lambda: state.settings),
                                              pastes.key_bindings(lambda: state.settings)]),
@@ -1144,6 +1145,15 @@ class Repl:
                 self.turns.advance()
 
     # What the input line and the keys do.
+
+    def _holds_echo(self, line: str) -> bool:
+        """Whether an `on ^input` handler keeps back the echo of ``line``,
+        which goes to the main agent: until the handler fails."""
+        events = self.state.events
+        if self.windows.on_screen() is not None or not events.keeps_back("user_echo"):
+            return False
+        events.hold("input", "user_echo", lambda: print(display_mod.user_line(pastes.shown(line)), end=""))
+        return True
 
     def _takes(self, line: str) -> bool:
         """Whether a sent line is read: once the session ends only another

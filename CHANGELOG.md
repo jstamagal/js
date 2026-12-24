@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-- **`on ^EVENT command` does what it does in ircII.** The command runs, and what js prints for that event is kept back: `on ^tool_call exec my-log` takes the tool rows off the screen. The `^` used to be stored and never read. An error, a refusal or a failed call always shows. `/help on` lists what each event prints.
+- **`on ^EVENT command` does what it does in ircII.** The command runs, and what js prints for that event is kept back: `on ^tool_call exec my-log` takes the tool rows off the screen. The `^` used to be stored and never read. An error, a refusal or a failed call always shows, and a `^` handler that fails prints its error and gives js's output back. `/help on` lists what each event prints.
 
 - **`fetch` says why it failed, in one line**: the HTTP status and what it means, the time limit that ran out, no such host, a refused connection, an untrusted certificate. It names `browse`, `headers=` or `save=` where that helps, and says so when a Cloudflare check refuses `browse` too. A page a web firewall refuses for js's User-Agent is asked for once more in a browser's form, a URL with a space in it works, and an answer cut short is an error instead of a short page.
 

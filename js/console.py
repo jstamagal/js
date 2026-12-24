@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any
 from . import (
     control_sequences,
     display,
+    events,
     fset,
     kernel_display,
     messages as msgs,
@@ -29,6 +30,7 @@ from .reasoning_display import ReasoningDisplay, StderrReasoning
 from .screen import Windows
 from .toolkit import shell, task_jobs
 from .toolkit.core import ToolContext
+from .toolkit.reads import CALL_ID
 from .toolkit.tool_screen import ScreenResult, call_kind, declared, tool_output
 
 if TYPE_CHECKING:
@@ -224,6 +226,18 @@ class ToolTrace:
                     preview=tool_display.preview_lines(settings), settings=settings,
                     live=lines, elapsed=_elapsed_text(seconds)))
 
+    def returned(self, tool_context: ToolContext | None, opened: _OpenCall | None, kept: ScreenResult) -> None:
+        """A call with a row of its own has returned: the row says so while its
+        result is held. `result` closes it."""
+        if opened is None or opened.exchange is None:
+            return
+        settings = _tool_settings(tool_context)
+        with output.lock_of(self._telemetry):
+            opened.done.set()
+            opened.exchange.update(tool_display.render_exchange(
+                opened.name, opened.args, kept, level=max(1, tool_display.tools_level(settings)),
+                preview=tool_display.preview_lines(settings), malformed=opened.malformed, settings=settings))
+
     def result(self, tool_context: ToolContext | None, name: str, result: Any, *,
                args: dict | None, malformed: bool, opened: _OpenCall | None,
                screen: ScreenResult | None = None) -> None:
@@ -393,21 +407,30 @@ class ConsoleSink:
 
     def emit(self, event: output.OutputEvent) -> None:
         handler = getattr(self, f"_on_{event.name}", None)
-        # What a call prints as it ends depends on how it came out: a failure shows.
-        if handler is not None and (event.name in ("tool_result", "kernel_execution")
-                                    or not self._keeps_back(_printed_as(event))):
+        if handler is None:
+            return
+        name = _printed_as(event)
+        # A call's events ask for themselves: by its id, and a failure shows.
+        kept = event.name not in ("tool_call", "tool_result", "kernel_execution") and self._keeps_back(name)
+        if kept and name in events.PRINTED_FIRST:
+            self._hold(name, functools.partial(handler, **event.fields))
+        if not kept or name == "answer_end":
             handler(**event.fields)
 
-    def _keeps_back(self, name: str) -> bool:
+    def _keeps_back(self, name: str, key: str = "") -> bool:
         # A program's own table may only emit.
         keeps_back = getattr(getattr(self._telemetry, "hooks", None), "keeps_back", None)
-        return keeps_back is not None and keeps_back(name)
+        return keeps_back is not None and keeps_back(name, key=key)
+
+    def _hold(self, name: str, show: Callable[[], None], key: str = "", drop: Callable[[], None] | None = None) -> None:
+        self._telemetry.hooks.hold(events.PRINTED_FIRST[name], name, show, key=key, drop=drop)
 
     # Tool exchanges
 
     def _on_tool_call(self, *, call: Any, name: str, args: dict | None, malformed: bool,
-                      context: ToolContext | None, traced: bool = True, deferred: bool = False) -> None:
-        if not traced or deferred:
+                      context: ToolContext | None, traced: bool = True, deferred: bool = False,
+                      call_id: str = "") -> None:
+        if not traced or deferred or self._keeps_back("tool_call", call_id):
             return
         opened = self._trace.call(context, name, args, malformed)
         if opened is not None:
@@ -415,16 +438,21 @@ class ConsoleSink:
 
     def _on_tool_result(self, *, call: Any, name: str, args: dict | None, result: Any, malformed: bool,
                         context: ToolContext | None, view: dict | None, traced: bool = True,
-                        screen: Any = None) -> None:
+                        screen: Any = None, call_id: str = "") -> None:
         if not traced:
             return
         opened = self._open.pop(call, None) if call is not None else None
+        draw = functools.partial(self._trace.result, context, name, args=args, malformed=malformed, opened=opened)
         if not tool_output(name, screen or result, args).failed:
-            if opened is None and self._keeps_back("tool_call"):
+            if opened is None and self._keeps_back("tool_call", call_id):
                 return
-            if self._keeps_back("tool_result"):
-                result = screen = ScreenResult([], kept_back=True)
-        self._trace.result(context, name, result, args=args, malformed=malformed, opened=opened, screen=screen)
+            if self._keeps_back("tool_result", call_id):
+                kept = ScreenResult([], kept_back=True)
+                self._trace.returned(context, opened, kept)
+                self._hold("tool_result", functools.partial(draw, result, screen=screen), call_id,
+                           functools.partial(draw, kept, screen=kept))
+                return
+        draw(result, screen=screen)
 
     def _on_tools_settle(self) -> None:
         with output.lock_of(self._telemetry):
@@ -517,8 +545,12 @@ class ConsoleSink:
         msgs.say(msgs.SUBAGENT_FINISHED, file=sys.stderr, flush=True, **subagent_finished_fields(fields))
 
     def _on_kernel_execution(self, *, context: Any, level: str, **fields: Any) -> None:
-        kernel_display.render_execution(
-            context, level="quiet" if self._keeps_back("kernel_execution") else level, **fields)
+        key = CALL_ID.get() or ""
+        draw = functools.partial(kernel_display.render_execution, context, **fields)
+        kept = self._keeps_back("kernel_execution", key)
+        draw(level="quiet" if kept else level)
+        if kept and not fields["error"]:
+            self._hold("kernel_execution", functools.partial(draw, level=level), key)
 
     def _on_kernel_note(self, *, context: Any, kind: str, level: str, content: Any,
                         style: str, verbose_only: bool) -> None:
@@ -626,19 +658,19 @@ def settle_tool_trace(telemetry: Telemetry) -> None:
 
 def trace_call(telemetry: Telemetry, tool_context: ToolContext | None, name: str,
                 args: dict | None, *, malformed: bool = False, traced: bool = True,
-                deferred: bool = False) -> output.Key:
+                deferred: bool = False, call_id: str = "") -> output.Key:
     """Show a call that is starting; returns what `trace_result` finishes."""
     call = output.Key()
     with output.lock_of(telemetry):
         emit_event(telemetry, "tool_call", call=call, name=name, args=args, malformed=malformed,
-                context=tool_context, traced=traced, deferred=deferred)
+                context=tool_context, traced=traced, deferred=deferred, call_id=call_id or CALL_ID.get() or "")
     return call
 
 
 def trace_result(telemetry: Telemetry, tool_context: ToolContext | None, name: str, result: Any,
                   *, args: dict | None = None, malformed: bool = False,
                   exchange: output.Key | None = None, view: dict | None = None,
-                  traced: bool = True) -> None:
+                  traced: bool = True, call_id: str = "") -> None:
     """Show a finished call. `exchange` is what `trace_call` returned for it;
     without one the call is shown whole now. `view` is what the tool handed
     the screen beside its result (`toolkit.core.view`)."""
@@ -646,7 +678,7 @@ def trace_result(telemetry: Telemetry, tool_context: ToolContext | None, name: s
     with output.lock_of(telemetry):
         if exchange is None:
             exchange = trace_call(telemetry, tool_context, name, args, malformed=malformed,
-                                   traced=traced, deferred=True)
+                                   traced=traced, deferred=True, call_id=call_id)
         emit_event(telemetry, "tool_result", call=exchange, name=name, args=args, result=result,
                 malformed=malformed, context=tool_context, view=view, screen=screen,
-                traced=traced)
+                traced=traced, call_id=call_id or CALL_ID.get() or "")
