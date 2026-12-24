@@ -142,14 +142,6 @@ def archived_under(live_root: Path, pattern: str = "*") -> set[Path]:
             if archived.suffix in _OPEN and not archived.name.startswith(".") and archived.is_file()}
 
 
-def files_under(live_root: Path, pattern: str) -> list[Path]:
-    """The live paths of every file under `live_root` matching the glob
-    `pattern`, rglob'd, live or rotated, each once, sorted. Hidden names are
-    left out."""
-    return sorted(archived_under(live_root, pattern).union(
-        path for path in Path(live_root).rglob(pattern) if not path.name.startswith(".") and path.is_file()))
-
-
 # --- moving bytes ------------------------------------------------------------
 
 
