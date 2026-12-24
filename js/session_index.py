@@ -35,6 +35,8 @@ _TOKENIZER = "porter unicode61 remove_diacritics 2"
 # A catch-up of at least this many files says so on stderr first.
 _CATCH_UP_SAID = 50
 
+# Held for one use of the connection, not for a whole listing: a chat's save
+# waits for it. Never taken under a chat's lock (`session_text._lock`).
 _lock = threading.RLock()
 # This process's open connection: (pid, index path, connection, (st_dev,
 # st_ino) of the file it opened).
@@ -231,17 +233,17 @@ def _catch_up() -> None:
     with _lock:
         # Made or brought to this layout first, so the binary reads it.
         _connection()
-        found = session_binary.run_json(["stale", "--home", str(paths.home())])
-        stale, gone = found.get("stale", []), found.get("gone", [])
-        if len(stale) >= _CATCH_UP_SAID:
-            msgs.warn(msgs.SESSIONS_INDEXING, count=len(stale))
-        for name in stale:
-            session_file = Path(name)
-            try:
-                info = archive.stat(session_file)
-                transcript = session_text.kept(session_file) or session_text.parse(session_file)
-            except (OSError, EOFError):
-                continue
-            store(session_file, entry(transcript), size=info.st_size, mtime_ns=info.st_mtime_ns)
-        for name in gone:
-            forget(Path(name))
+    found = session_binary.run_json(["stale", "--home", str(paths.home())])
+    stale, gone = found.get("stale", []), found.get("gone", [])
+    if len(stale) >= _CATCH_UP_SAID:
+        msgs.warn(msgs.SESSIONS_INDEXING, count=len(stale))
+    for name in stale:
+        session_file = Path(name)
+        try:
+            info = archive.stat(session_file)
+            made = session_text.kept_entry(session_file) or entry(session_text.parse(session_file))
+        except (OSError, EOFError):
+            continue
+        store(session_file, made, size=info.st_size, mtime_ns=info.st_mtime_ns)
+    for name in gone:
+        forget(Path(name))
