@@ -14,8 +14,8 @@ def test_anthropic_cold_cache_counts_write_tokens_in_context(fresh):
     state = TokenState()
     state.record_provider_usage(usage, messages=messages)
 
-    assert state.last_usage.input_tokens == fresh + 150000
-    assert state.last_usage.cache_write_tokens == 150000
+    assert state.anchor.usage.input_tokens == fresh + 150000
+    assert state.anchor.usage.cache_write_tokens == 150000
     assert state.current_context_tokens(messages=messages) == (fresh + 150300, True)
 
 

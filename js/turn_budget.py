@@ -36,10 +36,7 @@ from . import (
 def last_user_message_index(messages: list[dict]) -> int | None:
     """Index of the message that opened the current turn. A steered message or
     a resume nudge joined a turn already running, so it does not open one."""
-    for idx in range(len(messages) - 1, -1, -1):
-        if history_record.opens_turn(messages[idx]):
-            return idx
-    return None
+    return next((idx for idx in reversed(range(len(messages))) if history_record.opens_turn(messages[idx])), None)
 
 
 class TurnConvo:
@@ -54,7 +51,7 @@ class TurnConvo:
         self.messages = messages
         self._provider_id = provider_id
         self._model = model
-        self._vision = vision
+        self.vision = vision
         self._tool_aliases = tool_aliases or {}
         self.rebuild()
 
@@ -71,13 +68,9 @@ class TurnConvo:
             self._ai = history_record.SentMessages(self._render_history(self.system, self.messages))
         return self._ai
 
-    @property
-    def vision(self) -> bool:
-        return self._vision
-
     def drop_vision(self) -> None:
         """Send no more media this turn: the endpoint refused it."""
-        self._vision = False
+        self.vision = False
         self.rebuild()
 
     def append(self, *records: dict) -> None:
@@ -96,14 +89,14 @@ class TurnConvo:
 
     def _render_history(self, system: str, records: list[dict]) -> list[Any]:
         messages = history_record.history_to_ai_messages(
-            system, records, provider_id=self._provider_id, model_id=self._model, vision=self._vision,
+            system, records, provider_id=self._provider_id, model_id=self._model, vision=self.vision,
         )
         if not self._tool_aliases:
             return messages
         return [self._public_tool_names(message) for message in messages]
 
     def _public_tool_names(self, message: Any) -> Any:
-        if not self._tool_aliases or message.role not in {"assistant", "tool"}:
+        if message.role not in {"assistant", "tool"}:
             return message
         parts = []
         changed = False
@@ -269,8 +262,7 @@ class TurnBudget:
         provider's error."""
         try:
             action, _cleared, _reclaimed = microcompact.recover_overflow(
-                self._convo.messages, overflow_round, cfg=self._cfg,
-                system=self._convo.system, error=error,
+                self._convo.messages, overflow_round, cfg=self._cfg, error=error,
                 emit=compaction.printing(warn=self._warn),
             )
         except OSError as exc:
@@ -308,7 +300,7 @@ class TurnBudget:
         before = list(messages)
         try:
             cleared, _chars = microcompact.clear_for_budget(
-                messages, cfg=self._cfg, system=self._convo.system, trigger=check.trigger,
+                messages, cfg=self._cfg, trigger=check.trigger,
                 over_budget=lambda: self._over_budget(check), emit=compaction.printing(warn=self._warn),
             )
         except snippets.SnippetError:

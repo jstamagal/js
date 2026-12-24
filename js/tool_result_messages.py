@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -15,34 +16,28 @@ from .history_record import MEDIA_LABEL_ID_MAX, media_label
 from .toolkit.core import ToolResult
 
 
+def _without_parts(messages: list[ai.messages.Message], dropped: Callable[[Any], bool]) -> list[ai.messages.Message]:
+    """``messages`` without the parts ``dropped`` picks; a message left with none goes too."""
+    out: list[ai.messages.Message] = []
+    for message in messages:
+        parts = [part for part in message.parts if not dropped(part)]
+        if parts:
+            out.append(message if len(parts) == len(message.parts)
+                       else message.model_copy(update={"parts": parts}))
+    return out
+
+
 def strip_reasoning_parts(messages: list[ai.messages.Message]) -> list[ai.messages.Message]:
     """Drop reasoning parts for models whose chat-completions API rejects them.
 
     The caller applies ``reasoning.rejects_reasoning_replay`` before using this
     projection. Accepting models retain reasoning for prefix-stable replay.
     """
-    out: list[ai.messages.Message] = []
-    for msg in messages:
-        if msg.role != "assistant" or not any(
-            isinstance(part, ai.types.messages.ReasoningPart) for part in msg.parts
-        ):
-            out.append(msg)
-            continue
-        kept = [part for part in msg.parts if not isinstance(part, ai.types.messages.ReasoningPart)]
-        if kept:
-            out.append(msg.model_copy(update={"parts": kept}))
-    return out
+    return _without_parts(messages, lambda part: isinstance(part, ai.types.messages.ReasoningPart))
 
 
 def without_empty_text_parts(messages: list[ai.messages.Message]) -> list[ai.messages.Message]:
-    out: list[ai.messages.Message] = []
-    for message in messages:
-        parts = [part for part in message.parts
-                 if not (isinstance(part, ai.types.messages.TextPart) and not part.text)]
-        if parts:
-            out.append(message if len(parts) == len(message.parts)
-                       else message.model_copy(update={"parts": parts}))
-    return out
+    return _without_parts(messages, lambda part: isinstance(part, ai.types.messages.TextPart) and not part.text)
 
 
 def _image_result_payload(result: str) -> tuple[str, str, bytes] | str | None:
@@ -63,9 +58,9 @@ def _visual_read_error(raw_path: str, exc: OSError) -> str:
     return f'ERROR: could not read visual result {raw_path}: {exc}'
 
 
-def _mixed_result_parts(result: Any) -> tuple[str, list[Any], bool]:
+def _mixed_result_parts(result: Any) -> tuple[str, list[Any]]:
     if not isinstance(result, ToolResult):
-        return str(result), [], False
+        return str(result), []
     text: list[str] = []
     files: list[Any] = []
     for block in result.blocks:
@@ -105,7 +100,7 @@ def _mixed_result_parts(result: Any) -> tuple[str, list[Any], bool]:
     if result.is_error and not joined.startswith("ERROR"):
         # A history tool record is an error when its text says so.
         joined = f"ERROR: {joined}"
-    return joined, files, result.is_error
+    return joined, files
 
 
 def provider_text(result: Any) -> str:
@@ -125,7 +120,7 @@ def provider_text(result: Any) -> str:
             # The file is gone or unreadable: the error is what is sent.
             return _visual_read_error(parts[1], exc)
         return f"{parts[3]}\n{media_label(widest, parts[3])}"
-    text, files, _is_error = _mixed_result_parts(result)
+    text, files = _mixed_result_parts(result)
     return f"{text}\n{media_label(widest, text)}" if files else text
 
 
@@ -146,7 +141,7 @@ def tool_result_record(tool_call_id: str, tool_name: str, result: Any) -> dict:
             text, mime, data = payload
             files.append((data, mime))
     else:
-        text, parts, _is_error = _mixed_result_parts(result)
+        text, parts = _mixed_result_parts(result)
         files.extend((part.data, part.media_type) for part in parts)
     record["content"] = text
     if files:

@@ -68,8 +68,6 @@ def _as_nonnegative_int(value: Any) -> int:
 
 def usage_from_provider(usage: Any) -> TokenUsage:
     """The SDK's usage as js counts it."""
-    if usage is None:
-        return TokenUsage()
     input_tokens = _as_nonnegative_int(getattr(usage, "input_tokens", None))
     cache_write_tokens = _as_nonnegative_int(getattr(usage, "cache_write_tokens", None))
     raw = getattr(usage, "raw", None)
@@ -91,12 +89,8 @@ def estimate_text_tokens(text: Any, *, chars_per_token: float = 4.0) -> int:
     This combines that floor with a simple lexical pass and takes the larger
     value, while remaining deterministic and offline.
     """
-    if text is None:
-        return 0
-    s = str(text)
-    if not s:
-        return 0
-    return _estimate_str(s, chars_per_token if chars_per_token > 0 else 4.0)
+    s = "" if text is None else str(text)
+    return _estimate_str(s, chars_per_token if chars_per_token > 0 else 4.0) if s else 0
 
 
 # Each model call estimates its whole history again, twice, and every agent
@@ -257,10 +251,6 @@ class TokenState:
         """The last provider usage and the request it measured; None before
         any, or after a reply that reported no prompt tokens."""
         return self._anchor
-
-    @property
-    def last_usage(self) -> TokenUsage | None:
-        return self._anchor.usage if self._anchor is not None else None
 
     def reset(self) -> None:
         self._anchor = None

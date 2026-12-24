@@ -30,9 +30,6 @@ def set_context_window_overrides(raw: Any) -> None:
     Keys are matched most specific first: "provider/model", then "model".
     """
     overrides: dict[str, int] = {}
-    if not isinstance(raw, dict):
-        _CONTEXT_WINDOW_OVERRIDES.set(overrides)
-        return
 
     def walk(node: Any, prefix: str) -> None:
         # `set a.b.c 1` splits the key on every dot, so a model id like
@@ -52,7 +49,8 @@ def set_context_window_overrides(raw: Any) -> None:
             if window > 0:
                 overrides[path.lower()] = window
 
-    walk(raw, "")
+    if isinstance(raw, dict):
+        walk(raw, "")
     _CONTEXT_WINDOW_OVERRIDES.set(overrides)
 
 
@@ -72,19 +70,9 @@ def install_context_window_overrides(cfg: Config) -> None:
 
 
 def _context_window_override(model: str, provider_id: str | None) -> int | None:
-    overrides = _CONTEXT_WINDOW_OVERRIDES.get()
-    if not overrides:
-        return None
+    overrides = _CONTEXT_WINDOW_OVERRIDES.get() or {}
     name = (model or "").strip().lower()
-    keys = []
-    if provider_id:
-        keys.append(f"{provider_id.strip().lower()}/{name}")
-    keys.append(name)
-    for key in keys:
-        hit = overrides.get(key)
-        if hit is not None:
-            return hit
-    return None
+    return overrides.get(f"{(provider_id or '').strip().lower()}/{name}") or overrides.get(name)
 
 
 def resolve_context_window(
@@ -120,16 +108,11 @@ def resolve_context_window(
 
 
 def thresholds(cfg: Config) -> tuple[float, float, float]:
-    notify_at = compaction_settings.get_float(cfg, "COMPACTION_WARN_AT", max_value=1.0)
-    trigger_at = compaction_settings.get_float(cfg, "COMPACTION_START_AT", max_value=1.0)
-    force_at = compaction_settings.get_float(cfg, "COMPACTION_FORCE_AT", max_value=1.0)
-    if not (notify_at <= trigger_at <= force_at):
-        return (
-            _settings.default_value("COMPACTION_WARN_AT"),
-            _settings.default_value("COMPACTION_START_AT"),
-            _settings.default_value("COMPACTION_FORCE_AT"),
-        )
-    return notify_at, trigger_at, force_at
+    keys = ("COMPACTION_WARN_AT", "COMPACTION_START_AT", "COMPACTION_FORCE_AT")
+    warn_at, start_at, force_at = (compaction_settings.get_float(cfg, key, max_value=1.0) for key in keys)
+    if warn_at <= start_at <= force_at:
+        return warn_at, start_at, force_at
+    return tuple(_settings.default_value(key) for key in keys)
 
 
 def configured_context_window(cfg: Config, resolve_window: Any) -> int:

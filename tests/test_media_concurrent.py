@@ -1,4 +1,6 @@
 import hashlib
+import io
+import os
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -12,16 +14,15 @@ def test_concurrent_stores_use_independent_partial_files(tmp_path, monkeypatch):
     tmp_path = tmp_path / "media"
     tmp_path.mkdir()
     monkeypatch.setattr(media.paths, "shared_images_dir", lambda: tmp_path)
-    write_bytes = Path.write_bytes
+    replace = os.replace
     barrier = threading.Barrier(4)
     data = b"same media" * 1000
 
-    def synchronized_write(path, payload):
-        result = write_bytes(path, payload)
+    def once_all_are_written(partial, destination):
         barrier.wait(timeout=5)
-        return result
+        replace(partial, destination)
 
-    monkeypatch.setattr(Path, "write_bytes", synchronized_write)
+    monkeypatch.setattr(os, "replace", once_all_are_written)
     with ThreadPoolExecutor(max_workers=4) as executor:
         parts = list(executor.map(lambda _: media.store(data, "image/png"), range(4)))
 
@@ -39,16 +40,17 @@ def test_store_failure_removes_partial_file(tmp_path, monkeypatch, failure):
     monkeypatch.setattr(media.paths, "shared_images_dir", lambda: tmp_path)
     write_bytes = Path.write_bytes
 
-    def failed_write(path, data):
-        write_bytes(path, data[:2])
-        raise OSError("write failed")
+    class FullDisk(io.FileIO):
+        def write(self, data):
+            super().write(data[:2])
+            raise OSError("write failed")
 
     def failed_replace(partial, destination):
         write_bytes(destination, b"existing data")
         raise OSError("replace failed")
 
     if failure == "write":
-        monkeypatch.setattr(Path, "write_bytes", failed_write)
+        monkeypatch.setattr(media.atomic, "open", FullDisk, raising=False)
     else:
         monkeypatch.setattr(media.os, "replace", failed_replace)
     with pytest.raises(OSError, match=f"{failure} failed"):

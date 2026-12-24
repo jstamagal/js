@@ -231,33 +231,13 @@ def turn_cut_off(messages: list[dict]) -> bool:
     Trailing user messages js wrote on its own are passed over. The turn was
     cut off when what is left ends on a user or tool message, or on an
     assistant message that carries tool calls or an `incomplete_reason`."""
-    index = len(messages) - 1
-    while index >= 0:
-        message = messages[index]
-        content = message.get("content")
-        if message.get("role") == "user" and isinstance(content, str) and content.startswith(_HARNESS_USER_PREFIXES):
-            index -= 1
-            continue
-        break
-    if index < 0:
-        return False
-    last = messages[index]
+    last = next((message for message in reversed(messages) if not (
+        message.get("role") == "user" and isinstance(message.get("content"), str)
+        and message["content"].startswith(_HARNESS_USER_PREFIXES))), {})
     role = last.get("role")
     if role == "assistant":
         return bool(last.get("tool_calls") or last.get("incomplete_reason"))
     return role in ("user", "tool")
-
-
-def _parse_compaction_marker(marker: str) -> dict | None:
-    if not marker.startswith("compaction:"):
-        return None
-    try:
-        data = json.loads(marker.split(":", 1)[1])
-    except json.JSONDecodeError:
-        return None
-    if not isinstance(data, dict) or not isinstance(data.get("summary"), str):
-        return None
-    return data
 
 
 def behind(memory_file: Path, messages: list[dict]) -> bool:
@@ -434,19 +414,6 @@ def retained_messages(memory_file: Path) -> list[dict]:
     return [message for number, message in enumerate(messages) if number not in gone]
 
 
-def _compaction_keep_from(data: dict) -> int | None:
-    """Where a compaction mark's kept tail starts, before clamping to the
-    healed history; a mark without `keep_from` keeps no tail. None when it is
-    not a whole number (null, a string, a float): such a mark is inert, so no
-    guess ever cuts real history."""
-    if "keep_from" not in data:
-        return 1 << 62
-    keep_from = data["keep_from"]
-    if isinstance(keep_from, bool) or not isinstance(keep_from, int):
-        return None
-    return keep_from
-
-
 def rewrite_history(history: list[dict], marker: object) -> list[dict] | None:
     """Rewrite ``history`` in place as the mark ``marker`` rewrites a session's history.
 
@@ -479,9 +446,13 @@ def rewrite_history(history: list[dict], marker: object) -> list[dict] | None:
         except ValueError:
             return None
     else:
-        data = _parse_compaction_marker(marker)
-        keep_from = _compaction_keep_from(data) if data is not None else None
-        if keep_from is None:
+        data = _json_dict(marker.removeprefix("compaction:")) if marker.startswith("compaction:") else None
+        if data is None or not isinstance(data.get("summary"), str):
+            return None
+        # A mark without `keep_from` keeps no tail. One where it is not a whole
+        # number is inert, so no guess ever cuts real history.
+        keep_from = data.get("keep_from", 1 << 62)
+        if type(keep_from) is not int:
             return None
     healed = balance_orphaned_tool_calls(history)
     kept = {id(message) for message in healed}
@@ -879,23 +850,17 @@ def bench_result(memory_file: Path) -> dict | None:
     return _json_dict(_last_mark(memory_file, _BENCH_RESULT_MARK))
 
 
-def _compaction_marker(*, summary: str, keep_from: int, forced: bool, trigger: dict | None,
-                       rehydrated: dict | None) -> str:
-    payload = {"summary": summary, "keep_from": int(keep_from), "forced": bool(forced)}
-    if rehydrated is not None:
-        payload["rehydrated"] = rehydrated
-    if trigger is not None:
-        payload["trigger"] = trigger
-    return "compaction:" + json.dumps(payload, separators=(",", ":"))
-
-
 def compaction_mark(live: list[dict], keep_from: int, *, summary: str, forced: bool = False,
                     trigger: dict | None = None, rehydrated: dict | None = None) -> tuple[str, list[dict]]:
     """The mark that compacts ``live`` down to ``summary``, ``rehydrated`` and
     the tail from ``keep_from`` on, and the history that mark leaves
     (`rewrite_history`). ``live`` is left as it is."""
-    marker = _compaction_marker(summary=summary, keep_from=keep_from, forced=forced,
-                                trigger=trigger, rehydrated=rehydrated)
+    payload = {"summary": summary, "keep_from": int(keep_from), "forced": bool(forced)}
+    if rehydrated is not None:
+        payload["rehydrated"] = rehydrated
+    if trigger is not None:
+        payload["trigger"] = trigger
+    marker = "compaction:" + json.dumps(payload, separators=(",", ":"))
     after = list(live)
     rewrite_history(after, marker)
     return marker, after

@@ -956,7 +956,7 @@ def test_a_child_session_stamps_the_effort_its_turn_resolves(monkeypatch, tmp_pa
     monkeypatch.setattr(runtime, "run_turn_async", child_turn)
     monkeypatch.setattr(agent_messages, "initialize", no_init)
     monkeypatch.setattr(memory, "persist_messages",
-                        lambda path, messages, stamp=None: seen.setdefault("stamp", stamp))
+                        lambda path, messages, stamp=None, **_: seen.setdefault("stamp", stamp))
 
     result = _delegate(cfg, tmp_path)
 

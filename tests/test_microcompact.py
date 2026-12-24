@@ -183,7 +183,7 @@ def test_recovery_records_failure_with_original_tool_bodies(monkeypatch, tmp_pat
 
     monkeypatch.setattr(microcompact, "microcompact", fail)
     with pytest.raises(RuntimeError, match="clear failed"):
-        microcompact.recover_overflow(msgs, 1, cfg=cfg, system="SYSTEM",
+        microcompact.recover_overflow(msgs, 1, cfg=cfg,
                                     error=ai.ProviderAPIError("context length exceeded"), emit=compaction.printing())
     [record] = recorded_events(cfg.session_file)
     assert (record["operation"], record["stage"]) == ("tool-result-clearing", "failure")
@@ -199,7 +199,7 @@ def test_recovery_records_no_eligible_results(tmp_path, capsys):
     cfg = config(tmp_path, {})
     msgs = _history(2)
     memory.persist_messages(cfg.session_file, msgs)
-    assert microcompact.recover_overflow(msgs, 1, cfg=cfg, system="SYSTEM",
+    assert microcompact.recover_overflow(msgs, 1, cfg=cfg,
                                       error=ai.ProviderAPIError("context length exceeded"),
                                       emit=compaction.printing()) == ("summarize", 0, 0)
     [record] = recorded_events(cfg.session_file)

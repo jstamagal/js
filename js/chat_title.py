@@ -179,10 +179,8 @@ def limit(text: str, budget: int) -> str:
         return text
     if budget <= len(TRUNCATED):
         return ""
-    available = budget - len(TRUNCATED)
-    head = (available + 1) // 2
-    tail = available - head
-    return text[:head] + TRUNCATED + (text[-tail:] if tail > 0 else "")
+    tail = (budget - len(TRUNCATED)) // 2
+    return text[:budget - len(TRUNCATED) - tail] + TRUNCATED + text[len(text) - tail:]
 
 
 def _content_text(content: Any) -> tuple[str, list[str]]:
@@ -336,25 +334,28 @@ async def make_title(cfg: Any, messages: list[dict], *, regenerate: bool = False
 
 
 def _saved(cfg: Any) -> Path | None:
-    session_file = getattr(cfg, "session_file", None)
-    if not session_file or Path(session_file) == Path(os.devnull):
-        return None
-    return Path(session_file)
+    found = Path(getattr(cfg, "session_file", None) or os.devnull)
+    return None if found == Path(os.devnull) else found
 
 
 def _setting(cfg: Any, name: str) -> Any:
     return _settings.knob(getattr(cfg, "settings", None) or {}, name)
 
 
-def _gave_up(session_file: Path) -> bool:
-    return _TRIES.get(session_file, 0) >= TRIES_MAX
+def _waiting(cfg: Any) -> Path | None:
+    """The saved chat of ``cfg`` when js may title it by itself now: AUTO_TITLE
+    on, no title being written, and not TRIES_MAX failures behind it."""
+    session_file = _saved(cfg)
+    if (session_file is None or session_file in _BUSY or not _setting(cfg, "AUTO_TITLE")
+            or _TRIES.get(session_file, 0) >= TRIES_MAX):
+        return None
+    return session_file
 
 
 def due(cfg: Any) -> bool:
     """Whether the chat wants a title now: AUTO_TITLE on, a saved chat, and
     no title yet or a first title that asked for refinement."""
-    session_file = _saved(cfg)
-    if session_file is None or session_file in _BUSY or not _setting(cfg, "AUTO_TITLE") or _gave_up(session_file):
+    if (session_file := _waiting(cfg)) is None:
         return False
     chat = session_text.current(session_file)
     return chat.title is None or chat.title_auto and session_file in _REFINE
@@ -363,8 +364,8 @@ def due(cfg: Any) -> bool:
 def check_due(cfg: Any) -> bool:
     """Whether the title js gave the chat is to be looked at now: the user has
     written AUTO_TITLE_CHECK messages since it was written or last kept."""
-    session_file, every = _saved(cfg), _setting(cfg, "AUTO_TITLE_CHECK")
-    if session_file is None or session_file in _BUSY or not every or not _setting(cfg, "AUTO_TITLE") or _gave_up(session_file):
+    session_file, every = _waiting(cfg), _setting(cfg, "AUTO_TITLE_CHECK")
+    if session_file is None or not every:
         return False
     chat = session_text.current(session_file)
     return chat.title_auto and chat.written() - max(chat.titled_at, _KEPT.get(session_file, 0)) >= every
@@ -437,8 +438,6 @@ def after_turn(cfg: Any, messages: list[dict]) -> asyncio.Task | None:
             with output.using_sink(output.Unattended()):
                 await (_title(cfg, list(messages), session_file in _REFINE) if untitled else _check(cfg))
             _TRIES.pop(session_file, None)
-        except asyncio.CancelledError:
-            raise
         except Exception as exc:  # noqa: BLE001 - a title is a nicety; never break the REPL
             _TRIES[session_file] = _TRIES.get(session_file, 0) + 1
             _FAILED[session_file] = getattr(exc, "brief", type(exc).__name__)

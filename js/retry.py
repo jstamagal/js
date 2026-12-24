@@ -10,6 +10,7 @@ login test) under the same budget.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import email.utils
 import math
 import random
@@ -20,7 +21,7 @@ from typing import Any
 
 import ai
 
-from . import output, settings as _settings, stream_transport
+from . import output, provider_errors, settings as _settings, stream_transport
 
 
 @dataclass(frozen=True)
@@ -34,7 +35,6 @@ class Budget:
     backoff_multiplier: float = field(default_factory=lambda: _settings.default_value("RETRY_BACKOFF_MULTIPLIER"))
     backoff_max: float = field(default_factory=lambda: _settings.default_value("RETRY_BACKOFF_MAX"))
     backoff_jitter: float = field(default_factory=lambda: _settings.default_value("RETRY_BACKOFF_JITTER"))
-
 
     @classmethod
     def from_settings(cls, settings: dict | None) -> Budget:
@@ -83,15 +83,6 @@ def backoff(attempt: int, budget: Budget | None = None) -> float:
     return min(base + random.uniform(0, budget.backoff_jitter), budget.backoff_max)
 
 
-def _error_chain(exc: BaseException) -> list[BaseException]:
-    chain: list[BaseException] = []
-    current: BaseException | None = exc
-    while current is not None and all(current is not seen for seen in chain):
-        chain.append(current)
-        current = current.__cause__ or current.__context__
-    return chain
-
-
 def _response_headers(err: BaseException) -> Any:
     response = getattr(getattr(err, "http_context", None), "response", None)
     if response is None:
@@ -103,7 +94,7 @@ def _response_headers(err: BaseException) -> Any:
 def retry_after_seconds(exc: BaseException) -> float | None:
     """The wait the failed response asked for: its `retry-after-ms` header,
     else `Retry-After` as seconds or an HTTP date. None when it names none."""
-    for err in _error_chain(exc):
+    for err in provider_errors.error_chain(exc):
         headers = _response_headers(err)
         if headers is None:
             continue
@@ -112,25 +103,19 @@ def retry_after_seconds(exc: BaseException) -> float | None:
             after = headers.get("retry-after")
         except Exception:  # noqa: BLE001 — a header object without .get names no wait
             continue
-        if millis:
-            try:
-                wait = float(millis) / 1000
+        for said, per_second in ((millis, 1000), (after, 1)):
+            with contextlib.suppress(ValueError):
+                wait = float(said or "") / per_second
                 return max(0.0, wait) if math.isfinite(wait) else wait
-            except ValueError:
-                pass
-        if after:
-            try:
-                wait = float(after)
-                return max(0.0, wait) if math.isfinite(wait) else wait
-            except ValueError:
-                pass
-            try:
-                when = email.utils.parsedate_to_datetime(after)
-            except (TypeError, ValueError):
-                continue
-            if when.tzinfo is None:
-                when = when.replace(tzinfo=UTC)
-            return max(0.0, (when - datetime.now(UTC)).total_seconds())
+        if not after:
+            continue
+        try:
+            when = email.utils.parsedate_to_datetime(after)
+        except (TypeError, ValueError):
+            continue
+        if when.tzinfo is None:
+            when = when.replace(tzinfo=UTC)
+        return max(0.0, (when - datetime.now(UTC)).total_seconds())
     return None
 
 

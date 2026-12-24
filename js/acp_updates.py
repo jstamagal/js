@@ -15,6 +15,7 @@ from acp import schema as acp
 
 from . import headless
 from .acp_turn import DIFF_MAX_CHARS, LaterError, shown
+from .attach import fenced
 
 NOT_RUN = "Not run: the user stopped the turn"
 TOOL_KINDS = {
@@ -43,14 +44,6 @@ _FENCED = frozenset({"execute", "read", "search"})
 def _line(text: str) -> str:
     first, *more = text.strip().split("\n")
     return first[:TITLE_CHARS - 1] + "…" if len(first) > TITLE_CHARS else first + (" …" if more else "")
-
-
-def _fenced(text: str) -> str:
-    """``text`` as a code block: a client reads text content as Markdown."""
-    fence = "```"
-    while fence in text:
-        fence += "`"
-    return f"{fence}\n{text.rstrip()}\n{fence}"
 
 
 def _text(text: str) -> acp.ContentToolCallContent:
@@ -244,7 +237,7 @@ class TurnUpdates:
         call = self.calls.pop(key)
         content = _diffs(diffs or [])
         if not content and text:
-            content = [_text(_fenced(shown(text)) if call.fields["kind"] in _FENCED else shown(text))]
+            content = [_text(fenced(shown(text).rstrip()) if call.fields["kind"] in _FENCED else shown(text))]
         content = (content or []) + self._sessions(call)
         raw = shown(text if output is None else output)
         meta = None
@@ -273,8 +266,10 @@ class TurnUpdates:
         key = call.get("worker"), call.get("id")
         made = self.calls.get(key) or await self.start_tool(call)
         # An `on tool_call` handler may have rewritten the arguments since.
-        made.fields = {**self.tool_fields(call), "title": self.tool_fields(call)["title"]
-                       if key[0] is None or made.session_id != self.session_id else made.fields["title"]}
+        fields = self.tool_fields(call)
+        if key[0] is not None and made.session_id == self.session_id:
+            fields["title"] = made.fields["title"]
+        made.fields = fields
         refusal = await self._ask(made, self._proposed(call))
         if refusal is NOT_RUN and key[0] is not None:
             raise LaterError  # a subagent waits for the steer and asks again
@@ -330,7 +325,7 @@ class TurnUpdates:
         text = shown(event["text"])
         terminal = call.printed is not None
         await self.send(acp.ToolCallProgress(tool_call_id=call.row, status="in_progress",
-                                             content=None if terminal else [_text(_fenced(text))], raw_output=text,
+                                             content=None if terminal else [_text(fenced(text.rstrip()))], raw_output=text,
                                              field_meta=self._print(call, text) if terminal else None),
                         call.session_id)
 

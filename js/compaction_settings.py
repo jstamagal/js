@@ -72,9 +72,5 @@ def keep_recent_tokens(cfg: Config, window: int | None) -> int:
 
 def get_model(cfg: Config) -> str:
     raw = get(cfg, "COMPACTION_EXTERNAL_MODEL")
-    if not isinstance(raw, str):
-        return cfg.model
-    model = raw.strip()
-    if not model or model.lower() == "same":
-        return cfg.model
-    return model
+    model = raw.strip() if isinstance(raw, str) else ""
+    return cfg.model if model.lower() in ("", "same") else model

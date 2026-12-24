@@ -62,10 +62,6 @@ from .repl_state import ReplState
 from .toolkit import ToolContext, task_jobs
 
 
-def _raise_keyboard_interrupt(*_args) -> None:
-    raise KeyboardInterrupt
-
-
 @dataclass(frozen=True)
 class PromptClient:
     """A protocol client supplies literal prompt text, session tools, approval
@@ -310,7 +306,7 @@ class _Run:
         context.delivers_task_results = self.wakes
         previous_sigterm = None
         with contextlib.suppress(ValueError):  # not the main thread: no signal hook
-            previous_sigterm = signal.signal(signal.SIGTERM, _raise_keyboard_interrupt)
+            previous_sigterm = signal.signal(signal.SIGTERM, signal.default_int_handler)
         # A one-shot holds its Herdr pane while it runs; it has no chat to reopen there.
         herdr.attach(state.events, tokens=lambda: {"model": cfg.model, "agent": cfg.agent_id})
         repl_state.emit_session_event(state, telemetry, cfg, "session_start")
@@ -451,9 +447,7 @@ class _Run:
             reference_over=cfg.attachment_inline_max if inputs.client is not None else None,
             room=context_window.attachment_room(cfg, chat.system, before, registry=settled.registry),
         )
-        for note in notes:
-            message = attach.with_note(message, note)
-        return message
+        return conversation.noted(message, notes)
 
     async def _turn(self, message: dict, echoed: str) -> None:
         def started() -> None:
@@ -485,9 +479,7 @@ class _Run:
         said = await self.steered()
         if said is None:
             return self._finished_tasks()
-        for note in self._task_notes():
-            said = attach.with_note(said, note)
-        return {**said, "steered": True}
+        return {**conversation.noted(said, self._task_notes()), "steered": True}
 
     def _task_notes(self) -> list[str]:
         context = self.chat.context
@@ -520,10 +512,8 @@ class _Run:
             notes = self._task_notes()
             if not notes:
                 continue
-            message = history_record.js_message(
-                snippets.render("background-task-wake" if finished else "board-wake").strip())
-            for note in notes:
-                message = attach.with_note(message, note)
+            message = conversation.noted(history_record.js_message(
+                snippets.render("background-task-wake" if finished else "board-wake").strip()), notes)
             await self._turn(message, message["content"])
 
     def finish(self) -> int:

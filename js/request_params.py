@@ -13,23 +13,17 @@ from ai.providers.openai.params import OpenAIParams
 from . import model_metadata, reasoning, routing, sampling as sampling_mod, settings as _settings
 from .sampling import Sampling
 
+_SAMPLER_PARAMS = {
+    "temperature": ai_params.TemperatureSamplerParams,
+    "top_p": ai_params.TopPSamplerParams,
+    "presence_penalty": ai_params.RepetitionPenaltyParams,
+}
+
 
 def _sampler_map(values: dict) -> dict:
     """The sampling fields a wire takes as its own parameters, as ai>=0.2.1
     SamplerParamsMap entries (keyed by param class)."""
-    out: dict = {}
-    if "temperature" in values:
-        out[ai_params.TemperatureSamplerParams] = ai_params.TemperatureSamplerParams(
-            temperature=values["temperature"]
-        )
-    if "top_p" in values:
-        out[ai_params.TopPSamplerParams] = ai_params.TopPSamplerParams(top_p=values["top_p"])
-    if "top_k" in values:
-        out[ai_params.TopKSamplerParams] = ai_params.TopKSamplerParams(top_k=values["top_k"])
-    if "presence_penalty" in values:
-        out[ai_params.RepetitionPenaltyParams] = ai_params.RepetitionPenaltyParams(
-            presence_penalty=values["presence_penalty"])
-    return out
+    return {params: params(**{name: values[name]}) for name, params in _SAMPLER_PARAMS.items() if name in values}
 
 
 def _build_inference_params(
@@ -46,25 +40,11 @@ def _build_inference_params(
     is nothing to send (so the provider keeps every default). The ``standard``
     sampling fields go as the wire's own parameters, every other set one in
     ``extra_body``; EXTRA_PARAMS (``extra_body``) wins a clash."""
-    kwargs: dict[str, Any] = {}
     top, sampler_extra = sampling.split(standard)
-    sampler_map = _sampler_map(top)
-    if sampler_map:
-        kwargs["sampling"] = sampler_map
-    if reasoning is not None:
-        kwargs["reasoning"] = reasoning
-    if output is not None:
-        kwargs["output"] = output
-    if cache is not None:
-        kwargs["cache"] = cache
-    if provider_params is not None:
-        kwargs["provider_params"] = provider_params
-    merged_extra = {**sampler_extra, **(extra_body or {})}
-    if merged_extra:
-        kwargs["extra_body"] = merged_extra
-    if not kwargs:
-        return None
-    return ai_params.InferenceRequestParams(**kwargs)
+    parts = {"sampling": _sampler_map(top) or None, "reasoning": reasoning, "output": output, "cache": cache,
+             "provider_params": provider_params, "extra_body": {**sampler_extra, **(extra_body or {})} or None}
+    kwargs = {name: part for name, part in parts.items() if part is not None}
+    return ai_params.InferenceRequestParams(**kwargs) if kwargs else None
 
 
 # The sampling fields each wire's SDK takes as its own parameters; every other
@@ -151,11 +131,7 @@ def build_request_params(
         if reasoning_effort is not None:
             # The effort word as typed, snapped where js knows the model family
             # (js/reasoning.py). With no provider the word goes out as typed.
-            allowed: frozenset[str] | None
-            if wire.explicit_provider:
-                allowed = reasoning.supported_efforts(model_name)
-            else:
-                allowed = None
+            allowed = reasoning.supported_efforts(model_name) if wire.explicit_provider else None
             reasoning_params = ai_params.ReasoningParams(
                 effort=reasoning.translate_effort(reasoning_effort, allowed))
         standard = _RESPONSES_SAMPLING if wire.responses else _CHAT_SAMPLING

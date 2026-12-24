@@ -53,7 +53,7 @@ def test_cached_prompt_is_counted_once_against_128k_window():
     state = context_budget.TokenState()
     usage = Usage(input_tokens=64000, cache_read_tokens=63000, output_tokens=500)
     state.record_provider_usage(usage, messages=messages)
-    assert state.last_usage.total_tokens == usage.total_tokens == 64500
+    assert state.anchor.usage.total_tokens == usage.total_tokens == 64500
     assert state.current_context_tokens(messages=messages) == (64500, True)
 
 
