@@ -8,7 +8,7 @@ from collections.abc import Sequence
 from dataclasses import replace
 
 from ..skills import SkillMetadata, catalog_block, discover_skills, load_skill
-from ..text_bytes import byte_size
+from ..text_bytes import byte_size, elide_words
 from .core import Tool, ToolContext
 from .descriptions import load_description, load_parameter_description
 from .presentation import Presentation
@@ -50,16 +50,6 @@ def with_catalog(tool: Tool, skills: Sequence[SkillMetadata]) -> Tool | None:
     return replace(tool, description=description, params={**tool.params, "name": name})
 
 
-def _clipped(text: str, limit: int) -> str:
-    """``text`` cut to ``limit`` characters at a word boundary, marked with an ellipsis."""
-    if len(text) <= limit:
-        return text
-    cut = text[:max(limit - 1, 0)]
-    if " " in cut:
-        cut = cut[:cut.rindex(" ")]
-    return cut.rstrip(" ,;:") + "…"
-
-
 def _fitted_catalog(skills: Sequence[SkillMetadata], budget: int) -> str:
     """The catalog block within ``budget`` bytes, or "" when even bare names do not fit.
 
@@ -71,7 +61,7 @@ def _fitted_catalog(skills: Sequence[SkillMetadata], budget: int) -> str:
     if byte_size(catalog) <= budget:
         return catalog
     def clipped(limit: int) -> str:
-        return catalog_block([replace(s, description=_clipped(s.description, limit)) for s in skills])
+        return catalog_block([replace(s, description=elide_words(s.description, limit)) for s in skills])
     if byte_size(clipped(0)) > budget:
         return ""
     longest = max(len(s.description) for s in skills)
