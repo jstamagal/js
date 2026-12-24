@@ -9,7 +9,7 @@ Code: `js/toolkit/python_kernel.py` (the session, cells, handles, compose), `pyt
 ### The process
 
 - A real ipykernel started through `jupyter_client` over unix sockets in a private 0700 temporary directory. It runs **the interpreter that runs js**.
-- To add a package: `uv pip install --python <that sys.executable> pkg`. It is gone after the next `just sync`.
+- To add a package: `uv pip install --python <that sys.executable> pkg`. `just sync` keeps it; the release of the next `just install` has a venv without it.
 - **One kernel per ToolContext**, which in practice means one per session. Each subagent gets its own kernel, shut down when its turn ends.
 - The kernel starts lazily on the first call. That result opens `kernel started (cwd …); the namespace is empty`.
 - Artifacts go under `<chat>/kernel/<stamp>-<hex>/`: figures, plus `kernel.log` holding the kernel's own stdout/stderr. The fallback is `<home>/tmp/kernel/`.
@@ -159,7 +159,7 @@ kernel  code="import re\nfrom collections import Counter as C\ndef count_acme_wo
 → DEFINED C, count_acme_words(text, limit=3), re
   NAMESPACE count_acme_words
 toolbox action=save name=count_acme_words note="first cut: regex word count"
-→ saved count_acme_words r1 [shelf] <home>/bin/-tmp-proj/count_acme_words.py
+→ saved count_acme_words r1 [shelf] <home>/bin/.shelves/<project-path-hash>/count_acme_words.py
   authors: <the session's model>
   hoisted into the file: from collections import Counter as C; import re
 

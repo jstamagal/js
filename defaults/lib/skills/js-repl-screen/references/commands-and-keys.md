@@ -7,7 +7,7 @@
   - `shell` is the module under js whose `main(argv)` the shell runs. With no `repl`, the REPL runs the same `main`, in a child process (`repl_shell_commands.run`, `js.repl_child`): a `command` job that `/jobs` lists and `/cancel ID` stops; a line of a `/load` file waits for it and stops the file when it fails. With `of_chat` (bench, commit, expand, models, agents) the child gets the window's chat on its stdin (`config.OpenChat`: route, key, live settings, presets, jail). `/new` and `/quit` stop these jobs and name them; the child stops itself and what it started when its stdin ends, so a closed window or a killed REPL leaves none running.
   - `repl` is `"module._function"`, resolved when the command runs. The function is `(arg, state, cfg)`, runs on the event loop and returns an error (`str` or `msgs.…said(...)`) or `None`. It prints with `msgs.say`. Anything slow it returns as a coroutine that gives the error or `None` once it is over. A row with both runs `shell` when a word of the line is an option (`/demo --theme x`, `/auth login --help`).
   - `why` is the one line the other side prints for a command only one side can run.
-  - `complete` names where Tab completion of the arguments comes from: `set`, `fset`, `events`, `path`, `demo` or `None`.
+  - `complete` names where Tab completion of the arguments comes from: `set`, `fset`, `events`, `path`, `demo`, `agents`, `models` or `None`.
   - `turn_state=True` means the command clears, rotates or compacts `state.messages`, so it is refused while a turn runs (`repl_commands.waits_for_turn`; `/compact auto on|off` only sets a setting and goes through).
   - `stands_alone=True` means it can run with `state=None`, for example as an `on` handler outside the REPL (`repl_commands.standalone`).
   - `in_window=True` means the command acts on the chat of the window it is typed in: there it is called as `(arg, state, cfg, window)`.
@@ -46,11 +46,12 @@
 | `/jobs` | `jobs [op [handle [text]]]` | supervisor jobs, then the main agent's subagent tree; or an action on a subagent by handle (`stop pause resume restart send open new`); bare `open` gives the agents pane the focus | `repl_job_commands._cmd_jobs` |
 | `/cancel` | `cancel [id \| queued]` | cancel job `id`, or the background task of that handle; bare cancels the active turn's jobs; `queued` drops the queued prompts and steering lines and leaves the turn running (`Turns.drop`) | `repl_job_commands._cmd_cancel` |
 | `/window` | `window [op [arg]]...` | ircII window ops, chained; bare is `list` | `repl_window_commands._cmd_window` |
-| `/agent` | `agent [NAME \| prompt]` | bare: the agent of the window you are in; NAME: the chat in that window goes on with NAME, refused while a turn runs there (an empty window: the next line starts one; a benchmark agent: its suite, in a window of its own); `prompt`: the system prompt | `repl_window_commands._cmd_agent` |
+| `/agent` | `agent [NAME \| prompt]` | bare: the agent of the window you are in; NAME: the chat in that window goes on with NAME, refused while a turn runs there (an empty window: the next line starts one; a benchmark agent: its suite, in a window of its own); `prompt`: the system prompt of the window's chat | `repl_window_commands._cmd_agent` |
+| `/fold` | `fold [open\|close]` | bare: `fold_all` on the current window; `open` unfolds every block, `close` folds them all | `repl_window_commands._cmd_fold` |
 | `/demo` | `demo [group]...` | the demo window: one of everything js draws; with no screen, printed | `repl_window_commands._cmd_demo` |
 | `/cd` | `cd [dir]` | print or change the working directory (under `-C`, only to a bound directory); records a workspace mark | `repl_workspace_commands._cmd_cd` |
 | `/jail` | `jail add <path>[:ro\|:rw] \| drop <path>` | under `-C` only: bind a path into the jail, or remove a `/jail add` bind | `repl_workspace_commands._cmd_jail` |
-| `/exec` | `exec <command>` | run a shell command (`EXEC_TIMEOUT`, `EXEC_OUTPUT_MAX`); its stdout is queued for the next user message. As an `on` handler it gets the event JSON on stdin; under `tool_call`, exit 2 refuses the call and exit 3 rewrites its arguments | `repl_hook_commands._cmd_exec` |
+| `/exec` | `exec <command>` | run a shell command (`EXEC_TIMEOUT`, `EXEC_OUTPUT_MAX`); its stdout is queued for the next user message. Typed, it is killed when js ends or its window is killed. As an `on` handler it gets the event JSON on stdin; under `tool_call`, exit 2 refuses the call and exit 3 rewrites its arguments | `repl_hook_commands._cmd_exec` |
 
 Flags on the rows:
 - `turn_state`: new, sessions (only `search`), compact (but not `compact auto`), cd. `/jail` is not one: `/jail drop` itself refuses while a turn runs, `/jail add` does not.
@@ -88,11 +89,12 @@ A command that changes `state.messages` must be `turn_state=True`.
   - The menu is a `MultiColumnCompletionsMenu` floating at the cursor.
 - **What it completes.** Matching is by prefix only, never fuzzy. The token is the run of non-space characters before the cursor.
   1. **First word:** table verbs, aliases and markdown commands. A word typed without its `/` gets one (`comp` → `/compact`).
-  2. **Any later token containing `/` or starting with `@`:** filesystem paths. This is checked before the command's own source.
+  2. **Any later token containing `/` or starting with `@`:** filesystem paths. This is checked before the command's own source, but for `agents` and `models`.
   3. **First word not a command:** the line is prose, so the token is spell-checked with `hunspell -a -d $SPELLCHECK_LANGUAGE`. That gives nothing if hunspell is missing.
   4. **Otherwise, by the command's `complete` source:**
-     - `set`: setting keys and `-KEY`. The value after the key completes only for `EFFORT`.
-     - `fset`: entry names.
+     - `set`: setting keys and `-KEY`, then the key's choices, where it has any (`js/setting_choices.py`).
+     - `fset`: entry names, then the entry's choices (`CODE_STYLE`, `THEME`).
+     - `agents` (`/agent`), `models` (`/model`): the names the shell completion of js finds (`js/complete_values.py`).
      - `events`: `events.CANONICAL_EVENT_NAMES`.
      - `path`: the filesystem.
 - **Skill names do not complete,** because `/skill` has `complete=None`.

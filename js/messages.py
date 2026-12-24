@@ -17,7 +17,7 @@ A `Message` is in one register:
            setting, a space, then the text.
   plain    content: tables, lists, headings, prompts the operator answers.
 
-Colour is the format's: `js/fset` gives some entries a coloured glyph.
+Colour is the format's: `defaults/etc/fset` gives some entries a coloured glyph.
 `say` draws colour only on a stream that is a terminal.
 """
 
@@ -1530,7 +1530,7 @@ NOT_SAVED_NO_RESUME = Message("-n: not saved, so this run cannot be resumed.")
 
 # --- REPL startup ------------------------------------------------------------
 
-# Each a line of the REPL's opening lines; js/fset gives them their colours.
+# Each a line of the REPL's opening lines; defaults/etc/fset gives them their colours.
 STARTUP_TITLE = Message("js · {model} · {agent} · /help", banner=False)
 STARTUP_ISOLATED = Message("Config: isolated at {layer} ({by})", banner=False)
 RESUMED_MODEL = Message("Model: {model}")

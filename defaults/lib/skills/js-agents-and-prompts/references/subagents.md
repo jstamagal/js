@@ -15,7 +15,7 @@ non-blank task):
 
 | Parameter | Type | Meaning |
 |---|---|---|
-| `action` | `run` (default), `list`, `poll`, `wait`, `kill`, `send` | |
+| `action` | `run` (default), `list`, `poll`, `wait`, `kill`, `pause`, `resume`, `send` | |
 | `agent_id` | string | an agent under `subagents/`, by its name there (`look`, `group/leaf`) or whole (`subagents/look`); any other is refused; required to run tasks: there is no default agent |
 | `tasks` | array of strings | one worker per string, run in parallel |
 | `labels` | array of strings | what each task is for, shown on its subagent lines, window and tree row; unset is the task's first line cut to 48 columns |
@@ -68,7 +68,7 @@ A worker is a fresh conversation of agent `agent_id`:
   **verbatim** (trimmed, not expanded, no wrapper) as a user message. A
   control word in its exchanges ends the exchanges only; the task still runs.
 - Its tools are its own `agent.yaml` `tools:` (a run-wide `--tools` or
-  `--no-tools` replaces them), selected from a fresh registry, not the
+  `--no-tools` replaces them), selected from all of js's tools, not the
   parent's surface; a parent's tool ceiling (a swarm's explicit list, for
   example) still bounds it.
 - It does not see the parent's conversation. Everything it needs must be in
@@ -214,8 +214,8 @@ var/sessions/<project>/<chat>/
       agents/subagents__relay__fact-01/
 ```
 
-The directory is `<agent id with / as __>-NN`, the first free number,
-independent of handle numbers. Workers of an unsaved parent are unsaved.
+The directory is `<agent id with / as __>-NN`, one above the highest number
+there, independent of handle numbers. Workers of an unsaved parent are unsaved.
 `session_id` accepts that name or an absolute path to a chat inside the
 parent's `agents/`; a worker chat that is already running is refused
 (`worker session is already running: ...`).

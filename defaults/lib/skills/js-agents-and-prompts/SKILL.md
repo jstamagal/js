@@ -45,7 +45,7 @@ moving; the references hold the detail:
   02-user.md        turn 2, live       (expanded only after turn 1 finished)
   03-user.md        + 03-agent.md: a fabricated pair, no model call
   01-benchmark.md   makes it a js bench agent (cases, not turns)
-  agent.yaml        model, reasoning, max_tokens, sampling, tools, models, aliases, skills, secondary_model
+  agent.yaml        description, kind, model, reasoning, max_tokens, sampling, tools, models, aliases, subagents, ...
   helper.sh         ignored by the loader; call it from inline code
 ```
 
@@ -85,8 +85,8 @@ message with the facts already in it.
 2. **The nearest layer's directory wins whole.** Roots, lowest first:
    `defaults/etc/agents/` < `~/.js/etc/agents/` (also reachable as
    `~/.js/agents`) < each project `.js/etc/agents/` from the repo root down
-   to the start directory. Files are never merged across layers. Project
-   layers need a git repository (or an `.isolate` marker).
+   to the start directory (outside a repository, each `.js/` from the start
+   directory up to `$HOME`). Files are never merged across layers.
 3. **The agent `foo/bar` is the directory `foo/bar/`** under a root; a nested one must
    contain agent files; `foo/` can be an agent and a namespace at once.
 4. **Expansion is one pass, left to right.** Output is never re-scanned, so
@@ -148,9 +148,10 @@ message with the facts already in it.
 15. **Worker chats live in the parent's chat**:
     `var/sessions/<project>/<chat>/agents/<agent-id with / as __>-NN/`, nested
     the same way; `%%CURRENT_SESSION%%` of a worker contains `/`.
-16. **Inline code is not jailed.** Under `-C DIR` it runs on the host with
-    DIR as its working directory; the bubblewrap jail wraps tool commands
-    only. Agent files are executable input: read one before running it.
+16. **Under `-C DIR` your agents' inline code runs on the host**, with DIR as
+    its working directory. Only code in a file the jail's tools can write (DIR's
+    `AGENTS.md`, an agent directory in DIR) runs inside the jail. Agent files
+    are executable input: read one before running it.
 
 ## Choosing the mechanism
 

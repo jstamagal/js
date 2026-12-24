@@ -1,4 +1,4 @@
-# js/fset: the /fset defaults. Every line here is an `fset NAME value` line,
+# defaults/etc/fset: the /fset defaults. Every line here is an `fset NAME value` line,
 # the same lines a jsrc carries; a settings.json sets an entry by its NAME. A theme (THEME, a file of
 # PALETTE_nn lines in ~/.js/etc/themes or defaults/etc/themes) sits over these; the
 # operator's own fset lines sit over the theme. No theme is set here.

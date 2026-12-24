@@ -34,18 +34,17 @@ in `references/`; the map of source files is at the end.
 
 ## First: which js are you running?
 
-- `js` on PATH is `~/.local/bin/js`. It runs `uv sync`, then
-  `~/js/.venv/bin/js`, an editable install, so **it runs whatever `~/js`
-  has checked out**.
+- `js` on PATH is `~/.local/bin/js`. It runs the release `just install` made
+  last, a frozen copy of the checkout with its own venv, so **an edit in
+  `~/js` reaches it with the next `just install`**.
 - In a worktree or another checkout, run that tree's code with `just run …`
   (or `uv run js …`) inside it. Never call `.venv/bin/js` directly: nothing
   syncs it to `uv.lock`.
 - To test without touching the real profile, use `--home /tmp/jsh` (or
   `JS_HOME=/tmp/jsh`). Every start writes the home skeleton into the
   selected home.
-- `*** <home> is in the layout before etc/ and var/, which js no longer
-  reads: agents, skills, …` means that home's agents, skills, sessions and
-  logins are invisible to this js. It is a warning, not a refusal; see
+- `*** <home> is in the layout before etc/ and var/, which js does not
+  read.` means js cannot use that home, and it exits 2; see
   references/jail-and-home.md "Old layouts".
 
 ## Modes at a glance
@@ -94,8 +93,8 @@ exit_code, session, error, tool_calls). It sends the prompt on stdin
 so js never waits on it.
 
 Exit codes: 0 answered · 1 no answer or a turn/provider error · 2 usage or
-config error (some are 1 under `--json*`; read `exit_code`) · 124 `--cap`
-ran out · 130 ^C **or SIGTERM** during a turn (a `timeout` wrapper looks like ^C).
+config error · 124 `--cap` ran out · 130 ^C, **SIGTERM or SIGHUP** during a
+turn (a `timeout` wrapper looks like ^C).
 Shapes of `--json` and every stream event: references/headless-and-acp.md.
 
 ### Run it against another directory safely
@@ -279,7 +278,7 @@ references/jail-and-home.md.
 | `js/fset.py` | Formats, palette, themes. |
 | `js/dotenv.py` | `.env` loading. |
 | `js/paths.py` | The home map (docstring), project chain, `.isolate`, chat dirs, names. |
-| `js/home.py` | Old-layout notes, `tmp/` sweep. |
+| `js/home.py` | Old-layout refusal and notes, `tmp/` sweep. |
 | `js/jail.py` | bubblewrap jail, `JAIL_*`. |
 | `js/events.py`, `js/hookexec.py`, `js/standalone_hooks.py` | `on` hooks. |
 | `js/install.py`, `justfile` | Install-time prompts; recipes and the launcher. |

@@ -86,12 +86,12 @@ def event_sink(event: str, payload: dict) -> None:
 
 async def main() -> None:
     model_client.stream_model_async = scripted_model
-    cfg = Config(model="offline-test", trace=False, session_file=Path(os.devnull), settings={})
+    cfg = Config(model="offline-test", session_file=Path(os.devnull), settings={})
     messages = [{"role": "user", "content": "go"}]
     await runtime.run_turn_async(
         cfg, "SYSTEM PROMPT", messages, runtime.Telemetry(None),
         tool_registry=REGISTRY, tool_context=ToolContext(cwd=Path.cwd()),
-        suppress_output=True, event_sink=event_sink,
+        trace=False, suppress_output=True, event_sink=event_sink,
     )
     print("history:", [m["role"] for m in messages])
     print("answer:", messages[-1]["content"])

@@ -20,7 +20,7 @@ field that subagents inherit.
 - A cap ends `_MAX`. A timeout that kills ends `_TIMEOUT` (seconds). A wait
   that returns a handle ends `_WAIT` (seconds). One file ends `_FILE`, a
   directory `_DIR` (so `/set *_FILE` lists the files).
-- Setting `NAME` is env var `JS_NAME` (`settings.canonical_env_name`).
+- Setting `NAME` is env var `JS_NAME` (`settings.env_names_for`).
 - COLOR, not COLOUR, in a name; the other spelling finds it anyway.
 - A setting reachable only through an env var or a hardcoded default is not
   finished: add the registry row and its value and `_NAME` help in the
@@ -87,8 +87,8 @@ routing itself is the models skill's subject.
   started with (all layers, env and `--extra` included).
 - A bad env value is ignored with a notice
   (`*** JS_SHELL_WAIT: expected an integer. Ignored.`); the layers below
-  stand. A bad `--extra` exits 2 (1 under `--json`/`--json-stream`, with the
-  error in the stream). A bad jsrc line warns (banner) and the file
+  stand. A bad `--extra` exits 2 (under `--json-stream` with the error in the
+  stream). A bad jsrc line warns (banner) and the file
   goes on; inside a `load`ed file the first bad line stops that file. A
   settings.json js cannot use (not JSON, a wrong type, an unknown name, a
   name twice) is left out whole with one line naming file:line and why.
@@ -299,11 +299,12 @@ Events (case-insensitive, `-` = `_`): `input`, `prompt`, `stream`,
 
 `exec` as a handler:
 - runs `[HOOK_SHELL_PROGRAM or $SHELL or /bin/sh, "-c", CMD]` in its own
-  process group, cwd = the run's working directory (DIR under `-C`), **on the host** (not in the
+  session, cwd = the run's working directory (DIR under `-C`), **on the host** (not in the
   `-C` jail), with js's environment plus `JS_EVENT=<event>`;
 - stdin: one JSON object, the event payload plus `"event"` (e.g. `tool_call`
   gives `id`, `name`, `arguments` as JSON text);
-- killed after `EXEC_TIMEOUT` (30 s; 0 = none); output capped at
+- killed with all it started after `EXEC_TIMEOUT` (30 s; 0 = none), and when
+  js or the window it was typed in ends; output capped at
   `EXEC_OUTPUT_MAX` per stream;
 - exit 0: non-blank stdout reaches the model as a `<js-reminder>` on the
   next user message;

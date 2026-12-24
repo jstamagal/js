@@ -80,8 +80,7 @@ Notes that matter:
   glob that matches nothing is silent):
   `Tool entry 'nosuchtool:eager' in <agent.yaml> names no tool; ignored.` (worker loads
   say `for agent 'X'`). The same miss on the command line is an error:
-  `--tools: 'nosuchtool:eager' matches no tool`. Older builds printed
-  "tool selector 'X' matched no tool; ignoring" for the same situation.
+  `--tools: 'nosuchtool:eager' matches no tool`.
 - Exact names beat globs; within a tier the first match wins; `:ban` removes;
   lazy tools are listed in `tool_discovery` and loaded on demand. Tags come
   from one `tools.yaml`: the nearest project `.js/tools.yaml`, else the

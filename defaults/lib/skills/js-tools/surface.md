@@ -11,7 +11,7 @@ Code: `js/toolkit/policy.py` (grammar, tags, bans), `js/toolkit/registry.py` (`T
 
 agent.yaml sits beside the agent's prompt files: `defaults/etc/agents/<name>/`, `~/.js/etc/agents/<name>/` or `<project>/.js/etc/agents/<name>/`. The nearest layer's directory of a name replaces the lower ones **whole**. A project copy without an `agent.yaml` therefore has no tools and no model, and nothing is merged.
 
-The allowed keys are `model`, `secondary_model`, `reasoning`, `max_tokens`, `sampling`, `tools`, `skills`, `models` and `aliases`. Any other key is a hard error.
+The allowed keys are `description`, `kind`, `model`, `secondary_model`, `reasoning`, `max_tokens`, `sampling`, `tools`, `models`, `aliases`, `subagents`, `snippets` and `read_only`. Any other key is a hard error.
 
 ```yaml
 model: cpa/claude-opus-5-6
@@ -143,7 +143,7 @@ ban:
 - Calling a catalogued tool before loading it gives `ERROR: fetch is not in the published tool set for this call. Fix: tool_discovery {"load":"native:fetch"} then re-issue on the next model call. Retrying unchanged will fail again.`
 - Other refusals: `ERROR: X is not allowed by this agent's tool policy.` (excluded or banned), `ERROR: unknown tool X. Did you mean …?` and `ERROR: no allowed catalog entry with id '…'`.
 
-**Persistence.** The tool list the chat sends is written once as a `tool_list:` mark. The loaded set is written to `session.jsonl` as a `tool_surface:` mark (`js/turn_surface.py` `SurfaceJournal`) and restored at each turn start and on resume. Only ids that current policy still allows are re-added, MCP servers are reconnected, and skill text is not replayed. A new session or `/reset` starts unloaded.
+**Persistence.** The tool list the chat sends is written once as a `tool_list:` mark. The loaded set is written to `session.jsonl` as a `tool_surface:` mark (`js/turn_surface.py` `SurfaceJournal`) and restored at each turn start and on resume. Only ids that current policy still allows are re-added, MCP servers are reconnected, and skill text is not replayed. A new session starts unloaded.
 
 **Workers** resolve their agent's own tool chain and MCP policy. An explicit tool ceiling restricts the chain and disables MCP. A task worker inherits a ceiling only when its parent has one. A swarm member gets a ceiling when its spec explicitly sets `tools`.
 
@@ -169,7 +169,7 @@ ban:
 | `Grep(pattern, path, glob, output_mode, -A/-B/-C, -i, type, head_limit, multiline)` | `fs_search`: same names (`before_context`/`after_context`/`context_lines`, `case_insensitive`, `file_type`, `head_limit`, `offset`, `multiline`) |
 | `WebFetch(url, prompt)` | `fetch {"url"}` (no prompt; you read the text), or `browse {"url","dump":"markdown"}` |
 | `WebSearch(query)` | `serper_search {"query"}` |
-| `Task(subagent_type, prompt)` | `task {"agent_id", "tasks":[...]}`, or the agent's own tool `{"tasks":[...]}` |
+| `Task(subagent_type, prompt)` | `task {"agent_id", "tasks":[...]}` |
 | `NotebookEdit` | none; `patch` the raw JSON after a ranged `read` |
 | `Skill(name)` | `skill {"name"}`, or `tool_discovery {"load":"skill:NAME"}` |
 | ToolSearch | `tool_discovery` |

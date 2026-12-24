@@ -138,7 +138,7 @@ What it was:
 - **The status bar resolved its colours two or three times a frame**, each
   time stat-ing the theme and fset files; it is once a frame now.
 - **Token estimates thrashed.** Each model call estimates its whole history
-  twice, and `_estimate_str` kept the last 256 texts, so with many agents
+  twice, and the last 256 texts were kept, so with many agents
   nothing hit: 16 agents of 120 messages took 155 ms for one estimate each,
   on the event loop. Estimates are now kept for 65536 texts by hash and
   length, holding no reference to the text: 1 ms once warm.
@@ -261,7 +261,7 @@ What ten windows of 5,000 lines keep, each shown and paged back 60 pages:
 - **Every frame laid out and compared every cell of the scrollback.**
   `ScrollbackWindow` writes the rows it laid out into prompt_toolkit's screen as
   they are, the same objects in every frame while they stay on screen, and
-  `screen._write_changed_rows` takes the rows two frames share out of the
+  `frame._write_changed_rows` takes the rows two frames share out of the
   comparison.
 - **An idle screen drew a frame at every tick.** Each line that changes by
   itself (the bars, the prompt, a window's label, the panes) is read at a tick,
@@ -353,17 +353,16 @@ bodies across `js/`. What had two or more copies now has one:
 ## Measured and left alone
 
 - `import ai` alone is 0.20 s (pydantic building the SDK's message and event
-  models), and twenty js modules use it at import, the session history among
-  them, so every mode that runs a model or reads a session pays it.
-- The first model call imports the provider SDK. The REPL starts that import
-  on a thread while it sits at its prompt; `-p` still pays it, since there is
-  no idle moment to hide it in.
-- `paths.isolation` and the project chain re-walk the directories above the
+  models), and every mode that runs a model or replays a session pays it.
+- The first call to an Anthropic or Responses endpoint imports the provider's
+  SDK. The REPL loads that, and the modules of the first turn, on a thread
+  while it sits at its prompt (`loading.first_turn`); `-p` pays it, since there
+  is no idle moment to hide it in.
+- `paths.isolation` and the project chain look through the directories above the
   start directory on each call, about four times a tool round. A stat-stamped
   cache would be faster but can go stale within one timestamp tick, so it
   stays as it is.
-- The tool registry is built twice at startup, once for the run's agent
-  roots and once for the screen's stock declarations, 4 ms the second time.
+
 - Idle: a REPL at its prompt costs under 4 ms of CPU a second.
 
 ## Starting and the rounds of a turn, 2026-12-23
@@ -381,12 +380,12 @@ Ryzen 9 9950X; "before" is 0d9fbf24.
 | one request with a 122-message history, client side | 6.4 ms | 0.4 ms |
 
 - **Garbage collection ran 137 times while the modules loaded** and freed
-  under 900 objects. The two large imports (js itself, the provider's SDK) go
-  through `loading.load`, which holds collection off and then freezes what
+  under 900 objects. `loading.start` holds collection back until js is loaded,
+  `loading.load` while it imports a large module, and both then freeze what
   was loaded, so no later collection walks it either.
 - **The openai client walked every message of the history on each request**,
-  checking it against its typed arguments. The messages go in `extra_body`,
-  which it sends as it is; the bytes on the wire are the same.
+  checking it against its typed arguments. js writes chat completions requests
+  itself (`js/chat_completions.py`).
 - **Every session record had an fsync of its own**: eight for one short
   reply. The ones that only keep books (usage, prompt seen, turn mode, tool
   list) and all but the last message of a save leave it to the message after
@@ -401,5 +400,6 @@ Ryzen 9 9950X; "before" is 0d9fbf24.
 - **The token count estimated the whole history** before finding that the
   provider's own figure covers all but the last messages.
 
-What is left of a short reply is importing: `ai` 0.20 s, `openai` and its
-HTTP client 0.21 s, before the garbage collector was held off.
+What was left of a short reply was importing: `ai` 0.20 s, `openai` and its
+HTTP client 0.21 s, before the garbage collector was held off. A chat
+completions request loads no `openai`.
