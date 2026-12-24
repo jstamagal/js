@@ -1474,6 +1474,10 @@ def start_repl(args: argparse.Namespace, sources: InvocationSources, agent: str 
                    _startup_banner(cfg, state, notices, [*rc_errors, *key_errors]),
                    save_session=not args.no_save)
     state.mcp_host = _session_mcp_host(cfg, session.telemetry)
+    # How long a busy worker thread may keep the loop from the interpreter. A
+    # key and its frame let go of it some fifteen times (each read, write and
+    # stat), so Python's 5 ms made a letter wait 80 ms beside one.
+    sys.setswitchinterval(0.0005)
     try:
         owning_loop.run_owning_loop(session.run())
     finally:
