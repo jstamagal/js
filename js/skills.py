@@ -142,9 +142,7 @@ def skill_content(metadata: SkillMetadata, instructions: str, notes: Iterable[st
         if more:
             lines.append(f"<!-- {more} more files not listed -->")
         lines.append("</skill_resources>")
-    lines += list(notes)
-    lines += ["", instructions.strip("\n")]
-    lines.append("</skill_content>")
+    lines += [*notes, "", instructions.strip("\n"), "</skill_content>"]
     return "\n".join(lines)
 
 
@@ -550,14 +548,12 @@ def _tools_field(manifest: dict[str, Any]) -> tuple[str, ...]:
     if not isinstance(value, list):
         raise ValueError(msgs.SKILL_FRONTMATTER_TOOLS_FRONTMATTER_MUST_BE_A_LIST_OF.format())
     tools: list[str] = []
-    seen: set[str] = set()
     for item in value:
         if not isinstance(item, str) or not _TOOL_RE.fullmatch(item.strip()):
             raise ValueError(msgs.SKILL_FRONTMATTER_TOOLS_FRONTMATTER_MUST_CONTAIN_SAFE_NON_EMPTY.format())
         tool = item.strip()
-        if tool in seen:
+        if tool in tools:
             raise ValueError(msgs.SKILL_FRONTMATTER_TOOLS_FRONTMATTER_CONTAINS_DUPLICATE.format(tool=tool))
-        seen.add(tool)
         tools.append(tool)
     return tuple(tools)
 
@@ -617,23 +613,12 @@ def _validate_name(name: str) -> None:
 
 
 def _derive_description(body: str, name: str) -> str:
-    heading = ""
-    paragraphs: list[str] = []
-    current: list[str] = []
-    for line in body.splitlines():
-        stripped = line.strip()
-        if not heading and stripped.startswith("#"):
-            heading = stripped.lstrip("#").strip()
-            continue
-        if not stripped:
-            if current:
-                paragraphs.append(" ".join(current))
-                break
-            continue
-        if not stripped.startswith(("#", "```")):
-            current.append(stripped)
-    if current and not paragraphs:
-        paragraphs.append(" ".join(current))
-    if paragraphs:
-        return paragraphs[0]
-    return heading or name.replace("-", " ").replace("_", " ")
+    heading, paragraph = "", []
+    for line in map(str.strip, body.splitlines()):
+        if line.startswith("#"):
+            heading = heading or line.lstrip("#").strip()
+        elif line and not line.startswith("```"):
+            paragraph.append(line)
+        elif not line and paragraph:
+            break
+    return " ".join(paragraph) or heading or name.replace("-", " ").replace("_", " ")

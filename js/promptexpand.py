@@ -374,7 +374,7 @@ class _Expansion:
     def resolve(self, m: re.Match, directive: Directive) -> str:
         if _shown(m):
             directive.status = LITERAL
-            if any(m[group] is not None for group in ("bs", "ibs", "ebs", "vbs")):
+            if any(m.group("bs", "ibs", "ebs", "vbs")):
                 # Drop the escape backslash only. A fenced match may carry up to three
                 # spaces of markdown indent ahead of it, so slicing [1:] would eat a space.
                 return m[0].replace("\\", "", 1)
@@ -396,11 +396,11 @@ class _Expansion:
         if not _NAME.fullmatch(directive.name):
             directive.status = LITERAL
             return m[0]  # not a real placeholder -> leave the literal alone
-        return self.lookup(directive)
+        return self.lookup(directive, directive.name)
 
-    def lookup(self, directive: Directive, name: str | None = None) -> str:
-        """The environment variable ``directive`` names, or ``name``."""
-        value = self.environ.get(directive.name if name is None else name)
+    def lookup(self, directive: Directive, name: str) -> str:
+        """The environment variable ``name``, which ``directive`` asks for."""
+        value = self.environ.get(name)
         if value is None:
             directive.status = UNSET
             return ""

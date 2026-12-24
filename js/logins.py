@@ -178,10 +178,7 @@ def keyless(provider: providers.ProviderDef) -> bool:
 def env_key(provider: providers.ProviderDef) -> tuple[str, str] | None:
     """The first of ``provider``'s key variables the environment sets, and
     its value."""
-    for name in provider.api_key_env:
-        if os.environ.get(name):
-            return name, os.environ[name]
-    return None
+    return next(((name, os.environ[name]) for name in provider.api_key_env if os.environ.get(name)), None)
 
 
 def get_login(provider_id: str) -> Login | None:
@@ -537,7 +534,7 @@ def rename_login(provider_id: str, new_provider_id: str) -> bool:
         occupied = {*store.tables, *cache, *(p.id for p in providers.login_providers())}
         if any(name.casefold() == new_provider_id.casefold() for name in occupied):
             raise ValueError(f"Provider name {new_provider_id!r} is already in use.")
-        provider = next((p for p in providers.login_providers() if p.id == provider_id), None)
+        provider = known_provider(provider_id)
         renamed = replace(login, provider_id=new_provider_id,
                           sdk_provider_id=login.sdk_provider_id or (provider.effective_sdk_provider_id if provider else None),
                           shape_provider_id=login.shape_provider_id or (provider.id if provider else None),
@@ -579,25 +576,18 @@ def remove_login(provider_id: str) -> bool:
 def _coerce_metadata(raw: Any) -> ModelCacheMetadata | None:
     if not isinstance(raw, dict):
         return None
-    metadata = ModelCacheMetadata(
-        context_window=served_limits.positive_int(raw.get("context_window")),
-        max_output_tokens=served_limits.positive_int(raw.get("max_output_tokens")),
-        max_input_tokens=served_limits.positive_int(raw.get("max_input_tokens")),
-        training_context_window=served_limits.positive_int(raw.get("training_context_window")),
-    )
-    return metadata if any(asdict(metadata).values()) else None
+    metadata = ModelCacheMetadata(*(served_limits.positive_int(raw.get(each.name)) for each in fields(ModelCacheMetadata)))
+    return metadata if metadata != ModelCacheMetadata() else None
 
 
-def _metadata_from_model_payload(entry: Any) -> ModelCacheMetadata | None:
-    if not isinstance(entry, dict):
-        return None
+def _metadata_from_model_payload(entry: dict) -> ModelCacheMetadata | None:
     metadata = ModelCacheMetadata(
         context_window=served_limits.find_positive_int(entry, served_limits.SERVED_CONTEXT_KEYS),
         max_output_tokens=served_limits.find_positive_int(entry, _MAX_OUTPUT_KEYS),
         max_input_tokens=served_limits.find_positive_int(entry, _MAX_INPUT_KEYS),
         training_context_window=served_limits.find_positive_int(entry, _TRAINING_CONTEXT_KEYS),
     )
-    return metadata if any(asdict(metadata).values()) else None
+    return metadata if metadata != ModelCacheMetadata() else None
 
 
 def metadata_from_openai_models_payload(payload: Any) -> dict[str, ModelCacheMetadata]:
@@ -623,23 +613,14 @@ def _coerce_model_cache_records(data: Any) -> dict[str, dict[str, Any]]:
     records: dict[str, dict[str, Any]] = {}
     for provider_id, raw in data.items():
         if isinstance(raw, list):
-            models = [str(m) for m in raw]
-            metadata: dict[str, ModelCacheMetadata] = {}
-        elif isinstance(raw, dict):
-            models_raw = raw.get("models")
-            if not isinstance(models_raw, list):
-                continue
-            models = [str(m) for m in models_raw]
-            metadata = {}
-            metadata_raw = raw.get("metadata")
-            if isinstance(metadata_raw, dict):
-                for model_id, item in metadata_raw.items():
-                    parsed = _coerce_metadata(item)
-                    if parsed is not None:
-                        metadata[str(model_id)] = parsed
-        else:
+            raw = {"models": raw}
+        if not isinstance(raw, dict) or not isinstance(raw.get("models"), list):
             continue
-        records[str(provider_id)] = {"models": models, "metadata": metadata}
+        known = raw.get("metadata")
+        parsed = {str(model_id): _coerce_metadata(item)
+                  for model_id, item in (known if isinstance(known, dict) else {}).items()}
+        records[str(provider_id)] = {"models": [str(model) for model in raw["models"]],
+                                     "metadata": {key: item for key, item in parsed.items() if item is not None}}
     return records
 
 

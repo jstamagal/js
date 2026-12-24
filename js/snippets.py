@@ -36,7 +36,7 @@ def render(name: str, **values: Any) -> str:
     """Read a required snippet, preserving its whitespace and inserted values."""
     path = file(name)
     try:
-        text = Path(path).read_text(encoding="utf-8")
+        text = path.read_text(encoding="utf-8")
     except (OSError, UnicodeError) as exc:
         raise SnippetError(f"cannot read snippet {name!r}; searched: {_searched(name)}: {exc}") from exc
     try:

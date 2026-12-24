@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from functools import lru_cache, wraps
 from threading import RLock
 from typing import Any
-from urllib.parse import quote, urlsplit, urlunsplit
+from urllib.parse import quote, urlsplit
 
 import httpx2
 import modelsdotdev
@@ -192,11 +192,7 @@ def _join_url(base_url: str, suffix: str) -> str:
 
 
 def _server_root_url(base_url: str) -> str:
-    split = urlsplit(base_url.rstrip("/"))
-    path = split.path.rstrip("/")
-    if path.endswith("/v1"):
-        path = path[:-3].rstrip("/")
-    return urlunsplit((split.scheme, split.netloc, path, "", ""))
+    return base_url.rstrip("/").removesuffix("/v1").rstrip("/")
 
 
 def _request_json(method: str, url: str, *, json_body: dict[str, Any] | None = None) -> Any:
@@ -282,15 +278,10 @@ def _listed_entry(payload: Any, model_id: str) -> dict | None:
     return entries[0] if len(entries) == 1 else None
 
 
-def _models_payload_for_model(payload: Any, model_id: str) -> Any:
-    if _listing_entries(payload) is None:
-        return payload
-    return _listed_entry(payload, model_id)
-
-
 def _probe_openai_context_window(base_url: str, model_id: str) -> int | None:
     payload = _served_json("GET", _join_url(base_url, "models"))
-    parsed = _served_context_window(_models_payload_for_model(payload, model_id))
+    listed = payload if _listing_entries(payload) is None else _listed_entry(payload, model_id)
+    parsed = _served_context_window(listed)
     if parsed is not None:
         return parsed
 
@@ -593,14 +584,8 @@ def run_refresh_model_catalog(args: argparse.Namespace) -> int | None:
     the mode beside it run."""
     if not force_refresh_model_catalog():
         return 1
-    if (
-        args.prompt is None
-        and not args.commit
-        and args.compact is None
-        and args.bench is None
-    ):
-        return 0
-    return None
+    alone = args.prompt is None and not args.commit and args.compact is None and args.bench is None
+    return 0 if alone else None
 
 
 def force_refresh_model_catalog() -> bool:
@@ -650,13 +635,8 @@ def lookup_limits(model_id: str, provider_id: str | None = None) -> ModelLimits 
         model = modelsdotdev.get_model_by_id(f"{candidate}:{model_id}")
         if model is not None:
             limits = getattr(model, "limits", None)
-            return ModelLimits(
-                provider_id=model.provider_id,
-                model_id=model.id,
-                context_window=None if limits is None else limits.context,
-                max_output_tokens=None if limits is None else limits.output,
-                max_input_tokens=None if limits is None else limits.input,
-            )
+            return ModelLimits(model.provider_id, model.id,
+                               *(getattr(limits, name, None) for name in ("context", "output", "input")))
 
     row = model_matching.match_routed(model_id, _rows_for(model_id))
     if row is None:
@@ -747,13 +727,9 @@ def model_prices(model_id: str, provider_id: str | None = None) -> tuple[Any, ..
 
 def own_hardware(provider_id: str | None) -> bool:
     """Whether ``provider_id`` is the user's own hardware, priced at $0."""
-    if not provider_id:
-        return False
-    normalized = providers.normalize_provider_id(provider_id) or provider_id
-    if normalized in OWN_HARDWARE_PROVIDERS:
-        return True
-    provider = providers.get_provider(normalized)
-    return provider is not None and provider.local
+    name = providers.normalize_provider_id(provider_id)
+    provider = providers.get_provider(name)
+    return name in OWN_HARDWARE_PROVIDERS or (provider is not None and provider.local)
 
 
 def _routes(model_id: str, provider_id: str | None) -> tuple[str, ...]:

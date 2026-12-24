@@ -152,9 +152,7 @@ def main(argv: list[str] | None = None) -> int:
         return logout_main(args.rest)
     if args.command == "list":
         return list_main(args.rest)
-    if args.command == "models":
-        return login_main(args.rest, models=True)
-    return login_main(args.rest)
+    return login_main(args.rest, models=args.command == "models")
 
 
 def login_main(argv: list[str], *, models: bool = False) -> int:
@@ -217,28 +215,29 @@ def list_main(argv: list[str]) -> int:
     from . import listings
 
     args = list_parser().parse_args(argv)
+    saved = logins.load_logins()
     cache = logins.load_model_cache()
     model = _home_model() or ""
+    default = model.split("/", 1)[0]
     if args.json:
         return listings.print_json([{
             **_login_json(provider_id, login),
             "cached_models": len(cache.get(provider_id, [])),
-            "default": model.split("/", 1)[0] == provider_id,
-        } for provider_id, login in sorted(logins.load_logins().items())])
-    saved = logins.load_logins()
+            "default": provider_id == default,
+        } for provider_id, login in sorted(saved.items())])
     if not saved:
         msgs.say(msgs.AUTH_LIST_EMPTY)
         return 0
     rows = [(msgs.AUTH_LIST_HEAD_NAME.words(), msgs.AUTH_LIST_HEAD_SHAPE.words(), msgs.AUTH_LIST_HEAD_URL.words(),
              msgs.AUTH_LIST_HEAD_KEY.words(), msgs.AUTH_LIST_HEAD_MODELS.words())]
     for name, login in sorted(saved.items()):
-        rows.append((name + (msgs.AUTH_LIST_DEFAULT_MARK.words() if model.split("/", 1)[0] == name else ""),
+        rows.append((name + (msgs.AUTH_LIST_DEFAULT_MARK.words() if name == default else ""),
                      _shape_of(login), login.provider_base_url or msgs.BUILTIN_VALUE.words(),
                      _key_shown(login, always=True), str(len(cache.get(name, [])))))
     widths = [max(len(row[i]) for row in rows) for i in range(len(rows[0]))]
     for row in rows:
         print("  ".join(cell.ljust(width) for cell, width in zip(row, widths)).rstrip())
-    if model and model.split("/", 1)[0] in saved:
+    if model and default in saved:
         msgs.say(msgs.AUTH_LIST_DEFAULT, model=model)
     elif model:
         msgs.say(msgs.AUTH_LIST_DEFAULT_ELSEWHERE, model=model)
@@ -301,10 +300,9 @@ class _Out:
 
     def done(self, code: int, **fields: Any) -> int:
         if self.json_mode:
-            body = {"ok": code == 0, **self.result, **{k: str(v) if isinstance(v, BaseException) else v
-                                                        for k, v in fields.items()}}
-            body["warnings"] = self.warnings
-            body["exit"] = code
+            body = {"ok": code == 0, **self.result,
+                    **{k: str(v) if isinstance(v, BaseException) else v for k, v in fields.items()},
+                    "warnings": self.warnings, "exit": code}
             print(json.dumps(body, ensure_ascii=False), flush=True)
         return code
 
@@ -597,11 +595,8 @@ def _home_model() -> str | None:
     """The default role's main model as the home's settings.json sets it, or None."""
     from . import model_roles, settings_file
 
-    path = paths.global_settings_file()
-    if not path.exists():
-        return None
     try:
-        layer = settings_file.read(path)
+        layer = settings_file.read(paths.global_settings_file())
     except (OSError, ValueError):
         return None
     entry = model_roles.own(model_roles.DEFAULT, layer.settings)
@@ -770,7 +765,7 @@ def _set_default(model: str, picked: msgs.Said | None, current: str | None, out:
 
     path = paths.global_settings_file()
     try:
-        held = model_roles.own(model_roles.DEFAULT, settings_file.read(path).settings) if path.exists() else None
+        held = model_roles.own(model_roles.DEFAULT, settings_file.read(path).settings)
         model_roles.set_role(path, model_roles.DEFAULT, model_roles.with_main(held, model))
     except (OSError, ValueError) as exc:
         raise _Failed(msgs.AUTH_DEFAULT_NOT_SET.said(model=model, error=exc)) from exc

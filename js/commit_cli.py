@@ -106,17 +106,13 @@ def run_commit(target: str | None,
                 reasoning: str | None = None,
                 extra_context: str | None = None,
                 sources: InvocationSources = InvocationSources()) -> int:
-    target_dir = Path(target).expanduser() if target else Path.cwd()
-    if not target_dir.is_absolute():
-        target_dir = Path.cwd() / target_dir
-    target_dir = target_dir.resolve(strict=False)
+    target_dir = Path(target or ".").expanduser().resolve()
     if not target_dir.exists():
         msgs.warn(msgs.COMMIT_TARGET_MISSING, path=target_dir)
         return 2
     if not target_dir.is_dir():
         msgs.warn(msgs.COMMIT_TARGET_NOT_DIR, path=target_dir)
         return 2
-
 
     probe = commit_helper.git("rev-parse", "--is-inside-work-tree", check=False, repo=target_dir)
     if probe.returncode != 0 or probe.stdout.strip() != "true":
@@ -148,12 +144,8 @@ def run_commit(target: str | None,
 
     # -P: the agent runs it in the target, whose own `js` package is not js's.
     helper = f'{shlex.quote(sys.executable)} -P -m js.commit_helper -C {shlex.quote(str(target_dir))}'
-    helper_stage = f'{helper} stage <file> <hunks|all>'
-    helper_survey = f'{helper} survey'
-    helper_commit = f'{helper} commit <message-file>'
-    prompt = (
-        snippets.render('commit-task', DIRECTORY=target_dir, STAGE=helper_stage, COMMIT=helper_commit, SURVEY_COMMAND=helper_survey, SURVEY=survey)
-    )
+    prompt = snippets.render('commit-task', DIRECTORY=target_dir, STAGE=f'{helper} stage <file> <hunks|all>',
+                             COMMIT=f'{helper} commit <message-file>', SURVEY_COMMAND=f'{helper} survey', SURVEY=survey)
     if extra_context and extra_context.strip():
         prompt += f'\n\nOperator context:\n{extra_context.strip()}'
 

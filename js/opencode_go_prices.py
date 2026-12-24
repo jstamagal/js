@@ -29,9 +29,8 @@ no positive `factor`, does not apply. Every rule that applies multiplies.
 from __future__ import annotations
 
 import json
+import math
 import operator
-import os
-import subprocess
 import sys
 import time
 from collections.abc import Iterable
@@ -40,12 +39,10 @@ from pathlib import Path
 
 import httpx2
 
-from . import atomic, model_matching, paths, providers, request_params
+from . import atomic, model_catalog, model_matching, paths, providers, request_params
 
 _CACHE_VERSION = 1
 FETCH_TIMEOUT_S = 30.0
-# Seconds a background refresh has to itself.
-REFRESH_CLAIM_S = 300.0
 # The route segments that name opencode-go in a proxy's model id
 # (`cpa/opencode-go/deepseek-v4.1-flash`, `cpa/go/deepseek-v4.1-flash`).
 ROUTE_SEGMENTS = frozenset({*request_params.OPENCODE_GO_PROVIDERS, "go"})
@@ -76,12 +73,8 @@ def cache_path() -> Path:
 # --- does opencode-go concern this call ---------------------------------------------
 
 def _is_opencode_go(provider_id: str | None) -> bool:
-    if not provider_id:
-        return False
     provider = providers.get_provider(provider_id)
-    if provider is None:
-        return False
-    return request_params.is_opencode_go(provider.kind_id, provider.default_base_url)
+    return provider is not None and request_params.is_opencode_go(provider.kind_id, provider.default_base_url)
 
 
 def routed_through_opencode_go(model_id: str, provider_id: str | None) -> bool:
@@ -156,29 +149,7 @@ def ensure_fresh() -> None:
 
     age_max = float(model_metadata._policy("MODEL_CATALOG_AGE_MAX"))
     if not _cached() or (model_metadata._policy("MODEL_CATALOG_AUTO_REFRESH") and is_stale(age_max)):
-        refresh_in_background(age_max)
-
-
-def refresh_in_background(age_max: float) -> None:
-    """Start `python -m js.opencode_go_prices AGE_MAX` detached, unless one
-    started in the last REFRESH_CLAIM_S."""
-    claim = cache_dir() / "refresh.claim"
-    try:
-        if claim.exists() and time.time() - claim.stat().st_mtime < REFRESH_CLAIM_S:
-            return
-        claim.parent.mkdir(parents=True, exist_ok=True)
-        claim.touch()
-        _start_refresher(age_max)
-    except OSError:
-        pass
-
-
-def _start_refresher(age_max: float) -> None:
-    subprocess.Popen(
-        [sys.executable, "-P", "-m", "js.opencode_go_prices", str(age_max)],
-        env={**os.environ, "JS_HOME": str(paths.home())}, cwd=str(paths.home()),
-        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        start_new_session=True)
+        model_catalog.refresh_in_background(age_max, "js.opencode_go_prices", cache_dir() / "refresh.claim")
 
 
 # --- the model's rules ------------------------------------------------------------------
@@ -236,10 +207,7 @@ def rule_factor(rule: dict, at: datetime) -> float:
 def factor_at(rules: Iterable[dict], ts: float) -> float:
     """The product of the factors of the ``rules`` that apply at epoch ``ts``."""
     at = datetime.fromtimestamp(ts, UTC)
-    product = 1.0
-    for rule in rules:
-        product *= rule_factor(rule, at)
-    return product
+    return math.prod([rule_factor(rule, at) for rule in rules], start=1.0)
 
 
 def call_factor(model_id: str, provider_id: str | None, ts: float) -> float:

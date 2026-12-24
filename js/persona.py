@@ -152,17 +152,23 @@ _MANIFEST_KEYS = ("description", "kind", "model", "secondary_model", "reasoning"
 _MIGRATE_HINT = msgs.AGENT_MANIFEST_MIGRATION_HINT.format()
 
 
-def _load_yaml_manifest(path: Path) -> dict[str, Any]:
-    text = path.read_text(encoding="utf-8-sig")
+def _yaml_mapping(text: str, path: Path, invalid: str, not_a_mapping: str) -> dict[str, Any]:
+    """The YAML mapping ``text`` of the file ``path`` is; ValueError in one of
+    the two messages when it is none."""
     try:
-        data = policy.load_yaml(text) if text.strip() else {}
+        data = policy.load_yaml(text) if text.strip() else None
     except yaml.YAMLError as exc:
-        raise ValueError(msgs.AGENT_MANIFEST_INVALID_YAML_MANIFEST_IN.format(path=path, exc=exc)) from exc
+        raise ValueError(invalid.format(path=path, exc=exc)) from exc
     if data is None:
-        data = {}
+        return {}
     if not isinstance(data, dict):
-        raise ValueError(msgs.AGENT_MANIFEST_YAML_MANIFEST_IN_MUST_BE_A_MAPPING.format(path=path))
+        raise ValueError(not_a_mapping.format(path=path))
     return data
+
+
+def _load_yaml_manifest(path: Path) -> dict[str, Any]:
+    return _yaml_mapping(path.read_text(encoding="utf-8-sig"), path, msgs.AGENT_MANIFEST_INVALID_YAML_MANIFEST_IN,
+                         msgs.AGENT_MANIFEST_YAML_MANIFEST_IN_MUST_BE_A_MAPPING)
 
 
 def _refuse_legacy_manifest(md_files: list[Path]) -> None:
@@ -192,15 +198,8 @@ def split_frontmatter(path: Path, text: str) -> tuple[dict[str, Any] | None, str
     if not text.startswith("---"):
         return None, text.rstrip()
     yaml_text, body = _frontmatter_source(path, text)
-    try:
-        data = policy.load_yaml(yaml_text) if yaml_text.strip() else {}
-    except yaml.YAMLError as exc:
-        raise ValueError(msgs.AGENT_MANIFEST_INVALID_YAML_FRONTMATTER_IN.format(path=path, exc=exc)) from exc
-    if data is None:
-        data = {}
-    if not isinstance(data, dict):
-        raise ValueError(msgs.AGENT_MANIFEST_FRONTMATTER_IN_MUST_BE_A_MAPPING.format(path=path))
-    return data, body.rstrip()
+    return _yaml_mapping(yaml_text, path, msgs.AGENT_MANIFEST_INVALID_YAML_FRONTMATTER_IN,
+                         msgs.AGENT_MANIFEST_FRONTMATTER_IN_MUST_BE_A_MAPPING), body.rstrip()
 
 
 def _coerce_tool_aliases(path: Path, raw: Any) -> dict[str, str]:
@@ -276,13 +275,8 @@ def _coerce_max_tokens(path: Path, raw: Any) -> int | None:
 
 
 def _existing_text_parts(paths: list[Path]) -> list[PromptPart]:
-    parts: list[PromptPart] = []
-    for path in paths:
-        if path.is_file():
-            text = system_file_text(path)
-            if text:
-                parts.append(PromptPart(str(path), text))
-    return parts
+    return [PromptPart(str(path), text) for path in paths
+            if path.is_file() and (text := system_file_text(path))]
 
 
 def _prompt_files(sources: Path | tuple[Path, ...] | list[Path]) -> list[Path]:
@@ -404,7 +398,6 @@ def load_prompt_spec(
         parts.insert(0, PromptPart("--system-prompt", prompt.rstrip()))
     system = "\n\n".join(part.text for part in parts) + "\n"
     return replace(_with_system(spec, system, tuple(parts)), exchanges=_load_exchanges(md_files))
-
 
 
 def agent_ask(cfg, prompt_spec, model: str | None, *, config_pins: bool = True,
@@ -551,12 +544,9 @@ def load_benchmarks(prompts_dir: Path | tuple[Path, ...]) -> list[Benchmark]:
         frontmatter, body = benchmark_file_text(path)
         if not body:
             continue
-        max_tokens: int | None = None
-        max_tokens_set = frontmatter is not None and "max_tokens" in frontmatter
-        if max_tokens_set:
-            max_tokens = _coerce_max_tokens(path, frontmatter.get("max_tokens"))
-        out.append(Benchmark(name=path.stem, prompt=body, max_tokens=max_tokens, max_tokens_set=max_tokens_set,
-                             file=path))
+        given = frontmatter or {}
+        out.append(Benchmark(name=path.stem, prompt=body, max_tokens=_coerce_max_tokens(path, given.get("max_tokens")),
+                             max_tokens_set="max_tokens" in given, file=path))
     return out
 
 
@@ -694,10 +684,7 @@ def _expand_spec(spec: PromptSpec, cfg, *, trace: list | None = None) -> PromptS
     """Expand directives in the assembled system prompt, retaining its source.
     ``trace`` gets each directive's `promptexpand.Directive`."""
     text, parts = expansion_input(spec, cfg)
-    system = expand_agent_text(text, cfg, trace=trace, parts=parts)
-    if system == spec.system:
-        return spec
-    return replace(spec, system=system, source=spec.source)
+    return replace(spec, system=expand_agent_text(text, cfg, trace=trace, parts=parts))
 
 
 def format_prompt_load_error(cfg, exc: Exception) -> str:

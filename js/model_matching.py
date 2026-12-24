@@ -157,11 +157,8 @@ def _date(value: str | None) -> str:
     `2026-01` is not newer than `2026-01-15`, and not older than `2025-12-31`."""
     if not value:
         return ""
-    parts = value.split("-")
-    year = parts[0].zfill(4)
-    month = parts[1].zfill(2) if len(parts) > 1 else "01"
-    day = parts[2].zfill(2) if len(parts) > 2 else "01"
-    return f"{year}-{month}-{day}"
+    year, month, day = (*value.split("-"), "01", "01")[:3]
+    return f"{year:0>4}-{month:0>2}-{day:0>2}"
 
 
 _DATE = re.compile(r"-(?:20\d\d-\d\d-\d\d|\d{3,})(?=-|$)")
@@ -214,14 +211,12 @@ def released(name: str, rows: tuple[Any, ...]) -> str:
 
 def _pick(rows: list[Any], requested: set[str]) -> Any:
     """Maker first, then newest, then the existing stable order."""
-    top = max(issuer_rank(row) for row in rows)
-    rows = [row for row in rows if issuer_rank(row) == top]
-    newest = max(_date(row.release_date) for row in rows)
-    rows = [row for row in rows if _date(row.release_date) == newest]
-    return sorted(rows, key=lambda row: (
+    ranked = [((issuer_rank(row), _date(row.release_date)), row) for row in rows]
+    best = max(rank for rank, _row in ranked)
+    return min((row for rank, row in ranked if rank == best), key=lambda row: (
         -len(requested & set(name_key(row.model_id).split("-"))),
         len(row.model_id), row.provider_id, row.model_id,
-    ))[0]
+    ))
 
 
 def _select(pool: list[Any], requested: set[str]) -> Any:
@@ -266,11 +261,8 @@ def match_routed(request: str, rows: tuple[Any, ...]) -> Any | None:
     stripped = without_effort(key)
     requested = set(stripped.replace("-latest", "").split("-"))
     keys = [name_key(row.model_id) for row in rows]
-    pool: list[Any] = []
-    for name in spellings(request, rows):
-        if name in keys:
-            pool = [row for row, held in zip(rows, keys, strict=True) if held == name]
-            break
+    exact = next((name for name in spellings(request, rows) if name in keys), None)
+    pool = [row for row, held in zip(rows, keys, strict=True) if held == exact]
     maker_exact = [row for row in pool if issuer_rank(row) == 1 and row.context_window]
     if maker_exact:
         return _select(maker_exact, requested)

@@ -25,6 +25,7 @@ helper says so and the whole file is staged instead.
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -52,9 +53,7 @@ class GitCommandError(RuntimeError):
 
 
 def _repo_path(repo: str | Path | None = None) -> Path:
-    if repo is None:
-        return Path.cwd().resolve(strict=False)
-    return Path(repo).expanduser().resolve(strict=False)
+    return Path(repo or ".").expanduser().resolve()
 
 
 def _classify_failure(proc: subprocess.CompletedProcess) -> str:
@@ -143,16 +142,9 @@ def git(
     return proc
 
 
-def _printable(text: str) -> str:
-    """Text safe for a strict UTF-8 stdout: undecodable bytes become U+FFFD."""
-    try:
-        return text.encode("utf-8", "surrogateescape").decode("utf-8", "replace")
-    except UnicodeEncodeError:
-        return text.encode("utf-8", "replace").decode("utf-8")
-
-
 def _print(text: str) -> None:
-    print(_printable(text))
+    """``text`` on a strict UTF-8 stdout: undecodable bytes become U+FFFD."""
+    print(text.encode("utf-8", "surrogateescape").decode("utf-8", "replace"))
 
 
 def _out(message: msgs.Message, **fields) -> None:
@@ -190,44 +182,22 @@ def _porcelain(repo: str | Path | None = None) -> list[StatusRow]:
     in its own field; ``-uall`` lists the files inside untracked directories
     instead of ``newdir/``.
     """
-    out = git("status", "--porcelain=v1", "-z", "-uall", repo=repo).stdout
-    fields = out.split("\0")
     rows: list[StatusRow] = []
-    i = 0
-    while i < len(fields):
-        entry = fields[i]
-        i += 1
-        if len(entry) < 4:
-            continue
-        xy, path = entry[:2], entry[3:]
-        orig = None
-        if "R" in xy or "C" in xy:
-            orig = fields[i] if i < len(fields) else None
-            i += 1
-        rows.append(StatusRow(xy, path, orig))
+    fields = iter(git("status", "--porcelain=v1", "-z", "-uall", repo=repo).stdout.split("\0"))
+    for entry in fields:
+        if len(entry) >= 4:
+            xy = entry[:2]
+            rows.append(StatusRow(xy, entry[3:], next(fields, None) if "R" in xy or "C" in xy else None))
     return rows
 
 
 def _split_hunks(diff_text: str) -> tuple[str, list[str]]:
     """Return (file header, [hunk, ...]) for a single-file diff. Hunk = one @@ block."""
-    # Split on LF only: splitlines() also breaks on CR, U+2028, \x0c and
+    # `^` follows LF only: splitlines() also breaks on CR, U+2028, \x0c and
     # friends inside a changed line, and a fragment starting "@@" would
     # become a fake hunk.
-    lines = diff_text.split("\n")
-    lines = [ln + "\n" for ln in lines[:-1]] + ([lines[-1]] if lines[-1] else [])
-    header, hunks, cur = [], [], None
-    for ln in lines:
-        if ln.startswith("@@"):
-            if cur is not None:
-                hunks.append("".join(cur))
-            cur = [ln]
-        elif cur is None:
-            header.append(ln)
-        else:
-            cur.append(ln)
-    if cur is not None:
-        hunks.append("".join(cur))
-    return "".join(header), hunks
+    header, *hunks = re.split(r"^(?=@@)", diff_text, flags=re.MULTILINE)
+    return header, hunks
 
 
 def _branch_name(repo: str | Path | None = None) -> str:
@@ -242,14 +212,12 @@ def _branch_name(repo: str | Path | None = None) -> str:
 
 
 def _tracked_rows(rows: list[StatusRow]) -> list[StatusRow]:
-    tracked: list[StatusRow] = []
-    seen: set[str] = set()
+    """The first row of each path git tracks."""
+    tracked: dict[str, StatusRow] = {}
     for row in rows:
-        if row.xy == "??" or row.path in seen:
-            continue
-        seen.add(row.path)
-        tracked.append(row)
-    return tracked
+        if row.xy != "??":
+            tracked.setdefault(row.path, row)
+    return list(tracked.values())
 
 
 def _diff_args(path: str, *, cached: bool, orig: str | None = None) -> tuple[str, ...]:
@@ -354,14 +322,11 @@ def cmd_stage(path: str, spec: str, repo: str | Path | None = None) -> int:
         _err(msgs.STAGE_NO_CHANGES, path=path)
         return 2
 
-    if xy == "??":
-        if spec != "all":
-            _err(msgs.STAGE_UNTRACKED, path=path)
-            return 2
-        return _stage_whole(path, repo_path)
-
     if spec == "all":
         return _stage_whole(path, repo_path)
+    if xy == "??":
+        _err(msgs.STAGE_UNTRACKED, path=path)
+        return 2
 
     want = _wanted_hunks(spec)
     if want is None:

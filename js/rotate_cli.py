@@ -51,9 +51,9 @@ def _size(count: float) -> str:
         return msgs.ROTATE_SIZE_BYTES.words(count=int(count))
     for unit in ("KB", "MB", "GB"):
         count /= 1024
-        if count < 1024 or unit == "GB":
-            return msgs.ROTATE_SIZE.words(value=count, unit=unit)
-    raise AssertionError("unreachable")
+        if count < 1024:
+            break
+    return msgs.ROTATE_SIZE.words(value=count, unit=unit)
 
 
 def _report_skipped(skipped: list[tuple[Path, str]]) -> None:

@@ -245,31 +245,20 @@ def run_agent_bench(selectors: str | Sequence[str], args: argparse.Namespace, so
                          save_session=not args.no_save, session=args.session)
 
 
-FRESH_DIR_MODES = setting_choices.FRESH_DIR_MODES
-
-
-class _Place:
-    """Create and enter directories for a suite's prompt directives."""
-
-    def __init__(self) -> None:
-        self.start = Path.cwd()
-
-    def enter(self, directory: Path, cfg: Config) -> Path:
-        candidate, n = directory, 1
-        active = jail.active()
-        while True:
-            target = active.confine(candidate, write=True, setting=cfg.jail_bind, hide=cfg.jail_hide) if active else candidate
-            try:
-                target.mkdir(parents=True)
-                break
-            except FileExistsError:
-                n += 1
-                candidate = directory.with_name(f"{directory.name}-{n}")
-        os.chdir(target)
-        return Path.cwd()
-
-    def restore(self) -> None:
-        os.chdir(self.start)
+def _enter(directory: Path, cfg: Config) -> Path:
+    """Make ``directory``, or `-2`, `-3` beside one that is there, and work in it."""
+    candidate, n = directory, 1
+    active = jail.active()
+    while True:
+        target = active.confine(candidate, write=True, setting=cfg.jail_bind, hide=cfg.jail_hide) if active else candidate
+        try:
+            target.mkdir(parents=True)
+            break
+        except FileExistsError:
+            n += 1
+            candidate = directory.with_name(f"{directory.name}-{n}")
+    os.chdir(target)
+    return Path.cwd()
 
 
 def _run_dir_name(agent_id: str, model: str) -> str:
@@ -312,7 +301,7 @@ def run_bench(selectors: str | Sequence[str], *, model: str | None, reasoning: s
     `prepared` is the config of a REPL window's agent: that agent's
     benchmarks from its own directories, `selectors` its id."""
     selectors = [selectors] if isinstance(selectors, str) else list(selectors)
-    place = _Place()
+    start = Path.cwd()
     try:
         if prepared is None:
             plan = select(selectors)
@@ -321,10 +310,10 @@ def run_bench(selectors: str | Sequence[str], *, model: str | None, reasoning: s
             plan = [Block(agent_id, tuple(P.load_benchmarks(prepared.prompts_dir)))]
             if not plan[0].benchmarks:
                 raise ValueError(msgs.NO_BENCHMARKS.text(agent=agent_id))
-        sessions = prepared.sessions_dir if prepared is not None else session_store.project_folder(place.start)
+        sessions = prepared.sessions_dir if prepared is not None else session_store.project_folder(start)
         directory = None
         if session is not None:
-            directory = session_store.find_run(session, sessions, place.start)
+            directory = session_store.find_run(session, sessions, start)
             if directory is None:
                 raise ValueError(msgs.BENCH_RUN_NOT_FOUND.text(session=session))
     except (FileNotFoundError, ValueError, OSError) as e:
@@ -332,11 +321,9 @@ def run_bench(selectors: str | Sequence[str], *, model: str | None, reasoning: s
         return 2
     run = _Run(selectors, plan, model=model, reasoning=reasoning, maxout=maxout, quiet=quiet,
                sources=sources, stats_json=stats_json, stats_csv=stats_csv, save_session=save_session,
-               place=place, prepared=prepared, sessions=sessions, directory=directory)
-    try:
+               start=start, prepared=prepared, sessions=sessions, directory=directory)
+    with contextlib.chdir(start):
         return run.run()
-    finally:
-        place.restore()
 
 
 def _member_names(plan: list[Block]) -> list[tuple[str, list[str]]]:
@@ -361,12 +348,12 @@ class _Run:
 
     def __init__(self, selectors: list[str], plan: list[Block], *, model: str | None, reasoning: str | None,
                  maxout: int | None, quiet: bool, sources: InvocationSources, stats_json: str | None,
-                 stats_csv: str | None, save_session: bool, place: _Place, prepared: Config | None,
+                 stats_csv: str | None, save_session: bool, start: Path, prepared: Config | None,
                  sessions: Path, directory: Path | None) -> None:
         self.selectors, self.plan = selectors, plan
         self.model, self.reasoning, self.maxout, self.quiet = model, reasoning, maxout, quiet
         self.sources, self.stats_json, self.stats_csv = sources, stats_json, stats_csv
-        self.save_session, self.place, self.prepared = save_session, place, prepared
+        self.save_session, self.start, self.prepared = save_session, start, prepared
         self.sessions, self.directory = sessions, directory
         self.events = headless.active
         self.members = _member_names(plan)
@@ -411,9 +398,8 @@ class _Run:
                 payload["setup"] = self.setups[0]
             elif self.setups:
                 payload["setups"] = self.setups
-            start = self.place.start
-            stats_ok = stats.write_requested(start / self.stats_json if self.stats_json else None,
-                                             start / self.stats_csv if self.stats_csv else None,
+            stats_ok = stats.write_requested(self.start / self.stats_json if self.stats_json else None,
+                                             self.start / self.stats_csv if self.stats_csv else None,
                                              payload, self.rows, announce=True, fields=stats.BENCH_ROW_FIELDS)
             if self.events is not None:
                 self.events.result = payload
@@ -441,21 +427,21 @@ class _Run:
     def _block(self, block: Block, setup_member: str, bench_members: list[str]) -> int | None:
         """Run one agent's setup and benchmarks. An exit code when the run
         stops here: the agent does not settle, or its setup fails."""
-        agent_id, place, prepared, quiet = block.agent, self.place, self.prepared, self.quiet
+        agent_id, prepared, quiet = block.agent, self.prepared, self.quiet
         save_session = self.save_session
-        os.chdir(place.start)
+        os.chdir(self.start)
         try:
             settled = run_opening.open_run(
                 None, self.sources, run_assembly.BENCH, save=False, agent_id=agent_id, model=self.model,
                 reasoning=self.reasoning, prepared=None if prepared is None else replace(
-                    prepared, session_file=Path(os.devnull), project_dir=place.start)).settled
+                    prepared, session_file=Path(os.devnull), project_dir=self.start)).settled
         except run_assembly.RunNotSettled as e:
             msgs.warn(msgs.FAILED, error=e.shown)
             self.unfinished = True
             return 2
         fresh = str(settings.knob(settled.config.settings, "BENCH_FRESH_DIR") or "off").strip().lower()
-        if fresh not in FRESH_DIR_MODES:
-            msgs.warn(msgs.FAILED, error=msgs.BENCH_FRESH_DIR_VALUES.said(value=fresh, values=", ".join(FRESH_DIR_MODES)))
+        if fresh not in (modes := setting_choices.FRESH_DIR_MODES):
+            msgs.warn(msgs.FAILED, error=msgs.BENCH_FRESH_DIR_VALUES.said(value=fresh, values=", ".join(modes)))
             return 2
         cfg = replace(settled.config, settings={**settled.config.settings, "DEBUG": True, "MARKDOWN": False})
         maxout = self.maxout if self.maxout is not None else (cfg.layer_chat or {}).get("OUTPUT_TOKENS_MAX")
@@ -474,7 +460,7 @@ class _Run:
             run_dir = self._earlier_run_dir(fresh, setup_member, bench_members)
             try:
                 if run_dir is None:
-                    run_dir = place.enter(place.start / _run_dir_name(agent_id, cfg.model), cfg)
+                    run_dir = _enter(self.start / _run_dir_name(agent_id, cfg.model), cfg)
                 else:
                     os.chdir(run_dir)
                 cfg = replace(cfg, project_dir=run_dir)
@@ -622,12 +608,8 @@ class _Run:
             label = self.label(agent_id, bench.name, resumed=resumed)
             # max_tokens: --max-out, or the open chat's cap, wins; else per-benchmark frontmatter (already
             # -1 -> None=uncapped); else the agent default from agent.yaml.
-            if maxout is not None:
-                eff_max = maxout
-            elif bench.max_tokens_set:
-                eff_max = bench.max_tokens
-            else:
-                eff_max = agent_default_max
+            eff_max = (maxout if maxout is not None
+                       else bench.max_tokens if bench.max_tokens_set else agent_default_max)
             prompt_text = (earlier or {}).get("prompt") or bench.prompt
             bench_cfg, directory = cfg, run_dir
             messages = copy.deepcopy(setup_messages)
@@ -647,10 +629,10 @@ class _Run:
                         directory = Path.cwd()
                         bench_cfg = replace(cfg, project_dir=directory)
                 elif fresh == "benchmark":
-                    directory = place.enter(run_dir / bench.name, cfg)
+                    directory = _enter(run_dir / bench.name, cfg)
                     bench_cfg = replace(cfg, project_dir=directory)
                 else:
-                    os.chdir(run_dir or place.start)
+                    os.chdir(run_dir or self.start)
                 chat = _Chat(bench_cfg, member, resumed)
                 telemetry = chat.telemetry(tool_names)
                 with muted():

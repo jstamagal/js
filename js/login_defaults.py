@@ -29,7 +29,6 @@ the resolved values.
 
 from __future__ import annotations
 
-import json
 from dataclasses import replace
 from typing import Any
 
@@ -60,7 +59,8 @@ def parse(text: str) -> dict[str, Any]:
     `set` checks it. A name matches in any case. Raises ValueError naming
     the first bad entry."""
     values: dict[str, Any] = {}
-    for entry in _entries(text or ""):
+    # A ',' inside a JSON list or string stays, so a `DRY_SEQUENCE_BREAKERS` list is one entry.
+    for entry in split_entries(text or "", containers="[]"):
         entry = entry.strip()
         if not entry:
             continue
@@ -75,22 +75,9 @@ def parse(text: str) -> dict[str, Any]:
     return values
 
 
-def _entries(text: str) -> list[str]:
-    """``text`` split at each ',' outside a JSON list and outside a JSON
-    string, so a `DRY_SEQUENCE_BREAKERS` list stays one entry."""
-    return split_entries(text, containers="[]")
-
-
 def render(values: dict[str, Any] | None) -> str:
     """``values`` as `parse` reads them."""
-    out = []
-    for key, value in (values or {}).items():
-        if isinstance(value, bool):
-            value = "on" if value else "off"
-        elif isinstance(value, (list, dict)):
-            value = json.dumps(value)
-        out.append(f"{key}={value}")
-    return ", ".join(out)
+    return ", ".join(f"{key}={setting_values.config_value_text(value)}" for key, value in (values or {}).items())
 
 
 def checked(values: Any) -> dict[str, Any]:
@@ -108,12 +95,7 @@ def checked(values: Any) -> dict[str, Any]:
 
 def session_values(settings: dict) -> dict[str, Any]:
     """The `KEYS` values ``settings`` holds."""
-    out: dict[str, Any] = {}
-    for key in KEYS:
-        value = _settings.get_dotted(settings, (key,))
-        if value is not None:
-            out[key] = value
-    return out
+    return {key: settings[key] for key in KEYS if settings.get(key) is not None}
 
 
 def _same_url(a: str | None, b: str | None) -> bool:

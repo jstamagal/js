@@ -81,9 +81,7 @@ class ModelProfile:
         return ", ".join(self.match)
 
     def matches(self, model: str, provider_id: str | None) -> bool:
-        haystacks = [_words(model)]
-        if provider_id:
-            haystacks.append(_words(provider_id))
+        haystacks = (_words(model), _words(provider_id))
         return any(_has_run(words, _words(needle)) for needle in self.match for words in haystacks)
 
     def chain(self, agent_chain: Sequence[str], config: policy.ToolsConfig) -> tuple[str, ...]:
@@ -96,11 +94,6 @@ class ModelProfile:
             return self.tools
         core = (f"tag:{CORE_TAG}",) if CORE_TAG in config.tags else CORE_ENTRIES
         return (*self.tools, *core)
-
-
-# Sampling settings an agent may set under `sampling:` in agent.yaml: the
-# sampling settings' own names, in lower case.
-_SAMPLING_KEYS = SAMPLING_FIELDS
 
 
 # The agent.yaml value of `model:` or `reasoning:` that takes the value from
@@ -133,9 +126,10 @@ def coerce_sampling(path: Path, raw: Any) -> dict[str, Any]:
         raise ValueError(msgs.AGENT_MANIFEST_SAMPLING_FRONTMATTER_IN_MUST_BE_A_MAPPING.format(path=path))
     out: dict[str, Any] = {}
     for key, val in raw.items():
-        if key not in _SAMPLING_KEYS:
+        # The sampling settings' own names, in lower case.
+        if key not in SAMPLING_FIELDS:
             raise ValueError(
-                msgs.AGENT_MANIFEST_UNKNOWN_SAMPLING_KEY_IN_ALLOWED.format(key=key, path=path, value=', '.join(_SAMPLING_KEYS))
+                msgs.AGENT_MANIFEST_UNKNOWN_SAMPLING_KEY_IN_ALLOWED.format(key=key, path=path, value=', '.join(SAMPLING_FIELDS))
             )
         if isinstance(val, list):
             text = json.dumps(val)
@@ -207,10 +201,8 @@ def choose(
 ) -> ModelProfile | None:
     """The first agent profile matching the model or provider; with none, the
     first matching TOOL_PROFILES profile."""
-    for profile in (*agent_profiles, *setting_profiles(store)):
-        if profile.matches(model, provider_id):
-            return profile
-    return None
+    return next((profile for profile in (*agent_profiles, *setting_profiles(store))
+                 if profile.matches(model, provider_id)), None)
 
 
 _warned_empty: set[tuple[str, ...]] = set()
