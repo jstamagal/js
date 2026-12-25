@@ -517,7 +517,8 @@ class _Transcript:
                     command if isinstance(command, str) else "",
                 )
         elif role == "tool":
-            call = self.calls.pop(str(message.get("tool_call_id")), None)
+            # It stays: a result rolled back and written again (`microcompact`) answers it too.
+            call = self.calls.get(str(message.get("tool_call_id")))
             name = call.name if call else str(message.get("name") or "?")
             self.entries[number] = Row(
                 number, role, ts, f"tool:{name}", call.rest if call else [],
