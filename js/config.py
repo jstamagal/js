@@ -393,8 +393,8 @@ def locate_session_file(sessions_dir: Path, session: str, *, create: bool = Fals
         return concrete_path
 
     found = (
-        _existing_tail_match(sessions_dir, relative_path, resolved_sessions_dir)
-        or _existing_tail_match(root, relative_path, resolved_root, first=0)
+        _existing_tail_match(root, relative_path, resolved_root, first=0)
+        or _existing_tail_match(sessions_dir, relative_path, resolved_sessions_dir)
         or _session_store.find(session, relative_path, sessions_dir, Path.cwd() if start is None else start)
     )
     if found is not None:
