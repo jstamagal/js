@@ -378,6 +378,11 @@ def test_an_entry_that_names_a_native_tool_does_not_name_a_server_called_the_sam
         let = reach(chain, taken={"fetch"})
         assert let.admits("fetch__get", "fetch") and let.reaches("fetch"), chain
         assert not let.reaches("ptyd"), chain
+    for chain in (["fetch__put_*:ban", "fetch__*:lazy"], ["mcp:ban", "*__put_*:ban", "fetch__*:eager"],
+                  ["fetch__get*:lazy", "fetch__*:ban"]):
+        let = reach(chain, taken={"fetch"})
+        assert not let.admits("fetch__put_b", "fetch"), chain
+        assert let.admits("fetch__get", "fetch") and let.reaches("fetch"), chain
 
 
 @pytest.mark.parametrize(("chain", "told"), [

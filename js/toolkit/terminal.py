@@ -192,17 +192,6 @@ def _drop(session: str, state: _Session, context: ToolContext) -> None:
     state.close()
 
 
-def _gone(session: str, exc: EngineError) -> str:
-    return f"ERROR: terminal session {session!r} is gone: {exc}"
-
-
-def _jail_refusal(state: _Session, session: str, context: ToolContext) -> str | None:
-    if state.jail == jail.shape(context):
-        return None
-    _drop(session, state, context)
-    return (f'ERROR: terminal session {session!r} was started under other jail settings (JAIL_BIND, JAIL_HIDE, JAIL_ENV, PARANOID_MODE or SHELL_ENV_KEEP) and is stopped; start it again')
-
-
 def _until(until: dict[str, Any] | None) -> dict[str, Any] | None | str:
     """The engine's `until` (None: settle), or an ERROR."""
     asked = {name: value for name, value in (until or {}).items() if value not in (None, "", False)}
@@ -216,11 +205,6 @@ def _until(until: dict[str, Any] | None) -> dict[str, Any] | None | str:
     return asked
 
 
-def _paused_s(steps: list[dict[str, Any]]) -> float:
-    """How long the engine spends on `steps`: pauses and key gaps."""
-    return sum(int_or_default(step.get("pause_ms"), 0, minimum=0) for step in steps) / 1000 + 0.2 * len(steps)
-
-
 def _answer(reply: dict[str, Any], context: ToolContext) -> str:
     text = reply.get("text", "")
     return truncate(text if reply.get("ok") else f"ERROR: {text}", context)
@@ -230,10 +214,6 @@ def _left(session: str, context: ToolContext) -> str:
     """What a call that left its wait says."""
     came = f"{MESSAGE_CAME}\n" if context.stops.message_waits() else ""
     return f'{came}[{session}] the wait ended early and the program goes on; action="view" shows its screen'
-
-
-def _file_name(session: str) -> str:
-    return re.sub(r"[^a-zA-Z0-9_.-]+", "-", session).strip("-") or "main"
 
 
 def _start(context: ToolContext, session: str, command: str, cwd: str, cols: int, rows: int,
@@ -262,17 +242,29 @@ def _start(context: ToolContext, session: str, command: str, cwd: str, cols: int
     recordings.mkdir(parents=True, exist_ok=True)
     argv = jail.wrap([shell, "-c", command], context, cwd=workdir, env=env, extra_ro=(Path(shell),),
                      tty=True)
-    record = Path(tempfile.mkdtemp(prefix=f"{_file_name(session)}-", dir=recordings))
-    try:
-        with (record / "engine.log").open("wb") as log:
+    name = re.sub(r"[^a-zA-Z0-9_.-]+", "-", session).strip("-") or "main"
+    record = Path(tempfile.mkdtemp(prefix=f"{name}-", dir=recordings))
+    request = {"argv": argv, "command": command, "cwd": str(workdir), "env": env, "name": session,
+               "cols": cols, "rows": rows, "dir": str(record), "until": until, "timeout_ms": timeout_ms}
+
+    def engine_session() -> _Session:
+        with (record / "engine.log").open("ab") as log:
             # Its own session: ^C at js's terminal is not for the engine.
             process = subprocess.Popen([str(engine)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                        stderr=log, start_new_session=True)
-    except OSError as exc:
+        return _Session(process, command, workdir, jail.shape(context))
+
+    try:
+        if session in context.terminal_sessions:
+            # That program ends before the new one runs. What the engine refuses (a
+            # regex, a command too long) shows before that, on a shell that does nothing.
+            with contextlib.closing(engine_session()) as trial:
+                reply = trial._ask({"start": {**request, "argv": [shell, "-c", ":", *argv], "timeout_ms": 0}}, 0)
+            if not reply.get("ok"):
+                return _answer(reply, context)
+        state = engine_session()
+    except (OSError, EngineError) as exc:
         return f"ERROR: could not start the terminal engine: {type(exc).__name__}: {exc}"
-    state = _Session(process, command, workdir, jail.shape(context))
-    request = {"argv": argv, "command": command, "cwd": str(workdir), "env": env, "name": session,
-               "cols": cols, "rows": rows, "dir": str(record), "until": until, "timeout_ms": timeout_ms}
     # Named before it runs, so that `/jobs` and a stop reach it while this call
     # waits; locked, so that no other call's request comes before its start.
     with state.lock:
@@ -284,8 +276,7 @@ def _start(context: ToolContext, session: str, command: str, cwd: str, cols: int
         try:
             reply = state.ask({"start": request}, timeout_ms / 1000, context)
         except EngineError as exc:
-            _drop(session, state, context)
-            return _gone(session, exc)
+            reply = {"text": f"terminal session {session!r} is gone: {exc}"}
         except WaitLeft:
             return _left(session, context)
     if not reply.get("ok"):
@@ -368,9 +359,10 @@ def ptyd(
         _drop(session, state, context)
         return f"[{session}] stopped"
 
-    refusal = _jail_refusal(state, session, context)
-    if refusal is not None:
-        return refusal
+    if state.jail != jail.shape(context):
+        _drop(session, state, context)
+        return (f"ERROR: terminal session {session!r} was started under other jail settings (JAIL_BIND, JAIL_HIDE, "
+                "JAIL_ENV, PARANOID_MODE or SHELL_ENV_KEEP) and is stopped; start it again")
 
     try:
         if action == "screenshot":
@@ -386,10 +378,12 @@ def ptyd(
 
         wait = {"until": until_spec, "timeout_ms": wait_ms, "view": view}
         request = {"do": {"actions": actions, **wait}} if actions else {"wait": wait}
-        return _answer(state.ask(request, wait_ms / 1000 + _paused_s(actions or []), context), context)
+        # The engine also takes the pauses, and a gap after each key.
+        wait_ms += sum(200 + int_or_default(step.get("pause_ms"), 0, minimum=0) for step in actions or [])
+        return _answer(state.ask(request, wait_ms / 1000, context), context)
     except EngineError as exc:
         _drop(session, state, context)
-        return _gone(session, exc)
+        return f"ERROR: terminal session {session!r} is gone: {exc}"
     except WaitLeft:
         return _left(session, context)
 

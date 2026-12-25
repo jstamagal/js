@@ -5,6 +5,7 @@ from __future__ import annotations
 import difflib
 import os
 import re
+import sys
 import threading
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -12,7 +13,7 @@ from functools import cache, cached_property, lru_cache
 from pathlib import Path
 from typing import Any
 
-from .. import jail, messages as msgs, model_policy, output, paths, snippets, supervisor
+from .. import jail, messages as msgs, model_policy, output, paths, snippets
 from ..skills import SkillCatalog, ToolActivationResult, discover_skills, load_skill
 from . import (
     browser,
@@ -160,9 +161,10 @@ class ToolRegistry:
         # `jail` is on when the run is jailed (`-C`); {{JAIL_DIR}} is its DIR.
         # `read_only` is on for a tool that writes nothing on this surface.
         # `repl` is on in the REPL, where js goes on after the answer; an
-        # editor's prompt (`js acp`) is a js of its own, as a `-p` run is.
+        # editor's prompt (`js acp`) is a js of its own, as a `-p` run is, which
+        # does without the supervisor's module.
         present = frozenset(self.by_name)
-        if supervisor.get_current() is not None:
+        if (supervisor := sys.modules.get("js.supervisor")) and supervisor.get_current() is not None:
             present |= {"repl"}
         jailed = jail.active()
         if jailed is not None:
@@ -202,7 +204,7 @@ class ToolRegistry:
         config = config if config is not None else policy.load_tools_config()
         chosen = policy.select(self.tools, entries or (), config, agent_id=agent_id, warn=warn)
         if warn and not read_only:
-            policy.warn_of_servers(chosen.mcp, agent_id)
+            policy.warn_of_servers(chosen.mcp)
         # An empty `subagents:` leaves the task tool nothing to start: it is left off.
         selected = tuple(subagents_module.narrowed(tool, subagents) if subagents_module.is_fan_out_handler(tool.handler)
                          else tool for tool in self.tools if tool.name in chosen.eager | chosen.lazy

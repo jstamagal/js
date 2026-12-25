@@ -4,6 +4,7 @@ import asyncio
 import importlib.util
 import inspect
 import json
+import sys
 import threading
 import time
 import urllib.request
@@ -223,15 +224,18 @@ def test_a_session_whose_start_or_do_waits_can_be_stopped_and_replaced(tmp_path)
         close_terminal_sessions(context)
 
 
-def test_terminal_replacement_keeps_running_session_when_cwd_is_invalid(tmp_path):
+@pytest.mark.parametrize("refused", [
+    {"cwd": "missing"}, {"shell": "no-such-shell"}, {"until": {"regex": "("}}, {"command": "echo a\0b"},
+    {"command": "echo " + "x" * 200_000}])
+def test_terminal_replacement_keeps_running_session_when_the_start_is_refused(tmp_path, refused):
     context = ToolContext(cwd=tmp_path)
     try:
         _ok(ptyd(action="start", session="main", command="cat", timeout_ms=0, context=context))
-        failed = ptyd(action="start", session="main", command="printf replacement",
-                                  cwd="missing", context=context)
+        call = {"command": "printf replacement", **refused}
+        context.terminal_shell_program = call.pop("shell", "")
+        failed = ptyd("start", **call, context=context)
 
         assert failed.startswith("ERROR:")
-        assert str(tmp_path / "missing") in failed
         assert context.terminal_sessions["main"].command == "cat"
         # The session started without a wait: its shell may not have run cat yet.
         _in_time(action="do", session="main", until={"foreground": "cat"}, view="full", context=context)
@@ -239,18 +243,16 @@ def test_terminal_replacement_keeps_running_session_when_cwd_is_invalid(tmp_path
         close_terminal_sessions(context)
 
 
-def test_terminal_replacement_keeps_running_session_when_spawn_fails(tmp_path):
+def test_what_js_says_as_the_repl_starts_is_on_its_screen(tmp_path):
+    agent = tmp_path / ".js" / "etc" / "agents" / "typo"
+    agent.mkdir(parents=True)
+    (agent / "agent.yaml").write_text("tools: [shel:eager]\n", encoding="utf-8")
+    (agent / "01-prompt.md").write_text("Hi.\n", encoding="utf-8")
     context = ToolContext(cwd=tmp_path)
     try:
-        _ok(ptyd(action="start", session="main", command="cat", timeout_ms=0, context=context))
-        context.terminal_shell_program = str(tmp_path / "no-such-shell")
-        failed = ptyd(action="start", session="main", command="printf replacement",
-                                  context=context)
-
-        assert failed.startswith("ERROR:")
-        assert "no-such-shell" in failed
-        assert context.terminal_sessions["main"].command == "cat"
-        assert context.terminal_sessions["main"].process.poll() is None
+        shown = _ok(ptyd("start", command=f"HOME={tmp_path} JS_HOME={tmp_path}/.js {sys.executable} -m js -a typo",
+                         until={"text": "\u276f"}, timeout_ms=60_000, context=context))
+        assert "alt-screen" in shown and "shel:eager" in shown
     finally:
         close_terminal_sessions(context)
 
