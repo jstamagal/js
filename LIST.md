@@ -33,6 +33,8 @@ The only list. One line is one job, and the line goes when the job has landed.
 - **One kind of agent.** Subagents and swarm agents are started, listed and stopped in different ways. The plan, after the second version of Codex's subagents, is one kind with a name that stays reachable when it has finished. Example: you write to a reviewer that ended an hour ago, and it goes on where it was. **Is the plan right, and does it come before or after the split above?**
 - **Trash for `rm`.** What an agent deletes in js's shell is gone. With this it would go to a trash that empties itself, without the agent noticing; build folders and very large files would still go at once. Example: an agent removes the wrong folder, and you get it back with one command. **Do you want it?**
 - **Handlebars in prompt files.** js has its own signs for values and commands in prompts, and no way to say "only if". Handlebars is a common way to write both, and models know it. Example: `{{#unless subagent}}Hand long jobs to a subagent.{{/unless}}` keeps that line from subagents. It is built, on the branch `handlebars`; `js convert` changes old prompt files, once. [How it looks](docs/specs/handlebars.md). **Take it in, or drop it?**
+- **The stock agent.** The owner writes a `defaultagent` of his own, and it then becomes the one js ships. [A draft](docs/specs/08-newjs-agent.md).
+- **How opinionated is js's code?** A score for each part, by TypeSafe's Jev. It waits for a `TYPESAFE_API_KEY` on this computer.
 
 ## Next, the most useful first
 
@@ -42,3 +44,5 @@ The only list. One line is one job, and the line goes when the job has landed.
 4. **Tab for more commands:** it offers names after `/agent` and `/model`, but not yet after `/skill`, `/sessions`, `/window`, `/jobs` and `/tools`.
 5. **The texts, later:** stock prompts written to each maker's own advice, and every comment in the code checked against what the code does.
 6. **Subagents on Antigravity,** through its own program `agy`. Last.
+7. **Count the search tools again,** a week after their new names and texts: in the week of December 18 `docs_search` was used in 17% of the chats that had it, `grok_search` in 15%.
+8. **js all in Rust,** after it is pared down. Decided by the owner.
