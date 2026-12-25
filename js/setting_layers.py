@@ -258,7 +258,7 @@ def asking(settings: dict, asks: list[routing.Ask] | None, source: str = routing
     one more of ``asks``, also a value equal to the one below: which provider,
     URL and key belong together is read off that. A value it empties goes out
     of the asks before it. A layer that changes what the role in MODEL stands
-    for names that role again."""
+    for names that role again, in place of the layers below."""
     if asks is None:
         yield
         return
@@ -277,11 +277,14 @@ def asking(settings: dict, asks: list[routing.Ask] | None, source: str = routing
             elif below[key]:
                 asks[:] = routing.without(asks, name)
         model, now = settings.get("MODEL"), settings.get("MODEL_ROLES")
-        if model and "model" not in fields and now != roles and len({model_roles.entries(model, model_roles.table(
-                {"MODEL": model, "MODEL_ROLES": table})) for table in (roles, now)}) > 1:
+        if "model" not in fields and now != roles and model_roles.is_role(model, now) and (
+                model_roles.entries(model, roles) != model_roles.entries(model, now)):
             fields["model"] = model
+            asks[:] = [routing.changed(ask, model=None) if ask.model == model else ask for ask in asks]
         if fields:
             asks.append(routing.Ask(source, whole=whole, **fields))
+            if "api_key" in fields:
+                asks[-1] = routing.key_kept(asks, model_roles.table(settings))
 
 
 def jsrc_commands(paths: list[Path]) -> list[JsrcCommand]:

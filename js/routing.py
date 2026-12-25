@@ -69,6 +69,10 @@ MODEL_FLAG, SET, RESUME, PICK = "--model flag", "set", "resume", "/model picker"
 FIELDS = {"MODEL": "model", "PROVIDER": "provider_id", "BASE_URL": "base_url", "API_KEY": "api_key"}
 # What goes with one of them when it is taken back.
 FOLLOWS = {"provider_id": ("base_url", "api_key"), "base_url": ("api_key",)}
+# Where a request goes: a provider id, and the URL asked for when that is not
+# the provider's own. _NOWHERE is where the asks start.
+_Address = tuple[str | None, str | None]
+_NOWHERE: _Address = (None, None)
 
 
 @dataclass(frozen=True)
@@ -95,6 +99,8 @@ class Ask:
     a pin, for a model named while a route is in use; ``strict``: not even
     with one. ``apart``: a request that is not the chat's (`js generate`): read
     from where the asks lead but for the models they name.
+    ``key_at`` is the address ``api_key`` was given for (`key_kept`): the asks
+    before this one can lead elsewhere once a role, a file or a /set changes.
     ``stand_in`` is the key for a URL named without one (ENDPOINT_DEFAULT_KEY).
     ``roles`` is the MODEL_ROLES table (`model_roles.table`) this ask and the
     ones after it name roles of. ``role`` is the role a stamp's ``model`` was
@@ -108,6 +114,7 @@ class Ask:
     provider_id: str | None = None
     base_url: str | None = None
     api_key: str | None = None
+    key_at: _Address | None = None
     headers: dict[str, str] | None = None
     whole: bool = False
     pins: bool = True
@@ -220,12 +227,6 @@ def has_prefix_env_key(provider: providers.ProviderDef | None, env: Mapping[str,
     """Whether this provider authorizes a model prefix via a dedicated env key."""
     return (provider is not None and provider.env_key_routes_prefix
             and providers.first_env(provider.api_key_env, env) is not None)
-
-
-# Where a request goes: a provider id, and the URL asked for when that is not
-# the provider's own. _NOWHERE is where the asks start.
-_Address = tuple[str | None, str | None]
-_NOWHERE: _Address = (None, None)
 
 
 @dataclass(frozen=True)
@@ -495,7 +496,7 @@ def _placed(at: _Point, ask: Ask, env: Mapping[str, str]) -> _Point:
         at = changed(at, model=bare if named == provider_id else at.model, unlogged=None, pinned=at.pinned or ask.pins)
     if ask.api_key:
         waits = ask.model and not (ask.provider_id or ask.base_url or at.pinned or at.base_url)
-        at = changed(at, keys={**at.keys, _NOWHERE if waits else at.address: (ask.api_key, ask.source)})
+        at = changed(at, keys={**at.keys, ask.key_at or (_NOWHERE if waits else at.address): (ask.api_key, ask.source)})
     return changed(at, headers=dict(ask.headers)) if ask.headers else at
 
 
@@ -566,6 +567,14 @@ def _fold(asks: Sequence[Ask], lookup: _Lookup) -> tuple[_Point, dict[str, str]]
             elif getattr(ask, name) or value != getattr(before, name):
                 sources[key] = ask.source
     return at, sources
+
+
+def key_kept(asks: Sequence[Ask], roles: Mapping[str, Any]) -> Ask:
+    """The last of ``asks`` with the address its key is for: where they lead
+    now, under the MODEL_ROLES table ``roles``."""
+    stock = () if any(ask.model for ask in asks) else (Ask(CONFIG, model=model_roles.DEFAULT),)
+    at = _fold((changed(asks[0], roles=roles), *asks[1:], *stock), _Lookup(os.environ))[0].address
+    return changed(asks[-1], key_at=None if at == _NOWHERE else at)
 
 
 def _filled(at: _Point, env: Mapping[str, str]) -> tuple[str | None, str | None, dict[str, str]]:

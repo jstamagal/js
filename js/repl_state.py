@@ -215,6 +215,8 @@ def set_route(state: ReplState, cfg: Config, key: str, *, unset: bool) -> None:
     if value is not None and not unset:
         typed = [*state.typed, routing.Ask(routing.SET, here=True, **{name: value})]
         state.emptied -= {name}
+        if name == "api_key":
+            typed[-1] = routing.key_kept((*state.asks(cfg), typed[-1]), model_roles.table(state.settings))
     else:
         at = next((at for at, ask in enumerate(state.typed) if name in _typed([ask])), len(state.typed))
         typed = [*state.typed[:at], *_without(state.typed[at:], name, *routing.FOLLOWS.get(name, ()))]

@@ -114,6 +114,16 @@ def test_a_chat_stays_on_the_model_its_name_meant_until_it_is_asked_for_again(ho
     assert Chat(start()).route[0] == "claude-opus-5-8"
 
 
+@pytest.mark.parametrize("lines", [["API_KEY given", 'MODEL_ROLES {"default": "beta/m"}'],
+                                   ["MODEL beta/m", "API_KEY given", "-MODEL"]])
+def test_a_typed_key_stays_where_it_was_typed_when_the_route_changes_under_it(home, lines):
+    configure(home, MODEL="default", MODEL_ROLES={"default": "alpha/m"})
+    chat = Chat(start())
+    for line in lines:
+        chat.set(line)
+    assert chat.route[2:] in (ALPHA, BETA)
+
+
 # -- /set and /set - ----------------------------------------------------------
 
 @pytest.mark.parametrize("line", ["API_KEY typed-key", "BASE_URL https://typed.test/v1", "PROVIDER beta", "MODEL beta/n"])
@@ -441,7 +451,8 @@ def test_a_typed_switch_is_recorded_before_the_next_turn(home, line):
 # -- every way in pairs --------------------------------------------------------
 
 LAYERS = ("home", "project", "jsrc", "preset", ".env", "environment", "flags", "chat")
-KINDS = {"MODEL": "{login}/m", "PROVIDER": "{login}", "BASE_URL": "https://url{n}.test/v1", "API_KEY": "given-{n}"}
+KINDS = {"MODEL": "{login}/m", "PROVIDER": "{login}", "BASE_URL": "https://url{n}.test/v1", "API_KEY": "given-{n}",
+         "MODEL_ROLES": '{{"default": "{login}/m"}}'}
 WAYS = [(layer, kind) for layer in LAYERS for kind in KINDS] + [
     ("flags", "-m"), ("flags", "-u"), ("environment", "-u"), (".env", "-u"), ("chat", "/model")]
 
@@ -450,12 +461,16 @@ def led(home, project, ways):
     """The URL and key of a chat's next turn when ``ways`` set, one by one,
     what they stand for, over a home on alpha."""
     asked = {layer: {} for layer in LAYERS}
-    asked["home"]["MODEL"] = "alpha/m"
+    if any(kind == "MODEL_ROLES" for _, kind in ways):
+        asked["home"] = {"MODEL": "default", "MODEL_ROLES": '{"default": "alpha/m"}'}
+    else:
+        asked["home"]["MODEL"] = "alpha/m"
     for n, (layer, kind) in enumerate(ways):
         word = {"-u": "http://m@url{n}.test/v1", "-m": KINDS["MODEL"], "/model": KINDS["MODEL"]}.get(kind) or KINDS[kind]
         asked[layer]["BASE_URL" if kind == "-u" and layer != "flags" else kind] = word.format(n=n, login=("alpha", "beta")[n])
-    (home / "settings.json").write_text(json.dumps(asked["home"]), encoding="utf-8")
-    (project / ".js" / "settings.json").write_text(json.dumps(asked["project"]), encoding="utf-8")
+    for path, layer in ((home, "home"), (project / ".js", "project")):
+        values = {key: json.loads(value) if key == "MODEL_ROLES" else value for key, value in asked[layer].items()}
+        (path / "settings.json").write_text(json.dumps(values), encoding="utf-8")
     for path, layer in ((project / ".js" / "jsrc", "jsrc"), (home / "jsrc.pre", "preset")):
         path.write_text("".join(f"set {key} {value}\n" for key, value in asked[layer].items()), encoding="utf-8")
     (project / ".env").write_text("".join(f"JS_{key}={value}\n" for key, value in asked[".env"].items()), encoding="utf-8")
