@@ -8,7 +8,7 @@ import sys
 from . import command_line, messages as msgs
 
 # An editor's prompts pick the chat, the directory and the output.
-_OPTIONS = command_line.RUN_OPTION_DESTS - {"debug", "debug_file", "quiet"} | {
+_OPTIONS = command_line.RUN_OPTION_DESTS - {"debug", "debug_file", "quiet", "lock"} | {
     "agent", "bare", "home", "isolate", "no_isolate", "ignored", "acp"}
 
 

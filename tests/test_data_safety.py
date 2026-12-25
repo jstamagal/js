@@ -210,10 +210,10 @@ def test_a_new_chat_of_the_same_run_starts_with_the_runs_options(tmp_path, monke
     # The command line as cli dispatched it: run options, and the chat and
     # agent the new start names for itself. The listing refuses -a and -s
     # once the command line is recorded.
-    cli.main(["-m", "prov/model", "--extra", "A=1", "--preset", "fast", "-r", "high",
+    cli.main(["-m", "prov/model", "--extra", "A=1", "--preset", "fast", "-r", "high", "--lock",
               "-a", "default", "-s", "old-chat", "--list-sessions", "--json"])
     assert command_line.run_option_words(command_line.INVOKED) == [
-        "-m", "prov/model", "--extra", "A=1", "--preset", "fast", "-r", "high"]
+        "-m", "prov/model", "--extra", "A=1", "--preset", "fast", "-r", "high", "--lock"]
     chat = _chat()
     state = SimpleNamespace(messages=[], switch_session=None, running=True)
     cfg = SimpleNamespace(session_file=chat, agent_dir=paths.agent_cache_dir("agent"), agent_id="agent")
