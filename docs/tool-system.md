@@ -45,7 +45,7 @@ handler.
 5. jev, terminal session and browser probe tools (`jev.py`, `terminal.py`, `browser.py`)
 6. skill and task (`skill.py`, `subagents.py`)
 7. media generation (`generate.py`)
-8. kernel and toolbox tools (`python_kernel.py`, `toolbox.py`)
+8. kernel and toolbox tools (`kernel.py`, `toolbox.py`)
 9. swarm bus tools, and a subagent's `post` and `ask` (`bus_tools.py`)
 
 The registry stores canonical names and resolves model-facing aliases case-insensitively.

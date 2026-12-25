@@ -12,6 +12,7 @@ from dataclasses import replace
 from . import (
     context_window,
     display,
+    events,
     fset,
     jail,
     login_defaults,
@@ -32,6 +33,7 @@ from . import (
 )
 from .config import Config
 from .repl_state import Outcome, ReplState
+from .subagent_windows import SubagentWindow
 from .toolkit import subagents
 
 # ---------------------------------------------------------------------------
@@ -280,6 +282,11 @@ def cmd_set(arg: str, state: ReplState, cfg: Config) -> Outcome:
 
     if error is not None:
         return error
+    # A handler sets the setting alone, whatever window is on screen.
+    typed = state.windows is not None and events.current_call() is None
+    shown = state.windows.on_screen() if typed else None
+    if spec is not None and spec.key == "EFFORT" and isinstance(shown, SubagentWindow):
+        shown.set_effort(state.config_for_turn(cfg).reasoning_effort)
     names_model = any(key.partition(".")[0] in ("MODEL", model_roles.SETTING) for key in result.changed_keys)
     if names_model and state.route(cfg).unread:
         return read()

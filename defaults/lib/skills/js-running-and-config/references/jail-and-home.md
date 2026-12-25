@@ -91,7 +91,7 @@ presets, and the files a jsrc there loads):
 | DIR | read-write, at its real path |
 | `/tmp` | a **private** tmp for this js process, shared by its commands, deleted at exit |
 | `/home`, `/run/user`, the operator's home, every NFS/CIFS/sshfs mount | empty (`JAIL_BASE_HIDDEN_DIRS`, `JAIL_HIDE_OPERATOR_HOME`, `JAIL_HIDE_NETWORK_FILESYSTEMS`). A write there says `Permission denied`: it would be gone with the command. Only where programs keep caches and state (`~/.cache`, `~/.config`, `~/.local`, `~/.npm`, `~/.cargo`, … `_PROGRAM_DIRS` in `js/jail.py`) and in `/run/user` can a command write, and that is gone with it |
-| PATH dirs under a hidden tree, `~/.rustup`, the kernel interpreter | bound back read-only |
+| PATH dirs under a hidden tree, `~/.rustup`, js's interpreter | bound back read-only |
 | `JAIL_BIND` entries, `/jail add` binds | as given (`:ro` default, `:rw`); a read-only `~/.cache/uv` takes writes that are gone with the command, unless DIR holds it |
 | `JAIL_HIDE` entries | blanked even inside DIR or a bind; the writable directories above one cannot be renamed |
 | `<home>/tmp` | the private js-tmp (not the real one) |
@@ -100,7 +100,7 @@ presets, and the files a jsrc there loads):
 | `DAEMON_SOCKETS` (`/run/docker.sock`, `/run/docker`, `/run/containerd`, `/run/podman`, `/run/libvirt`, `/run/incus`, incus/lxd `unix.socket`) | visible, but connect() is refused (EACCES), whatever DIR, `JAIL_BIND` and `JAIL_HIDE` say; a socket the daemon makes again later is refused too |
 | a unix socket inside a `JAIL_BIND` or `/jail add` path made outside the jail (e.g. `~/.cache/cua-driver/cua-driver.sock`) | connect() refused; the bind's files stay as given; a bind naming the socket itself keeps it |
 | abstract unix sockets made outside the jail (`@/tmp/.X11-unix/X0`, ICE) | connect() refused (EPERM) |
-| sockets in DIR, the jail's `/tmp`, the kernel's socket dir, ones a jailed command makes, other system sockets (system bus, nix, tailscale, journald) | reachable |
+| sockets in DIR, the jail's `/tmp`, ones a jailed command makes, other system sockets (system bus, nix, tailscale, journald) | reachable |
 | setuid programs (`sudo`, `pkexec`) | refused: bwrap sets `no_new_privs` |
 | network | **shared with the host** (no net unshare), so TCP listeners on the host are reachable |
 | processes | one pid namespace for all commands of this js, with its own `/proc` in both views: a background server outlives its command, a later command can see and `kill` it, no host process is visible, and all of it ends with js, also when js is killed |
@@ -250,7 +250,7 @@ the start directory: `-home-ronald-rump-js`. Files: `session.jsonl`
 (append-only; first line `session_metadata` with cwd, home, agent, model,
 mode, command), `session.txt`, `workspace`,
 `tool-results/`; when used: `reads.json`, `images/`
-(hard links of `var/cache/images`), `kernel/`, `attachments/` (ACP). Subagents: `<chat>/agents/<agent>-NN/`;
+(hard links of `var/cache/images`), `attachments/` (ACP). Subagents: `<chat>/agents/<agent>-NN/`;
 swarm runs: a `swarm-…/` chat holding one directory per member. Locks are
 `flock` on the chat dir / `session.jsonl`; there are no lock
 files.

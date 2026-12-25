@@ -360,8 +360,9 @@ def _log_kill(proc: subprocess.Popen, members: list[int]) -> None:
     path = Path(_settings.live_value("KILL_LOG_FILE") or paths.kill_log_file()).expanduser()
     args = [str(a) for a in (proc.args if isinstance(proc.args, (list, tuple)) else [proc.args])]
 
-    if "--allow" in args:   # `jail._SOCKET_GUARD` runs it
-        args = args[args.index("--", args.index("--allow")) + 1:]
+    jailed = jail.active()
+    if jailed and (guard := jailed.guard_program[-1]) in args:
+        args = args[args.index("--", args.index(guard)) + 1:]
     command = shlex.join(args)
     frames = traceback.extract_stack()[:-2][-10:]
     via = " < ".join(f"{Path(f.filename).stem}.{f.name}" for f in reversed(frames))

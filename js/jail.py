@@ -14,7 +14,7 @@ Under `-C`:
   parent's other entries are bound back, so nothing is mounted on the
   network mount itself (a dead server would stall that). The jail's `/tmp` and `~/.js/tmp` are directories private
   to this js process. DIR is bound read-write at its real path. The PATH
-  directories, rustup's toolchains and the kernel's interpreter under a hidden
+  directories, rustup's toolchains and js's interpreter under a hidden
   tree or the host's `/tmp`, the `JAIL_BIND` entries and the `/jail add`
   binds are bound back, but nothing that a link in DIR leads to: a command
   can have made the link.
@@ -90,11 +90,6 @@ NETWORK_FS = frozenset({
     "9p", "afs", "ceph", "glusterfs", "fuse.glusterfs", "davfs", "fuse.s3fs",
 })
 
-# Runs the jailed command with SIGINT ignored in bwrap itself. The kernel tool
-# interrupts a cell by sending SIGINT to the kernel's process group, which
-# includes bwrap; bwrap would die of it and take the kernel with it. ipykernel
-# installs its own SIGINT handler around each cell, so the cell still gets it.
-_IGNORE_SIGINT = 'trap "" INT; '
 # A terminal's ^C and ^\ go to its whole foreground process group: bwrap's
 # monitor too, and its death takes the command with it (--die-with-parent).
 # The monitor ignores them; `_SOCKET_GUARD --tty` gives the command back the
@@ -985,16 +980,14 @@ class Jail:
     # --- bwrap -------------------------------------------------------------
 
     def argv(self, argv: list[str], *, cwd: Path | str | None = None, env_path: str = "",
-             setting: object = (), extra_ro: tuple[Path, ...] = (),
-             extra_rw: tuple[Path, ...] = (), ignore_sigint: bool = False,
-             tty: bool = False, gpu: bool = False, hide: object = None, view: str = "full",
-             read_only: bool = False) -> list[str]:
+             setting: object = (), extra_ro: tuple[Path, ...] = (), tty: bool = False, gpu: bool = False,
+             hide: object = None, view: str = "full", read_only: bool = False) -> list[str]:
         """``argv`` wrapped to run in the jail, whose / is ``view``
         (`JAIL_ROOT`: `full` or `system`, `_root_rows`).
 
         ``env_path`` is the PATH the command runs with; its directories under a
-        hidden tree or the host /tmp are bound back read-only. ``extra_ro``/``extra_rw`` bind
-        more paths for this one command (the kernel's interpreter, its sockets).
+        hidden tree or the host /tmp are bound back read-only. ``extra_ro`` binds
+        more paths for this one command.
         Each ``hide`` path (`JAIL_HIDE`) a bind would show is mounted empty
         over it; what js binds inside one is bound again on top. The command
         runs under `_SOCKET_GUARD`, on js's own interpreter. With ``tty`` it
@@ -1031,8 +1024,7 @@ class Jail:
         rows += private
 
         # Each bind with the path it resolves to.
-        writable = {(str(path), True): layout.real(str(path)) for path in extra_rw}
-        explicit = {**layout.explicit, **writable}
+        explicit = layout.explicit
         given = [path for extra in dict.fromkeys((*map(str, extra_ro), sys.executable, sys.prefix, sys.base_prefix))
                  for path in layout.reach(extra)]
         shown = [path for entry in layout.on_path(env_path) if os.path.isdir(entry) for path in layout.reach(entry)]
@@ -1051,10 +1043,10 @@ class Jail:
         # Outer paths first, so a bind inside another lands on top of it.
         binds = dict(sorted({**implicit, **explicit}.items(), key=lambda item: _depth(item[0][0])))
         # What a JAIL_HIDE path may not cover: js's own binds (spilled tool
-        # results, this command's kernel paths), never DIR, a JAIL_BIND or
+        # results, this command's own paths), never DIR, a JAIL_BIND or
         # /jail add entry, or a PATH directory.
         own = {**{(path, False): path for path in layout.results},
-               **{(path, False): layout.real(path) for path in given}, **writable}
+               **{(path, False): layout.real(path) for path in given}}
         plan, placeholders = self._mount_plan(layout, binds, own, replaced, unshown)
         # The selected profile's private tmp and the private directory go on
         # top of DIR, the binds and the blanks.
@@ -1082,31 +1074,30 @@ class Jail:
             out += _SEALED
         if cwd is not None:
             out += ["--chdir", str(cwd)]
-        script = _IGNORE_SIGINT if ignore_sigint else _TTY_SIGNALS_TO_COMMAND if tty else ""
+        script = _TTY_SIGNALS_TO_COMMAND if tty else ""
         script += 'exec "$@"'
         if self.init:
             out[1:1] = _JOINED
             script += f" 8</proc/{self.init}/ns/user 9</proc/{self.init}/ns/pid"
         prefix = ["/bin/sh", "-c", script, "sh"] if script != 'exec "$@"' else []
-        deny, allow = ([], []) if read_only else self._socket_paths(layout, extra_rw)
+        deny, allow = ([], []) if read_only else self._socket_paths(layout)
         guard = [sys.executable, "-I", "-S", *self.guard_program, *(["--tty"] if tty else []),
                  *deny, "--allow", *allow]
         return [*prefix, *out, "--", *guard, "--", *argv]
 
-    def _socket_paths(self, layout: _Layout, extra_rw: tuple[Path, ...]) -> tuple[list[str], list[str]]:
+    def _socket_paths(self, layout: _Layout) -> tuple[list[str], list[str]]:
         """The paths `_SOCKET_GUARD` denies and allows a jailed command to
         connect beneath. Denied: each `DAEMON_SOCKETS` path that exists, and
         each `JAIL_BIND` and /jail add bind but one that names a socket itself.
-        Allowed: DIR, the private /tmp and ~/.js/tmp where the jail shows
-        them, and ``extra_rw`` (the kernel's own sockets). Each is named as
-        the jail sees it: a rule holds an inode, so one on the private /tmp
-        would hold what is mounted under the jail's /tmp too."""
+        Allowed: DIR, and the private /tmp and ~/.js/tmp where the jail shows
+        them. Each is named as the jail sees it: a rule holds an inode, so one
+        on the private /tmp would hold what is mounted under the jail's /tmp too."""
         deny = [layout.real(name) for name in DAEMON_SOCKETS if os.path.lexists(name)]
         for (path, _), at in layout.binds.items():
             with contextlib.suppress(OSError):
                 if not stat.S_ISSOCK(os.stat(path).st_mode):
                     deny += [path, at]
-        allow = [str(self.root), str(self.tmp) if self.tmp_covered else "/tmp", layout.js_tmp, *map(str, extra_rw)]
+        allow = [str(self.root), str(self.tmp) if self.tmp_covered else "/tmp", layout.js_tmp]
         return list(dict.fromkeys(deny)), list(dict.fromkeys(allow))
 
     def _mount_plan(self, layout: _Layout, binds: dict[_Bound, str], own: dict[_Bound, str],
@@ -1506,7 +1497,6 @@ def _read_only(argv: list[str]) -> list[str]:
 
 def wrap(argv: list[str], context: object, *, cwd: Path | str | None = None,
          env: dict[str, str] | None = None, extra_ro: tuple[Path, ...] = (),
-         extra_rw: tuple[Path, ...] = (), ignore_sigint: bool = False,
          tty: bool = False, gpu: bool = False, map_env: bool = True, read_only: bool = False) -> list[str]:
     """``argv`` to run in the jail when there is one, else ``argv`` itself,
     or with ``read_only`` a command that can change nothing (`_read_only`).
@@ -1528,7 +1518,7 @@ def wrap(argv: list[str], context: object, *, cwd: Path | str | None = None,
     path_value = (env if env is not None else os.environ).get("PATH", "")
     return jail.argv(list(argv), cwd=cwd, env_path=path_value,
                      setting=getattr(context, "jail_bind", ()),
-                     extra_ro=extra_ro, extra_rw=extra_rw, ignore_sigint=ignore_sigint, tty=tty, gpu=gpu,
+                     extra_ro=extra_ro, tty=tty, gpu=gpu,
                      hide=getattr(context, "jail_hide", None), view=root_view(context), read_only=read_only)
 
 

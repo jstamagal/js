@@ -225,7 +225,10 @@ mode. A message sent while a turn runs steers it: T3 sends a cancel and then
 the prompt. After a cancel js starts no model call and no tool, a subagent
 neither. A tool that is running goes on, a subagent waits at its next step,
 and the prompt joins the turn when the tool is done and lets the subagents go
-on; with no prompt within `ACP_STEER_TIMEOUT` seconds (2) all of it is stopped.
+on. A shell command or a kernel cell is not waited for: the prompt joins at once
+and it runs on, until the turn ends; the model is told so and can wait for it
+again. A command such as `/stats` leaves the wait alone and is answered after it.
+With no prompt within `ACP_STEER_TIMEOUT` seconds (2) all of it is stopped.
 When nothing is running the cancel ends the turn, what the model had said so
 far stays in the conversation, and the prompt starts the next one.
 Each turn runs in a fresh
@@ -621,8 +624,9 @@ to the width. A note is a post (`post`), a question (`ask`), an observer flag
 after 4m12s: …`). The row goes once the subagent has ended and the main agent
 has its result. The panel shows the `BOARD_LINES_MAX` subagents heard from last
 (default 4, at most a quarter of the screen); `/set BOARD_LINES_MAX 0` hides
-it. It reads the board's log, so the agent still gets every message. Its
-colours are `/fset COLOR_BOARD_TEXT` (white) and `/fset COLOR_BOARD_BACKGROUND`
+it. It reads the board's log, so the agent still gets every message. A question
+of a subagent you started with a line of your own shows there too: answer it in
+its window, or let the main agent send to it. Its colours are `/fset COLOR_BOARD_TEXT` (white) and `/fset COLOR_BOARD_BACKGROUND`
 (teal); `/fset BOARD_PANEL_LINE` is the row's format.
 
 Each turn ends with a line across the scrollback, drawn when the turn is done,
@@ -660,7 +664,12 @@ as well. `never` leaves it until you clear it. A named window stays in every
 mode. A closed window is still there to read: `/window closed` lists the
 closed windows, newest first, with each agent's session file, and
 `/window reopen N` opens one again with its output; a line typed there goes
-on with its agent. As many closed windows are kept as `WINDOW_MAX`.
+on with its agent. `/agents` lists that run with a handle of its own, and it waits
+for a slot like any other (`SUBAGENT_WORKERS_MAX`). Stop it before it started
+(`/agents stop`, Ctrl-C) and the lines come back to your input, from another
+window once you are back in that one. `/set EFFORT`
+typed in the window holds for its conversation too, from the next turn on. As
+many closed windows are kept as `WINDOW_MAX`.
 `/window kill_finished` clears every ended window now, on screen or not.
 
 `/window` is ircII's: a chain of ops run in order on the current window,
