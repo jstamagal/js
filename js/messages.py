@@ -899,7 +899,8 @@ CMD_CANCEL = Message("Cancel the active turn, or the job with that id (/jobs lis
                      "drops the prompts queued behind the active turn and the lines typed to steer it; "
                      "the turn goes on.")
 CMD_AGENT = Message("Show this window's agent. /agent NAME goes on with the same chat with that agent: its "
-                    "prompt, tools and settings from the next line on. An agent with benchmarks runs its suite "
+                    "prompt and tools, on the model and effort the chat has. An empty chat takes the agent's own "
+                    "model and effort. An agent with benchmarks runs its suite "
                     "in a window of its own. A busy window refuses. /agent prompt prints the system prompt.")
 CMD_WINDOW = Message("ircII's /window: ops run in order on the current window. A window number or name makes "
                      "it current, so /window 3 kill kills window 3. Bare, the windows and who started each. "
