@@ -52,6 +52,7 @@ sync:
     uv sync --inexact --extra test {{ extras }}
     just install-browser
     just tools
+    just rust-build
 
 # drop into a shell with the project env active (uv owns the venv).
 shell:
@@ -119,21 +120,11 @@ release:
             # uv's own Python, never the system's: a distro Python can be
             # built against libraries too old for it (Rocky 8's expat).
             UV_PYTHON_PREFERENCE=only-managed UV_HTTP_RETRIES="${UV_HTTP_RETRIES:-5}" uv sync --no-dev --inexact {{ extras }}
-            rust=rust/target/release
-            if [ -x "$repo/$rust/js-term" ] && [ -x "$repo/$rust/js-sessions" ] &&
-                git -C "$repo" diff --quiet "$commit" -- rust &&
-                [ -z "$(git -C "$repo" ls-files --others --exclude-standard -- rust)" ]; then
-                # Since a pull they may be older than their source, which cargo knows.
-                if command -v cargo >/dev/null; then just --justfile "$repo/justfile" rust-build; fi
-                mkdir -p "$rust"
-                cp "$repo/$rust/"{js-term,js-sessions} "$rust/"
-            else
-                just rust-build
-            fi
             # The CLI tools live once, in the checkout's tools/bin, put there
             # by install.sh through eget; every release points at them.
             mkdir -p tools
             ln -sfn "$repo/tools/bin" tools/bin
+            CARGO_TARGET_DIR="$repo/rust/target" just rust-build
             # Chromium is browser_probe's alone; a box it cannot run on
             # (no libatomic, no nss) still gets js.
             just install-browser || echo "!! Chromium did not install: browser_probe will not run here" >&2
@@ -239,21 +230,14 @@ uninstall:
         if grep -qF 'written by `js completions' "$script" 2>/dev/null; then rm -f "$script"; fi
     done
 
-# ── rust (rust/: a Cargo workspace; js runs rust/target/release/js-sessions and js-term) ──
+# ── rust (rust/: a Cargo workspace; js runs its js-sessions and js-term and loads its js-files) ──
 # js-term is ptyd's engine, whose Ghostty VT core builds with Zig 0.15.2 only:
 # scripts/ghostty-zig.sh finds it or fetches it once, and these recipes put it
 # first on PATH for cargo alone.
 
-# build the release binaries js runs. Needs cargo (https://rustup.rs).
+# build the Rust parts of js into tools/bin, if they are not there. Needs cargo (https://rustup.rs).
 rust-build:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    if ! command -v cargo >/dev/null; then
-        echo "!! cargo not found: install Rust (curl https://sh.rustup.rs -sSf | sh), then rerun" >&2
-        exit 1
-    fi
-    zig="$(scripts/ghostty-zig.sh)"
-    PATH="$zig:$PATH" cargo build --release --locked --manifest-path rust/Cargo.toml
+    scripts/rust-build.sh
 
 # the Rust tests.
 rust-test:
@@ -408,9 +392,10 @@ tool-bytes *args:
 
 # ── build / lockfile / housekeeping ─────────────────────────────────────────
 
-# build sdist + wheel into dist/.
+# build sdist + wheel into dist/. The wheel is for this kind of machine: it carries the Rust parts.
 build:
-    uv build
+    uv build --sdist
+    uv build --wheel
 
 # relock deps against the current pyproject (no version upgrades).
 lock:

@@ -367,7 +367,7 @@ one. `--commit REV` (and `--against REV`, on the same machine) is sent with
 `git archive`, no worktree registered, to `~/.cache/jsmark-box/runs/<run>` of the
 machine it runs on, this one included. There it gets the environment of its
 own `uv.lock` on the Python the CPU's baseline was recorded with, Chromium, js's
-command-line tools as this machine has them, and its `js-term`; after the run
+command-line tools as this machine has them, and its Rust parts; after the run
 its tree is deleted, and the downloads and Rust builds stay for the next.
 A run whose connection ends stops itself.
 

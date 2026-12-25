@@ -13,9 +13,9 @@ drawn with a real font. ptyd's repo is the source of truth for the engine;
 
 Build: `just rust-build` (or `just install`). Ghostty builds with Zig 0.15.2
 only; `scripts/ghostty-zig.sh` finds it or fetches it once into
-`~/.local/share/zig`. js runs `rust/target/release/js-term`
-(`js/toolkit/terminal.py`); a missing binary is an error that names the
-command that builds it.
+`~/.local/share/zig`. js finds it in `tools/bin` as
+`js-term-<hash of rust/'s sources>` (`js/toolkit/terminal.py`); a missing binary
+is an error that names the command that builds it.
 
 ## The contract with js
 

@@ -26,6 +26,7 @@ banks/
 /tools/cache/
 /tools/env.sh
 /js/tools/
+/js/rust-build
 
 # Byte-compiled / optimized / DLL files
 __pycache__/

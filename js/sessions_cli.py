@@ -25,6 +25,7 @@ from . import (
     session_store,
     settings_file,
     text_layout,
+    tool_binaries,
 )
 
 # How many chats the table shows. The line under it says how many more there are.
@@ -85,7 +86,7 @@ def main(argv: list[str]) -> int:
             return _rename(args.name, title)
         args = parser().parse_args(argv)
         return _list(" ".join(args.words), as_json=args.json)
-    except (ValueError, OSError, sqlite3.Error, session_binary.Missing, session_binary.Failed) as exc:
+    except (ValueError, OSError, sqlite3.Error, tool_binaries.NotBuilt, session_binary.Failed) as exc:
         msgs.warn(msgs.FAILED, error=msgs.of_error(exc))
         return 1
 

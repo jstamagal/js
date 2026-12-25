@@ -23,8 +23,9 @@ each tool's install hook (`defaults/etc/tools/*/NAME.sh`).
 
 `just release`: refuse a linked worktree; build `releases/<commit>` once
 (`uv sync --no-dev --inexact` on uv's own Python with the platform's extras,
-`kernel vision browser`, musl drops browser; the Rust binaries; `tools/bin`
-linked to the checkout's; Chromium, optional); write the launcher; link
+`kernel vision browser`, musl drops browser; `tools/bin` linked to the
+checkout's, the Rust parts built into it under names ending in a hash of their
+sources, so releases each find their own; Chromium, optional); write the launcher; link
 `jswarm`; check `command -v js` is the launcher; then
 `python -m js.install` asks (TTY only) for missing `TYPESAFE_API_KEY`,
 `SERPER_API_KEY`, `CONTEXT7_API_KEY` (saved to
@@ -42,7 +43,7 @@ environment.
 | `uv run js …` | Same, without the justfile's `.env` load. |
 | `~/js/.venv/bin/js` | **Don't call it directly.** Code changes are live (editable), but nothing syncs the venv to `uv.lock`: after a pull that adds or bumps a dependency it runs a stale env. |
 | `python -m js` | Same entry as `js` (`js.entry:main`). |
-| `just sync` | Rebuild the env from `uv.lock` (+ test extra, Chromium, binaries). The fix for a broken env. Does not touch the launcher, keys or rc files. |
+| `just sync` | Rebuild the env from `uv.lock` (+ test extra, Chromium, binaries, the Rust parts). The fix for a broken env. Does not touch the launcher, keys or rc files. |
 | `just shell` | bash with the project env active. |
 | `just commit` | `js commit` with **no arguments** (just reads extra words as recipe names). |
 

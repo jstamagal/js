@@ -6,8 +6,8 @@
 #   Zig 0.15.2: a newer system Zig (0.17.x) refuses it. js does not use
 #   Zig for anything else.
 #
-# Who runs this: `just rust-build`, `just rust-test`, `just rust-lint` (so
-#   `just install`), and tests/conftest.py before the test suite. Each puts
+# Who runs this: scripts/rust-build.sh (`just rust-build`, so `just install`,
+#   the tests and a wheel), `just rust-test` and `just rust-lint`. Each puts
 #   the directory this prints at the front of PATH for cargo.
 #
 # What it does: prints the directory that holds Zig 0.15.2, trying in order

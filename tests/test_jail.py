@@ -1578,7 +1578,6 @@ def test_a_browser_probes_frames_can_be_read_in_the_jail(jailed, saved):
 
 
 @needs_bwrap
-@pytest.mark.skipif(not terminal.engine_path().is_file(), reason="the terminal engine is not built")
 @pytest.mark.parametrize("saved", [False, True])
 def test_a_terminal_snapshot_without_a_path_can_be_read_in_the_jail(jailed, tmp_path, saved):
     if saved:

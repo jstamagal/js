@@ -80,8 +80,8 @@ a quarter of the CPU threads (at least two), at a lower priority, and one such
 run at a time on the machine: a second one waits for the first, whichever
 checkout it is in. `-n N` names another count.
 
-A linked worktree whose `rust/` is the main checkout's copies the Rust binaries
-built there instead of compiling its own. `--dist worksteal` lets
+The Rust parts are built into `tools/bin` before the first test, unless those of
+the same sources are there. `--dist worksteal` lets
 an idle worker take queued tests from a busy one; without it, xdist hands each
 worker a run of neighbouring tests up front, and one worker ends up alone with
 all of `test_kernel_toolbox.py`'s real Jupyter kernels long after the others

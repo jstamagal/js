@@ -100,11 +100,11 @@ class Bench:
 # ------------------------------------------------------------------ js under test
 
 def make_ready(root: Path) -> None:
-    """What a new worktree lacks and an installed js has: js-term, which the
-    terminal tools run, and js and its packages compiled (the js under test writes no .pyc)."""
+    """What a new worktree lacks and an installed js has: the Rust parts, and
+    js and its packages compiled (the js under test writes no .pyc)."""
     for path in (root / "js", HERE / "jsmark", sysconfig.get_path("purelib")):
         compileall.compile_dir(path, quiet=2, workers=0)
-    if (root / "rust/term/Cargo.toml").is_file() and not (root / "rust/target/release/js-term").is_file():
+    if (root / "rust").is_dir():
         subprocess.run(["just", "rust-build"], cwd=root, stdout=sys.stderr, check=True)
 
 

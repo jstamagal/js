@@ -8,7 +8,7 @@ name and the command that runs a command line there:
 
 A run there, or of a commit here, happens in ``~/.cache/jsmark-box`` of that
 machine: the benchmark and the js under test are sent, that js gets the
-environment its uv.lock names, compiled, and its js-term, the run's results come back,
+environment its uv.lock names, compiled, and its Rust parts, the run's results come back,
 and what was sent is deleted. What later runs need again stays: Python,
 packages, Chromium, js's command-line tools, the Rust builds.
 """

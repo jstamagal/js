@@ -2145,6 +2145,7 @@ INSTALL_ASK_PROVIDER = Message("a adds a provider, Enter skips")
 
 URLLIB_FALLBACK = Message(
     "aria2c unavailable. {purpose} falls back to urllib: no segmented transfer, no resume across attempts.")
+PART_NOT_BUILT = Message("{name} is not built for this js. Build it with `just install` (or `just rust-build`) in {repo}.")
 
 # --- The home ------------------------------------------------------------------
 
@@ -2654,7 +2655,6 @@ SKILLS_OFF = Message("[ ]", banner=False)
 # --- The session picker --------------------------------------------------------
 
 # The picker itself is the js-sessions binary (rust/sessions); these are what js says around it.
-SESSIONS_BINARY_MISSING = Message("The session picker is not built: {path} is missing. Build it with `just install` (or `just rust-build`) in {repo}.")
 SESSIONS_INDEXING = Message("Indexing {count} sessions for the picker…")
 SESSIONS_NEEDS_TERMINAL = Message("The session picker needs a terminal. js sessions lists the chats; --session NAME continues one.")
 SESSIONS_ALREADY_HERE = Message("Already in that session.")

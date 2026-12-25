@@ -1,5 +1,5 @@
 """The `js-sessions` binary: js's session catalog and picker, built from
-`rust/sessions` in this checkout (`just install`, or `just rust-build`).
+`rust/sessions` (`just install`, or `just rust-build`).
 
 js keeps the session index (`js.session_index`); the binary reads it to list
 the chats, run the picker's searches and draw the picker. Its README
@@ -15,37 +15,20 @@ import os
 import subprocess
 import threading
 from collections.abc import Callable
-from pathlib import Path
 from typing import Any
 
-from . import messages as msgs, paths
+from . import tool_binaries
 
 NAME = "js-sessions"
-
-
-class Missing(RuntimeError):
-    """The binary is not built."""
 
 
 class Failed(RuntimeError):
     """The binary ran and failed; the message is what it said."""
 
 
-def path() -> Path:
-    """Where `cargo build --release` puts the binary in this checkout."""
-    return paths.defaults_dir().parent / "rust" / "target" / "release" / NAME
-
-
-def binary() -> Path:
-    found = path()
-    if not found.is_file():
-        raise Missing(msgs.SESSIONS_BINARY_MISSING.said(path=found, repo=paths.defaults_dir().parent).words())
-    return found
-
-
 def run_text(args: list[str], *, stderr: int | None = subprocess.PIPE) -> str:
     """Run a mode and return what it printed."""
-    return _printed(args, subprocess.Popen([str(binary()), *args], stdout=subprocess.PIPE, stderr=stderr, text=True))
+    return _printed(args, subprocess.Popen([tool_binaries.built(NAME), *args], stdout=subprocess.PIPE, stderr=stderr, text=True))
 
 
 def _printed(args: list[str], running: subprocess.Popen[str]) -> str:
@@ -74,7 +57,7 @@ def run_tty(args: list[str], *, meanwhile: Callable[[], None] | None = None) -> 
         return json.loads(run_text(args, stderr=None))
     caught_up, end = os.pipe()
     try:
-        running = subprocess.Popen([str(binary()), *args], stdin=caught_up, stdout=subprocess.PIPE, text=True)
+        running = subprocess.Popen([tool_binaries.built(NAME), *args], stdin=caught_up, stdout=subprocess.PIPE, text=True)
     except BaseException:
         os.close(end)
         raise

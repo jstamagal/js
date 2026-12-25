@@ -1,0 +1,13 @@
+[package]
+name = "js-files"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+# Unicode 17, as in the Node that Pi's results were recorded with.
+icu_normalizer = "=2.3.0"
+memchr = "2.8.3"
+url = "2.5.9"

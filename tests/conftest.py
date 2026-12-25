@@ -141,58 +141,12 @@ def isolated_user_profile(monkeypatch, tmp_path):
     os.environ.update(environ)
 
 @pytest.fixture(scope="session", autouse=True)
-def sessions_binary():
-    """The `js-sessions` and `js-term` binaries (rust/), built once per run:
-    js lists, searches and picks sessions through the one and runs terminal
-    sessions on the other. cargo does nothing when they are current; workers
-    that start together wait on cargo's own build lock. js-term's Ghostty
-    core builds with the Zig scripts/ghostty-zig.sh provides.
-
-    A linked worktree whose rust/ is the main checkout's builds there and
-    copies the binaries, so ten worktrees cost one build."""
-    from js import session_binary
-
-    builder = _rust_checkout(ROOT)
-    zig = subprocess.run([str(ROOT / "scripts" / "ghostty-zig.sh")], check=True,
-                         capture_output=True, text=True).stdout.strip()
-    subprocess.run(["cargo", "build", "--release", "--locked", "--quiet", "--jobs", str(parallel_workers()),
-                    "--manifest-path", str(builder / "rust" / "Cargo.toml")], check=True,
-                   env={**os.environ, "PATH": f"{zig}:{os.environ.get('PATH', '')}"})
-    if builder != ROOT:
-        _copy_binaries(builder, ROOT)
-    return session_binary.binary()
-
-
-def _rust_checkout(root):
-    """The checkout that builds `root`'s Rust: the main one when `root` is a
-    linked worktree with the same rust/, committed and clean in both."""
-    def git(where, *args):
-        done = subprocess.run(["git", "-C", str(where), *args], capture_output=True, text=True, check=False)
-        return done.stdout.strip() if done.returncode == 0 else None
-
-    common = git(root, "rev-parse", "--path-format=absolute", "--git-common-dir")
-    if common is None or Path(common).name != ".git" or Path(common).parent == root:
-        return root
-    main = Path(common).parent
-    committed = git(root, "rev-parse", "HEAD:rust")
-    same = committed is not None and committed == git(main, "rev-parse", "HEAD:rust")
-    clean = all(git(where, "status", "--porcelain", "--", "rust") == "" for where in (root, main))
-    return main if same and clean else root
-
-
-def _copy_binaries(source, target):
-    """Put `source`'s release binaries in `target`, each replaced in one step:
-    another worker may be running the one that is there."""
-    built = target / "rust" / "target" / "release"
-    built.mkdir(parents=True, exist_ok=True)
-    for name in ("js-sessions", "js-term"):
-        new, old = source / "rust" / "target" / "release" / name, built / name
-        if old.exists() and (old.stat().st_mtime_ns, old.stat().st_size) == (
-                new.stat().st_mtime_ns, new.stat().st_size):
-            continue
-        partial = built / f".{name}.{os.getpid()}"
-        shutil.copy2(new, partial)
-        partial.replace(old)
+def rust_parts():
+    """What js runs and loads of rust/, built once per run into tools/bin,
+    which linked worktrees share. Workers that start together wait on cargo's
+    own build lock."""
+    subprocess.run([str(ROOT / "scripts" / "rust-build.sh")], check=True, stdout=subprocess.DEVNULL,
+                   env={**os.environ, "CARGO_BUILD_JOBS": str(parallel_workers())})
 
 
 @pytest.fixture(scope="session")

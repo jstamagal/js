@@ -162,16 +162,26 @@ persists each completed turn.
 
 ## Rust
 
-`rust/` is a Cargo workspace (`rust/Cargo.toml`, `Cargo.lock` committed); each
-crate is one program js runs, built by `just rust-build` (part of
-`just install`) into `rust/target/release/`, checked by `just rust-test` and
-`just rust-lint`. js finds a binary at that path in its own checkout and
-nothing else; a missing one is an error naming the build command. The
-test suite builds it (`tests/conftest.py`). A crate's README is its contract
+`rust/` is a Cargo workspace (`rust/Cargo.toml`, `Cargo.lock` committed) of the
+parts js uses: two programs and a library. `just rust-build` (part of
+`just install`, `just release` and a wheel's build) builds them and puts each in
+`tools/bin` beside the other tools under a name that ends in a hash of `rust/`'s
+sources (`js-term-1f0c…`), and writes that hash to `js/rust-build`.
+`tool_binaries.built(NAME)` finds the part of js's own hash as `resolve_binary`
+finds any tool, so releases that share the folder each use their own build;
+`just install` removes the builds no release or checkout names. A missing one is
+an error naming the build command. A build of sources already built does
+nothing. `just rust-test` and `just rust-lint` check them, and the test suite
+builds them (`tests/conftest.py`). A program's README is its contract
 with js: arguments in, JSON or a JSON line out on stdout, `NAME: why` on stderr
 and exit 2 on failure.
 
 `rust/term` is `js-term`, the terminal engine behind `terminal_session` and
+`rust/files` is the `js-files` library: what Pi's `read`, `write` and `edit` do
+with paths and text, as a copy of Pi 1.11.0's rules in its words
+(`LICENSE-PI`). `js/toolkit/pi_text.py` calls it through ctypes, loaded by the
+first file call. It opens nothing but a descriptor js hands it.
+
 `terminal_snapshot` (`js/toolkit/terminal.py`). It is ptyd
 (github.com/jstamagal/ptyd, the engine's source of truth; `rust/Cargo.lock`
 pins the commit) built without its MCP server: a program on a PTY, Ghostty's

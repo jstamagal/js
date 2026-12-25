@@ -4,8 +4,8 @@ js's session catalog and picker: the first Rust in js. js (Python) writes the
 session index; this binary reads it to list the chats, search them, and draw
 the picker on the terminal. It never writes the index or a session file.
 
-Build: `just rust-build` (or `just install`, which runs it) builds
-`rust/target/release/js-sessions`, the one path js runs it from
+Build: `just rust-build` (or `just install`, which runs it) puts it in
+`tools/bin` as `js-sessions-<hash of rust/'s sources>`, where js finds it
 (`js/session_binary.py`). A missing binary is an error that names that
 command. Checks: `just rust-test`, `just rust-lint` (`cargo fmt --check`,
 `cargo clippy -D warnings`).
