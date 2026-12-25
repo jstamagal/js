@@ -82,6 +82,9 @@ for part in deps .fingerprint build; do
         build clean --quiet -p js-term -p js-sessions -p js-files
     fi
 done
+# cargo keeps 40 MB more when it has just downloaded the crates. With one core's
+# memory Zig needs them: it takes 740 MB for Ghostty's build script.
+[ "$cores" -gt 1 ] || cargo fetch --quiet --locked --manifest-path "$from/rust/Cargo.toml" 9<&-
 # cargo names each crate that it compiles, and none when all are current.
 { build build 2>&1 || echo failed; } | while IFS= read -r line; do
     case "$line" in
