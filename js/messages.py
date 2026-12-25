@@ -1164,7 +1164,7 @@ OPT_LIST_SESSIONS = Message("List saved sessions; requires --json.")
 OPT_LIST_AGENTS = Message(
     "List the agents: what each is for, its kind, its layer and whether it works, with the reason when it does not. "
     "FILTER is comma-separated terms: a kind, which is subagent, chat, benchmark, stage or none; healthy or "
-    "unhealthy; NS: for a namespace; or a glob over names.")
+    "unhealthy; NS/ for a namespace; or a glob over names.")
 JSON_FLAGS_EXCLUSIVE = Message("--json and --json-stream cannot be used together")
 JSON_UNSUPPORTED = Message("{mode} is not supported with {command}")
 LIST_REQUIRES_JSON = Message("{command} requires --json")
@@ -1447,8 +1447,8 @@ BAD_BASE_URL = Message("JS_BASE_URL: {error}")
 JAIL_REFUSED = Message("{error}")
 JAIL_LEFT_OUT = Message("left out: {error}")
 LIST_EXCLUSIVE = Message(
-    "--list-sessions only lists: run it without -p, --session, --session-key, --agent, --commit, --compact, "
-    "--bench or --target.")
+    "--list-sessions only lists: run it without -p, --session, --session-key, --agent, --commit, --compact "
+    "or --bench.")
 LAST_WITH_SESSION = Message("--last and {option} are mutually exclusive.")
 NO_PREVIOUS_SESSION = Message("--last: agent {agent} has no session to resume yet. Run without --last to start one.")
 DEBUG_FLAGS_EXCLUSIVE = Message("--debug and --debug-file are mutually exclusive.")
