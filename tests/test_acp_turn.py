@@ -529,6 +529,29 @@ def test_a_cancel_holds_a_subagent_and_a_steer_lets_it_finish(tmp_path, monkeypa
         assert two.exists()
 
 
+@pytest.mark.parametrize("prompt, runs, seen", [("and this", "sleep 60", "and this"), ("/stats", "sleep 1; echo whole", "whole")])
+def test_a_prompt_for_the_model_ends_the_wait_for_a_command_and_one_js_answers_does_not(
+        tmp_path, monkeypatch, prompt, runs, seen):
+    replies = _script(_call("shell", command=f"touch one; {runs}", timeout=60), ({"content": "Read."}, "stop"))
+    with model_server(replies) as (base_url, requests):
+        workspace = _workspace(tmp_path, monkeypatch, base_url, "shell:eager")
+
+        async def run():
+            agent = acp_agent.Agent([])
+            agent.on_connect(_Client())
+            session = (await agent.new_session(str(workspace))).session_id
+            async with asyncio.timeout(30):
+                turn = asyncio.create_task(agent.prompt(session, _said("run it")))
+                while not (workspace / "one").exists():
+                    await asyncio.sleep(0.02)
+                await agent.cancel(session)
+                await turn
+                await agent.prompt(session, _said(prompt))
+
+        asyncio.run(run())
+    assert seen in str(requests[1][1]["messages"][-1]["content"])
+
+
 def test_a_client_with_terminals_and_subagents_is_told_a_commands_output_and_whose_sessions_a_task_started(
         tmp_path, monkeypatch):
     replies = _script(_call("shell", command="echo one; sleep 1; echo two; exit 3"),

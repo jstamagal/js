@@ -184,7 +184,7 @@ def _event_dispatcher(state: ReplState, cfg: Config):
     """Run `on` handler text through the command table, while what raised the
     event waits. On the REPL's loop only the quick part of a command is waited
     for: its slow part runs beside the turns, as that of a typed one does. A
-    kernel cell's tool call raises its events on the cell's thread, where a
+    kernel cell's tool call raises its events on a thread of its own, where a
     command that reads or changes the live state is run on the loop."""
 
     async def on_loop(line: str) -> tuple[bool, str | None]:
@@ -1375,9 +1375,10 @@ class Repl:
         )
 
     def _on_interrupt(self) -> bool:
-        """^C: in a subagent's window it stops what runs there."""
+        """^C: in a subagent's window it stops what runs there. A js that ends
+        cuts that off (`_stop_work`), and says so when the chat is resumed."""
         shown, turning = self.windows.on_screen(), _bar_turning(self.turns.sup, self.windows)
-        stopped = shown.cancel() if shown is not None else self.turns.interrupt()
+        stopped = shown.cancel() if shown is not None and self._closing is None else self.turns.interrupt()
         if turning:
             tool = self._context_on_screen().turn_status.tool
             message = (msgs.TURN_STOPPING if stopped else msgs.TURN_STILL_STOPPING_TOOL if tool
