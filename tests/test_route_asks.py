@@ -552,3 +552,12 @@ def test_a_provider_the_settings_do_not_lead_to_does_not_move_an_open_chat(home,
     repl_settings_commands.apply_reload(watch.check(), chat.state, chat.cfg)
     assert chat.route == route(start()) == ("m", "alpha", ALPHA[0], "alphas")
     assert chat.model("beta/n").route == ("n", "beta", *BETA)
+
+
+@pytest.mark.parametrize("extras, model", [((), "beta/n"), (("MODEL=n", "PROVIDER=beta", "BASE_URL=http://box.test/v1"), None)])
+def test_a_saved_key_goes_with_the_server_it_was_typed_for(home, extras, model):
+    configure(home, MODEL="alpha/m")
+    chat = Chat(run_assembly.route(start(*extras), model)).set("API_KEY typed-key")
+    assert repl_settings_commands._cmd_save("", chat.state, chat.cfg) is None
+    assert route(start()) == chat.route
+    assert chat.route[3] == "typed-key"

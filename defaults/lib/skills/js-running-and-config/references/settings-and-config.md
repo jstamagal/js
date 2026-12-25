@@ -181,8 +181,8 @@ alias gs exec git status
   or the isolation border's `.js/settings.json` when isolated; new
   `on`/`alias` lines go to that layer's jsrc. Never a project layer otherwise.
   It writes **only what changed in this session after the startup replay**:
-  changed settings, a changed model (as `provider/model`), changed fset
-  entries, new `on`/`alias` lines; else `Nothing changed this session. Nothing saved.` It edits in place
+  changed settings, a changed model (as `provider/model`), a typed
+  `API_KEY` with the model or address it is for, changed fset entries, new `on`/`alias` lines; else `Nothing changed this session. Nothing saved.` It edits in place
   (flock, atomic temp file): sets the key where it sits, or adds it to its
   stock tab and section with its help; a value back at stock leaves the
   file. A setting the jsrc or a file it `load`s sets back is named.

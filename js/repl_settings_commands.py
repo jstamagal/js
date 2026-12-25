@@ -369,6 +369,11 @@ def _cmd_save(arg: str, state: ReplState, cfg: Config) -> str | None:
         return None
     settings_path, jsrc_path = _paths.save_settings_file(), _paths.save_config_file()
     try:
+        if "API_KEY" in keys and live["API_KEY"]:
+            # Alone it would go to the server the files name: the server it is for goes in with it.
+            live |= (server := settings_save.server_beside_key([settings_path, jsrc_path], {key: live[key] for key in keys},
+                                                               route, _model_said(route)))
+            keys += [key for key in server if key not in keys]
         result = settings_save.save_settings(settings_path, jsrc_path, live, keys=keys,
                                              fset_names=fset_names, extra_lines=extra)
     except (OSError, ValueError) as exc:
