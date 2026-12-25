@@ -16,7 +16,15 @@ from prompt_toolkit.application import run_in_terminal
 from prompt_toolkit.filters import emacs_insert_mode, vi_insert_mode
 from prompt_toolkit.key_binding import DynamicKeyBindings, KeyBindings, KeyBindingsBase
 
-from . import messages as msgs, output, paranoid, pastes, setting_values, settings as _settings
+from . import (
+    keys,
+    messages as msgs,
+    output,
+    paranoid,
+    pastes,
+    setting_values,
+    settings as _settings,
+)
 from .toolkit.fs import detect_visual_mime
 
 # kitten reads the clipboard through the tty, so it works over ssh without a display.
@@ -54,9 +62,10 @@ def read_image(command: list[str] | None, timeout: float) -> bytes:
     return done.stdout
 
 
-def key_bindings(get_settings: Callable[[], Mapping | None]) -> KeyBindingsBase:
+def key_bindings(get_settings: Callable[[], Mapping | None], keymap: keys.Keymap | None = None) -> KeyBindingsBase:
     """Bindings for the paste key, read from `PASTE_IMAGE_KEY` on every key
-    press so a `/set` takes effect at once. Unset binds nothing."""
+    press so a `/set` takes effect at once. Unset binds nothing, nor does a key that
+    a line of the keys file is about."""
     async def paste(event) -> None:
         buffer, settings = event.current_buffer, get_settings()
         command = clipboard_command(settings)
@@ -71,7 +80,7 @@ def key_bindings(get_settings: Callable[[], Mapping | None]) -> KeyBindingsBase:
 
     @functools.lru_cache(maxsize=1)
     def bindings(key: object) -> KeyBindings | None:
-        if not setting_values.is_key_name(key):
+        if not setting_values.is_key_name(key) or keys._has(getattr(keymap, "named", ()), tuple(key.split())):
             return None
         kb = KeyBindings()
         kb.add(*key.split(), filter=emacs_insert_mode | vi_insert_mode)(paste)

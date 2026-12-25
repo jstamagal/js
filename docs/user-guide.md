@@ -1494,7 +1494,8 @@ kitty terminal with `kitten clipboard -g -m image/png /dev/stdout`, which asks
 the kitty on your desk for its clipboard (kitty may show a permission prompt;
 see its `clipboard_control`); `PASTE_IMAGE_COMMAND`
 names another command that prints the image, and `PASTE_IMAGE_KEY` moves the
-key (`/set PASTE_IMAGE_KEY escape v` for Alt-V). With no clipboard, such as
+key (`/set PASTE_IMAGE_KEY escape v` for Alt-V); a line about
+the same key in the keybindings file wins over it. With no clipboard, such as
 on the Linux console, the key prints one line and the input line stays as it
 was. Placeholders count up for the whole run, so a line recalled from history
 still carries its image.

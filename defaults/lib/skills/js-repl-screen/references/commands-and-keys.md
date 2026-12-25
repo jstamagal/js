@@ -132,7 +132,7 @@ Defaults:
 
 Some bindings sit outside the keymap. They are merged after the screen's own, so they win a shared key:
 - `Keys.BracketedPaste` (`pastes.key_bindings`);
-- the `PASTE_IMAGE_KEY` key (stock `c-v`, emacs or vi insert mode), re-read on every keypress so a `/set` takes effect at once (`clipimage.key_bindings`).
+- the `PASTE_IMAGE_KEY` key (stock `c-v`, emacs or vi insert mode), re-read on every keypress so a `/set` takes effect at once (`clipimage.key_bindings`); a line of the keybindings file about the same key wins.
 
 **To add an action**, add an `Action` row to `keys.ACTIONS` and a `Handler(fn, filter, eager)` to the `handlers` dict in `screen.build_app`. `bind_actions` raises `KeyError` for an action that has no handler.
 

@@ -24,6 +24,12 @@ from . import jsrc_line, messages as msgs, paths, settings as _settings
 KeySequence = tuple[str, ...]
 Keymap = dict[str, tuple[KeySequence, ...]]
 
+
+class FileKeymap(Keymap):
+    """``named``: the sequences the lines of the file are about."""
+    named: tuple[KeySequence, ...] = ()
+
+
 # Where an action can fire. Screen actions work whatever has the focus; input
 # and ex actions can share keys.
 SCREEN, INPUT, EX = "screen", "input", "ex"
@@ -135,7 +141,7 @@ def bind(keymap: Keymap, sequence: KeySequence, action: str | None) -> Keymap:
 def parse(text: str, path: Path | str) -> tuple[Keymap, list[str]]:
     """The defaults changed by a keys file's ``text``, and one error for each
     line that did not apply."""
-    keymap = default_keymap()
+    keymap, named = default_keymap(), []
     errors: list[str] = []
     for lineno, line in enumerate(text.splitlines(), 1):
         if (parsed := jsrc_line.split_command(line)) is None:
@@ -157,8 +163,11 @@ def parse(text: str, path: Path | str) -> tuple[Keymap, list[str]]:
             error = msgs.KEYS_BAD_KEY.said(key=bad[0])
         else:
             keymap = bind(keymap, tuple(words), action)
+            named.append(tuple(words))
             continue
         errors.append(msgs.SCRIPT_LINE_FAILED.said(path=path, lineno=lineno, error=error))
+    keymap = FileKeymap(keymap)
+    keymap.named = tuple(named)
     return keymap, errors
 
 
