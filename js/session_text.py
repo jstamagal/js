@@ -604,6 +604,8 @@ class _Transcript:
             typed = history_record.author(message) is None and (
                 "<" not in text or not (lines := _lines(text)) or bool(_operator_lines(lines)))
             light["_turn"] = turn = typed and history_record.opens_turn(message)
+            if memory.user_wrote(message) is not None:
+                light["_typed"] = True
             if typed:
                 self.typed.add(number)
                 if None not in (self.by_hand, ts) and ts >= self.by_hand:
@@ -709,6 +711,11 @@ class _Transcript:
         if not after:
             return list(self.entries.values())
         return list(itertools.takewhile(lambda row: row.number > after, reversed(self.entries.values())))[::-1]
+
+    def replayed(self) -> list[int]:
+        """The numbers of the messages the user wrote that are in the history
+        now: before a reset, a rollback or a compaction there are more."""
+        return [light["_entry"] for light in self.replay if "_typed" in light]
 
     def prose(self) -> list[tuple[str, str]]:
         """What the user and the model wrote, as (role, text) in order: no

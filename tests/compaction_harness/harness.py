@@ -13,6 +13,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
+from prompt_toolkit.buffer import Buffer
+from prompt_toolkit.enums import DEFAULT_BUFFER
+from prompt_toolkit.layout import BufferControl, Layout, Window
 from prompt_toolkit.output import DummyOutput
 
 from js import repl
@@ -146,6 +149,7 @@ async def type_line(cfg, messages, line, during=None):
         def __init__(self, on_line, on_eof, on_interrupt):
             self.on_line, self.on_eof, self.on_interrupt = on_line, on_eof, on_interrupt
             self.output = DummyOutput()
+            self.layout = Layout(Window(BufferControl(Buffer(name=DEFAULT_BUFFER))))
             self.exited = False
 
         async def run_async(self):
@@ -155,7 +159,7 @@ async def type_line(cfg, messages, line, during=None):
                 await during(self.on_interrupt, session.idle)
             await session.idle()
             if not self.exited:
-                self.on_eof()
+                await self.on_eof()
 
         def exit(self):
             self.exited = True

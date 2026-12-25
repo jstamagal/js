@@ -54,7 +54,7 @@ def test_model_picker_opens_without_logins(tmp_path: Path):
         _reset_logins()
 
 
-@pytest.mark.parametrize("cancel_key", ["q", "\x1b", "\x03"])
+@pytest.mark.parametrize("cancel_key", ["q", "\x1b", "\x03\x03"])
 def test_model_picker_shows_saved_login_models(tmp_path: Path, cancel_key: str):
     logins.set_config_dir(tmp_path)
     logins.save_login(logins.Login(provider_id="deepseek", provider_api_key="sk-test"))
@@ -287,14 +287,14 @@ def test_keys_typed_after_a_picker_closes_reach_the_app_under_it_and_one_open_en
                 return closed
 
             closed = await opened()
-            pipe.send_text("\x03quit")
+            pipe.send_text("qquit")
             assert await asyncio.wait_for(closed, timeout=10) is None
             await opened()
             host.exit()
             try:
                 await asyncio.wait_for(asyncio.shield(running), timeout=10)
             finally:
-                pipe.send_text("\x03")
+                pipe.send_text("q")
             return line.text
 
     try:

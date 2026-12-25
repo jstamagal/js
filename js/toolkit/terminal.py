@@ -14,6 +14,7 @@ import math
 import os
 import re
 import select
+import signal
 import subprocess
 import tempfile
 import threading
@@ -22,7 +23,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from .. import board, capped_process, jail, paranoid, paths, tool_binaries
+from .. import board, jail, paranoid, paths, tool_binaries
 from . import fs
 from .core import MESSAGE_WAIT_S, Tool, ToolContext
 from .descriptions import load_description
@@ -54,7 +55,7 @@ class _Session:
     next request waits for that and skips its reply."""
 
     def __init__(self, process: subprocess.Popen, command: str, cwd: Path, cols: int, rows: int,
-                 shape: tuple, record: Path, mark: str) -> None:
+                 shape: tuple, record: Path) -> None:
         self.process = process
         self.command = command
         self.cwd = cwd
@@ -63,7 +64,6 @@ class _Session:
         # The jail settings it started under (`jail.shape`).
         self.jail = shape
         self.record = record
-        self.mark = mark
         self.pid = 0
         self.snapshot_n = 0
         self.lock = threading.Lock()
@@ -130,8 +130,8 @@ class _Session:
 
     def close(self) -> None:
         """Stop the program and the engine. A call waiting on the session
-        holds its lock, and the engine is still at one a call left; then both
-        are killed."""
+        holds its lock, and the engine is still at one a call left; then the
+        engine is killed and the program's group with it."""
         if self.process.poll() is None and not self._owed and self.lock.acquire(timeout=0.5):
             try:
                 self._ask({"stop": {}}, 5)
@@ -148,8 +148,13 @@ class _Session:
             self.process.wait(timeout=5)
         except subprocess.TimeoutExpired:
             pass
-        # The engine stops the program before it exits, not what left its session.
-        capped_process.end(lambda: capped_process.marked(self.mark))
+        # The engine stops the program before it exits; when it was killed
+        # instead, the session's group goes too. Never group 0 or js's own.
+        if self.pid > 1 and self.pid != os.getpgrp():
+            try:
+                os.killpg(self.pid, signal.SIGKILL)
+            except OSError:
+                pass
         for pipe in (self.process.stdin, self.process.stdout):
             try:
                 pipe.close()
@@ -257,7 +262,6 @@ def _start(context: ToolContext, sessions: dict[str, _Session], session: str, co
     env.update(board.tool_env(getattr(context, "seat", None)))
     argv = jail.wrap([shell, "-c", command], context, cwd=workdir, env=env, extra_ro=(Path(shell),),
                      tty=True)
-    env, mark = capped_process.with_mark(env)
     recordings = paths.terminal_snapshots_dir(context.chat_dir)
     recordings.mkdir(parents=True, exist_ok=True)
     record = Path(tempfile.mkdtemp(prefix=f"{_file_name(session)}-", dir=recordings))
@@ -266,10 +270,9 @@ def _start(context: ToolContext, sessions: dict[str, _Session], session: str, co
             # Its own session: ^C at js's terminal is not for the engine.
             process = subprocess.Popen([engine], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                        stderr=log, start_new_session=True)
-        capped_process.put_mark(process.pid, mark)
     except OSError as exc:
         return f"ERROR: could not start the terminal engine: {type(exc).__name__}: {exc}"
-    state = _Session(process, command, workdir, width, height, jail.shape(context), record, mark)
+    state = _Session(process, command, workdir, width, height, jail.shape(context), record)
     request = {"argv": argv, "command": command, "cwd": str(workdir), "env": env, "name": session,
                "cols": width, "rows": height, "dir": str(record), "until": until, "timeout_ms": wait}
     try:

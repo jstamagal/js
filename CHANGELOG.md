@@ -7,7 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 - **Under `js -C DIR` a write that would be lost fails.** `echo hi > ~/notes.txt` said it went well, and the file was gone with its command. It now says `Permission denied`, in the shell, a kernel cell and a terminal alike. Programs still write their caches and state (`~/.cache`, `~/.config`, `~/.npm`, `~/.cargo` and the like) for as long as a command runs.
-- **What a command started ends when js does**, also what moved to a session of its own (`setsid`, a server that went into the background), with and without `-C`, and under `-C` also when js itself is killed. An MCP server takes its helpers with it.
+- **Under `js -C DIR` nothing a command started outlives js**, also what moved to a session of its own (`setsid`, a server that went into the background), and also when js itself is killed. Without `-C` such a program stays, as before.
 - **`js -C` holds in more places.**
   - With your home on `PATH`, a command could list it. A command could also rename a folder above a hidden path such as `~/.config/gh`, and the next command could read it.
   - A command sees and stops only the processes of its own jail, and cannot read the keys in your kernel keyring.
@@ -36,7 +36,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **`/say TEXT` sends your message, `/echo TEXT` prints a line the model does not see**, `/xecho` the same with ircII's flags (`-b` banner, `-w` window, `-e` seconds): typed, in the jsrc and in `/on`.
 
-- **The Python kernel is written new, and the model sees the pictures a cell shows**: a matplotlib figure, a PIL image, `display(...)`, the bytes of an image file. A model that takes no pictures is told so and gets the file's name. Tools, settings and saved functions keep their names. What a cell started ends with js, also when js is killed with `kill -9`. The `kernel` extra needs IPython alone; ipykernel, pyzmq, tornado and eleven more packages are gone.
+- **The Python kernel is written new, and the model sees the pictures a cell shows**: a matplotlib figure, a PIL image, `display(...)`, the bytes of an image file. A model that takes no pictures is told so and gets the file's name. Tools, settings and saved functions keep their names. The kernel ends with js, also when js is killed with `kill -9`; what a cell started with `nohup` or `setsid` stays. The `kernel` extra needs IPython alone; ipykernel, pyzmq, tornado and eleven more packages are gone.
 - **In an editor, a prompt sent while a command or a cell runs is answered at once**, and `/stats` and js's other commands leave the command alone.
 - **`js -p "/skill NAME ..."` and `js -p "/COMMAND ..."` send the skill's or the command file's text**, as the REPL does; js sent the line itself. They work in a subagent's window too.
 - **The prompt history keeps no key**: a command with a key, a login's header or a password in a URL is left out, whatever the command. Long model names, folders and digests stay.

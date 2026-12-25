@@ -13,7 +13,7 @@ from typing import Any
 
 import httpx2
 
-from ..capped_process import _signal_tree, put_mark, with_mark
+from ..capped_process import _signal_tree, session_members
 from .client import LATEST_PROTOCOL_VERSION, TransportError
 
 # Takes a server's command line and its configured environment values and
@@ -60,7 +60,6 @@ class StdioTransport:
         self.protocol_version = LATEST_PROTOCOL_VERSION
         # The server's process, once it is started.
         self.process: asyncio.subprocess.Process | None = None
-        self._mark = ""
         self._command = command
         self._args = tuple(args)
         self._env = dict(env or {})
@@ -81,7 +80,6 @@ class StdioTransport:
                 raise self._error("is closed")
             if self.process is None:
                 argv, env, cwd = self._launch([self._command, *self._args], dict(self._env))
-                env, self._mark = with_mark(env)
                 try:
                     self.process = await asyncio.create_subprocess_exec(
                         *argv, env=env, cwd=cwd, start_new_session=True, limit=_LINE_MAX,
@@ -89,7 +87,6 @@ class StdioTransport:
                 except (OSError, ValueError) as exc:
                     reason = getattr(exc, "strerror", None) or str(exc) or type(exc).__name__
                     raise self._error(f"could not be started: {reason}") from None
-                put_mark(self.process.pid, self._mark)
                 self._stderr_task = asyncio.create_task(self._drain(self.process.stderr), name="mcp-stdio-stderr")
             return self.process
 
@@ -126,8 +123,8 @@ class StdioTransport:
     async def close(self) -> None:
         """Stop the server: its stdin closes and it has ``close_timeout``
         seconds to exit, then SIGTERM and ``terminate_timeout`` more. Then, or
-        at once when this is cancelled, what is left of it, helpers it started
-        included, is killed."""
+        at once when this is cancelled, what is left of its session, helpers
+        it started included, is killed."""
         async with self._process_lock:
             self._closed = True
             process = self.process
@@ -143,7 +140,8 @@ class StdioTransport:
                         process.terminate()
                     await self._exits(process, self._terminate_timeout)
             finally:
-                _signal_tree(process._transport.get_extra_info("subprocess"), self._mark)
+                if process.returncode is None or session_members(process.pid):
+                    _signal_tree(process._transport.get_extra_info("subprocess"))
                 # close() polls a process still running, and asyncio complains when that takes its exit status.
                 await self._exits(process, 1)
                 # A helper that left the session can still hold the pipes.
