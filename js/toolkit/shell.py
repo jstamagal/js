@@ -211,7 +211,7 @@ def _job_output(job: _ShellJob, context: Any, frame: str, *, since_last: bool) -
     shows its head and tail with a marker naming the bytes between them and
     the file holding the whole output. With it, when it was cut, the whole
     output, read back from memory or the spill file, for the operator
-    (`Stored` when that file has it); else None."""
+    (`Stored` when a file in the chat has it); else None."""
     stream = job.process.stream("stdout")
     total = stream.total
     start = job.delivered if since_last else 0
@@ -236,7 +236,8 @@ def _job_output(job: _ShellJob, context: Any, frame: str, *, since_last: bool) -
     if excerpt.omitted is None:
         return rendered, None
     whole = _clean(stream.read(start, total), job.keep_ansi)
-    if excerpt.path is not None:
+    # The scratch directory of an unsaved chat is swept while its window is open.
+    if excerpt.path is not None and context.chat_dir in excerpt.path.parents:
         whole = Stored(whole)
         whole.again = functools.partial(_stored_output, excerpt.path, start, total, job.keep_ansi)
     return rendered, whole
