@@ -190,8 +190,7 @@ first file call. It opens nothing but a descriptor js hands it.
 pins the commit) built without its MCP server: a program on a PTY, Ghostty's
 VT core (libghostty-vt, built with the Zig 0.15.2 `scripts/ghostty-zig.sh`
 provides), kernel-judged settle waits and a PNG renderer. js starts one per
-session, which ends all its program started when js closes its stdin or dies,
-and speaks JSON lines to it (`rust/term/README.md`); under `-C` the
+session and speaks JSON lines to it (`rust/term/README.md`); under `-C` the
 argv it hands the engine is already the jail's.
 
 `rust/sessions` is the `js-sessions` binary: the session picker and catalog. Python still owns the session files and their parse;

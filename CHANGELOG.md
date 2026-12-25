@@ -67,8 +67,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **`grok_search` works through any login that lists `GROK_SEARCH_MODEL`**, not only one named `cpa`; when none does, js says so once as it starts. The model is `grok-4.7`, so with a login that lists it there is nothing to set. xAI's own paid API is asked only for a model you write as `xai/MODEL`. When that is the only login you have for it, the line at the start says so: `xAI's own API is asked only for a model written xai/MODEL`. Its errors name what broke: the proxy, the Grok login or the model.
 - **`docs_search` is now `context7`**: change it in your agent.yaml files. It finds a library by its whole id too, like `vercel/next.js`.
 - **`terminal_session` and `terminal_snapshot` are now one tool, `ptyd`**: change them in your agent.yaml files.
+  - With an MCP server called `ptyd`, `ptyd` in a tool list now means js's own tool; the server is `ptyd__*` there.
   - Its screenshots are beside the session's recording, so two agents' sessions of one name no longer share files.
-  - Stopping a session ends everything its program started, also what went into the background.
   - `/jobs` lists the programs in the agent's terminals, `/cancel NAME` stops one, and `/new` ends them.
   - What is wrong in an agent's tool list is said in the window too; its screen covered that before.
 - With no model set, js says so as it starts, and how to pick one.

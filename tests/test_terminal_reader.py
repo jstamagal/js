@@ -36,18 +36,6 @@ def _gone(pid, within=5.0):
     return not _alive(pid)
 
 
-# A program with a child in a process group of its own, one in a session of its
-# own, and a daemon: their pids are in the file "pids".
-_FAMILY = ("(timeout 60 sleep 60 & echo $! >> pids); setsid sleep 60 & echo $! >> pids; "
-           "setsid -f sh -c 'echo $$ >> pids; exec sleep 60'; echo $$ >> pids; echo READY; sleep 60")
-
-
-def _family(tmp_path):
-    pids = [int(pid) for pid in (tmp_path / "pids").read_text().split()]
-    assert len(pids) == 4
-    return pids
-
-
 def test_exit_keeps_the_final_screen_and_says_how_it_ended(tmp_path):
     context = ToolContext(cwd=tmp_path)
     command = _command("import os,time; os.write(1,b'OK \\xe2\\x82'); time.sleep(.05); os.write(1,b'\\xac DONE')")
@@ -84,10 +72,10 @@ def test_flood_finishes_between_tool_calls(tmp_path):
 def test_the_program_and_engine_stop_with_the_session(tmp_path, action):
     context = ToolContext(cwd=tmp_path)
     try:
-        terminal.ptyd("start", command=_FAMILY, until={"regex": "^READY"}, context=context)
+        terminal.ptyd("start", command="sleep 60", timeout_ms=0, context=context)
         state = context.terminal_sessions["main"]
-        engine, programs = state.process, _family(tmp_path)
-        assert all(map(_alive, programs))
+        engine, program = state.process, state.pid
+        assert _alive(program)
         if action == "stop":
             assert not terminal.ptyd("stop", context=context).startswith("ERROR")
         elif action == "replace":
@@ -98,27 +86,27 @@ def test_the_program_and_engine_stop_with_the_session(tmp_path, action):
             state.jail = ("different",)
             assert terminal.ptyd("view", context=context).startswith("ERROR:")
         assert engine.poll() is not None
-        assert not [pid for pid in programs if _alive(pid)]
+        assert _gone(program)
     finally:
         terminal.close_terminal_sessions(context)
 
 
 def test_the_program_stops_when_js_dies(tmp_path):
-    """js killed outright, a call waiting on the program, closes the engine's
-    stdin; the engine takes all that runs below it along."""
+    """js killed outright closes the engine's stdin; the engine stops the
+    program on its way out."""
     script = f"""
-import os, threading
+import os, sys
 from pathlib import Path
 from js.toolkit.core import ToolContext
 from js.toolkit import terminal
 context = ToolContext(cwd=Path({str(tmp_path)!r}))
-terminal.ptyd("start", command={_FAMILY!r}, until={{"regex": "^READY"}}, context=context)
-threading.Timer(0.5, os.kill, (os.getpid(), 9)).start()
-terminal.ptyd("do", until={{"text": "never shown"}}, timeout_ms=60000, context=context)
+terminal.ptyd("start", command="sleep 60", timeout_ms=0, context=context)
+print(context.terminal_sessions["main"].pid, flush=True)
+os.kill(os.getpid(), 9)
 """
-    done = subprocess.run([sys.executable, "-c", script], timeout=60)
-    assert done.returncode == -9
-    assert not [pid for pid in _family(tmp_path) if not _gone(pid)]
+    done = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=60)
+    program = int(done.stdout.split()[0])
+    assert _gone(program)
 
 
 def test_a_dead_engine_ends_the_session_with_an_error(tmp_path):

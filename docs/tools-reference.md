@@ -421,7 +421,8 @@ Parameters:
   - `view`: show the screen now.
   - `screenshot`: draw the screen as a PNG with a real font: colours, bold,
     underline, wide characters and the cursor (a yellow box).
-  - `stop`: end the program and everything it started, daemons too.
+  - `stop`: end the program. What it left in the background with `nohup` or
+    `setsid`, and a daemon, goes on, except under `-C`.
   - `list`: the running sessions.
 - `session`: name, default `main`.
 - `command`, `cwd`, `cols`, `rows`: for `start`. Unset, the size is the

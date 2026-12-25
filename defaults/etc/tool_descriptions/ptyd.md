@@ -13,7 +13,7 @@ its screen as text or as a picture.
 - `view` shows the screen now, without waiting.
 - `screenshot` returns the screen as a PNG, for colour, layout, borders and
   clipping. It does not wait either.
-- `stop` ends the program and everything it started, daemons too.
+- `stop` ends the program.
 - `list` names the running sessions and what each is doing.
 
 `start` and `do` wait until the program settles: no output for a moment, and

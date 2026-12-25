@@ -87,7 +87,7 @@
 | `do` | `actions`, `until`, `timeout_ms`, `view` (`diff`, `full`, `none`) | send the steps, wait, show what changed; without `actions` it only waits |
 | `view` | `view` (`full`, `diff`, `scrollback` with `search`) | show the screen now |
 | `screenshot` | `path` (`.png`) | draw the screen (no Pillow), returned as an image when the model has vision |
-| `stop` | | end the program and all it started |
+| `stop` | | end the program |
 | `list` | | the running sessions |
 
 - `session` defaults to `main`. An argument the action does not take is an error.
@@ -99,7 +99,7 @@
 - Outside the jail it inherits **all** of js's environment (`TERMINAL_ENVIRONMENT_INHERIT` on; off keeps it to `SHELL_ENV_KEEP`), and `tools/bin` is not prepended. In the jail it gets all of it too with `PARANOID_MODE off`, and only `SHELL_ENV_KEEP` with it on (`JAIL_ENV` added only with it off); a session started under other jail settings or another `PARANOID_MODE` is stopped at its next call.
 - The result is text: a status line (`[name] fg PROGRAM (pid N) · COLSxROWS · cursor R,C · modes · why the wait ended`), numbered rows, `highlights` and `styles`.
 - The recording, the engine's log and the screenshots (`screen-NNN.png`) of a session are in `<chat>/probes/terminal/<session>-*/`; a run that saves no chat has them in `var/lib/probes/terminal/`, under `-C` in the jail's private directory. The jail shows them read-only.
-- **The end of a session.** `js-term` is the subreaper of all the program starts, daemons too. When its stdin closes, it sends all of them SIGHUP, and SIGKILL 0.3 s later. `stop`, `/cancel NAME`, `/new`, the end of a subagent's turn and js's own death by any signal all close it. Sessions outlive a `/compact`; they do not outlive js, so a resumed chat has none, and under `-p` and `js acp`, where each prompt is a js of its own, they end with the answer.
+- **The end of a session.** `js-term` ends the program (SIGHUP, and SIGKILL 0.3 s later, to its process group and the foreground one) when its stdin closes: `stop`, `/cancel NAME`, `/new`, the end of a subagent's turn and the end of js all do that. What it left in the background with `nohup` or `setsid`, and a daemon, goes on, except under `-C`. Sessions outlive a `/compact`; they do not outlive js, so a resumed chat has none, and under `-p` and `js acp`, where each prompt is a js of its own, they end with the answer.
 - A missing engine is an error naming `just install`.
 
 ## fetch (`js/toolkit/fetch.py`)

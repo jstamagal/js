@@ -17,6 +17,7 @@ import os
 import re
 import select
 import shutil
+import signal
 import subprocess
 import tempfile
 import threading
@@ -26,7 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import board, jail, paranoid, paths, tool_binaries
-from ..capped_process import descendants, kill_pids, session_members
+from ..capped_process import descendants
 from . import fs
 from .core import MESSAGE_WAIT_S, Tool, ToolContext
 from .descriptions import load_description, load_parameter_description
@@ -138,29 +139,34 @@ class _Session:
         return reply["text"]
 
     def running(self) -> bool:
-        """Whether the program or anything it started still runs. The engine
-        is two processes: the one js started and its child."""
-        return len(descendants(self.process.pid)) > 1
+        return bool(descendants(self.process.pid))
 
     def hang_up(self) -> None:
-        """Tell the engine to end, and with it all that runs below it; a call
-        that waits on the session ends too. js dying closes the pipe as well."""
-        with contextlib.suppress(OSError):
-            self.process.stdin.close()
+        """End the engine, which ends the program first. One that waits, for a call
+        or after one that left, reads nothing until then, so it is killed."""
+        if self.lock.acquire(timeout=0.5):
+            try:
+                if not self._owed:
+                    with contextlib.suppress(OSError):
+                        self.process.stdin.close()
+                    return
+            finally:
+                self.lock.release()
+        # Until `start` is answered only /proc knows the program.
+        self.pid = self.pid or next((pid for pid, _ in descendants(self.process.pid)), 0)
+        self.process.kill()
 
     def close(self) -> None:
-        """End the program, everything it started, and the engine."""
         self.hang_up()
-        left: list[int] = []
         try:
             self.process.wait(timeout=_END_S)
         except subprocess.TimeoutExpired:
-            left = [pid for pid, _ in descendants(self.process.pid)]
             self.process.kill()
             self.process.wait()
-        if self.process.returncode < 0 and self.pid:
-            # Killed, it ended nothing below it.
-            kill_pids([*left, *session_members(self.pid)])
+        # Killed, the engine ended nothing itself.
+        if self.process.returncode and self.pid > 1:
+            with contextlib.suppress(OSError):
+                os.killpg(self.pid, signal.SIGKILL)
         with self.lock:
             self.process.stdout.close()
 
