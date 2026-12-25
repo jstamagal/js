@@ -401,6 +401,16 @@ def test_a_jailed_save_goes_to_the_jails_own_toolbox(jailed):
     assert {"everywhere", "of_the_project"} <= set(tbmod.discover(jailed))
 
 
+def test_a_jailed_save_writes_through_no_link(jailed, tmp_path):
+    _save(jailed, "first")
+    outside = tmp_path / "outside.py"
+    (tbmod.discover(jailed)["first"].path.parent / "planted.py").symlink_to(outside)
+
+    _save(jailed, "planted")
+
+    assert not outside.exists()
+
+
 def test_a_jailed_save_never_changes_a_tool_outside_the_jail(jailed):
     originals = {name: tbmod.discover(jailed)[name].path.read_text() for name in ("everywhere", "of_the_project")}
     for name in originals:

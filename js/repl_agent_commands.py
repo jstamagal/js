@@ -32,6 +32,7 @@ from . import (
     screen,
     session_catalog,
     session_store,
+    settings_file,
     skill_picker,
     snippets,
     supervisor,
@@ -412,7 +413,7 @@ def _description_edited(name: str, target: Path, before: str, state: ReplState, 
         rejected = target.with_name(f"{target.name}.rejected")
         try:
             shutil.copyfile(target, rejected)
-            target.write_text(before, encoding="utf-8")
+            settings_file.write_text(target, before)
         except OSError as failed:
             msgs.say(msgs.FAILED, error=failed)
         reload_descriptions()

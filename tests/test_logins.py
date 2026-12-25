@@ -129,6 +129,20 @@ def test_save_login_writes_private_file_mode(tmp_logins_dir):
     mode = logins.login_path().stat().st_mode & 0o777
     assert mode == 0o600
 
+
+def test_a_linked_login_store_stays_a_link_and_is_closed_to_others(tmp_logins_dir):
+    kept = tmp_logins_dir / "dotfiles" / "logins.toml"
+    kept.parent.mkdir()
+    kept.write_text('[box]\nprovider_api_key = "old"\n')
+    kept.chmod(0o644)
+    link = tmp_logins_dir / "logins.toml"
+    link.symlink_to(kept)
+
+    logins.save_login(logins.Login(provider_id="box", provider_api_key="new"))
+
+    assert link.is_symlink() and tomllib.loads(kept.read_text())["box"]["provider_api_key"] == "new"
+    assert kept.stat().st_mode & 0o777 == 0o600
+
 def test_save_login_updates_existing(tmp_logins_dir):
     logins.save_login(logins.Login(provider_id="x", provider_api_key="old"))
     logins.save_login(logins.Login(provider_id="x", provider_api_key="new"))

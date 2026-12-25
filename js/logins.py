@@ -32,6 +32,7 @@ from . import (
     paths,
     providers,
     served_limits,
+    settings_file,
 )
 
 _CONFIG_DIR_OVERRIDE: Path | None = None
@@ -243,15 +244,11 @@ def _ensure_config_dir() -> None:
 
 
 def _write_logins_toml(data: dict[str, dict[str, Any]]) -> None:
-    """Write logins.toml atomically: temp file in the same dir, then rename.
-
-    The old O_TRUNC-in-place write left a window where a crash/Ctrl-C mid-dump
-    truncated the real file; os.replace() is atomic on the same filesystem so
-    readers only ever see the old file or the fully-written new one.
-    """
-    _ensure_config_dir()
+    """Replace logins.toml. It holds keys: a file made by hand is closed to others."""
     path = _logins_path()
-    atomic.write(path, tomli_w.dumps(data).encode("utf-8"), mode=0o600)
+    if path.exists():
+        path.chmod(0o600)
+    settings_file.write_text(path, tomli_w.dumps(data))
 
 
 _STR_FIELDS = (
