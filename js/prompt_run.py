@@ -580,4 +580,5 @@ async def _stop_subagents(owner: str, running: list[asyncio.Task]) -> None:
 
 def _say_board(root: Path) -> None:
     """A `--debug` run's line, at its first subagent: how to follow the board."""
-    msgs.say(msgs.BOARD_FOLLOW, room=root.name, log=settings_file.shown(board.log_file()))
+    display_mod.between_answers(lambda: msgs.say(
+        msgs.BOARD_FOLLOW, room=root.name, log=settings_file.shown(board.log_file())))

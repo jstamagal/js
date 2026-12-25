@@ -42,7 +42,8 @@ def draw(line: str, *, debug: bool = False, fallback: bool = False) -> None:
         with contextlib.suppress(Exception):  # a display failure never fails the request
             installed_sink(_net_line(line))
     elif fallback:
-        print(msgs.for_stream(_net_line(line), sys.stderr), file=sys.stderr, flush=True)
+        shown = msgs.for_stream(_net_line(line), sys.stderr)
+        display.between_answers(lambda: print(shown, file=sys.stderr, flush=True))
 
 
 # The line of the wait being counted, from its seconds; None when none.

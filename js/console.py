@@ -486,7 +486,8 @@ class ConsoleSink:
                 self._say_retry(label, msgs.NET_RETRY_RECOVERED.said(count=repeated[1]))
         said = call_stats_fields(**fields)
         if said is not None:
-            msgs.say(msgs.CALL_STATS, flush=True, **said)
+            show = functools.partial(msgs.say, msgs.CALL_STATS, flush=True, **said)
+            display.between_answers(show) if label else show()
 
     def _on_notice(self, *, message: msgs.Message, fields: dict, stderr: bool, flush: bool) -> None:
         msgs.say(message, file=sys.stderr if stderr else None, flush=flush, **fields)
@@ -558,7 +559,7 @@ class ConsoleSink:
         until it ends as ``outcome``."""
         pane = getattr(self._telemetry, "pane", None)
         if pane is None:
-            msgs.say(message, file=sys.stderr, flush=True, **said)
+            display.between_answers(functools.partial(msgs.say, message, file=sys.stderr, flush=True, **said))
             return
         over = text_layout.cells(message.words(**said)) + 4 - text_layout.block_width()
         if over > 0:
