@@ -101,8 +101,8 @@ def _bench_row_line(row: dict, label: str) -> msgs.Said:
     if not row.get("ok"):
         return msgs.BENCH_FAILED.said(name=label, error=row.get("error") or "failed")
     ttft = f"{row['ttft_s'] * 1000:.0f}ms" if row.get("ttft_s") is not None else "—"
-    return msgs.BENCH_ROW.said(name=label, tokens=row.get("output_tokens", 0),
-                               tps=row.get("tok_per_s", 0.0), ttft=ttft, wall=row.get("wall_s") or 0.0)
+    tps = f"{row['tok_per_s']:.1f}" if row.get("tok_per_s") else "—"
+    return msgs.BENCH_ROW.said(name=label, tokens=row.get("output_tokens") or "—", tps=tps, ttft=ttft, wall=row.get("wall_s") or 0.0)
 
 
 # --- Selectors -----------------------------------------------------------------

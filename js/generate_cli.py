@@ -7,6 +7,7 @@ import json
 import math
 import shutil
 import sys
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -207,7 +208,11 @@ def _asked(client, endpoint, req, a, values):
                 from . import provider_errors
 
                 provider_errors.refuse_limited(a.route.provider_id, a.route.base_url, a.route.model)
-            return endpoint.execute(client, req or endpoint.prepare(a), a)
+            req, began = req or endpoint.prepare(a), time.perf_counter()
+            try:
+                return endpoint.execute(client, req, a)
+            finally:
+                a.seconds = time.perf_counter() - began
         except Exception as exc:
             # An OSError is a picture or a file here, whichever model is asked.
             if (a.made or a.resume or a.network.aborted.is_set()
