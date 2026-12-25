@@ -7,6 +7,7 @@ asked for it."""
 from __future__ import annotations
 
 import shutil
+import time
 
 import pytest
 
@@ -62,8 +63,8 @@ def test_the_login_profile_sets_path_and_the_managed_directory_stays_first(tmp_p
 
 
 @needs_bash
-def test_a_command_has_all_the_profile_sets_and_sees_it_change(tmp_path, monkeypatch):
-    monkeypatch.setenv("HOME", str(tmp_path))
+def test_a_command_has_all_the_profile_sets_and_sees_it_change(tmp_path, monkeypatch, system_profile):
+    system_profile("export SYSTEM=1")
     (tmp_path / ".bash_profile").write_text('. ~/.more\n')
     (tmp_path / ".more").write_text("""
 shopt -s extglob expand_aliases
@@ -82,16 +83,69 @@ greet() { echo "${1/+(l)/L} ${#list[@]}"; }
     assert _output(shell.shell("greet", context=context)) == "changed\n"
 
 
-@needs_bash
-def test_a_command_handed_the_system_profile_has_what_one_that_reads_it_has(tmp_path, monkeypatch):
+@pytest.fixture
+def system_profile(tmp_path, monkeypatch):
+    """Writes an /etc/profile that bash commands are handed as soon as js can."""
+    def write(text):
+        (tmp_path / "profile").write_text(text)
+        time.sleep(0.05)  # what changed while it was read is read once more
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(login_shell, "_PROFILE", str(tmp_path / "profile"))
+    monkeypatch.setattr(login_shell, "_PLAIN", 0)
+    monkeypatch.setattr(login_shell, "_DEAR", 0)
+    monkeypatch.setattr(login_shell, "_starts", {})
+    return write
+
+
+@needs_bash
+def test_a_command_handed_the_system_profile_has_what_one_that_reads_it_has(tmp_path, system_profile):
+    system_profile("""
+export BASH_COMPLETION_USER_DIR=/opt/comp EPOCHS=3 MULTI=$'a\ndeclare -x FAKE="1"'; BASH_IT=/opt/it
+declare -A MAP=([a]="x y"); readonly TMOUT=900; unset GONE; umask 027; set -o pipefail; shopt -s extglob
+greet() { echo "${1/+(l)/L}"; }; alias ll='ls -l'; trap 'echo bye' USR1; complete -W 'a b' foo; enable -n test
+""")
     context = ToolContext(cwd=tmp_path, shell_program="bash", max_bash_output_bytes=1 << 20)
-    command = "env -u _ | sort; declare -f; declare -F; alias; shopt -p; set +o; umask; trap -p; ulimit -a; pwd"
+    command = ("env -u _ | sort; declare -p BASH_IT MAP TMOUT MULTI; declare -f; declare -F; alias; shopt -p; set +o; "
+               "umask; trap -p; ulimit -a; pwd; complete -p; enable -n")
 
-    handed = [_output(shell.shell(command, context=context)) for _ in range(4)][-1]
-    monkeypatch.setattr(login_shell, "start", lambda argv, env: None)
+    read, _, handed = [_output(shell.shell(command, context=context)) for _ in range(3)]
 
-    assert handed == _output(shell.shell(command, context=context))
+    assert [start.handed for start in login_shell._starts.values()] == [True]
+    assert handed == read
+
+
+@needs_bash
+def test_a_file_the_system_profile_finds_by_a_listing_is_seen_by_the_next_command(tmp_path, system_profile):
+    (tmp_path / "parts").mkdir()
+    system_profile(f'for part in $(ls {tmp_path}/parts); do . {tmp_path}/parts/$part; done')
+    context = ToolContext(cwd=tmp_path, shell_program="bash")
+
+    for _ in range(3):
+        shell.shell("true", context=context)
+    shell.shell("echo NEW=1 > parts/new.sh", context=context)
+
+    assert _output(shell.shell("echo $NEW", context=context)) == "1\n"
+
+
+@needs_bash
+@pytest.mark.parametrize("line", [
+    'for part in "$HOME"/parts/*.sh; do . "$part"; done',
+    "D=$HOME; read V < $D/value",
+    'cd "$HOME"; [ -d late ] && L=1; cd - >/dev/null',
+    'date > "$HOME/.last"',
+    'case $- in *x*) set +x; echo silenced >&2; set -x;; esac',
+])
+def test_every_command_reads_a_system_profile_that_js_cannot_follow(tmp_path, system_profile, line):
+    (tmp_path / "parts").mkdir()
+    (tmp_path / "parts" / "a.sh").touch()
+    (tmp_path / "value").write_text("1\n")
+    system_profile(line)
+    context = ToolContext(cwd=tmp_path, shell_program="bash")
+
+    results = [_output(shell.shell("echo hi", context=context)) for _ in range(2)]
+
+    assert results == ["hi\n"] * 2
+    assert list(login_shell._starts.values()) == [-1]
 
 
 @pytest.mark.parametrize("program", [p for p in ("bash", "zsh", "/bin/sh") if shutil.which(p)])

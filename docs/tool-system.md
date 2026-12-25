@@ -487,14 +487,16 @@ supports:
 `shell` runs the `SHELL_PROGRAM` setting:
 
 - `bash -l -c` by default and `zsh -l -o nonomatch -c` for zsh: login shells,
-  so the profile's PATH (ROCm, nix, pnpm) is there. What `/etc/profile` sets
-  is taken from the first two commands, whose shells also write down what it
-  did, and handed to later ones, which run as `bash --noprofile -l -c`
-  (`js/toolkit/login_shell.py`). They read it anew when a file or directory it
-  or its scripts name changes; what a program they start prints is held until
-  then. One that prints, changes the directory or a limit, or goes another way
-  each time is read by every command, and so are `~/.bash_profile`,
-  `~/.bash_login`, `~/.profile` and `BASH_ENV`. With `SHELL_MANAGED_PATH`
+  so the profile's PATH (ROCm, nix, pnpm) is there. Where `/etc/profile`
+  starts many programs, the fourth and fifth command write down what it makes
+  of a shell, and later ones are handed that and run as
+  `bash --noprofile -l -c` (`js/toolkit/login_shell.py`). It is read anew when
+  a file or directory it or its scripts look at changes; what a program they
+  start finds out elsewhere is held until then. Every command reads one that
+  is cheap, prints, writes files, changes the directory or a limit, comes out
+  another way each time, or looks where js cannot follow (a path in a variable
+  after a `<` or with a glob, a relative path, tracing). `~/.bash_profile`,
+  `~/.bash_login`, `~/.profile` and `BASH_ENV` are read by every command. With `SHELL_MANAGED_PATH`
   on, `tools/bin` is put back first after the profile. Other shells run with
   `-c` alone.
 - A pipeline exits with its last stage, as in a terminal.
