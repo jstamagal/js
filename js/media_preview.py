@@ -29,6 +29,7 @@ import subprocess
 import sys
 import termios
 import threading
+import zlib
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -70,14 +71,11 @@ _QUIET = ("--probe=off", "--polite=on", "--relative=off", "--optimize=0", "--ani
 _CELL = (10, 20)
 
 _lock = threading.Lock()
-# Each picture made, by (way, path, mtime, size, columns, rows): the escape
-# that sends it to the terminal (kitty's image, the sixel; "" for symbols) and
-# its rows of text.
-_made: dict[tuple, tuple[str, list[str]]] = {}
-# The kitty images already sent to the terminal; each sixel picture's escape
-# and rows, by its number.
-_sent: set[str] = set()
-_sixels: dict[int, tuple[str, int]] = {}
+# The rows of text of each picture on the screen, by (way, path, mtime, size,
+# columns, rows).
+_made: dict[tuple, list[str]] = {}
+# Each sixel picture's escape, compressed, and its rows, by its number.
+_sixels: dict[int, tuple[bytes, int]] = {}
 _next_id = random.randrange(0x100000, 0xF00000)
 
 # Where an escape the screen does not draw goes to the terminal; the screen
@@ -243,12 +241,12 @@ def sixel_marks(fragments: list[tuple[str, str]]) -> list[tuple[int, int, int]]:
 
 def sixel(number: int) -> str:
     """The sixel escape of picture ``number``; "" for none."""
-    return _sixels.get(number, ("", 0))[0]
+    return zlib.decompress(_sixels[number][0]).decode() if number in _sixels else ""
 
 
 def sixel_rows(number: int) -> int:
     """The rows sixel picture ``number`` takes on the screen."""
-    return _sixels.get(number, ("", 0))[1]
+    return _sixels[number][1] if number in _sixels else 0
 
 
 def has_sixels() -> bool:
@@ -264,7 +262,7 @@ def _sixel(path: str, columns: int, rows: int) -> tuple[str, list[str]] | None:
     if text is None or len(_sixels) >= 0xFFFF:
         return None
     number = len(_sixels) + 1
-    _sixels[number] = (text, high)
+    _sixels[number] = zlib.compress(text.encode()), high
     # Each row blank and hidden, its colour the picture's number and the row's.
     return text, [f"\x1b[8;38;2;{number >> 8};{number & 255};{row}m{' ' * wide}\x1b[0m" for row in range(high)]
 
@@ -292,23 +290,10 @@ _MAKERS = {"kitty": _kitty, "sixel": _sixel, "symbols": _symbols}
 
 def _picture(drawn: str, path: str, columns: int, rows: int) -> tuple[str, list[str]] | None:
     """The picture of ``path`` drawn ``drawn`` way in at most ``columns`` by
-    ``rows`` cells: the escape that sends it to the terminal ("" for none) and
-    its rows of text. Made once for each file as it stands."""
-    try:
-        status = os.stat(path)
-    except OSError:
-        return None
+    ``rows`` cells: the escape that sends it to the terminal ("" for symbols)
+    and its rows of text."""
     columns, rows = min(columns, len(DIACRITICS)), min(rows, len(DIACRITICS))
-    if columns < 1 or rows < 1:
-        return None
-    key = (drawn, path, status.st_mtime_ns, status.st_size, columns, rows)
-    with _lock:
-        if key not in _made:
-            made = _MAKERS[drawn](path, columns, rows)
-            if made is None:
-                return None
-            _made[key] = made
-        return _made[key]
+    return _MAKERS[drawn](path, columns, rows) if columns > 0 and rows > 0 else None
 
 
 def screen_rows(path: str, columns: int, rows: int, drawn: str) -> list[str]:
@@ -317,17 +302,23 @@ def screen_rows(path: str, columns: int, rows: int, drawn: str) -> list[str]:
     image goes to the terminal the screen bound (`bind_terminal`) the first
     time; with none bound it is drawn in symbols. A sixel's rows are blank:
     the screen draws it over them (`sixel_marks`). [] when there is no
-    picture."""
+    picture. Made once for each file as it stands."""
     if drawn == "kitty" and _terminal is None:
         drawn = "symbols"
-    picture = _picture(drawn, path, columns, rows)
-    if picture is None:
+    try:
+        status = os.stat(path)
+    except OSError:
         return []
-    send, lines = picture
-    if drawn == "kitty" and send not in _sent:
-        _sent.add(send)
-        _terminal(send)  # type: ignore[misc]
-    return lines
+    key = (drawn, path, status.st_mtime_ns, status.st_size, columns, rows)
+    with _lock:
+        if key not in _made:
+            picture = _picture(drawn, path, columns, rows)
+            if picture is None:
+                return []
+            send, _made[key] = picture
+            if drawn == "kitty":
+                _terminal(send)  # type: ignore[misc]
+        return _made[key]
 
 
 def show(path: str, columns: int, rows: int, drawn: str, write: Callable[[str], None]) -> None:

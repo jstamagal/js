@@ -14,6 +14,7 @@ prompt cache as broken.
 from __future__ import annotations
 
 import asyncio
+import functools
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -40,6 +41,27 @@ def last_user_message_index(messages: list[dict]) -> int | None:
     return next((idx for idx in reversed(range(len(messages))) if history_record.opens_turn(messages[idx])), None)
 
 
+def _render_history(system: str, records: list[dict], *, provider_id: str | None, model: str, vision: bool,
+                    tool_aliases: Mapping[str, str]) -> list[Any]:
+    messages = history_record.history_to_ai_messages(system, records, provider_id=provider_id, model_id=model, vision=vision)
+    return [_public_tool_names(message, tool_aliases) for message in messages] if tool_aliases else messages
+
+
+def _public_tool_names(message: Any, tool_aliases: Mapping[str, str]) -> Any:
+    if message.role not in {"assistant", "tool"}:
+        return message
+    parts = []
+    changed = False
+    for part in message.parts:
+        if isinstance(part, (ToolCallPart, ToolResultPart)):
+            public = tool_aliases.get(part.tool_name, part.tool_name)
+            if public != part.tool_name:
+                part = part.model_copy(update={"tool_name": public})
+                changed = True
+        parts.append(part)
+    return message.model_copy(update={"parts": parts}) if changed else message
+
+
 class TurnConvo:
     """``ai`` is the SDK form of ``messages`` for one turn, built when it is
     first asked for. A rewrite of the history replaces ``ai`` with a new list,
@@ -50,10 +72,9 @@ class TurnConvo:
                  vision: bool = False, tool_aliases: Mapping[str, str] | None = None):
         self.system = system
         self.messages = messages
-        self._provider_id = provider_id
-        self._model = model
         self.vision = vision
-        self._tool_aliases = tool_aliases or {}
+        self._render = functools.partial(_render_history, provider_id=provider_id, model=model,
+                                         tool_aliases=tool_aliases or {})
         self.rebuild()
 
     def rebuild(self) -> None:
@@ -66,7 +87,7 @@ class TurnConvo:
     @property
     def ai(self) -> history_record.SentMessages:
         if self._ai is None:
-            self._ai = history_record.SentMessages(self._render_history(self.system, self.messages))
+            self._ai = history_record.SentMessages(self._render(self.system, self.messages, vision=self.vision))
         return self._ai
 
     async def build(self) -> None:
@@ -89,32 +110,12 @@ class TurnConvo:
             self._ai.extend(self.render(list(records)))
         self.messages.extend(records)
 
-    def render(self, records: list[dict]) -> list[Any]:
-        """The SDK messages ``records`` add after this convo's system prompt,
-        as `append` would build them."""
-        return self._render_history("", records)
-
-    def _render_history(self, system: str, records: list[dict]) -> list[Any]:
-        messages = history_record.history_to_ai_messages(
-            system, records, provider_id=self._provider_id, model_id=self._model, vision=self.vision,
-        )
-        if not self._tool_aliases:
-            return messages
-        return [self._public_tool_names(message) for message in messages]
-
-    def _public_tool_names(self, message: Any) -> Any:
-        if message.role not in {"assistant", "tool"}:
-            return message
-        parts = []
-        changed = False
-        for part in message.parts:
-            if isinstance(part, (ToolCallPart, ToolResultPart)):
-                public = self._tool_aliases.get(part.tool_name, part.tool_name)
-                if public != part.tool_name:
-                    part = part.model_copy(update={"tool_name": public})
-                    changed = True
-            parts.append(part)
-        return message.model_copy(update={"parts": parts}) if changed else message
+    @property
+    def render(self) -> Callable[[list[dict]], list[Any]]:
+        """What makes the SDK messages records add after this convo's system
+        prompt, as `append` would. It holds nothing of the convo: the last
+        request keeps it until the next one."""
+        return functools.partial(self._render, "", vision=self.vision)
 
     def traced(self) -> None:
         """The request trace has now shown every message and the schemas."""

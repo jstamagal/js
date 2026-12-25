@@ -206,9 +206,6 @@ class ModelCaller:
         self._escalated = False
         self._on_first_specs = on_first_specs
         self._after_failure = after_failure
-        # What a refused request can be changed into, tried in this order.
-        # Each takes the error and returns whether the next request differs.
-        self._recoveries = (self._shed_history, self._drop_signed_reasoning, self._drop_images)
 
     async def call(self, *, phase: str) -> ModelReply:
         """One model call. ``phase`` names the budget check before it:
@@ -322,8 +319,8 @@ class ModelCaller:
         return specs
 
     async def _recovered(self, error: ai.ProviderAPIError) -> bool:
-        """Whether one of the recoveries changed the request ``error`` refused."""
-        for recovery in self._recoveries:
+        """Whether one of the recoveries, tried in this order, changed the request ``error`` refused."""
+        for recovery in (self._shed_history, self._drop_signed_reasoning, self._drop_images):
             if await recovery(error):
                 return True
         return False
