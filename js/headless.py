@@ -22,7 +22,7 @@ from . import (
 from .text_bytes import elide
 from .toolkit import outcome as _outcome
 from .toolkit.results import result_text
-from .toolkit.tool_screen import outcome_of
+from .toolkit.tool_screen import arguments_of, outcome_of
 
 SCHEMA_VERSION = 2
 SUMMARY_CHARS = 200
@@ -44,15 +44,6 @@ def tool_result_summary(result: Any, name: str, args: Any = None) -> dict[str, A
         "lines": len(text.splitlines()),
         "summary": elide(first, SUMMARY_CHARS),
     }
-
-
-def _arguments(raw: Any) -> Any:
-    if not isinstance(raw, str):
-        return raw
-    try:
-        return json.loads(raw)
-    except json.JSONDecodeError:
-        return raw
 
 
 class JsonEvents:
@@ -118,7 +109,7 @@ class JsonEvents:
                     self.stop_reason = "refusal"
         elif event == "tool_call":
             self.emit("tool_call", id=payload.get("id"), name=payload.get("name"),
-                      arguments=_arguments(payload.get("arguments")))
+                      arguments=arguments_of(payload.get("arguments")))
         elif event == "tool_result":
             self.emit("tool_result", id=payload.get("id"), name=payload.get("name"),
                       result=payload.get("result"),

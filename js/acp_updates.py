@@ -200,7 +200,7 @@ class TurnUpdates:
     def tool_fields(self, call: dict) -> dict:
         name = call.get("name") or "Tool"
         kind = TOOL_KINDS.get(name, "other")
-        arguments = headless._arguments(call.get("arguments"))
+        arguments = headless.arguments_of(call.get("arguments"))
         args = arguments if isinstance(arguments, dict) else {}
         if kind == "execute" and not args.get("command"):
             kind = "other"  # a poll of a command, a wait for it, its end
@@ -215,7 +215,7 @@ class TurnUpdates:
     def _proposed(self, call: dict) -> list | None:
         """The change an edit asks to make, for the client to show before it is made."""
         name = call.get("name")
-        args = headless._arguments(call.get("arguments"))
+        args = headless.arguments_of(call.get("arguments"))
         if TOOL_KINDS.get(str(name)) != "edit" or not isinstance(args, dict):
             return None
         path = self._path(str(name), args.get("file_path") or args.get("path"))

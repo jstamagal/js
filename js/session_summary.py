@@ -53,7 +53,7 @@ from . import (
     usage as usage_mod,
 )
 from .toolkit import outcome as _outcome
-from .toolkit.tool_screen import outcome_of
+from .toolkit.tool_screen import arguments_of, outcome_of
 from .usage_display import format_tokens
 
 
@@ -190,15 +190,6 @@ def _usage_records(records: list[dict], since: float) -> list[dict]:
             and r.get("version") == usage_mod.RECORD_VERSION and (_ts(r) or 0) >= since]
 
 
-def _arguments(raw: Any) -> Any:
-    if isinstance(raw, str):
-        try:
-            return json.loads(raw)
-        except (json.JSONDecodeError, ValueError):
-            return None
-    return raw
-
-
 def _tools(records: list[dict], since: float) -> tuple[ToolCount, float]:
     """The tool calls of this run whose results came back, and their time:
     each batch from the assistant message that asked for it to its last
@@ -230,7 +221,7 @@ def _tools(records: list[dict], since: float) -> tuple[ToolCount, float]:
             try:
                 # What a call was asked matters only to one that failed, whose exit may be an answer.
                 failed = (outcome_of(name, text).state == _outcome.ERROR
-                          and outcome_of(name, text, _arguments(args)).state == _outcome.ERROR)
+                          and outcome_of(name, text, arguments_of(args)).state == _outcome.ERROR)
             except Exception:  # noqa: BLE001 - an unreadable result counts as come back
                 failed = False
             count.failed += failed

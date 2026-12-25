@@ -770,6 +770,14 @@ def mask_key(value: str, hidden: bool = True) -> str:
     return f"{value[:8]}*******{value[-4:]}"
 
 
+def shown_key(login: Login, hidden: bool = True) -> str:
+    """The key of ``login`` as js shows it (`mask_key`): the link to it when
+    it has one, and `none` without a key."""
+    if login.provider_api_key_link:
+        return login.provider_api_key_link
+    return mask_key(login.provider_api_key, hidden) if login.provider_api_key else msgs.NONE_VALUE.words()
+
+
 def login_path() -> Path:
     _ensure_config_dir()
     return _logins_path()

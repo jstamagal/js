@@ -200,18 +200,12 @@ def _name(provider: providers.ProviderDef, pid: str) -> str:
     return "" if provider.display_name == pid else provider.display_name
 
 
-def shown_key(login: logins.Login, hidden: bool) -> str:
-    if login.provider_api_key_link:
-        return login.provider_api_key_link
-    return logins.mask_key(login.provider_api_key, hidden) if login.provider_api_key else msgs.NONE_VALUE.text()
-
-
 def login_summary(app: Any, login: logins.Login, room: int) -> list[Line]:
     """What the description area says about a saved login."""
     pid = login.provider_id
     provider = app.known[pid]
     facts = [msgs.LOGIN_FACT_SHAPE.text(shape=_shape(login, provider)),
-             msgs.LOGIN_FACT_KEY.text(key=shown_key(login, app.hidden)),
+             msgs.LOGIN_FACT_KEY.text(key=logins.shown_key(login, app.hidden)),
              msgs.LOGIN_FACT_HEADERS.text(headers=shown_headers(login.provider_headers, app.hidden))]
     lines = wrapped("plain", " · ".join(facts), room)
     defaults = login_defaults.render(login.defaults)
@@ -330,7 +324,7 @@ class ProviderDetail(ListView):
         count = len(self.app.cache.get(self.pid, []))
         facts = [
             (msgs.LOGIN_LABEL_URL, login.provider_base_url or msgs.BUILTIN_VALUE.text(), "value"),
-            (msgs.LOGIN_LABEL_KEY, shown_key(login, self.app.hidden), "value" if login.provider_api_key else "quiet"),
+            (msgs.LOGIN_LABEL_KEY, logins.shown_key(login, self.app.hidden), "value" if login.provider_api_key else "quiet"),
             (msgs.LOGIN_LABEL_SHAPE, _shape(login, self.app.known[self.pid]), "value"),
             (msgs.LOGIN_LABEL_MODELS, msgs.plural(count, "cached model"), "value" if count else "money"),
             (msgs.LOGIN_LABEL_HEADERS, shown_headers(login.provider_headers, self.app.hidden),

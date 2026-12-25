@@ -173,7 +173,7 @@ async def replay(chat: Path, updates: TurnUpdates) -> None:
 def _called(name: str, args: Any) -> tuple[str, Any]:
     """The tool a saved call ran: one reached through tool_discovery's `call`
     is that tool's own call, as it is while a turn runs."""
-    given = headless._arguments(args)
+    given = headless.arguments_of(args)
     if name == DISCOVERY_TOOL_NAME and isinstance(given, dict) and given.get("call"):
         return str(given["call"]).strip(), given.get("arguments") or {}
     return name, args
@@ -193,5 +193,5 @@ async def _reply(message: dict, results: dict[Any, dict], updates: TurnUpdates) 
         made = await updates.start_tool({"id": call.get("id"), "name": name, "arguments": args})
         made.workers_due = 0  # its subagents have long ended
         text, _failed = headless.result_text(result)
-        ok = headless.tool_result_summary(result, name, headless._arguments(args))["ok"]
+        ok = headless.tool_result_summary(result, name, headless.arguments_of(args))["ok"]
         await updates.emit({"type": "call_done", "id": call.get("id"), "ok": ok, "text": text})
