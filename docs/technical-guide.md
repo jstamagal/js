@@ -175,9 +175,22 @@ are built from (`js-term-1f0c…`; not the READMEs), and writes that hash to
 `resolve_binary` finds any tool, so releases that share the folder each use
 their own; `just install` removes the ones no release or checkout names. Where
 a part is not built js does the same in Python (`pi_plain.py`,
-`session_plain.py`, `terminal_plain.py`). One source is compiled once
+`session_plain.py`, `terminal_plain.py`). One source is got once
 per machine: the five used last stay in `~/.cache/js/rust/` as well, for every
-checkout. `just rust-test` and `just rust-lint` check them, and the test suite
+checkout.
+
+`scripts/rust-build.sh` takes the parts of this source that are kept; else it
+downloads them; else it compiles them; and without cargo it says in one line
+that js goes on in Python. The downloads are files of one GitHub release,
+`rust-parts`, which is a prerelease and no version of js.
+`.github/workflows/rust-parts.yml` compiles them when a push to main changes
+`rust/`, for x86_64 and aarch64 with glibc 2.28 or newer (Debian 10, RHEL 8),
+and keeps those of the last five sources. A file's name is the hash and the
+machine (`1f0c…-aarch64.tar.gz`), so a changed `rust/` finds none and is
+compiled. A download is taken when its checksums are right and its programs run
+here. A musl system compiles.
+
+`just rust-test` and `just rust-lint` check them, and the test suite
 gets them the same way (`tests/conftest.py`). A program's README is its contract
 with js: arguments in, JSON or a JSON line out on stdout, `NAME: why` on stderr
 and exit 2 on failure.

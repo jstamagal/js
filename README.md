@@ -61,7 +61,9 @@ release of every tool in [defaults/etc/tools](defaults/etc/tools/README.md) into
 `obscura`, `nvim`, `go`, `node`; `--full` adds `gh`, `jq`, `yq`, `delta`,
 `shellcheck`, `shfmt`, `ruff`, `hyperfine`, `sd`, `xh`, `watchexec`, `difft`,
 `dust`, `btop`, `lazygit`, `duckdb`, `cmake`, `ninja`, `bun`, `pnpm`, `direnv`,
-`hf` and `sculta` (with its MCP server and skill). rustup brings cargo. Then js
+`hf` and `sculta` (with its MCP server and skill). js's own Rust programs are
+downloaded too. Where there is no build of them for the machine, rustup brings
+cargo to compile them, and without either js does their work in Python. Then js
 itself: `js` and `jswarm` on PATH, the kernel, vision and browser
 packages, the Chromium build `browser_probe` drives. One line at the top of
 `~/.bashrc`, `~/.zshrc` and `~/.profile` sources `~/js/tools/env.sh`. Tab

@@ -14,6 +14,12 @@ CARGO = f"""#!/bin/sh
 [ "$1" = clean ] || echo >> "$HOME/compiled"
 exec {shutil.which("cargo")} "$@"
 """
+# The release that rust-build.sh downloads from is the folder $HOME/release; no test reaches the network.
+CURL = """#!/bin/sh
+echo >> "$HOME/asked"
+while [ $# -gt 1 ]; do [ "$1" != -o ] || out="$2"; shift; done
+cp "$HOME/release/${1##*/}" "$out" 2>/dev/null || exit 22
+"""
 PROGRAMS = ("js-term", "js-sessions")
 LIBRARY = "js-files"
 
@@ -27,7 +33,7 @@ def git(where, *args):
 def checkout(tmp_path, monkeypatch):
     programs = tmp_path / "programs"
     programs.mkdir()
-    for name, text in (("cargo", CARGO), ("zig", "#!/bin/sh\necho 0.15.2\n")):
+    for name, text in (("cargo", CARGO), ("curl", CURL), ("zig", "#!/bin/sh\necho 0.15.2\n")):
         (programs / name).write_text(text)
         (programs / name).chmod(0o755)
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
@@ -142,3 +148,84 @@ def test_uncommitted_and_broken_rust_reaches_no_other_source(checkout, tmp_path)
     assert not release(checkout, tmp_path / "broken")
     git(checkout, "checkout", "-q", "HEAD~")
     assert build(checkout) and parts(checkout) == {"two"}
+
+
+def publish(main, tmp_path, spoil=lambda folder: None):
+    """The parts that ``main`` has, as the workflow packs them, and nothing kept here any more."""
+    source = (main / "js" / "rust-build").read_text().strip()
+    folder = tmp_path / f"{source}-{os.uname().machine}"
+    folder.mkdir()
+    for name in (*PROGRAMS, LIBRARY):
+        shutil.copy(main / "tools" / "bin" / f"{name}-{source}", folder / name)
+    spoil(folder)
+    subprocess.run(f"sha256sum {' '.join(PROGRAMS)} {LIBRARY} > SHA256SUMS", shell=True, check=True, cwd=folder)
+    os.utime(folder, (0, 0))  # built long before the others that are kept
+    (tmp_path / "release").mkdir()
+    packed = tmp_path / "release" / f"{folder.name}.tar.gz"
+    subprocess.run(["tar", "-czf", packed, "-C", tmp_path, folder.name], check=True)
+    shutil.rmtree(main / "tools")
+    shutil.rmtree(tmp_path / "cache")
+    (tmp_path / "compiled").unlink()
+    (tmp_path / "asked").unlink()
+    return packed
+
+
+def test_the_release_s_parts_of_this_source_are_not_compiled_and_asked_for_once(checkout, tmp_path):
+    assert build(checkout)
+    publish(checkout, tmp_path)
+    for old in range(5):
+        (tmp_path / "cache" / "js" / "rust" / str(old)).mkdir(parents=True)
+    assert build(checkout, "--kept") == "nothing"
+    assert build(checkout) == "nothing" and parts(checkout) == {"one"}
+    shutil.rmtree(checkout / "tools")
+    assert build(checkout, "--kept") and build(checkout) and parts(checkout) == {"one"}
+    assert (tmp_path / "asked").read_text().count("\n") == 1
+    assert not (tmp_path / "compiled").exists()
+
+    commit(checkout, "two")
+    assert not build(checkout, "--kept")
+    assert build(checkout) and parts(checkout) == {"two"} and compiled(tmp_path) == 1
+
+
+def _half(packed):
+    packed.write_bytes(packed.read_bytes()[:packed.stat().st_size // 2])
+
+
+def _not_for_this_machine(folder):
+    (folder / "js-term").write_bytes(b"\x7fELF of another machine")
+
+
+@pytest.mark.parametrize("spoil,spoil_packed", [
+    (lambda folder: None, _half),
+    (lambda folder: None, lambda packed: packed.write_text("<html>not found</html>")),
+    (_not_for_this_machine, lambda packed: None),
+], ids=["half", "a page", "another machine"])
+def test_a_download_that_is_not_right_is_compiled_instead(checkout, tmp_path, spoil, spoil_packed):
+    assert build(checkout)
+    spoil_packed(publish(checkout, tmp_path, spoil))
+    assert not build(checkout, "--kept")
+    assert build(checkout) and parts(checkout) == {"one"} and compiled(tmp_path) == 1
+
+
+def test_a_download_of_other_sources_is_not_taken(checkout, tmp_path):
+    assert build(checkout)
+    packed = publish(checkout, tmp_path)
+    commit(checkout, "two")
+    source = subprocess.check_output([checkout / "scripts" / "rust-build.sh", "--source"], text=True).strip()
+    packed.rename(packed.with_name(f"{source}-{os.uname().machine}.tar.gz"))
+    assert build(checkout) and parts(checkout) == {"two"} and compiled(tmp_path) == 1
+
+
+def test_without_a_download_and_without_cargo_an_install_goes_on(checkout, tmp_path, monkeypatch):
+    assert build(checkout)
+    commit(checkout, "two")
+    bare = tmp_path / "bare"
+    bare.mkdir()
+    for name in ("sh", "cat", "chmod", "cp", "cut", "dirname", "find", "flock", "grep", "mkdir", "mktemp", "mv", "rm", "sed",
+                 "sha256sum", "sort", "tr", "uname", "xargs"):
+        (bare / name).symlink_to(shutil.which(name))
+    (bare / "curl").symlink_to(tmp_path / "programs" / "curl")
+    monkeypatch.setenv("PATH", str(bare))
+    assert build(checkout).count("\n") == 1
+    # js goes by no parts then, and not by those of the source before.
+    assert not (checkout / "js" / "rust-build").exists()

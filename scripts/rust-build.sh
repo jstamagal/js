@@ -3,15 +3,19 @@
 # into tools/bin, where js finds its other tools.
 #   rust-build.sh             in a checkout: from its rust/ as it stands
 #   rust-build.sh CHECKOUT    in a release: with the crates CHECKOUT has compiled
-#   rust-build.sh --kept      only says whether there is nothing to compile
+#   rust-build.sh --kept      says whether there is nothing to compile, and
+#                             downloads what is not kept
+#   rust-build.sh --source    prints the SOURCE of its rust/
 #
 # Releases and linked worktrees share tools/bin, so each file's name ends in
 # its SOURCE, and js/rust-build keeps the SOURCE that this js goes by. SOURCE is
 # a hash over what the crates are built from, so a README under rust/ compiles
 # nothing. The last five stay in ~/.cache/js/rust too, for every checkout.
-# cargo runs for a SOURCE that is not kept, in the checkout's rust/target,
-# which holds the crates that did not change; in the release when the
-# checkout's rust/ is not that source.
+# A SOURCE that is not kept is downloaded, if .github/workflows/rust-parts.yml
+# has built it for this machine. Else cargo compiles it, in the checkout's
+# rust/target, which holds the crates that did not change; in the release when
+# the checkout's rust/ is not that source. Without cargo js does the work of
+# these parts in Python.
 set -eu
 cd "$(dirname "$0")/.."
 here="$(pwd -P)"
@@ -25,8 +29,10 @@ source_in() { # source_in DIR: the SOURCE of its rust/
 }
 source="$(source_in "$here")"
 there() { for part in $parts; do [ -x "tools/bin/${part%%:*}-$source" ] || return 1; done; }
-if [ "${1:-}" = --kept ]; then there || [ -d "$cache/$source" ]; exit; fi
-checkout="${1:-$here}"
+case "${1:-}" in
+    --source) echo "$source"; exit ;;
+    --kept) if there || [ -d "$cache/$source" ]; then exit 0; fi ;;
+esac
 
 put() { # put FILE NAME: swapped in whole, because another js may be using it
     cp "$1" "$(dirname "$2")/.${2##*/}.$$" && chmod 755 "$(dirname "$2")/.${2##*/}.$$" &&
@@ -43,16 +49,45 @@ take_kept() {
         echo "$source" > "js/.rust-build.$$" && mv -f "js/.rust-build.$$" js/rust-build
     fi
 }
-if take_kept; then exit 0; fi
+new_folder() { rm -rf "$cache"/.new.* && mktemp -d "$cache/.new.XXXXXX"; }
+keep() { # keep DIR: as the parts of SOURCE; the five used last stay
+    touch "$1" && sync "$1"/* && rm -rf "${cache:?}/$source" && mv "$1" "$cache/$source" &&
+        ls -t "$cache" | tail -n +6 | while read -r old; do rm -rf "${cache:?}/$old"; done
+}
+download() { # says nothing: there is none for a changed rust/, and none without a network
+    case "$(uname -m)" in
+        x86_64 | amd64) name="$source-x86_64" ;;
+        aarch64 | arm64) name="$source-aarch64" ;;
+        *) return 1 ;;
+    esac
+    url="https://github.com/jstamagal/js/releases/download/rust-parts/$name.tar.gz"
+    new="$(new_folder)"
+    {
+        curl -fsSL --connect-timeout 5 --speed-limit 1000 --speed-time 10 -o "$new/tar.gz" "$url" ||
+            case $? in 22 | 28) false ;; *) wget -q -T 10 -t 1 -O "$new/tar.gz" "$url" ;; esac # it has none; it stalls
+    } 2>/dev/null &&
+        tar -xzf "$new/tar.gz" -C "$new" "$name" 2>/dev/null &&
+        (cd "$new/$name" && sha256sum -c SHA256SUMS && ./js-term && ./js-sessions stale --home .) >/dev/null 2>&1 </dev/null &&
+        [ -s "$new/$name/js-files" ] && keep "$new/$name"
+    got=$?
+    rm -rf "$new"
+    return $got
+}
+if [ "${1:-}" != --kept ] && take_kept; then exit 0; fi
 mkdir -p "$cache"
 exec 9<"$cache"
 flock 9
-# Whoever held the lock may have built the same source.
-if take_kept; then exit 0; fi
-if ! command -v cargo >/dev/null; then
-    echo "!! js's Rust programs cannot be compiled without cargo. Install Rust with: curl https://sh.rustup.rs -sSf | sh" >&2
-    exit 1
+# Whoever held the lock may have got the same source.
+if [ "${1:-}" = --kept ]; then
+    if [ -d "$cache/$source" ] || download; then exit 0; else exit 1; fi
 fi
+if take_kept || { download && take_kept; }; then exit 0; fi
+if ! command -v cargo >/dev/null; then
+    rm -f js/rust-build
+    echo "js's Rust programs could not be downloaded for this machine, and there is no cargo to compile them, so js does their work in Python. To have them: install Rust (https://rustup.rs), then run just install."
+    exit 0
+fi
+checkout="${1:-$here}"
 from="$checkout"
 [ "$(source_in "$from")" = "$source" ] || from="$here"
 target="$from/rust/target/release"
@@ -85,7 +120,7 @@ done
 # cargo names each crate that it compiles, and none when all are current.
 { build build 2>&1 || echo failed; } | while IFS= read -r line; do
     case "$line" in
-        *" Compiling "*) [ -n "${said:-}" ] || echo "Compiling js's Rust programs. This can take a few minutes."; said=1 ;;
+        *" Compiling "*) [ -n "${said:-}" ] || echo "Compiling js's Rust programs. This takes up to a few minutes, and about an hour on a Raspberry Pi 3."; said=1 ;;
         *" Finished "* | *" Downloading "* | *" Downloaded "* | *" Updating "* | *" Blocking "*) ;;
         failed) exit 1 ;;
         *) printf '%s\n' "$line" >&2 ;;
@@ -95,13 +130,8 @@ if [ "$(source_in "$from")" != "$source" ]; then
     echo "!! rust/ in $from changed while it was compiled. Run just install again." >&2
     exit 1
 fi
-rm -rf "$cache"/.new.*
-new="$(mktemp -d "$cache/.new.XXXXXX")"
+new="$(new_folder)"
 for part in $parts; do cp "$target/${part#*:}" "$new/${part%%:*}"; done
-sync "$new"/*
-rm -rf "${cache:?}/$source"
-mv "$new" "$cache/$source"
+keep "$new"
 [ "$from" = "$checkout" ] || rm -rf "$here/rust/target"
-# The five used last stay.
-ls -t "$cache" | tail -n +6 | while read -r old; do rm -rf "${cache:?}/$old"; done
 take_kept

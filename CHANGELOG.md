@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- **`just install` downloads js's Rust programs instead of compiling them**, on x86_64 and aarch64 with glibc 2.28 or newer. It compiles them only when there is no download for this `rust/`, installs Rust only then, and no longer stops where there is no Rust.
 - **js works where its Rust programs cannot be had.** `read`, `write` and `edit`, the session picker with `js session`, and the terminal tool then run in plain Python.
   - The file tools give the same answers. The picker finds and opens the same chats, without `s`, `v`, `i` and the line a search found.
   - A terminal has no mouse, no recording and no picture (`terminal_snapshot`); those say that they need `just install`.
