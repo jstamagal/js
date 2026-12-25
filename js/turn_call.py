@@ -315,8 +315,9 @@ class ModelCaller:
         await owning_loop.one_per_pass()
         if self._mcp_host is not None:
             await self._mcp_host.refresh()
-        self._tell_definitions()
+        # The list first: a tool it is published again with needs no telling.
         specs = self._alias(self._request_specs())
+        self._tell_definitions()
         if self._on_first_specs is not None:
             on_first_specs, self._on_first_specs = self._on_first_specs, None
             on_first_specs(specs)
