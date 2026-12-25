@@ -58,6 +58,7 @@ from . import (
     memory as M,
     messages as msgs,
     model_client,
+    model_roles,
     motd,
     network_display,
     output,
@@ -683,6 +684,7 @@ class Turns:
             self._greeting = False
         try:
             if typed:
+                model_roles.limited.clear()
                 text = _expand_skill_line(text, state)
             for job in self.sup.jobs("turn"):
                 job.label = text[:40]

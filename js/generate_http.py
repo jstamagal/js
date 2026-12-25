@@ -53,13 +53,20 @@ def refusal(data, where):
     return Charged(ticks, where, error_detail(data)) if ticks is not None else None
 
 
+class Refused(ValueError):
+    """A request the endpoint refused, with what `provider_errors` reads of a failure."""
+
+    def __init__(self, response, body):
+        super().__init__(f"endpoint returned HTTP {response.status_code}: {response.text[:2000]}")
+        self.response, self.status_code, self.body = response, response.status_code, body
+
+
 def checked(response):
     if response.is_error:
-        try:
-            charged = refusal(response.json(), f"HTTP {response.status_code}")
-        except ValueError:
-            charged = None
-        raise charged or ValueError(f"endpoint returned HTTP {response.status_code}: {response.text[:2000]}")
+        body = response.text
+        with contextlib.suppress(ValueError):
+            body = response.json()
+        raise refusal(body, f"HTTP {response.status_code}") or Refused(response, body)
     response.raise_for_status()
     return response
 

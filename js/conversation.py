@@ -32,6 +32,7 @@ from . import (
     memory,
     message_times,
     messages as msgs,
+    network_display,
     output,
     runtime,
     session_catalog,
@@ -301,7 +302,7 @@ async def idle_compact_async(cfg: Config, state: ReplState) -> None:
     except snippets.SnippetError:
         raise
     except Exception as exc:  # noqa: BLE001 - a failed summary leaves the history as it was
-        msgs.say(msgs.COMPACTION_FAILED, error=f"{type(exc).__name__}: {exc}")
+        msgs.say(msgs.COMPACTION_FAILED, error=network_display.error_text(exc))
         return
     finally:
         turn_status.compacting = False
