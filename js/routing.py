@@ -274,8 +274,8 @@ def _claimed(at: _Point) -> _Point:
     """``at`` with the key that waited for an address, at the one it has."""
     if at.address == _NOWHERE or _NOWHERE not in at.keys:
         return at
-    keys = dict(at.keys)
-    return changed(at, keys=keys | {at.address: keys.pop(_NOWHERE)})
+    # `keys` is in the order they were asked for: of two for one address the later counts.
+    return changed(at, keys={at.address if address == _NOWHERE else address: key for address, key in at.keys.items()})
 
 
 def _moved(at: _Point, provider_id: str | None, base_url: str | None = None) -> _Point:
@@ -352,7 +352,7 @@ def _step(at: _Point, ask: Ask, lookup: _Lookup) -> _Point:
         # PROVIDER with its own model variable (OLLAMA_MODEL) names a model too.
         model = providers.first_env(provider.model_env, env)
         if model:
-            return changed(at, model=model, unlogged=None, pick=None, short=None)
+            return changed(_claimed(at), model=model, unlogged=None, pick=None, short=None)
     return changed(at, model="", unlogged=None, short=None, pick=model_roles.Pick(role, "", effort, tuple(passed)))
 
 
@@ -494,8 +494,9 @@ def _first_login(models: Sequence[str], env: Mapping[str, str]) -> str | None:
 
 def _placed(at: _Point, ask: Ask, env: Mapping[str, str]) -> _Point:
     """``at`` at the provider and URL ``ask`` names, with its key and headers.
-    A key that comes with a model alone, while no PROVIDER or URL is in use,
-    waits at _NOWHERE for the address the model leads to."""
+    A key that comes with a model alone waits at _NOWHERE for the address the
+    model leads to; one for a model whose provider lacked a login is that
+    provider's, and takes the route there."""
     if ask.stand_in:
         at = changed(at, stand_in=ask.stand_in)
     provider_id = providers.normalize_provider_id(ask.provider_id) or at.provider_id
@@ -506,8 +507,14 @@ def _placed(at: _Point, ask: Ask, env: Mapping[str, str]) -> _Point:
         named, bare = providers.parse_model_prefix(at.model)
         at = changed(at, model=bare if named == provider_id else at.model, unlogged=None, pinned=at.pinned or ask.pins)
     if ask.api_key:
-        waits = ask.model and not (ask.provider_id or ask.base_url or at.pinned or at.base_url)
-        at = changed(at, keys={**at.keys, ask.key_at or (_NOWHERE if waits else at.address): (ask.api_key, ask.source)})
+        waits = ask.model and not (ask.provider_id or ask.base_url)
+        address = ask.key_at or (_NOWHERE if waits else at.address)
+        if at.unlogged and not ask.model and address in (_NOWHERE, (at.unlogged, None)):
+            at = changed(_moved(at, at.unlogged), model=providers.parse_model_prefix(at.model)[1], unlogged=None)
+            address = at.address
+        keys = dict(at.keys)
+        keys.pop(address, None)
+        at = changed(at, keys=keys | {address: (ask.api_key, ask.source)})
     return changed(at, headers=dict(ask.headers)) if ask.headers else at
 
 
@@ -522,7 +529,8 @@ def _named(at: _Point, ask: Ask, env: Mapping[str, str]) -> _Point:
     if named is not None and named == at.provider_id:
         at = changed(at, model=bare)
     elif named is not None:
-        if (_saved_login(named) is not None or not at.keys.keys().isdisjoint((_NOWHERE, (named, None)))
+        if (_saved_login(named) is not None or (named, None) in at.keys
+                or (_NOWHERE in at.keys and not (at.pinned or at.base_url))
                 or ((ask.strict or not at.pinned) and has_prefix_env_key(providers.get_provider(named), env))):
             at = changed(_moved(at, named), model=bare)
         elif ask.strict or not (at.pinned or ask.here) or not (at.provider_id or at.base_url):
@@ -591,6 +599,18 @@ def key_kept(asks: Sequence[Ask], roles: Mapping[str, Any]) -> Ask:
     marked[0] = changed(marked[0], roles=roles)
     keys = _fold(marked, _Lookup(os.environ))[0].keys
     return changed(asks[-1], key_at=next((at for at, (key, _) in keys.items() if key == mark and at != _NOWHERE), None))
+
+
+def flag_key_for(asks: Sequence[Ask], model: Ask) -> tuple[Ask, ...]:
+    """``asks`` with the key a flag names on its own given to the server
+    ``model``, the run's -m, leads to."""
+    lone = next((ask for ask in asks if ask.source == FLAG and ask.api_key
+                 and not (ask.model or ask.provider_id or ask.base_url)), None)
+    if lone is None:
+        return tuple(asks)
+    rest = [changed(ask, api_key=None) if ask is lone else ask for ask in asks]
+    given = key_kept((*rest, changed(model, api_key=lone.api_key)), asks[0].roles or {})
+    return tuple(changed(ask, key_at=given.key_at) if ask is lone else ask for ask in asks)
 
 
 def _filled(at: _Point, env: Mapping[str, str]) -> tuple[str | None, str | None, dict[str, str]]:

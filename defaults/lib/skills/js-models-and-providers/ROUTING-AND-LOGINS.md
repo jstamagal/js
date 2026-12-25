@@ -22,7 +22,7 @@ How one ask moves the route:
 
 1. **A provider** (`PROVIDER`): another provider than the current one leaves the URL, key and headers behind.
 2. **A URL** (`BASE_URL`): another URL than the current one leaves the key and headers behind.
-3. **A key** (`API_KEY`) is for one address: the provider and URL its own ask names, else the ones in use, and goes to no other. An ask with only a model and a key, with no PROVIDER or BASE_URL in use, gives it to the provider that model leads to. Asked for before any address, it is for the first one. Back at an address, its key counts again; a typed one is forgotten when the chat leaves (`repl_state.ask_route`).
+3. **A key** (`API_KEY`) is for one address: the provider and URL its own ask names, else the ones in use, and goes to no other. An ask with only a model and a key gives it to the server that model leads to, and so does `-m` with a key alone in `--extra` (`routing.flag_key_for`). One for a model whose provider has no login is that provider's. Asked for before any address, it is for the first one. Back at an address, its key counts again; a typed one is forgotten when the chat leaves (`repl_state.ask_route`).
 4. **A model id.** `providers.parse_model_prefix` splits on the first `/`.
    - The first segment must match `[A-Za-z0-9_.-]+`, else `ValueError: Invalid provider name`.
    - It splits only if the segment names a provider js knows, and the rest is non-empty: builtins (`_BUILTINS` in `providers.py`, aliases, any case), then models.dev providers the `ai` SDK supports (`_catalog_providers`), then a saved login.
@@ -325,7 +325,8 @@ layers: above jsrc, below agent.yaml, env and flags.
 **Precedence.** `os.environ.setdefault`, so the real environment always wins.
 Each file is a settings layer of its own under the environment
 (`setting_layers.FROM_DOTENV`): a `JS_API_KEY` in it is for the server that the
-file, or the settings below it, name.
+file, or the settings below it, name, also when a nearer file or the
+environment names another.
 
 **What it accepts.** Any `NAME=value`; there is no allow-list.
 - `export ` prefix allowed. Double quotes take JSON escapes; single quotes are literal. An unquoted value ends at ` #`.

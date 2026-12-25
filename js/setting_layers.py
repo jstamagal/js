@@ -87,9 +87,9 @@ def apply_cli_extras(settings: dict, extras: list[str]) -> dict:
 # Env layer
 # ---------------------------------------------------------------------------
 
-# The names a `.env` file gave the environment (`js.dotenv.load`), by how far
-# that file is: 0 the nearest.
-FROM_DOTENV: dict[str, int] = {}
+# What each `.env` file says that the environment was filled from
+# (`js.dotenv.load`), the nearest first.
+FROM_DOTENV: list[dict[str, str]] = []
 
 
 def apply_env_overrides(settings: dict, env: Mapping[str, str] | None = None,
@@ -97,7 +97,8 @@ def apply_env_overrides(settings: dict, env: Mapping[str, str] | None = None,
     """Overlay env vars onto ``settings``: each setting's ``JS_<KEY>``, or
     its ``spec.env`` name when ``JS_<KEY>`` is not set. A ``JS_BASE_URL`` in
     the ``-u`` form gives MODEL, PROVIDER, BASE_URL and its API_KEY together.
-    Each `.env` file is a layer of its own under the environment."""
+    Each `.env` file is a layer of its own under the environment, and its key
+    is for the server it names itself, also when that name is overridden."""
     source = env if env is not None else os.environ
     missing = object()
     together: dict[str, str] = {}
@@ -110,11 +111,22 @@ def apply_env_overrides(settings: dict, env: Mapping[str, str] | None = None,
         except endpoint_uri.EndpointSpecError as exc:
             output.notice(msgs.ENV_SETTING_IGNORED, name="JS_BASE_URL", error=exc)
     values |= together
-    far = {key: FROM_DOTENV.get("JS_BASE_URL" if key in together else f"JS_{key}", -1) for key in values}
-    for place in sorted({*far.values()}, reverse=True):
+    far = {}
+    for key in values:
+        name = "JS_BASE_URL" if key in together else f"JS_{key}"
+        # A js started by js has the names its parent filled already: equal is from the file.
+        far[key] = next((at for at, file in enumerate(FROM_DOTENV) if name in file and file[name] == source.get(name)), -1)
+    said: list[dict[str, Any]] = []
+    for place in range(len(FROM_DOTENV) - 1, -2, -1):  # -1: the environment itself
         part = {key: value for key, value in values.items() if far[key] == place}
-        with asking(settings, asks, "env", whole=bool(together) and "BASE_URL" in part):
-            settings.update(part)
+        file = FROM_DOTENV[place] if place >= 0 else {}
+        whole = bool(together) and "BASE_URL" in part
+        said.append({"whole": whole, "model": part.get("MODEL", file.get("JS_MODEL")),
+                     "provider_id": part.get("PROVIDER", file.get("JS_PROVIDER")),
+                     "base_url": part.get("BASE_URL", file.get("JS_BASE_URL"))})
+        if part:
+            with asking(settings, asks, "env", whole=whole, said=said):
+                settings.update(part)
     return settings
 
 
@@ -255,12 +267,14 @@ class _Below(str):
 
 @contextlib.contextmanager
 def asking(settings: dict, asks: list[routing.Ask] | None, source: str = "config", *,
-           whole: bool = False) -> Iterator[None]:
+           whole: bool = False, said: Iterable[dict[str, Any]] = ()) -> Iterator[None]:
     """The body lays one layer over ``settings``. What it sets of the route is
     one more of ``asks``, also a value equal to the one below: which provider,
     URL and key belong together is read off that. A value it empties goes out
     of the asks before it. A layer that changes what the role in MODEL stands
-    for names that role again, in place of the layers below."""
+    for names that role again, in place of the layers below. ``said`` is what
+    the `.env` files up to this one say of the route, also what a nearer one or
+    the environment overrides: the layer's key is for the server they lead to."""
     if asks is None:
         yield
         return
@@ -287,7 +301,10 @@ def asking(settings: dict, asks: list[routing.Ask] | None, source: str = "config
         if fields:
             asks.append(routing.Ask(source, whole=whole, **fields))
             if "api_key" in fields:
-                asks[-1] = routing.key_kept(asks, model_roles.table(settings))
+                *farther, here = [routing.Ask(source, **one) for one in said] or asks[-1:]
+                kept = routing.key_kept([*asks[:-1], *farther, routing.changed(here, api_key=fields["api_key"])],
+                                        model_roles.table(settings))
+                asks[-1] = routing.changed(asks[-1], key_at=kept.key_at)
 
 
 def jsrc_commands(paths: list[Path]) -> list[JsrcCommand]:

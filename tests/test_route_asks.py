@@ -459,15 +459,15 @@ WAYS = [(layer, kind) for layer in LAYERS for kind in KINDS] + [
     ("flags", "-m"), ("flags", "-u"), ("environment", "-u"), (".env", "-u"), ("chat", "/model")]
 
 
-def led(home, project, ways):
-    """The URL and key of a chat's next turn when ``ways`` set, one by one,
-    what they stand for, over a home on alpha."""
+def led(home, project, ways, *, empty=False):
+    """The URL and key of a chat's next turn when each of ``ways`` sets what
+    it stands for, over a home on alpha, or an ``empty`` one."""
     asked = {layer: {} for layer in LAYERS}
-    if any(kind == "MODEL_ROLES" for _, kind in ways):
+    if any(kind == "MODEL_ROLES" for _n, _layer, kind in ways):
         asked["home"] = {"MODEL": "default", "MODEL_ROLES": '{"default": "alpha/m"}'}
-    else:
+    elif not empty:
         asked["home"]["MODEL"] = "alpha/m"
-    for n, (layer, kind) in enumerate(ways):
+    for n, layer, kind in ways:
         word = {"-u": "http://m@url{n}.test/v1", "-m": KINDS["MODEL"], "/model": KINDS["MODEL"]}.get(kind) or KINDS[kind]
         asked[layer]["BASE_URL" if kind == "-u" and layer != "flags" else kind] = word.format(n=n, login=("alpha", "beta")[n])
     for path, layer in ((home, "home"), (project / ".js", "project")):
@@ -497,12 +497,12 @@ def test_no_pair_of_ways_takes_a_key_to_a_server_it_was_not_given_for(home, tmp_
     project = tmp_path / "home" / "project"
     (project / ".js").mkdir(parents=True)
     os.chdir(project)
-    alone = {way: led(home, project, [way]) for way in WAYS}
+    alone = {way: led(home, project, [(0, *way)]) for way in WAYS}
     wrong = []
     for low, high in itertools.product(WAYS, repeat=2):
         if LAYERS.index(low[0]) > LAYERS.index(high[0]) or low == high:
             continue
-        url, key = led(home, project, [low, high])
+        url, key = led(home, project, [(0, *low), (1, *high)])
         of_its_own = {ALPHA[1]: ALPHA[0], BETA[1]: BETA[0]}
         if low[0] != high[0] or low[0] == "chat":
             # A key set below, or typed before, is for the server there was then.
@@ -512,3 +512,43 @@ def test_no_pair_of_ways_takes_a_key_to_a_server_it_was_not_given_for(home, tmp_
         if of_its_own.get(key, url) != url:
             wrong.append((low, high, url, key))
     assert wrong == []
+
+
+def test_a_key_set_beside_a_server_is_for_that_server_whatever_the_other_layers_name(home, tmp_path):
+    project = tmp_path / "home" / "project"
+    (project / ".js").mkdir(parents=True)
+    os.chdir(project)
+    names = [(layer, kind) for layer in LAYERS for kind in ("MODEL", "PROVIDER", "BASE_URL")] + [("flags", "-m")]
+    there = {"PROVIDER": BETA[0], "BASE_URL": "https://url1.test/v1"}
+    wrong = []
+    for low, high in itertools.product(names, repeat=2):
+        if LAYERS.index(low[0]) >= LAYERS.index(high[0]):
+            continue
+        url, (key, beside) = there.get(high[1], BETA[0]), ((n, layer, "API_KEY") for n, (layer, _) in enumerate((low, high)))
+        below, above = (0, *low), (1, *high)
+        if led(home, project, [below, key, above])[1] == "given-0":
+            wrong.append((low, high, "the key of the layer below"))
+        if led(home, project, [below, key, above, beside]) != (url, "given-1"):
+            wrong.append((low, high, "not its own key"))
+        if high[1] != "PROVIDER" and led(home, project, [key, above, beside], empty=True) != (url, "given-1"):
+            wrong.append((low, high, "a key that waited"))
+    assert wrong == []
+
+
+def test_a_key_for_a_model_with_no_login_is_its_providers(home):
+    configure(home, MODEL="deepseek/m")
+    chat = Chat(start()).set("API_KEY typed-key")
+    assert chat.route == ("m", "deepseek", "https://api.deepseek.com", "typed-key")
+    assert chat.model("beta/n").route == ("n", "beta", *BETA)
+
+
+def test_a_provider_the_settings_do_not_lead_to_does_not_move_an_open_chat(home, tmp_path):
+    (tmp_path / ".js").mkdir()
+    (tmp_path / ".js" / "settings.json").write_text(json.dumps({"MODEL": "alpha/m", "API_KEY": "alphas"}))
+    configure(home)
+    chat = Chat(start())
+    watch = settings_watch.SettingsWatch(config_files(tmp_path, InvocationSources()))
+    configure(home, PROVIDER="beta")
+    repl_settings_commands.apply_reload(watch.check(), chat.state, chat.cfg)
+    assert chat.route == route(start()) == ("m", "alpha", ALPHA[0], "alphas")
+    assert chat.model("beta/n").route == ("n", "beta", *BETA)

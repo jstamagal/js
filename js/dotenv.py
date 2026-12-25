@@ -157,7 +157,7 @@ def load(cwd: Path | None = None, environ: dict[str, str] | None = None, *, sett
             settings = None
     env = os.environ if environ is None else environ
     applied: list[Path] = []
-    given: dict[str, int] = {}
+    given: list[dict[str, str]] = []
     for path in candidate_files(cwd, settings=settings)[jailed:]:
         try:
             text = path.read_text(encoding="utf-8", errors="replace")
@@ -167,10 +167,9 @@ def load(cwd: Path | None = None, environ: dict[str, str] | None = None, *, sett
         if not values:
             continue
         applied.append(path)
+        given.append(values)
         for name, value in values.items():
-            # A js started by js has the names its parent filled already.
-            if env.setdefault(name, value) == value:
-                given.setdefault(name, len(applied))
+            env.setdefault(name, value)
     if env is os.environ:
         setting_layers.FROM_DOTENV = given
     return applied

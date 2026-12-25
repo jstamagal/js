@@ -204,12 +204,10 @@ def route(cfg: Any, model: str | None, source: str = routing.MODEL_FLAG) -> Any:
     its own is for the model it names."""
     if model is None:
         return cfg
-    asks = routing.asks_of(cfg)
-    key = next((ask.api_key for ask in reversed(asks) if ask.source == routing.FLAG
-                and ask.api_key and not (ask.model or ask.provider_id or ask.base_url)),
-               None) if source == routing.MODEL_FLAG else None
-    ask = routing.Ask(source, model=model, api_key=key, whole=model == cfg.model and routing.whole_model(cfg))
-    return config.asked(cfg, routing.key_kept((*asks, ask), asks[0].roles or {}) if key else ask)
+    ask = routing.Ask(source, model=model, whole=model == cfg.model and routing.whole_model(cfg))
+    if source == routing.MODEL_FLAG:
+        cfg = cfg.changed(asks=routing.flag_key_for(routing.asks_of(cfg), ask))
+    return config.asked(cfg, ask)
 
 
 def start_route(cfg: Any, prompt_spec: P.PromptSpec, resumed: Resume, *, config_pins: bool,

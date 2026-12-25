@@ -237,9 +237,12 @@ def reload_route(state: ReplState, cfg: Config, keys: Iterable[str], asks: Itera
     """The settings files changed ``keys``, as the store has them now, and ask
     ``asks`` of the route. A new URL or key stands where the old one did; a
     new MODEL or PROVIDER, with the URL it goes with, comes over what was
-    chosen since the start."""
+    chosen since the start, but for a PROVIDER the settings' own MODEL leaves."""
     given = configured_asks(asks, state.settings, explicit_endpoint=state.explicit_endpoint)
-    state.asked = (*given, *routing.of_settings(state.loaded(cfg))[1])
+    rest = routing.of_settings(state.loaded(cfg))[1]
+    if rest and rest[0].source == routing.MODEL_FLAG:
+        given = routing.flag_key_for(given, rest[0])
+    state.asked = (*given, *rest)
     changed = {name: value for key, name in routing.FIELDS.items() if key in keys
                if (value := state.settings.get(key) or None) or name != "model"}
     if not changed:
@@ -252,7 +255,9 @@ def reload_route(state: ReplState, cfg: Config, keys: Iterable[str], asks: Itera
     over = {name: changed[name] for name in ("model", "provider_id") if changed.get(name)}
     if "provider_id" in over:
         route = routing.resolve(given)
-        if "BASE_URL" in route.sources and route.provider_id == providers.normalize_provider_id(over["provider_id"]):
+        if route.provider_id != providers.normalize_provider_id(over["provider_id"]):
+            del over["provider_id"]
+        elif "BASE_URL" in route.sources:
             over["base_url"] = route.base_url
     ask_route(state, cfg, [*typed, routing.Ask(routing.CONFIG, here=True, **over)])
 

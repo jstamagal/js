@@ -110,11 +110,9 @@ def test_startup_key_scope(monkeypatch, tmp_path, model_source, key_source, endp
     if model_source == "flag":
         cfg = run_assembly.route(cfg, target)
 
-    # A key goes with the model a layer below it names, or its own layer: but
-    # that one can be the pinned provider's, and the key with it.
-    expected = {("extra", "env"): "extra-key"}
-    if endpoint != "pinned":
-        expected |= {("env", "env"): "environment-key", ("extra", "extra"): "extra-key", ("extra", "flag"): "extra-key"}
+    # A key goes with the model its own layer names, or a layer below it.
+    expected = {("env", "env"): "environment-key",
+                **dict.fromkeys((("extra", "env"), ("extra", "extra"), ("extra", "flag")), "extra-key")}
     assert (cfg.provider_id, cfg.model, cfg.provider_base_url) == (
         "openai", "gpt-5", LOGIN.provider_base_url)
     assert cfg.provider_api_key == expected.get((key_source, model_source), "saved-key")
