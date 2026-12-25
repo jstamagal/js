@@ -62,7 +62,11 @@ zig="$(scripts/ghostty-zig.sh)"
 # as many as there are cores to run on; a jobs limit reaches only cargo.
 cores=$(($(sed -n 's/^MemTotal: *\([0-9]*\) kB/\1/p' /proc/meminfo) / 500000))
 held=""
-if [ "$cores" -lt "$(nproc)" ] && command -v taskset >/dev/null; then held="taskset -c 0-$((cores > 1 ? cores - 1 : 0))"; fi
+if [ "$cores" -lt "$(nproc)" ] && command -v taskset >/dev/null; then
+    # the first of those it may run on: a container's need not begin at 0
+    held="taskset -c $(sed -n 's/^Cpus_allowed_list:[[:space:]]*//p' /proc/self/status | tr , '\n' |
+        while IFS=- read -r first last; do seq "$first" "${last:-$first}"; done | head -n "$((cores > 1 ? cores : 1))" | paste -sd, -)"
+fi
 build() { PATH="$zig:$PATH" CARGO_TARGET_DIR="$from/rust/target" $held cargo "$@" --release --locked --manifest-path "$from/rust/Cargo.toml" 9<&-; }
 # A first build starts from the crates compiled before: a worktree's from the
 # main checkout's, a release's from its checkout's. js's own are cleaned out,

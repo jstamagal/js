@@ -139,10 +139,16 @@ release:
             # Chromium is browser_probe's alone; a box it cannot run on
             # (no libatomic, no nss) still gets js.
             just install-browser || echo "!! Chromium did not install, so browser_probe does not work. To try again: just install-browser" >&2
-            # js and the packages every start loads, on every core here. The first
-            # start would do it on one: ten seconds of a Raspberry Pi 3.
-            (cd .venv/lib/python3*/site-packages &&
-                "$OLDPWD/.venv/bin/python" -m compileall -q -j 0 "$OLDPWD/js" ai anyio httpcore2 httpx2 markdown_it prompt_toolkit yaml) || true
+            # Python, js and all packages to bytecode, on every core: what is left
+            # out, the first window compiles on one, which takes a Raspberry Pi 3 ten
+            # seconds. The release before has most of it: a .pyc counts only with its
+            # source's time and size. Not those beside __editable___js_*.py, which
+            # says where js is and has the same size in every release.
+            packages="$(echo "$PWD"/.venv/lib/python3*/site-packages)"
+            (cd "$root/current"/.venv/lib/python3*/site-packages &&
+                find . -mindepth 2 -name __pycache__ -exec cp -al --parents -t "$packages" {} +) 2>/dev/null || true
+            stdlib="$(.venv/bin/python -c 'import sysconfig; print(sysconfig.get_path("stdlib"))')"
+            .venv/bin/python -m compileall -q -j 0 "$stdlib" "$PWD/js" "$packages" || true
             .venv/bin/js --help >/dev/null
             .venv/bin/python -m js.install
             touch .complete
