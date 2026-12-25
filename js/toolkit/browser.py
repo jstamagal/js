@@ -115,8 +115,8 @@ def _frame_metrics(png: bytes) -> tuple[dict[str, Any], Any]:
 
     image = Image.open(io.BytesIO(png)).convert("RGB")
     pixels = image.width * image.height
-    # Colours count as one when their upper five bits a channel agree.
-    counts = [count for count, _color in image.point(lambda level: level >> 3).getcolors(pixels)]
+    # Colours count as one when their upper five bits a channel agree: 32768 at most.
+    counts = [count for count, _color in image.point(lambda level: level >> 3).getcolors(1 << 15)]
     return (
         {
             "dimensions": [image.width, image.height],

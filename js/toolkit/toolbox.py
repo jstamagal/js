@@ -57,6 +57,7 @@ import builtins
 import functools
 import hashlib
 import json
+import os
 import re
 import time
 from dataclasses import dataclass, field
@@ -329,11 +330,12 @@ def describe(cwd: Path) -> str:
 
 def _archived_revisions(path: Path) -> list[int]:
     """The revisions of the tool at ``path`` kept in its directory's .history."""
-    return sorted(
-        int(match.group(1))
-        for kept in (path.parent / ".history").glob(f"{path.stem}.r*.py")
-        if (match := _REVISION_SUFFIX.search(kept.name))
-    )
+    try:
+        kept = os.listdir(path.parent / ".history")
+    except OSError:
+        return []
+    return sorted(int(match.group(1)) for name in kept
+                  if name.startswith(f"{path.stem}.r") and (match := _REVISION_SUFFIX.search(name)))
 
 
 def write_revision(

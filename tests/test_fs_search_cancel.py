@@ -130,7 +130,7 @@ def test_search_keyboard_interrupt_reaps_child(monkeypatch, tmp_path):
         def __init__(self, stream):
             self.stream = stream
 
-        def __iter__(self):
+        def read1(self, _size):
             raise KeyboardInterrupt
 
         def close(self):

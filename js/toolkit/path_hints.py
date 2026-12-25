@@ -35,17 +35,18 @@ def _same_tail_paths(context: ToolContext, target: Path) -> list[Path]:
     if not tail:
         return []
     active = jail.active()
-    roots = [Path(os.path.abspath(context.cwd))]
+    # Text, not Paths: the walk makes one for each directory it meets.
+    roots = [os.path.abspath(context.cwd)]
     if active is not None:
-        roots.append(Path(os.path.abspath(active.root)))
+        roots.append(os.path.abspath(active.root))
     hidden = jail.hider(context)
     queue = deque(roots)
-    visited: set[Path] = set()
+    visited: set[str] = set()
     found: list[tuple[int, Path]] = []
     scanned = 0
     while queue and scanned < _PATH_HINT_SCAN_MAX:
         directory = queue.popleft()
-        if directory in visited or (directory not in roots and hidden(directory)):
+        if directory in visited or (active is not None and directory not in roots and hidden(Path(directory))):
             continue
         visited.add(directory)
         try:
@@ -62,7 +63,7 @@ def _same_tail_paths(context: ToolContext, target: Path) -> list[Path]:
                             shared += 1
                         found.append((shared, path))
                     if entry.name not in _PATH_HINT_SKIP_DIRS and entry.is_dir(follow_symlinks=False):
-                        queue.append(Path(entry.path))
+                        queue.append(entry.path)
         except OSError:
             continue
     found.sort(key=lambda item: -item[0])
