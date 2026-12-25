@@ -20,6 +20,7 @@ exported as `JS_HOME`). Every file name below is a constant in `js/paths.py`.
   var/cache/
     images/<sha256>                   one copy of every image any chat sent
     sessions.sqlite                   picker catalog + FTS5 search index (derived, rebuildable)
+    agents/<agent>/latest.json        what --last resumes
     agents/<agent>/run.lock           --lock
     jail/<pid>-XXXX/                  a -C jail's private /tmp and ~/.js/tmp, a chatless run's tool-results
   var/lib/                            state that belongs to no chat (plans, probes, notes)
@@ -145,12 +146,11 @@ Lock *files* js does keep, outside chats: `var/cache/agents/<agent>/run.lock`
 (`--lock`; a second `--lock` run of the same agent exits 2), a swarm bus's
 `.recruit.lock` and `.lock`, and an ACP chat's `model` file.
 
-**Two js processes on one chat**: a REPL, and a `-p` run or an ACP
-prompt on a chat a REPL has open, work on a copy under `<home>/tmp/read-only-*/`
-(`session_catalog.open_read_only`), say which pid holds the chat, and save
-nothing to it. A `-p` run or an ACP prompt on a chat another run holds, and
-`--compact`, say which pid holds it and exit 2 before they call a model; of
-several that start at once one gets the chat (`oslock.ChatHold.alone`). A writer whose snapshot went stale gets
+**Two js processes on one chat**: the second works on a copy under
+`<home>/tmp/read-only-*/` (`session_catalog.open_read_only`), says which pid
+holds the chat, and saves nothing to it. `--compact`, and a run whose chat was
+taken after it started, exit 2 instead; of several that start at once one gets
+the chat (`oslock.ChatHold.alone`). A writer whose snapshot went stale gets
 `[Errno 116] session changed; reload before saving` (the REPL then reloads the
 history from disk and drops its in-memory turn).
 

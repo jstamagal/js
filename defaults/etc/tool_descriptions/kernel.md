@@ -19,7 +19,9 @@ each is kept in.
 A cell that takes longer than the call waits goes on, and the result ends with
 `HANDLE <n> RUNNING`. Call again with action="poll" for what it printed since,
 "wait" to block until it ends, or "interrupt" to stop it, which keeps
-everything defined. The kernel runs one cell at a time.
+everything defined. A `wait` that runs out its `timeout` interrupts the cell
+too; one a message for you ends early leaves it running. The kernel runs one
+cell at a time.
 {{#if cell_tools}}
 
 Your other tools can be called from a cell, with the same arguments, and
@@ -62,7 +64,7 @@ The cell to poll, wait for or interrupt. Defaults to the running one, else the l
 
 ### timeout
 
-Seconds this call blocks before returning a handle.
+Seconds this call blocks. A run then returns a handle, a wait interrupts the cell.
 
 ### restart
 

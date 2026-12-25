@@ -26,7 +26,7 @@ last line from a crashed writer is closed with `\n` before the next record.
 
 ### `session_metadata`: one per launch or resume
 
-`{"id","parent","kind":"session_metadata","version":3,"ts","cwd","home","caller_key","job_id","agent","model", "provider"?, "mode"?, "command"?, "chat"?, "by_hand"?, "parent_session"?, "branched_from"?}`
+`{"id","parent","kind":"session_metadata","version":3,"ts","cwd","home","caller_key","job_id","agent","model", "provider"?, "mode"?, "command"?, "chat"?, "parent_session"?, "branched_from"?}`
 
 - `cwd`: resolved start directory. The **first** start record is the chat's
   origin; `js session --json` reports the **last** one's fields.
@@ -36,8 +36,6 @@ last line from a crashed writer is closed with `\n` before the next record.
 - `mode`: `repl`, `-p`, `pipe`, `commit`, `subagent`, `swarm`, `bench`; absent
   when no mode was set.
 - `command`: `["js", *argv]`.
-- `by_hand`: whether a person started the run (`--last` goes by it); absent for
-  modes nobody types in, and in older files, where a `repl` start counts as one.
 - `caller_key`: the `--session-key` value.
 - `parent_session`: subagent runs; the parent's path under `var/sessions`.
 - `branched_from`: `{"session": <parent link name>, "message": <record id>}`.

@@ -396,14 +396,21 @@ def model_of(entry: str, login: str | None = None) -> str | None:
 def placed(entry: str, lists: Mapping[str, Sequence[str]]) -> list[tuple[str, str]]:
     """Each login of ``lists`` that lists the model ``entry`` names, and its id
     there. An entry with no login in front is any login's."""
+    found = model_of(entry) or entry
+    model = found.partition("/")[2]
+    anyones = "/" not in entry
+    return [(name, found if found in models else model) for name, models in lists.items()
+            if found in models or model in models and (anyones or names_login(entry, name))]
+
+
+def names_login(entry: str, name: str) -> bool:
+    """Whether ``entry`` as written has the login ``name``, or its kind, in front of its model."""
     from . import providers
 
-    entry = model_of(entry) or entry
     login, _, model = entry.partition("/")
     # A login removed since it gave its list has no provider any more.
-    return [(name, entry if entry in models else model) for name, models in lists.items()
-            if entry in models or model in models and providers.normalize_provider_id(login) in (
-                name, getattr(providers.get_provider(name), "kind_id", None))]
+    return bool(model) and providers.normalize_provider_id(login) in (
+        name, getattr(providers.get_provider(name), "kind_id", None))
 
 
 def short_models(name: str, lists: Mapping[str, Sequence[str]], login: str | None = None, *,
@@ -592,7 +599,7 @@ async def ask(role: str, prompt: str, cfg: Any, *, system: str | None = None,
     from . import output, routing, stream_transport
 
     asks = (*routing.asks_of(cfg), routing.Ask(role, model=role, roles=table(getattr(cfg, "settings", None)),
-                                               strict=True))
+                                               strict=True, beside=True))
     failed: list[tuple[str, str]] = []
 
     async def request(route: ModelRoute) -> str:

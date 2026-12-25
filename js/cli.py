@@ -41,6 +41,7 @@ from . import (
     sampling as sampling_mod,
     session_catalog,
     session_store,
+    session_text,
     setting_layers,
     setting_values,
     settings,
@@ -59,6 +60,30 @@ from .config import (
 )
 from .home_cli import configure_home
 from .tool_binaries import resolve_binary
+
+
+def _latest_session_name(agent_id: str, *, named: bool) -> str | None:
+    """The most recently started session file for *agent_id*, or None when there is none.
+    When that one was opened and left empty, the newest with messages in it.
+    A run that is given the agent (``named``) gets only a chat that is still
+    with it: any other would go on as that agent.
+
+    A recorded session that no longer exists is treated as absent rather
+    than resurrected, so --last never creates an empty session."""
+    latest = session_store.read_latest(_paths.agent_cache_dir(agent_id))
+    if latest is None:
+        return None
+
+    def its(chat: Path) -> bool:
+        last = session_catalog.last_agent(chat)
+        return last == agent_id or not named and (session_catalog.first_metadata(chat) or {}).get("agent") == agent_id
+
+    theirs = named and not its(latest)
+    if session_text.current(latest).count and not theirs:
+        return str(latest)
+    chats = sorted(_paths.sessions_root().glob("*/*/session.jsonl"), key=lambda chat: chat.stat().st_mtime, reverse=True)
+    return next((str(chat) for chat in chats if session_text.current(chat).count and its(chat)),
+                None if theirs else str(latest))
 
 
 def _exchanges_are_the_prompt(args: argparse.Namespace, agent: str | None,
@@ -84,13 +109,6 @@ def _exchanges_are_the_prompt(args: argparse.Namespace, agent: str | None,
         # No such session yet: the run starts it.
         return True
     return not M.load_replay_messages(session_file)
-
-
-def _last_typed(args: argparse.Namespace) -> str | None:
-    """The chat --last names (`session_catalog.last_typed`): of any agent, or
-    of the --agent given, as any other would go on as that one."""
-    chat = session_catalog.last_typed(validate_agent_id(args.agent) if args.agent else None)
-    return str(chat) if chat is not None else None
 
 
 def _invocation_agent(args: argparse.Namespace, sources: InvocationSources) -> str:
@@ -355,6 +373,7 @@ def main(argv: list[str] | None = None) -> int:
         return code
     finally:
         run_cap.end()
+        run_cap.leg = None
 
 
 @session_catalog.session_scope
@@ -427,6 +446,11 @@ def _main(argv: list[str] | None = None) -> int:
         parser.error(msgs.BARE_WITH_AGENT.text())
     if args.cap:
         _start_cap(parser, args)
+    if args.leg is not None:
+        try:
+            run_cap.leg = run_cap.tokens(args.leg)
+        except ValueError:
+            parser.error(msgs.LEG_BAD_VALUE.text(value=args.leg))
     if args.loop is not None:
         try:
             loop_controller.parse_limit(args.loop)
@@ -609,14 +633,14 @@ def _restore_unnamed_jail(args: argparse.Namespace, sources: InvocationSources) 
     if args.last and args.session_key is not None:
         return False
     try:
-        named = _last_typed(args) if args.last else derive_session_name(
-            _invocation_agent(args, sources), Path.cwd(), args.session_key)
+        agent = _invocation_agent(args, sources)
     except ValueError:
         return False
-    jailed = _restore_jail(args, named)
-    if args.last and named is not None:
-        args.last, args.session = False, named  # ``args`` name the chat now
-    return jailed
+    if not _restore_jail(args, _latest_session_name(agent, named=bool(args.agent)) if args.last
+                         else derive_session_name(agent, Path.cwd(), args.session_key)):
+        return False
+    args.last = False  # ``args`` name the chat now
+    return True
 
 
 def _restore_jail(args: argparse.Namespace, session: str | None) -> bool:
@@ -639,7 +663,8 @@ def _setup(args: argparse.Namespace, dispatch_argv: list[str]) -> Setup | int:
     """Before any mode: the setting sources with the setting flags in them,
     the session a bare --session picks, .env, the -C jail, and -u. An exit
     code when one of them stops the run."""
-    session_catalog.session_leases.start = {"mode": None, "command": _recorded_command(dispatch_argv)}
+    session_catalog.session_leases.start = {"mode": None, "command": _recorded_command(dispatch_argv),
+                                             "terminal": sys.stdin.isatty()}
     command_line.INVOKED[:] = dispatch_argv
     sources = invocation_sources(args)
     flag_extras, flag_error = _setting_flag_extras(args)
@@ -717,14 +742,17 @@ def _settle_session(args: argparse.Namespace, setup: Setup) -> int | None:
         return 2
     if args.last or args.session_key is not None:
         try:
-            args.session = _last_typed(args) if args.last else derive_session_name(
-                _invocation_agent(args, sources), Path.cwd(), args.session_key)
+            agent = _invocation_agent(args, sources)
         except ValueError as e:
             msgs.warn(msgs.FAILED, error=e)
             return 2
-        if args.session is None:
-            msgs.warn(msgs.NO_PREVIOUS_SESSION)
-            return 2
+        if args.last:
+            args.session = _latest_session_name(agent, named=bool(args.agent))
+            if args.session is None:
+                msgs.warn(msgs.NO_PREVIOUS_SESSION, agent=agent)
+                return 2
+        else:
+            args.session = derive_session_name(agent, Path.cwd(), args.session_key)
     session_catalog.session_leases.caller_key = args.session_key
     if not args.bench:
         run_assembly.inherit_session_chat(args.session)
@@ -877,9 +905,6 @@ def _run_headless(args: argparse.Namespace, setup: Setup, *, exchanges_only: boo
     else:
         prompt = _with_piped(args.prompt)
     session_catalog.session_leases.start["mode"] = "-p" if args.prompt is not None or pieces or exchanges_only else "pipe"
-    # An ACP client's prompts are typed in the editor.
-    session_catalog.session_leases.start["by_hand"] = (prompt_run.prompt_client.get() is not None
-                                                       or session_catalog.run_from_a_shell())
     result = prompt_run.run(prompt, model=args.model, debug=args.debug, debug_file=args.debug_file,
                             agent=args.agent, session=args.session, save=not args.no_save,
                             caller_key=args.session_key,

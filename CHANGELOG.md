@@ -6,10 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-- **A key goes only to the server it was given for.**
+- **`--leg 100k` is the largest prompt a request may have**, those of subagents, compactions and titles included. Near it the chat is compacted and the work goes on, so a long job can run on a model that is cheap only up to a size.
+- **The agent sees its `--cap`.** It reads what is left after each step, and once that it should come to an end when the cap is nearly spent. The rest of `--cap` is as it was.
+- **A key for a server you set goes to no other.** With no `PROVIDER` and no `BASE_URL` set, an `API_KEY` or `JS_API_KEY` still goes along with whichever model you name.
   - A project whose settings or `.env` name another provider or address than your home gets that one, with its own key. Before, js could go on to the home's provider, or send one server's key to the other.
-  - `-u URL`, `/set BASE_URL` and a changed address do not get a login's key, unless the address is on that login's own server, nor an `API_KEY` meant for another one. `JS_API_KEY=x js -u URL` still sends `x` there.
-  - `JS_API_KEY` in the shell is for the model your settings or `JS_MODEL` name. For a model given with `-m`, or a subagent on another login, that login's key is used; `--extra API_KEY=x` beside `-m` still goes with it.
+  - An address set over the `PROVIDER` of another file, with `-u URL` or with `/set BASE_URL` gets no key of that login, unless it is on the login's own server, nor an `API_KEY` meant for another one. `PROVIDER` and `BASE_URL` set in one place still send the login's key to that address, and a `-u URL` without a key takes `JS_API_KEY`, else an `API_KEY` set with no `PROVIDER` or `BASE_URL`.
   - A redirect to another server takes no key and none of the login's headers along.
   - js generate and js web keep to the same.
 
@@ -53,7 +54,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **In an editor, a prompt sent while a command or a cell runs is answered at once**, and `/stats` and js's other commands leave the command alone.
 - **`js -p "/skill NAME ..."` and `js -p "/COMMAND ..."` send the skill's or the command file's text**, as the REPL does; js sent the line itself. They work in a subagent's window too.
 - **The prompt history keeps no key**: a command with a key, a login's header or a password in a URL is left out, whatever the command. Long model names, folders and digests stay.
-- **`js auth list --json` shows a key and a header's value by their ends**, as the plain list does. `js --list-logins --json` is as it was.
 - `/exec` shows a command's output without its escape sequences, `/jail drop` reads `PATH:rw` as `/jail add` does, `-u` takes a key of 32 hex digits, and `SUBAGENT_DEPTH_MAX` refuses 0, which meant 2. `logins.toml` may be a link.
 - **`read`, `write` and `edit` are Pi 1.11.0's, in Rust**, and replace js's `read`, `write` and `patch`, and `pi_read`, `pi_write` and `pi_edit`. In your agent.yaml files `patch` and `pi_edit` become `edit`, `pi_read` becomes `read`, `pi_write` becomes `write`.
   - A long file comes in pages, and the line at a page's end names the `offset` that goes on exactly there, for one read and for many at once. No page is cut a second time.
@@ -61,16 +61,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - A file keeps its line endings and its BOM. A text file named `.png` or `.db` reads as text.
   - Gone: `FILE_REQUIRE_READ`, `READ_BYTES_MAX`, `READ_DEDUPLICATE`, `WRITE_REQUIRE_OVERWRITE`, `HELD_WRITE_MIN` and `HELD_TTL`, with byte ranges, `append`, `replace_all`, `expected_hash` and held content.
 - **js's Rust parts are in `tools/bin` with its other tools**, each under the name of its source, so installs beside each other run their own. When one is missing, js says what to run. A wheel carries them.
-- **`grok_search` works through any login that lists `GROK_SEARCH_MODEL`** (stock `grok-4.7-build-fast`), not only one named `cpa`; when none does, js says so once as it starts. Empty turns it off. Its errors name what broke: the proxy, the Grok login or the model.
+- **`grok_search` works through any login that lists `GROK_SEARCH_MODEL`**, not only one named `cpa`; when none does, js says so once as it starts. The setting is unset in stock, and the tool is off then. xAI's own paid API is asked only for a model you write as `xai/MODEL`. Its errors name what broke: the proxy, the Grok login or the model.
 - **`docs_search` is now `context7`**: change it in your agent.yaml files. It finds a library by its whole id too, like `vercel/next.js`.
 - With no model set, js says so as it starts, and how to pick one.
 - The login screen keeps a finished model list that came while another tab was open.
 - **What you type in a subagent's window stays with that subagent.** When the main agent killed it, your unsent lines landed in what you were typing to the main agent; they come back in the subagent's window. A line typed while the main agent's own message to it waited started a second run that failed without a word. `/model` and `/set EFFORT` typed there reach its next request, also after the window was closed and opened again, and a typed line that fails says why. A subagent's lines no longer land in the middle of the main agent's sentence under `js -p --debug`.
 - **A swarm agent hears its own subagents**: their questions and their results, and those still running when it ends are stopped.
 - **A restarted subagent that has ended is not listed as interrupted again** at every resume.
-- **`js --last` opens the chat you typed in last**, whichever agent it is with; with `--agent NAME` the last one of that agent. A chat that only a script wrote to is passed over.
 
-- **A second `js -p` or `js --compact` on a chat that is open in another js is refused at once**, with exit 2 and the process that holds it. Beside an open window `js -p` still answers, on a copy that is not saved.
+- **`js --compact` on a chat that is open in another js is refused at once**, with exit 2 and the process that holds it. `js -p` on such a chat answers on a copy that is not saved, as before.
 
 - **Nothing a chat's file loses goes unsaid.** When the file is deleted or cut while js has the chat open, js writes the messages back and says so. A line that cannot be read is named when the chat opens. A failed cache refresh that you have to put right is said too.
 
@@ -110,7 +109,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **A command in the jail cannot reach out of it through the next one.** Under `js -C`, a command could change the folder js keeps for the jail so that the command after it could read and write anywhere you can. Update js wherever you use `-C`.
 
-- **A very long chat opens and answers with a third to half of the work.** A chat of 17 MB opened by name took 6.7 billion CPU instructions to its answer and takes 2.0, or 3.9 instead of 12.9 when it has to be compacted first; its first message in the REPL takes a sixth. Its file no longer grows by the tool results a compaction is about to drop, and a tool call that was cleared keeps its command and size in `session.txt`.
+- **A very long chat opens and answers with a third to half of the work.** A chat of 17 MB opened by name took 6.7 billion CPU instructions to its answer and takes 2.0, or 3.9 instead of 12.9 when it has to be compacted first; its first message in the REPL takes a sixth, and each one after it a third to a half. Its file no longer grows by the tool results a compaction is about to drop, and a tool call that was cleared keeps its command and size in `session.txt`.
 
 - **js takes far less of the processor.** Measured in instructions, the REPL costs 70% less, building a prompt 60% less, subagents 52%, tools 47% and shell commands 39%. A js at rest takes a third of what it did, and in a very long chat the first message goes out after 0.2 seconds instead of 2.
 
@@ -152,7 +151,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **No key is lost while `/demo` draws.** One typed then could land in one of the demo's sample screens instead of the input line.
 
-- **JS Mark has a baseline for each CPU, and `just jsmark` runs on the freer of your machines.** 100 is js at 0d9fbf24 on the CPU the run is on. A run says how much of the machine other programs took and is marked noisy over 10%; a run of every mark adds its line to `bench/jsmark/scores.md`. The other machines go in `~/.config/jsmark/machines.toml`. `--record-reference` is now `--record-baseline`, and `--save-baseline` and `--baseline` are `--save` and `--compare`. `--counts FILE` writes the instructions each case took, which other programs hardly change, and `bench/jsmark/counts.py A B` compares two such files.
+- **JS Mark has a baseline for each CPU, and `just jsmark` runs on the freer of your machines.** 100 is js at 0d9fbf24 on the CPU the run is on. A run says how much of the machine other programs took and is marked noisy over 10%; a run of every mark adds its line to `bench/jsmark/scores.md`. The other machines go in `~/.config/jsmark/machines.toml`. `--counts FILE` writes the instructions each case took, which other programs hardly change, and `bench/jsmark/counts.py A B` compares two such files.
 
 - **`/agent NAME` changes the agent in the middle of a chat.** The conversation goes on in its window with NAME's system prompt and tools, in window 1 and in a subagent's window. It used to start a new one and move the old one to another slot; for a new chat, type `/new` first. The chat keeps the model and effort it has, until you name others. A chat with nothing in it yet takes NAME's own. `js --agent NAME --session CHAT` and the agent picker of an editor do the same. An agent with benchmark files still gets a window of its own.
 

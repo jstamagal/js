@@ -22,12 +22,12 @@ How one ask moves the route:
 
 1. **A provider** (`PROVIDER`): another provider than the current one leaves the URL, key and headers behind.
 2. **A URL** (`BASE_URL`): another URL than the current one leaves the key and headers behind.
-3. **A key** (`API_KEY`) is for one address: the provider and URL its own ask names, else the ones in use, and goes to no other. An ask with only a model and a key gives it to the server that model leads to, and so does `-m` with a key alone in `--extra` (`routing.flag_key_for`). One for a model whose provider has no login is that provider's. Asked for before any address, it is for the first one. Back at an address, its key counts again; a typed one is forgotten when the chat leaves (`repl_state.ask_route`).
+3. **A key** (`API_KEY`). While nothing sets a PROVIDER or BASE_URL (`routing.sets_server`) it is the general key: it goes to whichever provider a model id names, in place of that login's key, but for a request beside the chat's own (a role's, a compaction summary's: `Ask.beside`). Once something sets one, a key is for one address and goes to no other: a settings layer's for the PROVIDER or BASE_URL set there or below, else for the server its model leads to, and a typed one for the server in use. The first BASE_URL typed takes along the general key and a key typed before it. Back at an address, its key counts again; a typed one is forgotten when the chat leaves (`repl_state.ask_route`).
 4. **A model id.** `providers.parse_model_prefix` splits on the first `/`.
    - The first segment must match `[A-Za-z0-9_.-]+`, else `ValueError: Invalid provider name`.
    - It splits only if the segment names a provider js knows, and the rest is non-empty: builtins (`_BUILTINS` in `providers.py`, aliases, any case), then models.dev providers the `ai` SDK supports (`_catalog_providers`), then a saved login.
    - The prefix of the provider in use is dropped.
-   - Another prefix moves the route there when it has a saved login, when a key was asked for it, or when no PROVIDER is set and its own env key may route it (`env_key_routes_prefix`: only `openrouter`).
+   - Another prefix moves the route there when it has a saved login, when there is a general key or one asked for it, or when no PROVIDER is set and its own env key may route it (`env_key_routes_prefix`: only `openrouter`).
    - Otherwise, under a PROVIDER, the **whole** string goes there as the model id (`anthropic/claude-x` on a gateway like `omp`). `/model` and `/set MODEL` also send it whole to a bare BASE_URL (`Ask.here`). A model role, agent.yaml in the catalog check and `js generate` never do (`Ask.strict`).
    - A role's name (`model_roles.is_role`) goes through the role's entries, each read as a model id, and stops at the first that leads somewhere and has not failed in this run. `ModelRoute.pick` says which, and what it passed over.
    - A short name (`model_roles.short_name`: `opus`, `glm flash`) that is no role takes the newest model of that name among the logins' lists (`model_roles.short_models`). Only saved logins count, and the provider in use. With PROVIDER, BASE_URL or `-u` set (`routing._server_named`) it goes to that server as typed. `resolve(..., fetch=True)` asks for a list never read, 5 s at most; without `fetch` the route has `unread`. The ask keeps what it found (`Ask.found`), a family's model too, so a chat stays on it until the name is asked for again, its login is gone, or another PROVIDER or BASE_URL is set; where the default model leads does not count. `ModelRoute.short` keeps the name. With no such model the route is refused; it never falls back on `default`.
@@ -41,9 +41,9 @@ of it back out, and with a provider its URL and key, with a URL its key
 Last, what nobody asked for is filled in (`routing._filled`):
 
 - the URL: the saved login's, else the provider's (`provider_base_url`: first set `base_url_env`, else `default_base_url`);
-- the saved login's key and headers, at the login's own server only;
-- the provider's first set `api_key_env`, at the URL its `base_url_env` or `default_base_url` gives only;
-- at any other URL `ENDPOINT_DEFAULT_KEY`: no login's key and no key of the environment goes to a `BASE_URL` it was not given for. With the role `default` empty, the `*_MODEL` env var of a pinned PROVIDER names the model.
+- the saved login's key and headers, at the login's own server and at a BASE_URL set together with its PROVIDER, in one layer or in the chat (`_Point.through`);
+- the provider's first set `api_key_env`, at such a BASE_URL and at the URL its `base_url_env` or `default_base_url` gives;
+- `ENDPOINT_DEFAULT_KEY` where a key stayed behind, and at a `-u` URL that finds none. A BASE_URL with no key anywhere gets none. With the role `default` empty, the `*_MODEL` env var of a pinned PROVIDER names the model.
 
 A request that a server redirects to another origin goes there without the key
 and without the login's headers (`stream_transport.stay_home`); the same host's
@@ -100,7 +100,7 @@ Verified with `endpoint_uri.split`:
 Rules:
 
 - **Model and key** are everything between `://` and the last `@`. The text after the last `:` is the key only when `secret_patterns.is_secret` says so: a known key prefix (from `defaults/etc/secret-patterns`, or `~/.js/etc/secret-patterns`), or high entropy. 32 hex digits, dashed as a UUID or not, are a key too.
-- **Defaults.** No key: one given on the same layer (`--extra API_KEY=…` beside `-u`, `JS_API_KEY` beside `JS_BASE_URL`), for `-u` the `JS_API_KEY` of the shell (`endpoint_uri.typed`), else a key set with no model, provider or URL anywhere below, else `ENDPOINT_DEFAULT_KEY` (`sk-dummy-key`). A `JS_API_KEY` in a `.env` is not the shell's: it stays with its own server, also in a js that js started. No `@`: the model comes from `JS_MODEL`, and is an error if that is unset.
+- **Defaults.** No key: one given on the same layer (`--extra API_KEY=…` beside `-u`, `JS_API_KEY` beside `JS_BASE_URL`), for `-u` the `JS_API_KEY` of the shell (`endpoint_uri.typed`), else an `API_KEY` set with no PROVIDER or BASE_URL (`_Point.loose`), else `ENDPOINT_DEFAULT_KEY` (`sk-dummy-key`). A `JS_API_KEY` in a `.env` is not the shell's: with a server set there or below it stays with that one, also in a js that js started. No `@`: the model comes from `JS_MODEL`, and is an error if that is unset.
 - **Errors.** `[` in the scheme or userinfo is refused (no bracket syntax); use the `wire+` prefix. An empty text after `:` (`model:@host`) is an error. Only `http` and `https` schemes are allowed.
 - **What it sets.** `-u` becomes `--extra MODEL=… PROVIDER=… BASE_URL=…`, and `API_KEY=…` when there is a key (`endpoint_uri.as_extras`), so it beats jsrc and env.
 - **`JS_BASE_URL` in this form** (detected by a `+` in the scheme or an `@`) sets the same. A `JS_MODEL`, `JS_API_KEY` or `JS_PROVIDER` that contradicts the URL is an error naming both. The jsrc `BASE_URL` setting is a plain base URL only.
@@ -324,10 +324,11 @@ layers: above jsrc, below agent.yaml, env and flags.
 
 **Precedence.** `os.environ.setdefault`, so the real environment always wins.
 Each file is a settings layer of its own under the environment
-(`setting_layers.FROM_DOTENV`): a `JS_API_KEY` in it is for the server that the
-file, or the settings below it, name, also when a nearer file or the
-environment names another. Then it is not put into the environment, so that no
-js a program starts elsewhere sends it there (`setting_layers.hand_on_key`).
+(`setting_layers.FROM_DOTENV`): where a PROVIDER or BASE_URL is set, a
+`JS_API_KEY` in it is for the server that the file, or the settings below it,
+name, also when a nearer file or the environment names another. Then it is not
+put into the environment, so that no js a program starts elsewhere sends it
+there (`setting_layers.hand_on_key`).
 
 **What it accepts.** Any `NAME=value`; there is no allow-list.
 - `export ` prefix allowed. Double quotes take JSON escapes; single quotes are literal. An unquoted value ends at ` #`.

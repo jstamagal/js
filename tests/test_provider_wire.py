@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import http
 import json
+import random
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -10,7 +11,15 @@ import ai
 import httpx2
 import pytest
 
-from js import chat_completions, history_record, model_client, providers, usage
+from js import (
+    cache_keepalive,
+    chat_completions,
+    history_record,
+    model_client,
+    providers,
+    turn_budget,
+    usage,
+)
 
 
 def _anthropic_reply():
@@ -340,6 +349,43 @@ def test_tool_lists_python_calls_equal_each_go_out_as_they_are():
         sent.append(json.dumps(json.loads(body)["tools"][0]["function"]["parameters"]["n"]))
     assert sent == ['{"default": 1, "type": "integer"}', '{"default": true, "type": "integer"}',
                     '{"default": 1.0, "type": "integer"}', '{"type": "integer", "default": 1}', '{"default": 200}', deep]
+
+
+def test_a_request_that_goes_on_from_the_last_one_is_the_one_written_from_nothing():
+    """Turns that fail after a request was written, and go on from a history cut back or grown otherwise."""
+    async def body(messages, sent=None):
+        provider = chat_completions.ChatProvider(base_url="http://x/v1", api_key="k", headers={}, http_client=object())
+        provider.sent = sent
+        return await provider._body("m", list(messages), None, None)
+
+    async def life(rng):
+        history, context, kept = [], SimpleNamespace(cached_request=None), 0
+        for step in range(12):
+            if history and rng.random() < .4:
+                starts = [at for at, record in enumerate(history) if record["role"] != "tool"]
+                del history[rng.choice(starts[-5:]):]
+            history.append({"role": "user", "content": f"ask {step} é"})
+            last = context.cached_request
+            convo = turn_budget.TurnConvo("system", history, provider_id="x", model="m", before=last)
+            for call in range(rng.randrange(1, 4)):
+                answered = context.cached_request
+                cache_keepalive.remember(context, None, messages=convo.ai, tools=None, stream_limits=None,
+                                         history=history, render=convo.render)
+                kept += call == 0 and convo.ai.written is not None
+                fresh = turn_budget.TurnConvo("system", history, provider_id="x", model="m")
+                assert await body(convo.ai, convo.ai) == await body(fresh.ai)
+                if rng.random() < .3:
+                    context.cached_request = answered
+                    break
+                ids = [f"c{step}-{call}-{n}" for n in range(rng.randrange(3))]
+                convo.append({"role": "assistant", "content": f"does {rng.random()}", "tool_calls": [
+                    {"id": i, "type": "function", "function": {"name": "t", "arguments": "{}"}} for i in ids]})
+                convo.append(*({"role": "tool", "tool_call_id": i, "name": "t", "content": i} for i in ids))
+                if rng.random() < .4:
+                    convo.append({"role": "user", "content": f"steers {rng.random()}"})
+        return kept
+
+    assert sum(asyncio.run(life(random.Random(seed))) for seed in range(40)) > 100
 
 
 def _chat_reply():

@@ -496,7 +496,8 @@ def run_settings(cwd: Path | None = None, *, sources: InvocationSources | None =
     sources = _invocation if sources is None else sources
     project_dir = (cwd or Path.cwd()).resolve(strict=False)
     with _fset.held() if held else contextlib.nullcontext():
-        found = setting_layers.collect_settings(config_paths=config_files(project_dir, sources), extras=sources.extras)
+        found = setting_layers.collect_settings(config_paths=config_files(project_dir, sources), extras=sources.extras,
+                                                whole=sources.explicit_endpoint)
         return found if sources.chat is None else copy.deepcopy(sources.chat.settings)
 
 
@@ -624,7 +625,7 @@ def from_env(
     js_root_settings = setting_layers.collect_files(config_paths, jsrc_warnings, asks)
     # The layers js.login_defaults resolves the login-default settings from.
     layer_jsrc = _login_defaults.session_values(js_root_settings)
-    setting_layers.overlay(js_root_settings, config_paths, extras=sources.extras, asks=asks)
+    setting_layers.overlay(js_root_settings, config_paths, extras=sources.extras, asks=asks, whole=sources.explicit_endpoint)
     layer_chat = None
     if sources.chat is None:
         asks = configured_asks(asks, js_root_settings, explicit_endpoint=sources.explicit_endpoint)
@@ -654,9 +655,10 @@ def from_env(
     mcp = None if options.skips_mcp else mcp_config.resolve(js_root_settings)
 
     # Sessions are filed by the project js started in; what belongs to the
-    # agent across directories (its --lock) is in its cache directory, made
-    # when something is written there. The REPL's prompt history is one file
-    # for every agent.
+    # agent across directories (its latest session) is in its cache directory,
+    # made when something is written there. The REPL's prompt history is one
+    # file for every agent.
+    own_chat = sessions_dir is None
     sessions_dir = _session_store.project_folder(project_dir) if sessions_dir is None else Path(sessions_dir)
     state_dir = _paths.agent_cache_dir(agent_id)
     history_setting = _settings.knob(js_root_settings, "HISTORY_FILE")
@@ -667,12 +669,16 @@ def from_env(
         session_name = env.get("JS_SESSION")
     if session_name is not None:
         session_file = resolve_session_file(sessions_dir, session_name, create=save_session, start=project_dir)
+        # A swarm agent's chat is filed with its swarm, and --last does not open it.
+        if save_session and own_chat:
+            _session_store.write_latest(state_dir, session_file)
     elif save_session:
         if chat_kind is None:
             from .session_catalog import session_leases
 
             chat_kind = chat_kind_for((getattr(session_leases, "start", None) or {}).get("mode"))
         session_file = _session_store.claim(sessions_dir, chat_kind)
+        _session_store.write_latest(state_dir, session_file)
     else:
         session_file = Path(os.devnull)
 

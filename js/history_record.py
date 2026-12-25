@@ -300,6 +300,13 @@ class SentMessages(list):
 
     written: Any = None
 
+    def take_written(self, other: list | None, count: int) -> None:
+        """Go on with what is written of ``other``, whose first ``count``
+        messages these start with. When a request after them failed, more may
+        be written, which these need not go on with: it is written anew."""
+        if isinstance(other, SentMessages) and other.written is not None and other.written.count <= count:
+            self.written, other.written = other.written, None
+
 
 def history_to_ai_messages(
     system: str, messages: list[dict], *, provider_id: str | None = None,

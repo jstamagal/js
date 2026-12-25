@@ -347,6 +347,25 @@
   },
   "wire_name": "openai"
  },
+ "no provider, base URL, deepseek model": {
+  "decoder_keeps_reasoning": true,
+  "resolve_model": {
+   "protocol": "ChatProvider",
+   "reasoning_blocks": false,
+   "reasoning_content": true,
+   "sdk": "openai"
+  },
+  "route": {
+   "anthropic_wire": false,
+   "chat_completions_wire": true,
+   "deepseek_wire": true,
+   "minimax": false,
+   "responses_wire": false,
+   "sdk": "openai",
+   "transport": null
+  },
+  "wire_name": "openai"
+ },
  "no provider, DeepSeek's address": {
   "decoder_keeps_reasoning": true,
   "resolve_model": {

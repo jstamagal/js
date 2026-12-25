@@ -63,7 +63,8 @@ def tool_env(work: Path):
     base, key = f"http://127.0.0.1:{port}", "jsmark-standin-key"
     if hasattr(web_search, "GrokLookup"):
         route = web_search.routing.ModelRoute(model="", provider_id="xai", base_url=base, api_key=key)
-        web_search._grok_logins = lambda: {"xai": route}
+        web_search._grok_logins = lambda *models: {"xai": route}
+        os.environ["JS_GROK_SEARCH_MODEL"] = "grok-4.7-build-fast"   # unset in stock, and the tool is off then
         web_search.GrokLookup._run = lambda lookup: (
             lookup.lists.update(xai=[lookup.models[0]]), setattr(lookup, "offered", True), lookup.heard.set())
     elif hasattr(web_search, "routing"):

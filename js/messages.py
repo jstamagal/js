@@ -792,6 +792,8 @@ ROLE_MOVED = Message("{passed}; going on with {model}")
 ROLE_NOTHING_HERE = Message("{role}: no model to run on: {passed}")
 ROLE_NO_LOGIN = Message("{role}: no model to run on: {passed}. You have no login yet: run `js auth login`.")
 GROK_OFF = Message("grok_search disabled: no login lists {model}")
+GROK_BY_NAME = Message("grok_search disabled: xAI's own API is asked only for a model written {login}/MODEL, "
+                       "and no other login lists {model}")
 ROLE_NOT_SET = Message("{role}: no model is set; run js --login")
 NO_MODEL = Message("no model", banner=False)
 MODEL_NOT_SET = Message("model: none is set; run js --login")
@@ -1124,6 +1126,7 @@ SHORT_HELP = Message(
     '  -C DIR                  Work inside DIR, with tools jailed there.\n'
     '  --max-out N             Cap output tokens.\n'
     '  --cap 60m|100k          Stop the run when its time or its tokens run out.\n'
+    '  --leg 100k              Largest prompt a request may have.\n'
     '  --tools LIST            Replace the agent\'s tools, agent.yaml grammar: "*:ban, jev".\n'
     '  --you-are TEXT          Use TEXT as the persona.\n'
     '  -n, --no-save           Run without saving a resumable session.\n'
@@ -1196,8 +1199,11 @@ OPT_CAP = Message(
     "Give both, as --cap 60m --cap 100k, and whichever runs out first ends the run. "
     "Tokens count every model call of the run, its subagents included: uncached input, cache writes "
     "and output. Cache reads are not counted. What is left shows on the REPL's status bar, or on "
-    "stderr after each model call of a -p run. At zero the run stops as ^C stops it, its chat saved, "
+    "stderr after each model call of a -p run; the agent reads it after each step. At zero the run stops as ^C stops it, its chat saved, "
     "and js exits 124.")
+OPT_LEG = Message(
+    "The largest prompt a request of this run may have, in tokens: 100k or a bare number. Near it "
+    "the chat is compacted. js counts new text as the most tokens it can take, so that can come early.")
 OPT_TEMPLATE_KWARGS = Message(
     "Set TEMPLATE_KWARGS: key=value entries sent as chat_template_kwargs, e.g. enable_thinking=false. "
     "A value is read as JSON; one that is not JSON is a string.")
@@ -1252,8 +1258,8 @@ OPT_ISOLATE = Message("Use the nearest project .js/ as an isolation border if it
 OPT_NO_ISOLATE = Message("Ignore every .isolate marker for this run.")
 ISOLATE_TRACKED = Message("{marker} is tracked by git, so it is ignored. A .isolate belongs in your "
                           "global gitignore, not in a commit.")
-OPT_LAST = Message("Resume the last chat you typed in; with --agent, the last that is that agent's.")
-OPT_LAST_PROMPT = Message("--last -p: run one prompt in the last chat you typed in.")
+OPT_LAST = Message("Resume the most recently used session for this agent.")
+OPT_LAST_PROMPT = Message("--last -p: run one prompt in the most recently used session for this agent.")
 LAST_PROMPT_WITH_PROMPT = Message("-lp already takes the prompt; drop -p")
 PIECE_NEEDS_FILE = Message("{option} needs a file after it")
 PIECES_MIXED = Message("number every -p and -f (-p1 TEXT, -f0 FILE), or none of them")
@@ -1480,6 +1486,8 @@ TURN_INTERRUPTED = Message("Turn interrupted.")
 # --cap (js/run_cap.py): a value it does not take, a mode it does not run in,
 # what is left after a -p run's model call, and the cap that ran out.
 CAP_BAD_VALUE = Message("--cap {value}: give time as 90s, 60m or 2h, or tokens as 100k, 1.5M or a bare number, above 0.")
+LEG_BAD_VALUE = Message("--leg {value}: give tokens as 100k or a bare number, above 0.")
+PROMPT_OVER_LIMIT = Message("prompt: up to {tokens} tokens, over --leg {limit}, so it was not sent", banner=False)
 CAP_MODE = Message("--cap budgets the REPL or a -p run; {option} is neither.")
 CAP_LEFT = Message("cap: {left} left")
 CAP_RAN_OUT_TIME = Message("--cap {cap} ran out after {elapsed}: the run stopped.")
@@ -1556,7 +1564,7 @@ LIST_EXCLUSIVE = Message(
     "--list-sessions only lists: run it without -p, --session, --session-key, --agent, --commit, --compact, "
     "--bench or --target.")
 LAST_WITH_SESSION = Message("--last and {option} are mutually exclusive.")
-NO_PREVIOUS_SESSION = Message("--last: found no chat you typed in. Run without --last to start one.")
+NO_PREVIOUS_SESSION = Message("--last: agent {agent} has no session to resume yet. Run without --last to start one.")
 DEBUG_FLAGS_EXCLUSIVE = Message("--debug and --debug-file are mutually exclusive.")
 FILE_NEEDS_PROMPT_MODE = Message("-f/--file works only with a prompt or a pipe. Use @path in the REPL.")
 MODES_EXCLUSIVE = Message("--commit and --compact are mutually exclusive.")
@@ -1741,7 +1749,7 @@ AUTH_OPT_NON_INTERACTIVE = Message("never ask; pick a default model if none is g
 AUTH_OPT_TEST = Message("send one short request", banner=False)
 AUTH_OPT_JSON = Message("print one JSON object; never asks", banner=False)
 AUTH_OPT_LOGOUT_NAME = Message("the saved login to remove", banner=False)
-AUTH_OPT_LIST_JSON = Message("print the logins as one JSON array, keys by their ends", banner=False)
+AUTH_OPT_LIST_JSON = Message("print the logins, keys included, as one JSON array", banner=False)
 AUTH_LOGOUT_DESCRIPTION = Message(
     "remove a saved login and its cached models\n"
     "\n"

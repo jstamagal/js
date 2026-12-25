@@ -11,6 +11,7 @@ from . import (
     context_budget,
     model_metadata,
     providers,
+    run_cap,
     settings as _settings,
 )
 from .config import Config
@@ -145,7 +146,9 @@ def effective_context_window(cfg: Config, context_window: int) -> int:
     buffer_tokens = compaction_settings.get_nonnegative_int(cfg, "COMPACTION_HEADROOM_TOKENS")
     # Never let the reserve eat the whole window on a model with a huge declared
     # output cap; keep at least half the window addressable for input.
-    return max(context_window // 2, context_window - reserve - buffer_tokens)
+    room = max(context_window // 2, context_window - reserve - buffer_tokens)
+    # The request that asks for the summary has the last tenth of a --leg.
+    return room if run_cap.leg is None else min(room, run_cap.leg * 9 // 10)
 
 
 @dataclass(frozen=True)

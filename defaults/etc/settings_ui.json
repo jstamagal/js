@@ -299,7 +299,7 @@
       "label": "API Key",
       "help": "For Default Provider or Server Address. Empty uses the saved login's key.",
       "example": "sk-or-...",
-      "details": "The key for Default Provider or Server Address, or with neither set for the provider the model beside it names. It goes to no other server: a project that names another one needs its own key. Empty uses the key saved by js --login, then the provider's own variable, such as DEEPSEEK_API_KEY. Get one from your provider's account page; it is always shown masked.",
+      "details": "The key for Default Provider or Server Address: it goes to no other server, and a project that names another one needs its own key. With neither set, it goes to whichever provider the model's prefix names. Empty uses the key saved by js --login, then the provider's own variable, such as DEEPSEEK_API_KEY. Get one from your provider's account page; it is always shown masked.",
       "when": "new_agents"
     },
     "EXTRA_HEADERS": {
@@ -320,7 +320,7 @@
       "label": "Fallback Key for -u URLs",
       "help": "Used when you don't give one.",
       "example": "sk-local",
-      "details": "The key js sends to a server you name by its address (js -u URL, JS_BASE_URL, Server Address) without giving a key for it. Your logins' keys never go there. Most OpenAI-style local servers ignore the key but still want one sent, so any text works, and the run line then shows key=none. js generate -u falls back to it too.",
+      "details": "The key js sends when you start it with js -u URL, or with JS_BASE_URL in that form, and neither the URL, JS_API_KEY nor API Key gives one. It also takes the place of a key that belongs to another server. Most OpenAI-style local servers ignore the key but still want one sent, so any text works, and the run line then shows key=none. js generate -u falls back to it too.",
       "when": "restart"
     },
     "LOCAL_API_KEY_PLACEHOLDER": {
@@ -1457,7 +1457,7 @@
       "label": "Grok Search Model",
       "help": "Needs a login that lists it. Empty turns grok_search off.",
       "example": "grok-4.7",
-      "details": "Which xAI Grok model the grok_search tool asks, or a role that names one. Grok searches the web and X itself, then answers with its sources. Requests go through any login whose model list has the model: a proxy signed in to xAI, or xAI itself. With no such login, or with no model here, the tool is hidden.",
+      "details": "Which xAI Grok model the grok_search tool asks, or a role that names one. Grok searches the web and X itself, then answers with its sources. Requests go through any login whose model list has the model, such as a proxy signed in to xAI. xAI's own API, which costs money by the call, is asked only when you name it: xai/grok-4.7. With no such login, or with no model here, the tool is hidden.",
       "when": "new_agents"
     },
     "GROK_SEARCH_TIMEOUT": {

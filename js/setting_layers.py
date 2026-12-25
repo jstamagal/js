@@ -43,6 +43,7 @@ from .settings import (
     SPEC_BY_FOLDED,
     SettingSpec,
     env_names_for,
+    knob,
     seed_defaults,
     set_dotted,
 )
@@ -113,8 +114,8 @@ def environment() -> Mapping[str, str]:
 def hand_on_key(files: list[Path]) -> None:
     """Put the key `environment` has from a `.env` into `os.environ`, for the
     programs js starts. A js among them that finds no `.env` takes it for the
-    server the variables name: where that is another one than the key is for
-    here, with the settings ``files``, it stays out."""
+    server the variables name: where PROVIDER or BASE_URL is set and that is
+    another one than the key is for here, with the settings ``files``, it stays out."""
     env = environment()
     if env is os.environ:
         return
@@ -127,12 +128,20 @@ def hand_on_key(files: list[Path]) -> None:
 
 
 def _key_server(files: list[Path], env: Mapping[str, str], dotenvs: list[dict[str, str]]) -> Any:
-    """The address the key in ``env`` is for (`routing.Ask.key_at`)."""
+    """The address the key in ``env`` is for (`routing.Ask.key_at`), "" with no
+    server set: a key goes with any model then."""
+    from . import routing
+
     asks: list[routing.Ask] = []
     env = {name: env[name] for name in (KEY_VARIABLE, *_SERVER_VARIABLES) if name in env}
     with aside():
         apply_env_overrides(collect_files(files, asks=asks), env, asks, dotenvs)
-    return next((ask.key_at for ask in reversed(asks) if ask.api_key), None)
+    if not any(map(routing.sets_server, asks)):
+        return ""
+    key = next((ask for ask in reversed(asks) if ask.api_key), None)
+    if key and not key.key_bound and asks[-1].whole:  # JS_BASE_URL in the -u form takes it
+        key = routing.key_kept([*asks[:-1], routing.changed(asks[-1], api_key=key.api_key)], {})
+    return key and key.key_at
 
 
 def apply_env_overrides(settings: dict, env: Mapping[str, str] | None = None,
@@ -311,6 +320,36 @@ class _Below(str):
 
 
 @contextlib.contextmanager
+def one_layer(settings: dict, whole: bool = False) -> Iterator[None]:
+    """The body lays one layer over ``settings``. A key belongs to the endpoint
+    it was set with, so a layer that names another provider than the layers
+    below it does not take their URL or key, and one that names another URL
+    gets ENDPOINT_DEFAULT_KEY in place of their key, as a -u URL without a key
+    does: no login's or environment's key follows it there. A key set with
+    neither is the general one and stays. A layer that is a -u URL (``whole``)
+    gets ENDPOINT_DEFAULT_KEY when there is no key at all."""
+    provider, url = settings.get("PROVIDER"), settings.get("BASE_URL")
+    settings.update({key: _Below(settings[key]) for key in ("BASE_URL", "API_KEY") if settings.get(key)})
+    try:
+        yield
+    finally:
+        below = [key for key in ("BASE_URL", "API_KEY") if isinstance(settings.get(key), _Below)]
+        moved = bool(provider) and settings.get("PROVIDER") != provider
+        for key in below:
+            if moved:
+                del settings[key]
+            else:
+                settings[key] = str(settings[key])
+        if not moved and "API_KEY" in below and url and settings.get("BASE_URL") != url:
+            if settings.get("BASE_URL"):
+                settings["API_KEY"] = knob(settings, "ENDPOINT_DEFAULT_KEY")
+            else:
+                del settings["API_KEY"]
+        if whole and not settings.get("API_KEY"):
+            settings["API_KEY"] = knob(settings, "ENDPOINT_DEFAULT_KEY")
+
+
+@contextlib.contextmanager
 def asking(settings: dict, asks: list[routing.Ask] | None, source: str = "config", *,
            whole: bool = False, said: Iterable[dict[str, Any]] = ()) -> Iterator[None]:
     """The body lays one layer over ``settings``. What it sets of the route is
@@ -319,37 +358,39 @@ def asking(settings: dict, asks: list[routing.Ask] | None, source: str = "config
     of the asks before it. A layer that changes what the role in MODEL stands
     for names that role again, in place of the layers below. ``said`` is what
     the `.env` files up to this one say of the route, also what a nearer one or
-    the environment overrides: the layer's key is for the server they lead to."""
-    if asks is None:
-        yield
-        return
-    from . import routing  # a command that asks for no route starts without it
+    the environment overrides: the layer's key is for the server they lead to.
+    ``settings`` themselves keep a value from below as `one_layer` says."""
+    with one_layer(settings, whole):
+        if asks is None:
+            yield
+            return
+        from . import routing  # a command that asks for no route starts without it
 
-    below, roles = {key: settings.get(key) for key in routing.FIELDS}, copy.deepcopy(settings.get("MODEL_ROLES"))
-    settings.update({key: _Below(value) for key, value in below.items() if value})
-    try:
-        yield
-    finally:
-        fields = {}
-        for key, name in routing.FIELDS.items():
-            value = settings.get(key)
-            if isinstance(value, _Below):
-                settings[key] = below[key]
-            elif value:
-                fields[name] = value
-            elif below[key]:
-                asks[:] = routing.without(asks, name)
-        model, now = settings.get("MODEL"), settings.get("MODEL_ROLES")
-        if "model" not in fields and model_roles.changed_role(model, roles, now):
-            fields["model"] = model
-            asks[:] = [routing.changed(ask, model=None) if ask.model == model else ask for ask in asks]
-        if fields:
-            asks.append(routing.Ask(source, whole=whole, **fields))
-            if "api_key" in fields:
-                *farther, here = [routing.Ask(source, **one) for one in said] or asks[-1:]
-                kept = routing.key_kept([*asks[:-1], *farther, routing.changed(here, api_key=fields["api_key"])],
-                                        model_roles.table(settings))
-                asks[-1] = routing.changed(asks[-1], key_at=kept.key_at)
+        below, roles = {key: settings.get(key) for key in routing.FIELDS}, copy.deepcopy(settings.get("MODEL_ROLES"))
+        settings.update({key: _Below(value) for key, value in below.items() if value})
+        try:
+            yield
+        finally:
+            fields = {}
+            for key, name in routing.FIELDS.items():
+                value = settings.get(key)
+                if isinstance(value, _Below):
+                    settings[key] = below[key]
+                elif value:
+                    fields[name] = value
+                elif below[key] or key in settings:
+                    asks[:] = routing.without(asks, name)
+            model, now = settings.get("MODEL"), settings.get("MODEL_ROLES")
+            if "model" not in fields and model_roles.changed_role(model, roles, now):
+                fields["model"] = model
+                asks[:] = [routing.changed(ask, model=None) if ask.model == model else ask for ask in asks]
+            if fields:
+                asks.append(routing.Ask(source, whole=whole, **fields))
+                if "api_key" in fields:
+                    *farther, here = [routing.Ask(source, **one) for one in said] or asks[-1:]
+                    given = [*asks[:-1], *farther, routing.changed(here, api_key=fields["api_key"])]
+                    asks[-1] = routing.changed(asks[-1], key_at=routing.key_kept(given, model_roles.table(settings)).key_at,
+                                               key_bound=any(map(routing.sets_server, given)))
 
 
 def jsrc_commands(paths: list[Path]) -> list[JsrcCommand]:
@@ -366,7 +407,7 @@ def jsrc_commands(paths: list[Path]) -> list[JsrcCommand]:
 # The layers each list of config files was last collected with, to collect it
 # again (`collect_again`) or to lay over a config layer the REPL ran
 # (`over_jsrc_layer`).
-_COLLECTED: dict[tuple[Path, ...], tuple[Mapping[str, str] | None, tuple[str, ...]]] = {}
+_COLLECTED: dict[tuple[Path, ...], tuple[Mapping[str, str] | None, tuple[str, ...], bool]] = {}
 
 
 def collect_files(paths: list[Path], warnings: list[str] | None = None,
@@ -384,24 +425,26 @@ def collect_files(paths: list[Path], warnings: list[str] | None = None,
 
 
 def overlay(settings: dict, paths: list[Path], env: Mapping[str, str] | None = None,
-            extras: Iterable[str] | None = None, asks: list[routing.Ask] | None = None) -> dict:
+            extras: Iterable[str] | None = None, asks: list[routing.Ask] | None = None, *, whole: bool = False) -> dict:
     """Lay the environment, then the --extra arguments, over ``settings``,
-    what the config files ``paths`` gave; and remember both for ``paths``."""
+    what the config files ``paths`` gave; and remember both for ``paths``.
+    ``whole``: a -u URL is among the arguments."""
     extras = tuple(extras or ())
     apply_env_overrides(settings, env, asks)
-    with asking(settings, asks, "flag"):
+    with asking(settings, asks, "flag", whole=whole):
         apply_cli_extras(settings, extras)
-    _COLLECTED[tuple(paths)] = (env, extras)
+    _COLLECTED[tuple(paths)] = (env, extras, whole)
     return settings
 
 
 def collect_settings(config_paths: list[Path] | None = None, env: Mapping[str, str] | None = None,
-                     extras: Iterable[str] | None = None, asks: list[routing.Ask] | None = None) -> dict:
+                     extras: Iterable[str] | None = None, asks: list[routing.Ask] | None = None, *,
+                     whole: bool = False) -> dict:
     """Run precedence: defaults/settings.json < config files (in order) < env
     < CLI extras. ``config_paths`` defaults to the home's ``settings.json``
     and ``jsrc``; a run passes every layer's (`js.config.config_files`)."""
     paths = config_paths if config_paths is not None else _paths.home_config_files()
-    return overlay(collect_files(paths, asks=asks), paths, env, extras, asks)
+    return overlay(collect_files(paths, asks=asks), paths, env, extras, asks, whole=whole)
 
 
 def collect_again(paths: list[Path], asks: list[routing.Ask] | None = None) -> dict:
@@ -414,5 +457,5 @@ def collect_again(paths: list[Path], asks: list[routing.Ask] | None = None) -> d
 def over_jsrc_layer(paths: list[Path], layer: dict, asks: list[routing.Ask] | None = None) -> dict:
     """``layer``, the settings the config files ``paths`` set, under the env and
     CLI layers they were last collected with."""
-    env, extras = _COLLECTED.get(tuple(paths), ({}, ()))
-    return overlay(copy.deepcopy(layer), paths, env, extras, asks)
+    env, extras, whole = _COLLECTED.get(tuple(paths), ({}, (), False))
+    return overlay(copy.deepcopy(layer), paths, env, extras, asks, whole=whole)

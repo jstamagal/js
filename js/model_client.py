@@ -46,6 +46,7 @@ from . import (
     request_params,
     retry,
     routing,
+    run_cap,
     stream_protocols,
     stream_transport,
     tool_result_messages,
@@ -659,7 +660,7 @@ async def stream_model_async(
     async with _opened_model(model_id, provider_id=provider_id, provider_base_url=provider_base_url,
                              provider_api_key=provider_api_key, provider_headers=provider_headers,
                              cache_key=cache_key) as model:
-        wire = routing.resolve_wire(provider_id, base_url=provider_base_url)
+        wire = routing.resolve_wire(provider_id, base_url=provider_base_url, model_id=model_id)
         if wire.anthropic:
             messages = tool_result_messages.without_empty_text_parts(messages)
             systems = [message for message in messages if message.role == "system"]
@@ -691,6 +692,12 @@ async def stream_model_async(
         # history for backends (mimo, kimi) that accept the field.
         if wire.chat_completions and reasoning.rejects_reasoning_replay(model_id.lower()):
             messages = tool_result_messages.strip_reasoning_parts(messages)
+
+        if run_cap.leg is not None:
+            from . import prompt_limit
+
+            route = provider_id, provider_base_url
+            prompt_limit.hold(run_cap.leg, route, model_id, messages, tools)
 
         if trace_request and trace_sink is not None:
             debug_trace.emit_request_trace(
@@ -725,6 +732,9 @@ async def stream_model_async(
                 call=net_call,
                 pieces=pieces,
             )
+            if run_cap.leg is not None:
+                prompt_limit.counted(route, model_id, messages, tools,
+                                     context_budget.usage_from_provider(result.usage).prompt_tokens)
             blocks = collected.blocks()
             if blocks is None:
                 return result

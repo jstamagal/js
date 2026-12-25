@@ -51,15 +51,22 @@ neither it is an error. Direct
 providers use their default endpoint and official SDK env vars (`OPENAI_API_KEY`,
 `ANTHROPIC_API_KEY`, `DEEPSEEK_API_KEY`, `OPENROUTER_API_KEY`, etc.).
 
-A key goes to the server it was given for and to no other. An `API_KEY` is for
-the `PROVIDER`, `BASE_URL` or `MODEL` set beside it, else for the server in use
-where it is set: the one named by the files below it, or, for `/set API_KEY`,
-the one the chat is on. `--extra API_KEY=x` beside `-m` is for that model.
-Naming another server leaves it behind, whether a project file, a nearer
-`.env`, `JS_BASE_URL`, `-u`, `-m`, `/set` or `/model` does it. `/save` writes a
-typed key alone: save the server it is for with it. A saved login's key and
-headers go to that login's server only, whatever the path, and `OPENAI_API_KEY` and its like to
-their provider's own. At any other address js sends `ENDPOINT_DEFAULT_KEY`.
+With no `PROVIDER` and no `BASE_URL` set, an `API_KEY` (also `JS_API_KEY` or
+`--extra API_KEY=x`) goes along with the model, whichever `-m`, `JS_MODEL`,
+agent.yaml, a role or `/model` names, in place of that login's key. With one of
+them set, a key goes to the server it was given for and to no other: the
+`PROVIDER` or `BASE_URL` set beside it or in the files below it, or, for
+`/set API_KEY`, the one the chat is on. Naming another server leaves it behind,
+whether a project file, a nearer `.env`, `JS_BASE_URL`, `-u`, `-m`, `/set` or
+`/model` does it. A key set with no server goes to a `-u` URL without one and
+along to the first `/set BASE_URL` of a chat, as does one typed before it. `/save`
+writes a typed key alone: save the server it is for with it.
+
+A saved login's key and headers go to that login's server, whatever the path.
+To send them through a proxy, set `PROVIDER` and `BASE_URL` in one place: one
+file, the environment, the command line or the chat. `OPENAI_API_KEY` and its
+like go to their provider's own address or through such a proxy. Where a key
+stays behind, js sends `ENDPOINT_DEFAULT_KEY` instead.
 
 Provider env overrides (always win over the config files):
 
@@ -90,9 +97,9 @@ Provider env overrides (always win over the config files):
   `~/.js/etc/secret-patterns`) calls it a secret or it is 32 hex
   digits, dashed as a UUID or not; otherwise it stays in the model,
   so `:free`, `:27b` and `:Q4_K_M` survive. A key it misses goes in
-  `JS_API_KEY`. No key: `JS_API_KEY`, else `ENDPOINT_DEFAULT_KEY`. A
-  `JS_API_KEY` in a `.env` is for the server of that `.env`, not for a `-u`
-  address.
+  `JS_API_KEY`. No key: `JS_API_KEY`, else an `API_KEY` set with no `PROVIDER`
+  or `BASE_URL`, else `ENDPOINT_DEFAULT_KEY`. A `JS_API_KEY` in a `.env` counts
+  as such an `API_KEY`: where a server is set too, it is for that one.
 - No `@`: the model is `JS_MODEL`; with no `JS_MODEL` it is an error.
 - A `[` is an error: the wire goes in the scheme and effort goes in `-r`.
 - `-u` beats `JS_MODEL`, `JS_API_KEY` and `JS_PROVIDER`. In `JS_BASE_URL`, a
@@ -106,8 +113,7 @@ Provider env overrides (always win over the config files):
 
 Official env vars (`OPENAI_API_KEY`, `OPENAI_BASE_URL`, `ANTHROPIC_API_KEY`)
 are used for their own provider and do not need to be copied into `API_KEY` or
-`BASE_URL`. `OPENAI_API_KEY` goes to `OPENAI_BASE_URL` or api.openai.com, not to
-a `BASE_URL` set in js.
+`BASE_URL`.
 
 ### Login store and REPL model picker
 
@@ -204,7 +210,7 @@ and the cached models from those logins. Use `js --login` or
 provider's model cache.
 
 For quick one-off REPL changes without saving a provider, set its parts for
-this session, the key last: it is for the server the chat is on when you type it.
+this session:
 
 ```text
 /set PROVIDER ollama
@@ -736,8 +742,7 @@ pickers (e.g. the Go picker), all printing a single line to stdout:
   key. With `PARANOID_MODE on`, other API keys are nulled and
   provider headers are empty. With it off, other providers'
   credentials remain available for a picker to reconnect.
-  `js auth list --json` shows each key and header by its ends, as the plain
-  list does.
+  `js auth list --json` prints the same logins the same way.
 - `python -m js --list-models [WORD...] --json` — `{"models": [...]}`, one
   `provider/model` id per model (the exact `--model` value) of every saved
   login and the active provider, cached models when available, else the live

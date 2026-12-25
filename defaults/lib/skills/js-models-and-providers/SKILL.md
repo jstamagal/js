@@ -43,7 +43,7 @@ A known prefix **routes only when it is authorized** (`routing.resolve`):
 
 1. a saved login exists for it (`js --login <id>`). This beats a pinned `PROVIDER`;
 2. or it equals the pinned `PROVIDER` / `JS_PROVIDER`;
-3. or an `API_KEY` comes with it, on the same layer (one settings file, the environment, the command line) and with no `PROVIDER` or `BASE_URL` in use;
+3. or an `API_KEY` is set with no `PROVIDER` or `BASE_URL`: that general key goes to the provider the id names;
 4. or no `PROVIDER` is pinned, it is `openrouter` and `OPENROUTER_API_KEY` is set (the only provider with `env_key_routes_prefix`).
 
 An unauthorized known prefix gives a login error when no provider is pinned. Otherwise the pinned gateway receives the whole model ID, including the prefix.
@@ -113,7 +113,8 @@ prefix, a path ending in `/v1` is OpenAI chat completions and anything else is
 the Anthropic wire.** So `http://m@box:8080` (no `/v1`) is sent as Anthropic
 Messages. Text after the last `:` counts as a key only when the secret
 detector calls it a secret: `qwen3:27b`, `:free` and `:Q4_K_M` stay in the
-model id. With no key, js uses `JS_API_KEY`, then `ENDPOINT_DEFAULT_KEY`
+model id. With no key, js uses `JS_API_KEY`, then an
+`API_KEY` set with no PROVIDER or BASE_URL, then `ENDPOINT_DEFAULT_KEY`
 (`sk-dummy-key`): a key set for another server does not go to the URL. `JS_BASE_URL` accepts the same form. Details are in `ROUTING-AND-LOGINS.md`.
 
 ## Logins: where and what
@@ -148,9 +149,9 @@ js --list-logins --json          # [{provider_id, sdk_provider_id, shape_provide
                                  #   has_api_key, cached_models, default}]
 ```
 
-`--list-logins --json` prints **raw API keys** unless `PARANOID_MODE` is not
+`--list-logins --json` and `js auth list --json` print **raw API keys** unless `PARANOID_MODE` is not
 `off` (the default is `off`); a login with a key link shows the link instead. Never paste that output into a file or chat.
-`js auth list`, with `--json` too, shows a key and a header's value by their ends.
+`js auth list` without `--json` shows a key by its ends.
 
 ## Effort (`-r`)
 
