@@ -32,7 +32,7 @@ from prompt_toolkit.layout.screen import _CHAR_CACHE
 from prompt_toolkit.mouse_events import MouseButton, MouseEvent, MouseEventType, MouseModifier
 from prompt_toolkit.output import Output
 
-from . import clipboard, copy_rows, messages as msgs
+from . import clipboard, copy_rows, messages as msgs, terminal_background
 from .control_sequences import SGR
 from .text_layout import TAB, char_width
 
@@ -50,7 +50,13 @@ IN_USE_S = 1.0
 SENT_S = 0.1
 
 _WHEEL = {MouseEventType.SCROLL_UP: -1, MouseEventType.SCROLL_DOWN: 1}
-_UNFINISHED = re.compile(r"\x1b\[<[\d;]*\Z")
+_PASTE, _PASTE_END = "\x1b[200~", "\x1b[201~"
+# The start of a sequence at the end of what came, or nothing.
+_UNFINISHED = re.compile(r"(?:\x1b(?:\[[<\d;]*|\](?:1(?:1(?:;[\w:/]*\x1b?)?)?)?)?)?\Z")
+# A sequence whose first piece acted as Esc, Alt-[ or Alt-] before the rest came.
+_LATE = re.compile(r"\x1b(?:\[(?:200~|<\d+;)|\]11;)")
+# The background the terminal answers with; or a paste, in which it would be text.
+_ANSWER = re.compile(r"\x1b\[200~.*?\x1b\[201~|(\x1b\]11;[\w:/]*(?:\x07|\x1b\\))", re.DOTALL)
 _WORD = re.compile(r"[\w@%+~./:=?&#$-]+")
 # A place in a scrollback: a line, as its block and which of its lines, and a
 # cell of that line, counted on over the rows it wraps to.
@@ -64,25 +70,61 @@ def report_drags(output: Output) -> None:
     output.disable_mouse_support = lambda: output.write_raw("\x1b[?1006l\x1b[?1002l")  # type: ignore[method-assign]
 
 
-def _hold_unfinished(parser: Vt100Parser) -> None:
-    """Have ``parser`` wait for the rest of a mouse event that came in part, as
-    over a slow line, where it would soon read it as Esc and typed text; and
-    get a paste in one piece, as it looks through all it has of one again at
-    every kilobyte that comes."""
-    feed, flush, tail = parser.feed, parser.flush, [""]
-    paste: list[str] = []
+def _hold_unfinished(parser: Vt100Parser, answered: Callable[[str], None], bound: Callable[[str], bool]) -> None:
+    """Give ``parser`` a key's sequence once all of it came: over a slow line it
+    comes in pieces, and the parser soon reads the first as Esc and typed text.
+    A paste too, as the parser looks through all it has of one again at every
+    kilobyte that comes. The terminal's answer to `terminal_background.ASK`,
+    which may come late, is no key: ``answered`` gets it. Alt-[ and Alt-] start
+    alike: one that is ``bound`` acts as soon as Esc does, else it would be a
+    bracket typed ahead of a late paste or answer, and waits for what follows."""
+    feed, flush = parser.feed, parser.flush
+    held: list[str] = []
+    pasting = False
+    acted = tail = ""
 
-    def remember(data: str) -> None:
-        seen = tail[0] + data
-        tail[0] = seen[-32:]
-        paste.append(data)
-        if not parser._in_bracketed_paste or "\x1b[201~" in seen:
-            data = "".join(paste)
-            paste.clear()
-            feed(data)
+    def give(data: str) -> None:
+        parser.feed = feed  # type: ignore[method-assign]  # it calls itself with what follows a paste
+        feed(data)
+        parser.feed = take  # type: ignore[method-assign]
 
-    parser.feed = remember  # type: ignore[method-assign]
-    parser.flush = lambda: None if _UNFINISHED.search(tail[0]) else flush()  # type: ignore[method-assign]
+    def take(data: str) -> None:
+        nonlocal pasting, acted, tail
+        if acted and _LATE.match(acted + data):
+            data = acted + data
+        acted = ""
+        if not held and "\x1b" not in data:
+            give(data)
+            return
+        held.append(data)
+        tail += data
+        if not pasting or _PASTE_END in tail:
+            data = "".join(held)
+            held.clear()
+            start = data.find(_PASTE, data.rfind(_PASTE_END) + 1)
+            pasting = start >= 0
+            if not pasting:
+                start = _UNFINISHED.search(data, max(0, len(data) - 32)).start()
+            if start < len(data):
+                held.append(data[start:])
+            data = data[:start]
+            if "\x1b]11;" in data:
+                for answer in _ANSWER.finditer(data):
+                    if answer[1]:
+                        answered(answer[1])
+                data = _ANSWER.sub(lambda found: "" if found[1] else found[0], data)
+            give(data)
+        tail = tail[-len(_PASTE_END):]
+
+    def give_up() -> None:
+        nonlocal acted
+        if held and (held[0] == "\x1b" or held[0] in ("\x1b[", "\x1b]") and bound(held[0][1])):
+            acted = held.pop()
+            feed(acted)
+        flush()
+
+    parser.feed = take  # type: ignore[method-assign]
+    parser.flush = give_up  # type: ignore[method-assign]
 
 
 def read(data: str) -> MouseEvent | None:
@@ -92,7 +134,10 @@ def read(data: str) -> MouseEvent | None:
         code, x, y = (ord(char) % 0xDC00 for char in data[3:6])
         known, x, y = typical_mouse_events.get(code), x - 32, y - 32
     else:
-        code, x, y = map(int, data[2:-1].lstrip("<").split(";"))
+        numbers = re.findall(r"\d+", data)
+        if len(numbers) != 3:  # prompt_toolkit takes a colour, `ESC [ 31 m`, for an event
+            return None
+        code, x, y = map(int, numbers)
         known = xterm_sgr_mouse_events.get((code, data[-1]))
     if known is None:
         return None
@@ -152,7 +197,18 @@ class Mouse:
         keys.feed_multiple = lambda presses, first=False: feed(self.take(presses), first)  # type: ignore[method-assign]
         keys.before_key_press += lambda _: self._clear()
         if (parser := getattr(app.input, "vt100_parser", None)) is not None:
-            _hold_unfinished(parser)
+            _hold_unfinished(parser, self._background, self._bound)
+
+    def _bound(self, key: str) -> bool:
+        """Whether Alt with ``key`` does something now, alone or after the keys pressed."""
+        processor = self._app.key_processor
+        return any(Keys.Any not in binding.keys and binding.filter()
+                   for pressed in ([], [press.key for press in processor.key_buffer])
+                   for binding in processor._bindings.get_bindings_for_keys((*pressed, Keys.Escape, key)))
+
+    def _background(self, answer: str) -> None:
+        terminal_background.answered(answer)
+        self._windows.invalidate()
 
     @contextlib.contextmanager
     def given_back(self) -> Iterator[None]:

@@ -368,7 +368,6 @@ FAILED = Message("{error}")
 # An error that is not js's own, named by its kind.
 ERROR_OF_KIND = Message("{kind}: {error}", banner=False)
 # A provider's failure: the HTTP status it stands for and the provider's message.
-ERROR_OF_STATUS = Message("{status} {error}", banner=False)
 FAILED_WARN = Message("{error}")
 # A command's refusal that is not an entry of its own: a settings verb's
 # complaint, or a script line's.
@@ -434,9 +433,16 @@ LOAD_UNREADABLE = Message("load: {path} not read: {error}")
 LOAD_NEEDS_ONE_PATH = Message("load needs exactly one path.")
 SCRIPT_LINE_FAILED = Message("{path}:{lineno}: {error}")
 LOADED = Message("Loaded {path}")
+REWOUND = Message('rewind: {messages} back, before "{text}"')
+REWOUND_TOOL = Message("rewind: last tool call dropped: {names}")
+REWIND_TOO_FAR = Message("rewind: you wrote {messages} in this chat")
+REWIND_NO_TOOL = Message("rewind: no tool call in the last turn")
+REWIND_NO_CHAT = Message("rewind: this window has no chat")
 WIPE_DONE = Message("Left chat {left} as it is; continuing in a new chat, {fresh}.")
 WIPE_NOTHING = Message("This session is not saved; its history is cleared.")
 ACP_COMPACT = Message("Summarize this chat's older messages to free context.", banner=False)
+ACP_REWIND = Message("Move this chat back to before your last message, or your Nth-last; tool drops only the last tool "
+                     "call. Files stay as they are.", banner=False)
 ACP_STATS = Message("Show this chat's tokens and cost, by model.", banner=False)
 ACP_NAME = Message("Give this chat a title, or show the one it has.", banner=False)
 ACP_REPL_COMMAND = Message("{command} works in the js REPL, not in this app. Here: {offered}, your command files and $SKILL.")
@@ -774,7 +780,7 @@ ROLE_CHOICE_BAD = Message("{role}: {choice!r} is neither provider/model nor a fa
 ROLE_SHAPE_BAD = Message('{role}: write one model, or {{"model": MAIN, "fallback": [NEXT, ...], "effort": WORD}}')
 # A chat's model role (js/model_roles.py): the turn's move past an entry, and
 # why a role runs nothing.
-ROLE_MOVED = Message("{role}: {passed}; running on {model}")
+ROLE_MOVED = Message("{passed}; going on with {model}")
 ROLE_NOTHING_HERE = Message("{role}: no model to run on: {passed}")
 ROLE_NO_LOGIN = Message("{role}: no model to run on: {passed}. You have no login yet: run `js auth login`.")
 GROK_OFF = Message("grok_search disabled: no login lists {model}")
@@ -916,6 +922,11 @@ CMD_COMPACT = Message("Summarize the focused chat's older messages, keeping the 
                       "words give the summary a focus. /compact up to here compacts even when it saves "
                       "little. The session log keeps every message. /compact auto on|off turns "
                       "auto-compaction on or off.")
+CMD_REWIND = Message("Move the chat back to before your last message, or your Nth-last, also past a compaction; "
+                     "the message returns to the input line. tool drops only the last turn's last tool call, or its "
+                     "calls made at once, and what came after. Files stay as they are and the session log keeps "
+                     "every message. Refused while a turn runs; from an on handler it waits for the turn to end, "
+                     "and nothing goes in the input line.")
 CMD_QUIT = Message("Quit. A note after it reaches the model when this session is resumed.")
 CMD_CD = Message(
     "Print the working directory, or change it; the model is told with your next message. Under -C, only "
@@ -1007,6 +1018,7 @@ COMMANDS_ROW = Message("  js {name}   {summary}", banner=False)
 COMMAND_GENERATE = Message("Generate images, video, music and speech.", banner=False)
 COMMAND_AGENTS = Message("List the agents, show what one is, or make a new one.", banner=False)
 COMMAND_SESSION = Message("List the saved chats, search them in the picker, show one or rename it.", banner=False)
+COMMAND_WEB = Message("Open js in the browser, on this machine or with --lan on the home network.", banner=False)
 COMMAND_INIT = Message("Make this directory a js project, or make the js home's directories.", banner=False)
 COMMAND_ROTATE = Message("Move old sessions and logs to ~/.js/var/archive; --restore puts them back.", banner=False)
 COMMAND_CLEANUP = Message("Archive old work in the agent workspaces on a clock, with its junk gone.", banner=False)
@@ -1261,6 +1273,15 @@ OPT_REFRESH_MODEL_CATALOG = Message("Force-refresh js's local models.dev catalog
 OPT_COMMIT = Message(
     "Run the built-in commit agent against the target dir, the cwd by default. A missing repo is initialized.")
 OPT_COMPACT = Message("Compact an existing session id or path offline, append-only.")
+# `js web`.
+WEB_DESCRIPTION = Message(
+    "Serve js to the browser: every chat, of every folder, and new ones. It prints the address to open and runs "
+    "until ^C. WEB_PORT is its port.", banner=False)
+WEB_OPT_LAN = Message("let the other computers and phones of the home network in; there is no login", banner=False)
+WEB_ADDRESS = Message("web: {url}")
+WEB_LAN_OPEN = Message("web: anybody on this network can run commands here while it runs")
+WEB_PORT_TAKEN = Message("web: port {port} is taken, by another js web or another program. WEB_PORT names the port.")
+WEB_NO_PORT = Message("web: cannot serve on port {port}: {error}")
 # `js session`.
 SESSION_USAGE = Message("js session [WORD...] [--json]", banner=False)
 SESSION_DESCRIPTION = Message(
@@ -1573,8 +1594,14 @@ IMAGES_REFUSED = Message(
 THINKING_TURN_RESTARTED = Message(
     "The provider refused this turn's thinking; restarted the turn from {messages} messages and sending again.")
 MAX_OUTPUT_RESUMING = Message("Reply hit its output cap; asking the model to resume, {n} of {limit}.")
-RETRY_WAIT = Message("Retry {n}/{of} in {seconds:.1f}s: {failure}")
-RETRY_GAVE_UP = Message("Gave up after {n} retries: {failure}")
+# A failed model request: the model and the server's own words, then what js does.
+FAILURE_OF_MODEL = Message("{model}: {failure}", banner=False)
+RETRY_WAIT = Message("{failure}; trying again in {seconds:.1f}s ({n} of {of})")
+FAILURE_ENDS = Message("{failure}; {ends}", banner=False)
+FAILURE_STOPPED = Message("stopped", banner=False)
+FAILURE_RETRIED = Message("stopped after {n} retries", banner=False)
+FAILURE_WAIT_TOO_LONG = Message("stopped: it asks for a wait of {seconds:.0f}s, RETRY_WAIT_MAX is {limit:.0f}s", banner=False)
+FAILURE_LOGIN_LIMITED = Message("not sent again: {login} limits this login", banner=False)
 RETRY_DROPS_PARTIAL_REPLY = Message("The reply above was cut off mid-stream and is dropped; the retry's reply follows.")
 RETRY_COUNTDOWN = Message("Retry {n}/{of} in {seconds:.0f}s")
 FIRST_BYTE_COUNTER = Message("Waiting for first byte {waited}")
@@ -1620,16 +1647,6 @@ NET_FAILURE_TYPE = Message("{name}", banner=False)
 NET_DNS_FAILURE = Message("DNS failure", banner=False)
 NET_TIMEOUT = Message("Timeout", banner=False)
 NET_CONNECT_FAILED = Message("Connection failed", banner=False)
-NET_OUTAGE_OVERLOADED = Message("{service} is overloaded right now.", banner=False)
-NET_OUTAGE_UNAVAILABLE = Message("{service} is unavailable right now{status}.", banner=False)
-NET_OUTAGE_EMPTY = Message("{service} closed the connection before sending a reply.", banner=False)
-NET_OUTAGE_ACCOUNT = Message("The proxy has no usable account right now.", banner=False)
-NET_OUTAGE_ACCOUNT_OVERLOAD = Message("The proxy has no usable account after {service} reported overload.", banner=False)
-NET_OUTAGE_RETRY = Message("{failure} Retrying in {seconds:.1f}s (attempt {n}/{of}).")
-NET_OUTAGE_STOP = Message("{failure} Stopped after {n} retries; try again later or choose another provider.")
-NET_OUTAGE_ACTION = Message("{failure} Try again later or choose another provider.")
-NET_FAILURE_REPEATED = Message("{failure} (repeated {count} times)", banner=False)
-NET_RETRY_RECOVERED = Message("Recovered after {count} repeated failures.")
 
 # --- Login -------------------------------------------------------------------
 
@@ -2497,8 +2514,7 @@ PROVIDER_NO_AUTH_METHOD = Message(
 PROVIDER_UNKNOWN = Message(
     "Unknown provider {provider!r}. Run `js --login {provider}`. `js --list-models` lists what is runnable.")
 PROVIDER_AUTH_FAILED = Message(
-    "Provider {provider!r} authentication failed: {detail}. "
-    "Run `js --login {provider}` or `set API_KEY <value>`.")
+    "{model}: {status} {detail}; run `js --login {provider}` or `set API_KEY <value>`")
 PROVIDER_NOT_CONFIGURED = Message(
     "Provider {provider!r} is not configured: {detail}. "
     "Run `js --login {provider}` or `set API_KEY <value>`.")
@@ -2733,7 +2749,7 @@ DEMO_SUBAGENT_ENDS = Message("their ends: ok, error, cancelled, one that made no
 DEMO_COMPACTION = Message("compaction", banner=False)
 DEMO_NETWORK = Message("retries and the network", banner=False)
 DEMO_NET_DEBUG = Message("what DEBUG adds", banner=False)
-DEMO_RETRIES = Message("retries, a repeated outage folded into one line, a recovery", banner=False)
+DEMO_RETRIES = Message("retries: one line for tries that fail alike, one for the end", banner=False)
 DEMO_USAGE = Message("usage", banner=False)
 DEMO_CONTINUE = Message("the Continue and Resume lines", banner=False)
 DEMO_BACKGROUND = Message("a background task's result arriving", banner=False)
@@ -3217,7 +3233,7 @@ CATALOG_MODEL_UNCHECKED = "model {model} not checked: no model list of {provider
 
 ROLE_EMPTY_ANSWER = "it answered nothing"
 
-ROLE_ENTRY_FAILED = "failed ({error})"
+ROLE_ENTRY_SAME_LOGIN = "not asked, it is on the same {login} login"
 
 ROLE_ENTRY_NO_LOGIN = "has no login"
 

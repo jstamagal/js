@@ -108,7 +108,7 @@
     },
     "generate": {
       "_comment": "The models js generate and the generate tool use for each kind of media.",
-      "_IMAGE_MODEL": "Default provider/model for image in js generate. Override with -m.",
+      "_IMAGE_MODEL": "Default provider/model for image in js generate, or a role of MODEL_ROLES, whose next model takes over when a request fails. Override with -m.",
       "IMAGE_MODEL": null,
       "_VIDEO_MODEL": "Default provider/model for video in js generate. Override with -m.",
       "VIDEO_MODEL": null,
@@ -680,7 +680,7 @@
     },
     "retries": {
       "_comment": "Retrying a failed model call.",
-      "_RETRY_COUNT_MAX": "Retries of one model request after a retryable failure: a 429, 502, 503, 504 or 529; a network failure: refused, no connection in CONNECT_TIMEOUT, or a connection dropped before or during the reply; a stream idle past STREAM_IDLE_TIMEOUT. A 500 and every other 4xx fail at once. Each waits what the provider's Retry-After or retry-after-ms header asks, else 8s each time by default. Defaults to 3 retries. 0 fails on the first error.",
+      "_RETRY_COUNT_MAX": "Retries of one model request after a failure that can pass: an overloaded server or a rate limit by the server's own words, a 429, 502, 503, 504 or 529 with none; a network failure: refused, no connection in CONNECT_TIMEOUT, or a connection dropped before or during the reply; a stream idle past STREAM_IDLE_TIMEOUT. Any other failure goes on to the role's next model at once, or ends the run. A rate limit on a Codex, Antigravity or Claude login is never retried. Each waits what the provider's Retry-After or retry-after-ms header asks, else 8s each time by default. Defaults to 3 retries. 0 fails on the first error.",
       "RETRY_COUNT_MAX": 3,
       "_RETRY_WAIT_MAX": "Longest Retry-After wait honoured. A provider asking for longer fails the request at once. 0 honours any wait.",
       "RETRY_WAIT_MAX": 120.0,
@@ -764,7 +764,7 @@
     }
   },
   "system": {
-    "_comment": "Keys on your screen, the environment js reads, and its scheduled jobs.",
+    "_comment": "Keys on your screen, the environment js reads, its page in the browser, and its scheduled jobs.",
     "privacy": {
       "_comment": "Who sees your keys.",
       "_PARANOID_MODE": "Whether js hides keys on your own screen and from the processes its tools start: off or on. off: keys echo as typed and print in full, and shell commands, terminal sessions and the kernel get all of js's environment. on: login and install prompts do not echo, /set shows a secret as <set>, js --login shows a key's ends only, a shell command gets only SHELL_ENV_KEEP and its env names, and under js -C the kernel and terminal sessions get only SHELL_ENV_KEEP. A jailed kernel or terminal session started under the other mode is restarted or stopped. In either mode compaction logs drop keys, search and MCP output to the model carry [REDACTED], and every model request carries X-JS-Scrub: on for the CLIProxyAPI secret-scrub plugin. Replace the retired extra value with on in jsrc or JS_PARANOID_MODE to keep screen masking.",
@@ -779,6 +779,11 @@
       "_comment": "The terminal workspace js runs in.",
       "_HERDR_REPORT": "on: in a Herdr pane, where HERDR_ENV is 1, the REPL and js -p report to Herdr: the agent js, working while the main agent's turn runs and idle between turns, the command that reopens the chat, so a Herdr restart brings the chat back in its pane, $model and $agent tokens for its sidebar rows, and the pane released when js exits. A js started from inside a reporting js stays silent. off: nothing is sent to Herdr.",
       "HERDR_REPORT": true
+    },
+    "web": {
+      "_comment": "`js web`, js in the browser.",
+      "_WEB_PORT": "The port `js web` serves on, the same each time so a bookmark keeps working. 0 takes any free one.",
+      "WEB_PORT": 7457
     },
     "jobs": {
       "_comment": "`js bump-deps` and `js --bench`.",

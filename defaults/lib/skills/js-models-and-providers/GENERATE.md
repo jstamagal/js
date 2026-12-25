@@ -45,6 +45,12 @@ is an error. `--resume` alone means `--t2v`; `--list-voices` alone means `--tts`
 Precedence: `-m` > env > jsrc layers. `js generate` has no `--extra`. With no
 model at all: `js generate: set JS_IMAGE_MODEL or pass -m MODEL`.
 
+A model may be a role of `MODEL_ROLES`. A failed request is judged like a chat's
+(`ERRORS.md`): sent again, or sent to the role's next model with a line on
+stderr. Neither once the endpoint made, charged or started the job: asking again
+would pay twice. A connection lost after the request went out may have cost too,
+so the same model is not asked again, only the next one.
+
 - **`-m provider/model`** routes like chat models (`routing.resolve`): it needs a saved login, a pinned `PROVIDER`, or `OPENROUTER_API_KEY`. `elevenlabs/<id>` with no login goes to `https://api.elevenlabs.io/v1` with `ELEVENLABS_API_KEY`.
 - **`-u URL`** is the same `model[:key]@host/path` form as chat `-u`. Key order: the URL, `JS_API_KEY`, `ELEVENLABS_API_KEY` (for the ElevenLabs host), `ENDPOINT_DEFAULT_KEY`. `EXTRA_HEADERS` are added.
 - **Spaces.** `--space owner/name`, or model `hf.space/owner/name`, is a Hugging Face Gradio Space (token `HF_TOKEN`); images and video only.

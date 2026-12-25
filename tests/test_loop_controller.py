@@ -64,6 +64,17 @@ def test_count_runs_real_fresh_children(tmp_path: Path):
     assert pipe_output.read_text() == "meaningful pipe\n[]"
 
 
+def test_a_login_one_run_found_limited_is_asked_by_no_later_run(tmp_path: Path):
+    child = ("import sys;from js import loop_controller as l,model_roles as m;l.claim_child();"
+             "open(sys.argv[1],'a').write('refused ' if m.limited else 'asked ');"
+             "m.limited['Claude','http://gate']='429'")
+    controller = ("import sys;from js.loop_controller import run;"
+                  "sys.exit(run([],'3',bench=None,prompt='task',"
+                  "child_command=[sys.executable,'-c',sys.argv[1],sys.argv[2]]))")
+    subprocess.run([sys.executable, "-c", controller, child, str(tmp_path / "runs")], input=b"", timeout=30, check=True)
+    assert (tmp_path / "runs").read_text() == "asked refused refused "
+
+
 def test_interrupt_reaps_owned_sleep_child(tmp_path: Path):
     pid_path = tmp_path / "pid"
     child = ("import os,sys,time;"

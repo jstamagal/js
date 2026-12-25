@@ -289,6 +289,8 @@ REGISTRY: tuple[SettingSpec, ...] = (
     SettingSpec("SWARM_PROCESSES", "int"),
     # --- acp ---
     SettingSpec("ACP_STEER_TIMEOUT", "int"),
+    # --- web ---
+    SettingSpec("WEB_PORT", "int"),
     # --- kernel ---
     SettingSpec("SHELL_PROGRAM", "str"),
     SettingSpec("SHELL_WAIT", "int"),

@@ -1,5 +1,5 @@
 """The REPL's session and conversation commands: /new, /stats, /copy, /view,
-/session, /name, /compact and /quit."""
+/session, /name, /rewind, /compact and /quit."""
 
 from __future__ import annotations
 
@@ -15,12 +15,15 @@ from . import (
     command_line,
     compaction,
     conversation,
+    events,
     exline,
     history_record,
     jail,
     jsrc_line,
     memory as M,
     messages as msgs,
+    model_roles,
+    network_display,
     output,
     paths,
     repl_settings_commands,
@@ -215,7 +218,7 @@ def _cmd_view(arg: str, state: ReplState | None, cfg: Config, window=None) -> Ou
 def _cmd_new(arg: str, state: ReplState, cfg: Config) -> str | None:
     """Start over in a new chat: the one this was is left as it is, whole,
     and js starts again in a new chat of its kind in the same project."""
-    state.messages = []
+    state.messages, state.left_out = [], None
     task_jobs.forget(runtime.T.STOCK_CONTEXT.task_owner)
     compaction.history_rewritten(runtime.T.STOCK_CONTEXT)
     if cfg.session_file == Path(os.devnull):
@@ -242,6 +245,26 @@ def start_new_chat(state: ReplState, cfg: Config) -> tuple[Path, Path]:
         jailed=active is not None, options=tuple(command_line.run_option_words(command_line.INVOKED)))
     state.running = False
     return left, fresh
+
+
+def _cmd_rewind(arg: str, state: ReplState, cfg: Config, window=None) -> str | None:
+    """Move the chat back before the user's Nth-last message, or before the
+    last tool call. An `on` handler's waits for the turn it runs in."""
+    word = arg.strip().lower() or "1"
+    if word != "tool" and not (word.isdecimal() and int(word)):
+        return msgs.USAGE.said(usage="/rewind [N | tool]")
+    back = None if word == "tool" else int(word)
+    if window is not None:
+        return window.rewind(back) if isinstance(window, SubagentWindow) else msgs.REWIND_NO_CHAT.said()
+    if state.turns is not None:
+        state.turns.rewind(back, typed=events.current_call() is None)
+        return None
+    try:
+        removed, line = conversation.rewind(cfg, state.messages, runtime.T.STOCK_CONTEXT, back)
+    except (OSError, ValueError) as exc:
+        return msgs.of_error(exc)
+    conversation.say_rewound(back, removed, line)
+    return None
 
 
 def _compact_options(arg: str, state: ReplState) -> tuple[str | None, str, bool] | None:
@@ -277,6 +300,7 @@ def _cmd_compact(arg: str, state: ReplState, cfg: Config, window=None) -> Outcom
     options = _compact_options(arg, state)
     if options is None:
         return msgs.USAGE.said(usage="/compact [-m model] [focus] | auto on|off")
+    model_roles.limited.clear()
     if window is None:
         return _compact(state, cfg, *options)
     if not isinstance(window, SubagentWindow):
@@ -293,7 +317,7 @@ async def _compact(state: ReplState, cfg: Config, model: str | None, focus: str,
     except snippets.SnippetError:
         raise
     except Exception as e:  # noqa: BLE001
-        return msgs.COMPACTION_FAILED.said(error=f"{type(e).__name__}: {e}")
+        return msgs.COMPACTION_FAILED.said(error=network_display.error_text(e))
     return None
 
 
