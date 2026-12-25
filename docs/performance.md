@@ -404,16 +404,16 @@ completions request loads no `openai`.
 
 ## Starting, 2026-12-24
 
-User instructions, in millions, against a fake model; "before" is 6dd241b0:
+User instructions, in millions, against a fake model; "before" is b23f951c:
 
 | what | before | after |
 |---|---|---|
-| `js -p hi` | 1,698 | 870 |
-| `js --list-models` | 1,141 | 826 |
-| the REPL until its prompt stands | 2,056 | 1,301 |
-| the same, compiling envctx | 5,222 | 2,113 |
-| the first start in a new home, which also unpacks the model catalog | 8,529 | 5,396 |
-| JS Mark's `start-to-prompt`, compiling envctx | 4,267 | 1,700 |
+| `js -p hi` | 1,711 | 878 |
+| `js --list-models` | 1,147 | 827 |
+| the REPL until its prompt stands | 2,058 | 1,308 |
+| the same, compiling envctx | 5,225 | 2,119 |
+| the first start in a new home, which also unpacks the model catalog | 8,526 | 5,398 |
+| JS Mark's `start-to-prompt`, compiling envctx | 4,271 | 1,716 |
 
 A home compiles envctx once for each version of it. JS Mark copies its homes
 from one without it, so each of its starts compiles.
