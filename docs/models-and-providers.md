@@ -230,7 +230,8 @@ prints, and asks for one it has never read, for 5 seconds at most;
 A provider that lists a model called exactly `opus` gets that one.
 
 **At a server you named** (`-u`, `BASE_URL` or `PROVIDER`) a short name is no
-short name: `js -u http://box:8080/v1 -m qwen` asks that server for `qwen`.
+short name: with `"BASE_URL": "http://box:8080/v1"` set, `js -m qwen` asks that
+server for `qwen`.
 
 **When it is looked up.** When you ask for it: at the start of a chat, with
 `/model opus`, or when a setting that names it changes. The chat then stays on that

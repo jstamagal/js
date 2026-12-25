@@ -7,7 +7,7 @@ import pytest
 from acp import RequestError
 from acp.schema import TextContentBlock
 
-from js import acp_agent, acp_sessions, acp_turn, command_line, logins, paths, session_store
+from js import acp_agent, acp_sessions, acp_turn, command_line, logins, memory, paths, session_store
 from js.session_catalog import record_session_start
 
 
@@ -109,8 +109,8 @@ def chat_on_others(cached_models, plain_agent, monkeypatch):
         session = (await server.new_session(str(cached_models))).session_id
         record = session_store.session_file_of(acp_sessions.marker(cached_models, session))
         record_session_start(record, cwd=cached_models, agent="plain", model="other", provider="llama.cpp")
-        session_store.append(record, {"kind": "message", "message": {"role": "assistant", "content": "hi"},
-                                      "stamp": {"model": "other", "provider": "llama.cpp", "reasoning": "high"}})
+        memory.persist_messages(record, [{"role": "user", "content": "hi"}, {"role": "assistant", "content": "hi"}],
+                                stamp=memory.stamp_for("other", "llama.cpp", "high"))
         opened = values(await server.resume_session(session, str(cached_models)))
         shown = opened
         for key, value in picks.items():
@@ -131,6 +131,12 @@ def test_a_default_picked_back_is_what_runs(chat_on_others):
     _, shown, turn = chat_on_others(agent="configured", model="configured", effort="configured")
     assert set(shown.values()) == {"configured"}
     assert (turn.agent, turn.model, turn.reasoning) == ("slim", "llama.cpp/usual", "medium")
+
+
+def test_a_chat_on_its_agents_default_model_stays_on_it_when_the_agent_changes(chat_on_others, plain_agent):
+    (plain_agent / "agent.yaml").write_text("kind: chat\nmodel: llama.cpp/its-own\n", encoding="utf-8")
+    _, _, turn = chat_on_others(model="configured", agent="configured")
+    assert (turn.agent, turn.model) == ("slim", "llama.cpp/its-own")
 
 
 def test_an_open_chat_a_terminal_put_on_another_agent_tells_the_client(cached_models, plain_agent, monkeypatch):

@@ -335,7 +335,7 @@ class SubagentWindow(_Launched):
             try:
                 with subagents.worker_session(chat.cfg.session_file):
                     chat.catch_up()
-                    await subagents.go_on_as(chat, self._starter(), agent, self.picked_route)
+                    await subagents.go_on_as(chat, self._starter(), agent)
                 self.agent = agent
                 msgs.say(msgs.CHAT_AGENT_SET, number=self.number, agent=agent, model=self.worker.model)
             except Exception as exc:  # noqa: BLE001 - shown in this window, like errors from its turns

@@ -167,24 +167,25 @@ def test_chats_of_the_same_name_in_two_projects_are_two_sessions(tmp_path, monke
     assert "in second" not in history
 
 
-def test_a_prompt_to_a_chat_another_js_has_open_is_refused(tmp_path, monkeypatch):
+def test_a_prompt_to_a_chat_another_js_has_open_is_answered_in_a_copy(tmp_path, monkeypatch):
     with model_server(lambda _body, number: ({"content": f"Reply {number}."}, "stop")) as (base_url, requests):
         workspace = _workspace(tmp_path, monkeypatch, base_url)
 
         async def run():
-            agent, _ = _agent()
+            agent, client = _agent()
             session = (await agent.new_session(str(workspace))).session_id
             await agent.prompt(session, _said("first"))
             chat = session_store.project_folder(workspace) / session
             before = (chat / "session.jsonl").read_bytes()
             other = _hold(chat)
             try:
-                with pytest.raises(RequestError) as refused:
-                    await agent.prompt(session, _said("second"))
+                await agent.prompt(session, _said("second"))
             finally:
                 _release(other)
-            assert str(refused.value) == msgs.CHAT_OPEN_ELSEWHERE.text(pid=other.pid, path=chat)
             assert (chat / "session.jsonl").read_bytes() == before
+            said = [each.content.text for each in client.updates if isinstance(each, acp.AgentMessageChunk)]
+            return "".join(said), msgs.CHAT_READ_ONLY.text(pid=other.pid, path=chat)
 
-        asyncio.run(run())
-    assert len(requests) == 1
+        said, line = asyncio.run(run())
+    assert f"{line}\n\nReply" in said
+    assert "Reply 0." in str(requests[1][1]["messages"])
