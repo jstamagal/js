@@ -590,26 +590,26 @@ def _fold(asks: Sequence[Ask], lookup: _Lookup) -> tuple[_Point, dict[str, str]]
     return at, sources
 
 
-def key_kept(asks: Sequence[Ask], roles: Mapping[str, Any]) -> Ask:
+def key_kept(asks: Sequence[Ask], roles: Mapping[str, Any], *, fetch: bool = False) -> Ask:
     """The last of ``asks`` with the address its key is for now, under the
-    MODEL_ROLES table ``roles``."""
+    MODEL_ROLES table ``roles``. ``fetch`` as in `resolve`."""
     mark = "\0"  # another ask may hold the same key
     marked = [*asks[:-1], changed(asks[-1], api_key=mark), Ask(CONFIG, model=None if any(
         ask.model for ask in asks) else model_roles.DEFAULT)]
     marked[0] = changed(marked[0], roles=roles)
-    keys = _fold(marked, _Lookup(os.environ))[0].keys
+    keys = _fold(marked, _Lookup(os.environ, fetch))[0].keys
     return changed(asks[-1], key_at=next((at for at, (key, _) in keys.items() if key == mark and at != _NOWHERE), None))
 
 
-def flag_key_for(asks: Sequence[Ask], model: Ask) -> tuple[Ask, ...]:
+def flag_key_for(asks: Sequence[Ask], model: Ask, *, fetch: bool = False) -> tuple[Ask, ...]:
     """``asks`` with the key a flag names on its own given to the server
-    ``model``, the run's -m, leads to."""
+    ``model``, the run's -m, leads to. ``fetch`` as in `resolve`."""
     lone = next((ask for ask in asks if ask.source == FLAG and ask.api_key
                  and not (ask.model or ask.provider_id or ask.base_url)), None)
     if lone is None:
         return tuple(asks)
     rest = [changed(ask, api_key=None) if ask is lone else ask for ask in asks]
-    given = key_kept((*rest, changed(model, api_key=lone.api_key)), asks[0].roles or {})
+    given = key_kept((*rest, changed(model, api_key=lone.api_key)), asks[0].roles or {}, fetch=fetch)
     return tuple(changed(ask, key_at=given.key_at) if ask is lone else ask for ask in asks)
 
 

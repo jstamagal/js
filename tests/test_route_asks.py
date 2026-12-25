@@ -561,3 +561,15 @@ def test_a_saved_key_goes_with_the_server_it_was_typed_for(home, extras, model):
     assert repl_settings_commands._cmd_save("", chat.state, chat.cfg) is None
     assert route(start()) == chat.route
     assert chat.route[3] == "typed-key"
+
+
+def test_a_key_beside_a_short_name_waits_for_the_model_lists(home, monkeypatch):
+    configure(home, MODEL="beta/m")
+
+    async def lists(login):
+        return (["claude-opus-5-6"] if login.provider_id == "alpha" else ["m"]), {}
+
+    monkeypatch.setattr(logins, "fetch_models_with_metadata", lists)
+    chat = Chat(run_assembly.route(start("API_KEY=given"), "opus"))
+    assert chat.route == ("claude-opus-5-6", "alpha", ALPHA[0], "given")
+    assert chat.model("beta/m").route == ("m", "beta", *BETA)

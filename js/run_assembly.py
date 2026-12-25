@@ -206,7 +206,7 @@ def route(cfg: Any, model: str | None, source: str = routing.MODEL_FLAG) -> Any:
         return cfg
     ask = routing.Ask(source, model=model, whole=model == cfg.model and routing.whole_model(cfg))
     if source == routing.MODEL_FLAG:
-        cfg = cfg.changed(asks=routing.flag_key_for(routing.asks_of(cfg), ask))
+        cfg = cfg.changed(asks=routing.flag_key_for(routing.asks_of(cfg), ask, fetch=True))
     return config.asked(cfg, ask)
 
 
