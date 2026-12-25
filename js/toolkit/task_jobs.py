@@ -117,11 +117,11 @@ class Usage(NamedTuple):
         return bool(self.cost) or self.calls > self.unpriced_calls
 
     def plus(self, other: Usage) -> Usage:
-        return Usage(self[0] + other[0], self[1] + other[1], self[2] + other[2], self[3] + other[3], self[4] + other[4])
+        return Usage(*map(sum, zip(self, other, strict=True)))
 
     def minus(self, other: Usage) -> Usage:
-        return Usage(max(0, self[0] - other[0]), max(0, self[1] - other[1]), max(0, self[2] - other[2]),
-                     round(max(0, self[3] - other[3]), 9), max(0, self[4] - other[4]))
+        # Rounded: what the float differences leave over would read as a price.
+        return Usage(*(max(0, round(mine - its, 9)) for mine, its in zip(self, other, strict=True)))
 
 
 def _usage_of(tally: Any) -> Usage:
