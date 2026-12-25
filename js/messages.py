@@ -3338,7 +3338,7 @@ EVENT_HOOK_UNKNOWN_EVENT = "unknown event {event}; the events are {known}"
 EVENT_HOOK_ON_NEEDS_A_HANDLER = "on needs a handler"
 EVENT_HOOK_OPEN_QUOTE = "the pattern has no closing quote"
 EVENT_HOOK_OPEN_BLOCK = "the block that opens here has no closing }"
-EVENT_HOOK_AFTER_BLOCK = "nothing goes after the } of a block: {text}"
+EVENT_HOOK_AFTER_BLOCK = "nothing goes after the }} of a block: {text}"
 
 AGENT_LOCK_ANOTHER_LOCK_RUN_OF_AGENT_IS_RUNNING = "another --lock run of agent {agent_id!r} is running ({path})"
 

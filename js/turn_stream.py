@@ -57,8 +57,12 @@ class TurnEvents:
     def emit_started(self, event: str, **payload: Any) -> asyncio.Task | None:
         """`emit_waiting` for code that is no coroutine: None when the handlers
         have ended, else the task that waits for a command of theirs."""
-        if self._hooks is None:
+        # A task for each streamed chunk would cost more than all else here does.
+        handlers_for = getattr(self._hooks, "handlers_for", None)  # a program's own table may lack it
+        if self._hooks is None or (handlers_for is not None and not handlers_for(event)):
             self._emit_sink(event, payload)
+            if self._hooks is not None:
+                self._hooks.emit(event, **payload)
             return None
         return owning_loop.at_once(self.emit_waiting(event, **payload))
 

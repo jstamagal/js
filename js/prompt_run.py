@@ -319,7 +319,7 @@ class _Run:
             turn, loop = asyncio.current_task(), asyncio.get_running_loop()
             running.append(turn)
             await repl_state.emit_repl_event(state, telemetry, "session_start",
-                                                     **repl_state.session_payload(state, cfg))
+                                             **repl_state.session_payload(state, cfg))
             if cap is not None:
                 # One that runs out cancels the turns, as ^C does; a script's
                 # `js -p … &` ignores SIGINT itself.

@@ -161,6 +161,42 @@ def test_the_input_line_lives_while_a_handlers_command_runs(monkeypatch, tmp_pat
     assert (tmp_path / "ended").exists() and not (tmp_path / "blocked").exists()
 
 
+def test_handlers_that_say_more_than_one_turn_takes_do_not_set_each_other_off(monkeypatch, cfg):
+    asked: list[str] = []
+
+    async def model(**request):
+        asked.append(request["messages"][-1].text)
+        assert len(asked) < 9
+        return reply(text="fine")
+
+    async def script(live):
+        await live.enter("hi")
+        assert asked == ["hi", "one", "two", "three"]
+        await live.enter("again")
+
+    monkeypatch.setattr(runtime.model_client, "stream_model_async", model)
+    _on(monkeypatch, "input set STEER_MODE one", "response say one", 'turn_end "stop*" { say two; say three }')
+    run_on_screen(monkeypatch, cfg, script)
+    assert asked[4:] == ["again", "one", "two", "three"]
+
+
+def test_a_press_ends_the_command_the_first_line_or_an_error_line_waits_on(monkeypatch, tmp_path, cfg):
+    async def model(**request):
+        raise ValueError("no more")
+
+    async def script(live):
+        live._pipe.send_text("hi\r")
+        for event in ("session_start", "error"):  # the second one shows that the line went out
+            await until((tmp_path / event).exists, event)
+            live.press("interrupt")
+        await live.idle()
+        assert "no more" in live.scrollback.text
+
+    monkeypatch.setattr(runtime.model_client, "stream_model_async", model)
+    _on(monkeypatch, *(f"^{event} exec touch {tmp_path / event}; sleep 60" for event in ("session_start", "error")))
+    run_on_screen(monkeypatch, cfg, script)
+
+
 def test_quitting_ends_the_command_a_stopped_turn_waits_on(monkeypatch, tmp_path, cfg):
     raised = _on(monkeypatch, f"turn_end exec cd {tmp_path}; touch began; sleep 60", "cancel exec sleep 60")
 

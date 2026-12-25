@@ -429,6 +429,8 @@ class Turns:
         self.cfg, self.state, self.telemetry, self.sup = cfg, state, telemetry, sup
         self.waiting: list[_Prompt | _Work | _Command] = []
         self.thread = threading.get_ident()
+        # The session_start handlers, when a command of theirs has the first turn: that asks no model.
+        self.opening: asyncio.Task | None = None
         # Whether the starting turn's `input` event is with its handlers.
         self._greeting = False
         # Called after each turn and command, with what it raised.
@@ -448,6 +450,7 @@ class Turns:
         self._steered: tuple[str | list, str, list[str]] | None = None
         # The MCP servers whose channel instructions the model has been given.
         self._channel_instructed: set[str] = set()
+        state.events.says_wait = lambda: any(isinstance(item, _Prompt) and item.said for item in self.waiting)
 
     def busy(self) -> bool:
         """Whether a turn or a command runs or waits."""
@@ -455,8 +458,11 @@ class Turns:
 
     def holds_chat(self) -> bool:
         """Whether a turn has the message list: it has from the handlers of
-        its `input` event on, which may still start a new chat."""
-        return self.sup.turn_active() and not (self._greeting and events.current_call() is not None)
+        its `input` event on, which may still start a new chat, as may those
+        of session_start."""
+        call = events.current_call()
+        return self.sup.turn_active() and not (
+            call is not None and (self._greeting or call.emission.event == "session_start"))
 
     async def quiet(self) -> None:
         """Return once nothing runs and nothing waits."""
@@ -468,15 +474,20 @@ class Turns:
         """A line typed for the main agent: it steers the running turn or
         waits for it, per STEER_MODE, or starts one."""
         self._stopped = None
-        prompt = _Prompt(line, steers=self.sup.turn_active() and _steer_mode(self.state) == "now")
+        prompt = _Prompt(line, steers=self._steers())
         self._add(prompt)
         ahead = self.waiting.index(prompt) + self.sup.turn_active() if prompt in self.waiting else 0
         if ahead and not prompt.steers:
             msgs.say(msgs.QUEUED, ahead=ahead)
 
+    def _steers(self) -> bool:
+        """Whether the turn that runs takes a line sent now."""
+        return (self.sup.turn_active() and (self.opening is None or self.opening.done())
+                and _steer_mode(self.state) == "now")
+
     def say(self, text: str) -> None:
         """Send ``text`` for a `/say` nobody typed."""
-        self._add(_Prompt(text, steers=self.sup.turn_active() and _steer_mode(self.state) == "now", said=True))
+        self._add(_Prompt(text, steers=self._steers(), said=True))
 
     def run_command(self, slow: Coroutine, *, main: bool, line: str = "") -> None:
         """Run the slow part of a command sent in the caller's context."""
@@ -507,9 +518,9 @@ class Turns:
         self._add(_Work(lambda: conversation.idle_compact_async(self.cfg, self.state), "idle compaction"))
 
     def greet(self) -> None:
-        """Run the agent's startup exchanges, in a chat with nothing in it."""
+        """Run the agent's startup exchanges first, in a chat with nothing in it."""
         if self.state.prompt_spec is not None and self.state.prompt_spec.exchanges and not self.state.messages:
-            self._add(_Work(self._startup_exchanges, "startup"))
+            self.waiting.insert(0, _Work(self._startup_exchanges, "startup"))
 
     async def _startup_exchanges(self) -> None:
         """Run the agent's startup exchanges as the REPL draws a turn: each fired
@@ -540,10 +551,14 @@ class Turns:
 
     def interrupt(self) -> bool:
         """Cancel the running turn and drop what waits, its typed lines given
-        back; true when it did either. A turn already cancelling cannot be
+        back; true when it did either. While a handler of session_start or
+        `error` runs there is no more to a turn than that: only its command ends,
+        and js's own error line shows. A turn already cancelling cannot be
         cancelled again: a press that finds it so ends the command of a handler
         the turn waits on, and with none counts toward exit as at an idle
         prompt."""
+        if self.state.events.stop("session_start", "error"):
+            return True
         cancelled = self.sup.cancel_kind("turn")
         if cancelled:
             self._stopped = time.time()
@@ -690,15 +705,19 @@ class Turns:
             await repl_state.say_failed(self.state, self.telemetry, e)
         console.emit_event(self.telemetry, "turn_rule")
 
+    def holds_echo(self, line: str) -> bool:
+        """Whether an `on ^input` handler keeps back the echo of ``line``,
+        which goes to the main agent: until the handler fails."""
+        if not self.state.events.keeps_back("user_echo", before="input"):
+            return False
+        self.state.events.hold("input", "user_echo",
+                               lambda: print(display_mod.user_line(pastes.shown(line)), end=""))
+        return True
+
     def _show_said(self, text: str) -> None:
         """Show what `/say` sent, as the line of a user."""
-        def show() -> None:
+        if not self.holds_echo(text):
             print(display_mod.user_line(text), end="")
-
-        if self.state.events.keeps_back("user_echo", before="input"):
-            self.state.events.hold("input", "user_echo", show)
-        else:
-            show()
 
     async def _start(self, message: str | dict, said: bool) -> None:
         """Build the user message of ``message``, put it in the history and
@@ -712,7 +731,7 @@ class Turns:
             self._greeting = True
             try:
                 await repl_state.emit_repl_event(state, self.telemetry, "input",
-                                                         text=text, attachments=attachments)
+                                                 text=text, attachments=attachments)
             finally:
                 self._greeting = False
             if typed:
@@ -1024,8 +1043,13 @@ class Repl:
                 ending.callback(signal.signal, number, signal.signal(number, stop))
         if state.mcp_host is not None:
             ending.push_async_callback(state.mcp_host.close)
-        ending.push_async_callback(lambda: repl_state.emit_repl_event(
-            state, telemetry, "session_end", **repl_state.session_payload(state, turns.cfg)))
+
+        async def ended() -> None:
+            with contextlib.suppress(asyncio.CancelledError):  # a ^C, which ended the command of a handler
+                await repl_state.emit_repl_event(state, telemetry, "session_end",
+                                                 **repl_state.session_payload(state, turns.cfg))
+
+        ending.push_async_callback(ended)
         # The main agent's seat on the board: its workers' posts and `js say`
         # reach it there, at its next tool call or as a wake when it is idle.
         self._seat = board.open_main(main, cfg)
@@ -1074,10 +1098,15 @@ class Repl:
             # turn and its subagents stop, the chat is saved.
             cap.arm(lambda: loop.call_soon_threadsafe(self._on_eof))
             ending.callback(cap.disarm)
-        # Its handlers may take their time: the first turn waits for them, the input line does not.
-        if (greeting := owning_loop.at_once(self._greet())) is not None:
-            greeting.add_done_callback(self._greeted)
-            ending.push_async_callback(_stop_tasks, [greeting])
+        if (opening := owning_loop.at_once(self._greet())) is not None:
+            async def opened() -> None:
+                await opening
+
+            # A handler's command still runs: that is the first turn, and what is typed waits for it.
+            turns.opening = opening
+            turns.waiting.insert(0, _Work(opened, "session_start"))
+        # From inside `_registered`, so every turn has its window opener.
+        turns.start()
         # The first to run: stdout is still the scrollback while the turn ends,
         # so nothing it prints reaches the terminal after the screen has closed.
         ending.push_async_callback(self._stop_work)
@@ -1103,7 +1132,8 @@ class Repl:
             status=self.status,
             topbar=self.topbar,
             editing_mode=lambda: settings.knob(state.settings, "EDITING_MODE"),
-            echo=lambda line: self._takes(line) and _echoes(line, state) and not self._holds_echo(line),
+            echo=lambda line: self._takes(line) and _echoes(line, state) and not (
+                windows.on_screen() is None and turns.holds_echo(line)),
             on_ex=self._on_ex,
             key_bindings=merge_key_bindings([clipimage.key_bindings(lambda: state.settings),
                                              pastes.key_bindings(lambda: state.settings)]),
@@ -1164,22 +1194,16 @@ class Repl:
                      chat=lambda: herdr_chat(cfg), resume=lambda: resume_command(turns.cfg, state))
 
     async def _greet(self) -> None:
-        """Raise session_start, then let the turns begin."""
+        """Raise session_start, then queue the agent's startup exchanges."""
         state = self.state
         await repl_state.emit_repl_event(state, self.telemetry, "session_start",
-                                                 **repl_state.session_payload(state, self.cfg))
+                                         **repl_state.session_payload(state, self.cfg))
         if not state.running:
             return
         self._show_resume()
         # The first turn, so its output streams into the scrollback instead of
         # being drawn after the fact.
         self.turns.greet()
-        # From inside `_registered`, so every turn has its window opener.
-        self.turns.start()
-
-    def _greeted(self, greeting: asyncio.Task) -> None:
-        if not greeting.cancelled() and greeting.exception() is not None:
-            self._fail(greeting.exception())
 
     async def _stop_work(self) -> None:
         """End what still runs once the screen has closed: the turn, the
@@ -1220,15 +1244,6 @@ class Repl:
                 self.turns.advance()
 
     # What the input line and the keys do.
-
-    def _holds_echo(self, line: str) -> bool:
-        """Whether an `on ^input` handler keeps back the echo of ``line``,
-        which goes to the main agent: until the handler fails."""
-        events = self.state.events
-        if self.windows.on_screen() is not None or not events.keeps_back("user_echo", before="input"):
-            return False
-        events.hold("input", "user_echo", lambda: print(display_mod.user_line(pastes.shown(line)), end=""))
-        return True
 
     def _takes(self, line: str) -> bool:
         """Whether a sent line is read: once the session ends only another
@@ -1353,8 +1368,8 @@ class Repl:
         await self.turns.stop()
         self.app.exit()
 
-    def _fail(self, error: BaseException) -> None:
-        """End the session on ``error``, a snippet failure mostly, which `run` raises."""
+    def _fail(self, error: snippets.SnippetError) -> None:
+        """End the session on a snippet failure, which `run` raises."""
         self._failure = error
         self.state.running = False
         with contextlib.suppress(Exception):  # the screen has closed already
