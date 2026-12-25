@@ -1,5 +1,5 @@
-"""The models.dev catalog file: which SQLite database js reads model rows
-from, how old it is, and its download.
+"""The models.dev catalog: js's own copy, or the installed package's when
+that is missing or damaged.
 
 js keeps its own copy under the home's `var/cache/modelsdotdev/`; the one in
 the installed package is only the seed. `python -m js.model_catalog AGE_MAX`
@@ -18,7 +18,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -28,7 +28,7 @@ from modelsdotdev._internal import data as modelsdotdev_data, sync as modelsdotd
 from . import oslock, paths
 
 _STATUS_VERSION = 1
-# Seconds a background refresh has to itself before another may be started.
+# Seconds before a background refresh's claim expires and another may start.
 REFRESH_CLAIM_S = 300.0
 
 
@@ -63,7 +63,7 @@ def bundled_db_path() -> Path:
 
 def _connect(path: Path) -> contextlib.closing[sqlite3.Connection]:
     """``path`` opened read-only, so a database that is gone is not created."""
-    # The three characters SQLite reads in a file URI; `Path.as_uri` loads urllib's web client.
+    # SQLite needs these three escaped in a file URI; `Path.as_uri` would load `urllib.request`.
     name = os.fsencode(path.resolve()).replace(b"%", b"%25").replace(b"?", b"%3f").replace(b"#", b"%23")
     return contextlib.closing(sqlite3.connect(b"file://" + name + b"?mode=ro", uri=True))
 
@@ -75,8 +75,7 @@ def _has_release_dates(connection: sqlite3.Connection) -> bool:
 
 
 def rows(word: str = "") -> tuple[ModelRow, ...]:
-    """The rows of the catalog in use whose model id or family contains
-    ``word`` (ASCII case aside), every row without one, by `provider:model`."""
+    """Model rows whose id or family contains ``word``; ASCII case ignored, "" matches all."""
     with _connect(modelsdotdev_data._database_path()) as connection:
         released = "NULL"
         if _has_release_dates(connection):
@@ -112,7 +111,6 @@ def _status_from_db(path: Path, *, refreshed_at: datetime | None = None) -> Cata
 
 
 def _refreshed_at(db_path: Path) -> datetime | None:
-    """When the status file says the catalog at ``db_path`` was refreshed."""
     try:
         data = json.loads(paths.model_catalog_status_path().read_text(encoding="utf-8"))
         if data["version"] == _STATUS_VERSION and data["db_path"] == str(db_path):
@@ -185,29 +183,20 @@ def _generate_database(*, output: Path) -> None:
 
 
 def download() -> CatalogStatus:
-    """Download the catalog now into js's own copy; raises when that fails."""
     output = paths.model_catalog_db_path()
     _generate_database(output=output)
     return record_refreshed(output)
 
 
 def record_refreshed(db_path: Path, *, refreshed_at: datetime | None = None) -> CatalogStatus:
-    """Write the status file that records the catalog at ``db_path`` as
-    refreshed at ``refreshed_at`` (now by default), and return that status."""
     status = _status_from_db(db_path, refreshed_at=refreshed_at or datetime.now(tz=UTC))
     if status is None:
         raise RuntimeError(f"refreshed models.dev catalog missing metadata: {db_path}")
     path = paths.model_catalog_status_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({
-        "version": _STATUS_VERSION,
-        "db_path": str(db_path),
-        "generated_at": None if status.generated_at is None else status.generated_at.isoformat(),
-        "refreshed_at": status.refreshed_at.isoformat(),
-        "source": status.source,
-        "provider_count": status.provider_count,
-        "model_count": status.model_count,
-    }, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    path.write_text(json.dumps({"version": _STATUS_VERSION, **asdict(status)}, indent=2, sort_keys=True,
+                               default=lambda value: value.isoformat() if isinstance(value, datetime) else str(value))
+                    + "\n", encoding="utf-8")
     return status
 
 
@@ -216,9 +205,8 @@ def _claim_path() -> Path:
 
 
 def refresh_in_background(age_max: float, module: str = "js.model_catalog", claim: Path | None = None) -> bool:
-    """Start `python -m MODULE AGE_MAX` detached from this process, unless one
-    was started in the last REFRESH_CLAIM_S, which the file ``claim`` says. It
-    outlives a short run, and says nothing. True when it started one."""
+    """Start `python -m MODULE AGE_MAX` detached, unless ``claim`` started one
+    in the last REFRESH_CLAIM_S. True when it started one."""
     claim = claim or _claim_path()
     try:
         claim.parent.mkdir(parents=True, exist_ok=True)
@@ -243,9 +231,6 @@ def _start_refresher(module: str, age_max: float) -> None:
 
 
 def refresh_if_older(age_max: float) -> bool:
-    """Download the catalog unless js's own copy was checked within
-    ``age_max`` seconds or another process is downloading it now. True when
-    it did."""
     claim = _claim_path()
     claim.parent.mkdir(parents=True, exist_ok=True)
     claim.touch()

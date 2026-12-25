@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import itertools
 import logging
 import uuid
@@ -20,27 +21,21 @@ _CANCEL_SEND_TIMEOUT_S = 0.1
 
 logger = logging.getLogger(__name__)
 
-# Called with each notification's method and params, in order.
 type NotificationSink = Callable[[str, dict[str, Any]], None]
 
 
-class MCPClientError(RuntimeError):
-    """A request the server refused, answered wrongly or did not answer."""
+class MCPClientError(RuntimeError): ...
 
 
-class CapabilityError(MCPClientError):
-    """The server does not offer what the request needs."""
+class CapabilityError(MCPClientError): ...
 
 
 class TransportError(MCPClientError):
-    """The connection failed. A request that is safe to repeat is made again
-    on a new one."""
+    """The connection failed. Requests safe to repeat are made again on a new one."""
 
 
 class Transport(Protocol):
-    """One message-oriented MCP connection."""
-
-    protocol_version: str  # what the handshake agreed on
+    protocol_version: str
 
     async def send(self, message: dict[str, Any]) -> None: ...
 
@@ -49,14 +44,10 @@ class Transport(Protocol):
 
     async def close(self) -> None: ...
 
-    def output_tail(self) -> str:
-        """What the server last wrote outside the protocol, for errors."""
+    def output_tail(self) -> str: ...
 
 
 class Connection:
-    """A JSON-RPC 2.0 peer on one transport: it matches replies to requests,
-    passes notifications on and answers the server's pings."""
-
     def __init__(self, transport: Transport, on_notification: NotificationSink) -> None:
         self.transport = transport
         self.closed = False
@@ -69,9 +60,7 @@ class Connection:
 
     async def request(self, method: str, params: Mapping[str, Any], *, timeout: float | None = None,
                       progress_token: str | None = None) -> Any:
-        """The server's result for ``method``. A server that reports progress
-        on ``progress_token`` is working: each report restarts the
-        ``timeout`` clock, so a long render is not cut off."""
+        """Progress reports on ``progress_token`` restart the ``timeout`` clock."""
         if self.closed:
             raise TransportError("JSON-RPC peer is closed")
         loop = asyncio.get_running_loop()
@@ -114,7 +103,7 @@ class Connection:
             self._end(TransportError("JSON-RPC peer closed"))
             self._reader.cancel()
             await self.transport.close()
-        # After the server ended the connection, its reader closes the transport.
+        # A reader that saw the connection end may still be closing the transport.
         await asyncio.wait([self._reader])
 
     def _end(self, reason: TransportError) -> None:
@@ -124,7 +113,7 @@ class Connection:
         for reply in self._pending.values():
             if not reply.done():
                 reply.set_exception(reason)
-                reply.exception()  # its request may have failed in send(), and never look
+                reply.exception()  # marks it retrieved, or asyncio warns when the request failed in send()
 
     async def _read(self) -> None:
         reason = TransportError("transport reached EOF")
@@ -174,7 +163,6 @@ class Connection:
             reply.set_exception(MCPClientError("Response has no result or error"))
 
     async def _answer(self, request_id: Any, method: Any) -> None:
-        """Answer a request of the server's: js serves only `ping`."""
         reply: dict[str, Any] = {"jsonrpc": "2.0", "id": request_id}
         if not isinstance(request_id, (int, str)) or isinstance(request_id, bool):
             reply.update(id=None, error={"code": INVALID_REQUEST, "message": "Invalid request ID"})
@@ -189,9 +177,8 @@ class Connection:
 
 
 class MCPClient:
-    """A server's session. Every request connects first when there is no
-    connection, and one that only reads is made again, up to
-    ``reconnect_attempts`` times, when the connection drops under it."""
+    """A server's session. A request that only reads runs again on a new
+    connection when its own drops, up to ``reconnect_attempts`` times."""
 
     def __init__(self, connect: Callable[[], Transport], *, on_notification: NotificationSink = lambda method, params: None,
                  reconnect_attempts: int = 3, reconnect_backoff: float = 0.05) -> None:
@@ -203,7 +190,6 @@ class MCPClient:
         self._ready = False
         self._closed = False
         self.connection: Connection | None = None
-        # What the server said as it was initialized.
         self.capabilities: dict[str, Any] = {}
         self.instructions = ""
 
@@ -212,7 +198,6 @@ class MCPClient:
         return self._ready and self.connection is not None and not self.connection.closed
 
     async def initialize(self, *, timeout: float | None = None) -> None:
-        """Connect and do the handshake, unless that is done."""
         async with self._initialize_lock:
             if self.initialized:
                 return
@@ -236,7 +221,6 @@ class MCPClient:
             self._ready = True
 
     def _agree(self, connection: Connection, result: Any) -> None:
-        """Take the server's side of the handshake, or refuse it."""
         if not isinstance(result, dict):
             raise ValueError("initialize result must be an object")
         version = result.get("protocolVersion")
@@ -258,46 +242,30 @@ class MCPClient:
         if self.connection is not None:
             await self.connection.close()
 
-    async def list_tools(self, *, timeout: float | None = None) -> list[dict[str, Any]]:
-        return await self._list("tools/list", "tools", "tools", timeout)
-
-    async def list_resources(self, *, timeout: float | None = None) -> list[dict[str, Any]]:
-        return await self._list("resources/list", "resources", "resources", timeout)
-
-    async def list_resource_templates(self, *, timeout: float | None = None) -> list[dict[str, Any]]:
-        return await self._list("resources/templates/list", "resourceTemplates", "resources", timeout)
-
-    async def list_prompts(self, *, timeout: float | None = None) -> list[dict[str, Any]]:
-        return await self._list("prompts/list", "prompts", "prompts", timeout)
-
     async def call_tool(self, name: str, arguments: Mapping[str, Any], *, timeout: float | None = None) -> dict[str, Any]:
-        """The server's result object, its `content` a list of objects."""
         token = f"js-{uuid.uuid4().hex}"
-        result = await self._run(
-            lambda connection: connection.request(
-                "tools/call", {"name": name, "arguments": arguments, "_meta": {"progressToken": token}},
-                timeout=timeout, progress_token=token),
-            "tools", timeout, repeat=False)
-        _objects("tools/call", result, "content")
-        return result
+        return await self._get("tools/call", {"name": name, "arguments": arguments, "_meta": {"progressToken": token}},
+                               "content", "tools", timeout, progress_token=token)
 
     async def read_resource(self, uri: str, *, timeout: float | None = None) -> dict[str, Any]:
-        """The server's result object, its `contents` a list of objects."""
         return await self._get("resources/read", {"uri": uri}, "contents", "resources", timeout)
 
     async def get_prompt(self, name: str, arguments: Mapping[str, str] | None = None, *,
                          timeout: float | None = None) -> dict[str, Any]:
-        """The server's result object, its `messages` a list of objects."""
-        params = {"name": name} if arguments is None else {"name": name, "arguments": arguments}
+        params = {"name": name, "arguments": arguments} if arguments else {"name": name}
         return await self._get("prompts/get", params, "messages", "prompts", timeout)
 
-    async def subscribe_resource(self, uri: str, *, timeout: float | None = None) -> None:
-        await self._subscription("resources/subscribe", uri, timeout)
+    async def _get(self, method: str, params: Mapping[str, Any], key: str, capability: str,
+                   timeout: float | None, *, progress_token: str | None = None) -> dict[str, Any]:
+        """What the server answers, its ``key`` a list of objects. A request
+        with a ``progress_token`` does something, so it is not repeated."""
+        result = await self._run(
+            lambda connection: connection.request(method, params, timeout=timeout, progress_token=progress_token),
+            capability, timeout, repeat=progress_token is None)
+        _objects(method, result, key)
+        return result
 
-    async def unsubscribe_resource(self, uri: str, *, timeout: float | None = None) -> None:
-        await self._subscription("resources/unsubscribe", uri, timeout)
-
-    async def _subscription(self, method: str, uri: str, timeout: float | None) -> None:
+    async def _subscription(self, method: str, uri: str, *, timeout: float | None = None) -> None:
         def ask(connection: Connection) -> Awaitable[Any]:
             if not self.capabilities["resources"].get("subscribe", False):
                 raise CapabilityError("MCP server does not advertise resource subscriptions")
@@ -305,14 +273,10 @@ class MCPClient:
 
         await self._run(ask, "resources", timeout, repeat=False)
 
-    async def _get(self, method: str, params: Mapping[str, Any], key: str, capability: str,
-                   timeout: float | None) -> dict[str, Any]:
-        result = await self._run(lambda connection: connection.request(method, params, timeout=timeout),
-                                 capability, timeout)
-        _objects(method, result, key)
-        return result
+    subscribe_resource = functools.partialmethod(_subscription, "resources/subscribe")
+    unsubscribe_resource = functools.partialmethod(_subscription, "resources/unsubscribe")
 
-    async def _list(self, method: str, key: str, capability: str, timeout: float | None) -> list[dict[str, Any]]:
+    async def _list(self, method: str, key: str, capability: str, *, timeout: float | None = None) -> list[dict[str, Any]]:
         async def every_page(connection: Connection) -> list[dict[str, Any]]:
             # A cursor belongs to its connection: a new one starts over.
             items: list[dict[str, Any]] = []
@@ -330,6 +294,11 @@ class MCPClient:
                 params = {"cursor": cursor}
 
         return await self._run(every_page, capability, timeout)
+
+    list_tools = functools.partialmethod(_list, "tools/list", "tools", "tools")
+    list_resources = functools.partialmethod(_list, "resources/list", "resources", "resources")
+    list_resource_templates = functools.partialmethod(_list, "resources/templates/list", "resourceTemplates", "resources")
+    list_prompts = functools.partialmethod(_list, "prompts/list", "prompts", "prompts")
 
     async def _run[Result](self, ask: Callable[[Connection], Awaitable[Result]], capability: str,
                            timeout: float | None, *, repeat: bool = True) -> Result:
@@ -353,7 +322,6 @@ class MCPClient:
 
 
 def _objects(method: str, result: Any, key: str) -> list[dict[str, Any]]:
-    """The list of objects ``result`` holds as ``key``."""
     if not isinstance(result, dict):
         raise ValueError(f"{method} result must be an object")
     items = result.get(key)

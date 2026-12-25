@@ -1,5 +1,3 @@
-"""A turn's tool errors: the same error from the same tool, counted across a turn's calls."""
-
 from __future__ import annotations
 
 import re
@@ -7,45 +5,31 @@ import threading
 from dataclasses import dataclass, field
 from typing import Any
 
-from . import (
-    jail as _jail,
-    settings as _settings,
-)
+from . import jail as _jail, settings as _settings
 from .toolkit.core import Output, ToolResult
 
-# Quoted text, paths and numbers vary between two failures that are the same
-# mistake; `_error_signature` blanks them.
 _ERROR_QUOTED = re.compile(r"""'[^'\n]*'|"[^"\n]*"|`[^`\n]*`""")
 
 
-_ERROR_NUMBER = re.compile(r"\d+")
-
-
 def _ran_command(tool_name: str, text: str) -> bool:
-    """Whether ``text`` is what a command printed: the result of a tool whose
-    result is a command's, ending in the command's exit line."""
     from .toolkit import outcome, tool_screen
 
     return tool_screen.declared(tool_name).result == "command" and outcome.shell_exit(text) is not None
 
 
 def _error_signature(result: str) -> str:
-    """``result`` with quoted text, paths and numbers blanked and whitespace
-    collapsed: two errors with one signature are the same error."""
+    """``result`` without what varies between two failures that are the same
+    mistake: quoted text, paths, numbers. A guess: `KeyError 'a'` and
+    `KeyError 'b'` share one."""
     words = _ERROR_QUOTED.sub("''", result).split()
-    return _ERROR_NUMBER.sub("0", " ".join("/" if "/" in word else word for word in words))
-
-
-def _same_error(one: str, other: str) -> bool:
-    return one == other or _error_signature(one) == _error_signature(other)
+    return re.sub(r"\d+", "0", " ".join("/" if "/" in word else word for word in words))
 
 
 @dataclass
 class _ErrorStreak:
     error: str
     count: int = 1
-    # The count when the model was told to change approach; None until then.
-    steered_at: int | None = None
+    steered: bool = False  # the model was told to change approach
 
 
 @dataclass
@@ -83,19 +67,16 @@ class ToolErrorTracker:
             streak = self.errors.get(tool_name)
             if error is None:
                 self.errors.pop(tool_name, None)
-            elif streak is not None and _same_error(streak.error, error):
+            elif streak and (streak.error == error or _error_signature(streak.error) == _error_signature(error)):
                 streak.count += 1
             else:
                 self.errors[tool_name] = _ErrorStreak(error)
         return result
 
     def steer_due(self) -> list[tuple[str, int]]:
-        """(tool, repeats) for each tool whose same error reached the limit
-        and that has not been told to change approach yet; marks them told."""
-        due: list[tuple[str, int]] = []
         with self._lock:
-            for name, streak in self.errors.items():
-                if streak.steered_at is None and streak.count >= self.limit:
-                    streak.steered_at = streak.count
-                    due.append((name, streak.count))
-        return due
+            due = [(name, streak) for name, streak in self.errors.items()
+                   if not streak.steered and streak.count >= self.limit]
+            for _name, streak in due:
+                streak.steered = True
+            return [(name, streak.count) for name, streak in due]

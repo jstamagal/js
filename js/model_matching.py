@@ -1,5 +1,3 @@
-"""Match routed model names against dated models.dev catalog rows."""
-
 from __future__ import annotations
 
 import re
@@ -18,12 +16,11 @@ _VARIANTS = {
 
 
 def name_key(value: str) -> str:
-    """Catalog-comparable form of a model name: provider prefix dropped, lower
-    case, `_` and `.` folded to `-`. A trailing `:latest` (ollama/router tag
-    spelling) folds to `-latest`; any other `:tag` stays."""
+    """Catalog-comparable form of a model name. Of its tags only `:latest`,
+    which routers and ollama write for `-latest`, is folded."""
     key = value.rsplit("/", 1)[-1].lower()
     if key.endswith(":latest"):
-        key = key[: -len(":latest")] + "-latest"
+        key = key.removesuffix(":latest") + "-latest"
     return key.replace("_", "-").replace(".", "-")
 
 
@@ -36,9 +33,8 @@ def spellings(request: str, rows: tuple[Any, ...]) -> Iterator[str]:
     the catalog ``rows``, the likeliest first: as asked, an ollama
     `family:size` with a dash, without an effort suffix; then the same without
     each thing a route puts behind the name (`:cloud`, `[1m]`, `@date`), the
-    last one first. A name that rows go on from is a model's own and has no
-    effort suffix: with a `qwen3-max-preview` row, `qwen3-max` is not `qwen3`
-    at max effort."""
+    last one first. The effort word stays when a row goes on from the name:
+    with a `qwen3-max-preview` row, `qwen3-max` is not `qwen3` at max effort."""
     name, longer = name_key(request), None
     while name != longer:
         yield name
@@ -54,40 +50,27 @@ def _extending(name: str, rows: tuple[Any, ...]) -> list[Any]:
 
 
 def family_candidates(request: str, rows: tuple[Any, ...]) -> list[Any]:
-    """Keep family and variant identity before comparing release dates."""
+    """The dated rows of the family and variant ``request`` names."""
     stem = without_effort(name_key(request)).replace("-latest", "")
     requested = set(stem.split("-"))
-    matches = []
-    for row in rows:
-        if not row.release_date or not row.context_window:
-            continue
+    numbered = re.search(r"\d", stem)
+
+    def related(row: Any) -> bool:
         model = name_key(row.model_id)
-        if model.endswith("-latest"):
-            # An alias row (a reseller's `claude-opus-latest`) carries a
-            # relist/refresh date, not a release date; it never competes.
-            continue
-        family = name_key(row.family or "")
-        words = re.sub(r"\d+(?:-\d+)*", "", model)
-        words = re.sub("-+", "-", words).strip("-")
-        if not (
-            family == stem or family == "gpt-" + stem
-            or model == stem or model.startswith(stem + "-")
-            or requested <= set(words.split("-"))
-        ):
-            continue
-        if any(char.isdigit() for char in stem) and not (model == stem or model.startswith(stem + "-")):
-            continue
-        extra = (set(model.split("-")) & _VARIANTS) - requested
-        if stem == "step":
-            extra -= {"flash"}
-        if extra:
-            continue
-        matches.append(row)
-    return matches
+        # A reseller's -latest row may carry its listing date, so an old alias looks newest.
+        if not row.release_date or not row.context_window or model.endswith("-latest"):
+            return False
+        if (_VARIANTS & set(model.split("-"))) - requested:
+            return False
+        return (model == stem or model.startswith(stem + "-") or not numbered and (
+            name_key(row.family or "") in (stem, "gpt-" + stem)
+            or requested <= set(re.sub(r"\d+", "", model).split("-"))))
+
+    return list(filter(related, rows))
 
 
-# Who makes a model, by the start of its name: the models.dev provider ids
-# that sell it first-hand, the one whose price a call is charged first.
+# By the start of a model's name: its maker's models.dev provider ids, in the
+# order their price is preferred. microsoft has no rows there.
 MAKERS: dict[str, tuple[str, ...]] = {
     "claude": ("anthropic",), "gpt": ("openai",), "grok": ("xai",),
     "gemini": ("google",), "gemma": ("google",), "imagen": ("google",), "qwen": ("alibaba",),
@@ -100,61 +83,46 @@ MAKERS: dict[str, tuple[str, ...]] = {
 
 
 def makers(name: str, family: str | None = None) -> tuple[str, ...]:
-    """The models.dev providers that make the model ``name`` (or catalog
-    ``family``) names, in the order their price is preferred; () when the name
-    is no maker's."""
-    model = name_key(name)
-    family = (family or "").lower()
-    for prefix, providers in MAKERS.items():
-        if family.startswith(prefix) or model.startswith(prefix):
-            return providers
-    return ()
+    """The makers of the model ``name``, of catalog ``family``; () for a name that is no maker's."""
+    key = name_key(name)
+    # NVIDIA names its own after what they come from too: llama-3.1-nemotron-70b.
+    names = ("nemotron" if "nemotron" in key else key, (family or "").lower())
+    return next((MAKERS[start] for one in names for start in MAKERS if one.startswith(start)), ())
 
 
 def issuer_rank(row: Any) -> int:
-    """Prefer the model maker's catalog entry over reseller limits."""
-    model = name_key(row.model_id)
+    """1 for the maker's own row, 0 for a reseller's."""
     provider = row.provider_id.lower()
-    providers = makers(model, row.family)
-    if providers:
+    if providers := makers(row.model_id, row.family):
         return int(provider in providers)
-    return int(model.startswith(provider + "-"))
+    return int(name_key(row.model_id).startswith(provider + "-"))
 
 
 # Spellings of one model that its own name does not give away, each group led
-# by the model's catalog name. Checked against the models.dev catalog: the
-# deepseek row of DeepSeek V4.1 Flash is `deepseek-flash`, opencode's is
-# `deepseek-v4.1-flash`, and both are named "DeepSeek V4.1 Flash 1214";
-# CLIProxyAPI routes it as `deepseek-flash-latest`, `deepseek-v4.1-1214` and,
-# misspelt, `deepeek-v4.1-1214`; and `deepseek-v4.1` is it too, DeepSeek
-# selling no other V4.1. Mistral Large 4 is named by its size on
-# Hugging Face.
+# by its catalog name. Both catalog rows of the first are named "DeepSeek V4.1
+# Flash 1214"; the misspelt one is CLIProxyAPI's. Mistral Large 4 is named by
+# its size on Hugging Face.
 SAME_MODEL: tuple[tuple[str, ...], ...] = (
     ("deepseek-v4.1-flash", "deepseek-flash", "deepseek-flash-latest", "deepseek-v4.1-flash-1214",
      "deepseek-v4.1-1214", "deepeek-v4.1-1214", "deepseek-v4.1"),
     ("mistral-large-4", "mistral-large-4-1t-a52b"),
 )
-# A maker's name a reseller puts before the model's own: Mistral's `zai-glm-5-3`.
-_MAKER_WORDS = ("zai-",)
 _SPELLINGS = {name_key(spelling): tuple(name_key(name) for name in group)
               for group in SAME_MODEL for spelling in group}
 
 
 def same_model(request: str) -> tuple[str, ...]:
-    """Every catalog name (`name_key` form) of the model ``request`` names:
-    the name as asked, route prefixes (`cpa/exp/free/`) and a maker word
-    (`zai-`) dropped, then its other spellings from `SAME_MODEL`."""
+    """The name ``request`` asks for (`name_key` form), then its other
+    spellings from `SAME_MODEL`."""
     key = name_key(request)
-    for word in _MAKER_WORDS:
-        if key.startswith(word) and makers(key[len(word):]):
-            key = key[len(word):]
-    group = _SPELLINGS.get(key, ())
-    return (key, *(name for name in group if name != key))
+    # Mistral lists Z.ai's models as zai-glm-5-3.
+    if makers(bare := key.removeprefix("zai-")):
+        key = bare
+    return (key, *(name for name in _SPELLINGS.get(key, ()) if name != key))
 
 
 def _date(value: str | None) -> str:
-    """A release date padded to YYYY-MM-DD so mixed precision compares right:
-    `2026-01` is not newer than `2026-01-15`, and not older than `2025-12-31`."""
+    """``value`` as YYYY-MM-DD: a missing month or day counts as 01."""
     if not value:
         return ""
     year, month, day = (*value.split("-"), "01", "01")[:3]
@@ -162,9 +130,10 @@ def _date(value: str | None) -> str:
 
 
 _DATE = re.compile(r"-(?:20\d\d-\d\d-\d\d|\d{3,})(?=-|$)")
-_VERSION = r"(?:(?<=-)v)?(?<!\d)(\d{1,2}(?:-\d{1,2})*)(?![\da-z])"
-# What a route puts behind the name of a model it always serves the newest of,
-# and Ollama's mark of one that runs on its own servers.
+# Fireworks writes a point as p, 5.3 as 5p3; that of a size like 2.4t is no version's.
+_POINT = r"(?<=\d)(?:[.p](?=\d+[bt]\b)|(p)(?=\d))"
+_VERSION = r"(?:(?<=-)v)?(?<!\d)(\d{1,2}(?:-\d{1,2})*)(?![\da-z,])"
+# `:cloud` is Ollama's mark of a model that runs on its own servers.
 _ROUTE_END = re.compile(r"(-latest|:cloud)$")
 
 
@@ -172,26 +141,21 @@ def family_version(name: str) -> tuple[str, tuple[int, ...]]:
     """The family a model belongs to, its name without version and date, and
     its version: `cpa/x/gpt-5.6-luna` is ("gpt-luna", (5, 6)) and
     `claude-haiku-4-5-20251001` ("claude-haiku", (4, 5)). () for no version."""
-    # Fireworks writes 5.3 as `5p3`.
-    key = re.sub(r"(?<=\d)p(?=\d)", "-", same_model(name)[0])
+    key = same_model(re.sub(_POINT, lambda point: "-" if point[1] else ",", name.lower()))[0]
     key = _DATE.sub("", _ROUTE_END.sub("", _SPELLINGS.get(key, (key,))[0]))
     found = re.search(_VERSION, key)
-    if found is None:
-        return key, ()
-    words = (key[:found.start()] + "-" + key[found.end():]).split("-")
-    family = "-".join(filter(None, words))
-    return family, version_of(family, found[1])
+    family = key if found is None else key[:found.start()] + "-" + key[found.end():]
+    family = "-".join(filter(None, family.replace(",", "-").split("-")))
+    return family, () if found is None else version_of(family, found[1])
 
 
 def version_of(family: str, written: str) -> tuple[int, ...]:
-    """The version ``written`` with dots or dashes, of a model of ``family``."""
     version = tuple(map(int, re.split("[.-]", written)))
     # xAI's 4.20 is 4.2: it came out before 4.3.
     return (4, 2) if family.startswith("grok") and version == (4, 20) else version
 
 
 def plain_name(name: str) -> bool:
-    """Whether a model's name has no date in it and is no `-latest`."""
     key = name_key(name)
     return not key.endswith("-latest") and _DATE.search(key) is None
 
@@ -210,38 +174,24 @@ def released(name: str, rows: tuple[Any, ...]) -> str:
 
 
 def _pick(rows: list[Any], requested: set[str]) -> Any:
-    """Maker first, then newest, then the existing stable order."""
-    ranked = [((issuer_rank(row), _date(row.release_date)), row) for row in rows]
-    best = max(rank for rank, _row in ranked)
-    return min((row for rank, row in ranked if rank == best), key=lambda row: (
-        -len(requested & set(name_key(row.model_id).split("-"))),
-        len(row.model_id), row.provider_id, row.model_id,
-    ))
+    """The maker's newest row; what decides between equals only has to be stable."""
+    ranks = [(issuer_rank(row), _date(row.release_date)) for row in rows]
+    best = max(ranks)
+    return min((row for row, rank in zip(rows, ranks) if rank == best), key=lambda row: (
+        -len(requested & set(name_key(row.model_id).split("-"))), len(row.model_id), row.provider_id, row.model_id))
 
 
 def _select(pool: list[Any], requested: set[str]) -> Any:
-    """The row whose limits answer the request.
-
-    The model is the maker's newest row (`_pick`). Its context window is then
-    settled among every row in the pool that names that same model id:
-    rows with no window abstain; among the rest the top issuer present votes
-    alone (a maker's number is never outvoted by resellers); the most common
-    window wins and a tie goes to the SMALLER one, because an over-estimated
-    window makes compaction fire late and the provider reject the request,
-    while an under-estimate only compacts a little early. With no maker row the
-    majority among resellers is policy, not truth. The row returned carries
-    that window (re-picked among the voters), so callers read it off the row.
-    """
+    """The newest model of ``pool`` with the window most rows of it give, a
+    maker's rows alone when they give one. On a tie the smaller window wins:
+    too large delays compaction past what the provider accepts."""
     winner = _pick(pool, requested)
-    claim_id = name_key(winner.model_id)
-    voters = [row for row in pool if name_key(row.model_id) == claim_id and row.context_window]
+    voters = [row for row in pool if name_key(row.model_id) == name_key(winner.model_id) and row.context_window]
     if not voters:
         return winner
-    top = max(issuer_rank(row) for row in voters)
-    voters = [row for row in voters if issuer_rank(row) == top]
-    counts = Counter(row.context_window for row in voters)
-    most = max(counts.values())
-    window = min(value for value, count in counts.items() if count == most)
+    top = max(map(issuer_rank, voters))
+    counts = Counter(row.context_window for row in voters if issuer_rank(row) == top)
+    window = min(counts, key=lambda size: (-counts[size], size))
     return _pick([row for row in voters if row.context_window == window], requested)
 
 
@@ -249,34 +199,29 @@ def match_routed(request: str, rows: tuple[Any, ...]) -> Any | None:
     """Catalog row for a routed model name.
 
     1. Rows whose name is the first of the request's `spellings` that any row
-       has. If the maker has such a row with a window, it answers alone: a
-       real id like `gpt-5.2-chat-latest` keeps its own limits even when a
-       newer sibling or a reseller relist says otherwise.
-    2. A `-latest` request also draws the family (newest release) and lets
-       reseller rows of the exact name compete, maker first.
+       has.
+    2. A `-latest` request also draws the family, unless the maker has such a
+       row with a window: a real id like `gpt-5.2-chat-latest` keeps its own
+       limits when a newer sibling says otherwise.
     3. A name that only looks like a model and an effort (`qwen3-max`) is
        answered by the rows that go on from it (`qwen3-max-preview`).
     """
     key = name_key(request)
     stripped = without_effort(key)
-    requested = set(stripped.replace("-latest", "").split("-"))
-    keys = [name_key(row.model_id) for row in rows]
-    exact = next((name for name in spellings(request, rows) if name in keys), None)
-    pool = [row for row, held in zip(rows, keys, strict=True) if held == exact]
-    maker_exact = [row for row in pool if issuer_rank(row) == 1 and row.context_window]
-    if maker_exact:
-        return _select(maker_exact, requested)
-    if stripped.endswith("-latest"):
-        pool += [row for row in family_candidates(stripped, rows) if not any(row is seen for seen in pool)]
-    if not pool and stripped != key:
-        pool = _extending(key, rows)
-    return _select(pool, requested) if pool else None
+    named: dict[str, list[Any]] = {}
+    for row in rows:
+        named.setdefault(name_key(row.model_id), []).append(row)
+    pool = next((named[name] for name in spellings(request, rows) if name in named), [])
+    if own := [row for row in pool if issuer_rank(row) and row.context_window]:
+        pool = own
+    elif stripped.endswith("-latest"):
+        pool = pool + family_candidates(stripped, rows)
+    pool = pool or (_extending(key, rows) if stripped != key else [])
+    return _select(pool, set(stripped.replace("-latest", "").split("-"))) if pool else None
 
 
-# Words a finetuner or a quantizer puts after the base model's name. From the
-# first of them on, the name labels the derivative, not the model:
-# `qwen4-35b-a3b-unbound-iqr-v4-df2` is qwen4-35b-a3b, `Qwen3.6-35B-A3B-UD-Q4_K_XL`
-# is qwen3.6-35b-a3b.
+# Finetune and quantization words: from the first one on, the name labels a
+# derivative, as in `Qwen3.6-35B-A3B-UD-Q4_K_XL`.
 _DERIVATIVE = {
     "unbound", "abliterated", "uncensored", "heretic", "derestricted",
     "decensored", "jailbroken", "unfiltered", "ablated",
@@ -285,65 +230,43 @@ _PACKAGING = (
     r"(gguf|ggml|awq|gptq|exl\d|mlx|hqq|bnb|eetq|marlin|dwq|qat|ud|iqr|nvfp4|mxfp4|"
     r"bf16|fp\d+|f\d+|int\d+|q\d+|iq\d+[a-z]*|hi\d+|w\d+a\d+|\d+bit)"
 )
-# Tuning labels a catalog id may or may not carry: dropped when the name
-# without them is what the catalog knows.
 _TUNING = {"instruct", "it", "chat", "hf"}
 
 
 def _base_names(request: str) -> list[str]:
-    """``request`` cut back to the model it derives from: everything from the
-    first finetune or quantization word on dropped, then also the tuning words.
-    A `:tag` (ollama spelling) reads as one more `-` word."""
+    """The model ``request`` derives from, then its name without the tuning
+    words, which a catalog id may lack. A `:tag` reads as one more `-` word."""
     words = name_key(request).replace("-latest", "").replace(":", "-").split("-")
-    for index, word in enumerate(words):
-        if word in _DERIVATIVE or re.fullmatch(_PACKAGING, word):
-            words = words[:index]
-            break
-    names = ["-".join(words)]
-    plain = [word for word in words if word not in _TUNING]
-    if plain != words:
-        names.append("-".join(plain))
-    return [name for name in names if name]
+    end = next((index for index, word in enumerate(words)
+                if word in _DERIVATIVE or re.fullmatch(_PACKAGING, word)), len(words))
+    names = ("-".join(words[:end]), "-".join(word for word in words[:end] if word not in _TUNING))
+    return [name for name in dict.fromkeys(names) if name]
 
 
 def search_word(request: str) -> str:
     """The letters a catalog row must have in its id or family for
-    `match_routed` or `match_family` to answer ``request`` with it: the first
-    ones of the model's name, "" for a name that starts with a digit."""
+    `match_routed` or `match_family` to answer ``request`` with it; "" for a
+    name that starts with a digit."""
     return re.match(r"[a-z]*", (_base_names(request) or [name_key(request)])[-1]).group()
 
 
 def _extending_family(stem: str, keys: set[str]) -> str | None:
-    """The one catalog name that extends ``stem`` at a `-` boundary, as
-    `qwen4-35b-a3b` extends `qwen4-35b`: the shortest such name, when every
-    other one extends it in turn (its own `-fast`, `:tee`, `-abliterated`
-    rows). Two names that do not extend each other (`llama-4-scout`,
-    `llama-4-maverick` for `llama-4`) are two models: None. So is a name whose
-    next word is a variant (`foo-7b-coder` is not `foo-7b`)."""
-    if not any(char.isdigit() for char in stem):
-        return None
-    longer = sorted((key for key in keys if key.startswith(stem + "-")), key=len)
-    if not longer:
-        return None
-    base = longer[0]
-    if base[len(stem) + 1:].split("-", 1)[0] in _VARIANTS:
-        return None
-    if all(key == base or key.startswith((base + "-", base + ":")) for key in longer):
-        return base
-    return None
+    """The one catalog name that extends ``stem``, as `qwen4-35b-a3b` extends
+    `qwen4-35b`: every other one extends it in turn (`-fast`, `:tee`). None
+    for two models (`llama-4-scout`, `llama-4-maverick`) and for a variant
+    (`foo-7b-coder` is not `foo-7b`)."""
+    longer = [key for key in keys if key.startswith(stem + "-")]
+    base = min(longer, key=len, default="")
+    variant = base[len(stem) + 1:].partition("-")[0] in _VARIANTS
+    alone = all(key == base or key.startswith((base + "-", base + ":")) for key in longer)
+    return base if base and alone and not variant and re.search(r"\d", stem) else None
 
 
 def match_family(request: str, rows: tuple[Any, ...]) -> Any | None:
     """Catalog row for a name `match_routed` does not know, by the model it
-    derives from or the one family it is short for.
-
-    For what a model can take (image input), not for its limits: a finetune
-    or a quantization keeps the base model's modalities, while its served
-    window is its own. The name is cut back by `_base_names`
-    (`qwen4-35b-unbound` -> `qwen4-35b`); a cut name the catalog has answers
-    through `match_routed`, else the one catalog family that extends it
-    (`qwen4-35b` -> `qwen4-35b-a3b`). Ambiguous or unknown: None.
-    """
+    derives from or the one family it is short for; None when that is not
+    clear. It gives the base model's row: use it for modalities (image
+    input), not for the served window."""
     keys = {name_key(row.model_id) for row in rows}
     for stem in _base_names(request):
         name = stem if stem != name_key(request) and stem in keys else _extending_family(stem, keys)
