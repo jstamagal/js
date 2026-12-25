@@ -203,8 +203,9 @@ def _replay_prompt(history: Sequence[dict], extra: str) -> str:
 
 
 def _summary_text(result: model_client.ModelStreamResult) -> str | None:
-    """The summary in ``result``, or None when the reply is empty or calls a tool."""
-    return None if result.tool_calls else result.text.strip() or None
+    """The summary in ``result``, or None when the reply calls a tool or has nothing but the headings asked for."""
+    lines = {line.strip() for line in result.text.splitlines()}
+    return None if result.tool_calls or lines <= {"", *_HEADING_LINES.splitlines()} else result.text.strip()
 
 
 def _record_response(result: model_client.ModelStreamResult, *, model: str, provider_id: str | None, cfg: Config) -> None:

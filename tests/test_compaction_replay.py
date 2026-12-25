@@ -172,6 +172,20 @@ def test_a_replay_that_fills_no_heading_is_not_the_summary(monkeypatch, tmp_path
     assert not any(answer in str(m.get("content", "")) for m in messages)
 
 
+def test_blank_headings_never_replace_the_history(monkeypatch, tmp_path):
+    provider = _Provider()
+    cfg, context, messages = _setup(monkeypatch, tmp_path, provider)
+    before = list(messages)
+
+    async def blank(**_):
+        return reply(text=BLANK)
+
+    monkeypatch.setattr(model_client, "_stream_async", blank)
+    with pytest.raises(ValueError):
+        _compact(cfg, messages, context)
+    assert messages == before
+
+
 def test_replay_keeps_visible_inline_code(monkeypatch, tmp_path):
     reply = f"{HEADING}\n\n## Next steps\n`<!-- marker -->`"
     provider = _Provider(replay_reply=reply)
