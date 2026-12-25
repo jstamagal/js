@@ -30,6 +30,7 @@ from . import (
     generate_route,
     jailed_git,
     model_client,
+    model_roles,
     paths,
     persona,
     retry,
@@ -225,7 +226,8 @@ def look(model: routing.ModelRoute, values: dict, watcher: persona.PromptSpec, s
             except Exception as exc:
                 if routing.after_failure(model.asks, model.pick, exc) is None:
                     raise
-                model = now()
+                before, model = model, now()
+                model_roles.say_moved(before.pick, model)
 
     result = ask()
     if (verdict := verdict_of(result)) is not None:

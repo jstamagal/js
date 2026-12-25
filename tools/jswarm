@@ -38,7 +38,7 @@ if Path(sys.prefix).resolve() != VENV.resolve() and (VENV / "bin" / "python").ex
 
 from js import console, endpoint_uri, paths, session_store, swarm_run, swarm_watcher  # noqa: E402 - after the move into js's venv
 from js.config import run_settings  # noqa: E402
-from js.swarm import Inbox, Room  # noqa: E402
+from js.swarm import LAUNCHER as ME, Inbox, Room  # noqa: E402
 
 EXAMPLES = """examples:
   jswarm -n 8 -C ~/sysv -p "rebuild System V unix from first principles"
@@ -71,7 +71,6 @@ REVIVES_MAX = 2
 # before the runner is ended.
 CANCEL_AFTER_S = 120.0
 TERMINATE_AFTER_S = 180.0
-ME = "jswarm"
 
 SEAT = """# You are {name}, one agent of a swarm
 

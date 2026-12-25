@@ -509,13 +509,15 @@ class TurnUpdates:
                 "notice", severity="warning",
                 title=f"Retry {event.get('attempt')} of {event.get('attempts')} in {event.get('delay') or 0:.0f} s",
                 description=event.get("message") or None))
-        elif kind == "notice" and event["text"] not in self.told:
+        elif kind == "loss" and event["text"] not in self.told:
             self.told.add(event["text"])
             if "notices" in self.shows:
                 await self.send(update("notice", severity="warning", title=event["text"]))
             else:
                 await self.send(update("agent_message_chunk", content={"text": event["text"], "type": "text"},
                                        messageId=str(uuid4())))
+        elif kind == "notice" and "notices" in self.shows:
+            await self.send(update("notice", severity="warning", title=event["text"]))
         elif kind == "held":
             self.held = []
         elif kind == "start":

@@ -587,6 +587,13 @@ class _Follower:
         if not label if worker is None else self.server.whole:
             self.server._replied(prompt_tokens + tokens, worker)
 
+    def _on_network(self, *, line, debug, fallback) -> None:
+        """What `js -p` says too, like a move to the role's next model."""
+        from . import messages as msgs, network_display
+
+        if fallback and not debug:
+            self.server._emit("notice", text=msgs.words_of(network_display.said_line(line)))
+
     def _on_notice(self, *, message, fields, **_) -> None:
         """The chat's file lost something; or a compaction of the chat, a
         subagent's aside, begins, ends or is skipped."""
@@ -594,7 +601,7 @@ class _Follower:
         from .toolkit.task_jobs import CURRENT_WORKER
 
         if message in msgs.SESSION_LOSSES:
-            self.server._emit("notice", text=message.words(**fields))
+            self.server._emit("loss", text=message.words(**fields))
         if message is not msgs.COMPACTION_NOTICE or CURRENT_WORKER.get() is not None:
             return
         detail = msgs.words_of(fields["detail"])

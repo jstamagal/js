@@ -280,6 +280,11 @@ def test_resume_keeps_seeded_history_without_duplicating_it(tmp_path, monkeypatc
     assert [message["content"] for message in saved].count("example") == 1
     assert ("user", "example") in requests[1]
     assert ("assistant", "example reply") in requests[1]
+    # /rewind goes back over what was typed, not over the agent's own setup.
+    memory.rewind(_saved(tmp_path), saved, 2)
+    with pytest.raises(ValueError):
+        memory.rewind(_saved(tmp_path), saved, 1)
+    assert [message["content"] for message in saved] == ["example", "example reply"]
 
 
 def test_headless_resume_keeps_the_original_expanded_system_prompt(tmp_path, monkeypatch):

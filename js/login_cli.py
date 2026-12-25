@@ -16,6 +16,7 @@ import ai
 from . import (
     config,
     model_client,
+    model_roles,
     providers,
     retry,
     turn_settings,
@@ -110,6 +111,7 @@ def test_call(login: Login, model_id: str, on_text: Callable[[str], None] = lamb
         chunks.append(chunk)
         on_text(chunk)
 
+    model_roles.limited.clear()
     result = model_client.stream_model(
         model_id=model_id,
         provider_id=provider_id,
