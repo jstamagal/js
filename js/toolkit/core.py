@@ -139,8 +139,8 @@ class Page(Output):
     """A read's result: a part of a file, and the line that says where the
     rest is. In less room than it takes it is cut by ``within``, which has
     that line name where to go on, and by nothing else. ``page`` is a
-    `pi_text.Page` or a `notebook.Cells`; ``lead`` and ``tail`` are what js
-    says before and after it."""
+    `pi_text.Page`; ``lead`` and ``tail`` are what js says before and after
+    it."""
 
     def __new__(cls, page: Any, lead: str = "", tail: str = "") -> Page:
         made = super().__new__(cls, f"{lead}{page}{tail}")

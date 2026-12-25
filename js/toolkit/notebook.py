@@ -1,5 +1,7 @@
 """Jupyter notebooks: `read` without an offset or limit shows an .ipynb as
-cells, and with one as the JSON it is, which `edit` changes.
+cells. With one it shows the JSON the file holds, which `edit` changes. The
+cells are the lines after the JSON's last, so a page of them can be read on
+from any line, also when the JSON is all on one.
 
 A cell's id is its nbformat `id`; a notebook older than nbformat 4.5 has none,
 and its cells are named `cell-N` by 0-based index.
@@ -11,18 +13,14 @@ import base64
 import contextlib
 import json
 import re
-from bisect import bisect_right
-from collections.abc import Callable
-from dataclasses import dataclass, replace
-from itertools import accumulate
 from typing import Any
-
-from . import pi_text
 
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07")
 # Characters of one output's text shown per shown line.
 _CHARS_PER_LINE = 200
-_BETWEEN_CELLS = re.compile(r"[\s,]*")
+# Characters of any line shown. A read shows whole lines, and none that is
+# longer than its page, which many reads at once make small.
+_LINE_MAX = 2000
 
 
 def _load(data: bytes) -> dict | None:
@@ -66,10 +64,13 @@ def _language(notebook: dict) -> str:
     return str(info.get("name") or spec.get("language") or "")
 
 
+def _cut(line: str, most: int) -> str:
+    return line if len(line) <= most else line[:most] + " [...]"
+
+
 def _clip(text: str, max_lines: int) -> list[str]:
     lines = _ANSI.sub("", text).rstrip("\n").splitlines()
-    shown = [line if len(line) <= _CHARS_PER_LINE else line[:_CHARS_PER_LINE] + " [...]"
-             for line in lines[:max_lines]]
+    shown = [_cut(line, _CHARS_PER_LINE) for line in lines[:max_lines]]
     if len(lines) > max_lines:
         shown.append(f"[+{len(lines) - max_lines} more lines]")
     return shown
@@ -105,92 +106,33 @@ def summarize_output(output: dict, max_lines: int) -> list[str]:
     return [heading.rstrip(": ") + (":" if lines else ""), *(f"  {line}" for line in lines)]
 
 
-def _parts(notebook: dict, shown: str, max_lines: int) -> list[str]:
-    """What a read shows of the notebook: a heading, then each cell."""
+def cells(data: bytes, shown: str, max_lines: int, after: int) -> str | None:
+    """The notebook ``data``, whose JSON has ``after`` lines, as cells with at
+    most ``max_lines`` lines of each output; None when it is no notebook."""
+    notebook = _load(data)
+    if notebook is None:
+        return None
     cells = notebook["cells"]
     language = _language(notebook)
     version = f"nbformat {notebook.get('nbformat', '?')}.{notebook.get('nbformat_minor', '?')}"
     about = ", ".join(part for part in (language, version) if part)
     count = f"{len(cells)} cell" + ("" if len(cells) == 1 else "s")
-    parts = [f"{shown}: notebook, {count} ({about})"]
+    out = [f"{shown}: notebook, {count} ({about}); lines 1-{after} are its JSON"]
     for index, (cell, cell_id) in enumerate(zip(cells, cell_ids(cells))):
         kind = str(cell.get("cell_type", "code"))
         head = f"[cell {index} id={cell_id} {kind}"
         if kind == "code":
             count_value = cell.get("execution_count")
             head += f" [{count_value if count_value is not None else ' '}]"
-        out = ["\n", head + "]", _text(cell.get("source")) or "(empty)"]
+        out += ["", head + "]", _text(cell.get("source")) or "(empty)"]
         outputs = cell.get("outputs") if isinstance(cell.get("outputs"), list) else []
         if outputs:
             out.append(f"[outputs of {cell_id}]")
             for output in outputs:
                 if isinstance(output, dict):
-                    out.extend(f"  {line}" for line in summarize_output(output, max_lines))
-        parts.append("\n".join(out))
-    return parts
-
-
-@dataclass(frozen=True)
-class Cells:
-    """The notebook ``data`` as a read shows it: ``parts``, its heading and
-    its cells, or the first ``kept`` of them and which line of the file the
-    next cell starts at."""
-
-    data: bytes
-    shown: str
-    parts: list[str]
-    kept: int | None = None
-    next_line: int = 0
-
-    def within(self, most: int) -> Cells | pi_text.Page:
-        """The cells that fit in ``most`` bytes. When not one does, or none
-        starts on a line of its own, a page of the file's JSON."""
-        sizes = list(accumulate(len(part.encode()) for part in self.parts[:self.kept]))
-        if sizes[-1] <= most - (0 if self.kept is None else pi_text.NOTICE_BYTES):
-            return self
-        kept = bisect_right(sizes, most - pi_text.NOTICE_BYTES)
-        starts = _cell_lines(self.data.decode("utf-8-sig")) if kept > 1 else []
-        while kept > 1 and starts and starts[kept - 1] == starts[kept - 2]:
-            kept -= 1
-        if kept < 2 or not starts:
-            return pi_text.read(self.data, None, None, self.shown, max(0, most - pi_text.NOTICE_BYTES))
-        return replace(self, kept=kept, next_line=starts[kept - 1])
-
-    def each(self, change: Callable[[str], str]) -> Cells:
-        return replace(self, shown=change(self.shown), parts=[change(part) for part in self.parts])
-
-    def __str__(self) -> str:
-        text = "".join(self.parts[:self.kept])
-        if self.kept is None:
-            return text
-        total = self.data.count(b"\n") + 1
-        return f"{text}\n\n[Showing lines 1-{self.next_line - 1} of {total}. Use offset={self.next_line} to continue.]"
-
-
-def _cell_lines(text: str) -> list[int]:
-    """The line of the notebook's JSON ``text`` each cell starts at; empty
-    when they are not where they are looked for."""
-    found = re.search(r'"cells"\s*:\s*\[\s*', text)
-    cells: list[Any] = json.loads(text)["cells"]
-    lines: list[int] = []
-    if found is None:
-        return lines
-    decoder, at, line, counted = json.JSONDecoder(), found.end(), 1, 0
-    for cell in cells:
-        line, counted = line + text.count("\n", counted, at), at
-        lines.append(line)
-        try:
-            there, at = decoder.raw_decode(text, at)
-        except ValueError:
-            return []
-        if there != cell:
-            return []
-        at = _BETWEEN_CELLS.match(text, at).end()  # type: ignore[union-attr]
-    return lines
-
-
-def cells(data: bytes, shown: str, max_lines: int) -> Cells | None:
-    """The notebook ``data`` as cells, with ``max_lines`` lines of each
-    output; None when it is no notebook."""
-    notebook = _load(data)
-    return None if notebook is None else Cells(data, shown, _parts(notebook, shown, max(0, max_lines)))
+                    out.extend(f"  {line}" for line in summarize_output(output, max(0, max_lines)))
+    # A NUL would make it a binary file.
+    lines = "\n".join(out).replace("\0", "\ufffd").split("\n")
+    if max(map(len, lines)) > _LINE_MAX:
+        lines = [_cut(line, _LINE_MAX) for line in lines]
+    return "\n".join(lines)

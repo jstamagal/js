@@ -1,5 +1,5 @@
 """Notebooks: `read` shows an .ipynb as cells, with ids and summarised
-outputs; a ranged read gives the raw JSON."""
+outputs; a ranged read gives the raw JSON, and the cells after its last line."""
 
 from __future__ import annotations
 
@@ -125,6 +125,23 @@ def test_ranged_read_returns_the_raw_json(nb):
     raw = tool("read", context, path=str(path), offset=1, limit=5)
 
     assert '"cells"' in raw
+
+
+@pytest.mark.parametrize("indent", [None, 1], ids=["on one line", "indented"])
+def test_the_offsets_a_long_notebook_names_show_every_cell(tmp_path, indent):
+    cells = [{"cell_type": "markdown", "metadata": {}, "source": [f"text {n}\n", "word " * 100]} for n in range(300)]
+    cells[7]["source"] = f"![](data:image/png;base64,{PNG_PAYLOAD * 40})"
+    cells[8]["source"] = "a NUL \0 and half a pair \ud83d"
+    (tmp_path / "long.ipynb").write_text(json.dumps({"cells": cells, "metadata": {}, "nbformat": 4}, indent=indent))
+    context = ToolContext(cwd=tmp_path, max_tool_result_inline_bytes=20_000)
+    shown, at = "", {}
+    while at is not None:
+        page = tool("read", context, path="long.ipynb", **at)
+        more = re.search(r"\n\n\[[^\n]*offset=(\d+) to continue\.\]$", page)
+        shown += page[:more.start()] + "\n" if more else page
+        at = {"offset": int(more[1])} if more else None
+    assert re.findall(r"^\[cell (\d+) ", shown, re.MULTILINE) == [str(n) for n in range(300)]
+    assert [n for n in range(300) if f"\ntext {n}\n" not in shown] == [7, 8]
 
 
 def test_a_file_that_is_not_a_notebook_reads_as_text(tmp_path):

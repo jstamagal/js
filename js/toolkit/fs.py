@@ -16,7 +16,7 @@ import subprocess
 import sys
 from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from .. import imagefit, jail, paranoid
 from ..capped_process import run_capped
@@ -138,19 +138,22 @@ def read(path: str, offset: float | None = None, limit: float | None = None, *, 
         data = file_bytes.read_whole(fd, context.max_file_bytes)
         head = os.pread(fd, _PDF_HEADER_WITHIN, 0) if data is None else data[:_PDF_HEADER_WITHIN]
         named = target.suffix.lower()
-        page: Any = None
-        if named == ".ipynb" and data is not None and offset is None and limit is None:
-            from . import notebook
+        is_pdf = head.startswith(b"%PDF-") or (named == ".pdf" and b"%PDF-" in head)
+        source = _pdf_text(target, shown, context) if is_pdf else fd if data is None else data
+        # Lines of the source before the one a read without an offset starts at.
+        before = 0
+        if named == ".ipynb" and data is not None:
+            json_lines = data.count(b"\n") + 1
+            if (offset or 0) > json_lines or (offset is None and limit is None):
+                from . import notebook
 
-            page = notebook.cells(data, shown, context.notebook_output_lines)
-        if page is None:
-            is_pdf = head.startswith(b"%PDF-") or (named == ".pdf" and b"%PDF-" in head)
-            source = _pdf_text(target, shown, context) if is_pdf else fd if data is None else data
-            try:
-                page = pi_text.read(source, offset, limit, shown, most, max(1, context.max_read_lines))
-            except pi_text.NotText:
-                raise pi_text.Failed(f"{shown} is a binary file, which read cannot show; "
-                                     "inspect it with a shell command.") from None
+                if (cells := notebook.cells(data, shown, context.notebook_output_lines, json_lines)) is not None:
+                    source, before = b"\n" * json_lines + pi_text.utf8(cells), json_lines
+        try:
+            page = pi_text.read(source, offset or before + 1, limit, shown, most, max(1, context.max_read_lines))
+        except pi_text.NotText:
+            raise pi_text.Failed(f"{shown} is a binary file, which read cannot show; "
+                                 "inspect it with a shell command.") from None
         if isinstance(page, str):
             data = file_bytes.read_regular_bytes(target) if data is None else data
             result = _image(target, page, shown, data, context)
@@ -159,7 +162,7 @@ def read(path: str, offset: float | None = None, limit: float | None = None, *, 
             result = Page(page)
     if data is not None:
         context.reads.saw(target, data)
-    if isinstance(page, pi_text.Page):
+    if isinstance(page, pi_text.Page) and not before:
         lines = page.body.removesuffix("\n").split("\n") if page.body else []
         first = int(page.first)
         _view(path=str(target), start_line=first, end_line=first + len(lines) - 1, total_lines=int(page.total),

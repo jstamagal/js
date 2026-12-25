@@ -41,7 +41,7 @@ A single line larger than a page is not shown; the result names a shell command 
 **Kinds of file** go by the bytes, not the name: a text file called `.png` or `.db` is text.
 - Images (PNG, JPEG, GIF, WebP, BMP): with vision on the image itself is attached, made smaller when it is over the limits; without vision a line says it was left out.
 - PDFs: their text (`pdftotext`), paged as a text file is.
-- A notebook (`.ipynb`) read without `offset` and `limit` shows its cells and their outputs. With either it shows the raw JSON.
+- A notebook (`.ipynb`) read without `offset` and `limit` shows its cells and their outputs. With either it shows the raw JSON. The cells are the lines after the JSON's last, so a long notebook reads on at the `offset` each page names.
 - A binary file (a NUL among its first 4100 bytes) is refused.
 - Bytes that are not UTF-8 show as `�`. `edit` refuses such a file.
 
