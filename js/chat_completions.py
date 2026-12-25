@@ -314,7 +314,7 @@ class ChatProvider:
             if not response.is_success:
                 await response.aread()
                 raise self._refused(response, model.id)
-            yield ai.events.StreamStart(message=_unset_message())
+            yield ai.events.StreamStart()
             chunks = self._chunks(response, model.id)
             try:
                 async for event in _reply_events(chunks, reasoning_blocks_sink.get() if self.reasoning_content else None):
@@ -448,28 +448,24 @@ def _without_none(value: Any) -> Any:
 
 
 def _usage(sent: dict[str, Any]) -> ai.types.usage.Usage:
-    completion, prompt = sent.get("completion_tokens_details"), sent.get("prompt_tokens_details")
+    def count(details: Any, name: str) -> int | None:   # some servers send a float or a string
+        value = details.get(name) if isinstance(details, dict) else None
+        return None if value is None else int(value)
+
     return ai.types.usage.Usage(
-        input_tokens=sent.get("prompt_tokens") or 0,
-        output_tokens=sent.get("completion_tokens") or 0,
-        reasoning_tokens=completion.get("reasoning_tokens") if isinstance(completion, dict) else None,
-        cache_read_tokens=prompt.get("cached_tokens") if isinstance(prompt, dict) else None,
+        input_tokens=count(sent, "prompt_tokens") or 0,
+        output_tokens=count(sent, "completion_tokens") or 0,
+        reasoning_tokens=count(sent.get("completion_tokens_details"), "reasoning_tokens"),
+        cache_read_tokens=count(sent.get("prompt_tokens_details"), "cached_tokens"),
         raw=_without_none(sent),
     )
-
-
-def _unset_message() -> ai.messages.Message:
-    """The message an event has until `ai.models.Stream` puts the reply's own
-    there. It is the field's default, of which pydantic makes a deep copy for
-    every event that is not given one."""
-    return ai.events.ModelEvent.model_fields["message"].default
 
 
 async def _reply_events(chunks: AsyncIterator[dict[str, Any]],
                         blocks: ReasoningBlocks | None) -> AsyncGenerator[ai.events.Event]:
     """The reply as `ai` events, its thinking blocks shown to ``blocks``. One that never named its finish reason has no
     `StreamEnd`, which `ai.models.Stream` reports as an incomplete response."""
-    events, unset = ai.events, _unset_message()
+    events = ai.events
     text_open = reasoning_open = False
     calls: dict[Any, dict[str, Any]] = {}
     usage = finish = response_id = response_model = None
@@ -492,16 +488,16 @@ async def _reply_events(chunks: AsyncIterator[dict[str, Any]],
         if thinking:
             if not reasoning_open:
                 reasoning_open = True
-                yield events.ReasoningStart(message=unset, block_id="reasoning")
-            yield events.ReasoningDelta(message=unset, chunk=thinking, block_id="reasoning")
+                yield events.ReasoningStart(block_id="reasoning")
+            yield events.ReasoningDelta(chunk=thinking, block_id="reasoning")
         if text:
             if reasoning_open:
                 reasoning_open = False
-                yield events.ReasoningEnd(message=unset, block_id="reasoning")
+                yield events.ReasoningEnd(block_id="reasoning")
             if not text_open:
                 text_open = True
-                yield events.TextStart(message=unset, block_id="text")
-            yield events.TextDelta(message=unset, chunk=text, block_id="text")
+                yield events.TextStart(block_id="text")
+            yield events.TextDelta(chunk=text, block_id="text")
         for sent in delta.get("tool_calls") or ():
             call = calls.setdefault(sent.get("index"), {"id": None, "name": "", "open": False})
             call["id"] = sent.get("id") or call["id"]
@@ -510,23 +506,23 @@ async def _reply_events(chunks: AsyncIterator[dict[str, Any]],
             if function.get("arguments") and call["id"]:
                 if not call["open"]:
                     call["open"] = True
-                    yield events.ToolStart(message=unset, tool_call_id=call["id"], tool_name=call["name"])
-                yield events.ToolDelta(message=unset, chunk=function["arguments"], tool_call_id=call["id"])
+                    yield events.ToolStart(tool_call_id=call["id"], tool_name=call["name"])
+                yield events.ToolDelta(chunk=function["arguments"], tool_call_id=call["id"])
         if choice.get("finish_reason") is not None:
             finish = choice["finish_reason"]
             if reasoning_open:
                 reasoning_open = False
-                yield events.ReasoningEnd(message=unset, block_id="reasoning")
+                yield events.ReasoningEnd(block_id="reasoning")
             if text_open:
                 text_open = False
-                yield events.TextEnd(message=unset, block_id="text")
+                yield events.TextEnd(block_id="text")
             for call in calls.values():
                 if call["open"]:
                     call["open"] = False
-                    yield events.ToolEnd(message=unset, tool_call_id=call["id"], tool_call=ai.types.messages.DUMMY_TOOL_CALL)
+                    yield events.ToolEnd(tool_call_id=call["id"], tool_call=ai.types.messages.DUMMY_TOOL_CALL)
     if finish is None:
         return
     reason = _FINISH_REASONS.get(finish, "other")
     yield events.StreamEnd(
-        message=unset, usage=usage, finish_reason=reason, response_id=response_id, response_model=response_model,
+        usage=usage, finish_reason=reason, response_id=response_id, response_model=response_model,
         provider_metadata={"openai": {"finish_reason": finish}} if reason == "other" else None)

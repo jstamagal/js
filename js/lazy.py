@@ -78,6 +78,8 @@ class LazyImports:
             return spec
         if name.startswith("js."):
             _LATE_PATTERNS(spec.loader)
+        elif name.startswith("ai.") and name != "ai.providers.anthropic.protocol":
+            _PLAIN_MODELS(spec.loader)  # the one left out tells the SDK's own pydantic objects by their class
         if change := _LIBRARIES.get(name):
             change(spec.loader)
         if LazyImports.covers(name):
@@ -325,6 +327,7 @@ def patch_dataclasses(dataclasses) -> None:
 # The libraries a start loads that take long over what no run of js needs, and
 # what is changed as each loads.
 _LATE_PATTERNS = _given("re", compile=_Pattern)
+_PLAIN_MODELS = _given("pydantic", by="js.plain_models")
 _LIBRARIES = {
     "ai.providers.base": _then(_all_providers),
     "dataclasses": _then(patch_dataclasses),

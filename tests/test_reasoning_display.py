@@ -12,6 +12,7 @@ from repl_driver import pane_on
 from turn_driver import js, one_turn
 
 from js import (
+    chat_completions,
     config,
     console,
     control_sequences,
@@ -33,22 +34,20 @@ THOUGHT = " first thought\n  next thought: λ\n"
 
 
 def scripted(monkeypatch, *, cancel=False, before_answer=None):
-    def stream(**kwargs):
-        async def generate():
-            yield events.StreamStart()
-            yield events.ReasoningStart(block_id="reason")
-            yield events.ReasoningDelta(chunk=THOUGHT, block_id="reason")
-            if before_answer:
-                before_answer()
-            if cancel:
-                raise asyncio.CancelledError()
-            yield events.ReasoningEnd(block_id="reason")
-            yield events.TextStart(block_id="text")
-            yield events.TextDelta(chunk="answer", block_id="text")
-            yield events.TextEnd(block_id="text")
-            yield events.StreamEnd()
-        return ai.models.Stream(generate())
-    monkeypatch.setattr(ai, "stream", stream)
+    async def stream(*_args, **_kwargs):
+        yield events.StreamStart()
+        yield events.ReasoningStart(block_id="reason")
+        yield events.ReasoningDelta(chunk=THOUGHT, block_id="reason")
+        if before_answer:
+            before_answer()
+        if cancel:
+            raise asyncio.CancelledError()
+        yield events.ReasoningEnd(block_id="reason")
+        yield events.TextStart(block_id="text")
+        yield events.TextDelta(chunk="answer", block_id="text")
+        yield events.TextEnd(block_id="text")
+        yield events.StreamEnd()
+    monkeypatch.setattr(chat_completions.ChatProvider, "stream", stream)
 
 
 def test_provider_stream_delivers_reasoning_before_answer(monkeypatch):

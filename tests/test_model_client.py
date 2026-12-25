@@ -57,9 +57,15 @@ def _use_fake_stream(monkeypatch, events) -> _FakeStreamFactory:
 
 @pytest.mark.parametrize("max_output_tokens", [None, 64])
 def test_stream_model_optional_params_reaches_sdk(monkeypatch, max_output_tokens):
-    factory = _FakeStreamFactory(_text_events("ok"))
-    # Exercise _stream_async -> _open_stream; replace only the SDK call.
-    monkeypatch.setattr(ai, "stream", factory)
+    asked = {}
+
+    async def stream(_self, _model, _messages, **kwargs):
+        asked.update(kwargs)
+        for event in _text_events("ok"):
+            yield event
+
+    # Exercise _stream_async -> _open_stream; replace only the request.
+    monkeypatch.setattr(chat_completions.ChatProvider, "stream", stream)
     emitted = []
     result = model_client.stream_model(
         model_id="test",
@@ -75,9 +81,9 @@ def test_stream_model_optional_params_reaches_sdk(monkeypatch, max_output_tokens
     assert result.text == "ok"
     assert emitted == ["ok"]
     if max_output_tokens is None:
-        assert factory.kwargs["params"] is None
+        assert asked["params"] is None
     else:
-        assert _pview(factory.kwargs["params"]) == {"max_tokens": max_output_tokens}
+        assert _pview(asked["params"]) == {"max_tokens": max_output_tokens}
 
 
 def test_sync_stream_finalizes_generator_before_event_loop_shutdown(monkeypatch):
@@ -586,26 +592,17 @@ def test_error_tool_result_message():
     assert msg.parts[0].result == "ERROR: disk full"
 
 
-def test_history_messages_can_be_roundtripped():
-    """Provider-facing messages from history_to_ai_messages can be serialized and rebuilt."""
+def test_history_becomes_provider_messages():
     msgs = [
         {"role": "assistant", "content": "hello", "reasoning_content": "hmm"},
         {"role": "tool", "tool_call_id": "tc1", "name": "fs_search", "content": "42"},
     ]
     out = history_record.history_to_ai_messages("sys", msgs)
-
-    # Pin the conversion itself first. A pure round-trip proves only that every
-    # element is serializable, which an empty list satisfies perfectly.
     roles = [m.role for m in out]
     assert roles == ["system", "assistant", "tool"]
     assert any("sys" in str(part) for part in out[0].parts)
     assert any("hello" in str(part) for part in out[1].parts)
     assert any("42" in str(part) for part in out[2].parts)
-
-    # Messages should survive pydantic serialization (used internally by ai)
-    serialized = [m.model_dump() for m in out]
-    rebuilt = [ai.types.messages.Message.model_validate(dump) for dump in serialized]
-    assert rebuilt == out
 
 
 @pytest.mark.parametrize("target", ["reasoning.anthropic_thinking", "request_params.build_request_params", "stream_transport.begin_call"])

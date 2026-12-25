@@ -352,8 +352,6 @@ bodies across `js/`. What had two or more copies now has one:
 
 ## Measured and left alone
 
-- `import ai` alone is 0.20 s (pydantic building the SDK's message and event
-  models), and every mode that runs a model or replays a session pays it.
 - The first call to an Anthropic or Responses endpoint imports the provider's
   SDK. The REPL loads that, and the modules of the first turn, on a thread
   while it sits at its prompt (`loading.first_turn`); `-p` pays it, since there
@@ -403,3 +401,24 @@ Ryzen 9 9950X; "before" is 0d9fbf24.
 What was left of a short reply was importing: `ai` 0.20 s, `openai` and its
 HTTP client 0.21 s, before the garbage collector was held off. A chat
 completions request loads no `openai`.
+
+## Starting, 2026-12-24
+
+User instructions, in millions, against a fake model:
+
+| what | before | after |
+|---|---|---|
+| `js -p hi` | 1,705 | 867 |
+| the REPL until its prompt stands, in a new home | 2,053 | 1,297 |
+| the REPL until its prompt stands, JS Mark's home | 4,270 | 1,705 |
+
+- `ai` gets `js.plain_models` where it imports pydantic: a run over chat
+  completions no longer loads pydantic or builds a schema for each message and
+  event class. The Anthropic and OpenAI SDKs still load it.
+- The imports inside the libraries wait as js's own do, and so do regexes built
+  at import (`js.lazy`).
+- A dataclass's `__init__` is compiled when its hundredth object is made;
+  until then the fields are filled in one by one.
+- All clients share one TLS context, and a plain http server's client has none.
+- The system prompt's git jail is only made in a directory with a `.git` in it
+  or above it.
