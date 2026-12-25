@@ -216,8 +216,8 @@ def test_a_chat_keeps_its_whole_footprint_in_its_directory(tmp_path, monkeypatch
     (editor / "01-prompt.md").write_text("Edit files.\n", encoding="utf-8")
     before = set(_files(home))
     _scripted_model(monkeypatch, [
-        ([("read", {"file_path": str(target)})], ""),
-        ([("write", {"file_path": str(target), "content": "new = 2\n"})], ""),
+        ([("read", {"path": str(target)})], ""),
+        ([("write", {"path": str(target), "content": "new = 2\n"})], ""),
         ([], "done"),
     ])
 

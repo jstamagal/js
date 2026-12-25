@@ -34,6 +34,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **The prompt history keeps no key**: a command with a key, a login's header or a password in a URL is left out, whatever the command. Long model names, folders and digests stay.
 - **`js auth list --json` shows a key and a header's value by their ends**, as the plain list does. `js --list-logins --json` is as it was.
 - `/exec` shows a command's output without its escape sequences, `/jail drop` reads `PATH:rw` as `/jail add` does, `-u` takes a key of 32 hex digits, and `SUBAGENT_DEPTH_MAX` refuses 0, which meant 2. `logins.toml` may be a link.
+- **`read`, `write` and `edit` are Pi 1.11.0's, in Rust**, and replace js's `read`, `write` and `patch`, and `pi_read`, `pi_write` and `pi_edit`. In your agent.yaml files `patch` and `pi_edit` become `edit`, `pi_read` becomes `read`, `pi_write` becomes `write`.
+  - A long file comes in pages, and the line at a page's end names the `offset` that goes on exactly there, for one read and for many at once. No page is cut a second time.
+  - A file the model never read may be written. One that changed since it was read is still refused once, with what changed; an edit whose own text is long and there exactly goes through.
+  - A file keeps its line endings and its BOM. A text file named `.png` or `.db` reads as text.
+  - Gone: `FILE_REQUIRE_READ`, `READ_BYTES_MAX`, `READ_DEDUPLICATE`, `WRITE_REQUIRE_OVERWRITE`, `HELD_WRITE_MIN` and `HELD_TTL`, with byte ranges, `append`, `replace_all`, `expected_hash` and held content.
+- **js's Rust parts are in `tools/bin` with its other tools**, each under the name of its source, so installs beside each other run their own. When one is missing, js says what to run. A wheel carries them.
 - **`grok_search` works through any login that lists `GROK_SEARCH_MODEL`** (stock `grok-4.7-build-fast`), not only one named `cpa`; when none does, js says so once as it starts. Empty turns it off. Its errors name what broke: the proxy, the Grok login or the model.
 - **`docs_search` is now `context7`**: change it in your agent.yaml files. It finds a library by its whole id too, like `vercel/next.js`.
 - With no model set, js says so as it starts, and how to pick one.

@@ -9,7 +9,7 @@ import shutil
 import ai
 import pytest
 from tool_loading import after_loading
-from turn_driver import config, one_turn, registry as turn_registry, reply, run as run_turn
+from turn_driver import config, one_turn, reply, run as run_turn
 
 from js import (
     capped_process,
@@ -29,372 +29,12 @@ from js.toolkit import (
     ToolContext,
     file_search,
     fs,
-    fs_tools,
     outcome,
-    patch,
     shell,
     subagents,
 )
 from js.toolkit.core import ToolResult
 from js.toolkit.registry import ToolRegistry, build_default_registry
-
-
-def test_numbered_read_and_patch_are_grounded_in_temp_cwd(tmp_path):
-    target = tmp_path / "sample.txt"
-    target.write_text("alpha\nbeta\n", encoding="utf-8")
-    context = ToolContext(cwd=tmp_path, file_require_read=True)
-
-    unread_patch = patch.patch(path="sample.txt", old_string="alpha", new_string="ALPHA", context=context)
-    assert unread_patch.startswith("ERROR") and "sample.txt" in unread_patch
-
-    read_result = fs.fs_read("sample.txt", context=context)
-    numbered = [re.fullmatch(r"\W*(\d+)\W+(\w+)", line) for line in read_result.splitlines()]
-    assert [line and line.groups() for line in numbered] == [("1", "alpha"), ("2", "beta")]
-
-    patch_result = patch.patch(path="sample.txt", old_string="alpha", new_string="ALPHA", context=context)
-    assert not patch_result.startswith("ERROR")
-    assert target.read_text(encoding="utf-8") == "ALPHA\nbeta\n"
-
-
-def _read_file(tmp_path, name: str, body: str) -> tuple:
-    """A file plus a context that has already read it, so the read-before-edit
-    guard is satisfied and the test is about patching, not about the guard."""
-    target = tmp_path / name
-    target.write_text(body, encoding="utf-8")
-    context = ToolContext(cwd=tmp_path)
-    fs.fs_read(name, context=context)
-    return target, context
-
-
-def test_patch_scalar_form_accepts_search_and_content_aliases(tmp_path):
-    target, context = _read_file(tmp_path, "aliased.txt", "alpha\nbeta\n")
-
-    named = patch.patch(file_path="aliased.txt", old_string="alpha", new_string="ALPHA", context=context)
-    aliased = patch.patch(path="aliased.txt", search="beta", content="BETA", context=context)
-
-    assert not named.startswith("ERROR")
-    assert not aliased.startswith("ERROR") and "BETA" in aliased
-    assert target.read_text(encoding="utf-8") == "ALPHA\nBETA\n"
-
-
-def test_patch_edits_list_applies_in_order_so_later_edits_see_earlier_results(tmp_path):
-    target, context = _read_file(tmp_path, "chain.txt", "one\ntwo\n")
-
-    result = patch.patch(
-        file_path="chain.txt",
-        edits=[
-            {"old_string": "one", "new_string": "two"},   # file now has two\ntwo
-            {"old_string": "two\ntwo", "new_string": "three"},  # only matches after edit 1
-        ],
-        context=context,
-    )
-
-    assert not result.startswith("ERROR")
-    assert target.read_text(encoding="utf-8") == "three\n"
-
-
-def test_patch_edits_arriving_as_a_json_string_are_parsed_before_dispatch(tmp_path, monkeypatch):
-    """Grammar-constrained backends hand back a nested array as an escaped JSON
-    string. The batch form was then rejected by schema validation before `patch`
-    ever ran, so only the scalar form worked."""
-    target, context = _read_file(tmp_path, "serialized.txt", "one\ntwo\n")
-    tool = next(item for item in fs_tools.tools() if item.name == "patch")
-    arguments = json.dumps({
-        "file_path": "serialized.txt",
-        "edits": json.dumps([
-            {"old_string": "one", "new_string": "ONE"},
-            {"old_string": "two", "new_string": "TWO"},
-        ]),
-    })
-
-    turn = run_turn(tmp_path, monkeypatch, turn_registry(tool), [[("call_1", "patch", arguments)]],
-                    context=context)
-
-    assert [event["invalid"] for event in turn.events("tool_call_batch_normalized")] == [0]
-    assert not turn.results()["call_1"].startswith("ERROR")
-    assert target.read_text(encoding="utf-8") == "ONE\nTWO\n"
-
-
-def test_patch_edits_list_is_atomic_when_a_later_edit_cannot_match(tmp_path):
-    target, context = _read_file(tmp_path, "atomic.txt", "alpha\nbeta\n")
-    before = target.read_bytes()
-
-    result = patch.patch(
-        file_path="atomic.txt",
-        edits=[
-            {"old_string": "alpha", "new_string": "ALPHA"},
-            {"old_string": "gamma", "new_string": "GAMMA"},
-        ],
-        context=context,
-    )
-
-    assert result.startswith("ERROR") and "gamma" in result
-    # The first edit resolved cleanly; nothing may reach disk regardless.
-    assert target.read_bytes() == before
-
-
-def test_patch_identical_edit_is_skipped_in_both_scalar_and_list_form(tmp_path):
-    target, context = _read_file(tmp_path, "noop.txt", "alpha\nbeta\n")
-    before = target.read_bytes()
-
-    scalar = patch.patch(file_path="noop.txt", old_string="alpha", new_string="alpha", context=context)
-    assert not scalar.startswith("ERROR")
-    assert target.read_bytes() == before
-
-    listed = patch.patch(
-        file_path="noop.txt",
-        edits=[
-            {"old_string": "alpha", "new_string": "ALPHA"},
-            {"old_string": "beta", "new_string": "beta"},
-        ],
-        context=context,
-    )
-
-    assert not listed.startswith("ERROR")
-    # The skipped edit is named by its number; the diff's own numbers do not count.
-    assert re.search(r"\b2\b", re.sub(r"@@.*@@", "", listed.replace(str(target), "")))
-    assert target.read_text(encoding="utf-8") == "ALPHA\nbeta\n"
-
-
-def test_patch_ambiguous_match_needs_replace_all_in_both_forms(tmp_path):
-    target, context = _read_file(tmp_path, "dupes.txt", "x = 1\ny = 1\n")
-
-    scalar_rejected = patch.patch(file_path="dupes.txt", old_string="1", new_string="2", context=context)
-    list_rejected = patch.patch(
-        file_path="dupes.txt",
-        edits=[{"old_string": "1", "new_string": "2"}],
-        context=context,
-    )
-    assert scalar_rejected.startswith("ERROR") and "replace_all" in scalar_rejected
-    assert list_rejected.startswith("ERROR") and "replace_all" in list_rejected
-    assert target.read_text(encoding="utf-8") == "x = 1\ny = 1\n"
-
-    scalar_ok = patch.patch(file_path="dupes.txt", old_string="1", new_string="2", replace_all=True, context=context)
-    assert not scalar_ok.startswith("ERROR")
-    # A count it gives is the right one.
-    assert set(re.findall(r"\b\d+\b", scalar_ok.partition("\n")[0].replace(str(target), ""))) <= {"2"}
-    assert target.read_text(encoding="utf-8") == "x = 2\ny = 2\n"
-
-    list_ok = patch.patch(
-        file_path="dupes.txt",
-        edits=[{"old_string": "2", "new_string": "3", "replace_all": True}],
-        context=context,
-    )
-    assert not list_ok.startswith("ERROR")
-    assert target.read_text(encoding="utf-8") == "x = 3\ny = 3\n"
-
-
-def test_patch_rejects_mixing_the_scalar_form_with_edits(tmp_path):
-    target, context = _read_file(tmp_path, "mixed.txt", "alpha\n")
-    before = target.read_bytes()
-
-    mixed = patch.patch(
-        file_path="mixed.txt",
-        old_string="alpha",
-        new_string="ALPHA",
-        edits=[{"old_string": "alpha", "new_string": "OMEGA"}],
-        context=context,
-    )
-    with_flag = patch.patch(
-        file_path="mixed.txt",
-        replace_all=True,
-        edits=[{"old_string": "alpha", "new_string": "OMEGA"}],
-        context=context,
-    )
-
-    assert mixed.startswith("ERROR")
-    assert with_flag.startswith("ERROR")
-    assert target.read_bytes() == before
-
-
-def test_patch_edits_list_still_requires_a_prior_read(tmp_path):
-    target = tmp_path / "unread.txt"
-    target.write_text("alpha\n", encoding="utf-8")
-    context = ToolContext(cwd=tmp_path, file_require_read=True)
-
-    result = patch.patch(
-        file_path="unread.txt",
-        edits=[{"old_string": "alpha", "new_string": "ALPHA"}],
-        context=context,
-    )
-
-    assert result.startswith("ERROR") and "unread.txt" in result
-    assert target.read_text(encoding="utf-8") == "alpha\n"
-
-
-def test_patch_refuses_a_match_outside_the_ranges_actually_read(tmp_path):
-    target = tmp_path / "ranged.txt"
-    target.write_text("one\ntwo\nthree\nfour\nfive\nsix\n", encoding="utf-8")
-    context = ToolContext(cwd=tmp_path, file_require_read=True)
-    fs.fs_read("ranged.txt", start_line=1, end_line=2, context=context)
-
-    blocked = patch.patch(
-        file_path="ranged.txt",
-        old_string="five",
-        new_string="FIVE",
-        context=context,
-    )
-
-    assert blocked.startswith("ERROR") and re.search(r"\b5\b", blocked)
-    assert target.read_text(encoding="utf-8") == "one\ntwo\nthree\nfour\nfive\nsix\n"
-
-
-def test_patch_accepts_target_covered_by_union_of_ranged_reads(tmp_path):
-    target = tmp_path / "pieces.txt"
-    target.write_text("one\ntwo\nthree\nfour\nfive\nsix\n", encoding="utf-8")
-    context = ToolContext(cwd=tmp_path, file_require_read=True)
-    fs.fs_read("pieces.txt", start_line=1, end_line=2, context=context)
-    fs.fs_read("pieces.txt", start_line=4, end_line=5, context=context)
-
-    # The guard is on: line 3, between the two reads, is still refused.
-    gap = patch.patch(file_path="pieces.txt", old_string="three", new_string="THREE", context=context)
-    assert gap.startswith("ERROR") and re.search(r"\b3\b", gap)
-
-    result = patch.patch(
-        file_path="pieces.txt",
-        old_string="four\nfive",
-        new_string="FOUR\nFIVE",
-        context=context,
-    )
-
-    assert not result.startswith("ERROR")
-    assert target.read_text(encoding="utf-8") == "one\ntwo\nthree\nFOUR\nFIVE\nsix\n"
-
-
-def test_implicit_read_page_does_not_unlock_unrendered_remainder(tmp_path):
-    target = tmp_path / "paged.txt"
-    target.write_text("one\ntwo\nthree\nfour\n", encoding="utf-8")
-    context = ToolContext(cwd=tmp_path, max_read_lines=2, file_require_read=True)
-    fs.fs_read("paged.txt", context=context)
-
-    result = patch.patch(
-        file_path="paged.txt",
-        old_string="four",
-        new_string="FOUR",
-        context=context,
-    )
-
-    assert result.startswith("ERROR") and re.search(r"\b4\b", result)
-    assert target.read_text(encoding="utf-8") == "one\ntwo\nthree\nfour\n"
-
-
-def test_a_multi_edit_patch_lands_whole(tmp_path):
-    target, context = _read_file(tmp_path, "multi.txt", "one\ntwo\nthree\n")
-
-    patched = patch.patch(
-        file_path="multi.txt",
-        edits=[
-            {"old_string": "one", "new_string": "ONE"},
-            {"old_string": "two", "new_string": "TWO"},
-            {"old_string": "three", "new_string": "THREE"},
-        ],
-        context=context,
-    )
-    assert not patched.startswith("ERROR")
-    assert target.read_text(encoding="utf-8") == "ONE\nTWO\nTHREE\n"
-
-
-
-def test_patch_empty_or_malformed_edits_list_is_rejected(tmp_path):
-    target, context = _read_file(tmp_path, "shape.txt", "alpha\n")
-    before = target.read_bytes()
-
-    empty = patch.patch(file_path="shape.txt", edits=[], context=context)
-    missing_new = patch.patch(file_path="shape.txt", edits=[{"old_string": "alpha"}], context=context)
-    not_an_object = patch.patch(file_path="shape.txt", edits=["alpha"], context=context)
-
-    assert empty.startswith("ERROR")
-    assert missing_new.startswith("ERROR") and "new_string" in missing_new
-    assert not_an_object.startswith("ERROR")
-    assert target.read_bytes() == before
-
-
-def test_patch_matches_crlf_search_text_per_edit(tmp_path):
-    # An old_string the model wrote with CRLF must match, and must keep
-    # matching for a later edit against the already-rewritten text.
-    target = tmp_path / "crlf.txt"
-    target.write_bytes(b"alpha\r\nbeta\r\ngamma\r\n")
-    context = ToolContext(cwd=tmp_path)
-    fs.fs_read("crlf.txt", context=context)
-
-    result = patch.patch(
-        file_path="crlf.txt",
-        edits=[
-            {"old_string": "alpha\r\nbeta", "new_string": "one\r\ntwo"},
-            {"old_string": "two\r\ngamma", "new_string": "three"},
-        ],
-        context=context,
-    )
-
-    assert not result.startswith("ERROR")
-    assert target.read_text(encoding="utf-8") == "one\nthree\n"
-    assert target.read_bytes() == b"one\r\nthree\r\n"
-
-
-def test_read_boolean_line_range_values_are_ignored(tmp_path):
-    target = tmp_path / "lines.txt"
-    target.write_text("alpha\nbeta\n", encoding="utf-8")
-    context = ToolContext(cwd=tmp_path)
-
-    actual = fs.fs_read("lines.txt", start_line=True, end_line=True, context=context)
-
-    assert "alpha" in actual
-    assert "beta" in actual
-    assert not actual.startswith("ERROR")
-
-
-def test_read_start_past_eof_returns_non_error_note(tmp_path):
-    target = tmp_path / "lines.txt"
-    target.write_text("alpha\nbeta\n", encoding="utf-8")
-    context = ToolContext(cwd=tmp_path)
-
-    actual = fs.fs_read("lines.txt", start_line=50, end_line=80, context=context)
-
-    assert not actual.startswith("ERROR")
-    # The file's length and the line asked for.
-    assert {"2", "50"} <= set(re.findall(r"\b\d+\b", actual.replace(str(target), "")))
-
-
-def test_write_replaces_an_existing_file_once_it_has_been_read(tmp_path):
-    target = tmp_path / "known.txt"
-    target.write_text("old\n", encoding="utf-8")
-    context = ToolContext(cwd=tmp_path, file_require_read=True)
-
-    assert fs.write("known.txt", "new\n", context=context).startswith("ERROR")
-    assert fs.write("known.txt", "new\n", overwrite=True, context=context).startswith("ERROR")
-    assert target.read_text(encoding="utf-8") == "old\n"
-    fs.fs_read("known.txt", context=context)
-
-    assert not fs.write("known.txt", "new\n", context=context).startswith("ERROR")
-    assert target.read_text(encoding="utf-8") == "new\n"
-
-
-def test_write_require_overwrite_also_demands_the_flag_on_a_read_file(tmp_path):
-    target = tmp_path / "guarded.txt"
-    target.write_text("old\n", encoding="utf-8")
-    context = ToolContext(cwd=tmp_path, write_require_overwrite=True)
-    fs.fs_read("guarded.txt", context=context)
-
-    refused = fs.write("guarded.txt", "new\n", context=context)
-    assert refused.startswith("ERROR") and "overwrite" in refused
-    assert target.read_text(encoding="utf-8") == "old\n"
-
-    assert not fs.write("guarded.txt", "new\n", overwrite=True, context=context).startswith("ERROR")
-    assert target.read_text(encoding="utf-8") == "new\n"
-
-
-def test_write_overwrite_is_authorized_by_a_partial_read(tmp_path):
-    target = tmp_path / "partial.txt"
-    target.write_text("one\ntwo\nthree\n", encoding="utf-8")
-    context = ToolContext(cwd=tmp_path)
-    fs.fs_read("partial.txt", start_line=1, end_line=1, context=context)
-
-    written = fs.write("partial.txt", "replacement\n", overwrite=True, context=context)
-
-    assert not written.startswith("ERROR")
-    # A size it gives is the right one.
-    assert set(re.findall(r"\b\d+\b", written.replace(str(target), ""))) <= {"12"}
-    assert target.read_text(encoding="utf-8") == "replacement\n"
 
 
 def test_remove_symlink_does_not_follow_target(tmp_path):
@@ -469,17 +109,17 @@ def test_runtime_repairs_common_jsonish_argument_shapes():
 
 def test_canonical_tool_args_preserves_valid_and_repairs_blankable():
     # Valid JSON is returned byte-for-byte (model's exact bytes preserved).
-    valid = '{"file_path": "/tmp/out.md", "content": "hi"}'
+    valid = '{"path": "/tmp/out.md", "content": "hi"}'
     assert tool_args.canonical_tool_args(valid) == valid
 
     # Trailing comma / unclosed brace: js repairs for execution, but the raw
     # string would be blanked to "{}" by the SDK's integrity pass on resend.
     # _canonical_tool_args must substitute the repaired, json-decodable form.
-    for bad in ('{"file_path": "/tmp/out.md", "content": "hi",}',
-                '{"file_path": "/tmp/out.md", "content": "hi"'):
+    for bad in ('{"path": "/tmp/out.md", "content": "hi",}',
+                '{"path": "/tmp/out.md", "content": "hi"'):
         fixed = tool_args.canonical_tool_args(bad)
         import json as _json
-        assert _json.loads(fixed) == {"file_path": "/tmp/out.md", "content": "hi"}
+        assert _json.loads(fixed) == {"path": "/tmp/out.md", "content": "hi"}
 
 
 def test_canonical_tool_args_unwraps_double_encoded_object():
@@ -489,9 +129,9 @@ def test_canonical_tool_args_unwraps_double_encoded_object():
     # model is shown its own prior call as a quoted blob and imitates it. The bug
     # was returning the raw string untouched because it happens to be valid JSON.
     import json as _json
-    double = '"{\\"file_path\\": \\"/tmp/out.md\\", \\"content\\": \\"hi\\"}"'
+    double = '"{\\"path\\": \\"/tmp/out.md\\", \\"content\\": \\"hi\\"}"'
     fixed = tool_args.canonical_tool_args(double)
-    assert _json.loads(fixed) == {"file_path": "/tmp/out.md", "content": "hi"}
+    assert _json.loads(fixed) == {"path": "/tmp/out.md", "content": "hi"}
     assert isinstance(_json.loads(fixed), dict)
 
 
@@ -501,7 +141,7 @@ def test_canonical_tool_args_survives_sdk_integrity_pass():
     non-empty json-decodable args instead of being blanked to "{}"."""
     from ai.providers import history_utils
 
-    bad = '{"file_path": "/tmp/out.md", "content": "hi",}'  # trailing comma
+    bad = '{"path": "/tmp/out.md", "content": "hi",}'  # trailing comma
     fixed = tool_args.canonical_tool_args(bad)
 
     asst = ai.assistant_message(
@@ -526,7 +166,7 @@ def test_canonical_tool_args_survives_sdk_integrity_pass():
     import json as _json
     for args in seen:
         assert args != "{}", "args were blanked by the integrity pass"
-        assert _json.loads(args) == {"file_path": "/tmp/out.md", "content": "hi"}
+        assert _json.loads(args) == {"path": "/tmp/out.md", "content": "hi"}
 
 
 def test_an_error_streak_steers_at_its_limit_and_resets_after_success():
@@ -547,13 +187,13 @@ def test_dispatch_uses_canonical_name_and_repairs_args(tmp_path, monkeypatch):
     context = ToolContext(cwd=tmp_path)
 
     turn = run_turn(tmp_path, monkeypatch, build_default_registry().select(["read:eager", "write:eager"]), [
-        [("write", "write", '{"file_path":"created.txt","content":"ok",}')],
+        [("write", "write", '{"path":"created.txt","content":"ok",}')],
         [("missing", "missing_tool", "{}")],
-        [("read", "read", '{"file_path":"does-not-exist.txt"}')],
+        [("read", "read", '{"path":"does-not-exist.txt"}')],
     ], cfg=config(tmp_path, settings={"TOOL_ERRORS_MAX": 2}), context=context)
 
     results = turn.results()
-    assert json.loads(turn.calls()[0][2]) == {"file_path": "created.txt", "content": "ok"}
+    assert json.loads(turn.calls()[0][2]) == {"path": "created.txt", "content": "ok"}
     assert not results["write"].startswith("ERROR")
     assert (tmp_path / "created.txt").read_text(encoding="utf-8") == "ok"
     assert [event["tool"] for event in turn.events("tool_ok") if event["call_id"] == "write"] == ["write"]
@@ -562,71 +202,6 @@ def test_dispatch_uses_canonical_name_and_repairs_args(tmp_path, monkeypatch):
     assert error.startswith("ERROR") and "missing_tool" in error
     assert "tool_discovery" not in error
     assert results["read"].startswith("ERROR")
-
-
-def _spill_to(tmp_path, monkeypatch) -> None:
-    real_spill = result_caps.spill_oversized_result
-    monkeypatch.setattr(
-        result_caps,
-        "spill_oversized_result",
-        lambda text, cap, **kwargs: real_spill(text, cap, **{**kwargs, "spill_dir": tmp_path}),
-    )
-
-
-def _clipping_config(tmp_path, read_lines: int):
-    """Reads of up to ``read_lines`` lines whose results spill past 2000 bytes,
-    with the read-before-edit guard on."""
-    return config(tmp_path, file_require_read=True, max_read_lines=read_lines, max_read_bytes=0,
-                  max_tool_result_inline_bytes=2000, max_tool_result_bytes=0)
-
-
-def test_a_read_clipped_by_the_inline_cap_does_not_authorize_unseen_edits(tmp_path, monkeypatch):
-    """The read handler records coverage for its full text, but the runtime
-    clips the result before the model sees it. Only the delivered preview may
-    count as read."""
-    _spill_to(tmp_path, monkeypatch)
-    context = ToolContext(cwd=tmp_path)
-    target = tmp_path / "big.txt"
-    target.write_text("".join(f"L{index:05d} filler\n" for index in range(3000)), encoding="utf-8")
-    patch = {"file_path": str(target), "old_string": "L02000 filler\n", "new_string": "changed\n"}
-
-    turn = run_turn(tmp_path, monkeypatch, build_default_registry().select(["read:eager", "patch:eager"]), [
-        [("read", "read", json.dumps({"file_path": str(target)}))],
-        [("late_line", "patch", json.dumps(patch))],
-    ], cfg=_clipping_config(tmp_path, 5000), context=context)
-
-    results = turn.results()
-    assert len(results["read"].encode("utf-8")) < target.stat().st_size
-    assert not context.reads.coverage(target.resolve()).whole
-    assert results["late_line"].startswith("ERROR:")
-    assert target.read_text(encoding="utf-8").startswith("L00000")
-    assert target.read_text(encoding="utf-8").endswith("L02999 filler\n")
-
-
-def test_a_clipped_read_does_not_revoke_an_earlier_read(tmp_path, monkeypatch):
-    """A later clip narrows that read's coverage without erasing lines an
-    earlier read already delivered in full."""
-    _spill_to(tmp_path, monkeypatch)
-    context = ToolContext(cwd=tmp_path)
-    target = tmp_path / "big.txt"
-    target.write_text("".join(f"L{index:05d} filler\n" for index in range(30000)), encoding="utf-8")
-
-    def patch(line: str) -> str:
-        return json.dumps({"file_path": str(target), "old_string": f"{line} filler\n", "new_string": "changed\n"})
-
-    turn = run_turn(tmp_path, monkeypatch, build_default_registry().select(["read:eager", "patch:eager"]), [
-        [("page", "read", json.dumps({"file_path": str(target), "start_line": 2500, "end_line": 2510}))],
-        [("whole", "read", json.dumps({"file_path": str(target)}))],
-        [("earlier", "patch", patch("L02505"))],
-        [("unseen", "patch", patch("L20000"))],
-    ], cfg=_clipping_config(tmp_path, 50_000), context=context)
-
-    results = turn.results()
-    assert "L02505 filler" in results["page"]
-    assert len(results["whole"].encode("utf-8")) < target.stat().st_size
-    assert not context.reads.coverage(target.resolve()).whole
-    assert not results["earlier"].startswith("ERROR")
-    assert results["unseen"].startswith("ERROR:")
 
 
 _TINY_PNG = base64.b64decode(
@@ -659,22 +234,22 @@ def _simple_pdf_bytes(text: str) -> bytes:
     return bytes(out)
 
 
-def test_fs_read_image_returns_marker_without_inline_base64(tmp_path):
+def test_read_image_returns_marker_without_inline_base64(tmp_path):
     image = tmp_path / "pixel.png"
     image.write_bytes(_TINY_PNG)
     context = ToolContext(cwd=tmp_path, vision_enabled=True)
 
-    result = fs.fs_read("pixel.png", context=context)
+    result = fs.read("pixel.png", context=context)
 
     assert result.startswith("IMAGE_RESULT\t")
     _, path, mime, stub = result.split("\t", 3)
     assert path == str(image)
     assert mime == "image/png"
-    assert "VISUAL_FILE" in stub
+    assert "pixel.png" in stub
     assert base64.b64encode(_TINY_PNG).decode("ascii") not in result
 
 
-def test_fs_read_image_oversize_and_vision_off_fallback(tmp_path):
+def test_read_image_oversize_and_vision_off_fallback(tmp_path):
     from PIL import Image
 
     image = tmp_path / "pixel.png"
@@ -686,7 +261,7 @@ def test_fs_read_image_oversize_and_vision_off_fallback(tmp_path):
     Image.new("RGB", (600, 5000), (10, 120, 40)).save(tall)
     original = tall.read_bytes()
     small_cap = ToolContext(cwd=tmp_path, max_file_bytes=4, vision_enabled=True)
-    _prefix, sent_path, mime, stub = fs.fs_read("tall.png", context=small_cap).split("\t", 3)
+    _prefix, sent_path, mime, stub = fs.read("tall.png", context=small_cap).split("\t", 3)
     with Image.open(sent_path) as sent:
         assert sent.size == (240, 2000)
     assert mime == "image/png"
@@ -695,8 +270,8 @@ def test_fs_read_image_oversize_and_vision_off_fallback(tmp_path):
 
     # Vision off (the default): a plain text descriptor, never an image marker.
     vision_off = ToolContext(cwd=tmp_path)
-    result = fs.fs_read("pixel.png", context=vision_off)
-    assert result.startswith(f"VISUAL_FILE {image} mime=image/png")
+    result = fs.read("pixel.png", context=vision_off)
+    assert "pixel.png" in result and "image/png" in result
     assert not result.startswith("IMAGE_RESULT")
 
 
@@ -722,65 +297,25 @@ def test_build_tool_result_messages_expands_image_marker_with_user_file_part(tmp
 
 
 @pytest.mark.skipif(shutil.which("pdftotext") is None, reason="pdftotext is not installed")
-def test_fs_read_pdf_uses_pdftotext(tmp_path):
+def test_read_pdf_uses_pdftotext(tmp_path):
     pdf = tmp_path / "sample.pdf"
     pdf.write_bytes(_simple_pdf_bytes("Hello PDF Text"))
     context = ToolContext(cwd=tmp_path)
 
-    result = fs.fs_read("sample.pdf", context=context)
-
-    assert "Hello PDF Text" in result
-    assert not result.startswith("IMAGE_RESULT")
+    assert "Hello PDF Text" in str(fs.read("sample.pdf", context=context))
 
 
-def test_fs_read_pdf_honors_the_file_cap(tmp_path):
-    """A PDF is gauged by max_file_bytes before any bytes are loaded."""
-    pdf = tmp_path / "sample.pdf"
-    pdf.write_bytes(_simple_pdf_bytes("Hello PDF Text"))
-    size = pdf.stat().st_size
-
-    over_file_cap = ToolContext(cwd=tmp_path, max_file_bytes=size - 1, max_read_bytes=size)
-    refused_file = fs.fs_read("sample.pdf", context=over_file_cap)
-
-    assert refused_file.startswith("ERROR")
-    assert "FILE_BYTES_MAX" in refused_file
-
-
-@pytest.mark.skipif(shutil.which("pdftotext") is None, reason="pdftotext is not installed")
-def test_fs_read_pdf_with_no_result_cap_reads(tmp_path):
+def test_a_long_pdf_is_read_on_by_the_lines_of_its_text(tmp_path, monkeypatch):
     (tmp_path / "sample.pdf").write_bytes(_simple_pdf_bytes("Hello PDF Text"))
-
-    assert "Hello PDF Text" in fs.fs_read("sample.pdf", context=ToolContext(cwd=tmp_path, max_tool_result_bytes=0))
-
-
-@pytest.mark.skipif(shutil.which("pdftotext") is None, reason="pdftotext is not installed")
-def test_fs_read_pdf_over_the_read_cap_still_reads(tmp_path):
-    """max_read_bytes bounds delivered text, and PDFs have no ranged alternative."""
-    pdf = tmp_path / "sample.pdf"
-    pdf.write_bytes(_simple_pdf_bytes("Hello PDF Text"))
-    size = pdf.stat().st_size
-
-    over_read_cap = ToolContext(cwd=tmp_path, max_file_bytes=size, max_read_bytes=size - 1)
-    read_result = fs.fs_read("sample.pdf", context=over_read_cap)
-
-    assert "Hello PDF Text" in read_result
-
-
-def test_fs_read_pdf_text_is_cut_by_bytes_to_the_result_cap(tmp_path, monkeypatch):
-    """Extracted text of multi-byte characters is cut to TOOL_RESULT_MAX bytes,
-    not characters, and says it was cut; a cap of 0 cuts nothing."""
-    pdf = tmp_path / "sample.pdf"
-    pdf.write_bytes(_simple_pdf_bytes("Hello PDF Text"))
-    text = "\u00e9\u4e2d" * 400
+    text = "".join(f"line {n}\n" for n in range(1, 5001))
     monkeypatch.setattr(fs, "run_capped", lambda argv, _context, **kwargs: shell.CappedProcessResult(0, text.encode(), b""))
+    context = ToolContext(cwd=tmp_path)
 
-    capped = fs.fs_read("sample.pdf", context=ToolContext(cwd=tmp_path, max_tool_result_bytes=300))
-    whole = fs.fs_read("sample.pdf", context=ToolContext(cwd=tmp_path, max_tool_result_bytes=0))
+    first = str(fs.read("sample.pdf", context=context))
+    offset = int(re.search(r"offset=(\d+)", first)[1])
 
-    assert len(capped.encode("utf-8")) <= 300
-    assert "\u00e9\u4e2d" * 10 in capped
-    assert "TOOL_RESULT_MAX" in capped
-    assert whole == text
+    assert f"line {offset - 1}\n" in first and f"line {offset}\n" not in first
+    assert str(fs.read("sample.pdf", offset, context=context)).startswith(f"line {offset}\n")
 
 
 def test_shell_sanitizes_bool_command_and_invalid_timeouts(tmp_path, monkeypatch):
@@ -916,23 +451,6 @@ def test_registry_aliased_resolves_noncase_variant_alias_to_canonical():
     assert base.with_public_aliases(None) is base
 
 
-def test_long_lines_are_returned_whole_for_every_suffix(tmp_path):
-    # `read` pages by line, not by column, so a truncated line would be
-    # unreachable content. Whole-read caps bound the output instead.
-    long_value = "x" * 64_000
-    record = f'{{"k":"{long_value}"}}'
-    context = ToolContext(cwd=tmp_path)
-
-    (tmp_path / "data.jsonl").write_text(record + "\n", encoding="utf-8")
-    (tmp_path / "data.py").write_text(record + "\n", encoding="utf-8")
-
-    jsonl_out = fs.fs_read("data.jsonl", context=context)
-    py_out = fs.fs_read("data.py", context=context)
-
-    assert long_value in jsonl_out
-    assert long_value in py_out
-
-
 def test_task_tool_calls_from_one_assistant_batch_run_in_parallel_and_restore_order(tmp_path, monkeypatch):
     import time
 
@@ -1004,7 +522,7 @@ def test_run_turn_sends_image_once_and_persists_dehydrated_stub(tmp_path, monkey
         msgs = kw["messages"]
         call_messages.append(list(msgs))
         if len(call_messages) == 1:
-            return reply(("c1", "read", '{"file_path":"pixel.png"}'))
+            return reply(("c1", "read", '{"path":"pixel.png"}'))
         return reply(text="I can see the image.")
 
     monkeypatch.setattr(model_client, "stream_model_async", after_loading(stream_model_stub, "read"))
@@ -1030,7 +548,7 @@ def test_run_turn_sends_image_once_and_persists_dehydrated_stub(tmp_path, monkey
     # Persisted history carries the dehydrated stub, never the base64 — no re-bill on replay.
     persisted = json.dumps(messages, default=str)
     assert b64 not in persisted
-    assert any(m.get("role") == "tool" and "VISUAL_FILE" in str(m.get("content", "")) for m in messages)
+    assert any(m.get("role") == "tool" and "pixel.png" in str(m.get("content", "")) for m in messages)
     # Vision auto-enabled for the gemma model via the name heuristic.
     assert context.vision_enabled is True
 
@@ -1050,7 +568,7 @@ def test_parallel_image_reads_keep_tool_results_contiguous(tmp_path, monkeypatch
         call_messages.append(list(kw["messages"]))
         if len(call_messages) == 1:
             images = [("c1", "one.png"), ("c2", "two.png")]
-            return reply(*((cid, "read", json.dumps({"file_path": name})) for cid, name in images))
+            return reply(*((cid, "read", json.dumps({"path": name})) for cid, name in images))
         return reply(text="two images.")
 
     monkeypatch.setattr(model_client, "stream_model_async", after_loading(stream_model_stub, "read"))
@@ -1080,38 +598,6 @@ def test_shell_returns_output_when_grandchild_holds_pipe(tmp_path, monkeypatch):
     context = ToolContext(cwd=tmp_path)
     out = shell.shell("sleep 30 & printf done", context=context, timeout=20)
     assert outcome.shell_exit(out) == (0, "done\n")
-
-
-def test_whole_file_read_is_capped_but_ranged_read_is_not(tmp_path):
-    # max_read_bytes gates the unbounded read only; naming a range is the
-    # caller saying "I know this file is big", so it stays addressable.
-    target = tmp_path / "big.txt"
-    target.write_text("".join(f"line {i}\n" for i in range(20_000)), encoding="utf-8")
-    context = ToolContext(cwd=tmp_path, max_read_bytes=1024)
-
-    whole = fs.fs_read("big.txt", context=context)
-    assert whole.startswith("ERROR")
-    assert "READ_BYTES_MAX" in whole
-    assert "start_line" in whole
-
-    ranged = fs.fs_read("big.txt", start_line=5, end_line=7, context=context)
-    assert not ranged.startswith("ERROR")
-    assert "line 4" in ranged and "line 6" in ranged
-
-    # A bogus range must not smuggle the whole file past the cap.
-    bogus = fs.fs_read("big.txt", start_line=True, end_line=True, context=context)
-    assert bogus.startswith("ERROR")
-    assert "READ_BYTES_MAX" in bogus
-
-
-def test_whole_file_read_under_cap_is_untouched(tmp_path):
-    target = tmp_path / "small.txt"
-    target.write_text("alpha\nbeta\n", encoding="utf-8")
-    context = ToolContext(cwd=tmp_path, max_read_bytes=1024)
-
-    actual = fs.fs_read("small.txt", context=context)
-    assert not actual.startswith("ERROR")
-    assert "alpha" in actual
 
 
 _RESOURCE = {"type": "resource", "resource": {"uri": "file:///x", "text": "x" * 16}}
@@ -1198,43 +684,6 @@ def test_batch_result_cap_is_a_noop_under_budget_and_when_disabled():
     results = ["small", "also small"]
     assert result_caps.cap_batch_results(results, 200_000) == results
     assert result_caps.cap_batch_results(["x" * 500_000], 0) == ["x" * 500_000]
-
-
-def test_patch_exact_long_match_needs_no_prior_read(tmp_path):
-    target = tmp_path / "unread_long.txt"
-    target.write_text("def compute_total(items):\n    return sum(items)\n", encoding="utf-8")
-    context = ToolContext(cwd=tmp_path, file_require_read=True)
-
-    # The guard is on: a short exact match of the same unread file is refused.
-    short = patch.patch(file_path="unread_long.txt", old_string="sum", new_string="total", context=context)
-    assert short.startswith("ERROR") and "unread_long.txt" in short
-
-    result = patch.patch(
-        file_path="unread_long.txt",
-        old_string="def compute_total(items):\n    return sum(items)",
-        new_string="def compute_total(items):\n    return sum(items) + 1",
-        context=context,
-    )
-
-    assert not result.startswith("ERROR")
-    assert target.read_text(encoding="utf-8") == "def compute_total(items):\n    return sum(items) + 1\n"
-    assert context.reads.coverage(target).ranges == [(1, 2)]
-
-
-def test_patch_fuzzy_match_still_requires_prior_read(tmp_path):
-    target = tmp_path / "unread_fuzzy.txt"
-    target.write_text("print(“hello there, world”)\n", encoding="utf-8")
-    context = ToolContext(cwd=tmp_path, file_require_read=True)
-
-    result = patch.patch(
-        file_path="unread_fuzzy.txt",
-        old_string='print("hello there, world")',
-        new_string='print("goodbye there, world")',
-        context=context,
-    )
-
-    assert result.startswith("ERROR") and "unread_fuzzy.txt" in result
-    assert target.read_text(encoding="utf-8") == "print(“hello there, world”)\n"
 
 
 def test_tool_error_tracker_uses_registered_limit():

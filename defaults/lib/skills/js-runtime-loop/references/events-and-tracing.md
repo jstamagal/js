@@ -37,7 +37,7 @@ before the batch when the reply has text and tool calls.
 | `stream` | `StreamSink.text`, each chunk | text |
 | `response` | `_record_assistant`, only when there is text | text, finish_reason[, incomplete_reason] |
 | `tool_call` | `_record_tool_results` | id, name (canonical), arguments (JSON text) |
-| `tool_result` | `_record_tool_results` `finally` | id, name, result |
+| `tool_result` | `_record_tool_results` `finally` | id, name, result (an edit's with its diff, which the model does not get) |
 | `error` | `TurnEvents.failed` (`ModelCaller._fail`, the end of `_run_turn`), `TurnEvents.refused` for a reply that ended on `content_filter` or `refusal`; `repl_state.say_failed` for what failed outside a turn | error, retryable, body |
 | `turn_end` | `TurnEvents.end_waiting` | reason, model, provider_id, + extras (`finish_reason`, `incomplete_reason`, `error`); the sink also gets `usage` |
 | `pre_compact` / `post_compact` | `compaction` via `TurnBudget` (`emit=events.emit_waiting`) | phase, forced, focus, model, messages, keep_from / summarized |

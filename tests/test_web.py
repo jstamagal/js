@@ -210,11 +210,11 @@ def test_words_js_did_not_take_stand_in_the_box_again(tmp_path, monkeypatch, bro
 def test_a_question_says_what_it_does_not_show(tmp_path, monkeypatch, browser):
     calls = [
         _call("shell", command="echo " + "a" * 30000 + " THE-END"), _call("shell", command="true", cwd="/THE-END"),
-        _call("patch", file_path="note", edits=[{"old_string": f"a{n}", "new_string": f"b{n}"} for n in range(30)]
-              + [{"old_string": "c", "new_string": "THE-END"}]),
-        _call("write", file_path="note", content="a\n" * 900 + "THE-END"),
-        _call("write", file_path="note", content="a" * 9000 + "THE-END"),
-        _call("write", file_path="note", content="a" * 3_000_000 + "THE-END"),
+        _call("edit", path="note", edits=[{"oldText": f"a{n}", "newText": f"b{n}"} for n in range(30)]
+              + [{"oldText": "c", "newText": "THE-END"}]),
+        _call("write", path="note", content="a\n" * 900 + "THE-END"),
+        _call("write", path="note", content="a" * 9000 + "THE-END"),
+        _call("write", path="note", content="a" * 3_000_000 + "THE-END"),
     ]
     with model_server(_script(*calls, ({"content": "Done."}, "stop"))) as (base_url, _requests):
         workspace = _workspace(tmp_path, monkeypatch, base_url, "'*:eager'")
@@ -280,8 +280,8 @@ def test_the_drawing_goes_on(tmp_path, monkeypatch, browser):
 
 def test_hostile_text_stays_text(tmp_path, monkeypatch, browser):
     text = f"# {HOSTILE}\n\n{HOSTILE}\n\n- {HOSTILE}\n\n|a|\n|-|\n|{HOSTILE}|\n\n```html\n{HOSTILE}\n```\n"
-    replies = _script(_call("read", file_path=HOSTILE), _call("shell", command=f"cat <<'E'\n{HOSTILE}\nE"),
-                      _call("write", file_path="<b onclick=alert(1)>", content=HOSTILE), ({"content": text}, "stop"))
+    replies = _script(_call("read", path=HOSTILE), _call("shell", command=f"cat <<'E'\n{HOSTILE}\nE"),
+                      _call("write", path="<b onclick=alert(1)>", content=HOSTILE), ({"content": text}, "stop"))
     with model_server(replies) as (base_url, _requests):
         workspace = _workspace(tmp_path, monkeypatch, base_url, "'*:eager'")
         workspace = workspace.rename(workspace.with_name("<i onclick=alert(1)>"))
