@@ -150,14 +150,14 @@ def whole(messages: list[dict], start: int = 0) -> bool:
     return len(healed) == len(rest) and all(a is b for a, b in zip(healed, rest))
 
 
-def balance_orphaned_tool_calls(messages: list[dict]) -> list[dict]:
+def balance_orphaned_tool_calls(messages: list[dict], lost: str = NOT_RECORDED) -> list[dict]:
     """``messages`` with every assistant ``tool_calls`` message followed by exactly one tool
     message per ``tool_call_id`` — a hard requirement of OpenAI-shape providers
     (DeepSeek rejects the whole request otherwise). A result found anywhere later
     in the history belongs to the call that asked for it and is moved up next to
     that assistant: a steered message or another turn landing between a call and
     its result does not cost the real result. Results lost to crashes or
-    early-exit bugs are backfilled with a synthetic error. A second result for an
+    early-exit bugs are backfilled with a synthetic error, ``lost``. A second result for an
     id already answered, a result with no call in front of it, and a tool call
     with no usable id are dropped: a cancelled turn can land the real result
     after the synthetic one, and the SDK refuses to send either shape. Replay
@@ -202,7 +202,7 @@ def balance_orphaned_tool_calls(messages: list[dict]) -> list[dict]:
                     "role": "tool",
                     "tool_call_id": cid,
                     "name": function.get("name", "") if isinstance(function, dict) else "",
-                    "content": NOT_RECORDED,
+                    "content": lost,
                 })
     return kept + healed
 

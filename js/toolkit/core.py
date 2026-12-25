@@ -325,7 +325,6 @@ class TurnStatus:
     retry: int = 0               # the retry being waited for; 0 when none
     retry_of: int = 0            # the retries the budget allows
     retry_at: float = 0.0        # time.monotonic() when that retry is sent
-    tools_stopped: float = float("-inf")   # time.monotonic() when the owner last stopped this turn's tools
     _settled: int = field(default=0, repr=False)     # tokens of the finished calls
     _chars: int = field(default=0, repr=False)       # streamed chars of this call
 
@@ -389,18 +388,19 @@ MESSAGE_WAIT_S = 2.0
 
 
 class StopScope:
-    """The tool calls running on one context, ``batch`` the task that runs
-    them, and how to stop them: a worker thread cannot be cancelled, so a
-    cancelled batch ends what its calls are blocked on, and each call returns
-    by itself.
+    """The tool calls running on one context, and how to stop them: a worker
+    thread cannot be cancelled, so a cancelled batch ends what its calls are
+    blocked on, and each call returns by itself.
 
     A message for the turn (`message_waits`) reaches the model once the batch
     is over, so it ends the waits that can hand over what still runs (`wake`).
+    ``interrupted`` is whether a tool ran when the owner stopped the turn, None
+    when he has not.
     ``cut`` is how to stop what those left running: it is the turn's still,
     and is stopped with it."""
 
     def __init__(self) -> None:
-        self.batch: asyncio.Task | None = None
+        self.interrupted: bool | None = None
         self.message_waits: Callable[[], bool] = lambda: False
         self.cut: list[Callable[[], Any]] = []
         self._waits: list[tuple[Callable[[], Any], Any, Callable[[], Any] | None]] = []
@@ -552,16 +552,6 @@ class ToolContext(_turn_settings.ContextSettings):
         ``wake`` ends it too, what it waited on going on, when a message comes
         for the turn."""
         return self.stops.stoppable(stop, what, wake)
-
-    def stop_tools(self, again_s: float) -> bool:
-        """Stop the running tool calls, not their turn. False when none runs,
-        when they are being stopped already, and when the turn had some
-        stopped less than ``again_s`` seconds ago."""
-        batch, now = self.stops.batch, time.monotonic()
-        if batch is None or batch.done() or batch.cancelling() or now - self.turn_status.tools_stopped < again_s:
-            return False
-        self.turn_status.tools_stopped = now
-        return batch.cancel()
 
     def asked(self, call: dict) -> dict:
         """``call`` as an approval is asked for it: with the handle of the

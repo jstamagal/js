@@ -110,8 +110,8 @@ def _screen(lines, wait, screen_parts, session):
             await asyncio.sleep(0)
 
     class AppStub:
-        def __init__(self, on_eof, on_ex):
-            self._on_eof, self._on_ex = on_eof, on_ex
+        def __init__(self, on_ex):
+            self._on_ex = on_ex
             self._exited = False
             # What the real app draws on: its size is all the REPL reads of it.
             self.output = DummyOutput()
@@ -135,7 +135,8 @@ def _screen(lines, wait, screen_parts, session):
                         await session().idle()
             await session().idle()
             if not self._exited:
-                self._on_eof()
+                # A quit key would ask first about what runs in the background.
+                await session()._on_eof()
 
         def exit(self):
             self._exited = True
@@ -170,7 +171,7 @@ def _screen(lines, wait, screen_parts, session):
     def build_screen(*, on_line, on_eof, on_ex, **kwargs):
         if screen_parts is not None:
             screen_parts.update(kwargs, on_line=enter, on_eof=on_eof, on_ex=on_ex)
-        app = AppStub(on_eof, on_ex)
+        app = AppStub(on_ex)
         if screen_parts is not None:
             screen_parts["input"] = app.input
         return app, VisibleScrollback(sys.stdout)
@@ -444,7 +445,7 @@ class ReplScreen:
 def run_on_screen(monkeypatch, cfg, script, *, columns: int = 200, rows: int = 50, history=None, **state_kwargs):
     """Run the REPL on its real screen, on a terminal ``columns`` by ``rows``
     that nothing reads, and ``await script(ReplScreen)`` once it is up; then
-    Ctrl-D closes it. Returns the session's state."""
+    it is closed. Returns the session's state."""
     state, prompt_spec = repl_state(cfg, **state_kwargs)
     session = repl.Repl(cfg, state, history=history)
 
@@ -461,7 +462,7 @@ def run_on_screen(monkeypatch, cfg, script, *, columns: int = 200, rows: int = 5
                     live.paint()
                     await script(live)
                 finally:
-                    pipe.send_text("\x04")
+                    session._on_eof()
             return await within(run, "the REPL to close")
 
     return owning_loop.run_owning_loop(main())

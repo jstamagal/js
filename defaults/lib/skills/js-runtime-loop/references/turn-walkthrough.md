@@ -282,17 +282,11 @@ the batch is drained before the cancellation goes up.
 
 REPL `Turns.run_turn` on CancelledError:
 - emits the `cancel` event
-- if the turn added anything: "Turn interrupted. Partial work kept.", `turn_interrupted` mark, `memory.balance_orphaned_tool_calls`
-- otherwise: `TURN_ABORTED` is said, the user message is discarded, queued notes are re-queued, `turn_aborted` mark
-- a discarded message's line, or a steered message the model had added nothing after (`_untake`, taken out of the history again), goes back to the input line (`Turns.give_back`)
+- a turn that added nothing or only reasoning, and that nothing was typed after: the user message is discarded, its line goes back to the input (`Turns.take_back`), queued notes are re-queued, `turn_aborted` mark
+- else `conversation.note_interrupted`: `tool-stopped` as the result of each call without one, the `turn-interrupted` snippet as a user message; then "Interrupted · What should js do instead?" and a `turn_interrupted` mark
 
-The REPL's ^C handler (`Turns.interrupt`) cancels the running turn and drops
-everything that waits; the typed lines among it go back to the input line
-(`screen.give_back`). Its Esc handler
-(`Repl._on_escape`) first cancels only the running batch of tool calls
-(`ToolContext.stop_tools`, the task in `context.stops.batch`):
-`_record_tool_results` sees that the turn itself is not cancelled, gives every
-call of the batch a result, and the loop goes on.
+The REPL's ^C and Esc handler (`Turns.interrupt`) cancels the running turn, or
+the slow command of the window when no turn runs. What waits goes on after it.
 
 ## Steering in each front end
 

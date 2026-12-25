@@ -782,6 +782,7 @@ built says so and names the command.
 | `i` | the file path, title, command, model stamps and branch parent |
 | `a` | also show the hidden kinds (below), marked in the last column |
 | Esc | clear the query, or close |
+| Ctrl-C, Ctrl-D | pressed twice, close |
 
 Hidden until `a`: **empty** sessions (nothing came back), **quick** ones (one
 operator message, at most two tool calls, a final reply under 1,000

@@ -69,13 +69,12 @@ The expanded body is sent as a normal turn.
 
 - `@path` / `@"path with spaces"` attaches a file; an image pasted into
   the line (drawn `[image #N]`) attaches too; a missing file becomes a note.
-- Ctrl-C: cancel the running turn (partial work kept); queued lines go back
-  to the input line;
-  idle, or while a cancelled turn still waits on a tool call, two presses
-  within `EXIT_ARM_TIMEOUT` (2 s) quit. Esc stops the running tool and the turn goes
-  on; again within that time, or with no tool running, it stops the turn.
-  Ctrl-D on an empty line quits. A closed terminal (SIGHUP) and SIGTERM end
-  the session as Ctrl-D does; js waits 3 s for a tool that does not stop.
+- Esc, Ctrl-C, Ctrl-D: as in Claude Code. Esc and Ctrl-C stop the running turn
+  (partial work kept) and queued lines run next; a turn that showed nothing puts
+  its message back in the input. Idle, two presses within `EXIT_ARM_TIMEOUT`
+  (0.8 s): Ctrl-C or Ctrl-D quits, Esc clears the line or, on an empty one, lists
+  the messages to go back to. A closed terminal (SIGHUP) and SIGTERM end
+  the session as `exit` does; js waits 3 s for a tool that does not stop.
 - `EDITING_MODE emacs` (stock): Enter sends, one line. `vi`: multi-line,
   Esc then `:` for the ex line — `:x` send, `:w [file]`, `:wq`, `:q [note]`,
   `:e [file]` edit in the editor, `:r file`, `:n text` (note). The editor of

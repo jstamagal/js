@@ -722,10 +722,10 @@
       "when": "restart"
     },
     "EXIT_ARM_TIMEOUT": {
-      "label": "Quit Confirm Time",
-      "help": "Seconds to press Ctrl-C or Ctrl-D again.",
-      "example": "5",
-      "details": "How many seconds js waits for a second press when you quit with Ctrl-C or Ctrl-D at an idle prompt. The first press only arms quitting; a second press within this time quits. Longer is more forgiving; shorter means a stray press later won't quit.",
+      "label": "Second Press Time",
+      "help": "Seconds to press Ctrl-C, Ctrl-D or Esc again.",
+      "example": "2",
+      "details": "Some keys act only when pressed twice: Ctrl-C or Ctrl-D quits js or closes a picker, Esc clears the input line, and on an empty line opens the list of messages to go back to. This is how many seconds the second press may take; the hint under the input stands as long. Longer is more forgiving; shorter means a stray press later does nothing.",
       "when": "now"
     },
     "COPY_COMMAND": {

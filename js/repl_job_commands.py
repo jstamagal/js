@@ -42,6 +42,8 @@ def _cmd_cancel(arg: str, state: ReplState, cfg: Config) -> Outcome:
         if not arg.isdigit():
             return msgs.USAGE.said(usage="/cancel [id | queued]. Bare cancels the active turn.")
         targets = [j for j in sup.jobs() if j.id == int(arg)]
+    elif state.turns is not None and state.turns.interrupt():
+        return None
     else:
         targets = sup.jobs("turn")
     if not targets:

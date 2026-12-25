@@ -202,7 +202,7 @@ line starting with SESSION_STATUS_MARK 📌>`, else its last line.
 
 Keys: `↑/k ↓/j PgUp PgDn Home/g End/G`; **Enter** resume; `s` sort; `v` flat / by dir / by
 agent; `/` search; `b` messages; `i` info; `a` hidden kinds; Esc clears the query
-or closes; `q` closes. In the messages screen **Enter branches** at the
+or closes; `q` closes, Ctrl-C or Ctrl-D twice too. In the messages screen **Enter branches** at the
 highlighted message and `r` resumes at the end. Choosing a session from inside the
 REPL re-execs js on it (`Switching to session NAME in DIR`).
 

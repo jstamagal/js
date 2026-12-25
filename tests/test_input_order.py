@@ -20,7 +20,6 @@ from js import (
     console,
     conversation,
     fset,
-    messages as msgs,
     model_roles,
     output,
     repl,
@@ -109,21 +108,19 @@ def test_a_prompt_waits_for_the_command_sent_before_it(monkeypatch, cfg, prompts
     assert prompts == ["after"]
 
 
-def test_a_prompt_typed_during_a_slow_command_shows_at_once_and_ctrl_c_gives_it_back(monkeypatch, cfg, prompts, tmp_path):
+def test_a_prompt_typed_during_a_slow_command_shows_at_once_and_runs_when_ctrl_c_stops_it(monkeypatch, cfg, prompts, tmp_path):
     async def script(live):
         live._pipe.send_text(f"/exec cd {tmp_path}; touch started; until [ -e release ]; do sleep 0.01; done\r")
         await until((tmp_path / "started").exists, "the command to start")
         live._pipe.send_text("never mind\r")
         await until(lambda: "never mind" in live.scrollback.text, "the prompt to be echoed")
         live.press("interrupt")
-        assert live.app.current_buffer.text == "never mind"
-        live.app.current_buffer.reset()
-        (tmp_path / "release").touch()
         await live.idle()
+        assert live.app.current_buffer.text == ""
 
     run_on_screen(monkeypatch, cfg, script)
 
-    assert prompts == []
+    assert prompts == ["never mind"]
 
 
 @pytest.mark.parametrize("end", ["quit", "terminal closed", "terminated", "window killed"])
@@ -229,7 +226,6 @@ def test_ctrl_c_stops_a_message_that_is_being_built(monkeypatch, cfg, prompts, r
         await thread_event(started, "the message to be built")
         live.press("interrupt")
         await live.idle()
-        assert msgs.TURN_ABORTED.words() in live.scrollback.text
         assert live.app.current_buffer.text == "look at this"
         live.app.current_buffer.reset()
         release.set()

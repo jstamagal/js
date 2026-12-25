@@ -3,14 +3,12 @@ from __future__ import annotations
 
 import asyncio
 
-import pytest
 from prompt_toolkit.application import create_app_session
 from prompt_toolkit.history import InMemoryHistory
 from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output import DummyOutput
-from repl_driver import live_screen, painted_rows
 
-from js import keys, messages as msgs, screen
+from js import keys, screen
 
 
 def _drive(chunks, *, active=True, mode="emacs", prefix=False, completer=None):
@@ -34,7 +32,7 @@ def _drive(chunks, *, active=True, mode="emacs", prefix=False, completer=None):
         with create_pipe_input() as pipe, create_app_session(input=pipe, output=DummyOutput()):
             app, _ = screen.build_app(
                 prompt="> ", history=InMemoryHistory(), completer=completer,
-                on_line=lambda line: None, on_interrupt=lambda: None, on_escape=interrupt, on_eof=lambda: None,
+                on_line=lambda line: None, on_interrupt=interrupt, on_eof=lambda: None,
                 editing_mode=lambda: mode, turn_active=lambda: active,
                 keymap=keymap, handler_factory=handlers,
             )
@@ -66,10 +64,9 @@ def test_busy_escape_cancels_at_once_without_clearing_input():
     assert text == "unfinished"
 
 
-def test_idle_escape_does_not_interrupt_or_clear_input():
-    cancelled, _, text, _ = _drive(["unfinished", "\x1b", "\x1b"], active=False)
-    assert cancelled == []
-    assert text == "unfinished"
+def test_escape_on_text_clears_it_on_its_second_press_whatever_is_typed_between():
+    assert _drive(["unfinished", "\x1b"], active=False)[2] == "unfinished"
+    assert _drive(["unfinished", "\x1b", "x", "\x1b"], active=False)[2] == ""
 
 
 def test_registered_escape_prefix_wins_over_bare_escape():
@@ -98,16 +95,6 @@ def test_a_letter_typed_after_an_idle_escape_is_a_letter():
     """Esc then d is not Alt-D, which deletes a word."""
     _, _, text, _ = _drive(["do ", "\x01", "\x1b", "d"], active=False)
     assert text == "ddo "
-
-
-@pytest.mark.parametrize("active, hinted", [(False, True), (True, False)])
-def test_an_escape_with_no_turn_to_stop_says_so(active, hinted):
-    async def main():
-        async with live_screen(turn_active=lambda: active) as shown:
-            shown.press("cancel_turn")
-            return painted_rows(shown.app)
-
-    assert (msgs.NO_TURN_TO_CANCEL.body() in "\n".join(asyncio.run(main()))) is hinted
 
 
 def test_vi_first_escape_leaves_insert_mode_second_cancels():

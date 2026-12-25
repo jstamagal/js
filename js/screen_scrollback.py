@@ -370,6 +370,17 @@ class _Block:
         """Drop its first ``rows`` lines."""
         del self.lines[:rows]
 
+    def empty(self) -> None:
+        self.lines, self.extra = [""], 0
+
+
+class _Sent(_Block):
+    """The echo of ``line``, sent from the input."""
+
+    def __init__(self, line: str, text: str) -> None:
+        super().__init__(text)
+        self.line = line
+
 
 class Reply(_Block):
     """An answer as it streams: its finished text, and after that the live
@@ -755,6 +766,33 @@ class Scrollback:
         else:
             self._add(_Block(text), index)
             self._done()
+
+    def sent(self, line: str, text: str) -> None:
+        """Show ``text``, the echo of a sent ``line``."""
+        self.flush()
+        self._add(_Sent(line, _drawable(text)), self._end())
+        self._done()
+
+    def take_back(self, message: str) -> None:
+        """Take the echo of ``message`` off again, a line each when it is made
+        of several, and the reasoning shown since."""
+        found: list[_Block] = []
+        for block in reversed(self._blocks):
+            if isinstance(block, _Sent):
+                if not message.endswith(block.line):
+                    return
+                message = message.removesuffix(block.line).removesuffix("\n")
+            elif not isinstance(block, ReasoningBlock):
+                continue
+            found.append(block)
+            if not message:
+                break
+        for block in found if not message else ():
+            if self.marked is block:
+                self.marked, self._pinned = None, False
+            self._spans.pop(block, None)
+            self._draw(block, block.empty)
+        self._done()
 
     def _done(self) -> None:
         """After a change: trim, and tell the window."""

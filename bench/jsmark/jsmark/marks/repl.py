@@ -122,7 +122,10 @@ def surface() -> dict:
     out["code_styles"] = list(getattr(code, "values", None) or ["monokai", "default"])[:2]
     from js import messages
 
-    out["interrupted"] = messages.TURN_INTERRUPTED.words().rstrip(".")
+    # Up to 66e41308 Esc stopped the running tool first, and a stopped turn said "Turn interrupted".
+    out["escape_stops_tool"] = hasattr(messages, "TOOL_STOPPING")
+    out["interrupted"] = (messages.TURN_INTERRUPTED.words().rstrip(".") if hasattr(messages, "TURN_ABORTED")
+                          else messages.TURN_INTERRUPTED_KEPT.words())
     return out
 
 
@@ -791,10 +794,9 @@ def turn_cases(sf: dict) -> list[ReplCase]:
                  covers={"action": ["cancel_turn"]}),
         ReplCase("interrupt", "ctrl-c-streaming", lambda s: _interrupt(s, slow, "\x03", stopped), covers={"action": ["interrupt"]}),
         ReplCase("interrupt", "ctrl-c-running-tool", lambda s: _interrupt(s, _call("shell", command="sleep 30"), "\x03", stopped)),
-        # up to 9d9fe389 Esc stopped the turn at once; now it stops the tool, and the turn goes on
-        ReplCase("interrupt", "escape-running-tool", lambda s: _interrupt(s, _call("shell", command="sleep 30"), "\x1b", stopped))
-        if jsapi.has_setting("TOOLS_DISPLAY") else
-        ReplCase("interrupt", "escape-stops-tool", lambda s: _interrupt(s, _call("shell", command="sleep 30"), "\x1b", "exit 137")),
+        ReplCase("interrupt", "escape-stops-tool", lambda s: _interrupt(s, _call("shell", command="sleep 30"), "\x1b", "exit 137"))
+        if sf["escape_stops_tool"] else
+        ReplCase("interrupt", "escape-running-tool", lambda s: _interrupt(s, _call("shell", command="sleep 30"), "\x1b", stopped)),
         ReplCase("interrupt", "ctrl-c-reasoning", lambda s: _interrupt(s, "jsmark:reason n=300 rate=40", "\x03", stopped)),
     ]
 
@@ -809,8 +811,8 @@ def _calls(*calls: tuple[str, dict]) -> str:
 
 def _interrupt(s: Session, prompt: str, key: str, stopped: str) -> float | None:
     """A turn started; ``key`` timed to js saying the turn is interrupted:
-    the notice below this turn's own prompt or answer, not one an earlier
-    sample left on screen (hammered, a running row's timer changes the screen before it)."""
+    the notice below this turn's own prompt or answer, or its prompt back in
+    the input line, not a notice an earlier sample left on screen (hammered, a running row's timer changes the screen before it)."""
     tid = s.token()
     tag = f"tag={tid}"
     mine = re.compile(rf"{tid}r?-\d{{4}}")
@@ -836,7 +838,7 @@ def _interrupt(s: Session, prompt: str, key: str, stopped: str) -> float | None:
         # has scrolled the prompt away
         text = "".join(transcript(sc.lines))
         asked = text.find(tid)
-        return asked >= 0 and stopped in text[asked:]
+        return asked >= 0 and stopped in text[asked:] or tid in input_text(sc)
 
     ms = s.key(key, interrupted)
     s.idle_prompt()

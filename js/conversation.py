@@ -257,6 +257,16 @@ def noted(message: dict, notes: list[str]) -> dict:
     return message
 
 
+def note_interrupted(chat: Conversation, *, in_tool: bool) -> None:
+    """Tell the model that the owner stopped the turn that ends ``chat``,
+    while a tool ran (``in_tool``) or not. A call that has no result gets one
+    that says so. Saves the chat."""
+    chat.messages[:] = memory.balance_orphaned_tool_calls(chat.messages, snippets.render("tool-stopped"))
+    chat.messages.append(message_times.note_time(history_record.js_message(
+        snippets.render("turn-interrupted", IN_TOOL=" for tool use" if in_tool else ""), steered=True)))
+    chat.save()
+
+
 def append_turn(cfg: Config, message: dict) -> None:
     memory.append_message(cfg.session_file, message)
 

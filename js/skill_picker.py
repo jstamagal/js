@@ -25,12 +25,12 @@ from .text_bytes import elide
 
 _MOVES = picker.MOVES
 SKILL_KEYMAPS: dict[str, keys.Keymap] = {
-    "list": {"interrupt": (("c-c",),), "up": (("up",), ("k",)), "down": (("down",), ("j",)),
+    "list": {"interrupt": (("c-c",), ("c-d",)), "up": (("up",), ("k",)), "down": (("down",), ("j",)),
              "page_up": (("pageup",),), "page_down": (("pagedown",),),
              "first": (("home",), ("g",)), "last": (("end",), ("G",)),
              "toggle": ((" ",),), "choose": (("enter",),), "search": (("/",),),
              "back": (("escape",),), "quit": (("q",),)},
-    "search": {"interrupt": (("c-c",),), "up": (("up",),), "down": (("down",),),
+    "search": {"interrupt": (("c-c",), ("c-d",)), "up": (("up",),), "down": (("down",),),
                "page_up": (("pageup",),), "page_down": (("pagedown",),),
                "choose": (("enter",),), "back": (("escape",),),
                "backspace": (("backspace",),), "clear": (("c-u",),)},
@@ -110,8 +110,6 @@ class SkillPicker:
         """Apply one key. A tuple (the chosen SKILLS_DISABLED) or CLOSED ends
         the picker; None keeps it open."""
         action = keys.action_for(self.keymaps[self.screen], key)
-        if action == "interrupt":
-            return CLOSED
         if self.screen == "search":
             return picker.search_key(self, key)
         if action in _MOVES:

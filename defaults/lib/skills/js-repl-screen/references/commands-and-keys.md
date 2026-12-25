@@ -110,9 +110,9 @@ Defaults:
 | `c-r` | `history_search` | reverse incremental search over input history; again = older match |
 | `:` | `ex_open` | vi normal mode only |
 | `enter` / `escape` | `ex_run` / `ex_cancel` (ex) | |
-| `c-c` | `interrupt` | cancel turn, its unsent lines back in the input; else clear a line with text (idle only; the history keeps it) and arm exit; empty line, or the turn already cancelling, twice within `EXIT_ARM_TIMEOUT` quits; quitting while a cancelled turn still waits on a tool that cannot be interrupted quits without waiting, and the process exit ends the tool |
-| `escape` | `cancel_turn` (input) | closes an open completion menu; else stops the running tool, or the turn when none runs or a tool was stopped within `EXIT_ARM_TIMEOUT`; with no turn, the hint row says so (emacs mode). Not while searching or in vi insert. Eager when no key was read with it, so a lone Esc acts after `ttimeoutlen` (0.05 s) and Alt keys still work |
-| `c-d` | `eof` | empty line quits; mid-line deletes; at end of non-empty line arms then quits |
+| `c-c` | `interrupt` | closes a history search or the ex line; stops the turn, or the slow command, in the window on screen (in a subagent's window it goes back to window 1 too); else clears the line, into the history, stops the main agent's background subagents and arms exit; a second press within `EXIT_ARM_TIMEOUT` quits |
+| `escape` | `cancel_turn` (input) | closes a history search or an open completion menu; stops what `c-c` stops; else, within `EXIT_ARM_TIMEOUT` of the last press, clears the line (emacs mode) or, on an empty one, opens the list of messages to go back to. Not in vi insert. Eager when no key was read with it, so a lone Esc acts after `ttimeoutlen` (0.05 s) and Alt keys still work |
+| `c-d` | `eof` | empty line: twice quits; else deletes the character under the cursor |
 | `c-z` | `suspend` | |
 | `c-o` | `fold_toggle` | unfold or fold the one marked block (reasoning, a folded tool row or a long result) in the current window |
 | `escape up` / `escape down` | `fold_previous` / `fold_next` | move the fold mark to the block above / below it on screen |

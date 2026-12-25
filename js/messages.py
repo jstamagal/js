@@ -671,7 +671,6 @@ NO_TURN_TO_CANCEL = Message("No turn is running.")
 WINDOW_RUNS_NO_AGENT = Message("Window {number} shows {what} and runs no agent, so it has none to set. "
                                "/window new opens a window for an agent.")
 CANCELLING = Message("Cancelling {jobs}")
-LINES_BACK = Message("input: unsent lines are back")
 QUIT_NOT_WAITING = Message("Quitting without waiting for the turn to end.")
 QUIT_NOT_WAITING_ON_TOOL = Message("Quitting without waiting for {tool} to return.")
 NO_SUCH_SKILL = Message("No skill named {name!r}.")
@@ -1440,8 +1439,8 @@ CAP_MODE = Message("--cap budgets the REPL or a -p run; {option} is neither.")
 CAP_LEFT = Message("cap: {left} left")
 CAP_RAN_OUT_TIME = Message("--cap {cap} ran out after {elapsed}: the run stopped.")
 CAP_RAN_OUT_TOKENS = Message("--cap {cap} ran out at {spent} tokens: the run stopped.")
-TURN_INTERRUPTED_KEPT = Message("Turn interrupted. Partial work kept.")
-TURN_ABORTED = Message("Turn cancelled before the model answered.")
+TURN_INTERRUPTED_KEPT = Message("Interrupted · What should js do instead?")
+AGENTS_STOPPED = Message("Background agents stopped")
 NO_ANSWER = Message("The model returned no answer.")
 CONTINUE_HINT = Message("Continue: {command}")
 
@@ -2336,13 +2335,21 @@ KEYS_UNBIND_USAGE = Message("unbind needs a key: unbind KEY...")
 KEYS_UNKNOWN_ACTION = Message("unknown action: {action}")
 KEYS_UNKNOWN_VERB = Message("unknown command {verb!r}: expected bind or unbind")
 KEYS_UNREADABLE = Message("{path} not read: {error}")
-# In the row under the input line: what a press of Esc or ^C (`key`) stops,
-# and after the interrupt or eof key arms the exit.
-TOOL_STOPPING = Message("{tool}: stopping, {key} again stops the turn", banner=False)
-TURN_STOPPING = Message("turn: stopping", banner=False)
-TURN_STILL_STOPPING = Message("turn: still stopping", banner=False)
-TURN_STILL_STOPPING_TOOL = Message("turn: still stopping, waiting for {tool}", banner=False)
-EXIT_ARMED = Message("Press {key} again to exit", banner=False)
+# In the row under the input line, or a picker's second row: what the next
+# press of the key does, and what a turn told to stop still waits for.
+TURN_STILL_STOPPING = Message("turn: still stopping, waiting for {tool}", banner=False)
+EXIT_ARMED = Message("{key} again to exit", banner=False)
+CLEAR_ARMED = Message("{key} again to clear", banner=False)
+CLOSE_ARMED = Message("{key} again to close", banner=False)
+# The question a quit key asks while something runs in the background.
+QUIT_WORK = Message("Background work is running", banner=False)
+QUIT_WORK_STOPS = Message("The following will stop when you exit:", banner=False)
+QUIT_WORK_AGENT = Message("subagent · {handle} {label}", banner=False)
+QUIT_WORK_SHELL = Message("shell · {command}", banner=False)
+QUIT_WORK_TERMINAL = Message("terminal · {name}", banner=False)
+QUIT_WORK_EXIT = Message("Exit and stop tasks", banner=False)
+QUIT_WORK_STAY = Message("Stay", banner=False)
+QUESTION_KEYS = Message("enter to confirm · esc to cancel", banner=False)
 
 # --- Agents, tools, skills, settings at load time ----------------------------
 
@@ -2969,10 +2976,10 @@ KEY_ACTION_EX_RUN = Message("Run the ex line.", banner=False)
 
 KEY_ACTION_EX_CANCEL = Message("Close the ex line without running it.", banner=False)
 
-KEY_ACTION_INTERRUPT = Message("Cancel the running turn, its unsent lines back in the input; with none, clear the line, and pressed again, quit.", banner=False)
-KEY_ACTION_CANCEL_TURN = Message("Stop the running tool; pressed again, or with no tool running, stop the turn.", banner=False)
+KEY_ACTION_INTERRUPT = Message("Stop the running turn; with none, clear the line and stop the background agents, and pressed again, quit.", banner=False)
+KEY_ACTION_CANCEL_TURN = Message("Stop the running turn; with none, pressed twice, clear the line, or on an empty line go back to an earlier message.", banner=False)
 
-KEY_ACTION_EOF = Message("Delete the next character; on an empty line, quit; at the end of a line, pressed twice, quit.", banner=False)
+KEY_ACTION_EOF = Message("Delete the next character; on an empty line, pressed twice, quit.", banner=False)
 
 KEY_ACTION_SUSPEND = Message("Suspend js to the shell.", banner=False)
 

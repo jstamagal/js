@@ -28,6 +28,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from prompt_toolkit.application import Application
+from prompt_toolkit.enums import DEFAULT_BUFFER
 from prompt_toolkit.key_binding import merge_key_bindings
 
 from . import (
@@ -42,6 +43,7 @@ from . import (
     clipimage,
     command_line,
     commands,
+    compaction,
     console,
     context_window,
     conversation,
@@ -66,6 +68,7 @@ from . import (
     pastes,
     paths as _paths,
     persona as P,
+    picker,
     prompt_commands,
     prompt_history,
     repl_agent_commands,
@@ -104,7 +107,7 @@ from . import (
 )
 from .config import Config, InvocationSources, config_files
 from .repl_state import ReplState
-from .toolkit import subagents, task_jobs
+from .toolkit import shell, subagents, task_jobs
 
 
 def print_resume_hint(cfg: Config, state: ReplState) -> None:
@@ -428,19 +431,20 @@ class Turns:
         self._greeting = False
         # Called after each turn and command, with what it raised.
         self.on_end: Callable[[BaseException | None], None] = lambda error: None
-        # Takes the typed lines that will not run, for the input line.
-        self.give_back: Callable[[str], None] = lambda typed: None
+        # Takes the message of a turn stopped before it showed anything, for the input line.
+        self.take_back: Callable[[str], None] = lambda typed: None
         # What a turn runs in: `start`'s context, not that of what started it.
         self._context: contextvars.Context | None = None
         # Set while nothing runs and nothing waits.
         self._quiet = asyncio.Event()
         self._quiet.set()
-        # When the owner stopped a turn: what had come for the agent by then
-        # starts no turn before his next line, or the next task that ends.
+        # When the owner stopped a turn or the background agents: what had come
+        # for the agent by then starts no turn before his next line, or the
+        # next task that ends by itself.
         self._stopped: float | None = None
-        # What the running turn was steered with last: the message's content,
-        # the lines it was typed as and the reminders it carries.
-        self._steered: tuple[str | list, str, list[str]] | None = None
+        # Whether the message of a turn stopped before it has shown anything
+        # goes back to the input.
+        self._goes_back = True
         # The MCP servers whose channel instructions the model has been given.
         self._channel_instructed: set[str] = set()
 
@@ -528,21 +532,43 @@ class Turns:
 
     # What stops one.
 
-    def interrupt(self) -> bool:
-        """Cancel the running turn and drop what waits, its typed lines given
-        back; true when it did either. A turn already cancelling cannot be
-        cancelled again: a press that finds it so counts toward exit as at an
-        idle prompt."""
-        cancelled = self.sup.cancel_kind("turn")
-        if cancelled:
+    def interrupt(self, *, typing: bool = False) -> bool:
+        """Stop the running turn, or with none the main window's command that
+        runs; false when there is neither, or it has been told to stop already.
+        What waits goes on after it. With nothing typed since, neither sent
+        nor in the input line (``typing``), a turn that has shown nothing
+        gives its message back."""
+        if not self.sup.cancel_kind("turn"):
+            return self.stop_command(None, typing=typing)
+        self._stopped = time.time()
+        context = runtime.T.STOCK_CONTEXT
+        context.stops.interrupted = bool(context.turn_status.tool)
+        self._goes_back = not typing and not any(map(_typed, self.waiting))
+        return True
+
+    def running_command(self, pane: screen.Pane | None) -> _Command | None:
+        """The command typed in ``pane``'s window, None for the main one, that runs."""
+        return next((item for item in self.waiting if isinstance(item, _Command) and item.task is not None
+                     and (item.main if pane is None else item.context.get(screen.writing_to) is pane)), None)
+
+    def stop_command(self, pane: screen.Pane | None, *, typing: bool) -> bool:
+        """Cancel `running_command`, its line back in the input when nothing was typed since."""
+        command = self.running_command(pane)
+        if command is None or command.task.cancelling():
+            return False
+        command.task.cancel()
+        if command.line and not typing and not any(_typed(item) for item in self.waiting if item is not command):
+            self.take_back(command.line)
+        return True
+
+    def stop_agents(self) -> bool:
+        """Stop the main agent's background subagents; whether one ran. What
+        they came to goes with the next message."""
+        stopped = [worker.stop() for job in task_jobs.jobs(runtime.T.STOCK_CONTEXT.task_owner) if job.background
+                   for worker in job.workers if not worker.stopped]
+        if any(stopped):
             self._stopped = time.time()
-        dropped = self.drop()
-        typed = [line for item in dropped if (line := _typed(item))]
-        if typed:
-            self.give_back("\n".join(typed))
-        if len(dropped) > len(typed):
-            msgs.say(msgs.DROPPED_QUEUED, prompts=msgs.plural(len(dropped) - len(typed), "queued prompt"))
-        return bool(cancelled or dropped)
+        return any(stopped)
 
     def drop(self) -> list[_Prompt | _Work | _Command]:
         """Drop everything that waits, and return it. A command that runs goes on."""
@@ -666,9 +692,6 @@ class Turns:
         snippet failure ends the REPL."""
         try:
             await self._start(message)
-        except asyncio.CancelledError:
-            console.emit_event(self.telemetry, "turn_rule")
-            raise
         except snippets.SnippetError:
             raise
         except Exception as e:  # noqa: BLE001
@@ -701,9 +724,8 @@ class Turns:
                 user_message = await asyncio.to_thread(self._build, text, attachments, turn_cfg, before)
         except asyncio.CancelledError:
             repl_state.emit_repl_event(state, self.telemetry, "cancel", reason="cancelled")
-            console.emit_event(self.telemetry, "notice", message=msgs.TURN_ABORTED, fields={}, stderr=False, flush=False)
             if typed:
-                self.give_back(message)
+                self.take_back(message)
             raise
         except snippets.SnippetError:
             raise
@@ -752,9 +774,7 @@ class Turns:
         # cancelled while it was being built has taken none.
         self._taken(typed)
         notes = _finished_task_notes(turn_cfg, state, built)
-        steered = conversation.noted({**built, "steered": True}, notes)
-        self._steered = steered["content"], text, notes
-        return steered
+        return conversation.noted({**built, "steered": True}, notes)
 
     def _taken(self, lines: list[_Prompt]) -> None:
         self.waiting = [item for item in self.waiting if item not in lines]
@@ -766,12 +786,14 @@ class Turns:
         that added nothing leaves the history as it was (`_discard_unstarted`).
 
         ``notes`` are the queued reminders ``user_message`` carries, ``typed``
-        the line it was made of, given back when the turn is cancelled before
-        it added anything."""
+        the line it was made of. A turn stopped with `interrupt` before it
+        showed anything is as if never sent, its line back in the input; any
+        other stopped one stays, with a note to the model that says so."""
         cfg, state, telemetry = self.cfg, self.state, self.telemetry
         context = runtime.T.STOCK_CONTEXT
         prior_request = context.cached_request
-        self._steered = None
+        self._goes_back, answered = True, False
+        context.stops.interrupted = None
         chat = conversation.Conversation(turn_cfg, state.system, registry=state.tool_registry, context=context,
                                          telemetry=telemetry, messages=state.messages)
         try:
@@ -785,17 +807,25 @@ class Turns:
                 mcp_host=state.mcp_host,
                 steer=lambda: self._take_steer(turn_cfg),
             )
+            answered = True
             chat_title.after_turn(turn_cfg, state.messages)
             await conversation.maybe_auto_compact_async(turn_cfg, state)
         except asyncio.CancelledError:
             repl_state.emit_repl_event(state, telemetry, "cancel", reason="cancelled")
-            discarded = self._discard_unstarted(chat, user_message, notes, prior_request)
-            console.emit_event(telemetry, "notice", fields={}, stderr=False, flush=False,
-                               message=msgs.TURN_ABORTED if discarded else msgs.TURN_INTERRUPTED_KEPT)
-            if unsent := typed if discarded else self._untake(chat):
-                self.give_back(unsent)
-            M.append_mark(cfg.session_file, "turn_aborted" if discarded else "turn_interrupted")
-            state.messages[:] = M.balance_orphaned_tool_calls(state.messages)
+            if answered:  # it was compacting
+                raise
+            if (self._goes_back or not typed) and self._discard_unstarted(chat, user_message, notes, prior_request):
+                M.append_mark(cfg.session_file, "turn_aborted")
+                if typed:
+                    self.take_back(typed)
+                raise
+            M.append_mark(cfg.session_file, "turn_interrupted")
+            if context.stops.interrupted is None:  # js quits
+                state.messages[:] = M.balance_orphaned_tool_calls(state.messages)
+                raise
+            conversation.note_interrupted(chat, in_tool=context.stops.interrupted)
+            console.emit_event(telemetry, "notice", fields={}, stderr=False, flush=False, message=msgs.TURN_INTERRUPTED_KEPT)
+            console.emit_event(telemetry, "turn_rule")
             raise
         except snippets.SnippetError:
             self._discard_unstarted(chat, user_message, notes, prior_request)
@@ -809,26 +839,15 @@ class Turns:
             self._discard_unstarted(chat, user_message, notes, prior_request)
             M.append_mark(cfg.session_file, f"error: {msgs.words_of(network_display.error_text(e))}")
 
-    def _untake(self, chat: conversation.Conversation) -> str:
-        """Take the message the turn was steered with out of the history again
-        when the model has added nothing after it, and queue its reminders for
-        the next one; the lines it was typed as."""
-        content, typed, notes = self._steered or (None, "", [])
-        if not typed or chat.messages[-1].get("content") != content:
-            return ""
-        del chat.messages[-1]
-        chat.save()
-        self.state.pending_notes = [*notes, *self.state.pending_notes]
-        return typed
-
     def _discard_unstarted(self, chat: conversation.Conversation, user_message: dict, notes: list[str],
                            prior_request: cache_keepalive.CachedRequest | None) -> bool:
-        """Take the message of a turn that added nothing after it out of the
-        history again, and queue its reminders for the next one. False when
-        the turn did add something, which is kept."""
+        """Take the message of a turn that added nothing after it, or only
+        reasoning, out of the history again, and queue its reminders for the
+        next one. False when the turn did add something, which is kept."""
         messages = chat.messages
         index = _turn_user_index(messages, user_message)
-        if messages and (index is None or index < len(messages) - 1):
+        if messages and (index is None or any(message.get("tool_calls") or message.get("role") != "assistant"
+                                              or history_record.said(message) for message in messages[index + 1:])):
             return False
         if chat.context.cached_request is not prior_request:
             cache_keepalive.forget(chat.context)
@@ -979,7 +998,7 @@ class Repl:
         sup = supervisor.Supervisor(loop)
         turns = self.turns = Turns(cfg, state, telemetry, sup)
         turns.on_end = self._after
-        turns.give_back = self._give_back
+        turns.take_back = self._take_back
 
         def stop(number: int, _frame: object) -> None:
             # Not the loop's own handler: a loop that is stuck would never run it.
@@ -1055,7 +1074,7 @@ class Repl:
                       panel: board_panel.BoardPanel) -> screen.Pane:
         """Build the app, with the main chat in its first window, whose pane
         this returns."""
-        state, turns, windows = self.state, self.turns, self.windows
+        state, windows = self.state, self.windows
         if build_screen is screen.build_app and sys.stdin.isatty() and sys.stdout.isatty():
             # A band of the screen is drawn a hair off the terminal's own
             # background: ask it for that once, before the screen reads the keys.
@@ -1066,9 +1085,10 @@ class Repl:
             completer=self.completer,
             on_line=self._on_line,
             on_interrupt=self._on_interrupt,
-            on_eof=self._on_eof,
-            on_escape=self._on_escape,
-            turn_active=lambda: _bar_turning(turns.sup, windows),
+            on_eof=self._on_quit,
+            on_idle_interrupt=self._on_idle_interrupt,
+            on_rewind=self._on_rewind,
+            turn_active=self._running,
             status=self.status,
             topbar=self.topbar,
             editing_mode=lambda: settings.knob(state.settings, "EDITING_MODE"),
@@ -1098,7 +1118,7 @@ class Repl:
         loop, main = turns.sup.loop, runtime.T.STOCK_CONTEXT
 
         def task_settled(job: task_jobs.TaskJob) -> None:
-            if job.depth == 0 and job.owner == main.task_owner:
+            if job.depth == 0 and job.owner == main.task_owner and not all(worker.stopped for worker in job.workers):
                 with contextlib.suppress(RuntimeError):  # the loop has closed
                     loop.call_soon_threadsafe(turns.task_ended)
 
@@ -1226,32 +1246,68 @@ class Repl:
             dispatch=self._on_line,
         )
 
+    def _running(self) -> bool:
+        """Whether the window on screen runs something Esc stops."""
+        shown = self.windows.on_screen()
+        return (_bar_turning(self.turns.sup, self.windows)
+                or self.turns.running_command(None if shown is None else shown.pane) is not None)
+
     def _on_interrupt(self) -> bool:
-        """^C: in a subagent's window it stops what runs there."""
-        shown, turning = self.windows.on_screen(), _bar_turning(self.turns.sup, self.windows)
-        stopped = shown.cancel() if shown is not None else self.turns.interrupt()
-        if turning:
-            tool = self._context_on_screen().turn_status.tool
-            message = (msgs.TURN_STOPPING if stopped else msgs.TURN_STILL_STOPPING_TOOL if tool
-                       else msgs.TURN_STILL_STOPPING)
-            self.windows.windows.hint(message.body(tool=tool))
+        """^C and Esc: stop what runs in the window on screen."""
+        shown, typing = self.windows.on_screen(), bool(self.app.layout.get_buffer_by_name(DEFAULT_BUFFER).text)
+        stopped = (self.turns.interrupt(typing=typing) if shown is None
+                   else shown.cancel() or self.turns.stop_command(shown.pane, typing=typing))
+        if not stopped and (tool := self._context_on_screen().turn_status.tool):
+            self.windows.windows.hint(msgs.TURN_STILL_STOPPING.body(tool=tool))
         return stopped
 
-    def _on_escape(self) -> None:
-        """Esc: stop the tool the window on screen runs; its turn goes on. With
-        no tool running, or pressed again within EXIT_ARM_TIMEOUT, it is ^C."""
-        context = self._context_on_screen()
-        if not context.stop_tools(settings.knob(self.state.settings, "EXIT_ARM_TIMEOUT")):
-            self._on_interrupt()
+    def _on_idle_interrupt(self) -> None:
+        if self.windows.on_screen() is None and self.turns.stop_agents():
+            msgs.say(msgs.AGENTS_STOPPED)
+
+    async def _on_rewind(self) -> None:
+        """Esc twice on an empty line: take the chat back to before the message
+        the owner picks, its text in the input line."""
+        turns, state = self.turns, self.state
+        if turns.busy():
             return
-        keymap = self.state.keymap or keys_mod.default_keymap()
-        self.windows.windows.hint(msgs.TOOL_STOPPING.body(
-            tool=context.turn_status.tool, key=msgs.describe_keys(keymap["cancel_turn"][0])))
+        typed = (await asyncio.to_thread(session_text.current, turns.cfg.session_file)).replayed()
+        if self.windows.on_screen() is not None or not typed:
+            return
+        chosen = await asyncio.to_thread(session_picker.pick_message, turns.cfg.session_file, typed)
+        if chosen is None:
+            return
+        if turns.busy():
+            msgs.say(msgs.TURN_RUNNING, command="rewind")
+            return
+        places = [at for at, message in enumerate(state.messages) if session_text.typed_text(message) is not None]
+        at = places[-sum(number >= chosen for number in typed)]
+        text = session_text.typed_text(state.messages[at])
+        del state.messages[at:]
+        M.persist_messages(turns.cfg.session_file, state.messages, M.config_stamp(turns.cfg))
+        compaction.history_rewritten(runtime.T.STOCK_CONTEXT)
+        self.windows.windows.main.scrollback.clear()
+        self._show_resume()
+        self._give_back(text)
 
     def _context_on_screen(self) -> runtime.ToolContext:
         """The context of the agent whose window is on screen."""
         shown = self.windows.on_screen()
         return getattr(shown, "context", None) or runtime.T.STOCK_CONTEXT
+
+    async def _on_quit(self) -> None:
+        """A quit key: with work of the main agent in the background, which ends
+        with js, the owner is asked first."""
+        main = runtime.T.STOCK_CONTEXT
+        work = [msgs.QUIT_WORK_AGENT.words(handle=worker.handle, label=worker.label)
+                for job in task_jobs.jobs(main.task_owner) if job.background
+                for worker in job.workers if worker.running() and not worker.stopped]
+        work += [msgs.QUIT_WORK_SHELL.words(command=" ".join(command.split())) for command in shell.left_running(main)]
+        work += [msgs.QUIT_WORK_TERMINAL.words(name=name) for name in main.terminal_sessions]
+        if work and await asyncio.to_thread(picker.ask, msgs.QUIT_WORK.words(), [msgs.QUIT_WORK_STOPS.words(), *work],
+                                            [msgs.QUIT_WORK_EXIT.words(), msgs.QUIT_WORK_STAY.words()]) != 0:
+            return
+        await self._on_eof()
 
     def _on_eof(self) -> asyncio.Future:
         self.state.running = False
@@ -1296,12 +1352,15 @@ class Repl:
         """Lines that no turn took go back to the input line, unless it closes."""
         if self._closing is None:
             screen.give_back(self.app, typed)
-            msgs.say(msgs.LINES_BACK)
+
+    def _take_back(self, message: str) -> None:
+        """A message goes back to the input line as if it had never been sent."""
+        self.windows.windows.main.scrollback.take_back(message)
+        self._give_back(message)
 
     async def _close_screen(self) -> None:
         if dropped := self.turns.drop():
             msgs.say(msgs.DROPPED_QUEUED, prompts=msgs.plural(len(dropped), "queued prompt"))
-        self._on_interrupt()
         await self.turns.stop()
         self.app.exit()
 

@@ -110,18 +110,17 @@ Deep dive, including caps, error streaks and read coverage: [references/tool-dis
   steers what it has running (`acp_agent.Agent.cancel`).
 - **^C mid-stream**: `StreamSink.commit_partial` appends what streamed as an
   assistant record with `incomplete_reason: "cancelled"`.
-- **Esc mid-batch** (`ToolContext.stop_tools`): the batch is its own task, and
-  Esc cancels that alone. It winds down as on ^C; the results cut short and the
-  calls that gave none carry the `tool-stopped` snippet, and the turn goes on
-  to its tool boundary.
 - **^C mid-batch**: queued calls never start. Running sync calls cannot be
   killed as threads, so the cancel ends what each is blocked on
   (`ToolContext.stoppable`: a command, kernel cell, search or HTTP request),
   then waits for them.
-  Finished results are recorded. The REPL then saves, marks `turn_interrupted`
-  and gives calls that never ran orphan results
-  (`memory.balance_orphaned_tool_calls`). A turn with no progress is discarded
-  and marked `turn_aborted`.
+  Finished results are recorded; one cut short carries the `tool-stopped`
+  snippet when the owner stopped the turn (`StopScope.interrupted`).
+- Esc and ^C are the same to a turn. The REPL and a subagent's window then give
+  calls that never ran that snippet as their result and tell the model of the
+  stop in a user message (`conversation.note_interrupted`); the REPL marks
+  `turn_interrupted`. A main turn that showed nothing is discarded and marked
+  `turn_aborted`.
 - `-p`: SIGTERM and SIGHUP are raised as KeyboardInterrupt
   (`console.stopped_like_ctrl_c`), the run exits 130, and
   `Conversation.turn`'s `finally` saves; a run still there 10 s later is

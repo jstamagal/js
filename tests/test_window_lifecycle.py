@@ -62,8 +62,8 @@ def _launch(owner, session: str, context: contextvars.Context | None = None):
     context = (context or contextvars.copy_context()).copy()
     window = context.run(owner.open, {**LAUNCH, "session": session, "path": session})
     if window is not None:
-        window.running(SimpleNamespace(turn_status=None), f"task for {session}")
-        window.task = asyncio.get_running_loop().create_future()
+        window.running(ToolContext(), f"task for {session}")
+        window.task = asyncio.create_task(asyncio.sleep(60))
     return window, context
 
 

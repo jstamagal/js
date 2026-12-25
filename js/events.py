@@ -51,7 +51,7 @@ DEFAULT_OUTPUT: dict[str, frozenset[str]] = {
     "tool_result": frozenset({"tool_result"}),
     "response": frozenset({"answer", "answer_end"}),
     "turn_end": frozenset({"turn_rule"}),
-    "cancel": frozenset({"TURN_ABORTED", "TURN_INTERRUPTED", "TURN_INTERRUPTED_KEPT"}),
+    "cancel": frozenset({"TURN_INTERRUPTED", "TURN_INTERRUPTED_KEPT"}),
     "session_start": frozenset({"banner"}),
     "session_end": frozenset({"exit_summary", "CONTINUE_HINT"}),
     "pre_compact": frozenset({"summary start", "NET_COMPACTING"}),

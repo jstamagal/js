@@ -283,8 +283,7 @@ fset EXEC_EXITED %C07%G%C exec: $0 exited $1: $2-
 fset EXEC_TIMED_OUT %C07%G%C exec: $0 killed after $1-s.
 fset EXEC_FAILED %C07%G%C exec: $0 did not start: $1-
 fset TURN_INTERRUPTED %C07%G%C Turn interrupted.
-fset TURN_INTERRUPTED_KEPT %C07%G%C Turn interrupted. Partial work kept.
-fset TURN_ABORTED %C07%G%C Turn cancelled before the model answered.
+fset TURN_INTERRUPTED_KEPT %C07%G%C Interrupted · What should js do instead?
 fset SNAPSHOT_FAILED %C07%G%C Worktree snapshot not saved, so this commit run has no backup to go back to: $0-
 fset MODEL_LIST_FAILED %C07%G%C $0: models not listed: $1-
 fset PRESET_NOT_FOUND %C07%G%C --preset $0: no settings.$0.json or jsrc.$0. Looked in $1-.

@@ -5,8 +5,8 @@
 `build_app(...)` returns `(Application, window-1 Scrollback)`. It is called
 from `Repl.run` with these arguments:
 - `prompt=display.prompt`, `history`, `completer`;
-- the callbacks `on_line`, `on_interrupt`, `on_eof`, `on_escape`, `on_ex`;
-- `turn_active` (`_bar_turning`: the window on screen runs a turn), `status=Repl.status`, `topbar=Repl.topbar`;
+- the callbacks `on_line`, `on_interrupt`, `on_idle_interrupt`, `on_rewind`, `on_eof`, `on_ex`;
+- `turn_active` (`Repl._running`: the window on screen runs a turn or a slow command), `status=Repl.status`, `topbar=Repl.topbar`;
 - `editing_mode` (`EDITING_MODE`);
 - `echo`: whether a line shows in the scrollback (`_echoes`; nothing once the session ends);
 - `key_bindings`: paste and clipboard image, merged after the screen's own;
@@ -26,7 +26,7 @@ The layout is an `HSplit` inside a `FloatContainer`. Top to bottom:
    - It wraps, and grows up to half the screen (at least 10 rows) before it scrolls.
    - The prompt mark is on the first row; wrapped rows are indented to the mark's width.
    - In vi mode the buffer is multi-line.
-4. The hint row (`Windows.hint`), shown for `EXIT_ARM_TIMEOUT` seconds or until a line is sent: what a press of Esc or Ctrl-C stops (`TOOL_STOPPING`, `TURN_STOPPING`, `TURN_STILL_STOPPING`), `EXIT_ARMED` while an exit is armed, `NO_TURN_TO_CANCEL` after an Esc with no turn running. It is there however far up the window is scrolled.
+4. The hint row (`Windows.hint`), shown for `EXIT_ARM_TIMEOUT` seconds or until a line is sent: what a second press does (`EXIT_ARMED`, `CLEAR_ARMED`), and `TURN_STILL_STOPPING` when a stopped turn waits for a tool nothing can interrupt. It is there however far up the window is scrolled.
 5. The `:` ex line, shown only while it has focus.
 6. The search toolbar (Ctrl-R).
 7. A float: `MultiColumnCompletionsMenu` at the cursor.
@@ -228,7 +228,7 @@ There is no `close` op. The op is `kill`. Window ops run on the loop. Keys: `c-w
   - While it runs, the line is queued in `inbox` and delivered at its next tool boundary (`steer`), which ends what its tool waits on early (`StopScope.wake`).
   - After it finishes, the line runs a new turn on the subagent's own session, with its agent, model, effort and tools. The parent is not told.
   - A table command typed there runs as anywhere, with its output in that window.
-- **Ctrl-C in a subagent's window** cancels that subagent and gives the lines in its inbox back to the input line. It does not touch the main turn. Esc there stops the subagent's running tool first, as in window 1.
+- **Ctrl-C in a subagent's window** stops that subagent's turn and shows window 1; Esc stops it and stays. The lines in its inbox run next. Neither touches the main turn. Closing the window gives those lines back to the input line.
 - **Closing.** A window closes by itself once its agent has finished, failed or been cancelled, as `WINDOW_CLOSE` says: `ended` (default) at once when off screen, or when you leave it; `seen` once its output has been on screen too; `never` only by `kill` or `kill_finished`. A named window stays. A closed window that had a conversation is kept for `/window closed` and `reopen`.
 - **No free window.** When `WINDOW_MAX` windows are open and none can be reclaimed, the subagent runs with no window; only the first of a fan-out to find none says so.
 - **A window that runs no agent.** `screen.View.owner` may be another kind of owner: the `/demo` window (`js.demo.DemoWindow`). It names itself on the list (`who`, `state`), counts as no agent, and `/window agent` refuses it.

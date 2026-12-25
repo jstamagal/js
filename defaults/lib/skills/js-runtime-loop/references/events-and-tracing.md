@@ -132,7 +132,7 @@ Kinds the loop files write:
 - budget: `context_budget` (phase, context_tokens, context_window, effective_input_limit, tokens_until_compaction, used_provider_usage), `context_clearing_deferred`, `context_results_cleared`, `context_compacted`, `context_compaction_skipped`, `context_compaction_failed`, `context_clear_failed`
 - recording: `tool_call_dropped`, `tool_call_batch_normalized`, `tool_name_repaired`, `max_output_resume`
 - tools: `tool_unpublished`, `tool_scheduled`, `tool_call_refused`, `tool_call_rewritten`, `tool_invalid`, `tool_unknown`, `tool_error`, `tool_ok`, `tool_exception` (`via: "kernel"` for kernel-cell calls)
-- loop: `tool_error_steered`, `tool_call_repeated` (tool, call_id, repeats), `tool_call_stopped` (tool, call_id), `steered`
+- loop: `tool_error_steered`, `tool_call_repeated` (tool, call_id, repeats), `steered`
 - events: `event_handler_error`, `event_sink_error`
 
 `FLIGHT` lines of an offline run, without the `FLIGHT ` prefix:

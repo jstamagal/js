@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
-
 import pytest
 from repl_driver import run_async
 from turn_driver import reply
@@ -83,13 +81,8 @@ async def _fails(cfg, system, messages, telemetry, **kwargs):
     raise RuntimeError("the provider fell over")
 
 
-async def _cancelled(cfg, system, messages, telemetry, **kwargs):
-    raise asyncio.CancelledError
-
-
-@pytest.mark.parametrize("turn", [_fails, _cancelled], ids=["failed", "cancelled"])
-def test_a_turn_that_fails_or_is_cancelled_ends_with_the_rule(monkeypatch, tmp_path, capsys, turn):
-    _repl(monkeypatch, tmp_path, ["one"], turn, "tight")
+def test_a_turn_that_fails_ends_with_the_rule(monkeypatch, tmp_path, capsys):
+    _repl(monkeypatch, tmp_path, ["one"], _fails, "tight")
     assert len(_rule_rows(capsys.readouterr().out)) == 1
 
 

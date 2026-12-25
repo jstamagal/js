@@ -612,7 +612,7 @@ the default for new chats that inherit it; it does not retarget existing workers
 Selecting an agent with benchmark files starts its suite immediately.
 Progress and results appear in that window while other windows stay
 usable. The suite uses the REPL's agent search roots, explicit model and
-output cap, and its current working directory and jail binds. Ctrl-C in
+output cap, and its current working directory and jail binds. Esc or Ctrl-C in
 the benchmark window cancels the suite. Select the benchmark agent again
 to rerun it.
 
@@ -667,8 +667,8 @@ the next turn. Once it has finished, a line runs a new turn on the
 subagent's own session with its own agent, model, effort and tools, as
 resuming it would. That conversation stays in the subagent's session: the
 result its task returned to the parent stands, and the parent is not told.
-Ctrl-C in a subagent's window cancels what runs there and puts the lines
-queued for it back in the input line; it leaves the original conversation's turn alone. The bar in a subagent's
+Esc in a subagent's window stops what runs there and stays; Ctrl-C stops it and
+goes back to the original conversation, whose own turn goes on. The bar in a subagent's
 window shows that subagent's model, agent, session and turn.
 
 Every retry prints a line: it names the failure it follows and its wait,
@@ -825,33 +825,46 @@ list, fenced code) is highlighted once and stays put; only the block still
 being written is redrawn. `/set MARKDOWN off` writes the text as it arrives.
 Output that is not a terminal, such as `js -p ... | less`, is plain text.
 
-Esc stops the tool that runs and the turn goes on: a command is killed, the
-calls behind it do not run, and the model is told and carries on with the lines
-typed meanwhile. Esc again within `EXIT_ARM_TIMEOUT` seconds (2), or with no
-tool running, stops the turn as Ctrl-C does. In a subagent's window both act on
-what runs there. Each press says what it stops in a row under the input line.
-Subagents in the background and commands the model left running
-go on (a command only your own line cut short is stopped with the turn); the
-agents pane and `/cancel ID` stop subagents.
+Esc, Ctrl-C and Ctrl-D do what they do in Claude Code. A key that acts on its
+second press waits `EXIT_ARM_TIMEOUT` seconds (0.8) for it, whatever is typed
+between the two; the row under the input line says so for as long.
 
-Ctrl-C cancels the active turn. Stopping a turn gives back what was typed: the
-lines that waited, or that the model had not answered, go ahead of the text in
-the input line, and a prompt the model had not begun to answer does too. What
-had come from background tasks by then waits for your next line; what comes
-later, a subagent's question or the next result, starts a turn as before.
-`/cancel queued` drops the waiting lines without touching the turn, typed or run by an alias
-or an `on` handler (`on error cancel queued` stops the prompts queued behind a
-turn that failed). A slow command (`/exec`, a picker, `/name auto`) runs beside
-all this: typing goes on, quick commands run at once, and a prompt sent after it
-shows at once and waits for it. `exit` or Ctrl-D during a turn does what
-Ctrl-C does, keeping the partial answer and marking the turn interrupted, and
-the screen closes once the turn has ended.
+| Where | Esc | Ctrl-C |
+|---|---|---|
+| a turn runs | stops it | stops it |
+| text in the input line | twice clears it | clears it; again quits |
+| empty input line | twice opens the list of your messages, to go back to one | twice quits |
+| completion list, history search | closes it | closes the search; clears the line |
+| `/compact`, `/exec` or another slow command runs | stops it | stops it |
+| a picker | closes it, or goes back a step | twice closes it |
 
-With no turn running, Ctrl-C clears the input line, which Up brings back, and shows `Press Ctrl-C
-again to exit` under it; a second Ctrl-C within two seconds quits, and Esc
-shows `No turn is running.` there. With the completion menu open Esc closes it. Ctrl-D quits on an empty line and deletes the character under
-the cursor inside a line; at the end of a line with text it shows the same
-hint, and a second Ctrl-D within two seconds quits.
+- **A stopped turn** ends whole: a running command is killed, the calls behind it
+  do not run, and the model is told with your next message that you stopped it
+  and what may have run in part. What it had written stays, and lines you typed
+  meanwhile are sent at once. A turn that had shown nothing yet, or only
+  reasoning, is taken back: its message is in the input line again and gone from
+  the chat, unless you have typed something since.
+- **Cleared text** is in the history: Up brings it back.
+- **Going back**: Esc twice on an empty line lists your messages. Enter on one
+  takes the chat back to before it and puts its text in the input line; Esc
+  leaves everything as it is.
+- **Subagents and commands in the background** go on when a turn is stopped.
+  Ctrl-C with no turn running stops the subagents, and the model hears of it with
+  your next message. In a subagent's window both keys act on that subagent. The
+  agents pane and `/cancel ID` stop one of them.
+- **Quitting**: Ctrl-C twice, or Ctrl-D twice on an empty line. With something
+  running in the background js first asks whether to stop it and exit, or to stay.
+  Ctrl-D in a line with text deletes the character under the cursor.
+- In vi insert mode Esc leaves the mode and does nothing else.
+
+What had come from background tasks when you stopped a turn waits for your next
+line; what comes later, a subagent's question or the next result, starts a turn
+as before. `/cancel queued` drops the waiting lines without touching the turn,
+typed or run by an alias or an `on` handler (`on error cancel queued` stops the
+prompts queued behind a turn that failed). A slow command (`/exec`, a picker,
+`/name auto`) runs beside all this: typing goes on, quick commands run at once,
+and a prompt sent after it shows at once and waits for it. `exit` during a turn
+stops it as Ctrl-C does, and the screen closes once the turn has ended.
 
 Resuming a session in the screen shows its last `RESUME_EXCHANGES` exchanges
 (3 by default, 0 for none) as a turn draws them, below the startup lines and
@@ -930,7 +943,7 @@ object per line with `ts`, `cwd`, `session`, `agent` and `text`. Up walks
 every prompt, newest first; `HISTORY_ORDER cwd` walks the prompts typed in the
 current directory first, newest first, then the rest. **Ctrl-R** opens an
 incremental search over all of them: type to narrow, Ctrl-R again for the next
-older match, Enter or Esc to take it into the input line, Ctrl-G to give up.
+older match, Enter to take it into the input line, Esc or Ctrl-C to give up.
 The newest `HISTORY_SIZE` prompts are loaded. A collapsed paste is
 written out whole.
 
@@ -970,8 +983,7 @@ window keys, Ctrl-W then: `window_next` n, `window_previous` p, `window_back` b,
 `window_kill` k; and `agents` Ctrl-W `a`, the agents pane. `/window keys`
 lists the window keys as they are bound now. A bad line is one
 `path:line: error` line in the startup banner and is skipped. Already received text
-and reasoning are retained as an interrupted assistant record. A turn with no
-recorded progress can be discarded; completed tool work is preserved.
+and reasoning are retained as an interrupted assistant record.
 
 ## One-Shot Prompt Mode
 

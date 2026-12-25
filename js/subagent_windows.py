@@ -400,21 +400,16 @@ class SubagentWindow(_Launched):
             self.ended, self.outcome = time.monotonic(), outcome
             if self.task is asyncio.current_task():
                 self.task = None
-            self._owner.settle(self)
+            self._resume_or_settle()
 
     def cancel(self) -> bool:
-        """Cancel what runs in the window and give its queued lines back;
-        False when nothing ran and nothing was queued."""
-        typed = self._typed()
-        if self.busy():
-            if not self.benchmark or not self.task.cancelling():
-                self.task.cancel()
-        elif not typed:
+        """Cancel what runs in the window, its queued lines the next turn;
+        False when nothing runs or it is ending already."""
+        if not self.busy() or self.task.cancelling():
             return False
-        if typed:
-            with self.writing():
-                self._owner.give_back(typed)
-        return True
+        if self.context is not None:
+            self.context.stops.interrupted = bool(self.context.turn_status.tool)
+        return self.task.cancel()
 
     def ended_here(self) -> bool:
         """What ran here has ended and nothing waits to run: the window may
@@ -655,6 +650,8 @@ class SubagentWindows:
 
     def _stop(self, view: screen.View) -> None:
         self.stop_commands(view.pane)
+        if isinstance(view.owner, SubagentWindow) and (typed := view.owner._typed()):
+            self.give_back(typed)
         if view.owner is not None:
             view.owner.cancel()
 

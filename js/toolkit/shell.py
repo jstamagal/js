@@ -135,6 +135,15 @@ def _find_job(handle: str | None, owner: str) -> _ShellJob | None:
         return ([job for job in mine if job.running()] or mine or [None])[-1]
 
 
+def left_running(context: ToolContext) -> list[str]:
+    """The commands of ``context``'s agent that run behind a handle, no call
+    blocked on them, oldest first."""
+    blocked = [what[1] for what in context.stops.waiting_on() if what is not None]
+    with _JOBS_LOCK:
+        return [job.command for job in _JOBS.values()
+                if job.owner == context.task_owner and job.running() and job.process not in blocked]
+
+
 def live_tail(context: ToolContext, command: Any, lines: int) -> tuple[list[str], float] | None:
     """The last ``lines`` lines a shell call on ``context`` has printed so far
     and how long it has run; None when no call running ``command`` is blocked

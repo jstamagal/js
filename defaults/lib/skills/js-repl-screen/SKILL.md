@@ -119,8 +119,7 @@ read. Nothing in it waits. It takes the first of these branches that applies:
    ahead of it.
 
 A prompt waits for the commands sent before it. `/cancel queued` drops what
-waits (`Turns.drop`); ^C does too, and gives the typed lines back to the input
-line (`Turns.give_back`, `screen.give_back`).
+waits (`Turns.drop`); after ^C or Esc it runs at once.
 
 `STEER_MODE` takes the values `now | batch | one` (`setting_choices.STEER_MODES`):
 - `batch`: a turn that starts takes every prompt that waits, up to the next
@@ -148,23 +147,29 @@ kind `turn`, which keeps `state.messages` single-writer. A turn runs:
    (`conversation.append_turn`) and runs `Conversation.turn`.
 
 **Cancel.** `Turns.run_turn` owns cancellation:
-- Ctrl-C cancels the Task. Esc (`Repl._on_escape`) stops the running tool
-  calls and leaves the turn; again within `EXIT_ARM_TIMEOUT`, or with no tool
-  running, it is Ctrl-C.
-- If the turn made progress, it is kept with `TURN_INTERRUPTED_KEPT`, the
-  orphaned tool calls are balanced and a `turn_interrupted` mark is added.
-- Otherwise the user message is discarded (`TURN_ABORTED`), its line goes back
-  to the input line, its notes are
+- Ctrl-C and Esc cancel the Task (`Turns.interrupt`).
+- A turn that showed nothing, or only reasoning, with nothing typed since, is
+  taken back: the user message is discarded, its echo leaves the scrollback
+  (`Scrollback.take_back`), its line goes back to the input line, its notes are
   requeued and a `turn_aborted` mark is added.
+- Any other is kept (`conversation.note_interrupted`): each call without a
+  result gets the `tool-stopped` snippet, the `turn-interrupted` snippet
+  follows as a user message, `TURN_INTERRUPTED_KEPT` is said and a
+  `turn_interrupted` mark is added.
 
-Ctrl-C (`interrupt`) does several things depending on state (`screen._ctrl_c`):
-- it cancels the turn and gives the queued lines back;
-- if nothing ran (idle, or the turn is already cancelling and waits on a tool
-  call: each such press says which), it clears a non-empty input line, into the history and only when idle,
-  and arms exit;
-- on an empty line, a second press within `EXIT_ARM_TIMEOUT` (2.0 s) quits.
+Esc, Ctrl-C and Ctrl-D do what they do in Claude Code, state for state
+(`screen._cancel_turn`, `_ctrl_c`, `_ctrl_d`; the table is in the user guide). With
+nothing to stop:
+- Esc twice clears a line with text, into the history; on an empty line it opens
+  the list of the user's messages to go back to (`Repl._on_rewind`);
+- Ctrl-C clears a line with text, stops the main agent's background subagents
+  (`Turns.stop_agents`) and arms exit; a second press quits;
+- Ctrl-D twice on an empty line quits.
 
-Ctrl-D quits on an empty line. `exit`/EOF cancel a running turn first, and the
+The second press counts within `EXIT_ARM_TIMEOUT` (0.8 s), and its hint stands as
+long (`js/second_press.py`; the pickers use it too). A quit key asks first when
+subagents, commands or terminals run in the background (`Repl._on_quit`).
+`exit`/EOF cancel a running turn first, and the
 screen closes only after it ends, so its output lands in the scrollback. A
 terminal that closes (SIGHUP) and a SIGTERM end the session the same way
 (`Repl._on_hangup`), waiting 3 s at most for a call nothing can interrupt; a js
@@ -227,7 +232,7 @@ printed once by `display.print_answer` (see `references/rendering-and-themes.md`
 | Any message's wording or colour | `/fset NAME` shows its format; `messages.py` has the `Message` |
 | Old text disappears | `SCROLLBACK_LINES_MAX` (5000) trims from the top; unfolded spans add their rows |
 | Tab does nothing | `replcomplete.JsCompleter.candidates`: prefix only; a token with `/` or `@` always gets path completion; `/set KEY <Tab>` completes values only for a key with choices (`setting_choices.for_setting`) |
-| A key does nothing | `keys.ACTIONS` filters in `screen.build_app` handlers (e.g. Enter does nothing in vi mode; `cancel_turn` only works while a turn runs and the menu is closed); a `bind` in the keybindings file steals the key from every overlapping action |
+| A key does nothing | `keys.ACTIONS` filters in `screen.build_app` handlers (e.g. Enter does nothing in vi mode; `cancel_turn` does nothing in vi insert mode); a `bind` in the keybindings file steals the key from every overlapping action |
 
 ## Mistakes agents make here
 

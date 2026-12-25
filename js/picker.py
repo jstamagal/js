@@ -11,7 +11,7 @@ import asyncio
 import sys
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
-from typing import Any
+from typing import Any, ClassVar
 
 from prompt_toolkit.application import Application, in_terminal
 from prompt_toolkit.application.current import get_app_or_none
@@ -26,7 +26,16 @@ from prompt_toolkit.layout import Layout
 from prompt_toolkit.output import Output, create_output
 from prompt_toolkit.styles import Style
 
-from . import frame as frames, fset, keys, logins, messages as msgs, providers, text_layout
+from . import (
+    frame as frames,
+    fset,
+    keys,
+    logins,
+    messages as msgs,
+    providers,
+    second_press,
+    text_layout,
+)
 
 # The columns of the provider pane; the models have the rest.
 PROVIDERS_WIDTH = 38
@@ -35,7 +44,7 @@ MODEL_KEYMAP: keys.Keymap = {
     "up": (("up",), ("k",)), "down": (("down",), ("j",)),
     "page_up": (("pageup",),), "page_down": (("pagedown",),),
     "focus": (("tab",), ("left",), ("right",)), "choose": (("enter",),),
-    "quit": (("escape",), ("q",), ("c-c",)), "fetch": (("f",),),
+    "quit": (("escape",), ("q",)), "interrupt": (("c-c",), ("c-d",)), "fetch": (("f",),),
 }
 
 
@@ -63,7 +72,7 @@ CLOSED = object()
 PAGE = 10
 MOVES = {"up": -1, "down": 1, "page_up": -PAGE, "page_down": PAGE}
 _KEY_NAMES = {Keys.ControlM: "enter", Keys.ControlJ: "enter", Keys.ControlH: "backspace",
-              Keys.Backspace: "backspace", Keys.Escape: "escape", Keys.ControlC: "c-c",
+              Keys.Backspace: "backspace", Keys.Escape: "escape", Keys.ControlC: "c-c", Keys.ControlD: "c-d",
               Keys.ControlU: "c-u", Keys.ControlW: "c-w", Keys.Up: "up", Keys.Down: "down",
               Keys.PageUp: "pageup", Keys.PageDown: "pagedown", Keys.Home: "home", Keys.End: "end"}
 
@@ -99,8 +108,10 @@ def list_application(state: Any, style: Style, *,
                      input: Input | None = None, output: Output | None = None) -> Application[Any]:
     """A list picker on the screen: a title row, a subtitle, and the list.
     Every key goes to ``state.press``; the application exits with what it
-    returns, or with None on `CLOSED`."""
+    returns, or with None on `CLOSED`. A key the state's keymap gives
+    `interrupt` closes it when pressed again (`closes`)."""
     kb = KeyBindings()
+    hint = second_press.SecondPress(lambda: app.invalidate())
 
     def dispatch(event: KeyPressEvent) -> None:
         pressed = event.key_sequence[0].key
@@ -111,7 +122,10 @@ def list_application(state: Any, style: Style, *,
             return
         if len(event.key_sequence) > 1:
             key = tuple(_KEY_NAMES.get(press.key, press.key) for press in event.key_sequence)
-        result = state.press(key)
+        if keys.action_for(state.keymaps[state.screen], key) == "interrupt":
+            result = CLOSED if closes(hint, key) else None
+        else:
+            result = state.press(key)
         if result is not None:
             event.app.exit(result=None if result is CLOSED else result)
 
@@ -131,6 +145,8 @@ def list_application(state: Any, style: Style, *,
     def lines(columns: int, rows: int) -> list[frames.Line]:
         nonlocal top
         head = [state.title(), state.subtitle()][: 1 + state.subtitle_height()]
+        if hint.text:
+            head[0] = [("class:title", hint.text)]
         fragments, cursor = state.body()
         body = frames.lines_of(fragments)
         top = _scrolled(top, cursor, len(body), rows - len(head))
@@ -141,6 +157,62 @@ def list_application(state: Any, style: Style, *,
         input=input, output=output)
     app.key_processor = KeyProcessor(frames.Bindings(app))
     return app
+
+
+def closes(hint: second_press.SecondPress, key: str) -> bool:
+    """Whether this press of an interrupt key closes a picker: its second."""
+    if hint.due("close"):
+        return True
+    hint.say(msgs.CLOSE_ARMED.words(key=msgs.describe_keys((key,))))
+    return False
+
+
+class _Question:
+    """``title`` with ``about`` under it, and the ``answers`` to choose from."""
+
+    screen = "question"
+    keymaps: ClassVar[dict[str, keys.Keymap]] = {"question": {
+        "interrupt": (("c-c",), ("c-d",)), "up": (("up",), ("k",)), "down": (("down",), ("j",)),
+        "choose": (("enter",),), "back": (("escape",),)}}
+
+    def __init__(self, title: str, about: list[str], answers: list[str]) -> None:
+        self._title, self._about, self._answers = title, about, answers
+        self._cursor = 0
+
+    def title(self) -> StyleAndTextTuples:
+        return [("class:title", self._title), ("", "    "), ("class:keys", msgs.QUESTION_KEYS.words())]
+
+    def subtitle(self) -> StyleAndTextTuples:
+        return []
+
+    def subtitle_height(self) -> int:
+        return 1
+
+    def body(self) -> tuple[StyleAndTextTuples, int]:
+        rows: StyleAndTextTuples = [("", f"{line}\n") for line in [*self._about, ""]]
+        rows += [("class:selected" if at == self._cursor else "", f"{'>' if at == self._cursor else ' '} {at + 1}. {answer}\n")
+                 for at, answer in enumerate(self._answers)]
+        return rows, len(self._about) + 1 + self._cursor
+
+    def press(self, key: str) -> int | object | None:
+        action, last = keys.action_for(self.keymaps[self.screen], key), len(self._answers) - 1
+        if action == "back":
+            return CLOSED
+        if action == "choose":
+            return self._cursor
+        if key.isdecimal() and 1 <= int(key) <= len(self._answers):
+            return int(key) - 1
+        self._cursor = max(0, min(last, self._cursor + MOVES.get(action, 0)))
+        return None
+
+
+def ask(title: str, about: list[str], answers: list[str]) -> int | None:
+    """Ask on the whole terminal; the place of the chosen answer, None when it
+    was closed. Blocks (`run_modal`)."""
+    c = {role: fset.hex_for(role) or "" for role in ("COLOR_ACCENT", "COLOR_OK")}
+    style = Style.from_dict({"title": f"{c['COLOR_ACCENT']} bold", "keys": c["COLOR_OK"], "selected": "reverse"})
+    return run_modal(list_application(_Question(title, about, answers), style,
+                                      input=create_input(sys.__stdin__), output=create_output(sys.__stdout__)))
 
 
 def _scrolled(top: int, cursor: int, count: int, rows: int) -> int:
@@ -355,6 +427,7 @@ class ModelPicker:
     ) -> Application[dict[str, Any] | None]:
         kb = KeyBindings()
         keymap = MODEL_KEYMAP if keymap is None else keymap
+        hint = second_press.SecondPress(lambda: app.invalidate())
 
         def _choose(event: KeyPressEvent) -> None:
             if self.focus == "providers":
@@ -368,6 +441,10 @@ class ModelPicker:
         def _quit(event: KeyPressEvent) -> None:
             event.app.exit(result=None)
 
+        def _interrupt(event: KeyPressEvent) -> None:
+            if closes(hint, event.key_sequence[0].key):
+                _quit(event)
+
         def _fetch(event: KeyPressEvent) -> None:
             self.detail = msgs.PICK_FETCHING.text()
 
@@ -379,7 +456,8 @@ class ModelPicker:
 
         actions: dict[str, Callable[[KeyPressEvent], None]] = {
             name: lambda _event, delta=delta: self.move(delta) for name, delta in MOVES.items()}
-        actions |= {"focus": lambda _event: self.toggle_focus(), "choose": _choose, "quit": _quit, "fetch": _fetch}
+        actions |= {"focus": lambda _event: self.toggle_focus(), "choose": _choose, "quit": _quit, "interrupt": _interrupt,
+                    "fetch": _fetch}
         if handlers is not None:
             actions.update(handlers)
         for action, sequences in keymap.items():
@@ -392,7 +470,7 @@ class ModelPicker:
             left = self._pane("providers", msgs.PICK_PROVIDERS.text(), PROVIDERS_WIDTH, rows - 2)
             right = self._pane("models", msgs.PICK_MODELS.text(), columns - PROVIDERS_WIDTH - 1, rows - 2)
             return [*((*one, ("", " "), *other) for one, other in zip(left, right)),
-                    (("class:detail", self.detail.partition("\n")[0]),), (("class:help", help_line),)]
+                    (("class:detail", hint.text or self.detail.partition("\n")[0]),), (("class:help", help_line),)]
 
         app: Application[dict[str, Any] | None] = Application(
             layout=Layout(frames.Lines(lines)),

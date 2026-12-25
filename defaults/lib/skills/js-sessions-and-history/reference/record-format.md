@@ -68,8 +68,8 @@ last line from a crashed writer is closed with `\n` before the next record.
 | `workspace:{"root","cwd","binds"}` | `/cd`, `/jail add`, `/jail drop` | none; newest one restored on resume |
 | `tool_surface:{…}` | a lazy tool registry's surface changed | none; restored on resume |
 | `session_start` | REPL launch | none |
-| `turn_interrupted` | ^C after the turn made progress (work kept) | none |
-| `turn_aborted` | ^C before progress (user message rolled back) | none |
+| `turn_interrupted` | ^C or Esc, the turn kept | none |
+| `turn_aborted` | ^C or Esc before the turn showed anything (user message rolled back) | none |
 | `error: <text>` | REPL turn raised | none |
 | `event:{"kind":…}` | a call failed or had to be changed to go through (`runtime._RECORDED_EVENTS`: `retriable_error`, `fatal_error`, `tool_exception`…); a compaction attempt ended (`kind` `compaction`, see `compaction-and-context.md`) | none |
 
@@ -192,8 +192,8 @@ twice); js repairs those epochs (`memory._Reappends`).
 |---|---|
 | REPL turn | user message at turn start; assistant/tool messages at each tool-batch checkpoint and at the end; a usage record per call |
 | `-p`, subagent, swarm turn (`Conversation`) | same |
-| ^C after progress | the turn's messages + `turn_interrupted` |
-| ^C before progress / failed unstarted turn | `rollback_to:<user msg index>` + `turn_aborted` or `error: …` |
+| ^C or Esc, the turn kept | the turn's messages, the `turn-interrupted` note + `turn_interrupted` |
+| ^C or Esc before it showed anything / failed unstarted turn | `rollback_to:<user msg index>` + `turn_aborted` or `error: …` |
 | `/new` | nothing in this chat; a new chat directory is claimed |
 | compaction | pending messages, then the `compaction:` mark |
 | microcompact clearing | `rollback_to:k` + every message from the first cleared one on, appended again |
