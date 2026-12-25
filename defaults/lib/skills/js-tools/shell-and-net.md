@@ -136,7 +136,7 @@ Reads a page the way a browser does, JavaScript included.
 
 **Screenshots.** With `screenshot=` the result is only `SCREENSHOT path=… size=…`. Call again without it for the text.
 
-**Not jailed.** browse runs on the host with js's environment.
+**Jailed like a shell command.** Under `js -C`, obscura runs in the jail (`_obscura`), so a `file://` page is one the jail shows. Without `-C` it runs on the host.
 
 ## browser_probe (`js/toolkit/browser.py`, Playwright Chromium)
 

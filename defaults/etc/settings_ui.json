@@ -1558,8 +1558,8 @@
     },
     "TOOLBOX_SEED_EXAMPLES": {
       "label": "Add Example Tools",
-      "help": "Puts them back in your toolbox when they're missing.",
-      "details": "Copies the example tools that ship with js into your global toolbox whenever the toolbox is listed or loaded, if they aren't already there. Your edits to them are kept, but an example you delete comes back. Turn this off to keep deleted examples gone.",
+      "help": "Copies them into your toolbox once.",
+      "details": "The first time the toolbox is listed or loaded, js copies the example tools it ships with into your global toolbox. After that they are yours: your edits are kept, and an example you delete stays deleted. Off copies none.",
       "when": "new_agents"
     },
     "INLINE_CODE": {

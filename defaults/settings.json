@@ -432,7 +432,7 @@
       "_comment": "Tools agents save for later.",
       "_TOOLBOX_REQUIRE_BOUND_NAMES": "on: a toolbox tool that uses an unbound name is refused.",
       "TOOLBOX_REQUIRE_BOUND_NAMES": true,
-      "_TOOLBOX_SEED_EXAMPLES": "on: listing or loading the toolbox first adds the shipped example tools.",
+      "_TOOLBOX_SEED_EXAMPLES": "on: the first list or load of the toolbox copies the shipped example tools into it, once each; a deleted one stays deleted.",
       "TOOLBOX_SEED_EXAMPLES": true
     },
     "inline": {
