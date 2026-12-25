@@ -4,7 +4,6 @@ import './scene-dusk.js';
 import './scene-fog.js';
 import './scene-3am.js';
 // ---- the glass: a lens done with a table, the way a 1993 demo did it ----
-// As drawn in ../../src; here it moves only while js works.
 // The drawing exists twice: crisp (one dot is a few pixels) and soft (one dot per half block, blurred once, scaled up by the browser).
 // A pane shows the soft one. Along its rim a table says which crisp dot each pixel sees, so hard blocks bend and melt into it.
 const FPS = 12, PAD = 40, BEVEL = 20;
@@ -16,32 +15,8 @@ const line = (x, end) => {
   const c = LINE[Math.floor(p / CELL)], q = p % CELL;
   return c === '─' ? 1 : c === '-' && q >= 1 && q < 7 ? 1 : 0;
 };
-const post = (y, end) => {
-  const p = y - (end - 64);
-  return p < 0
-    ? 1
-    : p < 6
-    ? 0
-    : p < 20
-    ? 1
-    : p < 30
-    ? 0
-    : p < 32
-    ? 1
-    : p < 36
-    ? 0
-    : p < 38
-    ? 1
-    : p < 50
-    ? 0
-    : p < 52
-    ? 1
-    : p < 56
-    ? 0
-    : p < 58
-    ? 1
-    : 0;
-};
+const CUTS = [0, 6, 20, 30, 32, 36, 38, 50, 52, 56, 58];
+const post = (y, end) => CUTS.findIndex((p) => y - end + 64 < p) % 2 ? 0 : 1;
 const smin = (a, b, k) => {
   const h = Math.max(k - Math.abs(a - b), 0) / k;
   return Math.min(a, b) - h * h * k / 4;
@@ -63,44 +38,24 @@ export class Stage {
     this.t = 0;
     this.wake = 0;
     this.want = 0;
-    this.alive = true;
-    this.seen = true;
-    this.cost = 0;
+    this.alive = false;
     this.calm = matchMedia('(prefers-reduced-motion: reduce)');
     this.solid = matchMedia('(prefers-reduced-transparency: reduce)');
-    this.again = () => {
+    const again = () => {
       this.fit();
       this.run();
     };
-    this.go = () => this.run();
-    this.calm.addEventListener('change', this.again);
-    this.solid.addEventListener('change', this.again);
-    document.addEventListener('visibilitychange', this.go);
-    // while you scroll, the words have the machine to themselves: the scenery waits
+    for (const m of [this.calm, this.solid]) m.addEventListener('change', again);
+    document.addEventListener('visibilitychange', () => this.run());
     this.hold = 0;
-    this.rest = () => {
-      this.hold = performance.now() + 160;
-    };
-    document.addEventListener('scroll', this.rest, true);
-    this.ro = new ResizeObserver(() => this.fit());
-    this.ro.observe(root);
-    this.io = new IntersectionObserver((e) => {
-      this.seen = e[e.length - 1].isIntersecting;
-      this.run();
-    });
-    this.io.observe(root);
+    new ResizeObserver(() => this.fit()).observe(root);
   }
-  stop() {
-    clearTimeout(this.timer);
-    this.ro.disconnect();
-    this.io.disconnect();
-    this.calm.removeEventListener('change', this.again);
-    this.solid.removeEventListener('change', this.again);
-    document.removeEventListener('visibilitychange', this.go);
-    document.removeEventListener('scroll', this.rest, true);
+  // while you scroll, the words have the machine to themselves: the scenery waits
+  rest() {
+    this.hold = performance.now() + 160;
   }
   get moving() {
-    return this.alive && this.seen && !this.calm.matches && !document.hidden;
+    return this.alive && !this.calm.matches && !document.hidden;
   }
   // theme: the roles as numbers. A new one arrives cell by cell, from where the switch was pressed
   theme(R, from) {
@@ -173,7 +128,7 @@ export class Stage {
     if (!this.R) return;
     const W = this.root.clientWidth, H = this.root.clientHeight;
     if (!W || !H) return;
-    const z = +this.root.dataset.z || Math.max(1, Math.round(Math.min(W / 640, H / 380))),
+    const z = Math.max(1, Math.round(Math.min(W / 640, H / 380))),
       cols = Math.ceil(W / 8 / z),
       rows = Math.ceil(H / 16 / z);
     if (fresh || !this.S || this.S.cols !== cols || this.S.rows !== rows || this.z !== z) {
@@ -218,17 +173,6 @@ export class Stage {
       top = Math.min(H * .62, H - 330) + 46,
       side = clamp(W * .272, 392, 640),
       gap = Math.max(0, (W - 1244 - side) / 2);
-    if (wide && this.root.dataset.z && H < W * .45) {
-      return {
-        wide,
-        band: true,
-        cols,
-        rows,
-        left: { x: 0, w: Math.round(cols * .34), y: Math.round(h * .3) },
-        right: { x: Math.round(cols * .62), y: Math.round(h * .42) },
-        floor: h,
-      };
-    }
     return {
       wide,
       cols,
@@ -417,7 +361,7 @@ export class Stage {
     }
   }
   draw(all) {
-    const t0 = performance.now(), S = this.S, P = this.scene.inks(this.R, this.t, this.wake, this.dark), old = this.P;
+    const S = this.S, P = this.scene.inks(this.R, this.t, this.wake, this.dark), old = this.P;
     while (P.length < 64) P.push(P[0]);
     if (this.old) P.push(...this.old.slice(0, 64));
     const n = P.length, moved = new Uint8Array(n), pk = this.pk || (this.pk = new Uint32Array(128));
@@ -445,24 +389,16 @@ export class Stage {
       }
     }
     if (y1 >= 0) this.cx.putImageData(this.img, 0, 0, 0, y0 * 16, dw, (y1 - y0 + 1) * 16);
-    if (!this.panes.size && !this.root.querySelector('canvas[data-haze]')) {
-      this.cost = this.cost * .9 + (performance.now() - t0) * .1;
-      return;
-    }
     this.melt(P);
     for (const p of this.panes.values()) this.pane(p, all || !p.done, moved);
     const h = this.root.querySelector('canvas[data-haze]');
-    if (h) {
-      const q = this.bake.haze;
-      if (h.width !== cols || h.height !== rows * 2) {
-        h.width = cols;
-        h.height = rows * 2;
-        h.style.width = cols * 8 * this.z + 'px';
-        h.style.height = rows * 16 * this.z + 'px';
-      }
-      h.getContext('2d').putImageData(q.img, 0, 0);
+    if (h.width !== cols || h.height !== rows * 2) {
+      h.width = cols;
+      h.height = rows * 2;
+      h.style.width = cols * 8 * this.z + 'px';
+      h.style.height = rows * 16 * this.z + 'px';
     }
-    this.cost = this.cost * .9 + (performance.now() - t0) * .1;
+    h.getContext('2d').putImageData(this.bake.haze.img, 0, 0);
   }
   // soft: half blocks, blurred twice. A is the near light with shapes in it, C the wide glow that fills a pane
   mean(I, O, w, h, r) {
@@ -522,7 +458,7 @@ export class Stage {
     else A.set(B);
     this.mean(A, B, w, h, near * 3);
     this.mean(B, C, w, h, near * 3);
-    const R = this.R, s = this.solid.matches ? 0 : clamp((this.strength ?? R.WEB_GLASS) / 100, 0, 1), d = this.dark;
+    const R = this.R, s = this.solid.matches ? 0 : clamp(R.WEB_GLASS / 100, 0, 1), d = this.dark;
     // tint, how much light comes through, how much of it is the wide glow, how strong, how colourful
     this.level('clear', R.COLOR_PANEL, .06 + .9 * s, .35, d ? 1 + .9 * s : 1, 1.12);
     this.level('dense', R.COLOR_PANEL, .05 + .62 * s, .45, d ? 1 + .75 * s : 1, 1.12);
@@ -662,7 +598,6 @@ export class Stage {
         this.t += dt;
         this.wake += (this.want - this.wake) * Math.min(1, dt * .8);
         this.draw();
-        if (this.beat) this.beat(this.t);
         this.tick();
       }), 1000 / FPS - 8);
   }

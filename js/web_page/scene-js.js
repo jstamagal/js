@@ -107,16 +107,12 @@ SCENES.js = {
       }
     }
   },
-  draw(S, { wide, band, cols, rows, left, right, floor }) {
+  draw(S, { wide, cols, rows, left, right, floor }) {
     const H = rows * 2,
       parts = [],
       place = (l, x, y, kx, ky) =>
         this.letters[l].forEach((p) => parts.push(p.map(([a, b]) => [Math.round(a * kx + x), Math.round(b * ky + y)])));
-    if (band) {
-      const ky = (H - 9) / 60, kx = ky * 3.1, x = Math.round(cols * .5 - 24 * kx);
-      place('j', x, 3, kx, ky);
-      place('s', x + 24 * kx, 3 + 14 * ky, kx, ky);
-    } else if (wide) {
+    if (wide) {
       const w = cols - right.x - 2, ky = (H - 10) / 62;
       place('j', Math.max(1, left.w * .06), H - 4 - 60 * ky, left.w * .92 / 20, ky);
       place('s', right.x + 1, H - 4 - 45 * ky * 1.02, w / 25, ky * 1.02);

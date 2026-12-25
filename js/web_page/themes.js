@@ -72,5 +72,4 @@ export function themes({ web, js, roles }) {
 }
 export const dress = (root, R) => {
   for (const [k, v] of Object.entries(R)) if (Array.isArray(v)) root.style.setProperty('--' + k, `rgb(${v})`);
-  root.dataset.tone = lumi(...R.COLOR_BACKGROUND) < .2 ? 'dark' : 'light';
 };

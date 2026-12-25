@@ -252,32 +252,21 @@ root.append(away, left, right, tab, look, session, looks, menu, folder, cmds, fo
 // ---- the drawing behind it. It moves while js works, and only then
 let all = new Map(), worn = null;
 const stage = new Stage(root);
-stage.alive = false;
 const sized = new ResizeObserver(() => {
   root.style.setProperty('--say', form.offsetHeight + 'px');
   stage.sync();
 });
 for (const p of root.querySelectorAll('.pane')) sized.observe(p);
-function wear(name, at) {
-  const R = all.get(name) || all.get('exit');
-  if (!R) return;
-  if (worn !== R) {
-    worn = R;
-    dress(root, R);
-    document.documentElement.style.background = root.style.getPropertyValue('--COLOR_BACKGROUND');
-    store('worn', JSON.stringify(R));
-    stage.strength = R.WEB_GLASS;
-    stage.theme(R, at);
-  }
+function wear(R, at) {
+  if (!R?.COLOR_BACKGROUND || worn === R) return;
+  worn = R;
+  dress(root, R);
+  document.documentElement.style.background = root.style.getPropertyValue('--COLOR_BACKGROUND');
+  store('worn', JSON.stringify(R));
+  stage.theme(R, at);
 }
 try {
-  const R = JSON.parse(store('worn'));
-  if (R?.COLOR_BACKGROUND) {
-    worn = R;
-    dress(root, R);
-    stage.strength = R.WEB_GLASS;
-    stage.theme(R);
-  }
+  wear(JSON.parse(store('worn')));
 } catch {}
 document.fonts?.ready.then(() => stage.fit());
 const thin = matchMedia('(max-width:759px),(max-height:560px)');
@@ -305,7 +294,6 @@ const talk = new Talk(box, {
   waiting: (c) => waiting.filter((w) => w.chat === c.id),
 });
 // the scenery rests while you scroll, but not while the talk follows its own end
-document.removeEventListener('scroll', stage.rest, true);
 document.addEventListener('scroll', () => {
   if (!talk.stick) stage.rest();
 }, true);
@@ -1230,7 +1218,7 @@ const swap = (name, e) => {
   const r = e.currentTarget.getBoundingClientRect();
   S.look = name;
   store('look', name);
-  wear(name, [(r.x + r.width / 2) / innerWidth, (r.y + r.height / 2) / innerHeight]);
+  wear(all.get(name), [(r.x + r.width / 2) / innerWidth, (r.y + r.height / 2) / innerHeight]);
   paint();
 };
 const lookButton = (n) =>
@@ -1499,7 +1487,7 @@ thin.addEventListener('change', shape);
 fetch('/themes').then((r) => r.json()).then((t) => {
   all = themes(t);
   if (!all.has(S.look)) S.look = 'exit';
-  wear(S.look);
+  wear(all.get(S.look));
   paint();
 }).catch(() => {});
 shape();

@@ -87,12 +87,12 @@ SCENES.dusk = {
       x += w + (r() < .35 ? 1 : 0);
     }
   },
-  draw(S, { wide, band, cols, rows, left, right, floor }) {
+  draw(S, { wide, cols, rows, left, right, floor }) {
     const P = new Paint(S),
       H = rows * 2,
       k = wide ? clamp((H - right.y) / 24.5, .5, 1.5) : .8,
       R = wide ? Math.round(Math.min(8 * k, left.w * .42)) : 6,
-      hz = wide ? Math.max(H - Math.round(16.5 * k), band ? 0 : Math.min(left.y + R + 2, H - 6)) & ~1 : floor - 1 & ~1,
+      hz = wide ? Math.max(H - Math.round(16.5 * k), Math.min(left.y + R + 2, H - 6)) & ~1 : floor - 1 & ~1,
       sx = wide ? Math.round(left.w * .5) : Math.round(cols * .68),
       sy = hz - Math.round(2 * k),
       r = rnd(11);
