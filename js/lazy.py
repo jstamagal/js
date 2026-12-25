@@ -103,17 +103,18 @@ def _then(change):
     return loaded_by
 
 
-def _given(library: str, by: str = "", **others):
+def _given(library: str, by: str = "", loading: bool = False, **others):
     """Gives the module ``others`` for what it imports by those names from
     ``library``, or the module ``by`` for ``library``, by builtins of its own:
-    no other module sees them."""
+    no other module sees them. With ``loading`` only until the module has run:
+    what its functions use then is ``library``."""
     made = {}
 
     def loaded_by(loader) -> None:
-        run = loader.exec_module
+        run, over = loader.exec_module, False
 
         def import_(name, globals=None, locals=None, names=None, level=0):
-            if name != library:
+            if name != library or over:
                 return builtins.__import__(name, globals, locals, names, level)
             if by:
                 return import_module(by)
@@ -127,8 +128,12 @@ def _given(library: str, by: str = "", **others):
             return made[whole]
 
         def exec_module(module):
+            nonlocal over
             module.__builtins__ = {**vars(builtins), "__import__": import_}
             run(module)
+            over = loading
+            if over and True in made and vars(module).get(library) is made[True]:
+                setattr(module, library, sys.modules[library])
 
         loader.exec_module = exec_module
 
@@ -136,10 +141,11 @@ def _given(library: str, by: str = "", **others):
 
 
 class _Pattern:
-    """A regex that is compiled when it is first used."""
+    """A regex that is compiled when it is first used, and only then says what
+    is wrong with it."""
 
-    def __init__(self, *given) -> None:
-        self._given = given
+    def __init__(self, pattern, flags=0) -> None:
+        self._given = pattern, flags
 
     def __getattr__(self, name):
         import re
@@ -326,7 +332,7 @@ def patch_dataclasses(dataclasses) -> None:
 
 # The libraries a start loads that take long over what no run of js needs, and
 # what is changed as each loads.
-_LATE_PATTERNS = _given("re", compile=_Pattern)
+_LATE_PATTERNS = _given("re", loading=True, compile=_Pattern)
 _PLAIN_MODELS = _given("pydantic", by="js.plain_models")
 _LIBRARIES = {
     "ai.providers.base": _then(_all_providers),
