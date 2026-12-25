@@ -42,6 +42,7 @@ from .repl_state import Outcome, ReplState
 from .session_catalog import append_title, session_title
 from .subagent_windows import SubagentWindow
 from .toolkit import task_jobs
+from .toolkit.terminal import close_terminal_sessions
 
 
 async def _name_auto(state: ReplState, cfg: Config) -> str | None:
@@ -231,6 +232,7 @@ def _cmd_new(arg: str, state: ReplState, cfg: Config) -> str | None:
     state.messages = []
     task_jobs.forget(runtime.T.STOCK_CONTEXT.task_owner)
     compaction.history_rewritten(runtime.T.STOCK_CONTEXT)
+    close_terminal_sessions(runtime.T.STOCK_CONTEXT)
     if cfg.session_file == Path(os.devnull):
         turn_surface.forget_unsaved()
         msgs.say(msgs.WIPE_NOTHING)

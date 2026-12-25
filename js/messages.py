@@ -891,11 +891,12 @@ CMD_STATS = Message("Show this run's summary (tool calls, time, tokens and dolla
 CMD_COPY = Message("Copy the last answer, or the one N back, to the clipboard as plain text.")
 CMD_VIEW = Message("Open the last answer, or the one N back, in the editor without sending anything.")
 CMD_NAME = Message("Pin a title on this session, or print the one it has. /name auto has the tiny role write one from the whole chat.")
-CMD_JOBS = Message("List the running jobs with the ids /cancel takes, then the tree of subagents. stop, pause or "
+CMD_JOBS = Message("List the running jobs and the programs in the agent's terminals, with the ids /cancel takes, "
+                   "then the tree of subagents. stop, pause or "
                    "resume HANDLE acts on one; send HANDLE TEXT messages it; restart [HANDLE] reruns "
                    "interrupted ones; open [HANDLE] shows its window, or the agents pane; new AGENT TASK "
                    "starts one in the background.")
-CMD_CANCEL = Message("Cancel the active turn, or the job with that id (/jobs lists them). /cancel queued "
+CMD_CANCEL = Message("Cancel the active turn, or the job or terminal program with that id (/jobs lists them). /cancel queued "
                      "drops the prompts queued behind the active turn and the lines typed to steer it; "
                      "the turn goes on.")
 CMD_AGENT = Message("Show this window's agent. /agent NAME goes on with the same chat with that agent: its "

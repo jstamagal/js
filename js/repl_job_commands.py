@@ -1,24 +1,29 @@
-"""The REPL's job commands: /jobs over the supervisor's jobs and the main
-agent's subagent tree, and /cancel over the jobs and the prompts queued behind
-the turn."""
+"""The REPL's job commands: /jobs over the supervisor's jobs, the programs in
+the main agent's terminals and its subagent tree, and /cancel over the jobs,
+those programs and the prompts queued behind the turn."""
 
 from __future__ import annotations
+
+import asyncio
 
 from . import agents_view, board, messages as msgs, runtime, supervisor
 from .agents_view import AgentsView
 from .config import Config
 from .repl_state import Outcome, ReplState
-from .toolkit import ToolContext, subagents, task_jobs, task_tree
+from .toolkit import ToolContext, subagents, task_jobs, task_tree, terminal
 
 
 def _list_jobs() -> None:
     sup = supervisor.get_current()
     jobs = sup.jobs() if sup is not None else []
     tasks = task_jobs.jobs(runtime.T.STOCK_CONTEXT.task_owner)
-    if not jobs and not tasks:
+    terminals = runtime.T.STOCK_CONTEXT.terminal_sessions
+    if not jobs and not tasks and not terminals:
         msgs.say(msgs.NO_JOBS)
     for j in jobs:
         msgs.say(msgs.JOB_ROW, id=j.id, kind=j.kind, label=f"  {j.label}" if j.label else "")
+    for name, session in sorted(terminals.items()):
+        msgs.say(msgs.JOB_ROW, id=name, kind="ptyd", label=f"  {session.command}")
     if tasks:
         msgs.say(msgs.AGENTS_TREE, tree=task_tree.listing(tasks))
 
@@ -39,9 +44,11 @@ def _cmd_cancel(arg: str, state: ReplState, cfg: Config) -> Outcome:
     if arg:
         if task_jobs.find_worker(arg, runtime.T.STOCK_CONTEXT.task_owner)[0] is not None:
             return _cmd_jobs(f"stop {arg}", state, cfg)
+        targets = [j for j in sup.jobs() if str(j.id) == arg]
+        if not targets and arg in runtime.T.STOCK_CONTEXT.terminal_sessions:
+            return _stop_terminal(arg)
         if not arg.isdigit():
             return msgs.USAGE.said(usage="/cancel [id | queued]. Bare cancels the active turn.")
-        targets = [j for j in sup.jobs() if j.id == int(arg)]
     else:
         targets = sup.jobs("turn")
     if not targets:
@@ -55,6 +62,11 @@ def _cmd_cancel(arg: str, state: ReplState, cfg: Config) -> Outcome:
     ids = ", ".join(f"[{j.id}] {j.kind}" for j in targets)
     msgs.say(msgs.CANCELLING, jobs=ids)
     return None
+
+
+async def _stop_terminal(session: str) -> None:
+    said = await asyncio.to_thread(terminal.ptyd, "stop", session=session, context=runtime.T.STOCK_CONTEXT)
+    msgs.say(msgs.AGENTS_TREE, tree=said)
 
 
 def _main_context(state: ReplState) -> ToolContext:

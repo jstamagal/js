@@ -397,7 +397,7 @@ waited-on job is one, labelled with its handle.
 the one that started it, grouped by the state of the main agent's own
 workers, with keys and `/jobs` ops to open a window, message, pause,
 resume and stop any of them by handle (user guide, "The agents view").
-`/jobs` prints the tree under the running jobs.
+`/jobs` prints the tree under the running jobs and terminal programs.
 
 **Results.** The REPL's main agent and `-p` runs can receive unread job
 results in a `<js-reminder>` after the tree summary. Each result is capped
