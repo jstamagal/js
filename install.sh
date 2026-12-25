@@ -450,7 +450,8 @@ for rc in "$HOME/.bashrc" "$HOME/.zshrc" "$HOME/.profile"; do
     [ -f "$rc" ] || : > "$rc"
     grep -qF "$TOOLS/env.sh" "$rc" && continue
     # The first line, ahead of any "stop here when not interactive" guard.
-    { echo "$line"; cat "$rc"; } > "$rc.js-new" && cat "$rc.js-new" > "$rc" && rm -f "$rc.js-new"
+    { echo "$line"; cat "$rc"; } > "$rc.js-new" && cat "$rc.js-new" > "$rc" && rm -f "$rc.js-new" &&
+        say "Added a line to ~/${rc##*/} so that new terminals find js."
 done
 . "$TOOLS/env.sh"
 
