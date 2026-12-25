@@ -488,9 +488,15 @@ def _read_only_covers(rows: list[_Row], covers: list[str]) -> list[_Row]:
 # empty and writable, and what it writes there is gone with it; nothing else in
 # the jail's home takes a write (`_refuse_lost`).
 _PROGRAM_DIRS = (
-    ".android", ".bun", ".bundle", ".cabal", ".cache", ".cargo", ".claude", ".codex", ".conda", ".config", ".cpan",
-    ".deno", ".docker", ".dotnet", ".gem", ".ghcup", ".gradle", ".hex", ".ipython", ".ivy2", ".java", ".julia", ".local",
-    ".m2", ".mix", ".mozilla", ".npm", ".nuget", ".opam", ".pki", ".pub-cache", ".sbt", ".stack", ".swiftpm", ".yarn", "go",
+    ".android", ".ansible", ".arduino15", ".aspnet", ".azure", ".bun", ".bundle", ".cabal", ".cache", ".cargo", ".ccache",
+    ".claude", ".clojure", ".cmake", ".codex", ".composer", ".conan2", ".conda", ".config", ".cpan", ".cpanm", ".cursor",
+    ".dart-tool", ".dartServer", ".dbus", ".deno", ".docker", ".dotnet", ".elan", ".electron-gyp", ".emacs.d", ".expo",
+    ".fontconfig", ".foundry", ".gem", ".gemini", ".ghcup", ".gitlibs", ".gnupg", ".gradle", ".helm", ".hex", ".ipython",
+    ".ivy2", ".java", ".julia", ".jupyter", ".keras", ".konan", ".kube", ".lein", ".local", ".luarocks", ".m2", ".minikube",
+    ".mix", ".mozilla", ".nimble", ".node-gyp", ".npm", ".nuget", ".nv", ".nvm", ".ollama", ".opam", ".parallel", ".pki",
+    ".platformio", ".pm2", ".pnpm-store", ".pub-cache", ".pulumi", ".pyenv", ".rbenv", ".rustup", ".sbt", ".sdkman",
+    ".stack", ".swiftpm", ".templateengine", ".terraform.d", ".texlive", ".texlive2023", ".texlive2024", ".texlive2025",
+    ".texlive2026", ".thunderbird", ".vagrant.d", ".vim", ".volta", ".vscode", ".wine", ".yarn", "go",
 )
 
 
@@ -499,7 +505,8 @@ def _program_dirs(home: str) -> tuple[list[_Row], tuple[str, ...]]:
     """The rows that make `_PROGRAM_DIRS` in ``home``, and the trees of the jail
     whose files need not outlive a command."""
     made = [f"{home}/{name}" for name in _PROGRAM_DIRS]
-    return [("--dir", path) for path in made], _trees([*made, "/run/user"])
+    # gpg warns of a home others can read.
+    return [("--perms", "0700", "--dir", path) for path in made], _trees([*made, "/run/user"])
 
 
 def _refuse_lost(rows: list[_Row], home: str) -> list[_Row]:
@@ -812,6 +819,7 @@ class Jail:
     unhidden: tuple[str, ...] = ()
     # What a `JAIL_HIDE` entry named when it was a link in DIR (`_linked_hides`).
     linked: tuple[str, ...] = ()
+    guard_file: str = ""                # `_SOCKET_GUARD` compiled; `js.jailed_git` runs none
     # The first process of the jail's pid namespace, and that namespace with the
     # user namespace it is in, open (`hold`). Without one each command has
     # the host's processes around it.
@@ -1075,7 +1083,7 @@ class Jail:
             script += f" 8</proc/{self.init}/ns/user 9</proc/{self.init}/ns/pid"
         prefix = ["/bin/sh", "-c", script, "sh"] if script != 'exec "$@"' else []
         deny, allow = ([], []) if read_only else self._socket_paths(layout, extra_rw)
-        guard = [sys.executable, "-I", "-S", "-c", _SOCKET_GUARD, *(["--tty"] if tty else []),
+        guard = [sys.executable, "-I", "-S", self.guard_file, *(["--tty"] if tty else []),
                  *deny, "--allow", *allow]
         return [*prefix, *out, "--", *guard, "--", *argv]
 
@@ -1601,6 +1609,9 @@ def enter(directory: Path | str, *, setting: object = (), hide: object = None,
     `JAIL_HIDE` (``hide``; None is the stock list), and any
     ``added`` binds restored from a live workspace."""
     global ACTIVE
+    import marshal
+    from importlib.util import MAGIC_NUMBER
+
     root = real_path(Path(directory).expanduser())
     if not root.is_dir():
         raise JailError(msgs.JAIL_SETTING_C_TARGET_IS_NOT_A_DIRECTORY.format(directory=directory))
@@ -1622,6 +1633,9 @@ def enter(directory: Path | str, *, setting: object = (), hide: object = None,
         raise JailError(msgs.JAIL_SETTING_C_IS_INSIDE_A_PATH_HIDDEN_IN.format(directory=directory, inside=inside))
     jail.tmp.mkdir()
     jail.js_tmp.mkdir()
+    guard = private / "guard.pyc"
+    guard.write_bytes(MAGIC_NUMBER + bytes(12) + marshal.dumps(compile(_SOCKET_GUARD, "guard", "exec")))
+    jail.guard_file = str(guard)
     jail.guard()
     failure = jail.hold(setting=setting, hide=hide)
     if failure is not None:
