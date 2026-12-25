@@ -922,7 +922,7 @@ def test_a_turn_stores_the_reply_blocks_on_its_assistant_message(monkeypatch, tm
         return model_client.ModelStreamResult(
             text="done", tool_calls=[], reasoning="x",
             usage=ai.types.usage.Usage(input_tokens=1, output_tokens=1), finish_reason="stop",
-            assistant_message=history_record.with_reasoning_blocks(ai.assistant_message("done"), blocks),
+            assistant_message=ai.assistant_message("done"),
             reasoning_blocks=blocks,
         )
 
@@ -980,7 +980,7 @@ def test_blocks_go_back_only_to_the_model_that_wrote_them(monkeypatch, tmp_path)
         return model_client.ModelStreamResult(
             text="done", tool_calls=[], reasoning="x",
             usage=ai.types.usage.Usage(input_tokens=1, output_tokens=1), finish_reason="stop",
-            assistant_message=history_record.with_reasoning_blocks(ai.assistant_message("done"), blocks),
+            assistant_message=ai.assistant_message("done"),
             reasoning_blocks=blocks,
         )
 

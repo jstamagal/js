@@ -377,14 +377,15 @@ class _Transcript:
         held = len(self.replay)
         dropped = memory.rewrite_history(self.replay, marker)
         if dropped is not None:
-            for light in dropped:
-                number = light.get("_entry")
+            numbers = [light["_entry"] for light in dropped if "_entry" in light]
+            for number in numbers:
                 self.entries.pop(number, None)
+                self.taken_out.add(number)
+            for light in dropped:
                 self.turns -= light.get("_turn", False)
                 self.typed -= light.get("_typed", False)
-                self.taken_out.add(number)
-            if dropped:
-                self._cut(min(light.get("_entry", self.count) for light in dropped))
+            if numbers:
+                self._cut(min(numbers))
             if dropped or len(self.replay) != held:
                 self.call_ids = {call_id for light in self.replay for call_id in memory.tool_call_ids(light)}
         if (agent := memory.recorded_agent(marker)) is not None:

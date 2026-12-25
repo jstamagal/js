@@ -19,6 +19,8 @@ reasoning can no longer be replayed.
 
 from __future__ import annotations
 
+import functools
+import itertools
 import json
 import re
 from collections.abc import Sequence
@@ -27,6 +29,7 @@ from typing import TYPE_CHECKING, Any
 
 import ai
 import ai.types.messages
+import pydantic
 
 # reasoning imports only after settings, which tool_args loads.
 from . import media, message_times, reasoning, routing, snippets, tool_args
@@ -53,13 +56,6 @@ def valid_reasoning_blocks(blocks: Any) -> list[dict[str, Any]] | None:
     valid = isinstance(blocks, list) and all(
         isinstance(b, dict) and b.get("type") in _REASONING_BLOCK_TYPES for b in blocks)
     return blocks if valid and blocks else None
-
-
-def with_reasoning_blocks(message: ai.messages.Message, blocks: list[dict[str, Any]]) -> ai.messages.Message:
-    """``message`` carrying ``blocks`` for a later request to send back."""
-    metadata = dict(getattr(message, "provider_metadata", None) or {})
-    metadata[JS_METADATA_KEY] = {**dict(metadata.get(JS_METADATA_KEY) or {}), "reasoning_blocks": blocks}
-    return message.model_copy(update={"provider_metadata": metadata})
 
 
 # What an assistant record keeps only for the provider and model it came from:
@@ -210,7 +206,7 @@ def _reply_parts(msg: dict) -> list[Any] | None:
             thought = next(next_thought)
             part = ai.thinking(thought["text"], provider_metadata=thought.get("provider_metadata"))
         elif item == "tool_call":
-            part = _tool_call_part(next(next_call))
+            part = ai.types.messages.ToolCallPart(**_tool_call_part(next(next_call)))
         else:
             part = ai.types.messages.TextPart(text=content[position:position + item])
             position += item
@@ -218,13 +214,21 @@ def _reply_parts(msg: dict) -> list[Any] | None:
     return parts
 
 
-def _tool_call_part(tc: dict) -> ai.types.messages.ToolCallPart:
+# Ids for the messages and parts sent: no provider is told them, and the SDK's
+# own cost more to draw than a text part to make.
+_ids = map("js_{}".format, itertools.count())
+
+
+def _tool_call_part(tc: dict) -> dict[str, Any]:
     fn = tc.get("function", {})
-    return ai.types.messages.ToolCallPart(
-        tool_call_id=tc.get("id", ""),
-        tool_name=fn.get("name", ""),
-        tool_args=tool_args.sdk_safe_tool_args(fn.get("arguments", "")),
-    )
+    return {"kind": "tool_call", "id": next(_ids), "tool_call_id": tc.get("id", ""), "tool_name": fn.get("name", ""),
+            "tool_args": tool_args.sdk_safe_tool_args(fn.get("arguments", ""))}
+
+
+@functools.cache
+def _messages_type() -> pydantic.TypeAdapter[list[ai.messages.Message]]:
+    """Makes messages and their parts of dicts, at under half of what each costs made alone."""
+    return pydantic.TypeAdapter(list[ai.messages.Message])
 
 
 def _file_parts(record: dict, vision: bool) -> list[ai.types.messages.FilePart]:
@@ -324,7 +328,7 @@ def history_to_ai_messages(
     keeps matching past an image.
     """
     preserve_reasoning = routing.resolve_wire(provider_id).chat_completions
-    out: list[ai.messages.Message] = []
+    out: list[ai.messages.Message | dict[str, Any]] = []
     if system:
         out.append(ai.system_message(system))
     batch_media: list[ai.messages.Message] = []
@@ -341,7 +345,7 @@ def history_to_ai_messages(
             content = _told_of_media(msg.get("content", ""), msg, vision)
             files = _file_parts(msg, vision)
             if isinstance(content, str) and not files:
-                out.append(ai.user_message(content))
+                out.append({"role": "user", "id": next(_ids), "parts": [{"kind": "text", "id": next(_ids), "text": content}]})
             else:
                 out.append(ai.user_message(*(_coerce_parts(content) if content else []), *files))
         elif role == "assistant":
@@ -352,42 +356,34 @@ def history_to_ai_messages(
                 parts = []
                 reasoning_text = msg.get("reasoning_content")
                 if reasoning_text and (preserve_reasoning or calls):
-                    parts.append(ai.thinking(str(reasoning_text)))
+                    parts.append({"kind": "reasoning", "id": next(_ids), "text": str(reasoning_text)})
                 if content := said(msg):
-                    parts.extend(_coerce_parts(content))
-                parts.extend(_tool_call_part(tc) for tc in calls)
-            if not calls and not any(isinstance(part, ai.types.messages.TextPart) and part.text
-                                     for part in parts):
+                    parts.extend([{"kind": "text", "id": next(_ids), "text": content}] if isinstance(content, str)
+                                 else _coerce_parts(content))
+                parts.extend(map(_tool_call_part, calls))
+            if not calls and not any(part["text"] if isinstance(part, dict) and part["kind"] == "text"
+                                     else isinstance(part, ai.types.messages.TextPart) and part.text for part in parts):
                 # A reply cancelled while it was still thinking holds only
                 # reasoning. Providers refuse an assistant message with no
                 # content and no tool calls (llama.cpp: "Assistant message must
                 # contain either 'content' or 'tool_calls'"), so it is not sent.
                 continue
-            assistant = ai.assistant_message(*parts)
-            provider_metadata = msg.get("provider_metadata")
-            if isinstance(provider_metadata, dict):
-                # The record's top-level reasoning_blocks is the one copy js
-                # replays; a js entry here is never read.
-                provider_metadata = {k: v for k, v in provider_metadata.items() if k != JS_METADATA_KEY}
-                if provider_metadata:
-                    assistant = assistant.model_copy(update={"provider_metadata": provider_metadata})
+            metadata = msg.get("provider_metadata")
+            # The record's top-level reasoning_blocks is the one copy js
+            # replays; a js entry here is never read.
+            metadata = ({k: v for k, v in metadata.items() if k != JS_METADATA_KEY} if isinstance(metadata, dict) else {})
             # Claude's thinking blocks are signed: they go back only to the
             # provider and model that wrote them, as signed reasoning parts do.
-            blocks = valid_reasoning_blocks(msg.get("reasoning_blocks"))
-            if blocks is not None and own:
-                assistant = with_reasoning_blocks(assistant, blocks)
-            out.append(assistant)
+            if own and (blocks := valid_reasoning_blocks(msg.get("reasoning_blocks"))) is not None:
+                metadata[JS_METADATA_KEY] = {"reasoning_blocks": blocks}
+            out.append({"role": "assistant", "id": next(_ids), "parts": parts, "provider_metadata": metadata or None})
         elif role == "tool":
             content = _told_of_media(msg.get("content"), msg, vision)
-            is_error = isinstance(content, str) and _command_error(str(msg.get("name", "")), content)
-            out.append(
-                ai.tool_message(
-                    tool_call_id=msg.get("tool_call_id", ""),
-                    tool_name=msg.get("name", ""),
-                    result=content,
-                    is_error=is_error,
-                )
-            )
+            name = msg.get("name", "")
+            is_error = isinstance(content, str) and content.startswith("ERROR") and _command_error(str(name), content)
+            out.append({"role": "tool", "id": next(_ids), "parts": [
+                {"kind": "tool_result", "id": next(_ids), "tool_call_id": msg.get("tool_call_id", ""), "tool_name": name,
+                 "result": content, "result_kind": "error" if is_error else "json"}]})
             files = _file_parts(msg, vision)
             if files:
                 label = media_label(str(msg.get("tool_call_id", "")), str(content or ""))
@@ -396,7 +392,7 @@ def history_to_ai_messages(
             raise ValueError(f"unsupported history role: {role!r}")
 
     out.extend(batch_media)
-    return out
+    return _messages_type().validate_python(out)
 
 
 def drop_signed_reasoning(messages: list[dict], start: int = 0) -> int:

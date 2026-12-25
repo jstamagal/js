@@ -339,10 +339,11 @@ def test_a_json_heavy_result_weighs_the_same_in_the_trigger_the_tail_and_the_sav
     one_result = tokens.current_context_tokens(messages=messages[-2:])[0]
     assert one_result > len(json.dumps(messages[-2:])) / 4 * 1.5  # the two counts differ here
 
-    cfg = config(tmp_path, {"COMPACTION_MIN_SAVINGS_TOKENS": 1})
     for results in (1, 2, 3):
-        selection = compaction._summary_selection(cfg, messages, tokens, tail_tokens=results * one_result)
-        tail = messages[selection.keep_from:]
-        assert len(tail) == 2 * results
-        assert tokens.current_context_tokens(messages=tail)[0] == selection.tail_est <= results * one_result
-        assert selection.original_est == counted
+        kept = tokens.current_context_tokens(messages=messages[-2 * results:])[0]
+        assert kept <= results * one_result
+        for least in (counted - kept, counted - kept + 1):
+            cfg = config(tmp_path, {"COMPACTION_MIN_SAVINGS_TOKENS": least})
+            selection = compaction._summary_selection(cfg, messages, tokens, tail_tokens=results * one_result)
+            assert selection.keep_from == len(messages) - 2 * results
+            assert (selection.skipped is None) == (least <= counted - kept)

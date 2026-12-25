@@ -19,7 +19,6 @@ from turn_driver import config, reply
 from js import (
     compaction_summary,
     context_window,
-    history_record,
     microcompact,
     model_client,
     model_metadata,
@@ -490,8 +489,7 @@ def test_a_cut_off_tool_call_keeps_no_thinking_blocks(monkeypatch, tmp_path):
     blocks = [{"type": "thinking", "thinking": "plan", "signature": "sig"}]
     dangling = [ModelToolCall(id="c1", name="write", arguments='{"file_path": "a.txt", "content": "unfin')]
     cut = _cut("", dangling)
-    cut = replace(cut, reasoning_blocks=blocks,
-                  assistant_message=history_record.with_reasoning_blocks(cut.assistant_message, blocks))
+    cut = replace(cut, reasoning_blocks=blocks)
     _scripted_model(monkeypatch, [cut, _done("smaller pieces")])
     messages = [{"role": "user", "content": "go"}]
 

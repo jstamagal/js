@@ -6,7 +6,7 @@ import random
 
 import pytest
 
-from js import memory
+from js import memory, session_store, session_text
 
 
 class _Chat:
@@ -61,7 +61,11 @@ def _healed(messages):
 
 
 @pytest.mark.parametrize("seed", range(30))
-def test_the_saved_history_replays_to_the_live_one(tmp_path, seed):
+def test_the_saved_history_replays_to_the_live_one(tmp_path, monkeypatch, seed):
+    # Every chat is one long enough for its text to be gone on from.
+    monkeypatch.setattr(session_text, "_LONG", 0)
+    monkeypatch.setattr(session_text, "_COMPARED", 1 + seed % 8)
+    monkeypatch.setattr(session_text, "_index", lambda *_: None)    # it reads the whole chat again
     path = tmp_path / "chat" / "session.jsonl"
     path.parent.mkdir()
     chat = _Chat(path, seed)
@@ -69,6 +73,11 @@ def test_the_saved_history_replays_to_the_live_one(tmp_path, seed):
         chat.random.choice([chat.turn, chat.turn, chat.turn, chat.abort, chat.edit, chat.heal, chat.compact,
                             chat.reopen, chat.forget])()
         memory.persist_messages(path, chat.live)
+        if chat.random.random() < .4:
+            session_text._parsed.clear()    # as in the next js
+        if path.exists():
+            session_text.refresh(path)
+            assert session_store.text_path(path).read_bytes() == session_text.parse(path).text()
         live = _healed(chat.live)
         assert _healed(memory.load_replay_messages(path)) == live
         # The transcript holds at least every message the history does.
