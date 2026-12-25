@@ -113,8 +113,8 @@ class SubagentWindow(_Launched):
         # The agent the next line is for, and starts when none ran here yet.
         self.agent = launch["agent"] if launch is not None else agent
         super().__init__("", parent)
-        # Lines typed while a turn runs, delivered at its next tool boundary.
-        self.inbox: list[str] = []
+        # Lines typed while a turn runs, delivered at its next tool boundary: each as typed and as sent.
+        self.inbox: list[tuple[str, str]] = []
         # The child's ToolContext, for the status bar.
         self.context: Any = None
         # What runs in the window now: the subagent's task, or a turn typed after it.
@@ -202,14 +202,14 @@ class SubagentWindow(_Launched):
 
     def steer(self) -> dict | None:
         """The lines typed since the last model call, as one user message in the turn that runs."""
-        text = self._typed()
+        text = self._waited()[1]
         return {"role": "user", "content": text, "steered": True} if text else None
 
-    def _typed(self) -> str:
-        """The lines that waited, as one text; none waits any more."""
-        text = "\n".join(self.inbox)
+    def _waited(self) -> tuple[str, str]:
+        """The lines that waited, as one text, as typed and as sent; none waits any more."""
+        typed, sent = ("\n".join(lines) for lines in zip(*self.inbox)) if self.inbox else ("", "")
         self.inbox.clear()
-        return text
+        return typed, sent
 
     def finished(self, resume: Callable[[str], Awaitable[None]], outcome: str = OK, *,
                  chat: Conversation | None = None) -> None:
@@ -222,7 +222,7 @@ class SubagentWindow(_Launched):
 
     def _resume_or_settle(self) -> None:
         if self.inbox:
-            self._start(self._typed())
+            self._start(self._waited()[1])
         else:
             self._owner.settle(self)
 
@@ -330,29 +330,30 @@ class SubagentWindow(_Launched):
                 self.task = None
                 self._resume_or_settle()
 
-    def send(self, text: str) -> None:
-        """A line typed in the window: queued while a turn runs, else a new
-        turn, or the subagent it launches when none ran here yet."""
+    def send(self, typed: str, sent: str) -> None:
+        """A line typed in the window, which its agent gets as ``sent``
+        (`skills.user_message`): queued while a turn runs, else a new turn, or
+        the subagent it launches when none ran here yet."""
         if self.benchmark:
             with self.writing():
                 msgs.say(msgs.WINDOW_BENCH_INPUT, agent=self.agent)
             return
         if self.busy():
-            self.inbox.append(text)
+            self.inbox.append((typed, sent))
             if self.context is not None:
                 self.context.stops.wake()
             with self.writing():
                 msgs.say(msgs.WINDOW_QUEUED, agent=self.agent)
             return
         if self._resume is None:
-            self.task_text = text
+            self.task_text = typed
             self.task = self._owner.supervisor.spawn(
-                self._launch(text), kind="subagent", label=f"window {self.number}").task
+                self._launch(typed, sent), kind="subagent", label=f"window {self.number}").task
             return
-        self._start(text)
+        self._start(sent)
 
-    async def _launch(self, text: str) -> None:
-        """Run ``text`` as a task for this window's agent, from the main
+    async def _launch(self, typed: str, sent: str) -> None:
+        """Run ``sent`` as a task for this window's agent, from the main
         conversation, its subagent drawing here. The subagents it launches
         in turn open windows of their own."""
         adopted: list[dict] = []
@@ -368,7 +369,7 @@ class SubagentWindow(_Launched):
         try:
             with self.writing():
                 # The operator picked this window's agent: any agent runs here.
-                result = await subagents.task_async(tasks=[text], agent_id=self.agent,
+                result = await subagents.task_async(tasks=[sent], labels=[typed], agent_id=self.agent,
                                                     context=self._owner.parent_context(), any_agent=True,
                                                     **({"model_route": self.picked_route} if self.picked_route else {}))
                 if not adopted:
@@ -395,7 +396,7 @@ class SubagentWindow(_Launched):
                     except Exception as exc:  # noqa: BLE001 - shown in its window like a REPL turn's
                         outcome = ERROR
                         msgs.warn(msgs.FAILED, error=f"{type(exc).__name__}: {exc}")
-                text = self._typed()
+                text = self._waited()[1]
         finally:
             self.ended, self.outcome = time.monotonic(), outcome
             if self.task is asyncio.current_task():
@@ -405,7 +406,7 @@ class SubagentWindow(_Launched):
     def cancel(self) -> bool:
         """Cancel what runs in the window and give its queued lines back;
         False when nothing ran and nothing was queued."""
-        typed = self._typed()
+        typed = self._waited()[0]
         if self.busy():
             if not self.benchmark or not self.task.cancelling():
                 self.task.cancel()

@@ -1192,10 +1192,15 @@ class Repl:
                 if not self._command(text, None):
                     self.turns.send(line)
             else:
+                sent = None
                 with screen.writing(shown.pane):
-                    handled = self._command(text, shown)
-                if not handled:
-                    shown.send(text)
+                    try:
+                        if not self._command(text, shown):
+                            sent = skills.user_message(text, repl_state.disabled_skills(self.state))
+                    except skills.SkillInvocationError as error:
+                        msgs.say(msgs.FAILED, error=error)
+                if sent is not None:
+                    shown.send(text, sent)
         except snippets.SnippetError as error:
             self._fail(error)
         if not self.state.running and self._failure is None:

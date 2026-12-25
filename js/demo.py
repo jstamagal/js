@@ -972,7 +972,7 @@ class DemoWindow:
     def cancel(self) -> bool:
         return False
 
-    def send(self, text: str) -> None:
+    def send(self, text: str, _sent: str) -> None:
         """A line typed in the window, on the loop: `q` closes it; group
         names show those groups, drawn off the loop."""
         words = text.split()

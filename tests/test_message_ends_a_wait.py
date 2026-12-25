@@ -193,8 +193,8 @@ def test_a_line_typed_in_a_subagents_window_wakes_its_wait(context):
     window = SimpleNamespace(benchmark=False, busy=lambda: True, inbox=[], context=context, agent="a",
                              writing=lambda: context.stoppable(lambda: None))
     with context.stoppable(lambda: None, wake=lambda: woken.append(list(window.inbox))):
-        subagent_windows.SubagentWindow.send(window, "hello")
-    assert woken == [["hello"]]
+        subagent_windows.SubagentWindow.send(window, "hello", "hello")
+    assert woken == [[("hello", "hello")]]
 
 
 @pytest.mark.parametrize("stopped", [False, True])

@@ -163,7 +163,7 @@ def test_a_path_in_a_paste_attaches_when_the_file_exists(monkeypatch, cfg, tmp_p
 def test_a_command_and_a_subagent_get_the_label_as_text(monkeypatch, cfg, tmp_path, sent):
     got: list[str] = []
     second = msgs.IMAGE_PLACEHOLDER.format(n=2)
-    monkeypatch.setattr(subagent_windows.SubagentWindow, "send", lambda window, text: got.append(text))
+    monkeypatch.setattr(subagent_windows.SubagentWindow, "send", lambda window, text, message: got.append(text))
 
     async def script(live):
         await live.enter("/window new")

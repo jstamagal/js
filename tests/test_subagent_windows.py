@@ -92,6 +92,8 @@ def test_a_subagent_gets_a_window_that_shows_its_output_and_takes_typed_lines(mo
     monkeypatch.delenv("JS_SESSION", raising=False)
     monkeypatch.chdir(tmp_path)
     _worker(tmp_path)
+    (tmp_path / ".js" / "etc" / "commands").mkdir()
+    (tmp_path / ".js" / "etc" / "commands" / "greet.md").write_text("hello $1", encoding="utf-8")
     child_turns: list[list[str]] = []
     child_sessions = []
     seen: dict = {}
@@ -135,7 +137,7 @@ def test_a_subagent_gets_a_window_that_shows_its_output_and_takes_typed_lines(mo
         await _settle()
         assert "child streamed this" in _text(child.scrollback)
 
-        await on_line("hello child")
+        await on_line("/greet child")
         await _until(lambda: "result" in seen)
         assert without_digest(seen["result"]) == "child reply 1"
 

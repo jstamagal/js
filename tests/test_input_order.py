@@ -71,7 +71,7 @@ def slow(monkeypatch):
 def test_a_prompt_sent_with_a_window_command_lands_in_that_window(monkeypatch, cfg, prompts):
     sent: list[tuple[int, str]] = []
     monkeypatch.setattr(subagent_windows.SubagentWindow, "send",
-                        lambda window, text: sent.append((window.number, text)))
+                        lambda window, text, message: sent.append((window.number, text)))
 
     async def script(live):
         await live.enter("/window new")
