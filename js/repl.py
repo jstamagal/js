@@ -1370,13 +1370,14 @@ class Repl:
         return getattr(shown, "context", None) or runtime.T.STOCK_CONTEXT
 
     async def _on_quit(self) -> None:
-        """A quit key: with work of the main agent in the background, which ends
-        with js, the owner is asked first."""
+        """A quit key: with work beside the main agent's turn, which ends with
+        js, the owner is asked first."""
         main = runtime.T.STOCK_CONTEXT
-        work = [msgs.QUIT_WORK_AGENT.words(handle=worker.handle, label=worker.label)
-                for job in task_jobs.jobs(main.task_owner) if job.background
-                for worker in job.workers if worker.running() and not worker.stopped]
-        work += [msgs.QUIT_WORK_SHELL.words(command=" ".join(command.split())) for command in shell.left_running(main)]
+        agents = [(worker.handle, worker.label) for job in task_jobs.jobs(main.task_owner)
+                  for worker in job.nodes() if worker.running() and not worker.stopped]
+        agents += [(window.launch["handle"] if window.launch else window.agent, window.label()) for window in self.windows.going_on()]
+        work = [msgs.QUIT_WORK_AGENT.words(handle=handle, label=label) for handle, label in agents]
+        work += [msgs.QUIT_WORK_SHELL.words(command=" ".join(command.split())) for command in shell.left_running()]
         work += [msgs.QUIT_WORK_TERMINAL.words(name=name) for name in main.terminal_sessions]
         if work and await asyncio.to_thread(picker.ask, msgs.QUIT_WORK.words(), [msgs.QUIT_WORK_STOPS.words(), *work],
                                             [msgs.QUIT_WORK_EXIT.words(), msgs.QUIT_WORK_STAY.words()]) != 0:

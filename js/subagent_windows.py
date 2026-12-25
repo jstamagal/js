@@ -645,6 +645,12 @@ class SubagentWindows:
                 self.settle(owner)
                 self.windows.invalidate()
 
+    def going_on(self) -> list[SubagentWindow]:
+        """The windows where something runs that is no subagent's task: a turn typed after it, or a suite."""
+        owners = [self.windows.view(number).owner for number in self.windows.numbers()]
+        return [owner for owner in owners if isinstance(owner, SubagentWindow) and owner.busy()
+                and not owner.task.cancelling() and (owner._resume is not None or owner.benchmark)]
+
     def _open_window_of(self, worker: task_jobs.Worker | task_jobs.TaskJob) -> SubagentWindow | None:
         for number in self.windows.numbers():
             owner = self.windows.view(number).owner

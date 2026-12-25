@@ -150,7 +150,7 @@ kind `turn`, which keeps `state.messages` single-writer. A turn runs:
   taken back: the user message is discarded, its echo leaves the scrollback
   (`Scrollback.take_back`), its line goes back to the input line, its notes are
   requeued and a `turn_aborted` mark is added.
-- Any other is kept (`conversation.note_interrupted`): each call without a
+- Any other, and each in a subagent's window, is kept (`conversation.note_interrupted`): each call without a
   result gets the `tool-stopped` snippet, the `turn-interrupted` snippet
   follows as a user message, `TURN_INTERRUPTED_KEPT` is said and a
   `turn_interrupted` mark is added.
@@ -168,7 +168,8 @@ nothing to stop:
 
 The second press counts within `EXIT_ARM_TIMEOUT` (0.8 s), and its hint stands as
 long (`js/second_press.py`; the pickers use it too). A quit key asks first when
-subagents, commands or terminals run in the background (`Repl._on_quit`).
+an agent runs besides the main agent's turn, in a window or not, or a command or
+terminal in the background (`Repl._on_quit`).
 `exit`/EOF cancel a running turn first, and the
 screen closes only after it ends, so its output lands in the scrollback. A
 terminal that closes (SIGHUP) and a SIGTERM end the session the same way

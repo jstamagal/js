@@ -104,6 +104,8 @@ class _ShellJob:
         # True once the model has been given the finished result (exit code
         # and the last of the output). Until then the job is never pruned.
         self.result_returned = False
+        # True once a call has returned with the command still running.
+        self.left = False
 
     def running(self) -> bool:
         return self.process.running()
@@ -135,13 +137,10 @@ def _find_job(handle: str | None, owner: str) -> _ShellJob | None:
         return ([job for job in mine if job.running()] or mine or [None])[-1]
 
 
-def left_running(context: ToolContext) -> list[str]:
-    """The commands of ``context``'s agent that run behind a handle, no call
-    blocked on them, oldest first."""
-    blocked = [what[1] for what in context.stops.waiting_on() if what is not None]
+def left_running() -> list[str]:
+    """The commands of any agent whose call returned before they ended, oldest first."""
     with _JOBS_LOCK:
-        return [job.command for job in _JOBS.values()
-                if job.owner == context.task_owner and job.running() and job.process not in blocked]
+        return [job.command for job in _JOBS.values() if job.left and job.running()]
 
 
 def live_tail(context: ToolContext, command: Any, lines: int) -> tuple[list[str], float] | None:
@@ -293,6 +292,7 @@ def _wait(job: _ShellJob, seconds: int, context: ToolContext, stop: Callable[[],
         result = job.process.kill()
     if told := result is None and early and listens and stops.message_waits():
         stops.cut.append(job.process.send_kill)
+    job.left = result is None
     return _report(job, result, context, since_last=since_last, preface=MESSAGE_CAME if told else "")
 
 

@@ -8,10 +8,10 @@ import os
 import threading
 
 import pytest
-from repl_driver import run_on_screen, thread_event
+from repl_driver import run_on_screen, thread_event, until
 from turn_driver import config, reply
 
-from js import conversation, memory, runtime, snippets
+from js import conversation, memory, picker, runtime, snippets
 from js.config import from_env
 from js.toolkit import shell
 from js.toolkit.core import Tool, ToolContext
@@ -117,3 +117,31 @@ def test_a_turn_stopped_before_it_showed_anything_loses_no_text(monkeypatch, tmp
     monkeypatch.setattr(runtime.model_client, "stream_model_async", model)
     state = run_on_screen(monkeypatch, from_env(), script)
     assert [m["content"] for m in state.messages][:1] == (["go"] if draft else [])
+
+
+@pytest.mark.parametrize("lines", [["slow"], ["first", "slow"]])
+def test_quitting_does_not_end_what_another_window_runs_unasked(monkeypatch, tmp_path, lines):
+    """The task its first line starts, and a turn typed after it."""
+    entered, asked = threading.Event(), []
+
+    async def model(**kwargs):
+        if "slow" not in str(kwargs["messages"][-1]):
+            return reply(text="done")
+        entered.set()
+        await asyncio.Event().wait()
+
+    async def script(live):
+        await live.enter("/window new")
+        window = live.session.windows.on_screen()
+        for line in lines:
+            live._pipe.send_text(f"{line}\r")
+            await until(entered.is_set if line == "slow" else window.ended_here, f"{line!r} to run")
+        live.windows.switch(1)
+        await live.session._on_quit()
+        assert asked and live.session.state.running and window.busy()
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(picker, "ask", lambda title, about, answers: asked.append(about))
+    monkeypatch.setattr(runtime.model_client, "stream_model_async", model)
+    run_on_screen(monkeypatch, from_env(), script)

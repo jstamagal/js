@@ -889,7 +889,7 @@ between the two; the row under the input line says so for as long.
   and what may have run in part. What it had written stays, and lines you typed
   meanwhile are sent at once. A turn that had shown nothing yet, or only
   reasoning, is taken back: its message is in the input line again and gone from
-  the chat, unless you have typed something since.
+  the chat, unless you have typed something since. In a subagent's window it stays.
 - **Cleared text** is in the history: Up brings it back.
 - **Going back**: Esc twice on an empty line lists your messages. Enter on one
   takes the chat back to before it and puts its text in the input line; Esc
@@ -898,8 +898,9 @@ between the two; the row under the input line says so for as long.
   Ctrl-C with no turn running stops the subagents, and the model hears of it with
   your next message. In a subagent's window both keys act on that subagent. The
   agents pane and `/cancel ID` stop one of them.
-- **Quitting**: Ctrl-C twice, or Ctrl-D twice on an empty line. With something
-  running in the background js first asks whether to stop it and exit, or to stay.
+- **Quitting**: Ctrl-C twice, or Ctrl-D twice on an empty line. With a
+  subagent running, in any window, or a command or terminal in the background, js
+  first asks whether to stop it and exit, or to stay.
   Ctrl-D in a line with text deletes the character under the cursor.
 - In vi insert mode Esc leaves the mode and does nothing else.
 
