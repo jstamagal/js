@@ -121,7 +121,7 @@ Deep dive, including caps, error streaks and read coverage: [references/tool-dis
   Finished results are recorded. The REPL then saves, marks `turn_interrupted`
   and gives calls that never ran orphan results
   (`memory.balance_orphaned_tool_calls`). A turn with no progress is discarded
-  and marked `turn_aborted`.
+  and marked `turn_aborted`, unless the session is ending: then its message stays.
 - `-p`: SIGTERM and SIGHUP are raised as KeyboardInterrupt
   (`console.stopped_like_ctrl_c`), the run exits 130, and
   `Conversation.turn`'s `finally` saves; a run still there 10 s later is

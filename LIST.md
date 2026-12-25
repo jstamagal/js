@@ -1,35 +1,44 @@
 # What is left in js
 
-One line is one job. A line goes when its job is done. Nothing finished or settled stays here.
+The only list. One line is one job, and the line goes when the job has landed.
 
-## Being built
+## Being built tonight
 
-- **Better `on` handlers:** a handler can wait for certain words and run several commands. With it come `/say`, `/echo` and `/xecho`.
-- **`/rewind`:** take the chat back a few messages, or drop only the last tool call.
-- **When a model fails:** js reads what the server said, then tries again, goes to the next model, or stops. Pictures, sound and video too.
-- **Grok search:** offered only when a login has a Grok model that can search. An error names the part that broke.
-- **File tools:** Pi's `read`, `write` and `edit`, in Rust, take the place of js's `read`, `write` and `patch`.
-- **Web tools:** `fetch` and `browse` become one tool.
-- **Tool names:** `docs_search` becomes `context7`; `terminal_session` and `terminal_snapshot` become `ptyd`.
-- **Long jobs:** `--cap` tells the agent what it has left, and `--leg` keeps every prompt under a size.
-- **Trash:** `rm` in js's shell goes to a trash that empties itself.
-- **js in the browser:** `js web`.
-- **Bars:** quieter ones, and the terminal's title is the chat's title.
-- **Bugs:** typing to a finished subagent, `/model` in a subagent's window, a swarm agent that waits for ever on a question, `js --compact` on a chat that is open, a program left running after its terminal session stops, two settings files that pick the wrong provider, `js --last`.
-- **Dead code and wrong help texts.**
+- **Hooks:** an `on` handler can wait for certain words and run several commands. New with it: `/say`, `/echo`, `/xecho`. `l-hooks`
+- **`/rewind`:** take the chat back a message, or only the last tool call. `l-rewind`
+- **When a model fails:** js reads what the server said, then tries again, takes the next model, or stops. `l-errors`
+- **Grok search:** offered only when one of your logins can do it. `docs_search` becomes `context7`. `l-grok`
+- **File tools:** Pi's `read`, `write` and `edit`, in Rust, replace js's own. `l-files`
+- **One web tool:** `fetch` also opens a real browser when a page needs one; `browse` goes. `l-fetch`
+- **`ptyd`:** one tool for programs that keep running in a terminal, in place of two. `l-ptyd`
+- **Long jobs:** `--cap` tells the agent how much time or how many tokens it has left; `--leg` keeps every request under a size. `l-cap`
+- **js in the browser:** `js web`, for your own machine or the home network, without a login. `l-web`
+- **Kernel:** the Python session agents work in, taken out and written new. It shows the model pictures. `l-kernel`
+- **Esc and Ctrl-C:** exactly as in Claude Code. `l-esc`
+- **Settings files:** one typing mistake costs that one entry, not the whole file. `l-settings`
+- **Keys:** a key only goes to the server it was given for, whichever file names it. `l-route`
+- **`/fset`:** one format for each kind of line, such as every error, not one for each sentence. `l-shapes`
+- **Right numbers:** tokens, speed, cost and time are what they say. `l-numbers`
+- **Memory:** a chat that stays open for days stays small. `l-memory`
+- **Updating:** an older js and its home come through `git pull && just install` whole. `l-upgrade`
+- **Subagents' windows:** typing to a finished subagent, `/model` there, and questions inside a swarm all work. `l-subs`
+- **Chats:** `js --last` opens your own last chat, and `js --compact` leaves a chat alone that is open elsewhere. `l-chats`
+- **Jail:** two ways to see or move things outside the folder given to `js -C` are closed. `l-jail`
+- **Dead code** and wrong help texts go. `l-dead`
 
-## Needs the owner's word
+## Waiting for the owner's word
 
-- **Prompt files with conditions (Handlebars):** built, on the branch `handlebars`.
-- **Kernel and toolbox:** write them new, or take them out.
-- **After a model has failed:** how long js stays off it, and whether it goes back.
-- **The stock agent:** the owner's own `defaultagent`, once it is ready.
+- **Toolbox.** Agents can save a Python function they wrote and use it again in a later chat. js puts one example in, and nothing ever leaves. Example: an agent saves `parse_log` in May, nobody uses it again, and it is still offered in December. **Should it start empty, and should a tool that nobody uses drop out, after how many days?**
+- **js and its window apart.** Today the agent and the window you type in are one program, so closing or restarting the window stops the work. Apart, a window would only show the work, also from another computer. Example: the connection drops during a long job; you connect again and it is still running. A plan comes first. **When you close the window, does the work go on, or does it ask?**
+- **One kind of agent.** Subagents and swarm agents are started, listed and stopped in different ways. The plan, after the second version of Codex's subagents, is one kind with a name that stays reachable when it has finished. Example: you write to a reviewer that ended an hour ago, and it goes on where it was. **Is the plan right, and does it come before or after the split above?**
+- **Trash for `rm`.** What an agent deletes in js's shell is gone. With this it would go to a trash that empties itself, without the agent noticing; build folders and very large files would still go at once. Example: an agent removes the wrong folder, and you get it back with one command. **Do you want it?**
+- **Handlebars in prompt files.** js has its own signs for values and commands in prompts, and no way to say "only if". Handlebars is a common way to write both, and models know it. Example: `{{#unless subagent}}Hand long jobs to a subagent.{{/unless}}` keeps that line from subagents. It is built, on the branch `handlebars`; `js convert` changes old prompt files, once. [How it looks](docs/specs/handlebars.md). **Take it in, or drop it?**
 
-## Later
+## Next, the most useful first
 
-- **js and the REPL apart:** the work runs on its own and the REPL only shows it. Restart the REPL, detach, or attach from another box, and nothing stops.
-- **One kind of agent:** swarm agents and subagents become the same thing. Today they only share the board.
-- **Subagents on Antigravity,** through its program `agy`.
-- **Stock prompts** written to each model maker's own advice.
-- **Comments:** check that what each one says about the code is true.
-- **Model list:** prices, and what is left of the opencode-go plan.
+1. **Idle chats shrink with every model.** After an hour without a message js shortens a long chat, so that going on is cheap. Today it does this only for Claude.
+2. **A prompt for each model maker.** An agent can have one prompt for Claude and one for GPT, and js takes the one for the model that runs. Only the mechanism. It is built as part of the branch `handlebars`; if that is dropped, this part is taken out and kept.
+3. **Prices in `js models`:** what each model costs, and what is left of an opencode-go plan.
+4. **Tab for more commands:** it offers names after `/agent` and `/model`, but not yet after `/skill`, `/sessions`, `/window`, `/jobs` and `/tools`.
+5. **The texts, later:** stock prompts written to each maker's own advice, and every comment in the code checked against what the code does.
+6. **Subagents on Antigravity,** through its own program `agy`. Last.

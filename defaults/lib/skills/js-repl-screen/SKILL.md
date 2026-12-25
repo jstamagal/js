@@ -156,6 +156,8 @@ kind `turn`, which keeps `state.messages` single-writer. A turn runs:
 - Otherwise the user message is discarded (`TURN_ABORTED`), its line goes back
   to the input line, its notes are
   requeued and a `turn_aborted` mark is added.
+- When the session ends (`/quit`, `^D`, SIGTERM, a closed terminal) nothing is
+  discarded: the message stays in the chat, answered or not.
 
 Ctrl-C (`interrupt`) does several things depending on state (`screen._ctrl_c`):
 - it cancels the turn and gives the queued lines back;
