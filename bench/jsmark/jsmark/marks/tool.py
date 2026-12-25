@@ -101,7 +101,7 @@ class ToolCase:
     check: Callable[[Env, list], str] | None = None
 
 
-# A tool's name in the js of an older commit (`--against`, `--record-baseline`).
+# A tool's name in the js of an older commit (`--against`, `--record-reference`).
 _NAMED_BEFORE = {"context7": "docs_search"}
 
 

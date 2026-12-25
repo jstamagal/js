@@ -32,6 +32,7 @@ from js.repl import live_state
 from js.repl_commands import run_rc_commands
 from js.repl_state import ReplState
 from js.routing import Ask, ProviderNotLoggedInError, resolve
+from js.setting_layers import collect_settings
 
 ALPHA = ("https://alpha.test/v1", "alpha-key")
 BETA = ("https://beta.test/v1", "beta-key")
@@ -269,6 +270,7 @@ def test_a_repl_starts_on_the_same_endpoint_and_key_as_a_prompt_run(home, tmp_pa
     state = live_state(cfg, agent(""), messages=[])
     assert run_rc_commands(state, cfg, config_files(tmp_path, InvocationSources())) == []
     assert route(state.config_for_turn(cfg)) == route(cfg) == ("m", None, "http://project.test/v1", "sk-dummy-key")
+    assert state.settings["API_KEY"] == "sk-dummy-key"
 
 
 def test_a_key_on_its_own_goes_to_the_provider_the_model_names(home):
@@ -442,7 +444,16 @@ def test_a_layer_that_repeats_the_url_keeps_it_for_its_own_provider(home, tmp_pa
     assert (cfg.provider_id, cfg.provider_base_url, cfg.provider_api_key) == tuple(named.values())
 
 
-def test_a_layer_can_clear_the_url_and_the_key_below(home, tmp_path):
+def test_a_layer_can_clear_the_url_and_the_key_below(tmp_path):
+    low, high = tmp_path / "low.json", tmp_path / "high.json"
+    low.write_text(json.dumps({"BASE_URL": "http://box.test/v1", "API_KEY": "k", "EFFORT": "high"}))
+    for cleared, kept in (({"API_KEY": None}, {"BASE_URL": "http://box.test/v1"}), ({"BASE_URL": None}, {})):
+        high.write_text(json.dumps(cleared))
+        found = collect_settings([low, high], env={})
+        assert {key: found[key] for key in ("BASE_URL", "API_KEY") if key in found} == kept
+
+
+def test_a_run_goes_where_a_layer_that_clears_the_url_or_the_key_leads(home, tmp_path):
     configure(home, MODEL="alpha/m", BASE_URL="http://box.test/v1", API_KEY="k", PROVIDER="alpha")
     (tmp_path / ".js").mkdir()
     for cleared, there in (({"API_KEY": None}, ("http://box.test/v1", endpoint_uri.DUMMY_KEY)), ({"BASE_URL": None}, ALPHA)):

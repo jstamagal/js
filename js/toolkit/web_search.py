@@ -286,6 +286,7 @@ class GrokLookup:
     def __init__(self, models: tuple[str, ...], user_agent: str) -> None:
         self.models, self.user_agent = models, user_agent
         self.lists: dict[str, list[str]] = {}
+        self.routes: dict[str, ModelRoute] = {}
         self.silent: set[str] | None = None  # None: the logins are not read yet
         self.offered: bool | None = None
         self.heard = threading.Event()
@@ -302,11 +303,11 @@ class GrokLookup:
             if isinstance(listed, dict):
                 self.lists[name] = [model.get("id") for model in listed.get("data") or [] if isinstance(model, dict)]
             self.silent.discard(name)
-            if not self.silent or model_roles.placed(self.models[0], dict(self.lists)):
+            if not self.silent or name in dict(self._places_of(self.models[0], self.routes)):
                 self.heard.set()
 
         try:
-            routes = _grok_logins()
+            routes = self.routes = _grok_logins(self.models)
             self.silent = set(routes)
             for login in routes.items():
                 threading.Thread(target=ask, args=login, daemon=True).start()
@@ -320,9 +321,15 @@ class GrokLookup:
             with contextlib.suppress(OSError):
                 atomic.write(path, "\n".join(sorted(now)).encode())
 
-    def places(self) -> list[tuple[str, str]]:
-        """Each login with one of the models that it lists, in the order of the models."""
-        return [place for entry in self.models if self.lists for place in model_roles.placed(entry, dict(self.lists))]
+    def _places_of(self, entry: str, routes: Mapping[str, ModelRoute]) -> list[tuple[str, str]]:
+        return [(name, model) for name, model in model_roles.placed(entry, dict(self.lists))
+                if name in routes and _may_ask(entry, name, routes[name])]
+
+    def places(self, routes: Mapping[str, ModelRoute] | None = None) -> list[tuple[str, str]]:
+        """Each login of ``routes``, or of those asked, with one of the models
+        that it lists, in the order of the models."""
+        routes = self.routes if routes is None else routes
+        return [place for entry in self.models if self.lists for place in self._places_of(entry, routes)]
 
     def settle(self) -> None:
         """Settle whether the chat has grok_search, for a request that is about to go out."""
@@ -340,7 +347,13 @@ class GrokLookup:
         if self.offered is None:
             self.heard.wait()
             self.settle()
-        return None if self.offered else msgs.GROK_OFF.said(model=self.models[0])
+        return None if self.offered else self.why_not()
+
+    def why_not(self) -> msgs.Said:
+        """The line that says why no login gives grok_search."""
+        paid = _grok_routes(self.models).keys() - _grok_logins(self.models).keys()
+        return (msgs.GROK_BY_NAME.said(login=min(paid), model=self.models[0]) if paid else
+                msgs.GROK_OFF.said(model=self.models[0]))
 
 
 def _grok_known() -> tuple[Path, set[str]]:
@@ -366,12 +379,25 @@ def grok_lookup(source: Any) -> GrokLookup | None:
     return _grok_lookup(role and model_roles.entries(role, roles) or (setting,), source.user_agent)
 
 
-def _grok_logins() -> dict[str, ModelRoute]:
-    """The address and key of each login, and of XAI_API_KEY with none saved
-    for it. A login with no address of its own is Anthropic's or OpenAI's API."""
-    names = {*_logins.load_logins(), *(["xai"] if _logins.env_key(providers.get_provider("xai")) else [])}
+def _grok_routes(models: tuple[str, ...]) -> dict[str, ModelRoute]:
+    """The address and key of each saved login, and of XAI_API_KEY for one of
+    ``models`` that says `xai/`. A login with no
+    address of its own is Anthropic's or OpenAI's API."""
+    named = any(model_roles.names_login(entry, "xai") for entry in models)
+    names = {*_logins.load_logins(), *(["xai"] if named and _logins.env_key(providers.get_provider("xai")) else [])}
     routes = {name: routing.resolve([routing.Ask(routing.CONFIG, provider_id=name)]) for name in names}
     return {name: route for name, route in routes.items() if route.base_url}
+
+
+def _grok_logins(models: tuple[str, ...]) -> dict[str, ModelRoute]:
+    """Those that may be asked for one of ``models``."""
+    return {name: route for name, route in _grok_routes(models).items() if any(_may_ask(entry, name, route) for entry in models)}
+
+
+def _may_ask(entry: str, name: str, route: ModelRoute) -> bool:
+    """xAI's own API costs money by the call: only an ``entry`` that names its login gets there."""
+    host = urllib.parse.urlsplit(route.base_url).hostname or ""
+    return not f".{host}".endswith(".x.ai") or model_roles.names_login(entry, name)
 
 
 def _grok_url(route: ModelRoute, path: str) -> str:
@@ -405,10 +431,9 @@ def grok_search(
     if off := unavailable("grok_search", context):
         return off
     failed: list[str] = []
-    routes = _grok_logins()
-    for name, model in grok_lookup(context).places():
-        if name not in routes:
-            continue
+    lookup = grok_lookup(context)
+    routes = _grok_logins(lookup.models)
+    for name, model in lookup.places(routes):
         answer = _ask_grok(routes[name], {"model": model, **payload}, context)
         if not answer.startswith("ERROR: "):
             return truncate("\n\n".join([answer, *(f"[tried first: {error}]" for error in failed)]), context)

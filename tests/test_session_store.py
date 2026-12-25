@@ -22,7 +22,6 @@ from js import (
     model_metadata,
     run_assembly,
     runtime,
-    session_catalog,
     session_store,
     supervisor,
     swarm_run,
@@ -596,7 +595,6 @@ def test_a_bare_session_flag_is_the_pickers_and_starts_nothing(monkeypatch, tmp_
 
 def test_last_finds_the_latest_session_from_another_directory(monkeypatch, tmp_path):
     _replies(monkeypatch, reply(text="OK"))
-    monkeypatch.setattr(session_catalog, "run_from_a_shell", lambda: True)
     monkeypatch.chdir(_dir(tmp_path, "a"))
     assert cli.main(["-p", "one"]) == 0
     monkeypatch.chdir(_dir(tmp_path, "b"))
@@ -609,7 +607,6 @@ def test_last_finds_the_latest_session_from_another_directory(monkeypatch, tmp_p
 
 def test_last_passes_over_the_chats_of_subagents_and_swarm_agents(monkeypatch, tmp_path):
     """They run the same agent, and --last went on in theirs."""
-    monkeypatch.setattr(session_catalog, "run_from_a_shell", lambda: True)
     _replies(monkeypatch, reply(text="OK"))
     monkeypatch.chdir(_dir(tmp_path, "a"))
     assert cli.main(["-p", "one"]) == 0
@@ -634,7 +631,6 @@ def test_lp_resumes_the_last_session_on_its_model_route_and_effort(monkeypatch, 
         return reply(text="OK")
 
     monkeypatch.setattr(runtime.model_client, "stream_model_async", stream)
-    monkeypatch.setattr(session_catalog, "run_from_a_shell", lambda: True)
     monkeypatch.chdir(_dir(tmp_path, "a"))
     assert cli.main(["-m", "first-model", "-r", "high", "-p", "one"]) == 0
 
@@ -654,47 +650,6 @@ def test_lp_with_p_is_refused(monkeypatch, tmp_path):
         cli.main(["-lp", "two", "-p", "three"])
 
     assert exc.value.code == 2
-
-
-@pytest.mark.parametrize("newer", ["a script's", "a script's in the typed chat", "messages written again"])
-def test_last_opens_the_chat_a_person_typed_in_last(monkeypatch, tmp_path, newer):
-    """Whatever js wrote since, and to whichever chat."""
-    monkeypatch.chdir(tmp_path)
-    folder = session_store.folder_for(tmp_path)
-    typed, older = session_store.session_file_of(folder / "typed"), session_store.session_file_of(folder / "older")
-    said = {"role": "user", "content": "hi"}
-    for chat in (older, typed):
-        record_session_start(chat, cwd=tmp_path, agent="one", mode="repl", by_hand=True)
-        M.append_message(chat, {"role": "assistant", "content": "hello"})
-        M.append_message(chat, said)
-    record_session_start(older, cwd=tmp_path, agent="one", mode="-p", by_hand=False)
-    M.append_message(older, said)
-    if newer == "a script's in the typed chat":
-        record_session_start(typed, cwd=tmp_path, agent="one", mode="-p", by_hand=False)
-        M.append_message(typed, said)
-    elif newer == "messages written again":
-        for chat, by_hand in ((older, True), (typed, False)):
-            record_session_start(chat, cwd=tmp_path, agent="one", mode="repl", by_hand=by_hand)
-            live = M.load_replay_messages(chat)
-            live[0] = {**live[0], "content": "cleared"}
-            M.persist_messages(chat, live)
-    else:
-        other = session_store.session_file_of(folder / "other")
-        record_session_start(other, cwd=tmp_path, agent="two", mode="-p", by_hand=False)
-        M.append_message(other, said)
-
-    assert session_catalog.last_typed() == typed
-    assert session_catalog.last_typed("one") == typed
-    assert session_catalog.last_typed("two") is None
-
-
-def test_a_run_a_js_tool_started_is_not_by_hand(monkeypatch, tmp_path):
-    monkeypatch.setattr(session_catalog, "run_from_a_shell", lambda: True)
-    monkeypatch.setenv("JS_WORK", str(tmp_path))
-    _replies(monkeypatch, reply(text="OK"))
-    monkeypatch.chdir(tmp_path)
-    assert cli.main(["-p", "one"]) == 0
-    assert session_catalog.last_typed() is None
 
 
 def test_a_branch_starts_its_usage_totals_at_zero(tmp_path):

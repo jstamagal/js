@@ -69,8 +69,7 @@ piped they get `Prompt is empty.` and exit 2.
   `{"js_session":{"agent":"defaultagent","session_id":"prompt-2026-11-29-11-53","path":"…/session.jsonl"}}`
 - `--session-key KEY` → `derived-<sha256(agent, cwd, KEY)>`: stable per
   caller without picking names.
-- `--last` / `-lp` open the chat a person typed in last, never one a script ran:
-  a script that goes on with its own chat names it (`--session`, `--session-key`).
+- `--last` / `-lp` are per agent (`var/cache/agents/<agent>/latest.json`).
 - A resumed session keeps the model and effort it last ran with unless the
   run names `-m`/`-r`: env, `--extra` and `-u` do not move it. It keeps its
   agent too; `--agent OTHER` hands it to OTHER, with OTHER's prompt and model.
@@ -166,7 +165,7 @@ js -q --json-stream -p "list the TODOs in src/" </dev/null \
 | `--list-sessions` | refused | **required**: array newest first of `{agent, name, folder, path, mtime, size, user_turns, in_flight, archived, cwd, caller_key, job_id, model, mode, title}` | refused |
 | `--list-providers` | refused | **required**: `[{"id","name","source"}]` | refused |
 | `--list-logins` | refused | **required** (keys masked under `PARANOID_MODE`) | refused |
-| `js auth list` | a table | one object per login, keys by their ends | refused |
+| `js auth list` | a table | one object per login (keys masked under `PARANOID_MODE`) | refused |
 | `--verify [AGENT]` | errors on stderr | optional: `{"ok", "errors"}` | refused |
 
 ## `--loop` and `--lock`
@@ -220,10 +219,9 @@ settled run; `js/prompt_run.py` runs it), but it binds process-wide state
   of a chat a js went on with in another project (`acp_sessions.id_of`). `cwd`
   must be an existing absolute dir, the chat's project or where it was last
   open.
-- **A chat another js has open**: with a REPL in it the prompt runs in a
-  read-only copy, as `-p` does, and `CHAT_READ_ONLY` comes first as text of the
-  model's message. With a run in it, the prompt fails with `CHAT_OPEN_ELSEWHERE`,
-  as it does either way for a client with `_meta.js`.
+- **A chat another js has open**: the prompt runs in a read-only copy, as `-p`
+  does, and `CHAT_READ_ONLY` comes first as text of the model's message. For a
+  client with `_meta.js` it fails with `CHAT_OPEN_ELSEWHERE`.
 - **Each prompt is a fresh worker process**:
   `python -I -m js.acp_turn <options> --session=<name> --json-stream -p -` in
   the session's cwd. It ends itself when the server is gone. History carries over through the chat; in-memory shell

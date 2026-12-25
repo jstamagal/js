@@ -934,6 +934,7 @@ class Turns:
         except asyncio.CancelledError:
             await repl_state.emit_repl_event(state, telemetry, "cancel", reason="cancelled")
             if answered:  # it was compacting
+                console.emit_event(telemetry, "turn_rule")
                 raise
             # With js ending there is no input line to give it back to: it stays in the chat.
             if (state.running and (self._goes_back or not typed)
@@ -1333,7 +1334,7 @@ class Repl:
         lookup = self.state.tool_registry.grok_lookup(cfg, cfg.model)
         # With no model at all the first screen has its line already.
         if lookup is not None and cfg.model and await asyncio.to_thread(lookup.heard.wait) and not lookup.places():
-            msgs.say(msgs.GROK_OFF, model=lookup.models[0])
+            msgs.say_said(await asyncio.to_thread(lookup.why_not))
 
     async def _board_looks(self, panel: board_panel.BoardPanel) -> None:
         # The panel shows a message that came, and the main agent wakes to one.
@@ -1681,7 +1682,7 @@ def start_repl(args: argparse.Namespace, sources: InvocationSources, agent: str 
     system prompt, seed the live settings from the flags, run the jsrc, then
     the loop. Its exit code."""
     os.environ["JS_MODE"] = "repl"
-    session_catalog.session_leases.start |= {"mode": "repl", "by_hand": True}
+    session_catalog.session_leases.start["mode"] = "repl"
     try:
         opened = run_opening.open_run(args.session, sources, run_assembly.REPL, save=not args.no_save, agent_id=agent,
                                       model=args.model, reasoning=args.reasoning, caller_key=args.session_key)

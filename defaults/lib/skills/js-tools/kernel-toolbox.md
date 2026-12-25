@@ -23,7 +23,7 @@ An agent has them when its `agent.yaml` lists `kernel:eager` and `toolbox:eager`
   …partial output…
   HANDLE 4 RUNNING
   ```
-- `poll` returns what it printed since the last result, `wait` blocks up to `timeout` (120 s) for its end. Neither stops it. A message for the agent ends the wait of `run` and `wait` early.
+- `poll` returns what it printed since the last result, `wait` blocks up to `timeout` (120 s) for its end, then interrupts it. A message for the agent ends the wait of `run` and `wait` early and leaves the cell running.
 - `interrupt`, like ^C or Esc on the turn, is one SIGINT to the cell and the programs it runs. The namespace stays.
 - `restart=true` ends the kernel. For a cell that catches the interrupt.
 - New `code` while a cell runs is refused: `ERROR: cell 4 is still running (…): poll it, wait for it or interrupt it first`.

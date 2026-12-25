@@ -338,12 +338,6 @@ class _Transcript:
     # how many turns the file holds, rolled back or not.
     start: dict | None = None
     user_records: int = 0
-    # When the run the next records are from began, if a person started it.
-    # Before js recorded that, a REPL was such a run and another is not known
-    # to be one. A message from before then is only written again.
-    by_hand: float | None = None
-    # When a person last typed in the chat, undone since or not; 0 for never.
-    typed_ts: float = 0.0
     # The numbers of the messages the conversation no longer holds.
     taken_out: set[int] = field(default_factory=set)
     first_ts: float | None = None
@@ -511,8 +505,6 @@ class _Transcript:
     def _metadata(self, record: dict) -> None:
         self.tasks.append(record)
         self.start = {key: record.get(key) for key in _START_FIELDS}
-        by_hand = record.get("by_hand", record.get("mode") == "repl") is True
-        self.by_hand = _timestamp(record.get("ts")) if by_hand else None
         if self.first_start is None:
             self.first_start = record
         if self.started_ts is None:
@@ -607,8 +599,6 @@ class _Transcript:
                 light["_typed"] = True
             if typed:
                 self.typed.add(number)
-                if None not in (self.by_hand, ts) and ts >= self.by_hand:
-                    self.typed_ts = max(self.typed_ts, ts)
             self.user_records += turn
             self.turns += turn
             if "Background task" in text:

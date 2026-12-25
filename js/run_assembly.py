@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import os
 import shlex
-import time
 from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -445,19 +444,19 @@ def from_env(
     sources: InvocationSources = InvocationSources(),
     agent_id: str | None = None,
     chat_kind: str | None = None,
-    repl: bool = False,
+    copy_held: bool = True,
 ) -> Config:
     """The run's Config (`config.from_env`). A run that resumes a chat and
     names no agent runs the chat's, or the default one when that is gone.
-    A saved run that resumes a chat a REPL has open runs read-only: on a copy
-    of the chat in the scratch directory (`session_catalog.open_read_only`), so
-    nothing it does reaches the held chat. The ``repl`` itself does so whoever
-    holds the chat; any other run is refused one that is not a REPL's
-    (`session_catalog.acquire_session`)."""
+    A saved run that resumes a chat another live process holds runs read-only:
+    on a copy of the chat in the scratch directory
+    (`session_catalog.open_read_only`), so nothing it does reaches the held
+    chat. Without ``copy_held`` it is given the chat itself, which
+    `session_catalog.acquire_session` then refuses."""
     if inherit_session_chat(session):
         agent_id = current().agent or (None if agent_id == session_catalog.NO_AGENT else agent_id)
     agent_id = agent_id or session_agent(session)
-    held = _held_elsewhere(session, repl) if save_session else None
+    held = _held_elsewhere(session) if save_session and copy_held else None
     cfg = config.from_env(
         save_session=save_session and held is None,
         sources=sources,
@@ -471,14 +470,8 @@ def from_env(
     return replace(cfg, session_file=copy)
 
 
-def _held_elsewhere(session: str | None, repl: bool) -> int | None:
+def _held_elsewhere(session: str | None) -> int | None:
     """The pid of another process holding the existing chat ``session`` (or
-    `JS_SESSION`) names; None when it names none, no other process holds it, or
-    one that is no REPL does and this is no ``repl`` either."""
+    `JS_SESSION`) names; None when it names none or no other process holds it."""
     path = _existing(session)
-    held = session_catalog.holder(path) if path is not None and path.is_file() else None
-    if held is None or repl:
-        return held
-    # The run that holds a chat writes the last start record, just after it took the chat.
-    time.sleep(0.05)
-    return held if (session_text.current(path).start or {}).get("mode") == "repl" else None
+    return session_catalog.holder(path) if path is not None and path.is_file() else None
