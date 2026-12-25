@@ -88,7 +88,7 @@ not line numbers or message-record numbers.
 
 ### `usage`: one per model call charged to the session
 
-`{"kind":"usage","version":1,"ts","call":{"model","provider","input_tokens","output_tokens","cache_read_tokens","cache_write_tokens","reasoning_tokens","cost"},"totals":{"calls","input_tokens",…,"cost","unpriced_calls","by_model":{…}}}`
+`{"kind":"usage","version":1,"ts","call":{"model","provider","input_tokens","output_tokens","cache_read_tokens","cache_write_tokens","reasoning_tokens","cost"},"totals":{"calls","input_tokens",…,"cost","unpriced_calls","partly_priced_calls","by_model":{…}}}`
 
 - `input_tokens` counts every prompt token, cache reads and writes included.
 - The **last** usage record holds the running totals.

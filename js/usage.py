@@ -62,7 +62,11 @@ class CallUsage:
     @property
     def unpriced(self) -> bool:
         """It has no price, or only that of its prompt."""
-        return self.cost is None or bool(self.cost and self.input_tokens and self.output_tokens is None)
+        return self.cost is None or self.partly_priced
+
+    @property
+    def partly_priced(self) -> bool:
+        return bool(self.cost and self.input_tokens and self.output_tokens is None)
 
     def as_dict(self) -> dict[str, Any]:
         return dict(vars(self))
@@ -78,6 +82,8 @@ class Tally:
     reasoning_tokens: int | None = 0
     cost: float = 0.0
     unpriced_calls: int = 0
+    # Those of them whose prompt has a price.
+    partly_priced_calls: int = 0
 
     def add(self, call: CallUsage) -> None:
         for name in _TOKEN_FIELDS:
@@ -85,6 +91,7 @@ class Tally:
             setattr(self, name, before if said is None else (before or 0) + said)
         self.calls += 1
         self.unpriced_calls += call.unpriced
+        self.partly_priced_calls += call.partly_priced
         self.cost += call.cost or 0.0
 
     @property

@@ -101,9 +101,9 @@ def _cost_text(tally: usage_mod.Tally) -> str:
     if not tally.priced:
         return msgs.COST_UNPRICED.said()
     dollars = usage_display.format_dollars(tally.cost)
-    if tally.unpriced_calls:
-        return msgs.COST_PARTLY_PRICED.said(cost=dollars, calls=msgs.plural(tally.unpriced_calls, "call"))
-    return dollars
+    if no_price := tally.unpriced_calls - tally.partly_priced_calls:
+        return msgs.COST_PARTLY_PRICED.said(cost=dollars, calls=msgs.plural(no_price, "call"))
+    return msgs.SUMMARY_PARTLY_PRICED.words(cost=dollars) if tally.unpriced_calls else dollars
 
 
 def _tokens(*counts: int | None) -> str:

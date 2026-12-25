@@ -988,8 +988,8 @@ rest. Tokens nobody reported are `null`, in the record and in totals that have
 none but those, and so is `cost` when no call has a price. A reply that was
 cancelled or broke off once it had begun is a call too and adds to
 `unpriced_calls`: Anthropic says the prompt's tokens as a reply begins, so
-the call has those and their price, and `output_tokens` is `null`; the
-others say nothing before the end.
+the call has those and their price, `output_tokens` is `null`, and it counts
+in `partly_priced_calls` too; the others say nothing before the end.
 
 A call's cost comes from the models.dev catalog js caches. Price lookups
 check for updates and can start a background refresh when the catalog is

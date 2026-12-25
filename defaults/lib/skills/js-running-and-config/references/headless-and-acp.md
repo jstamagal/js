@@ -116,7 +116,7 @@ piped they get `Prompt is empty.` and exit 2.
             "tok_per_s": null, "finish_reason": "stop"}],
  "answer": "FAKE ANSWER", "session": "demo", "effort": "medium",
  "usage": {"calls": 1, "input_tokens": 5, "output_tokens": 2, "cache_read_tokens": 0,
-           "cache_write_tokens": 0, "reasoning_tokens": 0, "cost": null, "unpriced_calls": 1,
+           "cache_write_tokens": 0, "reasoning_tokens": 0, "cost": null, "unpriced_calls": 1, "partly_priced_calls": 0,
            "by_model": {"fake": {"calls": 1, "…": "same keys"}}},
  "ok": true, "exit_code": 0}
 ```

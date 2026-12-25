@@ -208,16 +208,13 @@ def test_a_reply_that_broke_off_is_charged_what_the_provider_said_by_then(tmp_pa
     chat = tmp_path / "session.jsonl"
     with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
         threading.Thread(target=server.serve_forever, daemon=True).start()
-        token = usage.start(usage.Meter((chat,)))
-        try:
-            with pytest.raises(ai.ProviderAPIError):
-                model_client.stream_model(
-                    model_id=model, provider_id=provider, provider_base_url=f"http://127.0.0.1:{server.server_port}",
-                    provider_api_key="x", messages=[ai.user_message("hi")], tools=None, max_output_tokens=100,
-                    reasoning_effort=None, on_text=lambda _chunk: None)
-        finally:
-            usage.stop(token)
-            server.shutdown()
+        # No meter runs, as in a compaction between turns.
+        with pytest.raises(ai.ProviderAPIError):
+            model_client.stream_model(
+                model_id=model, provider_id=provider, provider_base_url=f"http://127.0.0.1:{server.server_port}",
+                provider_api_key="x", messages=[ai.user_message("hi")], tools=None, max_output_tokens=100,
+                reasoning_effort=None, on_text=lambda _chunk: None, session_file=chat)
+        server.shutdown()
     live = usage.totals(chat).as_dict()
     assert live["unpriced_calls"] == live["calls"] == (charged is not None)
     if charged:
