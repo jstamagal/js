@@ -695,7 +695,12 @@ def test_lines_whose_run_has_not_started_come_back_when_it_is_stopped(monkeypatc
         if stop == "^C":
             window.cancel()
         else:
+            # From another window, where they wait for this one: the input line is that one's.
+            await on_line("/window 1")
             await on_line(f"/agents stop {window.worker.handle}")
+            await _until(lambda: not window.busy())
+            assert back == []
+            await on_line(f"/window {window.number}")
         await _until(window.ended_here)
         release.set()
         await on_line("three")

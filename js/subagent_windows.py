@@ -125,6 +125,8 @@ class SubagentWindow(_Launched):
         self.inbox: list[str] = []
         # The line a run was started for that has not got to it yet.
         self.starting = ""
+        # Lines that will not run, for the input line once this window is the current one.
+        self.unsent = ""
         # The child's ToolContext, for the status bar.
         self.context: Any = None
         # The run it shows, the newest of its chat.
@@ -201,15 +203,14 @@ class SubagentWindow(_Launched):
             with self.writing():
                 console.ConsoleSink(telemetry).emit(event)
 
-    def follow(self, worker: task_jobs.Worker, *, typed: bool = False) -> None:
-        """The window shows the run of ``worker`` from here on, which a line
-        ``typed`` here started or somebody who is told its result."""
+    def follow(self, worker: task_jobs.Worker) -> None:
+        """The window shows the run of ``worker`` from here on."""
         self.worker, self.task = worker, worker.task
         self.started, self.ended, self.outcome = time.monotonic(), None, None
-        worker.task.add_done_callback(lambda _done: self._over(worker, typed))
+        worker.task.add_done_callback(lambda _done: self._over(worker))
 
-    def _over(self, worker: task_jobs.Worker, typed: bool) -> None:
-        if worker.state == "error" and typed:
+    def _over(self, worker: task_jobs.Worker) -> None:
+        if worker.state == "error" and worker.chat is None:  # a run that had its chat has said it
             with self.writing():
                 msgs.warn(msgs.FAILED, error=worker.answer().removeprefix("ERROR ").partition("\n\n")[0])
         if self.worker is not worker or self.task is not worker.task:
@@ -404,7 +405,7 @@ class SubagentWindow(_Launched):
         with self.writing():
             try:
                 self.follow(subagents.start_typed(text, self._starter(), ran=self.worker, agent=self.agent,
-                                                  model_route=self.picked_route), typed=True)
+                                                  model_route=self.picked_route))
             except Exception as exc:  # noqa: BLE001 - shown in its window like a REPL turn's
                 msgs.warn(msgs.FAILED, error=msgs.of_error(exc).removeprefix("ERROR "))
                 self._give_back()
@@ -420,12 +421,23 @@ class SubagentWindow(_Launched):
             self.worker.stop()
         elif busy and not (self.benchmark and self.task.cancelling()):
             self.task.cancel()
-        return self._give_back() or busy
+        self._give_back()
+        return self.entered() or busy
 
-    def _give_back(self) -> bool:
-        """The lines that will not run go back to the input line; whether there were any."""
-        self.inbox[:0], self.starting = filter(None, [self.starting]), ""
-        typed = self._typed()
+    def _give_back(self) -> None:
+        """The lines that will not run go back to the input line, or wait here
+        while it is another window's: there they would go to another agent."""
+        self.unsent = "\n".join(filter(None, [self.unsent, self.starting, *self.inbox]))
+        self.starting = ""
+        self.inbox.clear()
+        if self._owner.on_screen() is self:
+            self.entered()
+        elif self.unsent:
+            self.view.active = True
+
+    def entered(self) -> bool:
+        """The input line is this window's: it gets the lines that wait for it; whether any did."""
+        typed, self.unsent = self.unsent, ""
         if typed:
             with self.writing():
                 self._owner.give_back(typed)
@@ -434,7 +446,7 @@ class SubagentWindow(_Launched):
     def ended_here(self) -> bool:
         """What ran here has ended and nothing waits to run: the window may
         be closed for a new one."""
-        return self.ended is not None and not self.busy() and not self.inbox
+        return self.ended is not None and not self.busy() and not self.inbox and not self.unsent
 
 
 class SubagentWindows:
@@ -450,6 +462,7 @@ class SubagentWindows:
         windows.label = self._label
         windows.parent_of = self._parent_number
         windows.left = self._left
+        windows.entered = self._entered
         windows.closed = self._closed
         # The closed windows that had a conversation, newest first.
         self.closed_windows: list[SubagentWindow] = []
@@ -544,6 +557,10 @@ class SubagentWindows:
         """Close ``owner``'s window when it closes by itself now."""
         if self.closes_by_itself(owner):
             self.windows.close(owner.number)
+
+    def _entered(self, view: screen.View) -> None:
+        if isinstance(view.owner, SubagentWindow):
+            view.owner.entered()
 
     def _left(self, view: screen.View) -> None:
         if isinstance(view.owner, SubagentWindow):

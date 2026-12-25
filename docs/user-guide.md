@@ -595,7 +595,8 @@ closed windows, newest first, with each agent's session file, and
 `/window reopen N` opens one again with its output; a line typed there goes
 on with its agent. `/agents` lists that run with a handle of its own, and it waits
 for a slot like any other (`SUBAGENT_WORKERS_MAX`). Stop it before it started
-(`/agents stop`, Ctrl-C) and the lines come back to your input. `/set EFFORT`
+(`/agents stop`, Ctrl-C) and the lines come back to your input, from another
+window once you are back in that one. `/set EFFORT`
 typed in the window holds for its conversation too, from the next turn on. As
 many closed windows are kept as `WINDOW_MAX`.
 `/window kill_finished` clears every ended window now, on screen or not.
