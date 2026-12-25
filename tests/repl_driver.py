@@ -18,6 +18,7 @@ import copy
 import inspect
 import sys
 import threading
+from concurrent.futures import Future
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -47,6 +48,7 @@ from js import (
     runtime,
     screen,
     screen_scrollback,
+    turn_dispatch,
 )
 from js.config import Config
 from js.repl_state import ReplState
@@ -448,6 +450,7 @@ def run_on_screen(monkeypatch, cfg, script, *, columns: int = 200, rows: int = 5
     it is closed. Returns the session's state."""
     state, prompt_spec = repl_state(cfg, **state_kwargs)
     session = repl.Repl(cfg, state, history=history)
+    monkeypatch.setattr(turn_dispatch, "_ABANDON", Future())  # a session that quits sets it for good
 
     async def main():
         with create_pipe_input() as pipe, create_app_session(input=pipe, output=_SizedOutput(columns, rows)):

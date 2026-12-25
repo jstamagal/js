@@ -444,7 +444,8 @@ class SubagentWindow(_Launched):
         if self.context is not None:
             self.context.stops.interrupted = bool(self.context.turn_status.tool)
         self.outcome = CANCELLED
-        return self.worker.stop()
+        # An agent that started it hears of the end, unlike of one it stopped itself (`Worker.stopped`).
+        return self.task.cancel() if self.worker.job.background else self.worker.stop()
 
     def _give_back(self) -> None:
         """The lines that will not run go back to the input line, or wait here
