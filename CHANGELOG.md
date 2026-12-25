@@ -62,7 +62,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **A restarted subagent that has ended is not listed as interrupted again** at every resume.
 - **`js --last` opens the chat you typed in last**, whichever agent it is with; with `--agent NAME` the last one of that agent. A chat that only a script wrote to is passed over.
 
-- **A second `js -p` or `js --compact` on a chat that is open in another js is refused at once**, with exit 2 and the process that holds it. Beside an open window `js -p` still answers, on a copy that is not saved.
+- **`js --compact` on a chat that is open in another js is refused at once**, with exit 2 and the process that holds it. `js -p` on such a chat answers on a copy that is not saved, as before.
 
 - **Nothing a chat's file loses goes unsaid.** When the file is deleted or cut while js has the chat open, js writes the messages back and says so. A line that cannot be read is named when the chat opens. A failed cache refresh that you have to put right is said too.
 

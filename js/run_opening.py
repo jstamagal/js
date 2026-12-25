@@ -146,7 +146,7 @@ def _config(session: str | None, sources: InvocationSources, mode: str, save: bo
             cfg = config.from_env(save_session=False, inherit_session=False, sources=sources, agent_id=agent_id)
         else:
             cfg = run_assembly.from_env(session, save_session=save, sources=sources, agent_id=agent_id,
-                                        repl=mode == run_assembly.REPL)
+                                        copy_held=mode != run_assembly.COMPACT)
     except ValueError as exc:
         raise run_assembly.RunNotSettled(exc) from exc
     if mode == run_assembly.COMPACT and not cfg.session_file.is_file():

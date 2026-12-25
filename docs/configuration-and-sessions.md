@@ -724,9 +724,8 @@ subagents go there and are swept with the rest of `tmp/`. It prints no
 Continue line and no resume command, and reports no session id under
 `--json`. `--no-save` on a held chat reads it and writes nothing, as anywhere.
 
-Beside a `-p` run only the REPL does that. Another `-p` run on the chat, and
-`--compact` on one any js has open, say which pid holds it and exit 2 before a
-model is called; of several that start at once, one gets the chat.
+`--compact` on a chat another js has open says which pid holds it and exits 2
+before a model is called; of several runs that start at once, one gets the chat.
 
 An absolute session path is accepted only when it names an existing chat
 under `~/.js/var/sessions`, its directory or its `session.jsonl`. Relative

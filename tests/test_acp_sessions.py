@@ -218,7 +218,6 @@ def test_a_prompt_to_a_chat_another_js_has_open_is_answered_in_a_copy(tmp_path, 
             session = (await agent.new_session(str(workspace))).session_id
             await agent.prompt(session, _said("first"))
             chat = session_store.project_folder(workspace) / session
-            session_catalog.record_session_start(chat / "session.jsonl", cwd=workspace, mode="repl")
             before = (chat / "session.jsonl").read_bytes()
             other = _hold(chat)
             try:

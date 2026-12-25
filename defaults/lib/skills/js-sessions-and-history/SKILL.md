@@ -201,8 +201,7 @@ Details: `reference/attachments-and-reminders.md`.
 - Trusting `docs/` over code for this area; several pages lag (the code is what
   runs).
 - Running two js processes on one chat: the second works on a read-only
-  copy, and nothing it does is saved to the chat. A second `-p` beside a `-p`,
-  and `--compact`, exit 2.
+  copy, and nothing it does is saved to the chat. `--compact` exits 2.
 
 ## Locks and logs
 
