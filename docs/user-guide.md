@@ -278,7 +278,7 @@ REPL commands:
 /stats                         this run's summary box, the chat's tokens and cost by model, the messages in context
 /compact auto on|off           turn auto-compaction on or off
 /cd [dir]                      print or change the session's working directory
-/jail add <path>[:ro|:rw|:copy]  under -C, show a path in the jail (read-only by default)
+/jail add <path>[:ro|:rw]  under -C, show a path in the jail (read-only by default)
 /jail drop <path>              under -C, stop showing a path added with /jail add
 /new                           leave this chat as it is and continue in a new one
 exit
@@ -1262,11 +1262,10 @@ see `<dir>`, and it puts the tools in a jail:
   from it. A `.env` above `<dir>` and `~/.js/etc/auth/.env` fill js's
   environment as before.
 - The `JAIL_BIND` setting shows more paths: a JSON list of `"path"`
-  (read-only), `"path:rw"` or `"path:copy"` entries. In a `:copy` one a
-  command can write, but what it writes is gone when it ends and your files
-  stay as they are. The default binds `~/.gitconfig`, `~/.config/git`,
-  `~/.local/share/uv` and `~/.cache/uv:copy`, so git and uv work in the jail
-  and nothing in it changes the packages other programs install. An entry
+  (read-only) or `"path:rw"` entries. The default binds `~/.gitconfig`,
+  `~/.config/git`, `~/.local/share/uv` and `~/.cache/uv`, so git and uv work
+  in the jail. What a command writes in a read-only `~/.cache/uv` is gone when
+  it ends, so nothing in the jail changes the packages other programs install. An entry
   that goes through a link inside `<dir>` is skipped: name what the link
   leads to. Tools installed as symlinks into another tree (Homebrew,
   `uv tool`) need that tree bound: `set JAIL_BIND [..., "/home/linuxbrew"]`.

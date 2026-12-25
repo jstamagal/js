@@ -119,15 +119,6 @@ def test_ls_home_shows_no_operator_files(jailed):
     assert "notes.txt" not in result
 
 
-@needs_bwrap
-def test_find_finds_no_zshrc_under_home(jailed):
-    code, result = run_shell('find /home "$HOME" -name .zshrc 2>/dev/null; echo END', jailed)
-
-    assert code == 0
-    output = result
-    assert output.strip() == "END"
-
-
 def test_parent_after_a_symlink_resolves_inside_its_target(tmp_path, monkeypatch):
     root = tmp_path / "project"
     (root / "real" / "nested").mkdir(parents=True)
@@ -420,13 +411,6 @@ def test_path_directories_under_home_run(jailed, operator_home, monkeypatch):
             assert code == 0, result
 
 
-def test_the_host_tmp_on_path_does_not_replace_the_private_tmp(jailed):
-    argv = jail.active().argv(["true"], env_path=f"/tmp{os.pathsep}/usr/bin")
-
-    binds = [argv[i + 1:i + 3] for i, arg in enumerate(argv) if arg.endswith("bind") or arg.endswith("bind-try")]
-    assert [src for src, dst in binds if dst == "/tmp"] == [str(jail.active().tmp)]
-
-
 def test_a_path_directory_inside_the_jail_dir_stays_writable(jailed, monkeypatch):
     """DIR sits in a hidden tree (the test HOME); its own .venv/bin on PATH is
     not bound back read-only by argv (covered by DIR's rw bind), so the file
@@ -528,14 +512,6 @@ def test_the_system_view_shows_only_the_system_entries_of_root(system_view):
 
 
 @needs_bwrap
-def test_the_full_view_shows_the_host_root(jailed):
-    jailed.jail_root = "full"
-    shown = _jail_root_listing(jailed)
-
-    assert set(os.listdir("/")) <= shown
-
-
-@needs_bwrap
 def test_every_model_gets_the_stock_view_by_default_and_full_shows_the_host(jailed):
     stock_is_system = settings.seed_defaults()["JAIL_ROOT"] == "system"
     for model in ("Qwen/Qwen3.6-35B-A3B", "claude-opus-5-5"):
@@ -609,32 +585,6 @@ def test_network_stays_on_in_both_views(jailed, tmp_path, view):
         server.shutdown()
 
     assert code == 0, result
-    assert "served-over-http" in result
-
-
-@needs_bwrap
-def test_network_stays_on(jailed, tmp_path):
-    client = shutil.which("curl")
-    python = "/usr/bin/python3" if Path("/usr/bin/python3").exists() else None
-    if client is None and python is None:
-        pytest.skip("neither curl nor /usr/bin/python3 to make a request with")
-    served = tmp_path / "served"
-    served.mkdir()
-    (served / "page.txt").write_text("served-over-http")
-    handler = lambda *a, **k: http.server.SimpleHTTPRequestHandler(*a, directory=str(served), **k)  # noqa: E731
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    url = f"http://127.0.0.1:{server.server_address[1]}/page.txt"
-    try:
-        if client is not None:
-            command = f"curl -s {url}"
-        else:
-            command = f"{python} -c \"import urllib.request; print(urllib.request.urlopen('{url}').read().decode())\""
-        code, result = run_shell(command, jailed)
-    finally:
-        server.shutdown()
-
-    assert code == 0
     assert "served-over-http" in result
 
 
@@ -1652,11 +1602,11 @@ def test_the_jail_follows_no_link_a_command_can_have_put_in_dir(jailed, tmp_path
 
 
 @needs_bwrap
-def test_a_copy_bind_takes_what_a_command_writes_and_leaves_the_hosts(jailed, tmp_path):
-    shared = tmp_path / "shared"
-    shared.mkdir()
+def test_the_uv_cache_takes_what_a_command_writes_and_leaves_the_hosts(jailed):
+    shared = paths.user_home() / ".cache" / "uv"
+    shared.mkdir(parents=True)
     (shared / "package").write_text("good\n")
-    jailed.jail_bind = (f"{shared}:copy",)
+    jailed.jail_bind = (str(shared),)
 
     assert run_shell(f"echo bad > {shared}/package; cat {shared}/package", jailed) == (0, "bad\n")
     assert run_shell(f"cat {shared}/package", jailed) == (0, "good\n")

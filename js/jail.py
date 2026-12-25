@@ -62,7 +62,6 @@ import json
 import os
 import pwd
 import re
-import select
 import shlex
 import shutil
 import signal
@@ -144,17 +143,17 @@ deny, allow, argv = set(args[:cut]), args[cut + 1:end], args[end + 1:]
 c = ctypes.CDLL(None, use_errno=True)
 L = ctypes.c_long
 RESOLVE_UNIX, REFER = 1 << 16, 1 << 13
-LANDLOCK = " (it needs Landlock ABI 9 or later)"
 
-def fail(what, needs=""):
-    sys.exit("js: the jail cannot keep commands from the " + what + ": " + os.strerror(ctypes.get_errno()) + needs)
+def fail(call):
+    sys.exit("js: the jail cannot keep commands from the host's unix sockets: " + call + ": "
+             + os.strerror(ctypes.get_errno()) + " (it needs Landlock ABI 9 or later)")
 
 if c.syscall(L(KEYCTL), L(1), None) < 0 and ctypes.get_errno() not in (1, 13, 38):
-    fail("operator's keys")
+    sys.exit("js: the jail cannot keep commands from the operator's keys: " + os.strerror(ctypes.get_errno()))
 attr = struct.pack("=QQQ", RESOLVE_UNIX | REFER, 0, 1)
 ruleset = c.syscall(L(444), attr, L(len(attr)), L(0))
 if ruleset < 0:
-    fail("host's unix sockets: landlock_create_ruleset", LANDLOCK)
+    fail("landlock_create_ruleset")
 
 def grant(path, access=RESOLVE_UNIX):
     try:
@@ -183,7 +182,7 @@ for path in allow:
         grant(path)
 grant("/", REFER)
 if c.prctl(38, L(1), L(0), L(0), L(0)) or c.syscall(L(446), L(ruleset), L(0)):
-    fail("host's unix sockets: landlock_restrict_self", LANDLOCK)
+    fail("landlock_restrict_self")
 os.close(ruleset)
 if tty:
     import signal
@@ -210,10 +209,9 @@ class Refusal(str):
 class Bind:
     path: Path
     rw: bool = False
-    copy: bool = False      # a command may write there, and what it writes ends with it
 
     def spec(self) -> str:
-        return f"{self.path}:rw" if self.rw else f"{self.path}:copy" if self.copy else str(self.path)
+        return f"{self.path}:rw" if self.rw else str(self.path)
 
 
 def spelled_out(text: str) -> str:
@@ -223,18 +221,16 @@ def spelled_out(text: str) -> str:
 
 
 def parse_bind(spec: str) -> Bind:
-    """``path``, ``path:ro``, ``path:rw`` or ``path:copy``. The path is
-    absolute or starts with ``~``. Raises ValueError."""
-    text = str(spec).strip()
-    mode = next((mode for mode in ("rw", "ro", "copy") if text.endswith(f":{mode}")), "")
-    if mode:
-        text = text[:-len(mode) - 1]
+    """``path``, ``path:ro`` or ``path:rw``. The path is absolute or starts
+    with ``~``. Raises ValueError."""
+    given = str(spec).strip()
+    text = given.removesuffix(":rw").removesuffix(":ro")
     if not text:
         raise ValueError(msgs.JAIL_SETTING_EMPTY_BIND.format(spec=spec))
     path = spelled_out(text)
     if not path:
         raise ValueError(msgs.JAIL_SETTING_BIND_PATH_MUST_BE_ABSOLUTE_OR_START.format(spec=spec))
-    return Bind(Path(path), mode == "rw", mode == "copy")
+    return Bind(Path(path), given.endswith(":rw"))
 
 
 def parse_binds(specs) -> list[Bind]:
@@ -439,12 +435,12 @@ def _root_rows(network: set[str], view: str = "full") -> list[_Row]:
 
     `full`: the host / bound read-only, or, with a network mount directly in
     /, each other entry of / bound one by one and the mount an empty
-    directory. `system`: only the `JAIL_SYSTEM_DIRS` entries. Read from /'s own listing; no network mount is looked into."""
+    directory. `system`: only the `JAIL_SYSTEM_DIRS` entries. Read from /'s
+    own listing; no network mount is looked into."""
     if view != "system" and _binds_whole_root(network):
         return [("--ro-bind", "/", "/")]
     entries = system_dirs() if view == "system" else [entry.path for entry in os.scandir("/")]
-    rows = [("--dir", path) if path in network else _as_it_is(path, path, os.path.islink(path)) for path in entries]
-    return rows
+    return [("--dir", path) if path in network else _as_it_is(path, path, os.path.islink(path)) for path in entries]
 
 
 def _network_parents(network: set[str], other_hidden: list[str]) -> list[str]:
@@ -628,18 +624,17 @@ class _Layout:
         return str(paths.tmp_root())
 
     @cached_property
-    def _binds(self) -> dict[Bind, str]:
-        return {bind: at for bind, at in self.jail.binds(self.setting, self.real).items() if not self.led_out(str(bind.path))}
-
-    @cached_property
     def binds(self) -> dict[_Bound, str]:
         """The operator's binds (`Jail.binds`), each with its real path."""
-        return {(str(bind.path), bind.rw): at for bind, at in self._binds.items()}
+        return {(str(bind.path), bind.rw): at for bind, at in self.jail.binds(self.setting, self.real).items()
+                if not self.led_out(str(bind.path))}
 
     @cached_property
-    def copies(self) -> set[str]:
-        """The paths of the binds a command writes a copy of (`Bind.copy`)."""
-        return {str(bind.path) for bind in self._binds if bind.copy}
+    def uv_cache(self) -> str:
+        """uv's cache where a bind shows it read-only. uv has to write there, so a
+        command does, in a layer that ends with it: other programs install from it."""
+        path = f"{paths.user_home()}/.cache/uv"
+        return path if (path, False) in self.binds and os.path.isdir(path) else ""
 
     @cached_property
     def explicit(self) -> dict[_Bound, str]:
@@ -1018,7 +1013,7 @@ class Jail:
         self.tmp_covered = bool(over_tmp) and not max(over_tmp, key=lambda over: over[0])[1]
         if self.tmp_covered:
             out += ["--setenv", "TMPDIR", str(self.tmp)]
-        if layout.copies and "UV_LINK_MODE" not in os.environ:
+        if layout.uv_cache and "UV_LINK_MODE" not in os.environ:
             # Nothing links or clones out of an overlay; uv says so at each install.
             out += ["--setenv", "UV_LINK_MODE", "copy"]
         if view == "system" or not _binds_whole_root(network):
@@ -1109,7 +1104,7 @@ class Jail:
             if at != path and any(_under(at, other) and (other_rw or not rw)
                                   for (other, other_rw), own_real in binds.items() if other == own_real):
                 continue  # another bind shows what the link names
-            if path in layout.copies and os.path.isdir(at):
+            if path == layout.uv_cache and not rw:
                 shown.append(("--overlay-src", at, "--tmp-overlay", at))
             else:
                 shown.append(("--bind-try" if rw else "--ro-bind-try", at, at))
@@ -1205,38 +1200,23 @@ class Jail:
         the jail: commands see and signal each other's processes, no other
         ones, and all of them end with it, as it does with js. None when it
         runs, else bwrap's first error line."""
-        if os.stat(shutil.which(self.bwrap) or self.bwrap).st_mode & stat.S_ISUID:
-            return msgs.JAIL_SETTING_BWRAP_IS_SETUID.format(bwrap=self.bwrap)
-        # Its first process is no reaper: an ignored SIGCHLD leaves no zombies.
-        holder = ["/bin/sh", "-c", "trap '' CHLD; echo; exec cat >/dev/null"]
-        told, tell = os.pipe()
+        # An ignored SIGCHLD leaves no zombies: this is their init.
+        words = self.argv(["/bin/sh", "-c", "trap '' CHLD; echo >&2; read _"], cwd=self.root,
+                          setting=setting, hide=hide)
+        # For a /dev of its own bwrap makes a second user namespace, which does not own the pid one.
+        dev = words.index("--dev")
+        words[dev:dev + 2] = ["--dev-bind", "/dev/null", "/dev/null"]
+        words[1:1] = ["--unshare-user", "--unshare-pid", "--as-pid-1", "--info-fd", "1"]
         try:
-            words = self.argv(holder, cwd=self.root, setting=setting, hide=hide)
-            # For a /dev of its own bwrap makes a second user namespace, which does not own the pid one.
-            dev = words.index("--dev")
-            words[dev:dev + 2] = ["--dev-bind", "/dev/null", "/dev/null"]
-            words[1:1] = ["--unshare-user", "--unshare-pid", "--as-pid-1", "--info-fd", str(tell)]
-            with _making_starter:
-                starter = _starter()
-            process = self.holder = starter.submit(
-                subprocess.Popen, words, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                pass_fds=(tell,), start_new_session=True, env={"PATH": os.environ.get("PATH", os.defpath)}).result()
-            os.close(tell)
-            tell = -1
-            if select.select([process.stdout], [], [], 30)[0] and process.stdout.readline():
-                self.init = json.loads(os.read(told, 4096))["child-pid"]
-                self.namespaces = tuple(os.open(f"/proc/{self.init}/ns/{kind}", os.O_RDONLY) for kind in ("user", "pid"))
-                return None
-            process.kill()
-            detail = next((line.strip() for line in process.communicate()[1].decode(errors="replace").splitlines()
-                           if line.strip()), "")
-            return detail or f"exit {process.returncode}"
-        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            self.holder = subprocess.Popen(words, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                           start_new_session=True, env={"PATH": os.environ.get("PATH", os.defpath)})
+            if failure := self.holder.stderr.readline().decode(errors="replace").strip():
+                return failure
+            self.init = json.loads(self.holder.stdout.read())["child-pid"]
+            self.namespaces = tuple(os.open(f"/proc/{self.init}/ns/{kind}", os.O_RDONLY) for kind in ("user", "pid"))
+        except (OSError, ValueError) as exc:
             return str(exc)
-        finally:
-            os.close(told)
-            if tell >= 0:
-                os.close(tell)
+        return None
 
     def cleanup(self) -> None:
         """End what still runs in the jail, and remove its directory."""
@@ -1539,7 +1519,9 @@ def distrust(directory: Path | str) -> None:
     """Take ``directory`` as DIR before anything in it is read: from here on
     its files do not open the jail (`paths.in_jail_dir`), and js's own PATH
     leaves out its directories, where a jailed command can have put a `git`."""
-    paths.jail_dir = real_path(Path(directory))
+    if paths.jail_dir == (root := real_path(Path(directory))):
+        return
+    paths.jail_dir = root
     full = os.environ.get(paranoid.FULL_PATH) or os.environ.get("PATH", "")
     own = os.pathsep.join(entry for entry in full.split(os.pathsep) if os.path.isabs(entry) and not paths.in_jail_dir(entry))
     if own != full:

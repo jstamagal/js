@@ -344,9 +344,9 @@ def in_jail_dir(path: Path | str) -> bool:
     js home is not, also where DIR is a directory above it."""
     if jail_dir is None:
         return False
-    named, real = Path(os.path.abspath(path)), Path(os.path.realpath(path))
-    return ((named.is_relative_to(jail_dir) or real.is_relative_to(jail_dir))
-            and not any(real.is_relative_to(layer) for layer in _home_layers()))
+    named, real, tree = os.path.abspath(path), os.path.realpath(path), f"{jail_dir}/"
+    return ((f"{named}/".startswith(tree) or f"{real}/".startswith(tree))
+            and not any(Path(real).is_relative_to(layer) for layer in _home_layers()))
 
 
 _MARKERS = (ISOLATE_MARKER, f".js/{ISOLATE_MARKER}")

@@ -50,7 +50,7 @@
 | `/fold` | `fold [open\|close]` | bare: `fold_all` on the current window; `open` unfolds every block, `close` folds them all | `repl_window_commands._cmd_fold` |
 | `/demo` | `demo [group]...` | the demo window: one of everything js draws; with no screen, printed | `repl_window_commands._cmd_demo` |
 | `/cd` | `cd [dir]` | print or change the working directory (under `-C`, only to a bound directory); records a workspace mark | `repl_workspace_commands._cmd_cd` |
-| `/jail` | `jail add <path>[:ro\|:rw\|:copy] \| drop <path>` | under `-C` only: bind a path into the jail, or remove a `/jail add` bind | `repl_workspace_commands._cmd_jail` |
+| `/jail` | `jail add <path>[:ro\|:rw] \| drop <path>` | under `-C` only: bind a path into the jail, or remove a `/jail add` bind | `repl_workspace_commands._cmd_jail` |
 | `/exec` | `exec <command>` | run a shell command (`EXEC_TIMEOUT`, `EXEC_OUTPUT_MAX`); its stdout is queued for the next user message. Typed, it is killed when js ends or its window is killed. As an `on` handler it gets the event JSON on stdin; under `tool_call`, exit 2 refuses the call and exit 3 rewrites its arguments | `repl_hook_commands._cmd_exec` |
 
 Flags on the rows:

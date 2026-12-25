@@ -528,12 +528,12 @@
     "_comment": "What a command sees under `js -C DIR`.",
     "paths": {
       "_comment": "Paths and variables the jail shows or hides.",
-      "_JAIL_BIND": "Under `js -C DIR`, more paths the jail shows: a JSON list of entries, absolute or starting with ~. \"path\" is read-only, \"path:rw\" read-write, and with \"path:copy\" a command can write there, but what it writes is gone when it ends and your files stay as they are. A path that does not exist is skipped, and so is one that goes through a link inside DIR: name what the link leads to. Commands see each at its real path; the file tools may read it, and write it when it is :rw. A command may not connect to a unix socket inside an entry that a process outside the jail made, unless the entry names that socket itself.",
+      "_JAIL_BIND": "Under `js -C DIR`, more paths the jail shows: a JSON list of entries, absolute or starting with ~. \"path\" is read-only and \"path:rw\" read-write; in a read-only ~/.cache/uv a command can write, and what it writes is gone when it ends. A path that does not exist is skipped, and so is one that goes through a link inside DIR: name what the link leads to. Commands see each at its real path; the file tools may read it, and write it when it is :rw. A command may not connect to a unix socket inside an entry that a process outside the jail made, unless the entry names that socket itself.",
       "JAIL_BIND": [
         "~/.gitconfig",
         "~/.config/git",
         "~/.local/share/uv",
-        "~/.cache/uv:copy"
+        "~/.cache/uv"
       ],
       "_JAIL_HIDE": "Under `js -C DIR`, paths that are always empty in the jail, whatever DIR and JAIL_BIND show: a JSON list, absolute or starting with ~. A directory shows empty and a file shows as an empty file; the file tools refuse them. js's own directories inside one, such as the jail's ~/.js/tmp, still show. `js -C` refuses a DIR inside a hidden path. A hidden path created on the host while a long-running jailed command, a kernel or terminal session, is already running can be visible to that command until it ends; file tools refuse it by name throughout.",
       "JAIL_HIDE": [

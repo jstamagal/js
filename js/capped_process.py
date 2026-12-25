@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import atexit
 import contextlib
+import functools
 import itertools
 import os
 import select
@@ -275,26 +276,48 @@ _command_numbers = itertools.count(1)
 
 def with_mark(env: dict[str, str] | None) -> tuple[dict[str, str], str]:
     """``env``, js's own when None, for one command, and the command's mark."""
+    _earlier_sessions()
     mark = f"{_process_mark}.{next(_command_numbers)}/"
     return {**(os.environ if env is None else env), _MARKS: f"{os.environ.get(_MARKS, '/')}{mark}"}, mark
 
 
-def marked(mark: str) -> list[int]:
-    """The pids of the processes with ``mark`` in their environment."""
-    found, wanted = [], f"/{mark}".encode()
+def _sessions() -> dict[int, int]:
+    """The session of each pid, a zombie's too."""
+    found = {}
     for pid in _pids():
-        with contextlib.suppress(OSError), open(f"/proc/{pid}/environ", "rb") as file:
-            if wanted in file.read():
-                found.append(pid)
+        with contextlib.suppress(OSError):
+            found[pid] = os.getsid(pid)
     return found
 
 
-def end(find: Callable[[], Iterable[int]]) -> None:
-    """SIGKILL the pids ``find`` gives, and those they started meanwhile."""
-    killed: set[int] = set()
-    while left := set(find()) - killed:
+@functools.cache
+def _earlier_sessions() -> set[int]:
+    """The sessions there were before js's first command."""
+    return set(_sessions().values())
+
+
+def marked(mark: str, leader: int = 0) -> list[int]:
+    """The pids of the processes with ``mark`` in their environment, and of those
+    in the session of ``leader``, a zombie's too. Reading an environment is
+    slow, and what a command started is in a session younger than js."""
+    found, wanted = [], f"/{mark}".encode()
+    for pid, session in _sessions().items():
+        if session == leader:
+            found.append(pid)
+        elif mark and session not in _earlier_sessions():
+            with contextlib.suppress(OSError), open(f"/proc/{pid}/environ", "rb") as file:
+                if wanted in file.read():
+                    found.append(pid)
+    return found
+
+
+def end(find: Callable[[], Iterable[int]]) -> list[int]:
+    """SIGKILL the pids ``find`` gives, and those they started meanwhile; all of them."""
+    killed: list[int] = []
+    while left := set(find()).difference(killed):
         kill_pids(left)
-        killed |= left
+        killed += left
+    return killed
 
 
 @atexit.register
@@ -302,18 +325,6 @@ def end_started() -> None:
     """End what is left of every command this process started; a fork of it started none."""
     if _process_mark.startswith(f"{os.getpid()}-") and next(_command_numbers) > 1:
         end(lambda: marked(f"{_process_mark}."))
-
-
-def session_members(sid: int) -> list[int]:
-    """The pids in session ``sid``, a zombie's too."""
-    members = []
-    for pid in _pids():
-        try:
-            if os.getsid(pid) == sid:
-                members.append(pid)
-        except OSError:
-            continue
-    return members
 
 
 def kill_pids(pids: Iterable[int]) -> None:
@@ -343,21 +354,13 @@ def _log_kill(proc: subprocess.Popen, members: list[int]) -> None:
             f.write(line)
 
 
-def tree(pid: int, mark: str = "") -> list[int]:
-    """The processes of a command: what is in its session, below it, or has
-    its ``mark``. A grandchild with a process group of its own (``timeout``,
-    a job-control shell) is still in the session; ``setsid`` leaves that."""
-    return list(dict.fromkeys([*session_members(pid), *(below for below, _ in descendants(pid)),
-                               *(marked(mark) if mark else ())]))
-
-
 def _signal_tree(proc: subprocess.Popen, mark: str = "") -> None:
-    """SIGKILL the child, which leads a session, and all of its `tree`.
-    Returns without waiting for them to die."""
-    _log_kill(proc, tree(proc.pid, mark))
-    end(lambda: tree(proc.pid, mark))
-    with contextlib.suppress(OSError):
-        os.killpg(proc.pid, signal.SIGKILL)
+    """SIGKILL what is left of a child that leads a session: that session, where
+    a grandchild with a process group of its own (``timeout``, a job-control
+    shell) still is, and what left it, by its ``mark``. Returns without
+    waiting for them to die."""
+    if killed := end(lambda: marked(mark, proc.pid)):
+        _log_kill(proc, killed)
 
 
 class CappedProcess:

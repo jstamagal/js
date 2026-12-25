@@ -23,7 +23,7 @@ from .repl_state import ReplState
 
 
 def _access(bind: _jail.Bind) -> str:
-    return "read-write until each command ends" if bind.copy else "read-write" if bind.rw else "read-only"
+    return "read-write" if bind.rw else "read-only"
 
 
 def set_working_dir(path: Path) -> None:
@@ -105,13 +105,13 @@ def _jail_drop(arg: str, state: ReplState, cfg: Config) -> str | None:
 
 
 def _cmd_jail(arg: str, state: ReplState, cfg: Config) -> str | None:
-    """`/jail add PATH[:ro|:rw|:copy]` and `/jail drop PATH`. A path can be added
+    """`/jail add PATH[:ro|:rw]` and `/jail drop PATH`. A path can be added
     while a turn runs; dropping one waits for the turn to end."""
     verb, rest = jsrc_line.first_word(arg)
     if verb == "add":
         return _jail_add(rest, state, cfg)
     if verb != "drop":
-        return msgs.USAGE.said(usage="/jail add <path>[:ro|:rw|:copy] | drop <path>")
+        return msgs.USAGE.said(usage="/jail add <path>[:ro|:rw] | drop <path>")
     sup = supervisor.get_current()
     if sup is not None and sup.turn_active():
         return msgs.TURN_RUNNING.said(command="/jail drop")

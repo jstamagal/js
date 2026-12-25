@@ -107,7 +107,7 @@ real JSON, so a list or an object is written across lines as it reads:
     "paths": {
       "JAIL_BIND": [
         "~/.gitconfig",
-        "~/.cache/uv:copy"
+        "~/.cache/uv"
       ]
     }
   },

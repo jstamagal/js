@@ -90,7 +90,7 @@ presets, and the files a jsrc there loads):
 | `/tmp` | a **private** tmp for this js process, shared by its commands, deleted at exit |
 | `/home`, `/run/user`, the operator's home, every NFS/CIFS/sshfs mount | empty tmpfs (`JAIL_BASE_HIDDEN_DIRS`, `JAIL_HIDE_OPERATOR_HOME`, `JAIL_HIDE_NETWORK_FILESYSTEMS`) |
 | PATH dirs under a hidden tree, `~/.rustup`, the kernel interpreter | bound back read-only |
-| `JAIL_BIND` entries, `/jail add` binds | as given (`:ro` default, `:rw`, or `:copy`: writable, but the writes are gone with the command) |
+| `JAIL_BIND` entries, `/jail add` binds | as given (`:ro` default, `:rw`); a read-only `~/.cache/uv` takes writes that are gone with the command |
 | `JAIL_HIDE` entries | blanked even inside DIR or a bind; the writable directories above one cannot be renamed |
 | `<home>/tmp` | the private js-tmp (not the real one) |
 | `<home>/var/cache/jail/<pid>-XXXX/` | read-only but for its `tmp/` and `js-tmp/`; js's held writes and a chatless run's `tool-results/` |
@@ -137,21 +137,21 @@ skipped.
 
 ### `JAIL_BIND`
 
-A JSON list of `"path"`, `"path:ro"`, `"path:rw"` or `"path:copy"`; `~` expands; the path
+A JSON list of `"path"`, `"path:ro"` or `"path:rw"`; `~` expands; the path
 must be absolute; missing paths are skipped, and so are ones that go
 through a link inside DIR. Stock:
-`["~/.gitconfig", "~/.config/git", "~/.local/share/uv", "~/.cache/uv:copy"]`.
+`["~/.gitconfig", "~/.config/git", "~/.local/share/uv", "~/.cache/uv"]`.
 Errors at `/set`/`--extra`: `bind path must be absolute or start with ~`,
-`JAIL_BIND is a JSON list of "path[:rw|:copy]" strings`. Setting it **replaces**
+`JAIL_BIND is a JSON list of "path[:rw]" strings`. Setting it **replaces**
 the stock list, so carry the stock entries along:
 
 ```bash
 js -C ~/bench/run1 \
-  --extra 'JAIL_BIND=["~/.gitconfig","~/.config/git","~/.local/share/uv","~/.cache/uv:copy","~/inbox:rw","/srv/models:ro"]' \
+  --extra 'JAIL_BIND=["~/.gitconfig","~/.config/git","~/.local/share/uv","~/.cache/uv","~/inbox:rw","/srv/models:ro"]' \
   -p "…"
 ```
 
-Under `-C` in the REPL: `/jail add PATH[:rw|:copy]` binds a path for the session,
+Under `-C` in the REPL: `/jail add PATH[:rw]` binds a path for the session,
 `/jail drop PATH` removes one, `/cd DIR` only moves inside the jail.
 
 ### Prompt variables under `-C`
