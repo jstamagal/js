@@ -771,6 +771,9 @@ async def _run_turn(cfg: Config, system: str, messages: list[dict], telemetry: T
         if not isinstance(_turn_exc, Exception):
             reason, detail = "cancelled", {}
             sink.commit_partial(messages)
+            if active_context.stops.interrupted is not None:
+                # Before a save gives the calls without a result one that says it was lost.
+                messages[:] = memory.balance_orphaned_tool_calls(messages, snippets.render("tool-stopped"))
             for stop in active_context.stops.cut:
                 stop()
         try:
