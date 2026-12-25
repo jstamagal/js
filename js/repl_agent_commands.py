@@ -84,7 +84,7 @@ def _next_surface(state: ReplState, cfg: Config) -> Built:
     surface = base.runnable(context, turn_cfg.model)[0].lazy_surface(
         context.cwd, mcp_host=state.mcp_host, disabled_skills=turn_cfg.skills_disabled,
         pool=lambda name: full.runnable_tool(name, context, turn_cfg.model))
-    journal = SurfaceJournal(turn_cfg.session_file, agent_id=turn_cfg.agent_id, registry=surface)
+    journal = SurfaceJournal(turn_cfg.session_file, context.unsaved_surfaces, agent_id=turn_cfg.agent_id, registry=surface)
     surface.restore_known(journal.saved)
     return surface, journal, full
 

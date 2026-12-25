@@ -361,9 +361,13 @@ def _cmd_save(arg: str, state: ReplState, cfg: Config) -> str | None:
     }
     live = copy.deepcopy(state.settings)
     keys = settings_save.changed_keys(saved["settings"], live)
-    route = state.route(cfg)
-    if _model_said(route) != saved["model"] and "MODEL" not in keys:
-        live["MODEL"] = _model_said(route)
+    model = _model_said(state.route(cfg))
+    asked = next((ask.source for ask in reversed(state.typed) if ask.model), None)
+    if asked == routing.MODEL_COMMAND:
+        # The store still holds the /set MODEL that /model NAME left.
+        keys = [key for key in keys if key != "MODEL"]
+    if model != saved["model"] and "MODEL" not in keys:
+        live["MODEL"] = model
         keys.append("MODEL")
     fset_names = settings_save.changed_fset_names(saved["fset"])
     extra = [line for line in _rc_lines(state) if line not in saved["lines"]]
