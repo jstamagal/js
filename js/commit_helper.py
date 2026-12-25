@@ -347,7 +347,10 @@ def cmd_stage(path: str, spec: str, repo: str | Path | None = None) -> int:
         _err(msgs.STAGE_OUT_OF_RANGE, bad=", ".join(map(str, bad)), path=path, count=len(hunks))
         return 2
 
-    patch = header + "".join(hunks[n - 1] for n in want)
+    # Last hunk first, each at its old line: git looks for a hunk at its new
+    # line, which counts the hunks before it, chosen or not, and it takes a
+    # block that reads the same there.
+    patch = header + "".join(re.sub(r"^@@ -(\d+)(\S*) \+\d+", r"@@ -\1\2 +\1", hunks[n - 1]) for n in reversed(want))
     try:
         # --whitespace=nowarn: apply.whitespace=error in config would refuse a
         # hunk the operator wrote; staging must not judge content.
