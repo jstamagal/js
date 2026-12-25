@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 from . import endpoint_uri, logins, model_roles, routing, setting_values
 
 
-def resolve(*, url, explicit_model, default_model, values, missing, media=False):
+def resolve(*, url, explicit_model, default_model, values, missing, media=False, source=routing.CONFIG):
     model = explicit_model or default_model
     extra_headers = setting_values.parse_header_lines(values.get("EXTRA_HEADERS"))
     if url:
@@ -29,9 +29,9 @@ def resolve(*, url, explicit_model, default_model, values, missing, media=False)
         return routing.ModelRoute(model.split("/", 1)[1], "elevenlabs", "https://api.elevenlabs.io/v1",
                                   os.getenv("ELEVENLABS_API_KEY"), headers=extra_headers)
     provider_id, base_url, api_key = (values.get(name) for name in ("PROVIDER", "BASE_URL", "API_KEY"))
-    route = routing.require(routing.resolve([routing.Ask(
-        routing.FLAG, model=model, provider_id=provider_id, base_url=base_url, api_key=api_key,
-        strict=True, roles=model_roles.table(values))], fetch=True))
+    route = routing.require(routing.resolve([
+        routing.Ask(routing.CONFIG, provider_id=provider_id, base_url=base_url, api_key=api_key, roles=model_roles.table(values)),
+        routing.Ask(source if explicit_model else routing.CONFIG, model=model, strict=True)], fetch=True))
     if route.base_url and endpoint_uri.is_endpoint_form(route.base_url):
         endpoint = endpoint_uri.split(route.base_url)
         route = replace(route, base_url=endpoint.base_url, api_key=endpoint.api_key or route.api_key,

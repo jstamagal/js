@@ -207,7 +207,8 @@ def route(cfg: Any, model: str | None, source: str = routing.MODEL_FLAG) -> Any:
                                          whole=model == cfg.model and routing.whole_model(cfg)))
 
 
-def start_route(cfg: Any, prompt_spec: P.PromptSpec, resumed: Resume, *, config_pins: bool) -> Any:
+def start_route(cfg: Any, prompt_spec: P.PromptSpec, resumed: Resume, *, config_pins: bool,
+                source: str = routing.MODEL_FLAG) -> Any:
     """``cfg`` on the model a session starts with: the one the run names, else
     the session's stamp, else agent.yaml's `model:` for a fresh session."""
     if resumed.ask is not None:
@@ -216,7 +217,7 @@ def start_route(cfg: Any, prompt_spec: P.PromptSpec, resumed: Resume, *, config_
         ask = P.agent_ask(cfg, prompt_spec, resumed.model, config_pins=config_pins)
         if ask is not None:
             return config.asked(cfg, ask)
-    return config.looked_up(cfg) if resumed.model is None else route(cfg, resumed.model)
+    return config.looked_up(cfg) if resumed.model is None else route(cfg, resumed.model, source)
 
 
 def resume_command(cfg: Any, *, prefix: str | None = None, flags: Iterable[str] = (),
@@ -311,10 +312,11 @@ def exact_surface(prompt_spec: P.PromptSpec, cfg: Any, tools: Any) -> tuple[P.Pr
 def settle(cfg: Any, *, model: str | None = None, reasoning: str | None = None,
            resumed: Resume | None = None, config_pins: bool = False, agent_reasoning: bool = True,
            layered: bool = True, expand_recorded: bool = False, tools: Any = None,
-           expand_prompt: bool = True, trace: list | None = None) -> SettledRun:
+           expand_prompt: bool = True, trace: list | None = None, source: str = routing.MODEL_FLAG) -> SettledRun:
     """The settled run of ``cfg``'s agent on the model this run names.
 
-    ``model`` and ``reasoning`` are what the run names (--model, --reasoning);
+    ``model`` and ``reasoning`` are what the run names (--model, --reasoning,
+    or another ``source``);
     ``resumed`` is `resume` of its session, whose model then stands for
     ``model``, and whose recorded system prompt is sent in place of the
     agent's unless the prompt is replaced or the run is a chat. A run without
@@ -341,7 +343,7 @@ def settle(cfg: Any, *, model: str | None = None, reasoning: str | None = None,
         resumed = Resume(model=model)
     prompt_spec = load_spec(cfg)
     try:
-        cfg = start_route(cfg, prompt_spec, resumed, config_pins=config_pins)
+        cfg = start_route(cfg, prompt_spec, resumed, config_pins=config_pins, source=source)
     except ValueError as exc:
         raise RunNotSettled(exc) from exc
     prompt_spec = for_model(prompt_spec, cfg)

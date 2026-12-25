@@ -68,7 +68,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **`just install` compiles js's Rust programs once per source and downloads only what is missing.** After a pull that changed only Python it takes about two seconds, without network or compiler, and it says in plain English what happened and what to type.
 
-- **A role never goes to a maker's own paid API by itself**, also not over a short name like `sonnet`: only when the chat runs there already, or has run nowhere yet and no other login has the model. A name you type still may.
+- **js never goes to a maker's own paid API by itself**, not for a short name like `sonnet` in a role, `MODEL`, an agent.yaml or the task tool, and not when your other logins cannot be reached: only for a name that says so (`anthropic/…`), one you type for this run (`-m`, `/model`), a chat that is on it already, or when it is your only login.
 
 - **A model name goes out as typed to a server you named** with `-u`, `BASE_URL` or `PROVIDER`: with `"BASE_URL": "http://box:8080/v1"`, `js -m qwen` asks for `qwen`.
 

@@ -75,7 +75,7 @@ def with_asked_model(arg: str, asks: Callable[[], tuple[routing.Ask, ...]], chat
         model_roles.forget(model_roles.short_name(arg) or arg)
 
         def asked() -> routing.Ask:
-            return routing.Ask("/model command", model=arg, here=True)
+            return routing.Ask(routing.MODEL_COMMAND, model=arg, here=True)
 
         def named(route: routing.ModelRoute) -> str | None:
             chat.asking = None
