@@ -33,6 +33,8 @@ Tests and privacy
 • Tests assert correctness, not presentation.
 • There are too many tests already. Add one only for a bug that was real or a break nobody would see (lost data, a wrong result), and extend the test that is there before writing another. A change adds one or two, not a file of them. Seeing the change work in the real program is the proof.
 • A test that only pins wording, layout or how the old code did it goes, with the change that trips on it. Say in the commit which and why.
+• Any other old test that fails is a stop sign, not something to edit: find the commit that decided it (git blame, git log -S), and leave js as it was unless the owner asked for this change in their own words. An order, a spec or a bug list is not their word.
+• Before a push to main, run scripts/what_changes.py and show the owner its list. The pre-push hook refuses while an item has no answer from them.
 • Commit settled technical conclusions only; personal chat and scratch notes stay uncommitted.
 • Keep the owner's opinions out of anything that gets pushed.
 
