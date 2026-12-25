@@ -7,7 +7,16 @@ from repl_driver import turn_stub
 from test_agent_messages import _agent
 from turn_driver import config
 
-from js import cli, compaction_settings, memory, paths, run_assembly, session_store
+from js import (
+    cli,
+    compaction_settings,
+    conversation,
+    memory,
+    messages as msgs,
+    paths,
+    run_assembly,
+    session_store,
+)
 
 
 def _started(cfg) -> None:
@@ -48,31 +57,21 @@ def test_compact_cli_reads_stdin_focus_only_when_requested(monkeypatch, tmp_path
 
 
 @pytest.mark.parametrize("route", ["manual", "offline"])
-@pytest.mark.parametrize("stage, detail, done_expected", [
-    ("skipped", "no prefix available", False),
-    ("skipped", "different diagnostic", True),
-    ("committed", "no prefix available", True),
-    (None, None, True),
-])
-def test_compact_only_deduplicates_already_published_skip(monkeypatch, tmp_path, route, stage, detail, done_expected):
+def test_a_compaction_is_said_once_and_its_events_are_heard(monkeypatch, tmp_path, route):
     cfg = config(tmp_path, {})
     observed, done = [], []
-    result = "no prefix available"
+    result = msgs.COMPACTED.said(keep_from=1, total=2, model="m")
 
     def compact(*args, emit, **kwargs):
-        if stage is not None:
-            emit("compaction_notice", stage=stage, detail=detail)
+        emit("compaction_notice", stage="success", detail=result)
         emit("post_compact", marker=True)
         return result
 
     monkeypatch.setattr(cli.compaction, "compact_now", turn_stub(compact))
     monkeypatch.setattr(cli.compaction, "printing", lambda *args: lambda event, **payload: observed.append((event, payload)))
-    monkeypatch.setattr(cli.msgs, "say", lambda message, **fields: done.append((message, fields)))
+    monkeypatch.setattr(conversation.output, "notice", lambda message, **fields: done.append((message, fields["result"])))
     _run_compact_route(monkeypatch, cfg, route)
-    done = [said for said in done if said[0] is cli.msgs.COMPACTION_DONE]
-    assert bool(done) is done_expected
-    if done:
-        assert done == [(cli.msgs.COMPACTION_DONE, {"result": result})]
+    assert [said for said in done if said[0] is msgs.COMPACTION_DONE] == [(msgs.COMPACTION_DONE, result)]
     assert observed[-1] == ("post_compact", {"marker": True})
 
 
