@@ -528,6 +528,27 @@ def test_a_cancel_holds_a_subagent_and_a_steer_lets_it_finish(tmp_path, monkeypa
         assert two.exists()
 
 
+def test_a_prompt_after_a_cancel_does_not_wait_for_the_command_that_runs(tmp_path, monkeypatch):
+    replies = _script(_call("shell", command="touch one; sleep 60", timeout=60), ({"content": "Read."}, "stop"))
+    with model_server(replies) as (base_url, requests):
+        workspace = _workspace(tmp_path, monkeypatch, base_url, "shell:eager")
+
+        async def run():
+            agent = acp_agent.Agent([])
+            agent.on_connect(_Client())
+            session = (await agent.new_session(str(workspace))).session_id
+            async with asyncio.timeout(30):
+                turn = asyncio.create_task(agent.prompt(session, _said("run it")))
+                while not (workspace / "one").exists():
+                    await asyncio.sleep(0.02)
+                await agent.cancel(session)
+                await turn
+                await agent.prompt(session, _said("and this"))
+
+        asyncio.run(run())
+    assert "and this" in str(requests[1][1]["messages"][-1]["content"])
+
+
 def test_a_client_with_terminals_and_subagents_is_told_a_commands_output_and_whose_sessions_a_task_started(
         tmp_path, monkeypatch):
     replies = _script(_call("shell", command="echo one; sleep 1; echo two; exit 3"),

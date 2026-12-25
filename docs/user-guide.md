@@ -189,7 +189,8 @@ mode. A message sent while a turn runs steers it: T3 sends a cancel and then
 the prompt. After a cancel js starts no model call and no tool, a subagent
 neither. A tool that is running goes on, a subagent waits at its next step,
 and the prompt joins the turn when the tool is done and lets the subagents go
-on; with no prompt within `ACP_STEER_TIMEOUT` seconds (2) all of it is stopped.
+on. A shell command or a kernel cell is not waited for: it runs on, and the
+prompt joins at once. With no prompt within `ACP_STEER_TIMEOUT` seconds (2) all of it is stopped.
 When nothing is running the cancel ends the turn, what the model had said so
 far stays in the conversation, and the prompt starts the next one.
 Each turn runs in a fresh

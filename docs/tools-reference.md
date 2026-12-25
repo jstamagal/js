@@ -226,7 +226,8 @@ command a `run` call is blocked on is killed with it, and a `wait` ends; jobs
 that already came back as a handle keep running.
 
 A message for the turn (a line typed in the REPL or in a subagent's window, a
-message sent to a subagent) ends the wait of `run` and `wait` early. The result
+message sent to a subagent, an ACP client's prompt after a cancel) ends the wait
+of `run` and `wait` early. The result
 opens with that and ends with the `[still running …]` line; the command is not
 killed, `SHELL_KILL_UNFINISHED` or not. A call behind it in the same batch waits
 `MESSAGE_WAIT_S` (2) seconds at most, so a short one still ends in its call. A

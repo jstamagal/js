@@ -365,6 +365,7 @@ class _Client:
         while self._paused:
             self._paused.pop().pause(False)
         self._go_on.set()
+        self._context.stops.wake()
 
     def subagent_began(self, worker) -> None:
         """One that starts while the turn is held waits with the others."""
@@ -379,6 +380,7 @@ class _Client:
 
         self._loop = asyncio.get_running_loop()
         self._context = context
+        context.stops.message_waits = lambda: bool(self.steers)
         self._cut = False
         self._turn = asyncio.ensure_future(turn)
         # Its message is in the chat from its first step on: a hold keeps that.
