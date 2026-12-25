@@ -129,6 +129,10 @@ def test_what_comes_in_two_pieces_is_not_read_as_escape_and_text(monkeypatch):
             await in_two(paste, range(1, len(paste)))
             assert live.app.current_buffer.text == f"ls -l{answer}" + "a\x03" * (len(paste) - 1)
             assert terminal_background.colour() == "#ff8800"
+            # What follows a paste goes before a key of which only the start came with it.
+            live.app.current_buffer.reset()
+            await in_two(paste + "b\x1b[Dc", range(len(paste) + 3, len(paste) + 4))
+            assert live.app.current_buffer.text == "a\x03cb"
 
     asyncio.run(test())
 

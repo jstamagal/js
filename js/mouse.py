@@ -81,16 +81,18 @@ def _hold_unfinished(parser: Vt100Parser, answered: Callable[[str], None]) -> No
     pasting = escaped = False
     tail = ""
 
+    def give(data: str) -> None:
+        parser.feed = feed  # type: ignore[method-assign]  # it calls itself with what follows a paste
+        feed(data)
+        parser.feed = take  # type: ignore[method-assign]
+
     def take(data: str) -> None:
         nonlocal pasting, escaped, tail
-        if parser._in_bracketed_paste:  # its own call, with the rest of a paste it was given whole
-            feed(data)
-            return
         if escaped and _REST.match(data):
             data = "\x1b" + data
         escaped = False
         if not held and "\x1b" not in data:
-            feed(data)
+            give(data)
             return
         held.append(data)
         tail += data
@@ -109,7 +111,7 @@ def _hold_unfinished(parser: Vt100Parser, answered: Callable[[str], None]) -> No
                     if answer[1]:
                         answered(answer[1])
                 data = _ANSWER.sub(lambda found: "" if found[1] else found[0], data)
-            feed(data)
+            give(data)
         tail = tail[-len(_PASTE_END):]
 
     def give_up() -> None:
