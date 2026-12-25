@@ -7,28 +7,24 @@ import asyncio
 import ai
 import ai.types.events as events
 
-from js import model_client
+from js import chat_completions, model_client
 
 
 def _scripted(monkeypatch):
-    def stream(**kwargs):
-        tag = kwargs["messages"][-1].text
+    async def stream(_self, _model, messages, **_kwargs):
+        tag = messages[-1].text
+        yield events.StreamStart()
+        yield events.ReasoningStart(block_id="r")
+        for n in range(3):
+            yield events.ReasoningDelta(chunk=f"{tag}{n}", block_id="r")
+            await asyncio.sleep(0)
+        yield events.ReasoningEnd(block_id="r")
+        yield events.TextStart(block_id="t")
+        yield events.TextDelta(chunk=tag, block_id="t")
+        yield events.TextEnd(block_id="t")
+        yield events.StreamEnd()
 
-        async def generate():
-            yield events.StreamStart()
-            yield events.ReasoningStart(block_id="r")
-            for n in range(3):
-                yield events.ReasoningDelta(chunk=f"{tag}{n}", block_id="r")
-                await asyncio.sleep(0)
-            yield events.ReasoningEnd(block_id="r")
-            yield events.TextStart(block_id="t")
-            yield events.TextDelta(chunk=tag, block_id="t")
-            yield events.TextEnd(block_id="t")
-            yield events.StreamEnd()
-
-        return ai.models.Stream(generate())
-
-    monkeypatch.setattr(ai, "stream", stream)
+    monkeypatch.setattr(chat_completions.ChatProvider, "stream", stream)
 
 
 def _call(tag: str, on_reasoning):
