@@ -67,12 +67,17 @@ def countdown_end() -> None:
         sys.stderr.flush()
 
 
-def _net_line(line: str) -> str:
-    """A network line on the screen: its entry's runs."""
+def said_line(line: object) -> msgs.Said:
+    """A network line as the entry that shows it."""
     if isinstance(line, LabelledLine):
         line = msgs.NET_LABELLED.said(label=line.label,
                                       text=line.line if isinstance(line.line, msgs.Said) else str(line.line))
-    said = line if isinstance(line, msgs.Said) else msgs.NET_LINE.said(text=line)
+    return line if isinstance(line, msgs.Said) else msgs.NET_LINE.said(text=line)
+
+
+def _net_line(line: str) -> str:
+    """A network line on the screen: its entry's runs."""
+    said = said_line(line)
     return fset.to_ansi(said.message.runs(**said.fields))
 
 

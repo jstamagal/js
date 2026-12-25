@@ -45,6 +45,8 @@ from typing import Any
 from . import (
     board,
     login_defaults,
+    messages as msgs,
+    network_display,
     output,
     owning_loop,
     session_catalog,
@@ -145,7 +147,7 @@ def _run(seat: Any, owner: str, chat: Any, session_file: Path, messages: list[di
             report, model, stats = _audit(chat, session_file, messages, context, kept, prompt)
             problem = "" if flag_line(report) else "its report has no flag: line"
         except Exception as exc:  # noqa: BLE001 - a failed audit is said on the board
-            report, stats, problem = "", [], f"{type(exc).__name__}: {exc}"
+            report, stats, problem = "", [], msgs.words_of(network_display.error_text(exc))
         path = report_file(session_file.parent, model)
         path.write_text(report + _footer(model, stats, problem), encoding="utf-8")
         flag = flag_line(report)

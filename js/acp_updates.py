@@ -480,6 +480,8 @@ class TurnUpdates:
                 "notice", severity="warning",
                 title=f"Retry {event.get('attempt')} of {event.get('attempts')} in {event.get('delay') or 0:.0f} s",
                 description=event.get("message") or None))
+        elif kind == "notice" and "notices" in self.shows:
+            await self.send(update("notice", severity="warning", title=event["text"]))
         elif kind == "held":
             self.held = []
         elif kind == "start" and not self.used_before:

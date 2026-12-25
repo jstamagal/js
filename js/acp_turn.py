@@ -572,6 +572,13 @@ class _Follower:
         if not label and CURRENT_WORKER.get() is None:
             self.server._replied(prompt_tokens + tokens)
 
+    def _on_network(self, *, line, debug, fallback) -> None:
+        """What `js -p` says too, like a move to the role's next model."""
+        from . import messages as msgs, network_display
+
+        if fallback and not debug:
+            self.server._emit("notice", text=msgs.words_of(network_display.said_line(line)))
+
     def _on_notice(self, *, message, fields, **_) -> None:
         """A compaction of the chat, a subagent's aside, begins, ends or is skipped."""
         from . import messages as msgs
