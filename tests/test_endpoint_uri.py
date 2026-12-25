@@ -99,8 +99,9 @@ def test_a_tag_after_the_last_colon_stays_in_the_model(tag):
     assert got.api_key == DUMMY_KEY
 
 
-@pytest.mark.parametrize("key", ["3f2504e0-4f89-41d3-9a0c-0305e82c3301", "3F2504E0-4F89-41D3-9A0C-0305E82C3301"])
-def test_a_uuid_after_the_last_colon_is_the_key(key):
+@pytest.mark.parametrize("key", ["3f2504e0-4f89-41d3-9a0c-0305e82c3301", "3F2504E0-4F89-41D3-9A0C-0305E82C3301",
+                                 "3f2504e04f8941d39a0c0305e82c3301"])
+def test_32_hex_digits_after_the_last_colon_are_the_key(key):
     got = parse(f"http://qwen3:27b:{key}@box/v1")
     assert got.model == "qwen3:27b"
     assert got.api_key == key

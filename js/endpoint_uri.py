@@ -15,8 +15,8 @@ base URL.
 
 Model and key: everything between ``://`` and the last ``@``. The text after
 the last colon is the key when the shared secret detector
-(``js/secret_patterns.py``) calls it a secret or it is a UUID, which some
-servers hand out as keys; otherwise it is part of the
+(``js/secret_patterns.py``) calls it a secret or it is 32 hex digits, dashed as
+a UUID or not, which some servers hand out as keys; otherwise it is part of the
 model, so ``:free``, ``:27b`` and ``:Q4_K_M`` stay in the model id. With no
 key, the key is ``JS_API_KEY`` when set, else the configured ``API_KEY`` when it
 goes with no provider or URL, else ``ENDPOINT_DEFAULT_KEY``. With
@@ -43,9 +43,9 @@ WIRES = {
 }
 
 _SCHEMES = ("http", "https")
-# Not a rule in secret-patterns: envctx reads that file too, and a UUID in
-# shell history is usually a session or request id.
-_UUID = r"[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}"
+# Not a rule in secret-patterns: envctx reads that file too, and 32 hex digits
+# in shell history are usually a session or request id, or a checksum.
+_HEX_KEY = r"[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}|[0-9A-Fa-f]{32}"
 
 
 class EndpointSpecError(ValueError):
@@ -122,7 +122,7 @@ def split(text: str) -> EndpointURL:
         model, colon, tail = userinfo.rpartition(":")
         if colon and not tail:
             raise EndpointSpecError(msgs.ENDPOINT_EMPTY_AFTER_COLON.format(spec=spec))
-        if colon and (re.fullmatch(_UUID, tail) or secret_patterns.is_secret(tail)):
+        if colon and (re.fullmatch(_HEX_KEY, tail) or secret_patterns.is_secret(tail)):
             api_key = tail
         else:
             model = userinfo
