@@ -66,7 +66,7 @@ async def run_turn_async(cfg, system, messages, telemetry,
 - `approve`: `(call_dict) -> None | str` (or awaitable). A string refuses the
   call, and the model reads that string as the result.
 - `checkpoint`: `() -> None`, run with `asyncio.to_thread` after each batch.
-- `call_stats`: a list that gets one dict per model call (`ttft_s`, `stream_s`, `generation_s`,
+- `call_stats`: a list that gets one dict per model call (`ttft_s`, `stream_s`, `written`,
   `output_tokens`, `prompt_tokens`, `cached_tokens`, `tok_per_s`,
   `finish_reason`, `n_tool_calls`). `js bench` and `--stats-json` read it.
 - `_UNSET` vs `None` for effort / max output: `_UNSET` means "use cfg", and
@@ -143,7 +143,7 @@ Each attempt:
    on_reasoning=sink.reasoning, trace_request=..., trace_sink=...)`. The function
    is looked up on the module at each call, and that lookup is the test seam.
    It returns a `ModelStreamResult` (text, tool_calls, reasoning, usage,
-   finish_reason, assistant_message, first_token_s, elapsed_s).
+   finish_reason, assistant_message, first_token_s, elapsed_s, written).
 5. `_reply(...)`:
    - records usage (`usage_mod.record`) and sets `context.last_prompt_tokens`, `last_cached_tokens` and `last_output_tokens`
    - runs prompt-cache break detection (`compaction.note_response`)

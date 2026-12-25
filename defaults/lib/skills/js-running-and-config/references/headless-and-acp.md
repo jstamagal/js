@@ -108,7 +108,7 @@ piped they get `Prompt is empty.` and exit 2.
  "turns": [{"name": "prompt", "prompt": "hi", "max_tokens": null, "ok": true, "error": null,
             "calls": 1, "ttft_s": 0.0176, "wall_s": 0.1422, "stream_s": 0.0185,
             "output_tokens": 2, "prompt_tokens": 5, "cached_tokens": 0,
-            "tok_per_s": 0.0, "finish_reason": "stop"}],
+            "tok_per_s": null, "finish_reason": "stop"}],
  "answer": "FAKE ANSWER", "session": "demo", "effort": "medium",
  "usage": {"calls": 1, "input_tokens": 5, "output_tokens": 2, "cache_read_tokens": 0,
            "cache_write_tokens": 0, "reasoning_tokens": 0, "cost": 0.0, "unpriced_calls": 1,

@@ -222,8 +222,8 @@ With vision off, images are not sent. The banner shows `vision=off`.
 - **When it stops:** a refresh that reads less than 50 % from cache, a failure, a route change, a history rewrite, or idle past the maximum. It skips requests carrying `THINKING_BUDGET`.
 
 **Accounting** (`usage.py`):
-- `input_tokens` includes cache reads. Anthropic cache writes are added back.
-- Cost prices reads at `cache_read` and writes at `cache_write` when models.dev gives those rates.
+- `input_tokens` includes cache reads and writes (`context_budget.usage_from_provider`): Anthropic's writes are added back, OpenAI's are read from the raw usage.
+- Cost prices reads at `cache_read` and writes at `cache_write` when models.dev gives those rates; a write kept for hours costs 2 (Anthropic, 1 h) or 2.5 (OpenAI, 12 h) times the input.
 - A read drop over 5 % and ≥ 2000 tokens prints a cache-break line (`NET_CACHE_BREAK`).
 
 ## 8. Parallel tool calls

@@ -401,7 +401,7 @@ def test_plain_stdout_counts_the_calls_of_each_reply_apart():
     import contextlib
 
     telemetry = runtime.Telemetry(None)
-    stats = dict(label="", elapsed_s=1.0, finish="tool_calls", tool_calls=2, tokens=9, first_token_s=None, generation_s=0.5,
+    stats = dict(label="", elapsed_s=1.0, finish="tool_calls", tool_calls=2, tokens=9, first_token_s=None, tok_per_s=20.0,
                  prompt_tokens=9, cached_tokens=0, debug=False)
     out = io.StringIO()
     with contextlib.redirect_stdout(out):

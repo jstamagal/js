@@ -211,7 +211,7 @@ def begin_call(url: str, model: str) -> NetCall | None:
 
 class _OwnedCoreStream:
     def __init__(self, stream: Any, call: NetCall | None = None,
-                 on_bytes: Callable[[], None] | None = None) -> None:
+                 on_bytes: Callable[[float], None] | None = None) -> None:
         self._stream = stream
         self._iterator: AsyncIterator[bytes] = aiter(stream)
         self._closed = False
@@ -222,9 +222,10 @@ class _OwnedCoreStream:
         return self
 
     async def __anext__(self) -> bytes:
+        asked = time.perf_counter()
         chunk = await anext(self._iterator)
         if self._on_bytes is not None:
-            self._on_bytes()
+            self._on_bytes(time.perf_counter() - asked)
         if self._call is not None:
             self._call.connected()
         return chunk
@@ -269,13 +270,13 @@ def _dispatch(client: httpx2.AsyncClient) -> None:
 @asynccontextmanager
 async def own_responses(client: httpx2.AsyncClient, call: NetCall | None = None,
                         on_request: Callable[[], None] | None = None,
-                        on_bytes: Callable[[], None] | None = None,
+                        on_bytes: Callable[[float], None] | None = None,
                         timeout: dict[str, float | None] | None = None,
                         request_hooks: tuple[Callable[[Any], Any], ...] = ()):
     """Close this model request's byte iterators when its stream scope exits.
     With a `call`, its handshake and response bytes feed the network channel.
     `on_request` is called as each request is sent and `on_bytes` for every
-    response chunk read. `timeout` replaces those parts of each request's own
+    response chunk read, with the seconds js waited for it. `timeout` replaces those parts of each request's own
     (`connect`, `read`, ...). `request_hooks` run on each request after those.
     Only requests sent from this context see any of it, so one client can
     serve many concurrent model calls."""

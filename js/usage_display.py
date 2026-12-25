@@ -11,7 +11,13 @@ if TYPE_CHECKING:
 # --- display -----------------------------------------------------------------------
 
 def format_dollars(value: float) -> str:
-    return f"${value:.4f}" if value < 1 else f"${value:.2f}"
+    # 0.99995 and up would round to "$1.0000".
+    return f"${value:.4f}" if value < 0.99995 else f"${value:.2f}"
+
+
+def cache_percent(cached: int, prompt: int) -> int | None:
+    """The whole percents of a prompt that came from the cache."""
+    return 100 * cached // prompt if prompt else None
 
 
 def format_tokens(n: int) -> str:
@@ -28,9 +34,10 @@ def format_tokens(n: int) -> str:
 def status_text(live: UsageTotals) -> str | None:
     """The status bar's session figure: the dollar total when any call was
     priced (with `+` when some were not), else the token total, else None
-    before the first call."""
+    before the first call and when no call said its tokens."""
     if live.calls == 0:
         return None
     if live.priced:
         return format_dollars(live.cost) + ("+" if live.unpriced_calls else "")
-    return f"{format_tokens(live.input_tokens + live.output_tokens)} tok"
+    tokens = live.input_tokens + live.output_tokens
+    return f"{format_tokens(tokens)} tok" if tokens else None

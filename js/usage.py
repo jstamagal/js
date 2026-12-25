@@ -10,9 +10,8 @@ went through it (`opencode_go_prices`: DeepSeek's peak hours cost x2). A
 call on an unpriced model adds tokens only and counts as unpriced.
 
 `input_tokens` is every prompt token of the call, cache reads and writes
-included. The SDK's Anthropic usage leaves cache writes out of
-`input_tokens` (its raw payload carries `cache_creation_input_tokens`); they
-are added back here so every provider counts the same way.
+included, whichever provider it went to (`context_budget.usage_from_provider`).
+A call whose tokens nobody reported counts as unpriced.
 
 Each charge appends a `usage` record to the session file: the call, the
 session's totals after it and, when the caller timed it, the call's
@@ -33,7 +32,7 @@ from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Any
 
-from . import model_metadata, opencode_go_prices, output, session_store
+from . import context_budget, model_metadata, opencode_go_prices, output, session_store
 from .usage_display import (
     format_dollars as format_dollars,
     format_tokens as format_tokens,
@@ -125,16 +124,14 @@ class UsageTotals(Tally):
         return totals
 
 
-def _count(value: Any) -> int:
-    return int(value) if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0 else 0
-
-
-def call_cost(tokens: dict[str, int], tiers: Iterable[Any] | None) -> float | None:
+def call_cost(tokens: dict[str, int], tiers: Iterable[Any] | None,
+              long_writes: tuple[int, float] = (0, 0.0)) -> float | None:
     """Dollars for one call's `tokens` at the catalog `tiers` (dollars per
     million tokens, each for a prompt over its `min_context`), or None
     without tiers. The whole call is charged at the one tier.
     Cache reads and writes are priced at their own rates, or the input rate
-    when the catalog gives none."""
+    when the catalog gives none; the catalog has the price of a short write
+    only, so ``long_writes`` (`TokenUsage`) are priced by the input rate."""
     tiers = list(tiers or ())
     if not tiers:
         return None
@@ -147,7 +144,9 @@ def call_cost(tokens: dict[str, int], tiers: Iterable[Any] | None) -> float | No
     fresh = max(0, prompt - read - write)
     read_rate = tier.cache_read if tier.cache_read is not None else tier.input
     write_rate = tier.cache_write if tier.cache_write is not None else tier.input
-    dollars = (fresh * tier.input + read * read_rate + write * write_rate
+    kept, times_input = long_writes
+    kept = min(kept, write)
+    dollars = (fresh * tier.input + read * read_rate + (write - kept) * write_rate + kept * times_input * tier.input
                + tokens["output_tokens"] * tier.output)
     return dollars / 1_000_000
 
@@ -185,11 +184,10 @@ def call_usage(usage: Any, *, model: str, provider_id: str | None, at: float | N
     """The `CallUsage` of an SDK usage object (None when the provider sent
     none), priced from the catalog, with the time-of-day factor of the route
     at epoch ``at`` (now by default), the time the call is recorded at."""
-    tokens = {name: _count(getattr(usage, name, 0)) for name in _TOKEN_FIELDS}
-    raw = getattr(usage, "raw", None)
-    if isinstance(raw, dict) and "cache_creation_input_tokens" in raw:
-        tokens["input_tokens"] += tokens["cache_write_tokens"]
-    cost = call_cost(tokens, _tiers(model, provider_id)) if usage is not None else None
+    counted = context_budget.usage_from_provider(usage)
+    tokens = {name: getattr(counted, name) for name in _TOKEN_FIELDS}
+    known = counted.prompt_tokens or model_metadata.own_hardware(provider_id)
+    cost = call_cost(tokens, _tiers(model, provider_id), counted.long_writes) if known else None
     if cost:
         cost *= _factor(model, provider_id, time.time() if at is None else at)
     return CallUsage(model=model, provider=provider_id, cost=cost, **tokens)

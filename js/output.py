@@ -14,7 +14,7 @@ The loop's events, and their fields:
     tools_settle   (none): the run of tool calls ends
     run_line       fields: the run line's "key=value" strings, debug
     call_stats     label, elapsed_s, finish, tool_calls, tokens,
-                   first_token_s, generation_s, prompt_tokens, cached_tokens, debug, suppressed
+                   first_token_s, tok_per_s, prompt_tokens, cached_tokens, debug, suppressed
     stream_open    stream: a turn's streamed reply begins
     answer_started stream, suppressed
     answer         stream, text, markdown, suppressed

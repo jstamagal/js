@@ -983,22 +983,28 @@ own calls, the compaction summaries made for it, and the calls of the `task`
 workers it started, which are charged to their own session and to every
 session above them. A call adds its input, output, cache-read, cache-write and
 reasoning tokens. `input_tokens` counts every prompt token, cache reads and
-writes included, for every provider.
+writes included, for every provider, also one that reports them beside the
+rest.
 
 A call's cost comes from the models.dev catalog js caches. Price lookups
 check for updates and can start a background refresh when the catalog is
 stale and `MODEL_CATALOG_AUTO_REFRESH` is on. The cost counts fresh input,
 cache reads, cache writes and output each at
-their own rate per million tokens, cache rates falling back to the input rate,
-and the price tier whose `min_context` the prompt reaches. The price is the
-model's, not the route's: route prefixes are dropped (`cpa/exp/free/`), known
+their own rate per million tokens, cache rates falling back to the input rate.
+A cache write that is kept for an hour (Anthropic) costs 2 times the input
+rate and one kept for 12 hours (OpenAI) 2.5 times. The whole request is
+charged at the price tier its prompt, cached part included, is over
+(`min_context`); xAI's higher price starts at the edge itself. The price is the
+model's, not the route's, so on a subscription login js shows what the calls
+would cost at the API price. Route prefixes are dropped (`cpa/exp/free/`), known
 other spellings of a model count as it (`deepseek-flash-latest` and
 `deepseek-v4.1-1214` are DeepSeek V4.1 Flash), and the maker's row prices it
 first (claude: anthropic, deepseek: deepseek, glm: zai), then the route's own
 row of that model (opencode-go's), then opencode's, then openrouter's, then
 any seller's. The user's own hardware, the `local`
 login and a local server provider (ollama, llama.cpp), costs $0. A model
-with no price counts tokens only and adds to `unpriced_calls`.
+with no price counts tokens only and adds to `unpriced_calls`, as does a call
+whose provider sent no usage.
 
 A call that went through opencode-go (an opencode-go login under any name, or
 cpa's `opencode-go/` and `go/` routes) costs what opencode-go deducts at the
@@ -1023,7 +1029,11 @@ token count instead. `js -p "task" --json` carries the same figures in its final
 object; `--json-stream` includes them in `end` ([Headless JSON](headless-json.md)).
 
 A record of a call js timed also carries `seconds`, from request to the end
-of its reply. When the REPL ends (exit, ^D, /quit) it prints the run's
+of its reply. Tokens per second are the output tokens, reasoning included,
+over the time from the first piece of the reply to the last, so neither
+reading the prompt nor waiting is in it. It is left out (null in the stats)
+for a reply of a few tokens, one that came in a burst and one whose provider
+reported no tokens. When the REPL ends (exit, ^D, /quit) it prints the run's
 summary box after the screen closes, so it stays in the scrollback, and
 `/stats` prints the same box mid-run, above the chat's totals (`js/session_summary.py`): the chat and
 the command that resumes it; wall time, active time and the API and tool

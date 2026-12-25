@@ -150,7 +150,8 @@ separates files between cases; it is not a sandbox.
   `max_tokens`, `ok`, `error`, `tools` (names in call order), `resumed`,
   `session` (`bench-.../<chat>`), `calls`, `ttft_s`, `wall_s`,
   `stream_s`, `output_tokens`, `prompt_tokens`, `cached_tokens`,
-  `tok_per_s` (from the first token to the last), `finish_reason`, and `directory` under `BENCH_FRESH_DIR`.
+  `tok_per_s` (from the first piece of the reply to the last; null when it
+  came too short or too suddenly to tell), `finish_reason`, and `directory` under `BENCH_FRESH_DIR`.
   `setup` has `name: "setup"`, `agent`, `ok`, `tools`, `session` and the same
   metrics; a run that set up several agents has a `setups` list instead.
 - `--stats-csv PATH`: case rows only, columns
@@ -162,7 +163,8 @@ separates files between cases; it is not a sandbox.
   including DIR under `-C`.
 
 stderr shows per case `bench NAME: <first line of prompt>` and
-`NAME: N tok  T tok/s  ttft Xms  wall Ys` (or `NAME: <error>`), and
+`NAME: N tok  T tok/s  ttft Xms  wall Ys` (or `NAME: <error>`; `—`
+for a number the reply did not give), and
 `Stats: PATH`. NAME is `AGENT NAME` when the run has several agents, with
 ` (resumed)` for a continued case; a skipped case shows
 `bench NAME: finished in <chat>, skipped`.

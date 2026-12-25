@@ -12,7 +12,7 @@
 | a call ends | `StreamSink.close` / `close_reasoning` | `answer_end`, `reasoning_end(tokens)` |
 | a tool call starts | `turn_dispatch._run_call` → `console.trace_call` | `tool_call` |
 | a tool returns | `console.trace_result` | `tool_result`, with the result parsed once by `tool_screen.tool_output` |
-| usage and finish | `turn_call` after the stream | `call_stats(label, elapsed_s, finish, tool_calls, tokens, first_token_s, prompt_tokens, cached_tokens, debug, suppressed)` |
+| usage and finish | `turn_call` after the stream | `call_stats(label, elapsed_s, finish, tool_calls, tokens, first_token_s, tok_per_s, prompt_tokens, cached_tokens, debug, suppressed)` |
 | the turn header | `runtime._trace_banner` | `run_line(fields, debug)` |
 
 `console.ConsoleSink.emit` hands each event to its `_on_<name>` method, less those an `on ^EVENT` handler keeps back (`events.DEFAULT_OUTPUT`):
@@ -132,9 +132,9 @@ The calm look hides it; Ctrl-O on the run or the answer it led to shows it (`rea
 
 ## Usage, stats and the status bar
 
-- **`CALL_STATS`** is `{label}{ms}ms  finish={finish}  tool_calls={tool_calls}  {tokens} tok{speed}{ttft}{cache}`; `{speed}` is `stats.rate`, tokens a second from the first token to the last, left out for a reply that came in one piece. It shows while DEBUG is on.
+- **`CALL_STATS`** is `{label}{ms}ms  finish={finish}  tool_calls={tool_calls}  {tokens} tok{speed}{ttft}{cache}`; `{speed}` is `stats.rate`, tokens a second from the first piece of the reply to the last, left out for a reply too short or too sudden to tell. `{tokens}` is `—` when the provider reported none. It shows while DEBUG is on.
 - **`RUN_LINE`** is `run  host= model= key= wire= provider= base= ctx= max_out= …`. It is printed while DEBUG is on, and again when what it says changes.
-- **The status bar cost** comes from `usage_display.status_text`: `$x.xxxx` under $1, else `$x.xx`, with a `+` when some calls were unpriced. With no price it shows `Nk tok`.
+- **The status bar cost** comes from `usage_display.status_text`: `$x.xxxx` under $1, else `$x.xx`, with a `+` when some calls were unpriced. With no price it shows `Nk tok`, and nothing when no call reported its tokens.
 - **The status bar layout** is in `screen-and-windows.md`.
 
 ## Display settings (stock values from `defaults/settings.json`, tab `look`)

@@ -14,7 +14,7 @@ import ipaddress
 import json
 import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache, wraps
 from threading import RLock
 from typing import Any
@@ -782,5 +782,8 @@ def _model_prices(model_id: str, provider_id: str | None) -> tuple[Any, ...] | N
         model = modelsdotdev.get_model_by_id(name)
         tiers = getattr(model, "cost", None) if model is not None else None
         if tiers:
+            if name.startswith("xai:"):
+                # Its higher price is for a prompt that reaches the edge, everybody else's for one over it.
+                tiers = [replace(tier, min_context=tier.min_context - 1) if tier.min_context else tier for tier in tiers]
             return tuple(sorted(tiers, key=lambda tier: tier.min_context or 0))
     return None

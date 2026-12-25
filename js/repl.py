@@ -1379,7 +1379,7 @@ class Repl:
             throbber=throbber,
             agent_id=agent_id,
             session_short=status_bar.session_short(session_file) if session_file is not None else None,
-            cache_pct=int(100 * cached_tokens / prompt_tokens) if prompt_tokens else None,
+            cache_pct=usage_display.cache_percent(cached_tokens, prompt_tokens),
             cost=usage_display.status_text(usage_mod.totals(session_file)) if session_file is not None else None,
             cap=run_cap.status_text(),
             window=windows.current if len(windows.numbers()) > 1 else None,

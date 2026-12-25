@@ -78,6 +78,21 @@ def test_anthropic_cache_writes_count_as_input_and_cost_the_write_rate():
     assert call.cost == pytest.approx((1000 * 2.0 + 2000 * 2.5) / 1_000_000)
 
 
+def test_a_cache_write_kept_for_an_hour_costs_twice_the_input():
+    raw = {"cache_creation_input_tokens": 3000,
+           "cache_creation": {"ephemeral_5m_input_tokens": 1000, "ephemeral_1h_input_tokens": 2000}}
+    call = usage.call_usage(_usage(0, 0, cache_write=3000, raw=raw), model="claude-sonnet-5", provider_id="anthropic")
+
+    assert call.cost == pytest.approx((1000 * 2.5 + 2000 * 4.0) / 1_000_000)
+
+
+def test_xai_charges_the_higher_price_from_its_edge_on():
+    # docs.grok.com: requests that reach 200K prompt tokens. Everybody else's edge is the last cheap prompt.
+    below, at = (usage.call_usage(_usage(prompt, 0), model="grok-4.7", provider_id="xai").cost
+                 for prompt in (199_999, 200_000))
+    assert at > 1.5 * below
+
+
 def test_a_model_the_catalog_does_not_price_counts_tokens_only():
     call = usage.call_usage(_usage(500, 20), model="no-such-model-anywhere", provider_id="openai")
 

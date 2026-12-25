@@ -28,10 +28,10 @@ from . import (
     network_display,
     output,
     screen_scrollback,
-    stats,
     text_layout,
     tool_display,
     toolkit as T,
+    usage_display,
 )
 from .capped_process import descendants
 from .reasoning_display import ReasoningDisplay, StderrReasoning, whole_thought
@@ -363,7 +363,7 @@ def run_line_rows(fields: list[str]) -> list[str]:
 
 
 def call_stats_fields(*, label: str, elapsed_s: float, finish: Any, tool_calls: int, tokens: int,
-                      first_token_s: float | None, generation_s: float, prompt_tokens: int, cached_tokens: int,
+                      first_token_s: float | None, tok_per_s: float | None, prompt_tokens: int, cached_tokens: int,
                       debug: bool = True, suppressed: bool = False) -> dict | None:
     """CALL_STATS's holes from a call_stats event's fields; None unless
     ``debug``, and for a turn nothing shows."""
@@ -371,11 +371,10 @@ def call_stats_fields(*, label: str, elapsed_s: float, finish: Any, tool_calls: 
         return None
     return {
         "label": f"{label}: " if label else "", "ms": int(elapsed_s * 1000), "finish": finish,
-        "tool_calls": tool_calls, "tokens": tokens,
-        "speed": f"  {tps:.0f} tok/s" if (tps := stats.rate(tokens, generation_s)) else "",
+        "tool_calls": tool_calls, "tokens": tokens or "—",
+        "speed": f"  {tok_per_s:.0f} tok/s" if tok_per_s is not None else "",
         "ttft": f"  ttft {int(first_token_s * 1000)}ms" if first_token_s is not None else "",
-        "cache": (f"  cache {100.0 * cached_tokens / prompt_tokens:.0f}%"
-                  if prompt_tokens > 0 and cached_tokens > 0 else ""),
+        "cache": f"  cache {cached}%" if (cached := usage_display.cache_percent(cached_tokens, prompt_tokens)) else "",
     }
 
 

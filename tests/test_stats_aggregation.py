@@ -21,8 +21,8 @@ def test_summarize_calls_sums_token_denominators():
     assert row["ttft_s"] == 0.5
 
 
-def test_a_reply_that_came_in_one_piece_is_not_in_the_speed():
-    calls = [{"output_tokens": 100, "generation_s": 2.0}, {"output_tokens": 500, "generation_s": 0.03}]
+def test_a_reply_whose_speed_is_unknown_is_not_in_the_speed():
+    calls = [{"output_tokens": 100, "written": (98.0, 2.0)}, {"output_tokens": 500, "written": None}]
     row = summarize_calls(calls)
-    assert (row["tok_per_s"], row["output_tokens"]) == (50.0, 600)
-    assert summarize_calls(calls[1:])["tok_per_s"] == 0.0
+    assert (row["tok_per_s"], row["output_tokens"]) == (49.0, 600)
+    assert summarize_calls(calls[1:])["tok_per_s"] is None
