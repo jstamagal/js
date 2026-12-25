@@ -357,7 +357,7 @@ def test_thinking_in_provider_extra_wins(monkeypatch):
 @pytest.mark.parametrize(("budget", "thinking"), [(4000, "enabled"), (None, "adaptive")])
 def test_a_thinking_request_sends_no_temperature_or_top_k(monkeypatch, budget, thinking):
     sampling = Sampling(temperature=0.2, top_k=40, top_p=0.95)
-    body = _send(monkeypatch, provider="anthropic", model="claude-sonnet-5-5", effort="high",
+    body = _send(monkeypatch, provider="anthropic", model="claude-sonnet-4-6", effort="high",
                  max_out=32000, sampling=sampling, budget=budget)
 
     assert body["thinking"]["type"] == thinking
@@ -366,12 +366,13 @@ def test_a_thinking_request_sends_no_temperature_or_top_k(monkeypatch, budget, t
 
 
 @pytest.mark.parametrize("effort", [None, "off"])
-def test_without_thinking_temperature_and_top_k_are_sent(monkeypatch, effort):
-    sampling = Sampling(temperature=0.2, top_k=40)
-    body = _send(monkeypatch, provider="anthropic", model="claude-sonnet-5-5", effort=effort,
-                 max_out=32000, sampling=sampling)
+@pytest.mark.parametrize("model, sent", [("claude-sonnet-4-6", {"temperature": 0.2, "top_p": 0.9, "top_k": 40}),
+                                         ("claude-opus-4-7", {}), ("claude-sonnet-5-5", {})])
+def test_a_claude_gets_only_the_sampling_it_takes(monkeypatch, effort, model, sent):
+    body = _send(monkeypatch, provider="anthropic", model=model, effort=effort,
+                 max_out=32000, sampling=Sampling(temperature=0.2, top_k=40, top_p=0.9))
 
-    assert body["temperature"] == 0.2 and body["top_k"] == 40
+    assert {name: body[name] for name in ("temperature", "top_p", "top_k") if name in body} == sent
 
 
 _BASES = {"opencode-go-anthropic": "https://opencode.ai/zen/go", "minimax": "https://api.minimax.io/anthropic/v1"}
