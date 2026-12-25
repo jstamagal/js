@@ -338,7 +338,8 @@ Default values are the values in `defaults/settings.json`.
 
 A provider's own env vars (`OPENAI_API_KEY`, `OPENAI_BASE_URL`,
 `ANTHROPIC_API_KEY`, ...) fill its key and base URL when the login and the
-settings leave them unset (`js/providers.py`). They do not stand in for a
+settings leave them unset (`js/providers.py`); the key goes only to that base
+URL or the provider's own. They do not stand in for a
 login, `PROVIDER` or `BASE_URL`: a model with none of them is refused.
 
 The agent of a new chat is the `DEFAULT_AGENT` setting (`JS_DEFAULT_AGENT`,
@@ -393,6 +394,8 @@ Provider credentials are a separate matter: a model with no saved login, no
 `PROVIDER` and no `BASE_URL` is refused, whatever SDK keys the environment holds
 (`js/model_client.py`). A `.env` sets env vars, so it feeds the same settings
 env vars do — including `JS_API_KEY` — but it does not bypass the login gate.
+The programs js starts get them too, but for a `JS_API_KEY` whose server the
+shell overrides: `JS_BASE_URL=... js` where the `.env` has another one.
 
 ## CLI Overrides
 
@@ -841,7 +844,8 @@ takes about half a minute once and says so.
 ## The `session.txt` Transcript
 
 Every write to a chat's `session.jsonl` brings the `session.txt` beside it up to date, except
-the saves after each tool batch inside a turn: the turn's end catches those up.
+the note that an old chat was opened again and the saves after each tool batch inside a turn: the
+next message and the turn's end catch those up.
 
 ```text
 agent: defaultagent   dir: /home/me/js   mode: repl
@@ -861,7 +865,9 @@ message that calls tools is not a line of its own: its text labels each call,
 and each tool result is a line with the tool, that label, the first line of the
 call and the result's exit code and size. Tool output is only in the `.jsonl`,
 at the same message number. A message a rollback took back out of the
-conversation is not shown; compaction removes nothing from the `.txt`.
+conversation is not shown; compaction removes nothing from the `.txt`. js knows a
+`.txt` it wrote by the file's time (its nanoseconds are a checksum), and one that was
+changed since is written anew.
 
 ## JSONL Record Shape
 

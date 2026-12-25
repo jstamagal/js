@@ -10,6 +10,7 @@ summary's savings and an attachment's room all count with it.
 from __future__ import annotations
 
 import contextlib
+import functools
 import json
 import math
 import re
@@ -129,19 +130,29 @@ _ESTIMATED_LOCK = threading.Lock()
 
 
 def _tokens(text: Any, ratio: float) -> int:
-    if not text and (text is None or text == ""):
-        return 0
     if type(text) is not str:
-        text = str(text)
+        text = "" if text is None else str(text)
+    size = len(text)
+    if text.isidentifier() and text.isascii():
+        # One word (a role, a call's id, a tool's name): quicker counted than looked up.
+        return math.ceil(size / (ratio if ratio < 6 else 6))
+    if not size:
+        return 0
     key = hash((text, ratio))
     found = _ESTIMATED.get(key)
     if found is None:
-        found = _count_str(text, ratio) if text else 0
+        found = _count_str(text, ratio)
         with _ESTIMATED_LOCK:
             if len(_ESTIMATED) >= _ESTIMATED_MAX:
                 del _ESTIMATED[next(iter(_ESTIMATED))]
             _ESTIMATED[key] = found
     return found
+
+
+@functools.lru_cache(maxsize=256)
+def _name_tokens(name: Any, ratio: float) -> int:
+    """`_tokens` of a role or a tool's name, of which a chat has a few."""
+    return _tokens(name, ratio)
 
 
 def _count_str(s: str, ratio: float) -> int:
@@ -151,16 +162,19 @@ def _count_str(s: str, ratio: float) -> int:
 def _lexical(s: str) -> int:
     """The words of ``s``, a token for each six characters (two in a word that
     is not ASCII), and its punctuation."""
-    ascii_ = s
+    ascii_, rest = s, ""
     for strange in set(_NOT_ASCII.findall(s)):
         if strange.isalnum():
-            return len(_TOKENISH_RE.findall(s)) + sum(
-                math.ceil(len(word) / 2) - math.ceil(len(word) / 6) for word in _WORD_RE.findall(s) if not word.isascii())
+            lines = s.split("\n")
+            ascii_ = "\n".join([line for line in lines if line.isascii()])
+            rest = "\n".join([line for line in lines if not line.isascii()])
+            break
         ascii_ = ascii_.replace(strange, " " if strange.isspace() else ".")
     # The same count as below a thirtieth of the work of the regexes: six
     # letters are one mark, and so is what is left of a word.
     kinds = b" " + ascii_.encode().translate(_KINDS).replace(b"aaaaaa", b".")
-    return sum(map(kinds.count, (b".", b" a", b".a")))
+    return sum(map(kinds.count, (b".", b" a", b".a"))) + len(_TOKENISH_RE.findall(rest)) + sum(
+        math.ceil(len(word) / 2) - math.ceil(len(word) / 6) for word in _WORD_RE.findall(rest) if not word.isascii())
 
 
 def _jsonish(value: Any) -> str:
@@ -211,7 +225,7 @@ def estimate_message_tokens(message: dict, *, chars_per_token: float = 4.0) -> i
     get = message.get
     role = str(get("role", ""))
     content = get("content", "")
-    total = 4 + _tokens(role, ratio)
+    total = 4 + _name_tokens(role, ratio)
     if isinstance(content, (list, tuple)):
         total += sum(_part_tokens(part, ratio) for part in content)
     else:
@@ -220,6 +234,10 @@ def estimate_message_tokens(message: dict, *, chars_per_token: float = 4.0) -> i
     for part in get("media") or ():
         if isinstance(part, dict):
             total += media_tokens(str(part.get("mime", "") or ""), int(part.get("size", 0) or 0))
+    if role == "tool":
+        return total + _tokens(get("tool_call_id", ""), ratio) + _name_tokens(str(get("name") or ""), ratio)
+    if role != "assistant":
+        return total
     if blocks := get("reasoning_blocks"):
         # Claude's thinking blocks go back whole (text and signature) in
         # place of the reasoning text.
@@ -233,11 +251,9 @@ def estimate_message_tokens(message: dict, *, chars_per_token: float = 4.0) -> i
             total += _tokens(_jsonish(part["provider_metadata"]), ratio)
             if narrates(part["provider_metadata"]):
                 total += _tokens(part.get("text", ""), ratio)
-    if role == "tool":
-        total += _tokens(get("tool_call_id", ""), ratio) + _tokens(get("name", ""), ratio)
     for call in get("tool_calls") or ():
         fn = call.get("function", {}) if isinstance(call, dict) else {}
-        total += (8 + _tokens(call.get("id", ""), ratio) + _tokens(fn.get("name", ""), ratio)
+        total += (8 + _tokens(call.get("id", ""), ratio) + _name_tokens(str(fn.get("name") or ""), ratio)
                   + _tokens(fn.get("arguments", ""), ratio))
     return total
 

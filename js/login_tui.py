@@ -28,7 +28,7 @@ import io
 import os
 import re
 import threading
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -319,11 +319,12 @@ def _route(*asks: routing.Ask) -> tuple[routing.ModelRoute, str]:
         return routing.ModelRoute("", None, None, None), str(exc)
 
 
-def role_rows(settings: dict | None) -> list[RoleRow]:
-    """Every role `model_roles.names` gives, in its order."""
-    main = config.configured_ask(settings or {}, os.environ, config.InvocationSources())
+def role_rows(settings: dict, asks: Iterable[routing.Ask] = ()) -> list[RoleRow]:
+    """Every role `model_roles.names` gives, in its order, on the ``settings``
+    whose layers asked ``asks`` of the route."""
+    main = config.configured_asks(asks, settings)
     return [RoleRow(name, role.use if (role := model_roles.BY_NAME.get(name)) else "", model_roles.own(name, settings),
-                    *_route(main, routing.Ask("role", model=name))) for name in model_roles.names(settings)]
+                    *_route(*main, routing.Ask("role", model=name))) for name in model_roles.names(settings)]
 
 
 def role_cell(row: RoleRow) -> Line:
@@ -678,7 +679,7 @@ class LoginScreen:
         # As a run started here would: every layer, the environment and the
         # command line's --extra.
         self.hidden = paranoid.masks(paranoid.mode())
-        self.roles = role_rows(self.collected.settings)
+        self.roles = role_rows(self.collected.settings, self.collected.asks)
         self.pal = palette()
 
     def refresh(self) -> None:
@@ -687,7 +688,7 @@ class LoginScreen:
         self.known = {pid: providers.provider_for_login(pid) for pid in self.saved}
         self.cache = logins.load_model_cache()
         self.listed = model_roles.listed()
-        self.roles = role_rows(self.collected.settings)
+        self.roles = role_rows(self.collected.settings, self.collected.asks)
         self.file_values = _read_env(self.env_file)
         self.keys = key_rows(self.file_values, self.environ)
 

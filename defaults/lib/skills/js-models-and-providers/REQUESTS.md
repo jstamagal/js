@@ -23,7 +23,7 @@ run banner and the debug trace show.
 `ReasoningParams(effort=translate_effort(word, allowed))`. The SDK sends it as
 `reasoning_effort` on chat completions and `reasoning.effort` on Responses.
 
-- `allowed = reasoning.supported_efforts(model)` only when the route has a provider (`wire.explicit_provider`). A route with no provider sends the word as typed, even for a known family.
+- `allowed = reasoning.supported_efforts(model)` only when the route has a provider (`wire.provider_id`). A route with no provider sends the word as typed, even for a known family.
 - A ladder word (`none minimal low medium high xhigh max`; `off` is `none`) snaps to the nearest served stop, and a tie goes to the lower one: `max` on kimi → `high`, `minimal` on glm → `none`. Any other word goes out verbatim.
 
 | family substring | served |

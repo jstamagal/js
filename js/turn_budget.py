@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import operator
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -23,10 +24,13 @@ from typing import Any
 from ai.types.messages import ToolCallPart, ToolResultPart
 
 from . import (
+    cache_keepalive,
     compaction,
     compaction_settings,
     context_window,
     history_record,
+    loading,
+    memory as M,
     messages as msgs,
     microcompact,
     network_display,
@@ -67,29 +71,48 @@ class TurnConvo:
     """``ai`` is the SDK form of ``messages`` for one turn, built when it is
     first asked for. A rewrite of the history replaces ``ai`` with a new list,
     so a request trace holding the old list keeps what was sent before the
-    rewrite."""
+    rewrite. ``before`` is the chat's last request: a history that only adds
+    to its records goes on with its messages."""
 
     def __init__(self, system: str, messages: list[dict], *, provider_id: str | None, model: str,
-                 vision: bool = False, tool_aliases: Mapping[str, str] | None = None):
+                 vision: bool = False, tool_aliases: Mapping[str, str] | None = None,
+                 before: cache_keepalive.CachedRequest | None = None):
         self.system = system
         self.messages = messages
         self.vision = vision
         self._render = functools.partial(_render_history, provider_id=provider_id, model=model,
                                          tool_aliases=tool_aliases or {})
         self.rebuild()
+        self._before = before
 
     def rebuild(self) -> None:
         """Have ``ai`` built again from the history, and trace the next
         request from its first message with the tool schemas."""
         self._ai: history_record.SentMessages | None = None
+        self._before: cache_keepalive.CachedRequest | None = None
         self.sent = 0
         self.schemas = True
 
     @property
     def ai(self) -> history_record.SentMessages:
         if self._ai is None:
-            self._ai = history_record.SentMessages(self._render(self.system, self.messages, vision=self.vision))
+            before, self._before = self._before, None
+            with loading.growing():
+                self._ai = history_record.SentMessages(
+                    [*before.messages, *self.render(self.messages[len(before.history):])]
+                    if before is not None and self._leads(before) else
+                    self._render(self.system, self.messages, vision=self.vision))
         return self._ai
+
+    def _leads(self, before: cache_keepalive.CachedRequest) -> bool:
+        """Whether this convo's messages are those of ``before`` and more."""
+        history, first = before.history, before.messages[0]
+        added = self.messages[len(history):]
+        return (len(history) <= len(self.messages) and not any(map(operator.is_not, history, self.messages))
+                # The media of a batch follow all of its results.
+                and not (added and added[0].get("role") == "tool")
+                and before.render.keywords == self.render.keywords
+                and (first.text if first.role == "system" else "") == self.system)
 
     async def build(self) -> None:
         """Build ``ai``, that of a long chat beside the loop: 500 messages
@@ -131,7 +154,7 @@ class _Check:
     phase: str
     force: bool
     trigger: dict
-    # How far the request was over the input limit, and its history then.
+    # How far a request with this history is over the input limit.
     excess: int
     history: list[dict]
     changed: bool = False
@@ -295,8 +318,15 @@ class TurnBudget:
         compaction.history_rewritten(self._context)
 
     def _over_budget(self, check: _Check) -> bool:
-        """Whether the history as it is now is still over the input limit."""
-        return check.excess > self._tokens.estimate(check.history) - self._tokens.estimate(self._convo.messages)
+        """Whether the history as it is now is still over the input limit;
+        ``check`` then holds what it is over and that history."""
+        before, now = check.history, self._convo.messages
+        if len(before) == len(now):
+            changed = M.replaced(before, now)
+            before, now = [old for old, _ in changed], [new for _, new in changed]
+        check.excess -= self._tokens.estimate(before) - self._tokens.estimate(now)
+        check.history = list(self._convo.messages)
+        return check.excess > 0
 
     def _clear(self, check: _Check) -> bool:
         """Clear old tool-result bodies; True when that brought the request

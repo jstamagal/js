@@ -184,11 +184,14 @@ def apply_settings_result(result: setcmd.CommandResult, state: ReplState, cfg: C
     return None
 
 
-def apply_reloaded(result: setcmd.CommandResult, state: ReplState, cfg: Config) -> None:
-    """`apply_settings_result` for a change of the settings files."""
+def apply_reloaded(result: setcmd.CommandResult, state: ReplState, cfg: Config,
+                   asks: list[routing.Ask]) -> None:
+    """`apply_settings_result` for a change of the settings files, which now
+    ask ``asks`` of the route."""
     keys = result.changed_keys
     apply_settings_result(result, state, cfg, route=(
-        functools.partial(repl_state.reload_route, state, cfg, keys) if routing.FIELDS.keys() & set(keys) else None))
+        functools.partial(repl_state.reload_route, state, cfg, keys, asks)
+        if {*routing.FIELDS, model_roles.SETTING} & set(keys) else None))
 
 
 def apply_reload(reload, state: ReplState, cfg: Config) -> None:
@@ -227,7 +230,8 @@ def apply_reload(reload, state: ReplState, cfg: Config) -> None:
                 state.saved["fset"].pop(name, None)
             else:
                 state.saved["fset"][name] = value
-    apply_reloaded(setcmd.CommandResult(handled=True, changed=True, changed_keys=list(reload.keys)), state, cfg)
+    apply_reloaded(setcmd.CommandResult(handled=True, changed=True, changed_keys=list(reload.keys)), state, cfg,
+                   reload.asks)
 
 
 def _show_settings(state: ReplState, cfg: Config, key: str | None) -> str | None:

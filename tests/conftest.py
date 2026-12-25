@@ -93,6 +93,7 @@ def isolated_user_profile(monkeypatch, tmp_path):
     # of the process, as a run should; each test ends with the environment
     # it started with.
     environ = dict(os.environ)
+    monkeypatch.setattr("js.setting_layers.FROM_DOTENV", [])
     # Clear XDG overrides rather than fixing them to this HOME: individual
     # tests deliberately replace HOME again and expect the default layout.
     # Tests of explicit XDG configuration can still set their own overrides.

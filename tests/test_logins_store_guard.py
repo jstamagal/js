@@ -129,3 +129,17 @@ def test_quarantine_does_not_leak_into_another_store(tmp_path: Path):
         assert data_a["bad"] == {"provider_id": 5} and data_a["good"]["future"] == 1
     finally:
         logins.set_config_dir(paths.login_store_dir())
+
+
+def test_a_thread_that_looks_while_another_reads_the_store_sees_the_logins(monkeypatch):
+    logins.save_login(logins.Login("alpha", provider_api_key="k"))
+    assert "alpha" in logins.load_logins()
+    seen, load = [], logins.tomllib.load
+
+    def slow(file):
+        seen.append(set(logins._loaded.logins))
+        return load(file)
+
+    monkeypatch.setattr(logins.tomllib, "load", slow)
+    logins.update_login("alpha", lambda login: login)
+    assert seen and all("alpha" in names for names in seen)

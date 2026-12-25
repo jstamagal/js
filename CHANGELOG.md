@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- **A key goes only to the server it was given for.**
+  - A project whose settings or `.env` name another provider or address than your home gets that one, with its own key. Before, js could go on to the home's provider, or send one server's key to the other.
+  - `-u URL`, `/set BASE_URL` and a changed address do not get a login's key, unless the address is on that login's own server, nor an `API_KEY` meant for another one. `JS_API_KEY=x js -u URL` still sends `x` there.
+  - `JS_API_KEY` in the shell is for the model your settings or `JS_MODEL` name. For a model given with `-m`, or a subagent on another login, that login's key is used; `--extra API_KEY=x` beside `-m` still goes with it.
+  - A redirect to another server takes no key and none of the login's headers along.
+  - js generate and js web keep to the same.
+
 - **Esc, Ctrl-C and Ctrl-D do what they do in Claude Code.**
   - Esc or Ctrl-C stops the whole turn at once, with the command it runs, and the model is told with your next message. A turn that had shown nothing yet is taken back: its message is in the input line again.
   - Esc twice clears the text in the input line; on an empty line it lists your messages, to go back to one.
@@ -102,6 +109,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **A stuck js that is killed gives the terminal back whole.** The shell after it showed nothing of what you typed.
 
 - **A command in the jail cannot reach out of it through the next one.** Under `js -C`, a command could change the folder js keeps for the jail so that the command after it could read and write anywhere you can. Update js wherever you use `-C`.
+
+- **A very long chat opens and answers with a third to half of the work.** A chat of 17 MB opened by name took 6.7 billion CPU instructions to its answer and takes 2.0, or 3.9 instead of 12.9 when it has to be compacted first; its first message in the REPL takes a sixth. Its file no longer grows by the tool results a compaction is about to drop, and a tool call that was cleared keeps its command and size in `session.txt`.
 
 - **js takes far less of the processor.** Measured in instructions, the REPL costs 70% less, building a prompt 60% less, subagents 52%, tools 47% and shell commands 39%. A js at rest takes a third of what it did, and in a very long chat the first message goes out after 0.2 seconds instead of 2.
 

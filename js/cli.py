@@ -41,6 +41,7 @@ from . import (
     sampling as sampling_mod,
     session_catalog,
     session_store,
+    setting_layers,
     setting_values,
     settings,
     snippets,
@@ -687,17 +688,17 @@ def _setup(args: argparse.Namespace, dispatch_argv: list[str]) -> Setup | int:
         # Prepended, not appended, so an explicit --extra on the same command
         # line still overrides a field the spec filled in.
         try:
-            endpoint = endpoint_uri.parse(args.url, settings=run_settings(sources=sources), env=os.environ)
+            extras = endpoint_uri.as_extras(args.url, os.environ, sources.extras)
         except endpoint_uri.EndpointSpecError as exc:
             msgs.warn(msgs.BAD_URL_SPEC, error=exc)
             return 2
-        sources = replace(sources, extras=(*endpoint.as_settings(), *sources.extras), explicit_endpoint=True)
+        sources = replace(sources, extras=extras, explicit_endpoint=True)
         set_invocation(sources)
     else:
         # The env layer reads a JS_BASE_URL in the -u form; one it cannot
         # read, or one another JS_ variable contradicts, stops the run here.
         try:
-            endpoint_uri.from_env(os.environ)
+            endpoint_uri.from_env(setting_layers.environment())
         except endpoint_uri.EndpointSpecError as exc:
             msgs.warn(msgs.BAD_BASE_URL, error=exc)
             return 2
