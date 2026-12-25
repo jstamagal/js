@@ -1,14 +1,9 @@
 """The message of the day: art printed once when the REPL starts.
 
-`MOTD_FILE` names one file of entries in fortune(6) form, split by lines
-holding only `%`; one entry is picked at random. `MOTD_DIR` names a directory
-of art files (TheDraw `.ANS` and the like); one file is picked at random.
-`MOTD_FILE` wins when both are set; neither set is no MOTD.
-
-The text goes into the REPL's scrollback with the startup line, escape codes
-and all: colours show there, cursor moves do not. It decodes as UTF-8 when it
-can, else as CP437, the code page TheDraw art is drawn in. A SAUCE record,
-everything from the 0x1A end-of-file byte on, is dropped.
+`MOTD_FILE` names one file of entries in fortune(6) form, `MOTD_DIR` a
+directory of art files (TheDraw `.ANS` and the like); one entry or file is
+picked at random. Escape codes go to scrollback as they are: colours show
+there, cursor moves do not.
 """
 
 from __future__ import annotations
@@ -23,8 +18,7 @@ RESET = "\x1b[0m"
 
 
 def decode(data: bytes) -> str:
-    """``data`` as text: everything before a 0x1A byte (the SAUCE record
-    follows it), UTF-8 when it decodes, else CP437."""
+    # A SAUCE record follows the 0x1A byte. What is not UTF-8 is in CP437, the code page TheDraw art is drawn in.
     data = data.split(b"\x1a", 1)[0]
     try:
         return data.decode("utf-8")
@@ -33,85 +27,44 @@ def decode(data: bytes) -> str:
 
 
 def entries(text: str) -> list[str]:
-    """The fortune(6) entries of ``text``: the runs of lines between lines
-    holding only `%`. Empty entries are dropped."""
     # `^` starts a line after a newline only: art holds form feeds and other
     # bytes str.splitlines would also break on.
     return [entry for entry in re.split(r"^%\r*(?:\n|\Z)", text, flags=re.M) if entry.strip()]
 
 
-def pick(motd_file: str | None, motd_dir: str | None, rng: random.Random | None = None) -> str | None:
-    """One MOTD, or None when neither setting names something readable."""
-    choose = (rng or random).choice
+def pick(motd_file: str | None, motd_dir: str | None) -> str | None:
     # IndexError: a file of no entries, or a directory of no files.
     with contextlib.suppress(OSError, IndexError):
         if motd_file:
-            return choose(entries(decode(Path(motd_file).expanduser().read_bytes())))
+            return random.choice(entries(decode(Path(motd_file).expanduser().read_bytes())))
         if motd_dir:
-            files = sorted(path for path in Path(motd_dir).expanduser().iterdir() if path.is_file())
-            return decode(choose(files).read_bytes())
+            files = [path for path in Path(motd_dir).expanduser().iterdir() if path.is_file()]
+            return decode(random.choice(files).read_bytes())
     return None
 
 
 _SGR = re.compile(r"\x1b\[([0-9;]*)m")
-# SGR attribute codes and the code that turns each off.
-_ATTRIBUTE_OFF = {1: 22, 2: 22, 3: 23, 4: 24, 5: 25, 6: 25, 7: 27, 8: 28, 9: 29}
-
-
-class _Style:
-    """The SGR state in force: attributes on, foreground, background."""
-
-    def __init__(self) -> None:
-        self.attributes: set[int] = set()
-        self.fg: str = ""
-        self.bg: str = ""
-
-    def apply(self, params: str) -> None:
-        codes = [int(code) if code else 0 for code in params.split(";")] if params else [0]
-        i = 0
-        while i < len(codes):
-            code = codes[i]
-            if code == 0:
-                self.attributes, self.fg, self.bg = set(), "", ""
-            elif code in _ATTRIBUTE_OFF:
-                self.attributes.add(code)
-            elif code in _ATTRIBUTE_OFF.values():
-                self.attributes -= {on for on, off in _ATTRIBUTE_OFF.items() if off == code}
-            elif code in (38, 48):
-                width = 3 if codes[i + 1:i + 2] == [5] else 5 if codes[i + 1:i + 2] == [2] else 1
-                colour = ";".join(str(c) for c in codes[i:i + width])
-                if code == 38:
-                    self.fg = colour
-                else:
-                    self.bg = colour
-                i += width
-                continue
-            elif 30 <= code <= 37 or 90 <= code <= 97:
-                self.fg = str(code)
-            elif code == 39:
-                self.fg = ""
-            elif 40 <= code <= 47 or 100 <= code <= 107:
-                self.bg = str(code)
-            elif code == 49:
-                self.bg = ""
-            i += 1
-
-    def sequence(self) -> str:
-        """One SGR sequence that sets this state, or "" for the default."""
-        params = [str(code) for code in sorted(self.attributes)] + [part for part in (self.fg, self.bg) if part]
-        return f"\x1b[{';'.join(params)}m" if params else ""
+_EMPTY = re.compile(r"(?<!\d)(?=;|$)")
+_CODE = re.compile(r"[34]8;(?:5;\d+|2;\d+;\d+;\d+)|\d+")
+# What a code turns off; for the other attributes that is the code 20 below.
+_OFF = {22: (1, 2), 25: (5, 6), 39: ("text",), 49: ("behind",)}
 
 
 def lines_for_scrollback(text: str) -> str:
-    """``text`` as the REPL's scrollback shows it: line ends made `\\n` (CRLF
-    and a lone CR, as DOS and old Mac art has them), and each line started
-    with one SGR sequence for the colours and attributes still in force from
-    the lines above, since the scrollback reads every line on its own."""
-    text = text.replace("\r\n", "\n").replace("\r", "\n")
-    style = _Style()
+    """The scrollback reads each line alone, so each starts with the SGR state in force."""
+    state: dict[int | str, str] = {}  # the code of each attribute that is on, of the text's colour and what is behind it
     out: list[str] = []
-    for line in text.split("\n"):
-        out.append(style.sequence() + line)
-        for match in _SGR.finditer(line):
-            style.apply(match.group(1))
+    for line in text.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        out.append((f"\x1b[{';'.join(state.values())}m" if state else "") + line)
+        for code in _CODE.findall(";".join(_EMPTY.sub("0", codes) for codes in _SGR.findall(line))):
+            number = int(code.partition(";")[0])
+            if number == 0:
+                state.clear()
+            elif number < 10:
+                state[number] = code
+            elif number < 30 or number in _OFF:
+                for on in _OFF.get(number, (number - 20,)):
+                    state.pop(on, None)
+            else:
+                state["text" if number // 10 in (3, 9) else "behind"] = code
     return "\n".join(out)

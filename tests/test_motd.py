@@ -2,16 +2,13 @@
 
 from __future__ import annotations
 
-import random
-
 from js import motd
 
 
 def test_motd_file_entries_split_on_percent_lines(tmp_path):
     path = tmp_path / "motd"
     path.write_text("one\n%\ntwo\nlines\n%\n", encoding="utf-8")
-    picked = {motd.pick(str(path), None, random.Random(seed)) for seed in range(20)}
-    assert picked == {"one\n", "two\nlines\n"}
+    assert {motd.pick(str(path), None) for _ in range(60)} == {"one\n", "two\nlines\n"}
 
 
 def test_cp437_art_decodes_and_its_sauce_record_is_dropped():
