@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import difflib
 import os
 import re
@@ -666,6 +667,9 @@ class TurnToolSurface:
             for source in sources:
                 if isinstance(source, str) and self.mcp_host.is_server_source(source, self._reach):
                     await self.mcp_host.discover(source=source, reach=self._reach)
+        operator = state.get("operator") or {}
+        if "grok_search" in (*operator.get("add", ()), *operator.get("lazy", ())):
+            await asyncio.to_thread(self.tool_for, "grok_search")  # it waits for the logins' model lists
         self.restore_known(state)
 
     def restore_known(self, state: dict) -> None:

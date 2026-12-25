@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from task_loop import until
 
 from js import model_roles, runtime, tool_calls, tool_errors, turn_dispatch
 from js.logins import Login
@@ -82,6 +83,7 @@ def _servers(monkeypatch: pytest.MonkeyPatch, lists: dict[str, list[str]], answe
 
 
 def _offered(context: ToolContext) -> bool:
+    web_search.grok_lookup(context.grok_role, context.user_agent).settle()
     return "grok_search" in _registry_from_tools(web_search.tools()).runnable(context)[0].by_name
 
 
@@ -119,8 +121,13 @@ def test_only_a_login_known_for_its_grok_is_waited_for(monkeypatch: pytest.Monke
     monkeypatch.setattr(web_search, "urlopen", lambda *given: wakes.wait(5) and answer(*given))
 
     monkeypatch.setattr(model_roles, "cached_lists", lambda: {"asleep": ["gpt-6-luna"]})
-    assert not _offered(ToolContext(cwd=tmp_path)) and not wakes.is_set()
-    monkeypatch.setattr(model_roles, "cached_lists", lambda: lists)
+    first = ToolContext(cwd=tmp_path)
+    assert not _offered(first) and not wakes.is_set()
+    wakes.set()
+    # Its late list changes nothing in this chat, and the next one knows whom to wait for.
+    until(lambda: web_search._grok_known()[1] == {"asleep"}, "the late list to be kept")
+    assert not _offered(first)
+    wakes.clear()
     threading.Timer(0.6, wakes.set).start()
     assert _offered(ToolContext(cwd=tmp_path, user_agent="another chat"))
 

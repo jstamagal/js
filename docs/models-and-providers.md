@@ -278,7 +278,8 @@ the main model. The roles js asks for:
 | `grok` | `grok_search` ([its page](tools-reference.md#grok_search)) | `grok-4.7-build-fast`, then `xai/grok-4.7` |
 | `look`, `do`, `check`, `custom` | the subagents of those names, and any `subagents/NAME` of yours by its own name | the model and effort of the agent that starts it |
 
-`-m grok` is the newest Grok until you give the role `grok` a model of your own.
+`-m grok` is the newest Grok until you give the role `grok` a model of your own;
+then both `-m grok` and `grok_search` run on that.
 
 `smol`, `vision`, `fast`, `slow`, `visual-design` and any name of your own are
 there for you to name; unset, `visual-design` takes `vision`'s models, and all

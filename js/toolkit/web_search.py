@@ -15,7 +15,6 @@ import functools
 import http.client
 import ipaddress
 import json
-import queue
 import re
 import socket
 import subprocess
@@ -29,9 +28,11 @@ from pathlib import Path
 from typing import Any
 
 from .. import (
+    atomic,
     logins as _logins,
     messages as msgs,
     model_roles,
+    paths,
     providers,
     routing,
     settings as _settings,
@@ -270,61 +271,84 @@ def serper_search(
     return truncate("\n\n".join(parts) or "no results", context)
 
 
-# Seconds the first request of a chat waits for the logins' model lists, and
-# the most it waits for one that had such a model when js last kept its list.
-_GROK_BRIEF_S = 0.3
+# Seconds from the start of the lookup in which the logins list their models, and
+# the part of them a first request waits when no silent login is known for a Grok.
 _GROK_LOOKUP_S = 2.0
+_GROK_BRIEF_S = 0.3
 
 
 class GrokLookup:
     """Which logins list a model of the `grok` role, asked once as a chat
-    starts. Whether the agent has grok_search is settled then: the tools are
-    the start of the chat's cached prompt. A later list is one more login to try."""
+    starts. Whether the agent has grok_search is settled by its first request:
+    the tools are the start of the chat's cached prompt. A later list is one
+    more login to try."""
 
     def __init__(self, role: model_roles.Entry, user_agent: str) -> None:
         self.role, self.user_agent = role, user_agent
         self.lists: dict[str, list[str]] = {}
-        self.done = threading.Event()
+        self.silent: set[str] | None = None  # None: the logins are not read yet
+        self.offered: bool | None = None
+        self.heard = threading.Event()
+        self.begun = time.monotonic()
         threading.Thread(target=self._run, daemon=True).start()
 
-    def _run(self) -> None:
-        begun = time.monotonic()
-        answers: queue.SimpleQueue[str] = queue.SimpleQueue()
+    def _left(self, seconds: float) -> float:
+        return max(0.0, self.begun + seconds - time.monotonic())
 
+    def _run(self) -> None:
         def ask(name: str, route: ModelRoute) -> None:
             listed = _http_json(_grok_url(route, "models"), headers=_grok_headers(route), secrets=(route.api_key,),
                                 timeout=_GROK_LOOKUP_S, context=ToolContext(user_agent=self.user_agent))
             if isinstance(listed, dict):
                 self.lists[name] = [model.get("id") for model in listed.get("data") or [] if isinstance(model, dict)]
-            answers.put(name)
-
-        def hear(seconds: float) -> None:
-            with contextlib.suppress(queue.Empty):
-                while waiting and not model_roles.placed(self.role.model, dict(self.lists)):
-                    waiting.discard(answers.get(timeout=max(0.0, begun + seconds - time.monotonic())))
+            self.silent.discard(name)
+            if not self.silent or model_roles.placed(self.role.model, dict(self.lists)):
+                self.heard.set()
 
         try:
             routes = _grok_logins()
-            waiting = set(routes)
+            self.silent = set(routes)
             for login in routes.items():
                 threading.Thread(target=ask, args=login, daemon=True).start()
-            hear(_GROK_BRIEF_S)
-            if waiting and not self.places():
-                kept = {"xai": ["grok-4.7"], **model_roles.cached_lists()}
-                if waiting & {name for entry in self.role.models for name, _ in model_roles.placed(entry, kept)}:
-                    hear(_GROK_LOOKUP_S)
+            if routes:
+                self.heard.wait(self._left(_GROK_LOOKUP_S))
         finally:
-            self.offered = bool(self.places())
-            self.done.set()
+            self.heard.set()
+        path, known = _grok_known()
+        now = (known & routes.keys()) - self.lists.keys() | {name for name, _ in self.places()}
+        if now != known:
+            with contextlib.suppress(OSError):
+                atomic.write(path, "\n".join(sorted(now)).encode())
 
     def places(self) -> list[tuple[str, str]]:
         """Each login with a model of the role that it lists, in the role's order."""
         return [place for entry in self.role.models if self.lists for place in model_roles.placed(entry, dict(self.lists))]
 
+    def settle(self) -> None:
+        """Settle whether the chat has grok_search, for a request that is about to go out."""
+        if not self.heard.wait(self._left(_GROK_BRIEF_S)) and not self.places():
+            # A list kept with the login can be cut down to a few models, or old.
+            kept = {"xai": ["grok-4.7"], **model_roles.cached_lists()}
+            known = _grok_known()[1] | {name for entry in self.role.models for name, _ in model_roles.placed(entry, kept)}
+            if self.silent is None or self.silent & known:
+                self.heard.wait(self._left(_GROK_LOOKUP_S))
+        if self.offered is None:
+            self.offered = bool(self.places())
+
     def off(self) -> msgs.Said | None:
-        """Why there is no grok_search, or None."""
-        self.done.wait()
+        """Why there is no grok_search, or None. Unsettled, it waits for every login."""
+        if self.offered is None:
+            self.heard.wait()
+            self.settle()
         return None if self.offered else msgs.GROK_OFF.said(model=self.role.model)
+
+
+def _grok_known() -> tuple[Path, set[str]]:
+    """The file of the logins that listed a Grok when they last answered, and
+    those. They only say whom a first request waits for: the tool is there by
+    today's lists alone."""
+    path = paths.cache_root() / "grok-logins"
+    return path, set(path.read_text(encoding="utf-8").splitlines()) if path.exists() else set()
 
 
 # One lookup for the chat of this process and its subagents.
