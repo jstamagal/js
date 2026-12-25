@@ -147,6 +147,42 @@ Use another prompt-directory agent:
 js --agent slim -p "inspect the runtime and report risks"
 ```
 
+## In the browser
+
+```bash
+js web
+```
+
+It prints an address, `http://localhost:7457/`, and runs until ^C. The page
+has every chat of every folder, newest first, with a search box over them, and
+`new` starts a chat in a folder you pick or type. The windows of a chat's
+subagents, the files it changed, its questions, model, effort, cost and the
+stop button are around the talk. A message sent while js works steers it. "Allow
+everything" at a question ends the questions in that chat, until it is opened
+anew. A chat that is open in a terminal says so: you can read along, and write
+when that js is closed. Every tab and phone sees the same chats.
+
+Alone, `js web` answers this machine and your user only. For the other
+computers and phones of your home:
+
+```bash
+js web --lan
+```
+
+prints the address by name and by number. There is no login: anybody on that
+network can run commands on this machine as you while it runs, so use it at
+home and not on a network of others. Only private IPv4 addresses are answered
+(`10.*`, `172.16.*` to `172.31.*`, `192.168.*`, `169.254.*`), and no other web
+page can reach it. The traffic is not encrypted.
+
+The port is `WEB_PORT`, 7457. When the machine sleeps, or the server starts
+again, the page finds its chat by itself.
+
+The page has four themes, `exit`, `dusk`, `fog` and `3am`, and js's terminal
+themes. One of your own is a file `~/.js/etc/web/NAME` with the `fset` lines
+you want to differ from `exit`: `COLOR_BACKGROUND #101418` and the other names
+in `defaults/etc/web/exit`. It is there when the page is loaded again.
+
 ## Agent Client Protocol
 
 `js --acp` speaks ACP v1 over stdin and stdout. T3 Code launches it on the
@@ -667,22 +703,35 @@ Ctrl-C in a subagent's window cancels what runs there and puts the lines
 queued for it back in the input line; it leaves the original conversation's turn alone. The bar in a subagent's
 window shows that subagent's model, agent, session and turn.
 
-Every retry prints a line: it names the failure it follows and its wait,
-the wait counts down (on its own line under `-p`, on the status bar in the
-screen), and `*** Gave up after N retries: <last failure>` prints when js
-stops. js retries a 429, 502, 503, 504 or 529, a network failure (refused,
-no connection in `CONNECT_TIMEOUT`, a connection dropped before or during
-the reply), and a stream quiet for `STREAM_IDLE_TIMEOUT` after its first
-byte; a 500 and any other 4xx fail at once. While a
-request waits for its first byte (the prefill) the bar, or a stderr row
+A failed model request prints one line: the model, the status and the server's
+own words, and what js does now.
+
+```text
+*** cpa/gpt-6.1-terra: 529 Overloaded; trying again in 8.0s (1 of 3)
+*** cpa/gpt-6.1-terra: 529 Overloaded; stopped after 3 retries
+*** cpa/claude-opus-5-6: 400 Your credit balance is too low; going on with cpa/gpt-6.1-terra
+*** cpa/claude-opus-5-6: 429 This request would exceed your account's rate limit; not sent again: Claude limits this login
+```
+
+js reads the words before the status. It tries again when the server is
+overloaded or limits the rate, on a 502, 503, 504 or 529, on a network failure
+(refused, no connection in `CONNECT_TIMEOUT`, a connection dropped before or
+during the reply) and on a stream quiet for `STREAM_IDLE_TIMEOUT` after its
+first byte. Later tries that fail alike print nothing; the wait counts down, on
+its own line under `-p`, on the status bar in the screen. Out of money, a limit
+that lasts for hours, a bad key, no such model and any other answer go on to the
+role's next model at once ([model roles](models-and-providers.md)), or stop when
+there is none. A Codex, Antigravity or Claude login that is rate limited is not
+asked again until your next message, for no other model or subagent either: going
+on asking gets an account banned.
+
+While a request waits for its first byte (the prefill) the bar, or a stderr row
 under `-p`, counts `waiting for first byte 4m12s`; ^C cancels it, and
-`FIRST_BYTE_TIMEOUT` (default 0, no limit) fails it once, unretried. A
-failure js does not retry prints too (`*** DNS failure: host`,
-`*** 500 ...`, timeouts), and so does what changes the session: each
-compaction request (`*** Compacting: model via url`), a reply sent again
-with a larger output cap, replayed reasoning the provider refused and js
-dropped. In the screen a response that read more
-than 5% (and at least 2000 tokens) less from the prompt cache than the one
+`FIRST_BYTE_TIMEOUT` (default 0, no limit) fails it once, unretried. What
+changes the session prints too: each compaction request
+(`*** Compacting: model via url`), a reply sent again with a larger output cap,
+replayed reasoning the provider refused and js dropped. In the screen a response
+that read more than 5% (and at least 2000 tokens) less from the prompt cache than the one
 before it prints one `*** Prompt cache break` line with both counts and the
 seconds since that request. `/debug` and `--debug` add every model request,
 subagents included: `*** Connecting`, `*** Connected ... Nms`, and a line of its
@@ -1416,6 +1465,9 @@ picture is as wide as the screen and at most `GENERATE_PREVIEW_ROWS_MAX`
 media server directly. A bare `-u http://localhost:8888/v1` takes its model
 from `-m` or the operation's setting. The six settings are `IMAGE_MODEL`,
 `VIDEO_MODEL`, `TTS_MODEL`, `STT_MODEL`, `MUSIC_MODEL` and `SFX_MODEL`.
+Each may name a role of `MODEL_ROLES`: a request that fails is tried again or
+goes on to the role's next model as a chat's does, but not once the endpoint has
+made, charged or started what you asked for.
 Set them in `settings.json` (the `model` tab's `generate` section), with `/set`, or with a `JS_` environment variable.
 
 `--enhance` runs a tool-free text call before submission. `-a NAME`,

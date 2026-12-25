@@ -19,7 +19,8 @@ The home is laid out like a Unix filesystem:
         agents/              agent definitions
         commands/            slash commands: each NAME.md is /NAME
         auth/                logins.toml and .env
-        themes/  keybindings
+        themes/  web/        colours of the terminal and of `js web`
+        keybindings
         custom/              the stock agents' add-in files
         ...                  a file here replaces the stock file of the same
                              relative path in `defaults/etc/` (help/, fset, ...)

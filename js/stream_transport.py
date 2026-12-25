@@ -27,19 +27,17 @@ from httpx2._client import BoundAsyncStream
 from httpx2._transports.default import AsyncResponseStream
 
 from . import messages as msgs, network_display, output
-from .network_display import Failure, LabelledLine, describe_failure  # noqa: F401 — public failure formatter
+from .network_display import LabelledLine, describe_failure  # noqa: F401 — public failure formatter
 
 
 @dataclass(frozen=True)
 class NetRole:
     """Who is calling: the main turn (label ""), "Subagent N", or "Compacting".
-    `status` is the TurnStatus that shows the wait for a first byte. One that
-    `retries` says itself what failed."""
+    `status` is the TurnStatus that shows the wait for a first byte."""
 
     label: str = ""
     agent: str = ""
     status: Any = None
-    retries: bool = False
 
 
 _role: contextvars.ContextVar[NetRole] = contextvars.ContextVar("js_net_role", default=NetRole())
@@ -55,11 +53,10 @@ def reset_output(token: contextvars.Token) -> None:
     _output.reset(token)
 
 
-def set_role(label: str = "", *, agent: str = "", status: Any = None,
-             retries: bool = False) -> contextvars.Token:
-    """Name the caller of the model requests this task makes from here on.
-    `retries` means the caller retries failed requests and says itself what failed."""
-    return _role.set(NetRole(label=label, agent=agent, status=status, retries=retries))
+def set_role(label: str = "", *, agent: str = "", status: Any = None) -> contextvars.Token:
+    """Name the caller of the model requests this task makes from here on. A
+    request that fails is the caller's to tell."""
+    return _role.set(NetRole(label=label, agent=agent, status=status))
 
 
 def say_or_print(line: str) -> None:
@@ -151,10 +148,6 @@ class NetCall:
             say(msgs.NET_ROLE_CONNECTED.said(role=self._role.label, host=host, ms=ms), debug=True)
         else:
             say(msgs.NET_CONNECTED.said(host=host, ms=ms), debug=True)
-
-    def failed(self, exc: BaseException) -> None:
-        if not self._role.retries:
-            say(_labelled(self._role, Failure(exc)))
 
     async def trace(self, event: str, _info: dict[str, Any]) -> None:
         """httpcore2's `trace` request extension: the handshake is the connect."""

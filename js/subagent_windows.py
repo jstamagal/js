@@ -53,6 +53,8 @@ from . import (
     fset,
     memory,
     messages as msgs,
+    model_roles,
+    network_display,
     output,
     providers,
     run_assembly,
@@ -255,7 +257,7 @@ class SubagentWindow(_Launched):
         if (role := subagents.role_of(self.agent, parent)) is not None:
             return apply_route(parent, role, asks=role.asks)
         model, source = subagents.choose_model(parent, spec)
-        return parent if source == "parent" else run_assembly.route(parent, model)
+        return parent if source == "parent" else run_assembly.route(parent, model, source)
 
     def set_model_config(self, cfg: Config) -> None:
         """Apply a selected route to an idle window without changing its chat."""
@@ -344,7 +346,7 @@ class SubagentWindow(_Launched):
                         cfg, chat.system, chat.messages, model=model, focus=focus, forced=forced,
                         context=chat.context, emit=compaction.printing())
             except Exception as exc:  # noqa: BLE001 - shown in this window, like errors from its turns
-                msgs.say(msgs.COMPACTION_FAILED, error=f"{type(exc).__name__}: {exc}")
+                msgs.say(msgs.COMPACTION_FAILED, error=network_display.error_text(exc))
             finally:
                 self.task = None
                 self._resume_or_settle()
@@ -356,6 +358,7 @@ class SubagentWindow(_Launched):
             with self.writing():
                 msgs.say(msgs.WINDOW_BENCH_INPUT, agent=self.agent)
             return
+        model_roles.limited.clear()
         if self.busy():
             self.inbox.append(text)
             if self.context is not None:
@@ -394,7 +397,7 @@ class SubagentWindow(_Launched):
                     msgs.warn(msgs.FAILED, error=result)
         except Exception as exc:  # noqa: BLE001 - shown in its window like a REPL turn's
             with self.writing():
-                msgs.warn(msgs.FAILED, error=f"{type(exc).__name__}: {exc}")
+                msgs.warn(msgs.FAILED, error=network_display.error_text(exc))
         finally:
             subagents.window_opener.reset(token)
 
@@ -413,7 +416,7 @@ class SubagentWindow(_Launched):
                         outcome = OK
                     except Exception as exc:  # noqa: BLE001 - shown in its window like a REPL turn's
                         outcome = ERROR
-                        msgs.warn(msgs.FAILED, error=f"{type(exc).__name__}: {exc}")
+                        msgs.warn(msgs.FAILED, error=network_display.error_text(exc))
                 text = self._typed()
         finally:
             self.ended, self.outcome = time.monotonic(), outcome

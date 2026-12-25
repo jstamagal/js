@@ -58,6 +58,7 @@ from . import (
     memory as M,
     messages as msgs,
     model_client,
+    model_roles,
     motd,
     network_display,
     output,
@@ -748,6 +749,7 @@ class Turns:
             self._greeting = False
         try:
             if typed:
+                model_roles.limited.clear()
                 text = _expand_skill_line(text, state)
             for job in self.sup.jobs("turn"):
                 job.label = text[:40]
@@ -1041,8 +1043,12 @@ class Repl:
             self._start(ending, build_screen or screen.build_app)
             try:
                 await self.app.run_async()
-            except (EOFError, OSError):
-                # A closed terminal can fail a read or a write before its SIGHUP is here.
+                if self._hung_up and os.isatty(0):
+                    # The session picker, and some editors, leave the terminal as it is when told to end.
+                    self.windows.windows.mouse.give_back()
+            except (EOFError, OSError, KeyError):
+                # A closed terminal can fail a read or a write before its SIGHUP is here; KeyError is
+                # prompt_toolkit's, which cannot read it again after a picker.
                 if not self._hung_up and not console.closed_terminals():
                     raise
                 self._on_hangup()
@@ -1138,10 +1144,6 @@ class Repl:
         """Build the app, with the main chat in its first window, whose pane
         this returns."""
         state, turns, windows = self.state, self.turns, self.windows
-        if build_screen is screen.build_app and sys.stdin.isatty() and sys.stdout.isatty():
-            # A band of the screen is drawn a hair off the terminal's own
-            # background: ask it for that once, before the screen reads the keys.
-            terminal_background.query()
         app, scrollback = build_screen(
             prompt=fset.kept(display_mod.prompt),
             history=self.history,
@@ -1167,9 +1169,8 @@ class Repl:
         windows.windows.set_main(scrollback)
         windows.attach(app)
         agents.invalidate = panel.invalidate = windows.windows.invalidate
-        if typed := terminal_background.typed():
-            # Keys typed while the terminal answered: the screen reads them first.
-            app.pre_run_callables.append(lambda: screen.type_keys(app, typed))
+        if build_screen is screen.build_app and sys.stdin.isatty() and sys.stdout.isatty():
+            app.output.write_raw(terminal_background.ASK)  # goes out with the first frame
         return windows.windows.main.pane
 
     @contextlib.contextmanager
@@ -1346,6 +1347,9 @@ class Repl:
             return
         self._hung_up = True
         console.leave_closed_terminals()
+        # What js runs without the terminal has a group of its own; an editor or
+        # the session picker, which the screen waits for, is in js's.
+        console.signal_children(signal.SIGTERM, os.getpgrp())
         self._on_eof()
         self.turns.sup.loop.call_later(_HANGUP_WAIT_S, self._on_eof)
 

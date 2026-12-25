@@ -22,6 +22,8 @@ from . import (
     jsrc_line,
     memory as M,
     messages as msgs,
+    model_roles,
+    network_display,
     output,
     paths,
     repl_settings_commands,
@@ -298,6 +300,7 @@ def _cmd_compact(arg: str, state: ReplState, cfg: Config, window=None) -> Outcom
     options = _compact_options(arg, state)
     if options is None:
         return msgs.USAGE.said(usage="/compact [-m model] [focus] | auto on|off")
+    model_roles.limited.clear()
     if window is None:
         return _compact(state, cfg, *options)
     if not isinstance(window, SubagentWindow):
@@ -314,7 +317,7 @@ async def _compact(state: ReplState, cfg: Config, model: str | None, focus: str,
     except snippets.SnippetError:
         raise
     except Exception as e:  # noqa: BLE001
-        return msgs.COMPACTION_FAILED.said(error=f"{type(e).__name__}: {e}")
+        return msgs.COMPACTION_FAILED.said(error=network_display.error_text(e))
     return None
 
 
