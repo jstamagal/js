@@ -1270,8 +1270,9 @@ see `<dir>`, and it puts the tools in a jail:
   you put it, and a jailed agent whose tool list names it reaches it over
   the network the jail shares.
 - `exec` commands (typed, or run by an `on` handler of yours) are not tools:
-  they run on the host with js's environment. Those of a jsrc inside `<dir>`
-  run in the jail.
+  they run on the host with js's environment. A program is looked for in the
+  `PATH` directories inside `<dir>` last. Those of a jsrc inside `<dir>` run in
+  the jail.
 - A prompt directive (`!{sh …}`, `!{file …}`) in your own agents runs on the
   host as ever. One in a file inside `<dir>`, such as the project's
   `AGENTS.md` or an agent in its `.js/`, is resolved inside the jail

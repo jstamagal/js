@@ -85,6 +85,16 @@ def tool_environment(source: object, names: Iterable[str]) -> dict[str, str]:
     return {key: given[key] for key in names if key in given}
 
 
+def operator_environment() -> dict[str, str]:
+    """js's environment for a program the operator names: a hook's, their
+    editor. Under `js -C DIR` its PATH ends with the directories in DIR, so
+    that a `git` a jailed command put in one is not the `git` that runs."""
+    env = dict(os.environ)
+    if full := env.pop(FULL_PATH, ""):
+        env["PATH"] = os.pathsep.join(dict.fromkeys(filter(None, f"{env['PATH']}{os.pathsep}{full}".split(os.pathsep))))
+    return env
+
+
 def wire_headers() -> dict[str, str]:
     """The headers js adds to every model request."""
     return {SCRUB_HEADER: "on"}

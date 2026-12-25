@@ -133,5 +133,7 @@ def test_files_a_jailed_run_left_in_dir_do_not_open_the_next_jail(project, monke
     assert settings["MODEL"] == "dir-model"
     assert not {f"{project}/bin", "."} & set(os.environ["PATH"].split(":"))
     assert paranoid.tool_environment(ToolContext(cwd=project), ())["PATH"] == full
+    # What the operator names is found in DIR when nothing outside has the name.
+    assert paranoid.operator_environment()["PATH"].split(":")[-2:] == [f"{project}/bin", "."]
     jail.leave()
     assert os.environ["PATH"] == full

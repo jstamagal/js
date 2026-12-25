@@ -5,7 +5,6 @@ its stdout queued for the next user message."""
 from __future__ import annotations
 
 import asyncio
-import os
 import threading
 
 from . import (
@@ -42,7 +41,7 @@ def _cmd_exec(arg: str, state: ReplState | None, cfg: Config) -> Outcome:
     live = state.settings if state is not None else cfg.settings
     timeout = int(settings.knob(live, "EXEC_TIMEOUT"))
     confined = state is not None and state.rc_confined if call is None else call.hook.confined
-    env = paranoid.tool_environment(cfg, cfg.shell_env_allow) if confined else dict(os.environ)
+    env = paranoid.tool_environment(cfg, cfg.shell_env_allow) if confined else paranoid.operator_environment()
     stdin_text = ""
     if call is not None:
         env["JS_EVENT"] = call.emission.event

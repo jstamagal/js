@@ -527,6 +527,8 @@ def start_capped(
         if env is None:
             env = paranoid.tool_environment(context, context.shell_env_allow)
         argv = jail.wrap(argv, context, cwd=cwd, env=env, extra_ro=extra_ro)
+    elif env is None:
+        env = paranoid.operator_environment()
     env, mark = with_mark(env)
     proc = jail.start(
         subprocess.Popen, argv,
