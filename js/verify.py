@@ -37,7 +37,8 @@ def run_verify(args: argparse.Namespace) -> int:
 
 def _idle_entries(live: dict, provider: str | None) -> list[str]:
     """A line for each entry of a role, main or fallback, that nothing here can run."""
-    models, roles = agent_catalog._Models(provider), model_roles.table(live)
+    models, roles = agent_catalog._Models(provider, live), model_roles.table(live)
+    models.roles = {}  # an entry is a model, never the name of another role
 
     def runs(entry: str) -> bool:
         if model_roles.short_name(entry) and model_roles.is_role(entry, roles):

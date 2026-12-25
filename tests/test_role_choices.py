@@ -260,6 +260,10 @@ def test_a_short_name_runs_the_pin_or_its_own_model_and_never_the_default_one():
     for key, typed in itertools.product(("glm-flash", "glm flash", "GLM Flash"), repeat=2):
         table = model_roles.table({"MODEL_ROLES": {key: "cpa/main"}})
         assert routing.resolve([routing.Ask("config", roles=table), routing.Ask("flag", model=typed)]).model == "main"
+    # A server somebody named gets the word, whatever the logins list and with none here.
+    for named in ({"provider_id": "cpa"}, {"base_url": "http://127.0.0.1:9/v1"}):
+        route = routing.resolve([routing.Ask("config", **named), routing.Ask("flag", model="opus")])
+        assert (route.model, route.base_url) == ("opus", "http://127.0.0.1:9/v1")
     route = _route("sol", default="cpa/main")
     assert not route.model
     with pytest.raises(ValueError, match="sol"):

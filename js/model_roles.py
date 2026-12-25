@@ -407,8 +407,7 @@ _FETCH_S = 5.0
 def fetch_lists(asked: Iterable[Login]) -> tuple[dict[str, list[str]], list[tuple[str, str]]]:
     """The models the server of each login in ``asked`` lists, by provider id
     and kept in the cached lists, and the logins it got none for, with why.
-    All are asked at once. A login with no provider id is a bare URL, whose
-    list is not kept."""
+    All are asked at once."""
     from . import logins
 
     given: dict[str, tuple[list[str], dict[str, Any]] | Exception] = {}
@@ -433,12 +432,11 @@ def fetch_lists(asked: Iterable[Login]) -> tuple[dict[str, list[str]], list[tupl
         got = given.get(login.provider_id, TimeoutError())
         if isinstance(got, Exception):
             why = msgs.LIST_TOO_SLOW.format(seconds=_FETCH_S) if isinstance(got, TimeoutError) else _why(got)
-            unread.append((login.provider_id or login.provider_base_url or "", why))
+            unread.append((login.provider_id, why))
             continue
         lists[login.provider_id] = got[0]
-        if login.provider_id:
-            with contextlib.suppress(OSError, RuntimeError):
-                logins.cache_models(login.provider_id, *got)
+        with contextlib.suppress(OSError, RuntimeError):
+            logins.cache_models(login.provider_id, *got)
     return lists, unread
 
 
