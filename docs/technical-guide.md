@@ -173,8 +173,9 @@ beside the other tools under a name that ends in a hash over what the crates
 are built from (`js-term-1f0c…`; not the READMEs), and writes that hash to
 `js/rust-build`. `tool_binaries.built(NAME)` finds the part of js's own hash as
 `resolve_binary` finds any tool, so releases that share the folder each use
-their own; `just install` removes the ones no release or checkout names. A
-missing one is an error naming the build command. One source is compiled once
+their own; `just install` removes the ones no release or checkout names. Where
+a part is not built js does the same in Python (`pi_plain.py`,
+`session_plain.py`, `terminal_plain.py`). One source is compiled once
 per machine: the five used last stay in `~/.cache/js/rust/` as well, for every
 checkout. `just rust-test` and `just rust-lint` check them, and the test suite
 gets them the same way (`tests/conftest.py`). A program's README is its contract
@@ -196,7 +197,10 @@ pins the commit) built without its MCP server: a program on a PTY, Ghostty's
 VT core (libghostty-vt, built with the Zig 0.15.2 `scripts/ghostty-zig.sh`
 provides), kernel-judged settle waits and a PNG renderer. js starts one per
 session and speaks JSON lines to it (`rust/term/README.md`); under `-C` the
-argv it hands the engine is already the jail's.
+argv it hands the engine is already the jail's. Where it is not built js starts
+`python -m js.toolkit.terminal_plain`, which speaks the same lines with pyte as
+the screen, without the mouse, the kitty keyboard, the recording and the
+picture; the terminal tests run against both.
 
 `rust/sessions` is the `js-sessions` binary: the session picker and catalog. Python still owns the session files and their parse;
 `js/session_text.py` stores each session's summary, message rows and search

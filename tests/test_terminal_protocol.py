@@ -10,6 +10,8 @@ import pytest
 from js.toolkit.core import ToolContext
 from js.toolkit.terminal import close_terminal_sessions, terminal_session
 
+pytestmark = pytest.mark.usefixtures("either_engine")
+
 
 def _python(script):
     return f"{shlex.quote(sys.executable)} -c {shlex.quote(script)}"
@@ -114,7 +116,9 @@ def test_cursor_keys_follow_application_cursor_mode(tmp_path):
     ("DA1", "\x1b[c"), ("CPR", "\x1b[6n"), ("DSR", "\x1b[5n"), ("XTVERSION", "\x1b[>0q"),
     ("OSC11", "\x1b]11;?\x1b\\"), ("DECRQM", "\x1b[?2026$p"), ("KITTY", "\x1b[?u"),
 ])
-def test_queries_get_answers(tmp_path, name, query):
+def test_queries_get_answers(tmp_path, either_engine, name, query):
+    if name == "KITTY" and either_engine != "js-term":
+        pytest.skip("pyte has no kitty keyboard, and says so by its silence")
     context = ToolContext(cwd=tmp_path)
     script = (
         "import os,select,tty; tty.setraw(0); "
@@ -125,7 +129,7 @@ def test_queries_get_answers(tmp_path, name, query):
     try:
         screen = terminal_session("start", command=_python(script), wait_for="ANSWERED|SILENT",
                                   context=context)
-        assert "ANSWERED" in screen, name
+        assert re.search(r"│ANSWERED$", screen, re.M), name
     finally:
         close_terminal_sessions(context)
 

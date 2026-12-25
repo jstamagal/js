@@ -99,6 +99,7 @@ def _in_time(**call) -> str:
     return answer
 
 
+@pytest.mark.usefixtures("either_engine")
 def test_terminal_sessions_are_real_persistent_ptys_and_accept_keys(tmp_path):
     context = ToolContext(cwd=tmp_path)
     try:
@@ -126,6 +127,7 @@ def test_terminal_sessions_are_real_persistent_ptys_and_accept_keys(tmp_path):
         close_terminal_sessions(context)
 
 
+@pytest.mark.usefixtures("either_engine")
 def test_ctrl_c_reaches_the_foreground_job_and_job_control_works(tmp_path):
     context = ToolContext(cwd=tmp_path)
     try:
@@ -189,6 +191,7 @@ def test_terminal_replacement_keeps_running_session_when_cwd_is_invalid(tmp_path
         close_terminal_sessions(context)
 
 
+@pytest.mark.usefixtures("either_engine")
 def test_terminal_replacement_keeps_running_session_when_spawn_fails(tmp_path):
     context = ToolContext(cwd=tmp_path)
     try:
@@ -205,12 +208,19 @@ def test_terminal_replacement_keeps_running_session_when_spawn_fails(tmp_path):
         close_terminal_sessions(context)
 
 
-def test_a_missing_engine_names_the_command_that_builds_it(tmp_path, monkeypatch):
+def test_without_the_engine_a_terminal_works_and_a_picture_names_the_command_that_builds_it(tmp_path, monkeypatch):
+    context = ToolContext(cwd=tmp_path)
     monkeypatch.setattr(tool_binaries, "TOOLS_DIR", tmp_path)
-    monkeypatch.setenv("PATH", str(tmp_path))  # an installed js has its parts there
-    result = terminal_session(action="start", command="true", context=ToolContext(cwd=tmp_path))
-    assert result.startswith("ERROR:")
-    assert "js-term" in result and "just install" in result
+    monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin:/bin")  # an installed js has its parts on it
+    try:
+        assert "ran here" in _ok(terminal_session(action="start", command="echo ran here; sleep 5",
+                                                  until="fg:sleep", context=context))
+        for refused in (terminal_snapshot(context=context),
+                        terminal_session(action="send", actions=[{"click": {"row": 1, "col": 1}}], context=context)):
+            assert refused.startswith("ERROR:")
+            assert "js-term" in refused and "just install" in refused
+    finally:
+        close_terminal_sessions(context)
 
 
 def test_terminal_snapshot_output_is_not_credited_to_later_input(tmp_path):
@@ -229,6 +239,7 @@ def test_terminal_snapshot_output_is_not_credited_to_later_input(tmp_path):
         close_terminal_sessions(context)
 
 
+@pytest.mark.usefixtures("either_engine")
 def test_terminal_look_answers_at_once_and_waits_when_asked(tmp_path):
     context = ToolContext(cwd=tmp_path)
     try:
@@ -245,6 +256,7 @@ def test_terminal_look_answers_at_once_and_waits_when_asked(tmp_path):
         close_terminal_sessions(context)
 
 
+@pytest.mark.usefixtures("either_engine")
 def test_terminal_renders_a_multibyte_code_point_split_across_reads(tmp_path):
     context = ToolContext(cwd=tmp_path)
     try:
@@ -262,6 +274,7 @@ def test_terminal_renders_a_multibyte_code_point_split_across_reads(tmp_path):
         close_terminal_sessions(context)
 
 
+@pytest.mark.usefixtures("either_engine")
 def test_terminal_scrollback_keeps_what_scrolled_off(tmp_path):
     context = ToolContext(cwd=tmp_path, terminal_rows=10)
     try:
@@ -276,6 +289,7 @@ def test_terminal_scrollback_keeps_what_scrolled_off(tmp_path):
         close_terminal_sessions(context)
 
 
+@pytest.mark.usefixtures("either_engine")
 def test_terminal_resize_reaches_the_program(tmp_path):
     context = ToolContext(cwd=tmp_path)
     try:

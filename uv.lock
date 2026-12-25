@@ -422,6 +422,7 @@ dependencies = [
     { name = "markdown-it-py" },
     { name = "openai" },
     { name = "prompt-toolkit" },
+    { name = "pyte" },
     { name = "pyyaml" },
     { name = "rich" },
     { name = "tomli-w" },
@@ -451,7 +452,6 @@ vision = [
 [package.dev-dependencies]
 dev = [
     { name = "pexpect" },
-    { name = "pyte" },
     { name = "ruff" },
 ]
 
@@ -470,6 +470,7 @@ requires-dist = [
     { name = "pillow", marker = "sys_platform != 'android' and extra == 'vision'", specifier = ">=10.0" },
     { name = "playwright", marker = "sys_platform != 'android' and extra == 'browser'", specifier = ">=1.66.0" },
     { name = "prompt-toolkit", specifier = ">=3.0" },
+    { name = "pyte", specifier = ">=0.8.2" },
     { name = "pytest", marker = "extra == 'test'", specifier = ">=9.0" },
     { name = "pytest-xdist", marker = "extra == 'test'", specifier = ">=3.9.0" },
     { name = "pyyaml", specifier = ">=6.0.5" },
@@ -483,7 +484,6 @@ provides-extras = ["kernel", "vision", "browser", "test"]
 [package.metadata.requires-dev]
 dev = [
     { name = "pexpect", specifier = ">=4.9.0" },
-    { name = "pyte", specifier = ">=0.8.2" },
     { name = "ruff", specifier = ">=0.17.8" },
 ]
 

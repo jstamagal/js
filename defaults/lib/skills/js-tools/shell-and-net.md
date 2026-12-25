@@ -95,7 +95,7 @@ Behaviour:
 - Outside the jail it inherits **all** of js's environment (`TERMINAL_ENVIRONMENT_INHERIT` on; off keeps it to `SHELL_ENV_KEEP`), and `tools/bin` is not prepended. In the jail it gets all of it too with `PARANOID_MODE off`, and only `SHELL_ENV_KEEP` with it on (`JAIL_ENV` added only with it off); a session started under other jail settings or another `PARANOID_MODE` is stopped at its next call.
 - `send` types `text` verbatim, then `keys`, a comma-separated list of chords (`enter`, `tab`, `esc`, `up`, `ctrl-c`, `alt-x`, `f1`…`f24`, `comma`, one character), encoded by Ghostty for the program's keyboard mode; an unknown key is an error and nothing is sent. `ctrl-i`, `ctrl-m` and `ctrl-[` go out as CSI u, as Ghostty sends them; `tab`, `enter` and `esc` are those keys.
 - The result is text: a status line (`[name] fg PROGRAM (pid N) · COLSxROWS · cursor R,C · modes · why the wait ended`), numbered rows (a `send` shows the rows that changed since the last look), `highlights` and `styles`.
-- A missing engine is an error naming `just install`.
+- Where `js-term` is not built, `js/toolkit/terminal_plain.py` (Python, with pyte as the screen) takes its place on the same protocol. It has no mouse (`click`, `scroll`), no kitty keyboard, no `session.cast` and no picture; what asks for one of the first or the last gets an error naming `just install`.
 
 **terminal_snapshot** takes `session`, `output_path` (`.png`) and `wait_ms`. The engine draws the PNG (no Pillow), by default `<chat>/probes/terminal/<session>-NN.png`, and js returns it as an image when the model has vision.
 

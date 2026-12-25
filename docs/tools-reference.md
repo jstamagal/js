@@ -409,7 +409,10 @@ Each session is a `js-term` process (`rust/term`, ptyd's engine): the program
 leads its own session on the PTY (^C, ^Z, job control, `/dev/tty`), Ghostty's
 VT core emulates the screen and answers terminal queries, and the engine
 drains output between calls and records an asciicast under the chat's
-`probes/terminal/`.
+`probes/terminal/`. Where `js-term` is not built, a plainer engine in Python
+(`js/toolkit/terminal_plain.py`) runs the same sessions without the mouse
+(`click`, `scroll`), the recording and `terminal_snapshot`; each of these says
+so and names `just install`.
 
 Parameters:
 

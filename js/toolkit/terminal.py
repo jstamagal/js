@@ -224,16 +224,16 @@ def _left(session: str, context: ToolContext) -> str:
     return f'{came}[{session}] the wait ended early and the program goes on; action="look" shows its screen'
 
 
+def engine() -> list[str]:
+    return tool_binaries.command(ENGINE, "js.toolkit.terminal_plain")
+
+
 def _file_name(session: str) -> str:
     return re.sub(r"[^a-zA-Z0-9_.-]+", "-", session).strip("-") or "main"
 
 
 def _start(context: ToolContext, sessions: dict[str, _Session], session: str, command: str,
            cwd: str, width: int, height: int, until: dict | None, wait: int) -> str:
-    try:
-        engine = tool_binaries.built(ENGINE)
-    except tool_binaries.NotBuilt as exc:
-        return f"ERROR: {exc}"
     workdir = context.resolve_path(cwd) if cwd else context.cwd.resolve()
     if not workdir.is_dir():
         return f"ERROR: no such directory: {workdir}"
@@ -255,7 +255,7 @@ def _start(context: ToolContext, sessions: dict[str, _Session], session: str, co
     try:
         with (record / "engine.log").open("wb") as log:
             # Its own session: ^C at js's terminal is not for the engine.
-            process = subprocess.Popen([engine], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            process = subprocess.Popen(engine(), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                        stderr=log, start_new_session=True)
     except OSError as exc:
         return f"ERROR: could not start the terminal engine: {type(exc).__name__}: {exc}"
