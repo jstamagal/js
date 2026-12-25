@@ -19,7 +19,8 @@ The server's words come before the status.
 
 A 429 or rate-limit text on a **subscription login** (Codex, Antigravity,
 Claude) is never sent again: retry becomes switch, and no role asks that login
-until the user's next message (`model_roles.limited`). Behind a proxy or a server of your own the
+until the user's next message (`model_roles.limited`; to a swarm, what a person sends its bus,
+`swarm.Room.by_hand`). Behind a proxy or a server of your own the
 model's name says which login (`failures.subscription`). CLIProxyAPI retries a
 429 itself with its other logins (`request-retry`) before js sees it; all of
 them cooling down is `model_cooldown`, none left is `auth_unavailable`.

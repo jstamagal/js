@@ -83,6 +83,8 @@ RUNNER_KINDS = frozenset({RESTART, CANCEL})
 TASK = "task"
 DONE = "done"
 CLOCK = "clock"
+# Who `jswarm` sends as when it wakes, restarts or stops an agent by itself.
+LAUNCHER = "jswarm"
 BROADCAST = "*"
 # The file in a bus's ROOT naming the text log its messages are echoed to.
 ECHO_FILE = ".echo"
@@ -217,6 +219,10 @@ class Room:
     def had_agent(self, name: str) -> bool:
         """Whether an agent has run as <name>, ended by now or not."""
         return os.path.exists(f"{self.root}/{name}/pid")
+
+    def by_hand(self, msg: Msg) -> bool:
+        """Whether a person sent ``msg``, under whatever name: no agent did, nor js itself."""
+        return msg.sender not in (LAUNCHER, CLOCK) and not self.had_agent(msg.sender)
 
     def asleep(self, name: str) -> bool:
         return os.path.isfile(f"{self.root}/{name}/asleep")
@@ -720,9 +726,12 @@ class Agent:
         return Msg(0, time.time(), CLOCK, self.name, TICK, 'The time you asked to be woken after has passed.')
 
     def wake_message(self, msgs: list[Msg], **flags: bool) -> dict:
-        """``msgs`` as one user message, from their sender when they have one, else from js."""
-        from . import history_record  # `js.swarm send` never needs the SDK it loads
+        """``msgs`` as one user message, from their sender when they have one, else from js.
+        One sent by hand lets a limited login be asked again, as a line typed in the REPL does."""
+        from . import history_record, model_roles  # `js.swarm send` never needs the SDK they load
 
+        if any(map(self.room.by_hand, msgs)):
+            model_roles.limited.clear()
         senders = {m.sender for m in msgs}
         return history_record.js_message(render(msgs, self.name), author=senders.pop() if len(senders) == 1 else "js", **flags)
 

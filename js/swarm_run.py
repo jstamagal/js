@@ -73,6 +73,7 @@ from . import (
     headless,
     memory,
     messages as msgs,
+    model_roles,
     network_display,
     owning_loop,
     paths,
@@ -475,6 +476,8 @@ class Runner:
         if msg.kind == swarm.RESTART and name in self.ended:
             spec = self.ended[name]
             events.emit("restart", seq=msg.seq, sender=msg.sender)
+            if self.room.by_hand(msg):
+                model_roles.limited.clear()
             self.add(replace(spec, opener=msg.body or spec.opener))
             return
         events.emit("dropped", seq=msg.seq, message_kind=msg.kind, sender=msg.sender)
