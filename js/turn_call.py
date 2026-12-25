@@ -40,6 +40,7 @@ from . import (
     owning_loop,
     provider_errors,
     retry,
+    run_cap,
     settings as _settings,
     stats,
     stream_transport,
@@ -218,6 +219,8 @@ class ModelCaller:
         cut: ModelReply | None = None
         transport_retries = 0
         usage_stale = False
+        if run_cap.leg is not None:
+            self._overflow_rounds = 0  # a long job meets the limit many times
         self._signed_reasoning_dropped = False
         # Ends because each reason to send again is counted: retries, overflow
         # rounds, one larger cap, one resend without signed reasoning, one

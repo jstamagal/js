@@ -15,9 +15,6 @@ from .text_bytes import byte_size, cap_text, elide, fits, well_formed
 from .toolkit.core import Output, Page, ToolContext, ToolResult, is_image_marker
 from .toolkit.results import cap_result_text, is_spilled, spill_oversized_result
 
-# What a batch's clipped result was over, as its spill notice names it.
-_BATCH_SHARE = "its share of PARALLEL_RESULTS_MAX"
-
 # Blocks a model sees as media, not text: TOOL_MEDIA_MAX caps them, and the
 # text budgets (TOOL_RESULT_MAX, PARALLEL_RESULTS_MAX) do not count them. An
 # embedded resource with a blob is media too: it is attached the same way,
@@ -398,7 +395,8 @@ def _fair_share_ceiling(sizes: list[int], budget: int) -> int:
     return -1
 
 
-def cap_batch_results(results: list[Any], cap_bytes: int, *, context: ToolContext | None = None) -> list[Any]:
+def cap_batch_results(results: list[Any], cap_bytes: int, *, context: ToolContext | None = None,
+                      limit_name: str = "PARALLEL_RESULTS_MAX") -> list[Any]:
     """Clip one turn's batch of tool results down to an aggregate budget.
 
     The per-result cap (max_tool_result_bytes) can't stop N parallel calls from
@@ -408,6 +406,7 @@ def cap_batch_results(results: list[Any], cap_bytes: int, *, context: ToolContex
     spilled whole to a tool-results file of ``context`` first, so its preview
     names where the rest is; one already spilled keeps its notice, and a
     read's `Page` becomes a shorter one. 0 or less = unlimited.
+    ``limit_name`` is what a notice says it was over.
     """
     if cap_bytes <= 0:
         return results
@@ -418,7 +417,7 @@ def cap_batch_results(results: list[Any], cap_bytes: int, *, context: ToolContex
     sizes = [_result_size(r) for r in results]
     if sum(sizes) <= cap_bytes:
         return results
-    marker = f"\n{truncation_marker(cap_bytes, 'PARALLEL_RESULTS_MAX')}"
+    marker, share = f"\n{truncation_marker(cap_bytes, limit_name)}", f"its share of {limit_name}"
     allowance = _fair_share_ceiling(sizes, cap_bytes)
     capped: list[Any] = []
     for result, size in zip(results, sizes, strict=True):
@@ -427,13 +426,13 @@ def cap_batch_results(results: list[Any], cap_bytes: int, *, context: ToolContex
         elif isinstance(result, Page):
             capped.append(result.within(allowance))
         elif isinstance(result, ToolResult):
-            spilled = _spill_tool_result(result, allowance, _BATCH_SHARE, context)
+            spilled = _spill_tool_result(result, allowance, share, context)
             capped.append(spilled if spilled is not result else _dehydrate_capped_result(result, allowance, marker))
         elif _image_marker_stub(result) is not None:
             capped.append(_cap_image_marker(result, allowance, None))
         else:
             if not is_spilled(result):
-                result = spill_oversized_result(result, allowance, limit_name=_BATCH_SHARE,
+                result = spill_oversized_result(result, allowance, limit_name=share,
                                                 spill_dir=getattr(context, "tool_results_dir", None))
             text = cap_result_text(result, allowance, marker)
             capped.append(Output(text) if isinstance(result, Output) and not isinstance(text, Output) else text)

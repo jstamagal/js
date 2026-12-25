@@ -1127,6 +1127,7 @@ js -p "prompt" --debug-file /tmp/js-debug.log
 js -p "prompt" --reasoning off
 js -p "prompt" --max-out 64000
 js -p "prompt" --cap 20m --cap 200k
+js -p "prompt" --leg 100k
 js -p "prompt" --quiet
 js -p "prompt" --json
 ```
@@ -1142,9 +1143,20 @@ status bar (`cap 4m12s 87k tok`). When a cap runs out the run stops as ^C stops
 it: the turn and every running subagent are cancelled, the chat is saved so
 it resumes, one line names the cap (`*** --cap 20s ran out after 20s: the run
 stopped.`), and js exits 124, the code of `timeout(1)`; the REPL closes. The
-model is told nothing about the cap. `--cap` is refused with `--loop`,
+agent, and each subagent, reads what is left at the end of the last tool result
+of a step (`[left: 4m, 87k tokens]`), and once, when a few more steps would spend
+it, that it should come to an end. `--cap` is refused with `--loop`,
 `--bench`, `--commit`, `--compact`, `--verify` and `--acp`. A `/session`
 switch carries what is left of the cap into the js it starts.
+
+`--leg 100k` is the largest prompt a request may have: those of the turns, their
+subagents, compactions and titles. At nine tenths of it the chat is compacted as
+it is near the end of a model's context window. js counts each request before it
+goes out: what the provider said of the last one, and for what was added the most
+tokens such text can take, about twice what prose and code do take. So the chat
+can be compacted earlier than the number says, a long one you open above all. The
+results of one step get half of `--leg` at most; a longer one goes to a file the
+agent can read. A prompt that is still too big is not sent, and one line says so.
 
 `--json` writes one final JSON object with the answer, session, provider, model,
 effort and usage. `--json-stream` writes JSON Lines as the run proceeds, with

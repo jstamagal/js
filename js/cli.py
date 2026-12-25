@@ -373,6 +373,7 @@ def main(argv: list[str] | None = None) -> int:
         return code
     finally:
         run_cap.end()
+        run_cap.leg = None
 
 
 @session_catalog.session_scope
@@ -445,6 +446,11 @@ def _main(argv: list[str] | None = None) -> int:
         parser.error(msgs.BARE_WITH_AGENT.text())
     if args.cap:
         _start_cap(parser, args)
+    if args.leg is not None:
+        try:
+            run_cap.leg = run_cap.tokens(args.leg)
+        except ValueError:
+            parser.error(msgs.LEG_BAD_VALUE.text(value=args.leg))
     if args.loop is not None:
         try:
             loop_controller.parse_limit(args.loop)

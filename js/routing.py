@@ -729,10 +729,11 @@ def after_failure(asks: Iterable[Ask], pick: model_roles.Pick | None, error: Bas
     entry left; the role then starts at its main model again. An entry on a
     limited login (`model_roles.limited`) is passed over. The next entry can
     wait for a login's model list, so this runs off the REPL's loop."""
-    from . import failures, provider_errors
+    from . import failures, prompt_limit, provider_errors
 
     verdict = provider_errors.verdict(provider_errors.judged(error))
-    if pick is None or not pick.entry or verdict is not None and verdict.answer == failures.STOP:
+    stop = isinstance(error, prompt_limit.PromptOverLimitError) or verdict is not None and verdict.answer == failures.STOP
+    if pick is None or not pick.entry or stop:
         return None
     model_roles.fail(pick, error)
     while (route := resolve(asks, fetch=True)).pick is not None and route.pick.entry:

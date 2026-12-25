@@ -1126,6 +1126,7 @@ SHORT_HELP = Message(
     '  -C DIR                  Work inside DIR, with tools jailed there.\n'
     '  --max-out N             Cap output tokens.\n'
     '  --cap 60m|100k          Stop the run when its time or its tokens run out.\n'
+    '  --leg 100k              Largest prompt a request may have.\n'
     '  --tools LIST            Replace the agent\'s tools, agent.yaml grammar: "*:ban, jev".\n'
     '  --you-are TEXT          Use TEXT as the persona.\n'
     '  -n, --no-save           Run without saving a resumable session.\n'
@@ -1198,8 +1199,11 @@ OPT_CAP = Message(
     "Give both, as --cap 60m --cap 100k, and whichever runs out first ends the run. "
     "Tokens count every model call of the run, its subagents included: uncached input, cache writes "
     "and output. Cache reads are not counted. What is left shows on the REPL's status bar, or on "
-    "stderr after each model call of a -p run. At zero the run stops as ^C stops it, its chat saved, "
+    "stderr after each model call of a -p run; the agent reads it after each step. At zero the run stops as ^C stops it, its chat saved, "
     "and js exits 124.")
+OPT_LEG = Message(
+    "The largest prompt a request of this run may have, in tokens: 100k or a bare number. Near it "
+    "the chat is compacted. js counts new text as the most tokens it can take, so that can come early.")
 OPT_TEMPLATE_KWARGS = Message(
     "Set TEMPLATE_KWARGS: key=value entries sent as chat_template_kwargs, e.g. enable_thinking=false. "
     "A value is read as JSON; one that is not JSON is a string.")
@@ -1482,6 +1486,8 @@ TURN_INTERRUPTED = Message("Turn interrupted.")
 # --cap (js/run_cap.py): a value it does not take, a mode it does not run in,
 # what is left after a -p run's model call, and the cap that ran out.
 CAP_BAD_VALUE = Message("--cap {value}: give time as 90s, 60m or 2h, or tokens as 100k, 1.5M or a bare number, above 0.")
+LEG_BAD_VALUE = Message("--leg {value}: give tokens as 100k or a bare number, above 0.")
+PROMPT_OVER_LIMIT = Message("prompt: up to {tokens} tokens, over --leg {limit}, so it was not sent", banner=False)
 CAP_MODE = Message("--cap budgets the REPL or a -p run; {option} is neither.")
 CAP_LEFT = Message("cap: {left} left")
 CAP_RAN_OUT_TIME = Message("--cap {cap} ran out after {elapsed}: the run stopped.")

@@ -169,7 +169,8 @@ def exec_session(target: session_picker.SessionTarget) -> None:
         ("-a", target.agent or None),
         ("-C", target.cwd if target.jailed and target.cwd else None),
         *command_line.isolate_argv(),
-    ), *target.options, *(cap.argv() if (cap := run_cap.active()) is not None else ())]
+    ), *target.options, *(cap.argv() if (cap := run_cap.active()) is not None else ()),
+        *(("--leg", str(run_cap.leg)) if run_cap.leg is not None else ())]
     if (left := jail.active()) is not None:
         left.cleanup()    # exec runs no exit handlers
     sys.stdout.flush()
