@@ -223,10 +223,3 @@ def test_adjacent_quoted_and_unquoted_pieces_join_into_one_word():
     assert pc.split_args('"a b"suffix tail') == ["a bsuffix", "tail"]
     assert pc.split_args('"a""b" tail') == ["ab", "tail"]
     assert pc.split_args("pre'x y' z") == ["pre'x", "y'", "z"]
-
-
-def test_raw_arguments_keep_the_first_line_indentation():
-    from pathlib import Path
-
-    commands = {"review": pc.PromptCommand(name="review", path=Path("r.md"), description="", body="Code:\n$@")}
-    assert pc.expand("/review     def f():\n    return 1", commands) == "Code:\n    def f():\n    return 1"

@@ -20,6 +20,8 @@ substituted again.
 
 from __future__ import annotations
 
+import contextlib
+import functools
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -32,6 +34,7 @@ _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 _PLACEHOLDER = re.compile(
     r"\$\$|\$\{(\d+|ARGUMENTS|@):-([^}]*)\}|\$\{@:(\d+)(?::(\d+))?\}|\$(ARGUMENTS|@|\d+)"
 )
+_FRONTMATTER = re.compile(r"---\r?\n(.*?)^---[ \t]*(?:\r?\n|\Z)", re.DOTALL | re.MULTILINE)
 _QUOTED = re.compile(r""""[^"]*"|'[^']*'""")
 _WORD = re.compile(rf"((?:{_QUOTED.pattern})*)(\S*)")
 _DESCRIPTION_CHARS = 60
@@ -52,53 +55,28 @@ def command_dirs(project_dir: Path) -> tuple[Path, ...]:
     return (*homes, *(directory / paths.COMMANDS_REL for directory in paths.project_dirs(project_dir)))
 
 
-def _split_frontmatter(text: str) -> tuple[dict, str]:
-    if not text.startswith("---\n") and not text.startswith("---\r\n"):
-        return {}, text
-    match = re.search(r"\r?\n---[ \t]*(?:\r?\n|$)", text[3:])
-    if match is None:
-        return {}, text
-    header = text[text.find("\n") + 1:3 + match.start()]
-    try:
-        loaded = yaml.safe_load(header) if header.strip() else {}
-    except yaml.YAMLError:
-        loaded = {}
-    return (loaded if isinstance(loaded, dict) else {}), text[3 + match.end():]
-
-
-def _load(path: Path) -> PromptCommand | None:
+@functools.lru_cache(256)
+def _load(path: Path, stamp: tuple[int, int] | None) -> PromptCommand | None:
+    """The command in the file at ``path``, read again only when its ``stamp`` is another."""
     try:
         text = jail.named(path).read_text(encoding="utf-8-sig")
     except (OSError, UnicodeError):
         return None
-    meta, body = _split_frontmatter(text)
-    description = meta.get("description")
+    header, meta = _FRONTMATTER.match(text), None
+    if header:
+        text = text[header.end():]
+        with contextlib.suppress(yaml.YAMLError):
+            meta = yaml.safe_load(header[1])
+    description = meta.get("description") if isinstance(meta, dict) else None
     if not isinstance(description, str) or not description.strip():
-        first = next((line.strip() for line in body.splitlines() if line.strip()), "")
+        first = next((line.strip() for line in text.splitlines() if line.strip()), "")
         description = first if len(first) <= _DESCRIPTION_CHARS else first[:_DESCRIPTION_CHARS] + "..."
-    return PromptCommand(name=path.stem, path=path, description=description.strip(), body=body)
-
-
-# Parsed command files by path, with the (mtime_ns, size) they were parsed at.
-# Tab completion calls discover on every keypress it completes.
-_parsed: dict[Path, tuple[tuple[int, int], PromptCommand | None]] = {}
-
-
-def _load_cached(path: Path) -> PromptCommand | None:
-    stamp = paths.file_stamp(path)
-    if stamp is None:
-        return None
-    cached = _parsed.get(path)
-    if cached is not None and cached[0] == stamp:
-        return cached[1]
-    command = _load(path)
-    _parsed[path] = (stamp, command)
-    return command
+    return PromptCommand(name=path.stem, path=path, description=description.strip(), body=text)
 
 
 def discover(project_dir: Path) -> dict[str, PromptCommand]:
-    """Every command by name. A project command shadows a global one. A file
-    is read again only when its mtime or size changed."""
+    """Every command by name; a project command shadows a global one. Tab
+    completion calls this on every key."""
     found: dict[str, PromptCommand] = {}
     for root in command_dirs(project_dir):
         try:
@@ -106,10 +84,8 @@ def discover(project_dir: Path) -> dict[str, PromptCommand]:
         except OSError:
             continue
         for path in entries:
-            if path.suffix != ".md" or not _NAME.match(path.stem) or not path.is_file():
-                continue
-            command = _load_cached(path)
-            if command is not None:
+            if path.suffix == ".md" and _NAME.match(path.stem) and path.is_file() and (
+                    command := _load(path, paths.file_stamp(path))):
                 found[command.name] = command
     return found
 
@@ -136,39 +112,23 @@ def substitute(body: str, args: list[str], raw: str | None = None) -> str:
     joined = raw if raw is not None else " ".join(args)
 
     def fill(match: re.Match) -> str:
-        if match.group(0) == "$$":
+        if match[0] == "$$":
             return "$"
-        default_target, default_value, slice_start, slice_length, simple = match.groups()
-        if default_target is not None:
-            value = joined if default_target in ("@", "ARGUMENTS") else _nth(args, int(default_target))
-            return value or default_value
-        if slice_start is not None:
-            start = max(int(slice_start) - 1, 0)
-            chosen = args[start:] if slice_length is None else args[start:start + int(slice_length)]
-            return " ".join(chosen)
-        if simple in ("@", "ARGUMENTS"):
-            return joined
-        return _nth(args, int(simple))
+        name, default, start, length, simple = match.groups()
+        if start is not None:
+            first = max(int(start) - 1, 0)
+            return " ".join(args[first:first + int(length)] if length else args[first:])
+        name = name or simple
+        return (joined if name in ("@", "ARGUMENTS") else "".join(args[int(name) - 1:int(name)])) or default or ""
 
     return _PLACEHOLDER.sub(fill, body)
 
 
-def _nth(args: list[str], n: int) -> str:
-    return args[n - 1] if 1 <= n <= len(args) else ""
-
-
 def expand(line: str, commands: dict[str, PromptCommand]) -> str | None:
     """The user message a `/NAME args` line sends; None when NAME is no command."""
-    stripped = line.lstrip()
-    if not stripped.startswith("/"):
-        return None
-    invocation = stripped[1:].lstrip()
-    words = invocation.split(maxsplit=1)
-    command = commands.get(words[0]) if words else None
+    # Only the one separator after the name goes, so a pasted first line keeps its indentation.
+    invocation = re.match(r"\s*/\s*(\S+)\s?(.*)", line, re.DOTALL)
+    command = commands.get(invocation[1]) if invocation else None
     if command is None:
         return None
-    # The argument text as typed: only the one separator after the name goes,
-    # so a pasted first line keeps its indentation.
-    rest = invocation[len(words[0]):]
-    raw = rest[1:] if rest[:1].isspace() else rest
-    return substitute(command.body, split_args(raw), raw=raw).strip()
+    return substitute(command.body, split_args(invocation[2]), raw=invocation[2]).strip()
