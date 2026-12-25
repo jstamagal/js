@@ -149,8 +149,8 @@ message with the facts already in it.
     `var/sessions/<project>/<chat>/agents/<agent-id with / as __>-NN/`, nested
     the same way; `%%CURRENT_SESSION%%` of a worker contains `/`.
 16. **Under `-C DIR` your agents' inline code runs on the host**, with DIR as
-    its working directory. Only code in a file the jail's tools can write (DIR's
-    `AGENTS.md`, an agent directory in DIR) runs inside the jail. Agent files
+    its working directory. Only code in a file in DIR (`AGENTS.md`, an agent in
+    `DIR/.js/`) or in a `:rw` bind runs inside the jail. Agent files
     are executable input: read one before running it.
 
 ## Choosing the mechanism

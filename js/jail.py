@@ -37,12 +37,15 @@ Under `-C`:
   settings.json, jsrc,
   hooks, agents and tools.yaml) is bound read-only on top of DIR
   (`Jail.guarded`), unless a `JAIL_BIND` or `/jail add` entry opens it.
+- no file in DIR opens the jail, since an earlier jailed run can have left it
+  there (`distrust`): the settings marked ``host`` come from outside DIR, and
+  what a jsrc or a prompt there runs, runs in the jail.
 - what js reads by name for the model (a skill, an agent, AGENTS.md, an
   attachment) it does not read through a link in DIR that leads out (`named`).
 
 The stock jail is process-wide; assemblies can scope their own jail state.
-The operator's `exec` commands (js/hookexec.py) are not tools and run on the
-host.
+The operator's own `exec` commands (js/hookexec.py) are not tools and run on
+the host.
 """
 
 from __future__ import annotations
@@ -1491,6 +1494,18 @@ def _linked_hides(layout: _Layout) -> tuple[str, ...]:
     return tuple(path for path in [*seen, *new] if _below(path, layout.dir))
 
 
+def distrust(directory: Path | str) -> None:
+    """Take ``directory`` as DIR before anything in it is read: from here on
+    its files do not open the jail (`paths.in_jail_dir`), and js's own PATH
+    leaves out its directories, where a jailed command can have put a `git`."""
+    paths.jail_dir = real_path(Path(directory))
+    full = os.environ.get(paranoid.FULL_PATH) or os.environ.get("PATH", "")
+    own = os.pathsep.join(entry for entry in full.split(os.pathsep) if os.path.isabs(entry) and not paths.in_jail_dir(entry))
+    if own != full:
+        os.environ.setdefault(paranoid.FULL_PATH, full)
+        os.environ["PATH"] = own
+
+
 def enter(directory: Path | str, *, setting: object = (), hide: object = None,
           added: list[Bind] | None = None) -> Jail:
     """Put this process's tools in a jail at ``directory``. Raises JailError
@@ -1504,6 +1519,7 @@ def enter(directory: Path | str, *, setting: object = (), hide: object = None,
         raise JailError(msgs.JAIL_SETTING_C_TARGET_IS_NOT_A_DIRECTORY.format(directory=directory))
     if root == Path("/"):
         raise JailError(msgs.JAIL_SETTING_C_IS_NOT_A_JAIL_NAME_A.format())
+    distrust(root)
     bwrap = shutil.which("bwrap")
     if bwrap is None:
         raise JailError(msgs.JAIL_SETTING_C_RUNS_TOOLS_UNDER_BUBBLEWRAP_AND_BWRAP.format())
@@ -1524,7 +1540,8 @@ def enter(directory: Path | str, *, setting: object = (), hide: object = None,
     if failure is not None:
         jail.cleanup()
         raise JailError(msgs.JAIL_SETTING_C_BUBBLEWRAP_CANNOT_START_A_JAIL.format(failure=failure))
-    leave()
+    if ACTIVE is not None:
+        ACTIVE.cleanup()
     ACTIVE = jail
     os.environ["JS_JAIL"] = str(jail.root)
     atexit.register(jail.cleanup)
@@ -1538,3 +1555,6 @@ def leave() -> None:
         ACTIVE.cleanup()
     ACTIVE = None
     os.environ.pop("JS_JAIL", None)
+    paths.jail_dir = None
+    if (full := os.environ.pop(paranoid.FULL_PATH, None)) is not None:
+        os.environ["PATH"] = full

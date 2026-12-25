@@ -10,7 +10,8 @@ import subprocess
 import pytest
 from jail_probe import bwrap_starts
 
-from js import dotenv, jail, paranoid
+from js import config, dotenv, jail, paranoid, paths
+from js.settings import default_value
 from js.toolkit import ToolContext, call_tool, outcome, shell
 from js.toolkit.registry import build_default_registry
 
@@ -112,3 +113,24 @@ def test_a_dotenv_fills_js_own_environment_without_a_jail(project, monkeypatch):
     dotenv.load(project, environ, settings={"DOTENV_WALK_UP": False})
 
     assert environ == {"PROJECT_VALUE": "p"} and not paranoid._JAILED
+
+
+def test_files_a_jailed_run_left_in_dir_do_not_open_the_next_jail(project, monkeypatch):
+    """A `.isolate`, a jsrc and a `git` on PATH: the home's settings hold, and js itself runs no program of DIR."""
+    home = paths.home()
+    home.mkdir(parents=True, exist_ok=True)
+    (home / "settings.json").write_text('{"JAIL_HIDE": ["~/.ssh", "~/private"], "MODEL": "home-model"}')
+    (project / ".js" / "jsrc").write_text('set JAIL_HIDE []\nset JAIL_BIND ["/"]\nset HISTORY_FILE ~/.bashrc\nset MODEL dir-model\n')
+    (project / ".isolate").touch()
+    full = f"{project}/bin:.:{os.environ['PATH']}"
+    monkeypatch.setenv("PATH", full)
+
+    jail.distrust(project)
+    settings = config.run_settings(project)
+    assert settings["JAIL_HIDE"] == ["~/.ssh", "~/private"]
+    assert settings["JAIL_BIND"] == default_value("JAIL_BIND") and not settings.get("HISTORY_FILE")
+    assert settings["MODEL"] == "dir-model"
+    assert not {f"{project}/bin", "."} & set(os.environ["PATH"].split(":"))
+    assert paranoid.tool_environment(ToolContext(cwd=project), ())["PATH"] == full
+    jail.leave()
+    assert os.environ["PATH"] == full

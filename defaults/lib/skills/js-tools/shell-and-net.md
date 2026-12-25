@@ -136,7 +136,7 @@ Reads a page the way a browser does, JavaScript included.
 
 **Screenshots.** With `screenshot=` the result is only `SCREENSHOT path=… size=…`. Call again without it for the text.
 
-**Not jailed.** browse runs on the host with js's environment.
+**Under `js -C`** its browser runs in the jail.
 
 ## browser_probe (`js/toolkit/browser.py`, Playwright Chromium)
 
@@ -198,7 +198,7 @@ Asks TypeSafe's judgment model (`JEV_MODEL`, unset: the SDK's own default, throu
 **How it runs**
 - The hook runs `HOOK_SHELL_PROGRAM`, else `$SHELL`, else `/bin/sh`, as `-c CMD`.
 - It gets js's full environment plus `JS_EVENT=tool_call`.
-- It runs **on the host, outside any jail**.
+- It runs **on the host, outside any jail**, but one from a jsrc in DIR of `js -C DIR` runs in the jail.
 
 **Payload.** stdin receives:
 ```json

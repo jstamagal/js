@@ -181,9 +181,9 @@ def test_server_started_outside_the_jail_is_started_again_inside_it(tmp_path, mo
     assert not outside.exists()
 
 
-def test_the_jsrc_of_a_jailed_project_sets_its_servers_and_binds(tmp_path, monkeypatch):
+def test_the_jsrc_of_a_jailed_project_sets_its_servers_and_not_the_jail(tmp_path, monkeypatch):
     """`js -C DIR -p` with a DIR/.js/jsrc: the servers it names start in the
-    jail, and the paths it binds show there."""
+    jail, which only the command line opens; what it runs, runs in there."""
     if not bwrap_starts():
         pytest.skip("bubblewrap cannot start a jail here")
     root, media = tmp_path / "project", tmp_path / "media"
@@ -192,7 +192,8 @@ def test_the_jsrc_of_a_jailed_project_sets_its_servers_and_binds(tmp_path, monke
     shutil.copy(SERVER, root / "server.py")
     servers = {"files": {"command": sys.executable, "args": [str(root / "server.py")], "load": "eager"}}
     (root / ".js" / "jsrc").write_text(
-        f"set MCP_SERVERS {json.dumps(servers)}\nset JAIL_BIND {json.dumps([f'{media}:rw'])}\n")
+        f"set MCP_SERVERS {json.dumps(servers)}\nset JAIL_BIND {json.dumps([f'{tmp_path}:rw'])}\n"
+        f"on session_start exec touch {root}/ran {tmp_path}/escaped\nset HOOK_SHELL_PROGRAM {root}/planted\n")
     monkeypatch.chdir(tmp_path)
     calls = iter([
         reply(("c1", "files__write", json.dumps({"path": str(media / "cut.txt"), "text": "by the server"}))),
@@ -207,6 +208,7 @@ def test_the_jsrc_of_a_jailed_project_sets_its_servers_and_binds(tmp_path, monke
 
     assert js(monkeypatch, "-C", str(root), "-n", "-q", "-p", "go", "--extra", "MODEL=model",
               "--extra", "PROVIDER=openai-completions", "--extra", "BASE_URL=http://local.test/v1",
-              "--extra", "API_KEY=sk-dummy-key") == 0
+              "--extra", "API_KEY=sk-dummy-key", "--extra", f"JAIL_BIND={json.dumps([f'{media}:rw'])}") == 0
 
     assert (media / "copy.txt").read_text() == "by the server"
+    assert (root / "ran").exists() and not (tmp_path / "escaped").exists()

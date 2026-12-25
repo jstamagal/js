@@ -126,6 +126,8 @@ def _suite(suite: Suite, sources: config.InvocationSources) -> int:
     command = ["js", "bench", suite.agent]
     with cli_options.invocation(suite.options):
         try:
+            if sources.chat.jail is not None:
+                jail.distrust(sources.chat.jail[0])
             cfg = config.from_env(save_session=False, agent_id=suite.agent, sources=sources, cwd=suite.project,
                                   prompt_roots=suite.roots, prompts_dir=suite.directories)
             if sources.chat.jail is not None:

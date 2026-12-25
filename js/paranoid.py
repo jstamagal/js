@@ -57,6 +57,9 @@ def filters_environment(source: object) -> bool:
     return masks(read(getattr(source, "paranoid_mode", None)))
 
 
+# The PATH js was started with, where its own leaves out DIR's (`jail.distrust`).
+FULL_PATH = "JS_JAIL_PATH"
+
 # What the `.env` in the directory of a `js -C DIR` run sets (`give_jailed`).
 _JAILED: dict[str, str] = {}
 
@@ -73,10 +76,13 @@ def tool_environment(source: object, names: Iterable[str]) -> dict[str, str]:
     """The environment a process a tool starts begins from: all of js's with
     PARANOID_MODE off in ``source``, else only the ``names`` that are set.
     Under `js -C DIR` the names DIR's `.env` sets and js's own environment
-    does not are there too (`give_jailed`)."""
+    does not are there too (`give_jailed`), and PATH has DIR's directories."""
+    given = {**_JAILED, **os.environ}
+    if (path := given.pop(FULL_PATH, None)) is not None:
+        given["PATH"] = path
     if not filters_environment(source):
-        return {**_JAILED, **os.environ}
-    return {key: value for key in names if (value := os.environ.get(key, _JAILED.get(key))) is not None}
+        return given
+    return {key: given[key] for key in names if key in given}
 
 
 def wire_headers() -> dict[str, str]:

@@ -24,6 +24,7 @@ from . import (
     jsrc_line,
     messages as msgs,
     paranoid,
+    paths,
     setting_choices,
     setting_values,
     settings as _s,
@@ -329,7 +330,20 @@ def event_lines(hooks: _events.EventHooks) -> list[str]:
     return lines
 
 
-def on_command(hooks: _events.EventHooks, arg: str) -> CommandResult:
+def confined_line(line: str) -> msgs.Said | None:
+    """Why ``line`` of a jsrc in DIR does not run under `js -C DIR`, None for
+    one that does: a setting, a `load`, and an `exec`, alone or as an `on`
+    handler, which runs in the jail. Any other command acts outside it."""
+    verb, arg = jsrc_line.split_command(line) or ("load", "")
+    if verb == "on":
+        handler = jsrc_line.first_word(arg)[1].removeprefix("=")
+        verb = (jsrc_line.split_command(handler) or ("on",))[0]
+    if verb in ("load", "exec") or config_owns(verb, arg):
+        return None
+    return msgs.JAIL_LINE_REFUSED.said(verb=verb, directory=paths.jail_dir, home=paths.home() / "jsrc")
+
+
+def on_command(hooks: _events.EventHooks, arg: str, *, confined: bool = False) -> CommandResult:
     """`on` lists handlers; `on [^]event handler` registers one."""
     event, handler = jsrc_line.first_word(arg)
     if not event:
@@ -339,7 +353,7 @@ def on_command(hooks: _events.EventHooks, arg: str) -> CommandResult:
     if handler.startswith("="):
         handler = handler[1:].lstrip()
     try:
-        hook = hooks.add(event, handler)
+        hook = hooks.add(event, handler, confined=confined)
     except ValueError as e:
         return CommandResult(handled=True, error=str(e))
     prefix = "^" if hook.suppress else ""

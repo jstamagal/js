@@ -152,12 +152,18 @@ def env_value(spec: SettingSpec, env: Mapping[str, str], missing: Any = None, *,
 # ---------------------------------------------------------------------------
 
 
-# A line of a jsrc file the settings layer does not own: (file, line number, text).
-JsrcCommand = tuple[Path, int, str]
+# A line of a jsrc file the settings layer does not own: (file, line number,
+# text, whether a jsrc in DIR of `js -C DIR` holds or loads it).
+JsrcCommand = tuple[Path, int, str, bool]
+
+
+class HostOnly(type(Path())):
+    """A config file of the home that a `.isolate` in DIR keeps out of a `js -C
+    DIR` run: it gives only the settings marked ``host``."""
 
 
 def apply_jsrc(path: Path, settings: dict, stack: list[Path], warnings: list[str],
-               *, commands: list[JsrcCommand] | None, baseline: dict) -> str | None:
+               *, commands: list[JsrcCommand] | None, baseline: dict, confined: bool = False) -> str | None:
     """Apply the settings lines of the jsrc at ``path`` onto ``settings``,
     the files it loads with it, in order. `set -KEY` takes the value of
     ``baseline``, the layers below this file. A
@@ -191,7 +197,8 @@ def apply_jsrc(path: Path, settings: dict, stack: list[Path], warnings: list[str
                 # against the containing file, at the point the load stands.
                 target, error = setcmd.load_path(parsed[1], path.parent, stack)
                 if error is None:
-                    error = apply_jsrc(target, settings, stack, warnings, commands=commands, baseline=baseline)
+                    error = apply_jsrc(target, settings, stack, warnings, commands=commands, baseline=baseline,
+                                       confined=confined)
                 if error is not None:
                     error = msgs.SCRIPT_LINE_FAILED.said(path=path, lineno=lineno, error=error)
             else:
@@ -199,7 +206,7 @@ def apply_jsrc(path: Path, settings: dict, stack: list[Path], warnings: list[str
                 if result.handled and result.error:
                     error = msgs.SCRIPT_LINE_FAILED.said(path=path, lineno=lineno, error=result.error)
                 elif not result.handled and commands is not None:
-                    commands.append((path, lineno, raw))
+                    commands.append((path, lineno, raw, confined))
             # A loaded file's failure goes up to the top-level jsrc, which
             # warns once, naming each file on the way, and goes on.
             if error is not None:
@@ -218,10 +225,14 @@ def load_config_files(paths: list[Path], settings: dict, commands: list[JsrcComm
     a settings file js cannot use, a bad jsrc line. A jsrc naming a missing
     theme raises FileNotFoundError with the directories searched. Each jsrc
     is a layer: its `set -KEY` falls back to the value the files before it
-    left."""
+    left. Under `js -C DIR` the settings marked ``host`` come from the files
+    outside DIR alone."""
     warnings: list[str] = []
+    apart = _paths.jail_dir is not None and any(isinstance(path, HostOnly) or _paths.in_jail_dir(path) and path.exists()
+                                                for path in paths)
+    before = copy.deepcopy(settings) if apart else {}
     for path in paths:
-        if not path.exists():
+        if isinstance(path, HostOnly) or not path.exists():
             continue
         if settings_file.is_settings_file(path):
             with one_layer(settings):
@@ -229,8 +240,27 @@ def load_config_files(paths: list[Path], settings: dict, commands: list[JsrcComm
         else:
             baseline = copy.deepcopy(settings)
             with one_layer(settings):
-                apply_jsrc(path.resolve(strict=False), settings, [], warnings, commands=commands, baseline=baseline)
+                apply_jsrc(path.resolve(strict=False), settings, [], warnings, commands=commands, baseline=baseline,
+                           confined=_paths.in_jail_dir(path))
+    if apart:
+        with aside():
+            load_config_files([Path(path) for path in paths if not _paths.in_jail_dir(path)], before)
+        warnings += keep_host_settings(settings, before)
     return warnings
+
+
+def keep_host_settings(settings: dict, source: dict) -> list[str]:
+    """Give ``settings`` the settings marked ``host`` as ``source`` has them;
+    the warning that names those a file in DIR set."""
+    refused = []
+    for spec in REGISTRY:
+        if spec.host and settings.get(spec.key) != source.get(spec.key):
+            if settings.pop(spec.key, None) not in (None, spec.default):
+                refused.append(spec.key)
+            if spec.key in source:
+                settings[spec.key] = source[spec.key]
+    return [msgs.JAIL_SETTINGS_REFUSED.said(keys=", ".join(refused), directory=_paths.jail_dir,
+                                            home=_paths.home() / "settings.json")] if refused else []
 
 
 @contextlib.contextmanager

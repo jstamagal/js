@@ -299,8 +299,8 @@ Events (case-insensitive, `-` = `_`): `input`, `prompt`, `stream`,
 
 `exec` as a handler:
 - runs `[HOOK_SHELL_PROGRAM or $SHELL or /bin/sh, "-c", CMD]` in its own
-  session, cwd = the run's working directory (DIR under `-C`), **on the host** (not in the
-  `-C` jail), with js's environment plus `JS_EVENT=<event>`;
+  session, cwd = the run's working directory (DIR under `-C`), **on the host** (in the jail
+  for a jsrc in DIR of `-C DIR`), with js's environment plus `JS_EVENT=<event>`;
 - stdin: one JSON object, the event payload plus `"event"` (e.g. `tool_call`
   gives `id`, `name`, `arguments` as JSON text);
 - killed with all it started after `EXEC_TIMEOUT` (30 s; 0 = none), and when

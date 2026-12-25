@@ -1232,20 +1232,29 @@ see `<dir>`, and it puts the tools in a jail:
   paths it needs. An HTTP server is not a process js starts: it runs where
   you put it, and a jailed agent whose tool list names it reaches it over
   the network the jail shares.
-- `exec` commands (typed, or run by an `on` handler) are not tools: they run
-  on the host with js's environment.
+- `exec` commands (typed, or run by an `on` handler of yours) are not tools:
+  they run on the host with js's environment. Those of a jsrc inside `<dir>`
+  run in the jail.
 - A prompt directive (`!{sh …}`, `!{file …}`) in your own agents runs on the
-  host as ever. One in a file the jail lets tools write, such as the
-  project's `AGENTS.md`, is resolved inside the jail
+  host as ever. One in a file inside `<dir>`, such as the project's
+  `AGENTS.md` or an agent in its `.js/`, is resolved inside the jail
   ([inline-directives.md](inline-directives.md)).
 - `toolbox` saves go to the jail's own toolbox (`~/.js/bin/.jails/`), which
   only runs jailed at the same `<dir>` load: a jailed save never changes a
   tool another session loads.
 - What configures the run from inside `<dir>` is not the jailed agent's to
   change. A project `.js/` that is there when js starts (its `settings.json`, `jsrc`, `on`
-  handlers, agents, `tools.yaml`) is read as ever and is read-only in the
+  handlers, agents, `tools.yaml`) is read and is read-only in the
   jail, for commands and file tools alike; a `JAIL_BIND` or `/jail add` entry
-  that names it (`"<dir>/.js:rw"`) opens it. `<dir>/.env` fills only the
+  that names it (`"<dir>/.js:rw"`) opens it. But no file inside `<dir>` opens
+  the jail, since an earlier jailed run can have left it there: its
+  `JAIL_BIND`, `JAIL_HIDE` and the other settings that shape the jail or name
+  a program or file js uses on the host are not taken, and a line at the start
+  names them. Give them on the command line
+  (`--extra 'JAIL_BIND=["/srv/data:rw"]'`), as `JS_JAIL_BIND`, or in your
+  `~/.js`. Its jsrc runs settings, `load`, `exec` and `on … exec`; any other
+  command in it is refused. Directories inside `<dir>` are left out of the
+  `PATH` js itself starts programs from; jailed commands keep them. `<dir>/.env` fills only the
   environment of the commands the tools start, never js's own: no setting
   (`JS_JAIL_BIND`), and nothing a program js starts on the host reads, comes
   from it. A `.env` above `<dir>` and `~/.js/etc/auth/.env` fill js's

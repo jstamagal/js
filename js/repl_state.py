@@ -78,6 +78,8 @@ class ReplState:
     load_stack: tuple[Path, ...] = ()
     # True while the startup run of the jsrc files runs.
     rc_replay: bool = False
+    # True while the file that run is at is in DIR of `js -C DIR` (`setcmd.confined_line`).
+    rc_confined: bool = False
     # While the jsrc replays: what the files before the running one set, the
     # value its `set -KEY` falls back to.
     rc_baseline: dict | None = None

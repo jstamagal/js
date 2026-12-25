@@ -109,7 +109,7 @@ def test_a_project_started_by_key_takes_its_jsrc_and_the_named_endpoint_each_tim
     servers = {"reel": {"url": "http://127.0.0.1:9/mcp", "headers": {"Authorization": "Bearer t"}}}
     binds = ["~/.gitconfig", str(tmp_path)]
     (root / ".js").mkdir(parents=True, exist_ok=True)
-    (root / ".js" / "jsrc").write_text(f"set MCP_SERVERS {json.dumps(servers)}\nset JAIL_BIND {json.dumps(binds)}\n")
+    (root / ".js" / "jsrc").write_text(f"set MCP_SERVERS {json.dumps(servers)}\n")
     runs = []
 
     async def turn(cfg, _system, messages, *_args, **_kwargs):
@@ -123,7 +123,7 @@ def test_a_project_started_by_key_takes_its_jsrc_and_the_named_endpoint_each_tim
         jails.now.clear()
         monkeypatch.chdir(tmp_path / "elsewhere")
         assert js(monkeypatch, "-a", "reel-director", "-C", str(root), "--session-key", "reel:p1", "--json", "-q",
-                  "-u", "http://nemochonk-nano@box.test/v1", "-p", task) == 0
+                  "-u", "http://nemochonk-nano@box.test/v1", "--extra", f"JAIL_BIND={json.dumps(binds)}", "-p", task) == 0
         assert json.loads(capsys.readouterr().out)["model"] == "nemochonk-nano"
         assert jails.now[0].root == root
     first, second = runs

@@ -230,10 +230,10 @@ or `JS_INLINE_CODE_TIMEOUT` to override it. `SHELL_OUTPUT_MAX` caps output.
 - **Environment.** Directives inherit js's environment, including the
   exported `JS_ROOT`, `JS_HOME`, `JS_WORK`, `JS_SHELL` and `JS_SECRET_PATTERNS`.
 - **Under `-C DIR`.** A directive runs on the host, outside the jail, when
-  the file that holds it is outside what the jail lets tools write: the stock
-  and home agents, a file bound read-only. A directive in a file the run's
-  own tools can write (the project's `AGENTS.md`, an agent directory or a
-  user file inside DIR) is resolved inside the jail: its code runs under the
+  the file that holds it is outside DIR and the read-write binds: the stock
+  and home agents, a file bound read-only. A directive in a file this run's
+  or an earlier run's tools can have written (the project's `AGENTS.md`, an
+  agent or a user file inside DIR, its `.js/` too) is resolved inside the jail: its code runs under the
   jail's bubblewrap with the environment a jailed command gets, `!{file}`
   reads only what the file tools may, and `{{VAR}}` reads that environment.
   So a jailed agent that edits `AGENTS.md` and starts a subagent has run

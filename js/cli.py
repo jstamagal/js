@@ -157,6 +157,8 @@ def enter_run_directory(cd: str | None) -> int | None:
     when the jail cannot be entered."""
     chat = invocation_in_force().chat
     root, binds = (cd, ()) if cd or chat is None or chat.jail is None else chat.jail
+    if root:
+        _jail.distrust(Path(root).expanduser())
     # `just run` already loads .env via the justfile's dotenv-load; this gives
     # a bare `js` on PATH the same keys. Every setting source is loaded before
     # the jail below is checked and built.

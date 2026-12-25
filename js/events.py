@@ -78,6 +78,8 @@ class EventHook:
     handler: str
     # Registered with `^`: what js prints for the event is kept back.
     suppress: bool = False
+    # Registered by a jsrc in DIR under `js -C DIR`: its command runs in the jail.
+    confined: bool = False
 
 
 @dataclass(frozen=True)
@@ -202,7 +204,7 @@ class EventHooks:
     def set_dispatcher(self, dispatcher: EventHandlerDispatcher | None) -> None:
         self._dispatcher = dispatcher
 
-    def add(self, event_token: str, handler: str) -> EventHook:
+    def add(self, event_token: str, handler: str, *, confined: bool = False) -> EventHook:
         event, suppress = parse_event_token(event_token)
         if event is None:
             clean = event_token.strip().lstrip("^").lower().replace("-", "_")
@@ -210,7 +212,7 @@ class EventHooks:
         text = handler.strip()
         if not text:
             raise ValueError(msgs.EVENT_HOOK_ON_NEEDS_A_HANDLER.format())
-        hook = EventHook(event=event, handler=text, suppress=suppress)
+        hook = EventHook(event=event, handler=text, suppress=suppress, confined=confined)
         if self._admit is not None and (refusal := self._admit(hook)) is not None:
             raise ValueError(refusal)
         if hook not in self._hooks[event]:  # the same handler twice would run twice

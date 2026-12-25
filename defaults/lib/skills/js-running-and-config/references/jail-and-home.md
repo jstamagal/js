@@ -5,8 +5,9 @@
 `-C DIR` works in every mode (`-p`, REPL, `js commit`, `js bench`, …). js
 has no plain "chdir" flag: for an unjailed start directory, `cd DIR && js`.
 
-Order in `cli._setup`: settings are read for DIR (so `-u`, `JAIL_BIND`,
-`JAIL_HIDE` and the agent come from **DIR's** project chain), `.env` is
+Order in `cli._setup`: settings are read for DIR (so the model, the agent
+and the MCP servers can come from **DIR's** project chain; what shapes the jail
+cannot, see below), `.env` is
 loaded from DIR upward, the jail is entered and self-tested
 (`bwrap … -- true`, 30 s), then js `chdir`s to DIR's real path and sets
 `JS_JAIL=DIR` in its own environment.
@@ -34,9 +35,9 @@ jail).
   `pi_read`/`pi_edit`/`pi_write`, `fetch` `file://` and `save=`, local
   pages for `browse`, the `browser_probe` file server.
 - **Not jailed**: MCP HTTP servers (js does not start them; a jailed agent
-  reaches one over the shared network), `exec` and `on` hooks, and envctx and
-  the inline directives of a prompt file the jail's tools cannot write (they
-  run while the prompt is built; those of a file in DIR run in the jail). js's own git
+  reaches one over the shared network), `exec` and `on` hooks, envctx, and
+  the inline directives of a prompt file outside DIR (they run while the
+  prompt is built). Hooks and directives of a file in DIR run in the jail. js's own git
   runs in a jail of its own, with or without `-C` (`js/jailed_git.py`); only
   `git commit` runs on the host, for the repository's hooks and your signing key.
 - What js itself reads for the model (skills, agents, instruction files,
@@ -44,6 +45,24 @@ jail).
 - File tools see less than the shell: DIR, binds, the private tmp, spilled
   tool results and PATH dirs. `read /etc/passwd` is refused while
   `shell cat /etc/passwd` works (the system is read-only, not hidden).
+
+### What a file in DIR cannot set
+
+A jailed run can leave files in DIR for the next `js -C DIR`, so under `-C`
+no file in DIR opens the jail. From DIR's `.js/` (settings files, jsrc,
+presets, and the files a jsrc there loads):
+
+- `JAIL_*`, `PARANOID_MODE`, `SHELL_ENV_KEEP`, `MODEL_POLICY`, the
+  `*_INSTRUCTION_FILES`, and every setting that names a program or a file js
+  uses on the host (`HOOK_SHELL_PROGRAM`, `EDITOR_PROGRAM`, `COPY_COMMAND`,
+  `HISTORY_FILE`, …; `host=True` in `js/settings.py`) are not taken. One
+  startup line names them. They come from the home, a `.js/` above DIR, the
+  environment (`JS_JAIL_BIND='["~/data"]' js -C DIR`) or `--extra`.
+- A jsrc runs `set`, `fset`, `load`, `exec` and `on EVENT exec …`; the `exec`
+  runs in the jail. Any other command (`alias`, `/jail`, …) is refused with a line.
+- A `.isolate` in DIR still leaves the home's values of those settings in force.
+- js's own `PATH` leaves out the directories in DIR, so a `git` put in
+  `DIR/.venv/bin` never runs on the host. Jailed commands have the whole `PATH`.
 
 ### The root view: `JAIL_ROOT`
 
@@ -149,7 +168,7 @@ prompt at the jail. `%%JS_WORK%%` names a directory the jail cannot show.
 - **A chat started under `-C` is resumed in its jail**, however it is named:
   the picker, `--session`, `--last`, `--session-key`, `JS_SESSION` (also from a
   `.env`) or a `/sessions search` switch. `-C` on the command line wins. The
-  `Continue:` line names it too. `JAIL_BIND` is re-read from DIR's settings;
+  `Continue:` line names it too. `JAIL_BIND` is read again as at any start;
   `/jail add` binds return only under the same jail root.
 - `%%LOOP%%` and `--loop` repeats run in the jail of the run before them.
 - Sessions are filed under DIR's project: `var/sessions/<slug of DIR's root>/`.

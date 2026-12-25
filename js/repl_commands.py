@@ -23,6 +23,7 @@ from . import (
     jsrc_line,
     messages as msgs,
     owning_loop,
+    paths as _paths,
     prompt_commands,
     repl_session_commands,
     repl_settings_commands,
@@ -317,6 +318,8 @@ def _run_script_line(line: str, state: ReplState, cfg: Config) -> Outcome:
     is `set MODEL X`, not the /model command, except `model list` and
     `model refresh`, which are."""
     line = setcmd.expand_line(line, state.settings)
+    if state.rc_confined and (refused := setcmd.confined_line(line)) is not None:
+        return refused
     parsed = jsrc_line.split_command(line)
     if (state.rc_replay and parsed is not None and settings.alias_spec(parsed[0]) is not None
             and not setcmd.model_subcommand(*parsed)):
@@ -389,14 +392,15 @@ def run_rc_commands(state: ReplState, cfg: Config, paths: list[Path]) -> list[st
 
     errors: list[str] = []
     live = state.settings
-    found = setting_layers.collect_again(paths)
+    loaded = setting_layers.collect_files(paths)
+    found = setting_layers.over_jsrc_layer(paths, loaded)
     layer = settings.seed_defaults()
     _fset.reset()
     state.settings = layer
     state.rc_replay = True
     try:
         for path in paths:
-            if not path.exists():
+            if isinstance(path, setting_layers.HostOnly) or not path.exists():
                 continue
             if settings_file.is_settings_file(path):
                 # A settings file holds no commands: its settings lie under the jsrc beside it.
@@ -409,6 +413,7 @@ def run_rc_commands(state: ReplState, cfg: Config, paths: list[Path]) -> list[st
                 continue
             state.load_stack = (path.resolve(strict=False),)
             state.rc_baseline = copy.deepcopy(state.settings)
+            state.rc_confined = _paths.in_jail_dir(path)
             try:
                 with setting_layers.one_layer(layer):
                     for lineno, raw in enumerate(lines, 1):
@@ -420,8 +425,10 @@ def run_rc_commands(state: ReplState, cfg: Config, paths: list[Path]) -> list[st
                 state.load_stack = ()
     finally:
         state.settings = live
-        state.rc_replay = False
+        state.rc_replay = state.rc_confined = False
         state.rc_baseline = None
+    if _paths.jail_dir is not None:
+        errors += setting_layers.keep_host_settings(layer, loaded)
     if isinstance(live, dict):
         ran = setting_layers.over_jsrc_layer(paths, layer)
         changed: list[str] = []

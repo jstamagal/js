@@ -78,6 +78,8 @@ below it stack as usual, over stock. js only reads markers; you `touch` and
 `--isolate` uses the nearest project `.js/` as a border if it is closer
 than any marker. `--no-isolate` ignores every marker for one run. The two
 flags are mutually exclusive.
+Under `js -C DIR` a marker inside DIR leaves the home's settings that shape the
+jail in force ([user-guide.md](user-guide.md)).
 Neither touches a file. The REPL banner names the border and what set it.
 Under isolation `/save` writes the border layer's `settings.json` (and its
 `jsrc` for `on` and `alias` lines), the topmost layer the run reads. `~/.js` still holds sessions, logins, `.env`, key bindings, state
@@ -220,7 +222,10 @@ entry also covers the selected profile; an explicit replacement or empty list
 controls the hide rules. These paths stay hidden whatever DIR and
 `JAIL_BIND` show and whatever a command renames around them, and `js -C` refuses a DIR inside one. A hidden path created on the host while a long-running jailed
 command (kernel or terminal session) is already running can be visible to that
-command until it ends; file tools refuse it by name throughout.
+command until it ends; file tools refuse it by name throughout. No settings file
+or jsrc inside DIR sets these, nor any other setting that shapes the jail or
+names a program or file js uses outside it: the home, a `.js/` above DIR, the
+environment (`JS_JAIL_BIND`) and `--extra` do.
 
 Tool alias profiles (`TOOL_ALIASES`, a JSON list) let a model see alternate tool names without changing the
 canonical tool handlers. Profiles are evaluated in order; each `match` value is

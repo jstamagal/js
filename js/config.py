@@ -529,6 +529,10 @@ def config_files(project_dir: Path, sources: InvocationSources = InvocationSourc
     reads_home, _chain, dirs = _paths.setup_scopes(project_dir)
     if not sources.ignore_global_config and reads_home:
         paths.extend(_paths.home_config_files())
+    elif not sources.ignore_global_config and _paths.jail_dir is not None:
+        border = _paths.isolation(project_dir)
+        if border is not None and border.marker is not None and _paths.in_jail_dir(border.marker):
+            paths.extend(map(setting_layers.HostOnly, _paths.home_config_files()))
     if not sources.ignore_local_config:
         for directory in dirs:
             paths.extend((directory / "settings.json", directory / "jsrc",

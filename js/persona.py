@@ -575,6 +575,8 @@ def _confinement(text: str, parts, cfg, environ: Values) -> Confinement | None:
             if not path.exists():
                 return False    # an option of the command line, a snippet, stdin
             path = Path.cwd() / path
+        if paths.in_jail_dir(path):
+            return True
         try:
             active.confine(path, write=True, setting=bind, hide=hide)
         except jail.JailError:

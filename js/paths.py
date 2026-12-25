@@ -334,6 +334,21 @@ def _dirs_with(names: tuple[str, ...], current: Path) -> list[Path]:
             and directory not in homes and (directory / ".js").resolve(strict=False) not in homes]
 
 
+# DIR of a `js -C DIR` run, set before js reads anything in it (`jail.distrust`).
+jail_dir: Path | None = None
+
+
+def in_jail_dir(path: Path | str) -> bool:
+    """Whether ``path`` is in DIR, by its name or by what it resolves to: a
+    jailed command, of this run or an earlier one, can have written it. The
+    js home is not, also where DIR is a directory above it."""
+    if jail_dir is None:
+        return False
+    named, real = Path(os.path.abspath(path)), Path(os.path.realpath(path))
+    return ((named.is_relative_to(jail_dir) or real.is_relative_to(jail_dir))
+            and not any(real.is_relative_to(layer) for layer in _home_layers()))
+
+
 _MARKERS = (ISOLATE_MARKER, f".js/{ISOLATE_MARKER}")
 
 

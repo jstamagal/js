@@ -40,9 +40,11 @@ def table(cfg: Config, paths: list[Path], *, reported: set | None = None) -> eve
     among them, is reported on stderr: once per line when the runs that build
     a table each share ``reported``."""
     hooks = events.EventHooks(_standalone_dispatcher(cfg), admit=_admit_standalone)
-    for path, lineno, line in setting_layers.jsrc_commands(paths):
+    for path, lineno, line, confined in setting_layers.jsrc_commands(paths):
         parsed = jsrc_line.split_command(line)
-        if parsed is not None and parsed[0] == "on" and (error := setcmd.on_command(hooks, parsed[1]).error):
+        if parsed is None or parsed[0] != "on":
+            continue
+        if error := (setcmd.confined_line(line) if confined else None) or setcmd.on_command(hooks, parsed[1], confined=confined).error:
             if reported is not None:
                 if (path, lineno) in reported:
                     continue
