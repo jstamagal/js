@@ -408,13 +408,11 @@ def drop_signed_reasoning(messages: list[dict], start: int = 0) -> int:
     is replaced by a copy that keeps ``reasoning_content`` and what it `said`. Returns how many
     messages changed.
     """
-    changed = 0
-    for index in range(max(0, start), len(messages)):
-        msg = messages[index]
-        if isinstance(msg, dict) and not SIGNED_REASONING_KEYS.isdisjoint(msg):
-            messages[index] = {k: v for k, v in (msg | {"content": said(msg)}).items() if k not in SIGNED_REASONING_KEYS}
-            changed += 1
-    return changed
+    signed = [(index, msg) for index, msg in enumerate(messages[start:] if start else messages, start)
+              if not SIGNED_REASONING_KEYS.isdisjoint(msg)]
+    for index, msg in signed:
+        messages[index] = {k: v for k, v in (msg | {"content": said(msg)}).items() if k not in SIGNED_REASONING_KEYS}
+    return len(signed)
 
 
 def js_message(content: str, *, author: str = "js", **flags: bool) -> dict:

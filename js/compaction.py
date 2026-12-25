@@ -237,8 +237,6 @@ class _SummarySelection:
     tail_tokens: int
     min_savings: int
     keep_from: int
-    original_est: int
-    tail_est: int
     skipped: msgs.Said | None = None
 
 
@@ -251,14 +249,18 @@ def _summary_selection(cfg: Config, messages: list[dict], tokens: context_budget
     keep_from = tail_start(messages, tail_tokens, tokens)
     if preserve_from is not None:
         keep_from = min(keep_from, max(0, int(preserve_from)))
-    original_est = tokens.estimate(messages)
-    tail_est = tokens.estimate(messages[keep_from:])
     skipped = None
     if keep_from <= 0 or not microcompact.prefix_worth_summarizing(messages, keep_from):
         skipped = msgs.COMPACT_SKIPPED_NO_PREFIX.said()
-    elif original_est - tail_est < min_savings:
-        skipped = msgs.COMPACT_SKIPPED_SAVINGS.said(savings=original_est - tail_est, required=min_savings)
-    return _SummarySelection(tail_tokens, min_savings, keep_from, original_est, tail_est, skipped)
+    else:
+        savings = 0
+        for message in messages[:keep_from]:
+            if savings >= min_savings:
+                break
+            savings += tokens.estimate([message])
+        if savings < min_savings:
+            skipped = msgs.COMPACT_SKIPPED_SAVINGS.said(savings=savings, required=min_savings)
+    return _SummarySelection(tail_tokens, min_savings, keep_from, skipped)
 
 
 # Phases js starts on its own. A summary one of them would skip is returned
@@ -299,9 +301,9 @@ async def compact_now(
         min_savings = selection.min_savings
         original_len = len(messages)
         keep_from = selection.keep_from
-        original_est = selection.original_est
+        original_est = tokens.estimate(messages)
         attempt.note(keep_from=keep_from, tail_tokens=selection.tail_tokens, min_savings=min_savings,
-                     original_estimate=original_est, tail_estimate=selection.tail_est)
+                     original_estimate=original_est, tail_estimate=tokens.estimate(messages[keep_from:]))
         if selection.skipped is not None:
             attempt.finish("skipped", selection.skipped)
             return selection.skipped

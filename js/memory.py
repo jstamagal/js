@@ -99,13 +99,13 @@ def is_current(record: dict) -> bool:
 def replays(record: dict) -> bool:
     """Whether replay reads ``record``: a mark, or a message whose role a
     history holds, on the current schema version."""
-    if not is_current(record):
+    if type(version := record.get("version")) is not int or version != SCHEMA_VERSION:
         return False
     kind = record.get("kind")
     if kind != "message":
         return kind == "mark"
     message = record.get("message")
-    return isinstance(message, dict) and isinstance(role := message.get("role"), str) and role in _ROLES
+    return isinstance(message, dict) and type(role := message.get("role")) is str and role in _ROLES
 
 
 def _history_records(stream: IO[bytes], start: int, chat: str) -> Iterator[tuple[int, dict]]:
@@ -588,7 +588,8 @@ def _swap_paths(message: dict, old: str, new: str) -> dict:
     if message.get("role") != "tool" or not old:
         return message
     content = message.get("content")
-    if isinstance(content, str) and old in content:
+    # Most results have not even its first character, which is found at a tenth of the cost.
+    if isinstance(content, str) and old[0] in content and old in content:
         return {**message, "content": content.replace(old, new)}
     if isinstance(content, list) and any(isinstance(part, dict) and old in str(part.get("text", "")) for part in content):
         parts = [{**part, "text": part["text"].replace(old, new)}

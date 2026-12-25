@@ -435,16 +435,17 @@ class _Transcript:
     def feed(self, record: dict[str, Any]) -> bool:
         """Take in ``record``. Whether replay reads it (`memory.replays`)."""
         kind = record.get("kind")
-        if kind != "message" and isinstance(record_id := record.get("id"), str):
-            self.numbers.setdefault(record_id)
-            if kind == "mark":
-                self.leaf = record_id
-        if kind == "tags":
-            # Older sessions hold `tags` records written after the session
-            # ended; their time is not the session's.
-            return False
+        if kind != "message":
+            if isinstance(record_id := record.get("id"), str):
+                self.numbers.setdefault(record_id)
+                if kind == "mark":
+                    self.leaf = record_id
+            if kind == "tags":
+                # Older sessions hold `tags` records written after the session
+                # ended; their time is not the session's.
+                return False
         ts = record.get("ts")
-        if type(ts) is not float or not 0 < ts < 1 << 32:
+        if type(ts) is not float or not 0.0 < ts < 4294967296.0:
             ts = _timestamp(ts)
         if ts is not None:
             if self.last_ts is None:
@@ -454,14 +455,13 @@ class _Transcript:
             elif ts < self.first_ts:
                 self.first_ts = ts
         if kind == "message" or kind == "mark":
-            replayed = memory.replays(record)
-            if not replayed:
+            if not (replayed := memory.replays(record)):
                 self.skipped += not memory.is_current(record)
-            if kind == "message":
-                if isinstance(message := record.get("message"), dict):
-                    self._message(message, ts, record, replayed=replayed)
-            elif replayed and isinstance(record.get("marker"), str):
-                self._mark(record["marker"])
+            if kind == "mark":
+                if replayed and isinstance(record.get("marker"), str):
+                    self._mark(record["marker"])
+            elif replayed or isinstance(record.get("message"), dict):
+                self._message(record["message"], ts, record, replayed)
             return replayed
         if kind == "session_metadata":
             self._metadata(record)
@@ -471,7 +471,7 @@ class _Transcript:
             self.title, self.title_auto, self.titled_at = record["title"], record.get("auto") is True, self.typed
         elif kind is None and record.get("role") in {"user", "assistant", "tool", "system"}:
             # Sessions predating the record envelope stored bare messages.
-            self._message(record, None, record, replayed=False)
+            self._message(record, None, record, False)
         return False
 
     def _switched(self, stamp: Any) -> None:
@@ -534,7 +534,7 @@ class _Transcript:
         label = session_store.display_name(Path(session))
         return f"{label} {session_store.point_label(number)}" if number is not None else label
 
-    def _message(self, message: dict, ts: float | None, record: dict, *, replayed: bool) -> None:
+    def _message(self, message: dict, ts: float | None, record: dict, replayed: bool) -> None:
         """Take in ``message``, which ``record`` holds or is."""
         self.count = number = self.count + 1
         record_id = record.get("id")
@@ -588,11 +588,11 @@ class _Transcript:
         if self.recent is None:
             self._row(light, message, ts, record_id, model, calls)
             return
-        self.recent.append((light, message, ts, record_id, model, calls))
-        for call in calls:
-            self.calls[str(call.get("id"))] = self.recent[-1]
+        self.recent.append(made := (light, message, ts, record_id, model, calls))
         if role == "tool":
-            self.calls.pop(str(light["tool_call_id"]), None)
+            self.calls.pop(str(call_id), None)
+        for call in calls:
+            self.calls[str(call.get("id"))] = made
 
     def _row(self, light: dict, message: dict, ts: float | None, record_id: str | None, model: str | None,
              calls: list[dict]) -> None:

@@ -126,7 +126,9 @@ def serialize_conversation(messages: list[dict], *, tool_result_chars: int) -> s
     parts: list[str] = []
     for message in messages:
         role = message.get("role")
-        text = _content_text(history_record.said(message))
+        text = history_record.said(message) if role == "assistant" else message.get("content")
+        if type(text) is not str:
+            text = _content_text(text)
         if role == "user":
             if text.startswith(_FILES_OPEN):
                 paths = re.findall(r"^### (.+)$", text, re.MULTILINE)
@@ -134,17 +136,13 @@ def serialize_conversation(messages: list[dict], *, tool_result_chars: int) -> s
             elif text:
                 parts.append(f'[User]: {text}')
         elif role == "assistant":
-            reasoning = message.get("reasoning_content")
-            if reasoning:
+            if reasoning := message.get("reasoning_content"):
                 parts.append(f'[Assistant thinking]: {_clip(str(reasoning), tool_result_chars)}')
             if text:
                 parts.append(f'[Assistant]: {text}')
-            calls = []
-            for call in message.get("tool_calls") or []:
-                fn = call.get("function") or {}
-                arguments = _clip(str(fn.get("arguments", "")), tool_result_chars)
-                calls.append(f"{fn.get('name', '')}({arguments})")
-            if calls:
+            if calls := message.get("tool_calls"):
+                calls = [f"{fn.get('name', '')}({_clip(str(fn.get('arguments', '')), tool_result_chars)})"
+                         for fn in (call.get("function") or {} for call in calls)]
                 parts.append('[Assistant tool calls]: ' + "; ".join(calls))
         elif role == "tool":
             if text.startswith(media.IMAGE_RESULT_PREFIX):
@@ -166,7 +164,7 @@ def _split_previous_summary(messages: list[dict]) -> tuple[str, list[dict]]:
     previous: list[str] = []
     rest: list[dict] = []
     for message in messages:
-        if _is_summary(message):
+        if message.get("role") == "user" and _is_summary(message):
             body = message["content"][len(_SUMMARY_OPEN):]
             previous.append(body.removesuffix("</compaction-summary>").strip())
         else:

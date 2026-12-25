@@ -210,6 +210,10 @@ def estimate_message_tokens(message: dict, *, chars_per_token: float = 4.0) -> i
     for part in get("media") or ():
         if isinstance(part, dict):
             total += media_tokens(str(part.get("mime", "") or ""), int(part.get("size", 0) or 0))
+    if role == "tool":
+        return total + _tokens(get("tool_call_id", ""), ratio) + _name_tokens(str(get("name") or ""), ratio)
+    if role != "assistant":
+        return total
     if blocks := get("reasoning_blocks"):
         # Claude's thinking blocks go back whole (text and signature) in
         # place of the reasoning text.
@@ -223,11 +227,9 @@ def estimate_message_tokens(message: dict, *, chars_per_token: float = 4.0) -> i
             total += _tokens(_jsonish(part["provider_metadata"]), ratio)
             if narrates(part["provider_metadata"]):
                 total += _tokens(part.get("text", ""), ratio)
-    if role == "tool":
-        total += _tokens(get("tool_call_id", ""), ratio) + _name_tokens(str(get("name", "")), ratio)
     for call in get("tool_calls") or ():
         fn = call.get("function", {}) if isinstance(call, dict) else {}
-        total += (8 + _tokens(call.get("id", ""), ratio) + _name_tokens(str(fn.get("name", "")), ratio)
+        total += (8 + _tokens(call.get("id", ""), ratio) + _name_tokens(str(fn.get("name") or ""), ratio)
                   + _tokens(fn.get("arguments", ""), ratio))
     return total
 
