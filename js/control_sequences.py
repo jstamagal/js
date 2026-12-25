@@ -1,24 +1,17 @@
-"""Model and tool text as text, never as terminal control sequences.
-
-Every byte of model or tool output passes `clean()` before a terminal sees it,
-so a model that cats a binary cannot leave the terminal needing `reset`.
-"""
+"""Strips terminal control sequences from model and tool text; whoever prints
+such text calls it, so a binary a model cats cannot leave the terminal needing
+`reset`."""
 
 from __future__ import annotations
 
 import re
 
-# An SGR sequence (CSI ... m): the colour and style a rendered row carries.
 SGR = re.compile(r"\x1b\[[0-9;]*m")
-# Starts every row of a code block, so `hang` leaves it at column 0. It is an
-# escape that conceals and reveals again: where one is left in, it draws nothing.
+# Marks a top-level code row so `hang` keeps it at column 0; draws nothing.
 CODE_ROW = "\x1b[8;28m"
 
-# The states of the DEC/ECMA-48 escape parser (Paul Williams, "A parser for
-# DEC's ANSI-compatible video terminals"), those that hide the same characters
-# taken as one: a CSI, and a string (OSC, DCS, SOS, PM, APC). Only ground
-# prints. For each, the next character that is not simply printed (ground),
-# part of the sequence or ignored in it.
+# Parser states from Paul Williams' "A parser for DEC's ANSI-compatible video
+# terminals"; each stop set holds the characters that end that state.
 GROUND, ESCAPE, INTERMEDIATE, CSI, STRING = "ground", "escape", "intermediate", "csi", "string"
 _STOP = {
     # C0 but newline and tab, DEL, C1.
@@ -29,12 +22,10 @@ _STOP = {
     # What can end it: BEL, CAN, SUB, ESC, C1.
     STRING: re.compile(r"[\x07\x18\x1a\x1b\x80-\x9f]"),
 }
-# Ground, for a cleaner that keeps the other controls: ESC and C1 only.
+# Ground, for a cleaner that keeps the other controls.
 _ESCAPE_STOP = re.compile(r"[\x1b\x80-\x9f]")
-_UNPRINTED = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 
-# ASCII as ground prints it: None for a control, but newline and tab. A long
-# text is most often all printed, which `str.translate` sees in a third of a search's time.
+# ASCII as ground prints it: on long clean text `str.translate` takes a third of a search's time.
 _PRINTED = [code if 32 <= code != 127 or code in (9, 10) else None for code in range(128)]
 _LONG = 1000
 
@@ -44,20 +35,14 @@ _AFTER_ESC = {"[": CSI, **dict.fromkeys("]PX^_", STRING), **dict.fromkeys(map(ch
 
 
 class StreamCleaner:
-    """Model and tool text as text, never as terminal control sequences: the
-    DEC/ECMA-48 escape parser, kept across chunks. Ground text is passed on
-    (newline and tab with it; every other C0 and C1 control dropped); CSI,
-    other escapes and the strings (OSC, DCS, SOS, PM, APC, ended by ST or
-    BEL) are dropped whole wherever a chunk cuts them. A string still open
-    when the text ends is not a control sequence: its text comes back from
-    `flush`. Model and tool text is cleaned here, at intake, and `clean` is
-    this run over one whole text, so any chunking cleans the same. With
-    ``controls``, ground keeps every C0 control but ESC, and DEL: the shell
-    tool's output keeps its carriage returns."""
+    """The DEC/ECMA-48 escape parser, kept across chunks: ground text is passed
+    on, sequences and strings (OSC, DCS, SOS, PM, APC) are dropped wherever a
+    chunk cuts them. A string never ended comes back from `flush`. ``controls``
+    keeps the C0 controls but ESC, for the shell tool's carriage returns."""
 
     def __init__(self, *, controls: bool = False) -> None:
         self.state = GROUND
-        self._string: list[str] = []  # the text of a string still open
+        self._string: list[str] = []
         self._controls = controls
         self._stop = {**_STOP, GROUND: _ESCAPE_STOP} if controls else _STOP
 
@@ -89,15 +74,11 @@ class StreamCleaner:
                     out.append(char)
 
     def flush(self) -> str:
-        """The text has ended: an escape sequence still open is dropped, and
-        the text of a string never ended is passed on."""
         held = "".join(self._string)
         self.state, self._string = GROUND, []
-        return held if self._controls else _UNPRINTED.sub("", held)
+        return held if self._controls else _STOP[GROUND].sub("", held)
 
 
 def clean(text: str) -> str:
-    """Model and tool output as text, never as terminal control sequences
-    (`StreamCleaner` over the whole text)."""
     cleaner = StreamCleaner()
     return cleaner.feed(text) + cleaner.flush()
