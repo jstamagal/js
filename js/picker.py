@@ -495,6 +495,7 @@ def pick_model(**route: Any) -> dict[str, Any] | None:
 
 def run_modal(app: Application[Any]) -> Any:
     """Run a full-screen picker app to its result, blocking."""
+    app.ttimeoutlen = 0.05  # as the REPL's: a lone Esc closes it at once
     async def nested() -> Any:
         # The REPL's app does not end while another has the terminal, and its
         # input knows an answer of the terminal's from keys (`js.mouse`).
