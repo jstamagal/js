@@ -270,19 +270,13 @@ class ModelCaller:
                 # Finish any partially streamed text before we retry or abort,
                 # so the next attempt's output starts on its own line.
                 self._sink.close()
-                if cut is not None and not e.is_retryable:
-                    # The provider refused the larger cap, often as a
-                    # context-length error because prompt plus cap passes
-                    # the window. The reply it already gave stands, and
-                    # resume nudges take over from it.
-                    telemetry.event("max_output_escalation_rejected", model=model,
-                                    error=f"{type(e).__name__}: {e}", escalated_to=max_out)
-                    return cut
-                if await self._recovered(e):
+                if cut is None and await self._recovered(e):
                     continue
+                delay = retry.next_delay(e, transport_retries, limits.retry)
+                if delay is None and cut is not None:
+                    return self._cut_stands(cut, e, max_out)
                 telemetry.event("retriable_error" if e.is_retryable else "fatal_error", model=model,
                                 error=f"{type(e).__name__}: {e}", attempt=attempt)
-                delay = retry.next_delay(e, transport_retries, limits.retry)
                 if delay is None:
                     asked = retry.retry_after_seconds(e)
                     if e.is_retryable and limits.retry.too_long(asked):
@@ -300,9 +294,19 @@ class ModelCaller:
             except (ai.ConfigurationError, ai.InstallationError, ai.UnsupportedProviderError, ValueError) as e:
                 partial_shown = self._sink.shown
                 self._sink.close()
+                if cut is not None:
+                    return self._cut_stands(cut, e, max_out)
                 telemetry.event("fatal_error", model=model, error=f"{type(e).__name__}: {e}")
                 await self._fail(e, partial_shown)
                 raise
+
+    def _cut_stands(self, cut: ModelReply, error: Exception, max_out: int | None) -> ModelReply:
+        """``cut``, the reply the output cap cut off, once the request with the
+        larger cap ``max_out`` failed: refused, often because prompt plus cap
+        passes the window, or never answered. Resume nudges go on from it."""
+        self._telemetry.event("max_output_escalation_rejected", model=self._request.model,
+                              error=f"{type(error).__name__}: {error}", escalated_to=max_out)
+        return cut
 
     async def _prepare(self, phase: str | None) -> list[dict]:
         """The tool specs the next request sends, with the convo made ready

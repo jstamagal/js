@@ -249,12 +249,15 @@ def test_an_escalated_cap_is_said_without_a_screen(tmp_path, monkeypatch, capsys
     assert "8000" in capsys.readouterr().err
 
 
-def test_a_refused_escalated_cap_keeps_the_reply_that_was_cut(tmp_path, monkeypatch):
+@pytest.mark.parametrize("failures", [
+    [lambda: _fatal()], [lambda: _retryable(), lambda: _retryable(), lambda: _retryable()],
+], ids=["refused", "rate-limited"])
+def test_a_larger_cap_that_fails_keeps_the_reply_that_was_cut(tmp_path, monkeypatch, failures):
     """js-oo4t: the refusal had the answered request sent, and paid for, again."""
-    turn = _Turn(tmp_path, monkeypatch, [_cut("half"), _fatal(), _cut("half again")], escalation=8000)
+    turn = _Turn(tmp_path, monkeypatch, [_cut("half"), *(fail() for fail in failures), _cut("half again")], escalation=8000)
     reply = turn.call()
     assert (reply.result.text, reply.result.incomplete_reason) == ("half", "max_output_tokens")
-    assert [c["max_output_tokens"] for c in turn.calls] == [1000, 8000]
+    assert [c["max_output_tokens"] for c in turn.calls] == [1000, *[8000] * len(failures)]
     assert "max_output_escalation_rejected" in turn.kinds()
     assert "error" not in turn.raised
 
