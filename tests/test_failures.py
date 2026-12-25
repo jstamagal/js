@@ -47,6 +47,7 @@ CASES: dict[str, tuple] = {
             "@type": "type.googleapis.com/google.rpc.QuotaFailure",
             "violations": [{"quotaId": "GenerateRequestsPerDayPerProjectPerModel-FreeTier"}]}])], SWITCH),
     # A limit that is over in a moment. On a subscription it is a warning.
+    "stream-usage-limit": (200, _error("Usage limit reached, try again in 5 minutes"), RETRY, SWITCH),
     "openai-rate": (429, _error(
         "Rate limit reached for gpt-4o on requests per min (RPM): Limit 3, Used 3, Requested 1. Please try again in "
         "20s.", type="requests", code="rate_limit_exceeded"), RETRY, SWITCH),
@@ -80,6 +81,8 @@ CASES: dict[str, tuple] = {
     "anthropic-overloaded": (529, {"type": "error", **_error("Overloaded", type="overloaded_error")}, RETRY),
     "zai-overloaded": (429, _error("The service may be temporarily overloaded, please try again later", code="1305"),
                        RETRY, SWITCH),
+    "try-later": (503, _error("Service temporarily unavailable. Please try again in a few moments.",
+                              type="server_error"), RETRY),
     "chatgpt-capacity": (400, _error("Selected model is at capacity. Please try a different model."), RETRY),
     "openai-hiccup": (500, _error(
         "An error occurred while processing your request. You can retry your request, or contact us through our help "

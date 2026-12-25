@@ -51,6 +51,7 @@ _BILLING = (
 )
 # A limit that lasts for hours or days.
 _LONG_WINDOW = (
+    "daily token", "monthly token",  # js: "Daily tokens limit reached", beside the "token limit" of a long chat
     "tokens per day", "requests per day", "daily limit", "daily quota", "weekly usage limit", "weekly limit",
     "reached your session usage limit", "usage_limit_reached",
     "perday",  # js: Gemini's quotaId, beside a "retry in 3s" that is not true
@@ -72,11 +73,13 @@ _OVERLOADED = (
 )
 _RATE_LIMIT = (
     "rate limit", "rate_limit", "rate-limited", "too many requests", "throttled", "requests per minute",
-    "tokens per minute", "try again in", "please retry after", "resource exhausted",
+    "tokens per minute", "resource exhausted",
     "resource_exhausted", "rate increased too quickly", "throttling", "too many concurrent requests",
     "servicequotaexceededexception",
     "model_cooldown",  # js: CLIProxyAPI, at whatever status its owner set
 )
+# Goes again, but names no limit: a 503 says it of a server that is down.
+_LATER = ("try again in", "please retry after")
 # A limit of either length: a moment's when the text says when it ends.
 _QUOTA = ("usage limit", "quota", "limit exceeded")
 _ENDS_SOON = (
@@ -107,14 +110,19 @@ def _says(words: str, phrases: tuple[str, ...]) -> bool:
     return any(phrase in words for phrase in phrases)
 
 
+def used_up(words: str) -> bool:
+    """Whether ``words`` say that money or a limit of hours or days is spent."""
+    return _says(words, _BILLING + _LONG_WINDOW)
+
+
 def decide(status: int | None, words: str, *, no_answer: bool = False) -> str:
     """RETRY, SWITCH or STOP for a request that failed with the HTTP ``status``
     (None: the server gave none) and ``words``, the server's message, code and
     type in lower case. The words come before the status. ``no_answer``: the
     request never got one."""
-    if _says(words, _BILLING) or _says(words, _LONG_WINDOW) or _says(words, _NOT_THIS_MODEL):
+    if used_up(words) or _says(words, _NOT_THIS_MODEL):
         return SWITCH
-    if _says(words, _OVERLOADED) or _says(words, _RATE_LIMIT):
+    if _says(words, _OVERLOADED + _RATE_LIMIT + _LATER):
         return RETRY
     if _says(words, _QUOTA):
         return RETRY if _says(words, _ENDS_SOON) else SWITCH
@@ -135,7 +143,8 @@ def refuses_request(status: int | None, words: str) -> bool:
 
 def is_limit(status: int | None, words: str) -> bool:
     """Whether the failure is the provider limiting whoever asks."""
-    return status == 429 or not _says(words, _OVERLOADED) and _says(words, _RATE_LIMIT + _LONG_WINDOW)
+    return status == 429 or not _says(words, _OVERLOADED) and (
+        _says(words, _RATE_LIMIT + _LONG_WINDOW) or _says(words, _QUOTA) and _says(words, _LATER))
 
 
 # The makers whose models a subscription login serves, by how their names

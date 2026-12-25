@@ -462,7 +462,7 @@ _CONTEXT_OVERFLOW_NEEDLES = (
     "input too long",
     "too many tokens",
     "token limit",
-    "tokens limit",
+    "input tokens limit",
     "tokens exceed",
     "reduce the length",
     "request too large",
@@ -514,6 +514,8 @@ def provider_error_fields(exc: BaseException) -> dict[str, Any]:
 
 
 def is_context_overflow_error(exc: BaseException) -> bool:
+    from . import failures
+
     if not isinstance(exc, ai.ProviderAPIError):
         return False
     fields = provider_error_fields(exc)
@@ -526,7 +528,7 @@ def is_context_overflow_error(exc: BaseException) -> bool:
     haystack = " ".join(
         [str(exc), *(str(value) for value in fields.values() if value is not None)]
     ).lower()
-    if any(needle in haystack for needle in _RATE_LIMIT_NEEDLES):
+    if any(needle in haystack for needle in _RATE_LIMIT_NEEDLES) or failures.used_up(haystack):
         return False
     if _STATUS_413_RE.search(haystack):
         return True
