@@ -19,7 +19,8 @@ if TYPE_CHECKING:
 # The REPL commands that make sense with no terminal: what the client says of
 # each, and what it needs. The model, the effort and the agent are session
 # options of the protocol.
-OFFERED = {"compact": (msgs.ACP_COMPACT, ""), "stats": (msgs.ACP_STATS, ""), "name": (msgs.ACP_NAME, "the new title")}
+OFFERED = {"compact": (msgs.ACP_COMPACT, ""), "rewind": (msgs.ACP_REWIND, "N or tool"), "stats": (msgs.ACP_STATS, ""),
+           "name": (msgs.ACP_NAME, "the new title")}
 # A client may cut a longer description in the middle of a word.
 DESCRIPTION_CHARS = 1_000
 # `$NAME` anywhere in a prompt names a skill; `/skill NAME` and `/NAME` start one.
@@ -51,37 +52,37 @@ async def run(text: str, typed: str, state: ReplState, cfg: Config, *,
     What the client put beside a command (`BESIDE`) goes to the model with
     what the command says; js's own commands do not read it."""
     text, _, beside = text.partition(BESIDE)
-    message, answer = await _run(text, typed, state, cfg, turn_running)
+    message, answer = for_model(text, typed, state.settings)
+    if message is answer is None:
+        answer = await _ran(text.strip(), state, cfg, turn_running)
     return (message if message is None or not beside else f"{message}\n\n{beside}"), answer
 
 
-async def _run(text: str, typed: str, state: ReplState, cfg: Config, turn_running: bool) -> tuple[str | None, str | None]:
+def for_model(text: str, typed: str, values: dict) -> tuple[str | None, str | None]:
+    """The message ``text`` is for the model, or None and why it is none; None
+    for both when it is a command js runs."""
     from . import repl_commands
 
     line = text.strip()
     if not line.startswith("/"):
-        return _with_skills(text, typed, _catalog(Path.cwd(), state.settings)), None
+        return _with_skills(text, typed, _catalog(Path.cwd(), values)), None
     verb, _, rest = line[1:].partition(" ")
     # `/compact auto off` would hold for this worker, so for nothing.
     if verb in OFFERED and not (verb == "compact" and rest.split()[:1] == ["auto"]):
-        return None, await _ran(line, state, cfg, turn_running)
-    catalog = _catalog(Path.cwd(), state.settings)
-    name = verb.removeprefix("$")
-    if verb != "skill" and verb not in repl_commands.COMMANDS:
-        if (expanded := prompt_commands.expand(text, prompt_commands.discover(Path.cwd()))) is not None:
-            return expanded, None
-        if catalog.get(name) is not None:
-            line = f"/skill {name} {rest}"
+        return None, None
+    if verb != "skill":
+        if verb in repl_commands.COMMANDS:
+            offered = ", ".join(f"/{each}" for each in OFFERED)
+            return None, msgs.ACP_REPL_COMMAND.words(command=f"/{verb}", offered=offered)
+        name = verb.removeprefix("$")
+        if verb not in prompt_commands.discover(Path.cwd()) and _catalog(Path.cwd(), values).get(name) is not None:
+            text = f"/skill {name} {rest}"
     try:
-        if (expanded := skills.expand_user_invocation(catalog, line)) is not None:
-            return expanded, None
+        said = skills.user_message(text, settings.knob(values, "SKILLS_DISABLED") or ())
+        # `/etc/hosts is broken, use $NAME` is no command, and names a skill all the same.
+        return (_with_skills(text, typed, _catalog(Path.cwd(), values)) if said is text else said), None
     except skills.SkillInvocationError as exc:
         return None, msgs.of_error(exc)
-    if verb in repl_commands.COMMANDS:
-        offered = ", ".join(f"/{each}" for each in OFFERED)
-        return None, msgs.ACP_REPL_COMMAND.words(command=f"/{verb}", offered=offered)
-    # `/usr/bin/python is broken`: the model reads what no command is.
-    return text, None
 
 
 def _with_skills(text: str, typed: str, catalog: skills.SkillCatalog) -> str:

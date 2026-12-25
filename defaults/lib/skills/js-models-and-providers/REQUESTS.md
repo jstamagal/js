@@ -23,7 +23,7 @@ run banner and the debug trace show.
 `ReasoningParams(effort=translate_effort(word, allowed))`. The SDK sends it as
 `reasoning_effort` on chat completions and `reasoning.effort` on Responses.
 
-- `allowed = reasoning.supported_efforts(model)` only when the route has a provider (`wire.explicit_provider`). A route with no provider sends the word as typed, even for a known family.
+- `allowed = reasoning.supported_efforts(model)` only when the route has a provider (`wire.provider_id`). A route with no provider sends the word as typed, even for a known family.
 - A ladder word (`none minimal low medium high xhigh max`; `off` is `none`) snaps to the nearest served stop, and a tie goes to the lower one: `max` on kimi → `high`, `minimal` on glm → `none`. Any other word goes out verbatim.
 
 | family substring | served |
@@ -41,14 +41,14 @@ The DeepSeek wire also gets `max_reasoning_tokens = DEEPSEEK_REASONING_TOKENS_MA
 | Model | effort word | Sent |
 | --- | --- | --- |
 | name contains `claude`, `fable` or `mythos` | ladder word | `thinking={"type":"adaptive","display": ANTHROPIC_THINKING_DISPLAY}` (default `summarized`) + `output_config.effort` snapped to {low, medium, high, xhigh, max}; Claude 4.6: {low, medium, high, max} |
-| same | `off` / `none` on Claude ≥ 5.5, fable, mythos | no `thinking`; effort `ANTHROPIC_REQUIRED_EFFORT` (`low`), because `disabled` is a 400 there |
-| same | `off` / `none` on older Claude | `thinking={"type":"disabled"}`, no effort |
+| same | `off` / `none` on Claude ≥ 5.5 except haiku, fable, mythos | no `thinking`; effort `ANTHROPIC_REQUIRED_EFFORT` (`low`), because `disabled` is a 400 there |
+| same | `off` / `none` on any other Claude | `thinking={"type":"disabled"}`, no effort |
 | any other model on the wire | any | the effort word as typed; `thinking` only if `THINKING_BUDGET` is set |
-| provider `minimax` | see `minimax_thinking` | M3.1-Flash always thinks (adaptive + snapped effort); M3 thinks only with `{"type":"adaptive"}`, and `off` gives disabled |
+| provider `minimax` | see `minimax_thinking` | M4 and M3.1-Flash always think (adaptive + snapped effort); M3 thinks only with `{"type":"adaptive"}`, and `off` gives disabled |
 
 **`THINKING_BUDGET N`** makes `thinking={"type":"enabled","budget_tokens":N}`.
 - It replaces adaptive thinking, but only when an effort is set and is not `off`.
-- While `thinking` is on, budgeted or adaptive, js drops `temperature` and `top_k` (Anthropic rejects them beside it).
+- While `thinking` is on, budgeted or adaptive, js drops `temperature` and `top_k` (Anthropic rejects them beside it). Claude 4.7 and later get neither, nor `top_p`, thinking or not.
 - Claude 4.7 and later reject budgets, per `docs/models-and-providers.md`. js does not check this; the endpoint answers 400.
 
 A `thinking` key you put in `EXTRA_PARAMS` wins over the one js plans (`setdefault`).
@@ -222,8 +222,8 @@ With vision off, images are not sent. The banner shows `vision=off`.
 - **When it stops:** a refresh that reads less than 50 % from cache, a failure, a route change, a history rewrite, or idle past the maximum. It skips requests carrying `THINKING_BUDGET`.
 
 **Accounting** (`usage.py`):
-- `input_tokens` includes cache reads. Anthropic cache writes are added back.
-- Cost prices reads at `cache_read` and writes at `cache_write` when models.dev gives those rates.
+- `input_tokens` includes cache reads and writes (`context_budget.usage_from_provider`): Anthropic's writes are added back, OpenAI's are read from the raw usage.
+- Cost prices reads at `cache_read` and writes at `cache_write` when models.dev gives those rates; a write kept for hours costs 2 (Anthropic, 1 h) or 2.5 (OpenAI, 12 h) times the input.
 - A read drop over 5 % and ≥ 2000 tokens prints a cache-break line (`NET_CACHE_BREAK`).
 
 ## 8. Parallel tool calls
@@ -247,7 +247,7 @@ Later entries win, compared case-insensitively. `X-JS-Scrub` (`paranoid.SCRUB_HE
 `PARANOID_MODE` (`off` | `on`) controls what the screen shows and what the tools' processes get; with `on`:
 - key prompts without echo;
 - `/set` shows `<set>` for secrets;
-- `--list-logins --json` nulls keys (a key link still shows as the link);
+- `--list-logins --json` and `js auth list --json` null keys (a key link still shows as the link);
 - shell commands get only `SHELL_ENV_KEEP` and their `env` names, and under `-C` the kernel and terminal sessions only `SHELL_ENV_KEEP` (with `off` they all get js's whole environment).
 
 Framing headers (`content-type`, `content-length`, `transfer-encoding`,

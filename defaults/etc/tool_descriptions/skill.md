@@ -15,7 +15,7 @@ Rules:
 - A skill whose frontmatter sets `disable-model-invocation: true` is user-only:
   it is not listed, and the user loads it with `/skill <name>`.
 - A skill whose frontmatter lists `paths:` globs is also offered in a
-  `<js-reminder>` the first time read, write or patch touches a matching file.
+  `<js-reminder>` the first time read, write or edit touches a matching file.
 
 A skill is a directory holding a `SKILL.md` (the Agent Skills format):
 `<root>/<name>/SKILL.md`, where `name` in its frontmatter matches the

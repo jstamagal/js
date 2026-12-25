@@ -21,7 +21,7 @@ import json
 import os
 import re
 import sys
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from getpass import getpass
 from pathlib import Path
 from typing import Any
@@ -235,9 +235,8 @@ def list_main(argv: list[str]) -> int:
     model = _home_model() or ""
     default = model.split("/", 1)[0]
     if args.json:
-        rows = listings.logins_json()
+        rows = [_login_json(name, login) for name, login in sorted(logins.load_logins().items())]
         for row in rows:
-            row["api_key_link"] = row.pop("provider_api_key_link")
             row["cached_models"] = len(cache.get(row["provider_id"], []))
             row["default"] = row["provider_id"] == default
         return listings.print_json(rows)
@@ -265,6 +264,19 @@ def _hides_keys() -> bool:
     from . import paranoid
 
     return paranoid.masks(paranoid.mode())
+
+
+def _login_json(provider_id: str, login: logins.Login) -> dict:
+    item = asdict(login)
+    item["provider_id"] = provider_id
+    item["has_api_key"] = bool(item.get("provider_api_key"))
+    if _hides_keys():
+        item["provider_api_key"] = None
+        item["provider_headers"] = {}
+    item["api_key_link"] = item.pop("provider_api_key_link")
+    if item["api_key_link"]:
+        item["provider_api_key"] = item["api_key_link"]
+    return item
 
 
 def open_screen(provider: str | None = None, *, models: bool = False) -> int:
@@ -794,9 +806,6 @@ def _login(args: argparse.Namespace, out: _Out, *, models: bool) -> int:
     name = login.provider_id
     out.result.update(name=name, provider=_shape_of(login), base_url=login.provider_base_url,
                       api_key=logins.shown_key(login, _hides_keys()), headers=sorted(login.provider_headers))
-    problem = logins.cpa_problem(login)
-    if problem:
-        out.warn(msgs.LOGIN_NOT_CLIPROXYAPI, problem=problem)
 
     failures: list[msgs.Said] = []
     previous = logins.load_model_cache().get(name)

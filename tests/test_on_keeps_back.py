@@ -104,7 +104,7 @@ def test_a_turn_prints_all_but_what_the_event_prints(turn, event, gone):
                                    "post_compact", "prompt", "stream", "response", "tool_call", "tool_result"])
 def test_a_handler_with_an_unknown_command_says_so_and_gives_the_output_back(monkeypatch, cfg, tmp_path, capsys, turn, event):
     # What js prints with no handler is what it prints once the handler failed.
-    failed = msgs.ON_HANDLER_FAILED.words(event=event, command="echo hi", error=msgs.EVENT_HANDLER_COMMAND_UNSUPPORTED.words(value="echo"))
+    failed = msgs.ON_HANDLER_FAILED.words(event=event, command="frob hi", error=msgs.EVENT_HANDLER_COMMAND_UNSUPPORTED.words(value="frob"))
 
     def shown(handler: str) -> str:
         state, _spec = repl_state(cfg)
@@ -135,13 +135,13 @@ def test_a_handler_with_an_unknown_command_says_so_and_gives_the_output_back(mon
         else:
             state.events.emit(event)
             name, fields = {"turn_end": ("turn_rule", {}), "cancel": ("notice", {
-                "message": msgs.TURN_ABORTED, "fields": {}, "stderr": False, "flush": False})}[event]
+                "message": msgs.TURN_INTERRUPTED_KEPT, "fields": {}, "stderr": False, "flush": False})}[event]
             console.emit_event(telemetry, name, **fields)
             text = ""
         text += "".join(capsys.readouterr())
         return re.sub(r"\b[0-9a-f]{12}\b|\d+(\.\d+)?(ms| tok/s)", "N", text)
 
-    plain, gave_back = shown(""), shown(f"^{event} echo hi")
+    plain, gave_back = shown(""), shown(f"^{event} frob hi")
 
     assert failed in gave_back
     said = [line for line in gave_back.splitlines() if failed not in line]
@@ -154,12 +154,12 @@ def test_the_repl_shows_the_reply_a_failed_handler_kept_back(monkeypatch, cfg):
         return reply(text="the whole reply")
 
     monkeypatch.setattr(runtime.model_client, "stream_model_async", model)
-    failed = msgs.ON_HANDLER_FAILED.words(event="response", command="echo hi",
-                                          error=msgs.EVENT_HANDLER_COMMAND_UNSUPPORTED.words(value="echo"))
+    failed = msgs.ON_HANDLER_FAILED.words(event="response", command="frob hi",
+                                          error=msgs.EVENT_HANDLER_COMMAND_UNSUPPORTED.words(value="frob"))
 
     async def script(live):
         for event in ("input", "response"):
-            await live.enter(f"/on ^{event} echo hi")
+            await live.enter(f"/on ^{event} frob hi")
         live.scrollback.clear()
         for count in (1, 2):
             await live.enter("hello there")
@@ -217,7 +217,7 @@ def test_nothing_is_kept_back_from_what_a_handler_itself_does(capsys):
 
 def test_every_name_in_the_table_is_one_js_prints_under():
     known = {name.removeprefix("_on_") for name in dir(console.ConsoleSink)} | set(msgs.ENTRIES)
-    known |= {"banner", "exit_summary", "summary start", "summary success"}
+    known |= {"banner", "exit_summary", "refusal", "summary start", "summary success"}
 
     assert set().union(*events.DEFAULT_OUTPUT.values()) <= known
     assert set(events.DEFAULT_OUTPUT) <= set(events.CANONICAL_EVENT_NAMES)
@@ -243,7 +243,6 @@ def cfg(monkeypatch, tmp_path):
 def test_the_repl_keeps_back_the_echo_the_rule_and_the_interrupted_line(monkeypatch, cfg, kept_back):
     mark = "^" if kept_back else ""
     ran: list[str] = []
-    interrupted = {msgs.TURN_ABORTED.words(), msgs.TURN_INTERRUPTED_KEPT.words()}
 
     async def turn(_cfg, _system, messages, *args, **kwargs):
         ran.append(messages[-1]["content"])
@@ -260,13 +259,14 @@ def test_the_repl_keeps_back_the_echo_the_rule_and_the_interrupted_line(monkeypa
         await live.enter("hello there")
         live._pipe.send_text("wait\r")
         await until(lambda: "wait" in ran, "the turn to run")
+        live.app.current_buffer.insert_text("with text here the turn stays")
         live.press("interrupt")
         await live.idle()
-        live.app.current_buffer.reset()  # the line came back
+        live.app.current_buffer.reset()
         shown = live.scrollback.text
         assert ("hello there" in shown) is not kept_back
         assert ("the rule" in shown) is not kept_back
-        assert any(line in shown for line in interrupted) is not kept_back
+        assert (msgs.TURN_INTERRUPTED_KEPT.words() in shown) is not kept_back
 
     run_on_screen(monkeypatch, cfg, script)
     assert ran == ["hello there", "wait"]
@@ -330,7 +330,7 @@ def test_a_p_run_prints_its_answer_and_keeps_back_the_continue_line(tmp_path, mo
         "on ^stream exec true\non ^response exec true\non ^session_end exec true\n", encoding="utf-8")
 
     async def model(**kwargs):
-        kwargs["on_text"]("the answer")
+        await kwargs["on_text"]("the answer")
         return reply(text="the answer")
 
     monkeypatch.setattr(runtime.model_client, "stream_model_async", model)

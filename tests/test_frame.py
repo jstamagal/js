@@ -64,8 +64,12 @@ def _screen(rng: random.Random, columns: int, before: Screen | None) -> Screen:
 
 def _shown(columns: int, written: list[str]) -> list[str]:
     terminal = pyte.Screen(columns, 8)
-    pyte.Stream(terminal).feed("".join(written))
-    return [repr([terminal.buffer[y][x] for x in range(columns)]) for y in range(8)]
+    stream = pyte.Stream(terminal)
+    for char in "".join(["\x1b[?7l", *written]):
+        stream.feed(char)  # it drops what follows a zero-width space in one piece
+    # A bold blank looks as a blank does.
+    return [repr([cell._replace(bold=False) if (cell := terminal.buffer[y][x]).data == " " else cell
+                  for x in range(columns)]) for y in range(8)]
 
 
 def test_a_frame_shows_what_prompt_toolkit_would_show():
@@ -89,8 +93,7 @@ def test_a_frame_shows_what_prompt_toolkit_would_show():
                 out.append("".join(output._buffer))
             theirs, ours = sides
             assert ours[0] == theirs[0]
-            if written[0] != written[1]:
-                assert _shown(columns, written[1]) == _shown(columns, written[0])
+            assert _shown(columns, written[1]) == _shown(columns, written[0])
             width, before = columns, screen
 
 

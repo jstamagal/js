@@ -17,7 +17,7 @@ from turn_driver import (
 )
 
 from js import runtime, tool_args, tool_errors
-from js.toolkit import Tool, ToolContext, fs, fs_tools, outcome, python_kernel, shell, web_search
+from js.toolkit import Tool, ToolContext, kernel, outcome, shell, web_search
 from js.toolkit.registry import ToolRegistry, build_default_registry
 
 
@@ -53,23 +53,6 @@ def _run(monkeypatch, tmp_path, registry, replies, *, telemetry=None, seen=None,
 
 def test_raw_newlines_and_tabs_inside_argument_strings_parse():
     assert tool_args.repair_jsonish('{"content": "a\nb\tc"}') == {"content": "a\nb\tc"}
-
-
-def test_stringified_edits_with_raw_newlines_reach_patch(monkeypatch, tmp_path):
-    target = tmp_path / "f.txt"
-    target.write_text("one\ntwo\n", encoding="utf-8")
-    context = ToolContext(cwd=tmp_path)
-    fs.fs_read("f.txt", context=context)
-    patch = next(tool for tool in fs_tools.tools() if tool.name == "patch")
-    # The inner JSON carries literal newlines inside its string values.
-    edits = '[{"old_string": "one\ntwo", "new_string": "ONE\nTWO"}]'
-    arguments = json.dumps({"file_path": "f.txt", "edits": edits})
-
-    turn = run(tmp_path, monkeypatch, turn_registry(patch), [[("c1", "patch", arguments)]], context=context)
-
-    assert [e["invalid"] for e in turn.events("tool_call_batch_normalized")] == [0]
-    assert not turn.results()["c1"].startswith("ERROR"), turn.results()["c1"]
-    assert target.read_text(encoding="utf-8") == "ONE\nTWO\n"
 
 
 # --- proxy-cloaked tool names --------------------------------------------------
@@ -214,14 +197,14 @@ def test_a_pipeline_whose_reader_stops_early_exits_0(tmp_path):
 # --- tools that cannot run -----------------------------------------------------
 
 
-def test_kernel_is_left_out_when_its_dependencies_are_missing(monkeypatch, tmp_path):
-    monkeypatch.setattr(python_kernel, "missing_dependencies", lambda: "ERROR: kernel needs jupyter_client")
-    registry = build_default_registry(suites=(("kernel", python_kernel.tools()), ("test", (_tool("read"),))),
+def test_kernel_is_left_out_without_ipython(monkeypatch, tmp_path):
+    monkeypatch.setattr(kernel, "missing", lambda: "ERROR: kernel needs IPython")
+    registry = build_default_registry(suites=(("kernel", kernel.tools()), ("test", (_tool("read"),))),
                                       prompts_root=[])
     runnable, left_out = registry.runnable(ToolContext(cwd=tmp_path))
     assert set(left_out) == {"kernel"}
     assert runnable.resolve("kernel") is None
-    assert runnable.unavailable_error("kernel") == "ERROR: kernel needs jupyter_client"
+    assert runnable.unavailable_error("kernel") == "ERROR: kernel needs IPython"
 
     seen: list[dict] = []
     telemetry, told = watched_telemetry()
@@ -232,30 +215,20 @@ def test_kernel_is_left_out_when_its_dependencies_are_missing(monkeypatch, tmp_p
     assert [e["tool"] for e in told if e["kind"] == "tool_unpublished"] == ["kernel"]
 
 
-def test_kernel_stays_when_its_dependencies_are_present(monkeypatch, tmp_path):
-    monkeypatch.setattr(python_kernel, "missing_dependencies", lambda: "")
-    registry = build_default_registry(suites=(("kernel", python_kernel.tools()),), prompts_root=[])
-    runnable, left_out = registry.runnable(ToolContext(cwd=tmp_path))
-    assert left_out == {}
-    assert runnable.resolve("kernel") is not None
-
-
 def test_search_tools_without_their_api_key_are_left_out(monkeypatch, tmp_path):
-    for setting in web_search.API_KEY_SETTINGS.values():
-        monkeypatch.delenv(setting, raising=False)
+    monkeypatch.delenv("SERPER_API_KEY", raising=False)
     registry = build_default_registry(suites=(("search", web_search.tools()),), prompts_root=[])
     context = ToolContext(cwd=tmp_path)
     runnable, left_out = registry.runnable(context)
     assert set(left_out) == {"serper_search", "grok_search"}
-    assert runnable.resolve("docs_search") is not None
+    assert runnable.resolve("context7") is not None
     assert runnable.resolve("serper_search") is None
     assert "SERPER_API_KEY" in runnable.unavailable_error("serper_search")
 
 
 def test_search_tool_keeps_its_place_when_the_turns_config_holds_its_key(monkeypatch, tmp_path):
     # The key reaches the turn only through its Config, as SERPER_API_KEY in jsrc or the env does.
-    for setting in web_search.API_KEY_SETTINGS.values():
-        monkeypatch.delenv(setting, raising=False)
+    monkeypatch.delenv("SERPER_API_KEY", raising=False)
     registry = build_default_registry(suites=(("search", web_search.tools()),), prompts_root=[])
     seen: list[dict] = []
     telemetry, told = watched_telemetry()

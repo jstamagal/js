@@ -2,6 +2,8 @@
 //! setting name (`--settings`). A key js leaves out takes the value
 //! `defaults/settings.json` ships.
 
+use std::time::Duration;
+
 use serde_json::Value;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,6 +49,8 @@ pub struct Settings {
     pub quick_tool_calls_max: i64,
     pub quick_reply_characters_max: i64,
     pub sort: Sort,
+    /// How long a ^C waits for its second press.
+    pub second_press: Duration,
 }
 
 impl Default for Settings {
@@ -58,6 +62,7 @@ impl Default for Settings {
             quick_tool_calls_max: 2,
             quick_reply_characters_max: 1000,
             sort: Sort::Last,
+            second_press: Duration::from_millis(800),
         }
     }
 }
@@ -90,6 +95,10 @@ impl Settings {
                 "SESSION_QUICK_TURNS_MAX" => settings.quick_turns_max = int(value, key)?,
                 "SESSION_QUICK_TOOL_CALLS_MAX" => settings.quick_tool_calls_max = int(value, key)?,
                 "SESSION_QUICK_REPLY_CHARACTERS_MAX" => settings.quick_reply_characters_max = int(value, key)?,
+                "EXIT_ARM_TIMEOUT" => {
+                    let seconds = value.as_f64().ok_or_else(|| format!("{key} is not a number: {value}"))?;
+                    settings.second_press = Duration::try_from_secs_f64(seconds).unwrap_or(Duration::ZERO);
+                }
                 "SESSION_SORT" => {
                     let text = value.as_str().unwrap_or("");
                     settings.sort = match Sort::parse(text) {

@@ -167,6 +167,11 @@ class _StreamCapture:
         all in memory. None when there is no spill path or it failed."""
         with self._lock:
             self._start_spill()
+            if self._file is not None:
+                try:
+                    self._file.flush()
+                except OSError:
+                    self._abandon_spill()
             return self.spill_path if self._spilled else None
 
     @property
@@ -289,12 +294,9 @@ def _log_kill(proc: subprocess.Popen, members: list[int]) -> None:
     path = Path(_settings.live_value("KILL_LOG_FILE") or paths.kill_log_file()).expanduser()
     args = [str(a) for a in (proc.args if isinstance(proc.args, (list, tuple)) else [proc.args])]
 
-    ignoring = jail._IGNORE_SIGINT
-    wrapped = args[len(ignoring):] if args[:len(ignoring)] == ignoring else args
-    if (wrapped and Path(wrapped[0]).name == "bwrap"
-            and wrapped[1:5] == ["--die-with-parent", "--unshare-ipc", "--unshare-uts", "--unshare-cgroup-try"]
-            and "--" in wrapped):
-        args = wrapped[wrapped.index("--") + 1:]
+    jailed = jail.active()
+    if jailed and (guard := jailed.guard_program[-1]) in args:
+        args = args[args.index("--", args.index(guard)) + 1:]
     command = shlex.join(args)
     frames = traceback.extract_stack()[:-2][-10:]
     via = " < ".join(f"{Path(f.filename).stem}.{f.name}" for f in reversed(frames))
@@ -482,6 +484,8 @@ def start_capped(
         if env is None:
             env = paranoid.tool_environment(context, context.shell_env_allow)
         argv = jail.wrap(argv, context, cwd=cwd, env=env, extra_ro=extra_ro)
+    elif env is None:
+        env = paranoid.operator_environment()
     proc = jail.start(
         subprocess.Popen, argv,
         stdin=stdin,

@@ -42,6 +42,12 @@ def test_session_id_with_single_task_is_allowed(monkeypatch, tmp_path):
     assert "ran only" in _task(main_context(monkeypatch, tmp_path, _echo), ["only"], session_id="s1")
 
 
+def test_multiple_tasks_without_session_id_is_allowed(monkeypatch, tmp_path):
+    result = _task(main_context(monkeypatch, tmp_path, _echo), ["one", "two", "three"])
+    assert not result.startswith("ERROR")
+    assert all(f"ran {item}" in result for item in ("one", "two", "three"))
+
+
 # --------------------------------------------------------------------------
 # Item 3 — width cap on the fan-out
 # --------------------------------------------------------------------------
@@ -235,9 +241,9 @@ def test_a_parameter_edited_by_hand_reaches_the_next_subagents(tmp_path, monkeyp
         main = registry_mod.registry_for_roots(None)
         assert registry_mod.registry_for_workers(None, ("model_override",)) is main
 
-        mine.write_text(text.replace("### file_path\n", "### file_path\nEdited by hand. ", 1), encoding="utf-8")
+        mine.write_text(text.replace("### path\n", "### path\nEdited by hand. ", 1), encoding="utf-8")
 
         workers = registry_mod.registry_for_workers(None, ("model_override",))
-        assert "Edited by hand" in workers.resolve("read").params["file_path"]["description"]
+        assert "Edited by hand" in workers.resolve("read").params["path"]["description"]
     finally:
         registry_mod.reload_descriptions()

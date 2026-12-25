@@ -126,7 +126,9 @@ def serialize_conversation(messages: list[dict], *, tool_result_chars: int) -> s
     parts: list[str] = []
     for message in messages:
         role = message.get("role")
-        text = _content_text(history_record.said(message))
+        text = history_record.said(message) if role == "assistant" else message.get("content")
+        if type(text) is not str:
+            text = _content_text(text)
         if role == "user":
             if text.startswith(_FILES_OPEN):
                 paths = re.findall(r"^### (.+)$", text, re.MULTILINE)
@@ -134,17 +136,13 @@ def serialize_conversation(messages: list[dict], *, tool_result_chars: int) -> s
             elif text:
                 parts.append(f'[User]: {text}')
         elif role == "assistant":
-            reasoning = message.get("reasoning_content")
-            if reasoning:
+            if reasoning := message.get("reasoning_content"):
                 parts.append(f'[Assistant thinking]: {_clip(str(reasoning), tool_result_chars)}')
             if text:
                 parts.append(f'[Assistant]: {text}')
-            calls = []
-            for call in message.get("tool_calls") or []:
-                fn = call.get("function") or {}
-                arguments = _clip(str(fn.get("arguments", "")), tool_result_chars)
-                calls.append(f"{fn.get('name', '')}({arguments})")
-            if calls:
+            if calls := message.get("tool_calls"):
+                calls = [f"{fn.get('name', '')}({_clip(str(fn.get('arguments', '')), tool_result_chars)})"
+                         for fn in (call.get("function") or {} for call in calls)]
                 parts.append('[Assistant tool calls]: ' + "; ".join(calls))
         elif role == "tool":
             if text.startswith(media.IMAGE_RESULT_PREFIX):
@@ -166,7 +164,7 @@ def _split_previous_summary(messages: list[dict]) -> tuple[str, list[dict]]:
     previous: list[str] = []
     rest: list[dict] = []
     for message in messages:
-        if _is_summary(message):
+        if message.get("role") == "user" and _is_summary(message):
             body = message["content"][len(_SUMMARY_OPEN):]
             previous.append(body.removesuffix("</compaction-summary>").strip())
         else:
@@ -203,8 +201,9 @@ def _replay_prompt(history: Sequence[dict], extra: str) -> str:
 
 
 def _summary_text(result: model_client.ModelStreamResult) -> str | None:
-    """The summary in ``result``, or None when the reply is empty or calls a tool."""
-    return None if result.tool_calls else result.text.strip() or None
+    """The summary in ``result``, or None when the reply calls a tool or has nothing but the headings asked for."""
+    lines = {line.strip() for line in result.text.splitlines()}
+    return None if result.tool_calls or lines <= {"", *_HEADING_LINES.splitlines()} else result.text.strip()
 
 
 def _record_response(result: model_client.ModelStreamResult, *, model: str, provider_id: str | None, cfg: Config) -> None:
@@ -239,8 +238,8 @@ def _fills_headings(text: str) -> bool:
 async def _summarize_replayed(cfg: Config, cached: CachedRequest, replayed: list, history: Sequence[dict],
                               extra: str) -> str | None:
     """The summary from ``replayed`` plus the instructions, sent as ``cached``
-    went out but for its output cap; None when the provider refuses the
-    request or its reply is no summary."""
+    went out but for its output cap; None when the provider takes no
+    request like it or its reply is no summary."""
     request = cached.request
     prompt = _replay_prompt(history, extra)
     compaction_attempt.note(replayed_messages=len(replayed))
@@ -252,11 +251,14 @@ async def _summarize_replayed(cfg: Config, cached: CachedRequest, replayed: list
             max_output_tokens=_max_output(cfg, request.model, request.provider_id),
             on_text=lambda text: None,
             stream_limits=cached.stream_limits,
+            session_file=cfg.session_file,
         ), retry.Budget.from_settings(cfg.settings))
     except ai.ProviderAPIError as exc:
+        compaction_attempt.note(replay_refused=str(exc))
+        if not provider_errors.refuses_request(exc):
+            raise
         # Too long, or a shape this endpoint does not take (two user messages
         # in a row): the transcript request is one user message.
-        compaction_attempt.note(replay_refused=str(exc))
         return None
     _record_response(result, model=request.model, provider_id=request.provider_id, cfg=cfg)
     text = None if result.incomplete_reason else _summary_text(result)
@@ -329,13 +331,14 @@ async def _summarize_on(route: routing.ModelRoute, cfg: Config, messages: list[d
                 provider_extra=routing.provider_extra_params(cfg),
                 stream_limits=limits,
                 settings=cfg.settings,
+                session_file=cfg.session_file,
             ), budget)
         except ai.ProviderAPIError as exc:
             if not provider_errors.is_context_overflow_error(exc) or depth >= _SUMMARY_SPLIT_DEPTH or len(head) < 2:
                 raise
             middle = len(head) // 2
             compaction_attempt.note(split_depth=depth + 1, split_error=str(exc))
-            compaction_attempt.notice(msgs.SUMMARY_SPLIT, depth=depth + 1, stderr=False, flush=True)
+            compaction_attempt.notice(msgs.SUMMARY_SPLIT, depth=depth + 1, stderr=False)
             # The older half is summarized first and its summary is the
             # previous summary the newer half updates, so the result is one
             # summary under one set of headings.

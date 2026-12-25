@@ -131,8 +131,8 @@ tools=None, expand_prompt=True) -> SettledRun`, step by step:
 
 1. `load_spec(cfg)` loads the agent prompt spec, unexpanded.
 2. For a fresh session, `persona.agent_ask` is agent.yaml's `model:`. A resumed
-   session stays on its stamped model unless the run names one, or another agent
-   takes it over (`Resume.left`) and brings its own.
+   session stays on its stamped model unless the run names one, also when another
+   agent takes it over (`Resume.left`); one with no messages counts as fresh then.
 3. `start_route(cfg, spec, resumed)` adds the agent's, the stamp's and the run's
    own ask to `cfg.asks`; `routing.resolve` → `config.apply_route`.
 4. `for_model(spec, cfg)` reloads the spec when the routed model matches

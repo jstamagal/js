@@ -46,6 +46,11 @@ jswarm -n 4 -W cpa/glm-5.3 -C ~/foo -p "make the parser pass its tests"
 posts the next step; it is the agent `util/swarm-watcher`, replaced by your
 copy in `~/.js/etc/agents/util/swarm-watcher/`.
 
+To update: `cd ~/js && git pull && just install`. Open js windows go on in their
+own version, and an install that stops half way leaves the js you had. (Not so
+when `~/.local/bin/js` still names the checkout's `.venv`: close the windows
+before the pull.)
+
 ## What `just install` Sets Up
 
 `install.sh` (behind `just install`) gets git, a C compiler and bash from the
@@ -101,8 +106,8 @@ js/turn_dispatch.py               a turn's tool calls run and capped
 js/toolkit/core.py                Tool, ToolContext, call_tool
 js/toolkit/registry.py            registry assembly and selector filtering
 js/toolkit/fs_tools.py            the file tools' table
-js/toolkit/fs.py                  read/write/remove
-js/toolkit/patch.py               patch
+js/toolkit/fs.py                  read/write/edit/remove
+js/toolkit/pi_text.py             Pi's rules for them, in rust/files
 js/toolkit/file_search.py         fs_search
 js/toolkit/shell.py               shell
 js/toolkit/fetch.py               fetch
@@ -232,6 +237,12 @@ Sampling flags override `--extra`, agent sampling and the config files: `--tempe
 The Continue line carries the effective model, effort, samplers, profile and
 prompt/tool switches. A resumed chat session keeps chat mode.
 
+## In the browser
+
+`js web` serves your chats to the browser of this machine, and `js web --lan`
+to the computers and phones of your home network, without a login.
+See [In the browser](docs/user-guide.md#in-the-browser).
+
 ## T3 Code
 
 Run `js --acp` to use js as a local Agent Client Protocol provider. In T3 Code,
@@ -328,6 +339,12 @@ js auth logout cpa-openai
 `/compact [-m <model>] [focus]` and `/compact up to here` compact the focused
 chat while it is idle (a worker window needs a saved chat). `js --compact <session>`
 selects a chat offline. Compaction appends a mark to JSONL instead of rewriting history.
+
+## Credits
+
+What js reads in a provider's error message, to try again, take the next model or
+stop, comes from [Hermes Agent](https://github.com/NousResearch/hermes-agent) by
+Nous Research (MIT); the license text is in `js/failures.py`.
 
 ## Verification
 

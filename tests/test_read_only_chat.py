@@ -170,6 +170,46 @@ def test_a_held_chat_resumes_read_only_under_json_and_writes_nothing_to_it(monke
     assert [m["content"] for m in memory.load_replay_messages(session)] == ["Remember PELICAN.", "ok"]
 
 
+@pytest.mark.parametrize("mode", ["repl", "prompt"])
+def test_a_held_chat_is_not_compacted(monkeypatch, tmp_path, capsys, mode):
+    session = _started_chat(monkeypatch, tmp_path)
+    session_catalog.record_session_start(session, cwd=tmp_path, mode=mode)
+    chat = session.parent
+    calls = _scripted(monkeypatch)
+    other = _hold(chat)
+    try:
+        before = _tree(chat)
+        with pytest.raises(SystemExit) as refused:
+            js(monkeypatch, "--compact", "held")
+        assert refused.value.code == 2 and _tree(chat) == before
+    finally:
+        _release(other)
+    assert msgs.CHAT_OPEN_ELSEWHERE.text(pid=other.pid, path=chat) in capsys.readouterr().err
+    assert calls == [] and _copies() == []
+
+
+@pytest.mark.parametrize("proc", ["readable", "unreadable"])
+def test_of_several_processes_that_open_a_chat_at_once_one_gets_it(tmp_path, proc):
+    code = ("import sys, time\nfrom pathlib import Path\nfrom js import oslock, session_catalog\n"
+            "if sys.argv[2] == 'unreadable': oslock.holders = lambda path: []\n"
+            "print('ready', flush=True); sys.stdin.readline()\n"
+            "hold = session_catalog.acquire_session(Path(sys.argv[1]))\n"
+            "print('got it', flush=True); sys.stdin.readline()\n")
+    each = [subprocess.Popen([sys.executable, "-c", code, str(tmp_path / "chat" / "session.jsonl"), proc],
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+            for _ in range(3)]
+    for process in each:
+        assert process.stdout.readline() == "ready\n"
+    for process in each:
+        process.stdin.write("go\n")
+        process.stdin.flush()
+    said = [process.stdout.readline() for process in each]
+    for process in each:
+        process.communicate("done\n" if process.poll() is None else None)
+    assert sorted(said) == ["", "", "got it\n"]
+    assert sorted(process.returncode for process in each) == [0, 2, 2]
+
+
 def test_a_held_chat_resumes_read_only_in_the_repl_and_writes_nothing_to_it(monkeypatch, tmp_path, capsys):
     session = _started_chat(monkeypatch, tmp_path)
     chat = session.parent

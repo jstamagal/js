@@ -29,7 +29,7 @@
 - Handle numbers come from one counter per js process, and the job table persists across turns. Jobs belong to their owner, so a subagent cannot see its parent's handles. With no `handle`, the call acts on your newest running job, or your newest job if none is running.
 - The 5 most recent finished jobs are kept. Other errors: `ERROR: no shell job 9 to poll`, `ERROR: shell job N already finished and its result was returned; nothing left to poll`.
 - A message for the agent (a typed line, a `send`) ends the wait of `run` and `wait` early: the result opens with `A message came for you while you waited…` and the command runs on, even with `SHELL_KILL_UNFINISHED` on. The next calls of that batch wait 2 s at most. `tools.shell` in a kernel cell always waits for the command's end.
-- ^C and Esc kill only the jobs a call is blocked on, and ^C those only a message cut short. Other jobs that have come back as handles keep running. Live jobs are killed when js exits.
+- ^C and Esc kill only the jobs a call is blocked on, and ^C those only a message cut short. Other jobs that have come back as handles keep running. Live jobs are killed when js exits; what a finished command left running, or moved to a session of its own (`setsid`), stays, under `-C` until js exits.
 
 **The result.** A finished command's result is:
 - an optional `killed handle …` line (after `action=kill`) and an optional `environment=filtered …` line (only with `PARANOID_MODE on`)
@@ -113,7 +113,7 @@ Behaviour:
 - The inline ceiling is 32 MiB: `ERROR: response exceeds 33554432 byte inline read limit; use save= to stream the full response to disk`. Text over the inline cap spills like any result.
 - `FETCH_TIMEOUT` (15 s) bounds the whole unsaved request.
 
-**`save=PATH`** streams the body to disk: 2 MiB or more through the managed `aria2c` when present (segmented, resumable), otherwise, and always under `-C`, urllib. It is bounded by `DOWNLOAD_MAX` and `DOWNLOAD_TIMEOUT` (300 s). The result is `SAVED_RESPONSE path=… size=… content-type=…`.
+**`save=PATH`** streams the body to disk: 2 MiB or more through the managed `aria2c` when present (segmented, resumable; under `-C` by way of js's own `~/.js/tmp`), otherwise urllib. It is bounded by `DOWNLOAD_MAX` and `DOWNLOAD_TIMEOUT` (300 s). The result is `SAVED_RESPONSE path=… size=… content-type=…`.
 
 **Other details**
 - `file://` accepts only an empty host or localhost, and GET only. The path is checked like any tool path.
@@ -136,7 +136,7 @@ Reads a page the way a browser does, JavaScript included.
 
 **Screenshots.** With `screenshot=` the result is only `SCREENSHOT path=… size=…`. Call again without it for the text.
 
-**Jailed like a shell command.** Under `js -C`, obscura runs in the jail (`_obscura`), so a `file://` page is one the jail shows. Without `-C` it runs on the host.
+**Under `js -C`** its browser runs in the jail.
 
 ## browser_probe (`js/toolkit/browser.py`, Playwright Chromium)
 
@@ -159,14 +159,14 @@ Reads a page the way a browser does, JavaScript included.
 | Tool | Key | Parameters | No key |
 |---|---|---|---|
 | `serper_search` | `SERPER_API_KEY` | `query`, `num` (8) | removed from surface |
-| `docs_search` | `CONTEXT7_API_KEY` (optional) | `library`, `topic`, `tokens` (4000) | works unauthenticated |
-| `grok_search` | the `cpa` login's key | `question`, `allowed_domains`/`excluded_domains` (≤5), `x_search` (true) | removed |
+| `context7` | `CONTEXT7_API_KEY` (optional) | `library`, `topic`, `tokens` (4000) | works unauthenticated |
+| `grok_search` | the key of a login that lists its model | `question`, `allowed_domains`/`excluded_domains` (≤5), `x_search` (true) | removed |
 
-- `grok_search` posts to `<base>/v1/responses` of a CLIProxyAPI logged in to xAI (the `cpa` login's base URL) with model `GROK_SEARCH_MODEL` (unset in stock: the tool is off) and returns Grok's answer, cited URLs and search count. `GROK_SEARCH_TIMEOUT` (900 s) bounds the request. `js --login` warns (and saves) when a `cpa` login is not CLIProxyAPI.
+- `grok_search` posts to `<base>/v1/responses` of a login that lists `GROK_SEARCH_MODEL` (unset in stock: the tool is off; a model or a role; xAI's own API only for one written `xai/MODEL`, never as a fallback or for `XAI_API_KEY` alone) and returns Grok's answer, cited URLs and search count. The logins are asked for their lists once per process, beside the start (`GrokLookup`); the first turn waits until 0.3 s after the start, 2 s when a login still silent has such a model in its cached list or listed one when it last answered (`var/cache/grok-logins`). Listed nowhere: no tool, and the REPL banner says `grok_search disabled: no login lists ...`. An answer without a search is an ERROR; a failed request names the proxy, the Grok login on it or the model. `GROK_SEARCH_TIMEOUT` (900 s) bounds the call.
 
 - Keys are registered secret settings. Set them in the environment or in `settings.json` (the `tools` tab's `services` section).
 - Calling a removed tool gives `ERROR: serper_search needs SERPER_API_KEY, which is not set, so it is not on this agent's tools.`
-- `docs_search` only returns a library whose name matches as a whole word.
+- `context7` only returns a library whose name matches as a whole word.
 
 ## jev (`js/toolkit/jev.py`)
 

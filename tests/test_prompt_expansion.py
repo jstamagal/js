@@ -12,7 +12,7 @@ from js import messages as msgs, promptexpand
 from js.promptexpand import expand_prompt
 
 
-def _failure(text: str, *, allow_code: bool = False, status: str = promptexpand.FAILED) -> str:
+def _failure(text: str, *, allow_code: bool = False, status: str = "failed") -> str:
     """Why the one directive ``text`` is could not be resolved."""
     trace = []
     assert expand_prompt(text, allow_code=allow_code, trace=trace) == ""
@@ -130,7 +130,7 @@ def test_unescaped_directive_after_escaped_one_still_runs():
 # ---- code subsystems are gated ----
 
 def test_sh_gated_off_errors():
-    assert _failure("!{sh echo hi}", status=promptexpand.OFF) == msgs.DIRECTIVE_CODE_OFF.text(name="sh")
+    assert _failure("!{sh echo hi}", status="off") == msgs.DIRECTIVE_CODE_OFF.text(name="sh")
 
 
 def test_sh_inline_runs_when_allowed():
@@ -153,8 +153,9 @@ def test_code_while_off_expands_to_nothing(capsys):
 
 def test_one_bad_directive_does_not_kill_the_others():
     # The good !{env} still expands even though the sibling directive failed.
-    out = expand_prompt("!{wat x} then !{env WHO}", env={"WHO": "ape"})
-    assert out == " then ape"
+    # The second's command line cannot be started: it holds a NUL.
+    for bad in ("!{wat x}", "!{sh echo \0}"):
+        assert expand_prompt(f"{bad} then !{{env WHO}}", allow_code=True, env={"WHO": "ape"}) == " then ape"
 
 
 def test_failed_code_run_expands_to_nothing(capsys):
@@ -184,7 +185,7 @@ def test_fence_sh_block():
 
 
 def test_fence_gated_off_errors():
-    assert _failure("```!sh\necho hi\n```", status=promptexpand.OFF)
+    assert _failure("```!sh\necho hi\n```", status="off")
 
 
 @pytest.mark.skipif(not shutil.which("python3"), reason="python3 not on PATH")

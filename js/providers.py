@@ -13,6 +13,7 @@ import time
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from typing import Any
+from urllib.parse import parse_qsl, urlsplit
 
 import modelsdotdev
 
@@ -586,7 +587,7 @@ def parse_model_prefix(model: str | None) -> tuple[str | None, str | None]:
     if not model or "/" not in model:
         return None, model
     first, rest = model.split("/", 1)
-    if first and re.fullmatch(r"[A-Za-z0-9_.-]+", first) is None:
+    if first and re.fullmatch(r"[A-Za-z0-9_.@-]+", first) is None:
         raise ValueError(f"Invalid provider name: {first!r}; use letters, digits, '.', '_' or '-'.")
     provider_id = _known_id(first) or (first if first in _logins.load_logins() else None)
     return (provider_id, rest) if provider_id and rest else (None, model)
@@ -597,7 +598,7 @@ def qualified_model_id(provider_id: str | None, model: str) -> str:
     provider, and unchanged when it already carries that provider's prefix."""
     if not provider_id:
         return model
-    with contextlib.suppress(ValueError):  # `@cf/meta/llama` carries no provider's prefix
+    with contextlib.suppress(ValueError):  # `(new)/model` carries no provider's prefix
         if parse_model_prefix(model)[0] == provider_id:
             return model
     return f"{provider_id}/{model}"
@@ -615,17 +616,46 @@ def provider_base_url(provider: ProviderDef, explicit: str | None, env: Mapping[
     return explicit or first_env(provider.base_url_env, env) or provider.default_base_url
 
 
+_SDK_API_KEY_ENV = {"openai": "OPENAI_API_KEY", "anthropic": "ANTHROPIC_API_KEY"}
+_SDK_BASE_URL = {"openai": "https://api.openai.com/v1", "anthropic": "https://api.anthropic.com"}
+
+
+def same_url(a: str | None, b: str | None) -> bool:
+    return (a or "").rstrip("/") == (b or "").rstrip("/")
+
+
+def _server(url: str) -> tuple[str, str, int | None] | None:
+    """The scheme, host and port of ``url``; None where programs could read
+    another host out of it than js does."""
+    try:
+        parts = urlsplit(url)
+        port = parts.port or {"http": 80, "https": 443}.get(parts.scheme)
+    except ValueError:
+        return None
+    if not parts.hostname or "@" in parts.netloc or "\\" in url:
+        return None
+    return parts.scheme, "127.0.0.1" if parts.hostname == "localhost" else parts.hostname, port
+
+
+def _default_url(provider: ProviderDef | None) -> str | None:
+    """The provider's default endpoint; None is the one its SDK goes to by itself."""
+    if provider is None:
+        return None
+    sdk = provider.effective_sdk_provider_id
+    return provider.default_base_url or (_SDK_BASE_URL.get(sdk) if _SDK_API_KEY_ENV.get(sdk) in provider.api_key_env else None)
+
+
+def at_home(provider: ProviderDef | None, base_url: str | None, own: str | None = None) -> bool:
+    """Whether ``base_url`` is on the server of ``own``, or with none of the
+    provider's default endpoint: whatever the path, and localhost is 127.0.0.1."""
+    default = _default_url(provider)
+    there, home = base_url or default, own or default
+    return same_url(there, home) or bool(there and home and (server := _server(home)) and _server(there) == server)
+
+
 def is_custom_base_url(provider: ProviderDef | None, base_url: str | None) -> bool:
     """Whether an explicit endpoint differs from the provider's default."""
-    if not base_url:
-        return False
-    default = provider.default_base_url if provider is not None else None
-    if provider is not None and provider.id == "openai" and default is None:
-        default = "https://api.openai.com/v1"
-    return base_url.rstrip("/") != (default or "").rstrip("/")
-
-
-_SDK_API_KEY_ENV = {"openai": "OPENAI_API_KEY", "anthropic": "ANTHROPIC_API_KEY"}
+    return bool(base_url) and not same_url(base_url, _default_url(provider))
 
 
 def sdk_api_key(sdk: str, provider: ProviderDef | None, api_key: str | None) -> str | None:
@@ -634,6 +664,18 @@ def sdk_api_key(sdk: str, provider: ProviderDef | None, api_key: str | None) -> 
     if env_name and (provider is None or env_name not in provider.api_key_env):
         return api_key or ""
     return api_key
+
+
+def sdk_provider(sdk: str, *, base_url: str | None, **settings: Any) -> Any:
+    """`ai.get_provider` with the query of ``base_url`` on every request: the
+    SDK would put a request's path after it."""
+    import ai
+
+    base, _mark, query = (base_url or "").partition("?")
+    provider = ai.get_provider(sdk, base_url=base or None, **settings)
+    if query and (client := getattr(provider, "sdk_client", None)) is not None:
+        client._custom_query = {**client._custom_query, **dict(parse_qsl(query, keep_blank_values=True))}
+    return provider
 
 
 def sdk_keyless_headers(sdk: str, configured_names: Iterable[str]) -> dict[str, Any]:

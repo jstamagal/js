@@ -12,6 +12,7 @@ import re
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
 from prompt_toolkit.application import create_app_session
 from prompt_toolkit.history import InMemoryHistory
 from prompt_toolkit.input import create_pipe_input
@@ -62,13 +63,9 @@ def _launch(owner, session: str, context: contextvars.Context | None = None):
     context = (context or contextvars.copy_context()).copy()
     window = context.run(owner.open, {**LAUNCH, "session": session, "path": session})
     if window is not None:
-        window.running(SimpleNamespace(turn_status=None), f"task for {session}")
-        window.task = asyncio.get_running_loop().create_future()
+        window.running(ToolContext(), f"task for {session}")
+        window.task = asyncio.create_task(asyncio.sleep(60))
     return window, context
-
-
-async def _resume(text: str) -> None:
-    pass
 
 
 def _with(setting: dict, body) -> None:
@@ -87,8 +84,8 @@ def test_an_ended_window_off_screen_closes_and_one_on_screen_closes_when_left():
         watched, _ = _launch(owner, "b-01")
         windows.switch(watched.number)
 
-        hidden.finished(_resume)
-        watched.finished(_resume)
+        hidden.finished()
+        watched.finished()
 
         assert windows.numbers() == [1, watched.number]
         windows.switch(1)
@@ -106,7 +103,7 @@ def test_seen_mode_keeps_an_ended_window_until_its_output_has_been_on_screen():
         window.scrollback.append("unseen\n")
         window.scrollback.flush()
 
-        window.finished(_resume)
+        window.finished()
         assert windows.numbers() == [1, window.number]
         windows.switch(window.number)
         windows.switch(1)
@@ -124,7 +121,7 @@ def test_never_mode_keeps_ended_windows_until_kill_finished_clears_them_all():
         windows.show(ended[0].number)
         windows.view(ended[1].number).name = "keep"
         for window in ended:
-            window.finished(_resume)
+            window.finished()
         windows.switch(1)
         assert windows.numbers() == [1, *(w.number for w in ended), running.number]
 
@@ -140,7 +137,7 @@ def test_a_named_window_does_not_close_by_itself():
         window, _ = _launch(owner, "a-01")
         owner.windows.view(window.number).name = "mine"
 
-        window.finished(_resume, subagent_windows.ERROR)
+        window.finished(subagent_windows.ERROR)
 
         assert owner.windows.numbers() == [1, window.number]
 
@@ -153,8 +150,8 @@ def test_a_full_screen_closes_the_window_that_ended_longest_ago_and_never_a_runn
         first, _ = _launch(owner, "a-01")
         second, _ = _launch(owner, "a-02")
         running, _ = _launch(owner, "a-03")
-        first.finished(_resume)
-        second.finished(_resume)
+        first.finished()
+        second.finished()
 
         newer, _ = _launch(owner, "a-04")
         assert newer is not None and newer.number == first.number
@@ -217,7 +214,7 @@ def test_reopen_brings_a_closed_window_back_with_its_output():
         owner = _subagent_windows()
         window, _ = _launch(owner, "a-01")
         window.scrollback.append("what it said\n")
-        window.finished(_resume)
+        window.finished()
         assert not window.is_open()
 
         assert owner.reopen("1") is None
@@ -227,6 +224,20 @@ def test_reopen_brings_a_closed_window_back_with_its_output():
         assert owner.reopen("1") is not None
 
     _with({"WINDOW_CLOSE": "ended"}, body)
+
+
+def test_the_oldest_closed_window_reopens_when_that_closes_another():
+    async def body():
+        owner = _subagent_windows()
+        for name in "abcde":
+            window, _ = _launch(owner, name)
+            window.finished()
+        assert [closed.who() for closed in owner.closed_windows] == ["c", "b", "a"]
+        assert owner.reopen("a") is None
+        assert owner.windows.view().owner.who() == "a"
+        assert "a" not in [closed.who() for closed in owner.closed_windows]
+
+    _with({"WINDOW_CLOSE": "never", "WINDOW_MAX": 3}, body)
 
 
 def _is_line(row: str, message: msgs.Message, name: str, label: str = "VARIES") -> bool:
@@ -656,6 +667,50 @@ def test_agents_open_tracks_the_conversation_through_renumber_close_and_reuse(mo
 
     monkeypatch.setenv("JS_WINDOW_CLOSE", "never")
     _repl(monkeypatch, tmp_path, script, child)
+
+
+@pytest.mark.parametrize("stop", ["/agents stop", "^C"])
+def test_lines_whose_run_has_not_started_come_back_when_it_is_stopped(monkeypatch, tmp_path, stop):
+    release, ran, back = asyncio.Event(), [], []
+
+    async def child(cfg, messages):
+        ran.append(messages[-1]["content"])
+        if ran[-1] == "holds the only slot":
+            await release.wait()
+        messages.append({"role": "assistant", "content": "done"})
+
+    async def script(on_line, owner):
+        await on_line("/window new agent subagents/worker")
+        window = owner.windows.view().owner
+        await on_line("first")
+        await _until(window.ended_here)
+        await on_line("/window new agent subagents/helper")
+        await on_line("holds the only slot")
+        await _until(lambda: len(ran) == 2)
+        await on_line(f"/window {window.number}")
+        owner.give_back = back.append
+        await on_line("one")
+        await on_line("two")
+        assert window.worker.state == "queued"
+        if stop == "^C":
+            window.cancel()
+        else:
+            # From another window, where they wait for this one: the input line is that one's.
+            await on_line("/window 1")
+            await on_line(f"/agents stop {window.worker.handle}")
+            await _until(lambda: not window.busy())
+            assert back == []
+            await on_line(f"/window {window.number}")
+        await _until(window.ended_here)
+        release.set()
+        await on_line("three")
+        await _until(lambda: "three" in ran and window.ended_here())
+
+    monkeypatch.setenv("JS_WINDOW_CLOSE", "never")
+    monkeypatch.setenv("JS_SUBAGENT_WORKERS_MAX", "1")
+    _repl(monkeypatch, tmp_path, script, child)
+    assert "\n".join(back).splitlines() == ["one", "two"]
+    assert ran == ["first", "holds the only slot", "three"]
 
 
 def test_an_opened_finished_agent_names_its_window_only_while_o_can_show_it(monkeypatch, tmp_path):

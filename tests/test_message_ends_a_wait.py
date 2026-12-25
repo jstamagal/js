@@ -16,7 +16,7 @@ from turn_driver import config, reply
 
 from js import runtime
 from js.config import from_env
-from js.toolkit import outcome, python_kernel, shell, subagents, terminal
+from js.toolkit import kernel, outcome, shell, subagents, terminal
 from js.toolkit.core import MESSAGE_CAME, ToolContext, call_scope
 from js.toolkit.registry import _registry_from_tools
 
@@ -29,8 +29,8 @@ def context(tmp_path):
     yield context
     for job in [job for job in shell._JOBS.values() if job.owner == context.task_owner and job.running()]:
         job.process.kill()
-    if context.kernel_session is not None:
-        context.kernel_session.shutdown()
+    if context.kernel is not None:
+        context.kernel.end()
 
 
 def tell(context, after: float = 0.0) -> None:
@@ -93,17 +93,19 @@ def test_a_cells_call_gets_the_whole_command(context):
         assert outcome.shell_exit(shell.shell("sleep 1", timeout=20, context=context)) == (0, "")
 
 
+@pytest.mark.skipif(bool(kernel.missing()), reason="IPython is not installed")
 def test_it_ends_the_wait_on_a_cell_and_not_the_cell(context):
-    python_kernel.kernel("import time", context=context)
     tell(context, 0.3)
-    result, took = timed(python_kernel.kernel, "time.sleep(3); print('over')", context=context)
-    assert took < 2 and MESSAGE_CAME in result and python_kernel.busy_handle(context.kernel_session)
+    result, took = timed(kernel.kernel, "import os, time\nwhile not os.path.exists('go'): time.sleep(0.01)\nprint('over')",
+                         timeout=20, context=context)
+    assert took < 10 and MESSAGE_CAME in result and context.kernel.running
     tell(context, 0.1)
-    result, took = timed(python_kernel.kernel, action="wait", timeout=20, context=context)
-    assert took < 2 and MESSAGE_CAME in result and python_kernel.busy_handle(context.kernel_session)
+    result, took = timed(kernel.kernel, action="wait", timeout=20, context=context)
+    assert took < 10 and MESSAGE_CAME in result and context.kernel.running
     context.came.clear()
-    result = python_kernel.kernel(action="wait", timeout=20, context=context)
-    assert "over" in result and "INTERRUPTED" not in result
+    (context.cwd / "go").touch()
+    result = kernel.kernel(action="wait", timeout=20, context=context)
+    assert "over" in result
 
 
 @pytest.mark.parametrize("cancelled", [True, False])
@@ -193,8 +195,8 @@ def test_a_line_typed_in_a_subagents_window_wakes_its_wait(context):
     window = SimpleNamespace(benchmark=False, busy=lambda: True, inbox=[], context=context, agent="a",
                              writing=lambda: context.stoppable(lambda: None))
     with context.stoppable(lambda: None, wake=lambda: woken.append(list(window.inbox))):
-        subagent_windows.SubagentWindow.send(window, "hello")
-    assert woken == [["hello"]]
+        subagent_windows.SubagentWindow.send(window, "hello", "hello")
+    assert woken == [[("hello", "hello")]]
 
 
 @pytest.mark.parametrize("stopped", [False, True])

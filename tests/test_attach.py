@@ -5,6 +5,7 @@ import base64
 import io
 import json
 import queue
+import shutil
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import AsyncMock
@@ -438,7 +439,8 @@ def test_repl_at_file_attaches_text_file(monkeypatch, tmp_path, capsys):
     assert seen and "summarize " in seen[0]
     assert str(note) in seen[0] and f"@{note}" not in seen[0]
     assert "repl attachment" in seen[0]
-    assert load_replay_messages(cfg.session_file)[0] == {"role": "user", "content": seen[0]}
+    assert load_replay_messages(cfg.session_file)[0] == {
+        "role": "user", "content": seen[0], "typed": f"summarize @{note}"}
 
 
 def test_prompt_file_binary_attachment_uses_descriptor(monkeypatch, tmp_path, capsys):
@@ -521,9 +523,9 @@ def test_split_repl_attachments_quoted_path_with_spaces_still_works(tmp_path, mo
     assert "my file.png" not in prompt
 
 
-def _room(tokens: int) -> context_window.AttachmentRoom:
+def _room(tokens: int):
     """A room of ``tokens`` for a message after an empty chat."""
-    return context_window.AttachmentRoom(tokens, 0)
+    return lambda: context_window.AttachmentRoom(tokens, 0)
 
 
 def _inlined(tmp_path, data: bytes, tokens: int, marker: str) -> bool:
@@ -718,7 +720,7 @@ def test_view_opens_the_answer_n_back_in_the_editor_with_the_screen_suspended(mo
         apps.append(app)
         return app, scrollback
 
-    def editor(argv):
+    def editor(argv, env):
         # The real screen's editor runs here, on the terminal it hands over.
         file = Path(argv[-1])
         app = apps[0]
@@ -762,7 +764,7 @@ def test_view_opens_the_answer_n_back_in_the_editor_with_the_screen_suspended(mo
                 await enter(line)
                 argv, file, text, current, suspended = await asyncio.to_thread(calls.get, timeout=WAIT_TIMEOUT)
                 assert current and suspended
-                assert argv == ["sh", "two words"]
+                assert argv == [shutil.which("sh"), "two words"]
                 assert file.parent == paths.tmp_dir() and file.suffix == ".md"
                 assert text == expected
                 await until(lambda: not file.exists() and not app._running_in_terminal,

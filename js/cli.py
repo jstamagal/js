@@ -19,6 +19,7 @@ from . import (
     command_line,
     commands,
     compaction,
+    conversation,
     display as display_mod,
     dotenv,
     endpoint_uri,
@@ -30,6 +31,7 @@ from . import (
     messages as msgs,
     model_metadata,
     network_display,
+    owning_loop,
     paths as _paths,
     persona as P,
     prompt_run,
@@ -40,6 +42,7 @@ from . import (
     session_catalog,
     session_store,
     session_text,
+    setting_layers,
     setting_values,
     settings,
     snippets,
@@ -151,11 +154,14 @@ def enter_run_directory(cd: str | None) -> int | None:
     run's directory (DIR under -C) upward, then ~/.js/etc/auth/.env, the real
     environment always winning; then under -C the jail, entered and made the
     working directory. Under -C, DIR's own .env fills only the environment of
-    the jailed commands (`dotenv.load`). An exit code when the jail cannot
+    the jailed commands (`dotenv.load_jailed`). An exit code when the jail cannot
     be entered."""
+    if cd:
+        _jail.distrust(Path(cd).expanduser())
     # `just run` already loads .env via the justfile's dotenv-load; this gives
     # a bare `js` on PATH the same keys. Every setting source is loaded before
     # the jail below is checked and built.
+    exported = frozenset(os.environ)
     dotenv.load(Path(cd).expanduser() if cd else None, jailed=bool(cd))
     loop_controller.clear_session_env()
     if not cd:
@@ -176,6 +182,7 @@ def enter_run_directory(cd: str | None) -> int | None:
         msgs.warn(msgs.JAIL_REFUSED, error=exc)
         return 2
     os.chdir(jailed.root)
+    dotenv.load_jailed(jailed.root, exported)
     # STOCK_CONTEXT is built at import (before this chdir), so its cwd is
     # stale; rebind it so -p/REPL turns (which fall back to it) run in DIR.
     runtime.T.STOCK_CONTEXT.cwd = Path.cwd()
@@ -263,9 +270,9 @@ def _run_compact_offline(session: str, *, agent: str | None = None, focus: str =
         for notice in opened.notices:
             if notice.message is not msgs.RESUMED_MODEL:
                 msgs.say_said(notice, file=sys.stderr, flush=True)
-        emit, skipped = compaction.track_compact_skips(compaction.printing())
-        result = compaction.compact_now_sync(opened.config, opened.settled.system, opened.messages, focus=focus,
-                                             forced=True, model=model, emit=emit)
+        owning_loop.run_owning_loop(conversation.compact_and_say(
+            opened.config, opened.settled.system, opened.messages, emit=compaction.printing(),
+            focus=focus, forced=True, model=model))
     except snippets.SnippetError:
         raise
     except run_assembly.RunNotSettled as exc:
@@ -274,8 +281,6 @@ def _run_compact_offline(session: str, *, agent: str | None = None, focus: str =
     except Exception as e:  # noqa: BLE001
         msgs.warn(msgs.FAILED, error=network_display.error_text(e))
         return 1
-    if result not in skipped:
-        msgs.say(msgs.COMPACTION_DONE, result=result)
     return 0
 
 
@@ -368,6 +373,7 @@ def main(argv: list[str] | None = None) -> int:
         return code
     finally:
         run_cap.end()
+        run_cap.leg = None
 
 
 @session_catalog.session_scope
@@ -440,6 +446,11 @@ def _main(argv: list[str] | None = None) -> int:
         parser.error(msgs.BARE_WITH_AGENT.text())
     if args.cap:
         _start_cap(parser, args)
+    if args.leg is not None:
+        try:
+            run_cap.leg = run_cap.tokens(args.leg)
+        except ValueError:
+            parser.error(msgs.LEG_BAD_VALUE.text(value=args.leg))
     if args.loop is not None:
         try:
             loop_controller.parse_limit(args.loop)
@@ -692,7 +703,7 @@ def _setup(args: argparse.Namespace, dispatch_argv: list[str]) -> Setup | int:
     if (not args.cd and args.session is None and _first_given(args, _NO_CHAT) is None
             and _restore_unnamed_jail(args, sources)):
         # This is a `js -C DIR` run after all: what the .env files here filled
-        # goes, as one inside DIR may not configure it (`dotenv.load`).
+        # goes, as one inside DIR may not configure it (`dotenv.load_jailed`).
         for name in os.environ.keys() - launched:
             del os.environ[name]
         if (code := enter_run_directory(args.cd)) is not None:
@@ -702,17 +713,17 @@ def _setup(args: argparse.Namespace, dispatch_argv: list[str]) -> Setup | int:
         # Prepended, not appended, so an explicit --extra on the same command
         # line still overrides a field the spec filled in.
         try:
-            endpoint = endpoint_uri.parse(args.url, settings=run_settings(sources=sources), env=os.environ)
+            extras = endpoint_uri.as_extras(args.url, os.environ, sources.extras)
         except endpoint_uri.EndpointSpecError as exc:
             msgs.warn(msgs.BAD_URL_SPEC, error=exc)
             return 2
-        sources = replace(sources, extras=(*endpoint.as_settings(), *sources.extras), explicit_endpoint=True)
+        sources = replace(sources, extras=extras, explicit_endpoint=True)
         set_invocation(sources)
     else:
         # The env layer reads a JS_BASE_URL in the -u form; one it cannot
         # read, or one another JS_ variable contradicts, stops the run here.
         try:
-            endpoint_uri.from_env(os.environ)
+            endpoint_uri.from_env(setting_layers.environment())
         except endpoint_uri.EndpointSpecError as exc:
             msgs.warn(msgs.BAD_BASE_URL, error=exc)
             return 2

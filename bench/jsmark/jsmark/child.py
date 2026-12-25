@@ -59,9 +59,15 @@ def tool_env(work: Path):
     from js.toolkit import web_search
 
     typesafe_sdk.TypeSafeClient = standins.JevClient      # the jev tool imports it at each call
-    # grok_search goes through the saved cpa login; the bench home has none.
+    # grok_search goes through a login that lists its model; the bench home has none.
     base, key = f"http://127.0.0.1:{port}", "jsmark-standin-key"
-    if hasattr(web_search, "routing"):
+    if hasattr(web_search, "GrokLookup"):
+        route = web_search.routing.ModelRoute(model="", provider_id="xai", base_url=base, api_key=key)
+        web_search._grok_logins = lambda *models: {"xai": route}
+        os.environ["JS_GROK_SEARCH_MODEL"] = "grok-4.7-build-fast"   # unset in stock, and the tool is off then
+        web_search.GrokLookup._run = lambda lookup: (
+            lookup.lists.update(xai=[lookup.models[0]]), setattr(lookup, "offered", True), lookup.heard.set())
+    elif hasattr(web_search, "routing"):
         route = web_search.routing.ModelRoute(model="grok", provider_id="cpa", base_url=base, api_key=key)
         web_search._grok_route = lambda context: (route, "")
     else:                                    # the js 100 stands for

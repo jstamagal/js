@@ -19,8 +19,7 @@ NOTICE = "compaction_notice"
 
 
 class CompactionAttempt:
-    """What one attempt found out (``note``), kept until it ends and then
-    written as one `compaction` event. Notices go to ``emit``."""
+    """Its facts are written as one `compaction` event when it finishes."""
 
     def __init__(self, cfg: Any, operation: str, emit: Callable[..., Any] | None, facts: dict) -> None:
         self.cfg = cfg
@@ -44,8 +43,7 @@ class CompactionAttempt:
 
 @contextmanager
 def attempt(cfg: Any, operation: str, *, emit: Callable[..., Any] | None, **facts: Any) -> Iterator[CompactionAttempt]:
-    """The attempt this task's compaction code notes facts on. One that
-    raises is recorded as failed, or cancelled."""
+    """The attempt this task's compaction code notes facts on. One that raises is recorded too."""
     current = CompactionAttempt(cfg, operation, emit, facts)
     token = ACTIVE.set(current)
     try:
@@ -59,18 +57,14 @@ def attempt(cfg: Any, operation: str, *, emit: Callable[..., Any] | None, **fact
 
 
 def note(**facts: Any) -> None:
-    """Add ``facts`` to the running attempt's record, when there is one."""
-    if (current := ACTIVE.get()) is not None:
+    if current := ACTIVE.get():
         current.note(**facts)
 
 
-def notice(message: msgs.Message, /, *, emit=None, stderr=True, flush=True, **fields) -> None:
-    """Send a compaction message through the attempt's callback or output sink."""
+def notice(message: msgs.Message, /, *, stderr: bool = True, **fields: Any) -> None:
+    line = output.event("notice", message=message, fields=fields, stderr=stderr, flush=True)
     current = ACTIVE.get()
-    if emit is None and current is not None:
-        emit = current.emit
-    line = output.event("notice", message=message, fields=fields, stderr=stderr, flush=flush)
-    if emit is None:
-        output.emit(line)
+    if current and current.emit:
+        current.emit("compaction_output", output=line)
     else:
-        emit("compaction_output", output=line)
+        output.emit(line)

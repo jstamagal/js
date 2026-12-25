@@ -6,11 +6,11 @@ tools:
   - toolbox:eager
   - terminal_session:eager
   - terminal_snapshot:eager
-  - docs_search:eager
+  - context7:eager
   - jev:lazy
   - task:eager
   - read:lazy
-  - patch:lazy
+  - edit:lazy
   - write:lazy
   - fs_search:lazy
   - fetch:lazy

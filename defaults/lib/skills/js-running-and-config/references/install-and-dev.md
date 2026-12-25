@@ -19,19 +19,25 @@ release cannot run on this libc); the checkout (cloned when piped); every tool
 in `defaults/etc/tools/base` (+`full`) through eget into `~/js/tools/bin`, go and
 node through `eget sdk`; rustup; `~/js/tools/env.sh` and one line sourcing it
 at the top of `~/.bashrc`, `~/.zshrc`, `~/.profile`; then `just release`; then
-each tool's install hook (`defaults/etc/tools/*/NAME.sh`).
+each tool's install hook (`defaults/etc/tools/*/NAME.sh`). What is there stays
+and is not asked about: a rerun with nothing new, or after a pull that changed
+only Python, needs no network and no compiler. `--update` is what looks for
+newer tools.
 
 `just release`: refuse a linked worktree; build `releases/<commit>` once
 (`uv sync --no-dev --inexact` on uv's own Python with the platform's extras,
-`kernel vision browser`, musl drops browser; the Rust binaries; `tools/bin`
-linked to the checkout's; Chromium, optional); write the launcher; link
+`kernel vision browser`, musl drops browser; `tools/bin` linked to the
+checkout's; the Rust parts in it, under names ending in a hash of their sources
+so that releases each find their own, and compiled only when neither it nor
+`~/.cache/js/rust` has them; Chromium, optional); write the launcher; link
 `jswarm`; check `command -v js` is the launcher; then
 `python -m js.install` asks (TTY only) for missing `TYPESAFE_API_KEY`,
 `SERPER_API_KEY`, `CONTEXT7_API_KEY` (saved to
 `<home>/etc/auth/.env`, mode 600) and, when the default `MODEL` does not route,
 offers to add a provider through the login flow. With `JS_INSTALL_YES`
 (`install.sh --yes`) it asks nothing and saves the keys set in the
-environment.
+environment. The old release stays current until the new one is whole; an
+install that stops before that says which js runs and how to go on.
 `just uninstall` removes the launcher, any uv-tool js and the jswarm link.
 
 ## Running js from a checkout
@@ -42,7 +48,7 @@ environment.
 | `uv run js …` | Same, without the justfile's `.env` load. |
 | `~/js/.venv/bin/js` | **Don't call it directly.** Code changes are live (editable), but nothing syncs the venv to `uv.lock`: after a pull that adds or bumps a dependency it runs a stale env. |
 | `python -m js` | Same entry as `js` (`js.entry:main`). |
-| `just sync` | Rebuild the env from `uv.lock` (+ test extra, Chromium, binaries). The fix for a broken env. Does not touch the launcher, keys or rc files. |
+| `just sync` | Rebuild the env from `uv.lock` (+ test extra, Chromium, binaries, the Rust parts). The fix for a broken env. Does not touch the launcher, keys or rc files. |
 | `just shell` | bash with the project env active. |
 | `just commit` | `js --commit` with **no arguments** (just reads extra words as recipe names). |
 

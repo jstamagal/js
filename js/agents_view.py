@@ -220,8 +220,7 @@ class AgentsView:
     def _fields(self, worker: Worker) -> tuple[tuple[str, str, bool], ...]:
         """An opened row's fields: (label, value, whether the value is Markdown)."""
         fields = [(msgs.AGENTS_FIELD_TASK.words(), _one_line(worker.prompt), False)]
-        names = [call.get("function", {}).get("name") or call.get("name") or "?" for call in worker.tool_calls()]
-        if names:
+        if names := worker.tool_names():
             fields.append((msgs.AGENTS_FIELD_TOOLS.words(),
                            msgs.AGENTS_TOOLS.words(calls=msgs.plural(len(names), "call"), names=", ".join(names[-5:])), False))
         text = worker.latest_text()
@@ -325,7 +324,7 @@ class AgentsView:
             self._defaults = (moment, self.defaults())
         return msgs.AGENTS_HEADER.words(
             counts=" · ".join(counts) or msgs.AGENTS_NONE.words(),
-            tokens=task_tree.tokens(usage) if usage.calls else "",
+            tokens=task_tree.tokens(usage),
             defaults=self._defaults[1])
 
     def _row_text(self, row: Row, width: int, drawn: dict[tuple, str]) -> str:
@@ -345,7 +344,7 @@ class AgentsView:
         last = _one_line(says)
         folded = msgs.AGENTS_FOLDED.words(n=row.folded) if row.folded else ""
         model = worker.model or worker.agent
-        tokens = task_tree.tokens(usage) if usage.calls else ""
+        tokens = task_tree.tokens(usage)
         left = "  " * row.depth + f"{mark} {worker.label}"
         # The right side gives up its tokens, then its model, before the
         # label is cut below `LABEL_CELLS`: a row must say what it is.

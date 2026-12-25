@@ -39,7 +39,7 @@ from js import (
     settings,
     snippets,
 )
-from js.config import Config, InvocationSources
+from js.config import Config, InvocationSources, from_env
 from js.memory import load_replay_messages
 from js.repl_state import ReplState
 from js.routing import Ask
@@ -451,6 +451,32 @@ def test_js_prompt_mode_persists_turn_for_repl_continuity(monkeypatch, tmp_path,
     assert sys_msg.parts[0].text == "SYSTEM\n"
 
 
+def test_prompt_mode_sends_the_command_file_or_skill_a_prompt_names(monkeypatch, tmp_path, capsys):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "prompts").mkdir()
+    (tmp_path / "prompts" / "01-prompt.md").write_text("SYSTEM\n", encoding="utf-8")
+    for name, text in (("commands/look.md", "LOOK AT $1\n"),
+                       ("../lib/skills/haiku/SKILL.md", "---\nname: haiku\ndescription: Haiku.\n---\nTHREE LINES\n")):
+        file = tmp_path / ".js" / "etc" / name
+        file.parent.mkdir(parents=True)
+        file.write_text(text, encoding="utf-8")
+    cfg = _prompt_cfg(tmp_path, tmp_path / "prompts", "prompt")
+    sent: list[str] = []
+
+    def completion_stub(**kwargs):
+        sent.append(kwargs["messages"][-1].text)
+        return reply(text="ok")
+
+    monkeypatch.setattr(run_assembly, "from_env", lambda *_args, **_kwargs: cfg)
+    monkeypatch.setattr(runtime.model_client, "stream_model_async", completion_stub)
+
+    codes = [js(monkeypatch, "-p", prompt) for prompt in ("/look this", "/skill haiku", "/usr/bin/x fails", "/skill nosuch")]
+
+    assert codes == [0, 0, 0, 2]
+    assert sent[0].startswith("LOOK AT this") and "THREE LINES" in sent[1] and sent[2].startswith("/usr/bin/x fails")
+    assert len(sent) == 3
+
+
 def test_js_prompt_mode_reads_pipe_without_prompt_flag(monkeypatch):
     calls: list[dict] = []
 
@@ -505,10 +531,12 @@ def test_the_url_option_takes_its_model_and_key_from_dotenv(monkeypatch, tmp_pat
     (tmp_path / ".env").write_text("JS_MODEL=from-dotenv\nJS_API_KEY=dotenv-key\n")
     (tmp_path / "work").mkdir()
     seen = []
-    monkeypatch.setattr(prompt_run, "run", lambda prompt, **kwargs: seen.extend(kwargs["sources"].extras) or 0)
+    monkeypatch.setattr(prompt_run, "run", lambda prompt, **kwargs: seen.append(
+        from_env(save_session=False, sources=kwargs["sources"])) or 0)
     jail = ["-C", "work"] if source == "jail" else []
     assert cli.main([*jail, "-u", "http://127.0.0.1:9/v1", "-n", "-p", "hi"]) == 0
-    assert {"MODEL=from-dotenv", "API_KEY=dotenv-key", "BASE_URL=http://127.0.0.1:9/v1"} <= set(seen)
+    assert [(cfg.model, cfg.provider_base_url, cfg.provider_api_key) for cfg in seen] == [
+        ("from-dotenv", "http://127.0.0.1:9/v1", "dotenv-key")]
 
 
 def test_an_error_inside_a_loop_is_not_a_usage_error(monkeypatch, capsys):
@@ -644,7 +672,7 @@ def test_a_prompt_run_says_what_it_does_on_stderr_and_answers_on_stdout(monkeypa
         calls.append(1)
         text = "I will read them both." if len(calls) == 1 else "They say alpha."
         on_text(text)
-        reads = [(name, "read", json.dumps({"file_path": f"{name}.txt"})) for name in "ab"]
+        reads = [(name, "read", json.dumps({"path": f"{name}.txt"})) for name in "ab"]
         return reply(*reads, text=text) if len(calls) == 1 else reply(text=text)
 
     monkeypatch.setattr(runtime.model_client, "stream_model_async", respond)

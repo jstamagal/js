@@ -5,8 +5,8 @@
 `build_app(...)` returns `(Application, window-1 Scrollback)`. It is called
 from `Repl.run` with these arguments:
 - `prompt=display.prompt`, `history`, `completer`;
-- the callbacks `on_line`, `on_interrupt`, `on_eof`, `on_escape`, `on_ex`;
-- `turn_active` (`_bar_turning`: the window on screen runs a turn), `status=Repl.status`, `topbar=Repl.topbar`;
+- the callbacks `on_line`, `on_interrupt`, `on_idle_interrupt`, `on_rewind`, `on_eof`, `on_ex`;
+- `turn_active` (`Repl._running`: the window on screen runs a turn or a slow command), `status=Repl.status`, `topbar=Repl.topbar`;
 - `editing_mode` (`EDITING_MODE`);
 - `echo`: whether a line shows in the scrollback (`_echoes`; nothing once the session ends);
 - `key_bindings`: paste and clipboard image, merged after the screen's own;
@@ -25,7 +25,7 @@ The layout is an `HSplit` inside a `FloatContainer`. Top to bottom:
    - It wraps, and grows up to half the screen (at least 10 rows) before it scrolls.
    - The prompt mark is on the first row; wrapped rows are indented to the mark's width.
    - In vi mode the buffer is multi-line.
-4. The hint row (`Windows.hint`), shown for `EXIT_ARM_TIMEOUT` seconds or until a line is sent: what a press of Esc or Ctrl-C stops (`TOOL_STOPPING`, `TURN_STOPPING`, `TURN_STILL_STOPPING`), `EXIT_ARMED` while an exit is armed, `NO_TURN_TO_CANCEL` after an Esc with no turn running. It is there however far up the window is scrolled.
+4. The hint row (`Windows.hint`), shown for `EXIT_ARM_TIMEOUT` seconds or until a line is sent: what a second press does (`EXIT_ARMED`, `CLEAR_ARMED`), and `TURN_STILL_STOPPING` when a stopped turn waits for a tool nothing can interrupt. It is there however far up the window is scrolled.
 5. The `:` ex line, shown only while it has focus.
 6. The search toolbar (Ctrl-R).
 7. A float: `MultiColumnCompletionsMenu` at the cursor.
@@ -53,7 +53,7 @@ no redraw.
 | `reply(markdown)` | a `Reply` (with Markdown on), else appended text | the streamed answer, as a `display.Display`; `width()` = columns − 1, at least 20 |
 | `reasoning()` | a `ReasoningBlock`: `append` / `answer_started` / `finish` | reasoning |
 | `exchange()` | an `Exchange`: `update` / `close` | tool exchanges, redrawn in place |
-| `folded(folded, whole)` | an `Exchange` that is closed already | the kernel panel, unfolded with Ctrl-O |
+| `folded(folded, whole)` | an `Exchange` that is closed already | a call, unfolded with Ctrl-O |
 
 **An open reply is the last block.** Whatever else is drawn while it streams
 (a command's output, the echo of a line, a subagent's line) goes above it, so
@@ -196,7 +196,7 @@ window name means `refnum`.
 |---|---|---|
 | `list` | | a heading with the counts, then one row per window as the tree of who started whom: number, `*` current / `+` active mark, who, state (`idle`, `running 1m14s`, `new: ...`, `finished after ...`, `failed after ...`, `cancelled after ...`), on screen, what it is doing (its tool or its wait, the lines queued for it) and its task; then how many closed windows are kept |
 | `new` | | open a window on screen under the current one; its first typed line launches the current agent as a subagent there |
-| `agent` | agent | the chat in the current window goes on with that agent, refused while a turn runs in it; in an empty window the next line starts a conversation with it. Window 1: `repl_agent_commands.go_on_as`; a subagent's: `SubagentWindow.set_agent` |
+| `agent` | agent | the chat in the current window goes on with that agent, on the model and effort it has, refused while a turn runs in it; in an empty window the next line starts a conversation with it. Window 1: `repl_agent_commands.go_on_as`; a subagent's: `SubagentWindow.set_agent` |
 | `model` | optional model | show the current chat's model or switch it for its first or next turn; `/window N model MODEL` selects window N first |
 | `kill` | | stop what runs in the current window and close it (window 1 refuses) |
 | `kill_others` | | kill every window except 1 and the current |
@@ -225,9 +225,11 @@ There is no `close` op. The op is `kill`. Window ops run on the loop. Keys: `c-w
 - **What gets a window.** In the REPL, `subagents.window_opener` is set to `SubagentWindows.open`, so every subagent a `task` call launches gets a hidden window (if one is free). The child's telemetry has that window's `Pane`, so its answer, reasoning and tool exchanges are drawn there, and its prints land there (`writing`).
 - **Typing in a subagent's window:**
   - While it runs, the line is queued in `inbox` and delivered at its next tool boundary (`steer`), which ends what its tool waits on early (`StopScope.wake`).
-  - After it finishes, the line runs a new turn on the subagent's own session, with its agent, model, effort and tools. The parent is not told.
+  - After it finishes, the line runs it again on its own session, with its agent, model, effort and tools (`subagents.start_typed`): a job of the task tree with a handle of its own, held to `SUBAGENT_WORKERS_MAX`. The parent is not told.
+  - A chat has one window: when somebody else goes on with it (`send`), that run shows in the same window, opened again if it was closed. A line typed while that run waits for its slot goes to it.
+  - `/set EFFORT` typed there also sets the effort of its conversation (`set_effort`), as `/model` there sets its model.
   - A table command typed there runs as anywhere, with its output in that window.
-- **Ctrl-C in a subagent's window** cancels that subagent and gives the lines in its inbox back to the input line. It does not touch the main turn. Esc there stops the subagent's running tool first, as in window 1.
+- **Ctrl-C in a subagent's window** stops that subagent and shows window 1; Esc stops it and stays, and with nothing running shows window 1. The lines that waited in its inbox go with the next line typed there (`SubagentWindow.held`). A line whose run had not started goes back to the input line. A run stopped another way (`/agents stop`, a `task` kill) gives back the lines it never got to; while another window is the current one they wait in its window (`unsent`). Neither key touches the main turn. Closing the window gives its lines back to the input line.
 - **Closing.** A window closes by itself once its agent has finished, failed or been cancelled, as `WINDOW_CLOSE` says: `ended` (default) at once when off screen, or when you leave it; `seen` once its output has been on screen too; `never` only by `kill` or `kill_finished`. A named window stays. A closed window that had a conversation is kept for `/window closed` and `reopen`.
 - **No free window.** When `WINDOW_MAX` windows are open and none can be reclaimed, the subagent runs with no window; only the first of a fan-out to find none says so.
 - **A window that runs no agent.** `screen.View.owner` may be another kind of owner: the `/demo` window (`js.demo.DemoWindow`). It names itself on the list (`who`, `state`), counts as no agent, and `/window agent` refuses it.

@@ -6,7 +6,7 @@
   - `run` is `"module._function"`, loaded when the command runs. The function is `(arg, state, cfg)`, runs on the event loop and returns an error (`str` or `msgs.…said(...)`) or `None`. It prints with `msgs.say`. Anything slow it returns as a coroutine that gives the error or `None` once it is over.
   - `doc` is a `msgs.Message` (`CMD_*` in `js/messages.py`); `group` is its heading in /help.
   - `complete` names where Tab completion of the arguments comes from: `set`, `fset`, `events`, `path`, `demo`, `agents`, `models` or `None`.
-  - `turn_state=True` means the command clears, rotates or compacts `state.messages`, so it is refused while a turn runs (`repl_commands.waits_for_turn`; `/compact auto on|off` only sets a setting and goes through).
+  - `turn_state=True` means the command clears, rewinds or compacts `state.messages`, so it is refused while a turn runs (`repl_commands.waits_for_turn`; `/compact auto on|off` only sets a setting and goes through, and an `on` handler's `/rewind` waits for the turn to end).
   - `stands_alone=True` means it can run with `state=None`, for example as an `on` handler outside the REPL (`repl_commands.standalone`).
   - `in_window=True` means the command acts on the chat of the window it is typed in: there it is called as `(arg, state, cfg, window)`.
 - **The table** is `repl_commands.COMMANDS`, in /help's order: plain headings (settings, model, this chat, agent and tools, subagents and windows, directories), each group listed alphabetically. Each verb has its own /help row.
@@ -29,7 +29,10 @@
 | `/fset` | `fset [name [value]]`, `fset -NAME` | list, show (wildcards), set, clear an fset entry | `repl_settings_commands._cmd_fset` → `setcmd.fset_command` |
 | `/save` | `save`, `save server` | writes into `paths.save_settings_file()` (the home settings.json; under `.isolate`, the border layer's) only what changed this session: settings, model, fset entries; new `on`/`alias` lines into that layer's jsrc. `server` writes the model settings into the saved login | `repl_settings_commands._cmd_save` |
 | `/load` | `load <file>` | runs each line through the table; the first error stops; depth 16; cycles refused | `repl_commands._cmd_load` |
-| `/on` | `on [[^]event command]` | list or register event hooks; `^` keeps back what js prints for the event (`events.DEFAULT_OUTPUT`) | `repl_hook_commands._cmd_on` → `setcmd.on_command` |
+| `/on` | `on [[^]event ["pattern"] command]` | list or register event hooks; `^` keeps back what js prints for the event (`events.DEFAULT_OUTPUT`); a pattern is held against the event's text and only the best fit runs; the command may be a `{ }` block | `repl_hook_commands._cmd_on` → `setcmd.on_command` |
+| `/echo` | `echo [text]` | print a line the model does not see; one in the jsrc shows with the opening lines | `repl_hook_commands._cmd_echo` |
+| `/xecho` | `xecho [-b] [-w WINDOW \| -v \| -a] [-e SECONDS] [--] [text]` | the same with ircII's flags: banner, that window, the one on screen, every window, gone after SECONDS; an unknown flag is text | `repl_hook_commands._cmd_xecho` |
+| `/say` | `say TEXT` | send TEXT as the user's message to the chat of the window it is typed in; from an `on` handler or the jsrc to the main chat, shown when a turn takes it and never given back to the input line. `js say` in a shell is the board's | `repl_session_commands.cmd_say`, `Turns.say` |
 | `/alias` | `alias [name [command]]`, `alias -name` | list, show, define or remove. `$*` is the arguments (appended when absent); the body's `$NAME`s expand at run time; nesting is limited to 16 | `repl_commands._cmd_alias` |
 | `/model` | `model [[provider/]name \| list [N] \| refresh]` | switch the focused chat through the saved-login gate, or to a model role by its name; bare opens the picker in any window; `list` the provider's models (default 50); `refresh` force-refreshes the models.dev catalog; both the same in every window | `repl_window_commands.window_model`, `repl_model_commands._cmd_model` |
 | `/new` | `new` | claims a new chat of the same kind and re-execs js into it; an unsaved session is only cleared | `repl_session_commands._cmd_new` |
@@ -39,13 +42,14 @@
 | `/copy` | `copy [N]` | Nth-last answer to the clipboard: `COPY_COMMAND`, else `wl-copy` (Wayland), else `xclip` (X11), else the terminal (OSC 52) | `repl_session_commands._cmd_copy` |
 | `/view` | `view [N]` | Nth-last answer in a temporary file under the home's `tmp/`, opened in the editor (`exline.editor_argv`) with the screen suspended; nothing is sent or saved, the file is removed after | `repl_session_commands._cmd_view` |
 | `/compact` | `compact [-m model] [focus] \| auto on\|off` | compact the focused idle chat (workers need a saved chat); the focus text `up to here` forces it; `auto on\|off` sets `COMPACTION_AUTO`, in any window and mid-turn | `repl_session_commands._cmd_compact`, `SubagentWindow.compact` |
+| `/rewind` | `rewind [N \| tool]` | move the focused idle chat back to before the user's Nth-last message, which returns to the input line, or before the last step's tool calls; past compactions too; files stay | `repl_session_commands._cmd_rewind` → `Turns.rewind`, `SubagentWindow.rewind`, `conversation.rewind` |
 | `/quit` | `quit [note]` | quit; a note is appended to the last user message for the next launch | `repl_session_commands._cmd_quit` |
 | `/tools` | `tools [session ENTRY... \| show NAME \| edit NAME \| reset \| rules]` | bare: the verbs and the model's tools now; `session` changes this chat's tools with agent.yaml's entries (`NAME`, `NAME:lazy`, `NAME:ban`, globs, `tag:NAME`, commas and/or spaces), applied in order over the tools now, a later entry winning (`*:ban, shell` keeps only shell), printing what was removed, added and made lazy, journaled and told to the model; `show` what the model is sent for a tool; `edit` the home copy of its description; `reset` the agent's own set; `rules` each tool's state and the rule that decided it | `repl_agent_commands._cmd_tools` |
 | `/skill` | `skill [name [request]]` | bare opens the skill picker, where Enter sets `SKILLS_DISABLED`; with a name, typed at the prompt, it becomes a turn | `repl_agent_commands._cmd_skill` |
 | `/jobs` | `jobs` | supervisor jobs plus the main agent's task handles | `repl_job_commands._cmd_jobs` |
 | `/cancel` | `cancel [id \| queued]` | cancel job `id`, or the background task of that handle; bare cancels the active turn's jobs; `queued` drops the queued prompts and steering lines and leaves the turn running (`Turns.drop`) | `repl_job_commands._cmd_cancel` |
 | `/window` | `window [op [arg]]...` | ircII window ops, chained; bare is `list` | `repl_window_commands._cmd_window` |
-| `/agent` | `agent [NAME \| prompt]` | bare: the agent of the window you are in; NAME: the chat in that window goes on with NAME, refused while a turn runs there (an empty window: the next line starts one; a benchmark agent: its suite, in a window of its own); `prompt`: the system prompt of the window's chat | `repl_window_commands._cmd_agent` |
+| `/agent` | `agent [NAME \| prompt]` | bare: the agent of the window you are in; NAME: the chat in that window goes on with NAME's prompt and tools and keeps its model and effort (nothing in it yet: takes NAME's), refused while a turn runs there (an empty window: the next line starts one; a benchmark agent: its suite, in a window of its own); `prompt`: the system prompt of the window's chat | `repl_window_commands._cmd_agent` |
 | `/fold` | `fold [open\|close]` | bare: `fold_all` on the current window; `open` unfolds every block, `close` folds them all | `repl_window_commands._cmd_fold` |
 | `/demo` | `demo [group]...` | the demo window: one of everything js draws; with no screen, printed | `repl_window_commands._cmd_demo` |
 | `/cd` | `cd [dir]` | print or change the working directory (under `-C`, only to a bound directory); records a workspace mark | `repl_workspace_commands._cmd_cd` |
@@ -54,8 +58,8 @@
 
 Flags on the rows:
 - `turn_state`: new, session, compact (but not `compact auto`), cd. `/jail` is not one: `/jail drop` itself refuses while a turn runs, `/jail add` does not.
-- `stands_alone`: exec, name, stats.
-- `in_window`: model, stats, copy, view, compact.
+- `stands_alone`: echo, exec, name, stats, xecho.
+- `in_window`: model, stats, copy, view, compact, say.
 - `/jobs`, `/cancel` and `/window` print "… is unavailable outside the REPL." when there is no screen.
 
 Lines handled outside the table:
@@ -79,7 +83,7 @@ A command that changes `state.messages` must be `turn_state=True`.
 - **Which files count:** the stem must match `^[A-Za-z0-9][A-Za-z0-9_.-]*$`. Names are case-sensitive.
 - **Frontmatter:** optional, YAML between `---` lines. Only `description` is read; without it, /help shows the body's first non-blank line, cut to 60 characters.
 - **Placeholders:** `$1`, `$2`…, `$@`/`$ARGUMENTS` (the raw argument text), `${N:-default}`, `${@:-default}`, `${@:N}`, `${@:N:L}`, and `$$` for a literal `$`. Substitution is a single pass. Arguments split the way a shell splits them.
-- **When it expands:** when the turn starts (`repl._expand_skill_line`), so a steered `/cmd` line expands too. Discovery uses `Path.cwd()`, so `/cd` changes which commands exist.
+- **When it expands:** when the turn starts (`skills.user_message`, which `js -p` and ACP call too), so a steered `/cmd` line expands too. Discovery uses `Path.cwd()`, so `/cd` changes which commands exist.
 
 ## Tab completion (`js/replcomplete.py`)
 
@@ -109,9 +113,9 @@ Defaults:
 | `c-r` | `history_search` | reverse incremental search over input history; again = older match |
 | `:` | `ex_open` | vi normal mode only |
 | `enter` / `escape` | `ex_run` / `ex_cancel` (ex) | |
-| `c-c` | `interrupt` | cancel turn, its unsent lines back in the input; else clear a line with text (idle only; the history keeps it) and arm exit; empty line, or the turn already cancelling, twice within `EXIT_ARM_TIMEOUT` quits; quitting while a cancelled turn still waits on a tool that cannot be interrupted quits without waiting, and the process exit ends the tool |
-| `escape` | `cancel_turn` (input) | closes an open completion menu; else stops the running tool, or the turn when none runs or a tool was stopped within `EXIT_ARM_TIMEOUT`; with no turn, the hint row says so (emacs mode). Not while searching or in vi insert. Eager when no key was read with it, so a lone Esc acts after `ttimeoutlen` (0.05 s) and Alt keys still work |
-| `c-d` | `eof` | empty line quits; mid-line deletes; at end of non-empty line arms then quits |
+| `c-c` | `interrupt` | closes a history search or the ex line; stops the turn, or the slow command, in the window on screen (in another window than 1 it goes back to window 1 too, also when nothing ran); else clears the line, into the history, stops the main agent's background subagents and arms exit; a second press within `EXIT_ARM_TIMEOUT` quits |
+| `escape` | `cancel_turn` (input) | closes a history search or an open completion menu; stops what `c-c` stops; in another window than 1 where nothing runs goes back to window 1; else, within `EXIT_ARM_TIMEOUT` of the last press, clears the line (emacs mode) or, on an empty one, opens the list of messages to go back to. Not in vi insert. Eager when no key was read with it, so a lone Esc acts after `ttimeoutlen` (0.05 s) and Alt keys still work |
+| `c-d` | `eof` | empty line: twice quits; else deletes the character under the cursor |
 | `c-z` | `suspend` | |
 | `c-o` | `fold_toggle` | unfold or fold the one marked block (reasoning, a folded tool row or a long result) in the current window |
 | `escape up` / `escape down` | `fold_previous` / `fold_next` | move the fold mark to the block above / below it on screen |
@@ -198,4 +202,5 @@ A large paste and a clipboard image are each one *part* of the input line (`js/p
 processes:
 - js loads the newest `HISTORY_SIZE` (10000) entries;
 - `HISTORY_ORDER cwd` puts this directory's lines first when you browse with Up;
-- a collapsed paste is written out whole.
+- a collapsed paste is written out whole;
+- a command with a secret in it is not kept (`_holds_secret`): `/set` of a secret setting, `/auth login` with `--api-key` or `--header`, a URL with `name:password@` (`name:27b@` too), a word that is a key by `secret-patterns`. Outside `/auth` and a mistyped `/set`, a long word with `-` or `_` and a hex digest are names, not keys.

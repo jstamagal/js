@@ -47,7 +47,7 @@ import sys
 import threading
 import time
 from collections import OrderedDict
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -446,6 +446,12 @@ def display_name(session_file: Path) -> str:
     return name or project
 
 
+# The last start, with the agent the chat has now, and the title of each chat
+# this process runs, by `file_key` and kind: what a save puts back into a file
+# that lost them.
+kept: dict[str, dict[str, dict[str, Any]]] = {}
+
+
 def write_latest(agent_state_dir: Path, session_file: Path) -> None:
     """Record `session_file` as this agent's most recent session, for --last.
     A `latest.json` of the layout before one directory per chat is left as it
@@ -506,24 +512,37 @@ def loads(text: str | bytes) -> Any:
 _BLOCK = 1 << 20
 
 
-def records(stream: IO[bytes], start: int = 0) -> Iterator[tuple[int, bytes, dict[str, Any] | None]]:
+def records(stream: IO[bytes], start: int = 0, mend: Callable[[dict], dict] | None = None, *,
+            wanted: Callable[[bytes], bool] | None = None) -> Iterator[tuple[int, bytes, dict[str, Any] | None]]:
     """Each line of the session file open as ``stream`` from the byte
     ``start`` on: the offset it ends at, its bytes and its record, None when it
     holds none. Every reader of a session file goes through here. Only LF ends
     a line, and bytes that are not UTF-8 (a torn character from a crashed
     writer) are replaced, so they never make the file unreadable. A last line
     with no LF is left out unless it holds a record: a writer may still be in
-    it."""
+    it. A line ``wanted`` turns down is left out and costs no parsing. ``mend``
+    gets each record that may hold a lone surrogate, which pydantic's parser
+    refuses, and gives the one to use."""
     stream.seek(start)
     while lines := stream.readlines(_BLOCK):
         if stream.tell() - start >= _BLOCK:
-            import pydantic_core  # noqa: F401 - what it saves `loads` on this much repays its import
+            import pydantic_core  # noqa: F401 - what it saves on this much repays its import
+        fast = getattr(sys.modules.get("pydantic_core"), "from_json", None)
         for line in lines:
             start += len(line)
+            if wanted is not None and not wanted(line):
+                continue
             try:
-                record = loads(line)
+                if fast is None:
+                    raise ValueError
+                record = fast(line)
             except ValueError:
-                record = None
+                try:
+                    record = json.loads(line.decode("utf-8", "replace"))
+                except ValueError:
+                    record = None
+                if mend is not None and isinstance(record, dict):
+                    record = mend(record)
             if not isinstance(record, dict):
                 if not line.endswith(b"\n"):
                     return
@@ -579,6 +598,17 @@ class _Chain:
 # another must not wait for this one's fsync.
 _chains_lock = threading.Lock()
 _chains: OrderedDict[str, _Chain] = OrderedDict()
+
+
+def know_ids(session_file: Path, stream: IO[bytes], offset: int, ids: Iterable[str], leaf: str | None) -> None:
+    """Take from a reader of the file open as ``stream`` what an append would
+    read it again for: its ``ids`` and that of its last path record, up to ``offset``."""
+    stream.seek(offset - 1)
+    if stream.read(1) != b"\n":
+        return
+    info = os.fstat(stream.fileno())
+    with _chains_lock:
+        _chains.setdefault(file_key(str(session_file)), _Chain(info.st_dev, info.st_ino, offset, set(ids), leaf))
 
 
 def _chain(key: str, stream: IO[bytes]) -> tuple[_Chain, int]:

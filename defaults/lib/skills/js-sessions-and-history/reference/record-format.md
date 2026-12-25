@@ -48,6 +48,9 @@ last line from a crashed writer is closed with `\n` before the next record.
 - `ts` is when the message happened, not when it was written (a turn's records
   are written at checkpoints and at its end).
 - `version` must be 1; replay skips others and prints `SESSION_RECORDS_SKIPPED`.
+- A line that holds no record, or a message that cannot be read, is skipped with
+  `SESSION_RECORDS_UNREADABLE`; one a kill cut off, which the next run's start
+  record follows, without a word.
 - `stamp` is on assistant messages written by current turn writers; it is how
   the resume model is found.
 
@@ -58,7 +61,8 @@ last line from a crashed writer is closed with `\n` before the next record.
 | `marker` | written when | effect on replay |
 |---|---|---|
 | `session_reset` | `js --bench` starts an unfinished setup over; chats from before `/new` also have it from the old `/reset` | **clears** the history |
-| `rollback_to:N` | any save whose live list no longer matches the replay (aborted turn, failed unstarted turn, edit of the last message, microcompact rewriting tool results) | heals tool pairs, then **keeps the first N** messages |
+| `rollback_to:N` | any save whose live list no longer matches the replay (aborted turn, failed unstarted turn, edit of the last message, microcompact rewriting tool results), and `/rewind` | heals tool pairs, then **keeps the first N** messages |
+| `rollback_to:N:K` | `/rewind` to a message from before the last K compactions | puts back the messages the first of those K summarized, then **keeps the first N** of them; inert when there were fewer compactions |
 | `compaction:{json}` | `/compact`, `js --compact`, auto/in-turn/idle compaction | **replaces** the history (below) |
 | `system:{"system":"…"}` | first saved launch (REPL, `-p`, a subagent) | none; the newest one is the system prompt a resume sends byte for byte |
 | `prompt_seen:<sha256[:16]>` | a saved launch (REPL, `-p`, a subagent) whose prompt files differ from the last hash; written once the model has the reminder | none; a changed hash adds the `prompt-changed` reminder |
@@ -68,8 +72,8 @@ last line from a crashed writer is closed with `\n` before the next record.
 | `workspace:{"root","cwd","binds"}` | `/cd`, `/jail add`, `/jail drop` | none; newest one restored on resume |
 | `tool_surface:{…}` | a lazy tool registry's surface changed | none; restored on resume |
 | `session_start` | REPL launch | none |
-| `turn_interrupted` | ^C after the turn made progress, or js ended during the turn (work and message kept) | none |
-| `turn_aborted` | ^C before progress (user message rolled back) | none |
+| `turn_interrupted` | ^C or Esc, the turn kept, or js ended during the turn (work and message kept) | none |
+| `turn_aborted` | ^C or Esc before the turn showed anything (user message rolled back) | none |
 | `error: <text>` | REPL turn raised | none |
 | `event:{"kind":…}` | a call failed or had to be changed to go through (`runtime._RECORDED_EVENTS`: `retriable_error`, `fatal_error`, `tool_exception`…); a compaction attempt ended (`kind` `compaction`, see `compaction-and-context.md`) | none |
 
@@ -88,7 +92,7 @@ not line numbers or message-record numbers.
 
 ### `usage`: one per model call charged to the session
 
-`{"kind":"usage","version":1,"ts","call":{"model","provider","input_tokens","output_tokens","cache_read_tokens","cache_write_tokens","reasoning_tokens","cost"},"totals":{"calls","input_tokens",…,"cost","unpriced_calls","by_model":{…}}}`
+`{"kind":"usage","version":1,"ts","call":{"model","provider","input_tokens","output_tokens","cache_read_tokens","cache_write_tokens","reasoning_tokens","cost"},"totals":{"calls","input_tokens",…,"cost","unpriced_calls","partly_priced_calls","by_model":{…}}}`
 
 - `input_tokens` counts every prompt token, cache reads and writes included.
 - The **last** usage record holds the running totals.
@@ -124,6 +128,10 @@ OpenAI-shaped, plus js's own keys. Roles: `user`, `assistant`, `tool`, `system`.
 - `author`: who wrote it when the user did not: `js`, or an agent's name
   (`history_record.js_message`). Absent on the user's own messages, and on
   everything written before the field existed. Never sent to a provider.
+- `typed`: the line the user typed, where `content` says something else (an
+  `@file`, a pasted image, a skill or command file); `/rewind` gives it back.
+  `null`: not the user's words (a subagent's task, an agent's example message).
+  Never sent to a provider.
 - `steered: true`: injected into a running turn (typed while it ran,
   background-task completions, swarm messages).
 - `resume_nudge: true`: js's "Output token limit hit. Resume directly…" after a
@@ -151,9 +159,9 @@ records; replay builds them from the compaction mark.
 - An error is a result whose text starts with `ERROR`. A finished shell
   result is its output (stderr merged in) and a last line `[exit N, X.Xs]`;
   one written before 2026-12 starts `shell=…\nexit=N\n--- stdout ---`.
-- A result whose call has none on disk is healed in memory with a synthetic
-  `ERROR: tool result was not recorded (session interrupted)`; that text is never
-  written.
+- A call without a result gets a synthetic one,
+  `ERROR: tool result was not recorded (session interrupted)`: in memory when the
+  chat is read, in the file at the next save.
 
 ## How replay rebuilds the history (`memory.load_replay_messages`)
 
@@ -162,7 +170,8 @@ records; replay builds them from the compaction mark.
 3. `message` → append (expanding `$JS_CHAT/`).
 4. `mark` → `rewrite_history`:
    - `session_reset` → clear.
-   - `rollback_to:N` → heal, then cut to N.
+   - `rollback_to:N` → heal, then cut to N. With `:K`, go back to the messages the
+     Kth-last compaction summarized first, and cut those.
    - `compaction:` → heal, clamp `keep_from`, then
      `[{"role":"user","content":"<compaction-summary>\n…\n</compaction-summary>"}, rehydrated?, *history[keep_from:]]`,
      with signed reasoning dropped from the tail.
@@ -185,16 +194,23 @@ twice); js repairs those epochs (`memory._Reappends`).
   only the new suffix.
 - Otherwise it replays the file, finds the first index where the live list
   differs, appends `rollback_to:<index>`, then the live messages from there.
+- A call without a result is given one first, in the live list and the file.
+- A message written again after a `rollback_to:` keeps the `ts` it had.
 - If another writer added history-changing records meanwhile, it refuses with
   `OSError(ESTALE, "session changed; reload before saving")`.
+- If the file is gone, or lost its end, and holds no message the live list has
+  not, what is missing is written again and `SESSION_WRITTEN_BACK` says so. The
+  last start record and the title come back too; the usage records and the times
+  of the messages do not.
 
 | operation | what lands in the file |
 |---|---|
 | REPL turn | user message at turn start; assistant/tool messages at each tool-batch checkpoint and at the end; a usage record per call |
 | `-p`, subagent, swarm turn (`Conversation`) | same |
-| ^C after progress | the turn's messages + `turn_interrupted` |
-| ^C before progress / failed unstarted turn | `rollback_to:<user msg index>` + `turn_aborted` or `error: …` |
+| ^C or Esc, the turn kept | the turn's messages, the `turn-interrupted` note + `turn_interrupted` |
+| ^C or Esc before it showed anything / failed unstarted turn | `rollback_to:<user msg index>` + `turn_aborted` or `error: …` |
 | `/new` | nothing in this chat; a new chat directory is claimed |
+| `/rewind` | pending messages, then the `rollback_to:` mark |
 | compaction | pending messages, then the `compaction:` mark |
 | microcompact clearing | `rollback_to:k` + every message from the first cleared one on, appended again |
 | `/name`, `/model` | `title`, `model_switch` |

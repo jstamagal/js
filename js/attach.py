@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import bisect
+import itertools
 import mimetypes
 import os
 import re
 import stat
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -29,7 +30,7 @@ def _image_mime(header: bytes) -> str | None:
     return mime if mime and mime.startswith("image/") else None
 
 
-class AttachmentError(ValueError):
+class AttachmentError(msgs.AskedWrong):
     """Raised when a requested attachment cannot be prepared."""
 
 
@@ -93,6 +94,22 @@ def _images(line: str) -> list[str]:
     return list(dict.fromkeys(part for part in pastes.parts(line) if isinstance(part, pastes.Image)))
 
 
+def typed_line(message: dict, typed: str) -> str:
+    """``typed``, what the user typed as ``message``, as the input line takes
+    it: each pasted image it names is one again."""
+    named = [(label, int(stub[1])) for label in dict.fromkeys(pastes.image_labels(typed))
+             if (stub := re.search(rf"VISUAL_FILE {re.escape(label)} mime=\S+ size=(\d+) ", message["content"]))]
+    if not named:
+        return typed
+    # A message lists its pasted images after its @path ones, and with vision
+    # off none at all.
+    stored = [media.load(part) for part in (message.get(media.MEDIA_KEY) or ())[-len(named):] if media.is_part(part)]
+    for (label, size), data in itertools.zip_longest(named, stored):
+        if image := pastes.kept_image(label, size, data) or data and pastes.keep_image(data):
+            typed = typed.replace(label, image)
+    return typed
+
+
 def _names_file(raw: str) -> bool:
     """Whether ``raw`` after the @ names a file or directory that exists."""
     try:
@@ -120,7 +137,7 @@ def build_user_message(
     cwd: Path | None = None,
     stdin_attachment: bytes | None = None,
     missing_ok: bool = False,
-    room: context_window.AttachmentRoom | None = None,
+    room: Callable[[], context_window.AttachmentRoom] | None = None,
     reference_over: int | None = None,
 ) -> dict:
     """Build one user message with optional file attachments.
@@ -129,8 +146,8 @@ def build_user_message(
     ``media``; the model gets it after the text. The same message is what the
     model gets on every turn and what the session keeps. With
     ``missing_ok`` a file that does not exist becomes a note in the text, not
-    an error. The message fills at most ``room``, by default the room
-    `context_window.attachment_room` gives a fresh context: a text file that
+    an error. With attachments the message fills at most what ``room`` returns,
+    by default the room `context_window.attachment_room` gives a fresh context: a text file that
     fits goes whole, one past the room left is cut there and the operator is
     told. A `Text` among the attachments goes in where it stands, whole.
     With ``reference_over`` (the REPL's `ATTACHMENT_INLINE_MAX`), a disk text
@@ -138,18 +155,19 @@ def build_user_message(
     a one-shot run gives none, so its files always go in.
     """
 
-    room = context_window.attachment_room(cfg) if room is None else room
-    left = room.tokens - context_budget.estimate_message_tokens(
-        {"role": "user", "content": prompt}, chars_per_token=room.chars_per_token)
     text_blocks = [prompt]
     file_parts: list[dict] = []
+    if attachments := list(attachments or ()):
+        whole = context_window.attachment_room(cfg) if room is None else room()
+        left = whole.tokens - context_budget.estimate_message_tokens(
+            {"role": "user", "content": prompt}, chars_per_token=whole.chars_per_token)
 
-    for raw_path in attachments or ():
+    for raw_path in attachments:
         if isinstance(raw_path, Text):
             if raw_path.text:
                 text_blocks.append(raw_path.text)
                 left -= context_budget.estimate_text_tokens(
-                    raw_path.text, chars_per_token=room.chars_per_token) + 1
+                    raw_path.text, chars_per_token=whole.chars_per_token) + 1
             continue
         prepared = _prepare_attachment(
             raw_path,
@@ -158,7 +176,7 @@ def build_user_message(
             stdin_attachment=stdin_attachment if raw_path == "-" else None,
             missing_ok=missing_ok,
             # Less the token of the blank line that joins it to the text before.
-            room=_Room(room, max(0, left - 1)),
+            room=_Room(whole, max(0, left - 1)),
             reference_over=reference_over,
         )
         left -= prepared.tokens + 1

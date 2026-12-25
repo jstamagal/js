@@ -15,7 +15,7 @@ from typing import Any
 
 import yaml
 
-from . import jail, messages as msgs, output, paths, snippets
+from . import jail, messages as msgs, output, paths, prompt_commands, snippets
 from .cli_options import current
 from .toolkit import policy
 
@@ -50,7 +50,7 @@ class SkillMetadata:
     # skill is absent from the model's catalog and only the user loads it.
     model_invocable: bool = True
     # Frontmatter ``paths:`` globs, relative to the session's working
-    # directory. The first read, patch or write of a matching file offers the
+    # directory. The first read, edit or write of a matching file offers the
     # skill to the model once per session.
     paths: tuple[str, ...] = ()
 
@@ -239,11 +239,11 @@ def user_invoked_skill(content: Any) -> str | None:
     return match.group(1) if match else None
 
 
-class SkillInvocationError(ValueError):
+class SkillInvocationError(msgs.AskedWrong):
     """A ``/skill`` line that names no skill, or one the catalog lacks."""
 
 
-_USER_INVOCATION = re.compile(r"/skill(?:\s+(\S+))?(?:\s+(.*))?", re.DOTALL)
+_USER_INVOCATION = re.compile(r"/skill(?:\s+(\S+))?(?:\s+(.*))?", re.DOTALL | re.IGNORECASE)
 
 
 def match_user_invocation(text: str) -> re.Match | None:
@@ -276,6 +276,20 @@ def expand_user_invocation(catalog: SkillCatalog, text: str) -> str | None:
         notes.append(snippets.render('skill-tools-header') + ", ".join(metadata.tools))
     block = skill_content(metadata, loaded.instructions, notes)
     return f"{block}\n\n{request}" if request else block
+
+
+def user_message(prompt: str, disabled: Iterable[str]) -> str:
+    """What the model gets for ``prompt``: the skill of a `/skill NAME` line,
+    unless ``disabled`` names it, or the text of the command file of a
+    `/NAME args` line (`prompt_commands`); any other prompt as it is."""
+    if not prompt.lstrip().startswith("/"):
+        return prompt
+    here = Path.cwd()
+    if match_user_invocation(prompt) is not None:
+        expanded = expand_user_invocation(discover_skills(here, disabled=disabled), prompt)
+    else:
+        expanded = prompt_commands.expand(prompt, prompt_commands.discover(here))
+    return prompt if expanded is None else expanded
 
 
 def _glob_match(parts: Sequence[str], pattern: tuple[str, ...]) -> bool:
@@ -457,19 +471,21 @@ def _quote_plain_description(yaml_text: str) -> str:
 
 
 _YAML_SPECIAL = re.compile(r"[{}\[\]*&#!|>%@`]|: ")
-_PATHS_LINE = re.compile(r"^(paths:[ \t]*)(.*?)[ \t]*$")
-_ITEM_LINE = re.compile(r"^([ \t]*-[ \t]+)(.+?)[ \t]*$")
+_PATHS_LINE = re.compile(r"^(paths:[ \t]*)(.*?)(?:[ \t]+#.*)?[ \t]*$")
+_ITEM_LINE = re.compile(r"^([ \t]*-[ \t]+)(.+?)(?:[ \t]+#.*)?[ \t]*$")
 
 
 def _quote_path_globs(yaml_text: str) -> str:
     """``yaml_text`` with each unquoted glob of the ``paths:`` field (its
     inline value, or the ``- item`` lines under it) that holds a YAML
     indicator character written as a double-quoted string, as Claude Code
-    reads it."""
+    reads it. A ``[a, b]`` list becomes one string, ``a, b``."""
 
     def quoted(lead: str, value: str) -> str:
         if (len(value) > 1 and value[0] in "'\"" and value[-1] == value[0]) or not _YAML_SPECIAL.search(value):
             return f"{lead}{value}"
+        if value[0] + value[-1] == "[]":
+            value = re.sub("['\"]", "", value[1:-1])
         escaped = value.replace("\\", "\\\\").replace('"', '\\"')
         return f'{lead}"{escaped}"'
 

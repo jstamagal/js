@@ -107,16 +107,17 @@ def test_provider_extra_rejects_non_object_json():
     assert config_settings == config_before
 
 
-def test_subagent_max_workers_rejects_values_below_one():
+@pytest.mark.parametrize("name", ["SUBAGENT_WORKERS_MAX", "SUBAGENT_DEPTH_MAX"])
+def test_subagent_limits_reject_values_below_one(name):
     live_settings = settings.seed_defaults()
 
-    rejected = setcmd.set_command(live_settings, "SUBAGENT_WORKERS_MAX 0")
-    accepted = setcmd.set_command(live_settings, "SUBAGENT_WORKERS_MAX 1")
+    rejected = setcmd.set_command(live_settings, f"{name} 0")
+    accepted = setcmd.set_command(live_settings, f"{name} 1")
 
-    assert "SUBAGENT_WORKERS_MAX" in rejected.error
+    assert name in rejected.error
     assert rejected.changed is False
     assert accepted.error is None
-    assert accepted.lines == [_changed("SUBAGENT_WORKERS_MAX", "1")]
+    assert accepted.lines == [_changed(name, "1")]
 
 
 def test_secret_values_are_masked_when_shown():

@@ -56,6 +56,21 @@ def test_malformed_tool_calls_do_not_break_transcript_or_later_records(tmp_path,
     assert str(path.resolve()) in index_entries.by_path()
 
 
+def test_a_changed_transcript_of_a_long_chat_is_made_anew(tmp_path, monkeypatch):
+    monkeypatch.setattr(session_text, "_LONG", 0)
+    monkeypatch.setattr(session_text, "_COMPARED", 2)
+    path = _session(tmp_path)
+    for number in range(8):
+        memory.append_message(path, {"role": "user", "content": f"word {number}"})
+    text = session_store.text_path(path)
+    written = text.read_text(encoding="utf-8")
+    text.write_text(written.replace("word 1", "WRONG"), encoding="utf-8")
+    session_text._parsed.clear()    # another js opens the chat
+    assert session_text.current(path).count == 9
+    session_text.refresh(path)
+    assert text.read_text(encoding="utf-8") == written
+
+
 def test_a_failed_write_leaves_no_staging_file(tmp_path, monkeypatch):
     path = _session(tmp_path)
     target = session_store.text_path(path)
@@ -100,16 +115,16 @@ def test_a_valid_compaction_mark_still_cuts():
 
 
 @pytest.mark.parametrize("marker", ["rollback_to:1", 'compaction:{"summary":"s","keep_from":2}', "session_reset"])
-def test_a_transcript_written_as_it_grows_is_the_one_written_at_once(marker):
+def test_a_transcript_written_as_it_grows_is_the_one_written_at_once(tmp_path, marker):
     records = [{"kind": "message", "version": 1, "ts": n * 3600, "message": {"role": role, "content": f"m{n}\nmore"}}
                for n, role in enumerate(("user", "assistant", "user", "assistant", "user"))]
     records.insert(3, {"kind": "mark", "version": 1, "ts": 0, "marker": marker})
-    growing, whole = session_text._Transcript(), session_text._Transcript()
+    growing, whole = session_text._Parsed(), session_text._Transcript()
     for record in records:
-        growing.feed(record)
-        growing.text()
+        growing.transcript.feed(record)
+        growing.show(tmp_path / "session.txt")
         whole.feed(record)
-    assert growing.text() == whole.text()
+    assert (tmp_path / "session.txt").read_bytes() == whole.text()
 
 
 def test_a_raw_line_separator_inside_a_record_does_not_split_it(tmp_path):

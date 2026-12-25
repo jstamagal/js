@@ -13,10 +13,8 @@ the js under test (`surface`); the completeness test fails for any key
 action, command, op, setting or entry no case fires.
 
 The conditions run side by side, idle in two halves (`_cells`), each a process
-with a js, a scripted model and files of its own. Every case runs idle; of each
-test the first FEW run hammered and deep too, which is enough to say what
-those do to it. A case is sampled CASE_SAMPLES times a run, a slow one until
-it has taken CASE_LONG_S, and the entries of a long list that all take the
+with a js, a scripted model and files of its own. A case is sampled
+CASE_SAMPLES times a run, and the entries of a long list that all take the
 same path through js (/help on each setting) once. A test
 that needs what this build of js does not have, or what a terminal here
 cannot give, has no cases and says why (`UNMEASURED`).
@@ -34,7 +32,6 @@ import subprocess
 import sys
 import textwrap
 import time
-from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -55,10 +52,8 @@ from ..terminal import BACKENDS, Screen
 from .agent import WORKER_AGENT, install_workers
 from .cli import MODELS_DEV
 
-CASE_SAMPLES = 2
-CASE_LONG_S = 1.5
+CASE_SAMPLES = 3
 ENTRY_SAMPLES = 1
-FEW = 4
 GAP_MS = 25            # an output burst ends after this long without a byte
 WAIT_S = 10.0
 HAMMER_WORKERS = 16
@@ -119,7 +114,10 @@ def surface() -> dict:
     out["code_styles"] = list(getattr(code, "values", None) or ["monokai", "default"])[:2]
     from js import messages
 
-    out["interrupted"] = messages.TURN_INTERRUPTED.words().rstrip(".")
+    # Up to 66e41308 Esc stopped the running tool first, and a stopped turn said "Turn interrupted".
+    out["escape_stops_tool"] = hasattr(messages, "TOOL_STOPPING")
+    out["interrupted"] = (messages.TURN_INTERRUPTED.words().rstrip(".") if hasattr(messages, "TURN_ABORTED")
+                          else messages.TURN_INTERRUPTED_KEPT.words())
     return out
 
 
@@ -596,7 +594,7 @@ def edit_cases(sf: dict) -> list[ReplCase]:
     out += [
         K("typing-burst", "burst-60", "x" * 60, input_is("x" * 60)),
         K("typing-burst", "burst-500", "y" * 500, lambda s, b: input_text(s).count("y") >= 500),
-        ReplCase("typing-burst", "held-key", lambda s: _held(s), samples=1),
+        ReplCase("typing-burst", "held-key", lambda s: _held(s), samples=2),
     ]
     for name, data in (("left", "\x1b[D"), ("right", "\x1b[C"), ("char-back", "\x02"), ("char-forward", "\x06"),
                        ("word-back", "\x1bb"), ("word-forward", "\x1bf"), ("start", "\x01"), ("end", "\x05"),
@@ -627,11 +625,14 @@ def vi_cases(sf: dict) -> list[ReplCase]:
     mode on and back off through the ex line, which works from any vi state."""
     out: list[ReplCase] = []
     # vi mode: a multi-line input and the ex line
-    # said by js, or keys typed at once go to the mode before it
+    # both ways said by js, or keys typed at once go to the mode before it
     vi = lambda s: s.line("/set EDITING_MODE vi", shows_to("to: vi", "to: vi"))  # noqa: E731
+    # a second Esc on an empty line within 0.8 s opens the list of messages, whatever was typed between
+    apart = lambda: time.sleep(1)  # noqa: E731
     # ggdG: every line a sample left in the input, where `clear` empties one
-    emacs = lambda s: (s.term.send("\x1b"), s.settle(60, 2), s.term.send("ggdG"), s.settle(60, 2),  # noqa: E731
-                       s.term.send(":"), s.settle(60, 2), s.term.send("set EDITING_MODE emacs\r"), s.settle(120, 3),
+    emacs = lambda s: (apart(), s.term.send("\x1b"), s.settle(60, 2), s.term.send("ggdG"), s.settle(60, 2),  # noqa: E731
+                       s.term.send(":"), s.settle(60, 2), s.term.send("set EDITING_MODE emacs\r"),
+                       s.term.wait(lambda sc: shows_to("to: emacs", "to: emacs")(sc, None), since=0, timeout=WAIT_S),
                        s.clear())
     out += [
         ReplCase("multi-line-input", "newline", lambda s: (vi(s), s.clear(), s.term.send("i"), s.type("first line"),
@@ -640,16 +641,16 @@ def vi_cases(sf: dict) -> list[ReplCase]:
             f"line {n}" for n in range(9))), s.key("\rline 9", changed()))[3], reset=emacs),
         ReplCase("multi-line-input", "between-lines", lambda s: (vi(s), s.clear(), s.type("ione\rtwo\rthree"),
                                                                 s.key("\x1b[A", cursor_moved()))[3], reset=emacs),
-        ReplCase("ex-line", "open", lambda s: (vi(s), s.clear(), s.key("\x1b"), s.key(":", changed()))[3],
+        ReplCase("ex-line", "open", lambda s: (vi(s), s.clear(), apart(), s.key("\x1b"), s.key(":", changed()))[4],
                  reset=lambda s: (s.key("\x1b"), emacs(s)), covers={"action": ["ex_open"]}),
-        ReplCase("ex-line", "cancel", lambda s: (vi(s), s.clear(), s.key("\x1b"), s.key(":"), s.key("\x1b", changed()))[4],
+        ReplCase("ex-line", "cancel", lambda s: (vi(s), s.clear(), apart(), s.key("\x1b"), s.key(":"), s.key("\x1b", changed()))[5],
                  reset=emacs, covers={"action": ["ex_cancel"]}),
-        ReplCase("ex-line", "run", lambda s: (vi(s), s.clear(), s.key("\x1b"), s.key(":"), s.type(f"set {a_setting()}"),
-                                             s.key("\r", changed()))[5], reset=emacs, covers={"action": ["ex_run"]}),
+        ReplCase("ex-line", "run", lambda s: (vi(s), s.clear(), apart(), s.key("\x1b"), s.key(":"), s.type(f"set {a_setting()}"),
+                                             s.key("\r", changed()))[6], reset=emacs, covers={"action": ["ex_run"]}),
         ReplCase("ex-line", "normal-mode-keys", lambda s: (vi(s), s.clear(), s.term.send("i"), s.type("word one two"),
                                                           s.key("\x1b"), s.key("b", cursor_moved()))[5], reset=emacs),
-        ReplCase("ex-line", "insert-mode", lambda s: (vi(s), s.clear(), s.key("\x1b"), s.key("i"),
-                                                     s.key("x", input_changed()))[4], reset=emacs),
+        ReplCase("ex-line", "insert-mode", lambda s: (vi(s), s.clear(), apart(), s.key("\x1b"), s.key("i"),
+                                                     s.key("x", input_changed()))[5], reset=emacs),
     ]
     return out
 
@@ -774,12 +775,15 @@ def turn_cases(sf: dict) -> list[ReplCase]:
                  covers={"action": ["cancel_turn"]}),
         ReplCase("interrupt", "ctrl-c-streaming", lambda s: _interrupt(s, slow, "\x03", stopped), covers={"action": ["interrupt"]}),
         ReplCase("interrupt", "ctrl-c-running-tool", lambda s: _interrupt(s, _call("shell", command="sleep 30"), "\x03", stopped)),
-        # up to 9d9fe389 Esc stopped the turn at once; now it stops the tool, and the turn goes on
-        ReplCase("interrupt", "escape-running-tool", lambda s: _interrupt(s, _call("shell", command="sleep 30"), "\x1b", stopped))
-        if jsapi.has_setting("TOOLS_DISPLAY") else
-        ReplCase("interrupt", "escape-stops-tool", lambda s: _interrupt(s, _call("shell", command="sleep 30"), "\x1b", "exit 137")),
+        ReplCase("interrupt", "escape-stops-tool", lambda s: _interrupt(s, _call("shell", command="sleep 30"), "\x1b", "exit 137"))
+        if sf["escape_stops_tool"] else
+        ReplCase("interrupt", "escape-running-tool", lambda s: _interrupt(s, _call("shell", command="sleep 30"), "\x1b", stopped)),
         ReplCase("interrupt", "ctrl-c-reasoning", lambda s: _interrupt(s, "jsmark:reason n=300 rate=40", "\x03", stopped)),
     ]
+
+
+# An edit that applies again and again: it adds a line below the one it finds.
+EDITS = [{"oldText": "# here\n", "newText": "# here\nadded = 1\n"}]
 
 
 def _call(name: str, **arguments) -> str:
@@ -792,8 +796,8 @@ def _calls(*calls: tuple[str, dict]) -> str:
 
 def _interrupt(s: Session, prompt: str, key: str, stopped: str) -> float | None:
     """A turn started; ``key`` timed to js saying the turn is interrupted:
-    the notice below this turn's own prompt or answer, not one an earlier
-    sample left on screen (hammered, a running row's timer changes the screen before it)."""
+    the notice below this turn's own prompt or answer, or its prompt back in
+    the input line, not a notice an earlier sample left on screen (hammered, a running row's timer changes the screen before it)."""
     tid = s.token()
     tag = f"tag={tid}"
     mine = re.compile(rf"{tid}r?-\d{{4}}")
@@ -819,7 +823,7 @@ def _interrupt(s: Session, prompt: str, key: str, stopped: str) -> float | None:
         # has scrolled the prompt away
         text = "".join(transcript(sc.lines))
         asked = text.find(tid)
-        return asked >= 0 and stopped in text[asked:]
+        return asked >= 0 and stopped in text[asked:] or tid in input_text(sc)
 
     ms = s.key(key, interrupted)
     s.idle_prompt()
@@ -836,10 +840,13 @@ def help_cases(sf: dict) -> list[ReplCase]:
     out = [L("help", "commands", "/help", shows("/" + list(sf["commands"].values())[-1].split()[0])),
            L("help", "window", "/help window", output_changed(), covers={"command": ["help"]})]
     # /help VERB prints the command list (help has no page per command): the verb's line is in it.
+    # /help on is a page of its own in some versions, the list in the others.
     # /help set and /help fset are topics that take a NAME: bare, they say so. /help window lists the window keys.
+    on_page = shows_to("^ changes nothing for", "/on ")
     for verb, usage in sf["commands"].items():
         listed = shows_to("@path/to/file", "/" + usage.split()[0])
-        drawn = {"set": shows("/help set NAME"), "fset": shows("/help fset NAME"), "window": shows("/window")}.get(verb, listed)
+        drawn = {"set": shows("/help set NAME"), "fset": shows("/help fset NAME"), "window": shows("/window"),
+                 "on": lambda sc, b, listed=listed: listed(sc, b) or on_page(sc, b)}.get(verb, listed)
         out.append(L("help", f"command-{slug(verb)}", f"/help {verb}", drawn,
                      samples=ENTRY_SAMPLES, covers={"help_command": [verb]}))
     for key, info in sf["settings"].items():
@@ -877,7 +884,7 @@ def command_cases(sf: dict) -> list[ReplCase]:
                      covers={"fset": [key]}))
     # THEME and CODE_STYLE are /fset entries, not settings: set, js says `NAME: value`
     for theme in sf["themes"]:
-        out.append(L("fset-and-themes", f"theme-{slug(theme)}", f"/fset THEME {theme}", shows(f"THEME: {theme}"), samples=ENTRY_SAMPLES,
+        out.append(L("fset-and-themes", f"theme-{slug(theme)}", f"/fset THEME {theme}", shows(f"THEME: {theme}"),
                      covers={"theme": [theme]}))
     for style in sf["code_styles"]:
         out.append(L("fset-and-themes", f"code-style-{slug(style)}", f"/fset CODE_STYLE {style}",
@@ -890,6 +897,9 @@ def command_cases(sf: dict) -> list[ReplCase]:
         L("session-commands", "copy", "/copy", c, covers={"command": ["copy"]}),
         *([ReplCase("session-commands", "view", lambda s: _viewed(s, viewed), covers={"command": ["view"]},
                     reset=lambda s: viewed.unlink(missing_ok=True))] if "view" in sf["commands"] else []),
+        *([ReplCase("session-commands", "rewind", lambda s: (_chatted(s, 1), s.line("/rewind", c))[1],
+                    covers={"command": ["rewind"]}, reset=Session.clear)] if "rewind" in sf["commands"] else []),
+        *([A("session-commands", "say", "/say", covers={"command": ["say"]})] if "say" in sf["commands"] else []),
         L("session-commands", "new-chat", "/new", c, covers={"command": ["new"]}, conditions=("idle", "hammered")),
         ReplCase("compaction", "compact", lambda s: (_chatted(s), s.line("/compact", c))[1],
                  covers={"command": ["compact"]}, samples=2),
@@ -914,6 +924,8 @@ def command_cases(sf: dict) -> list[ReplCase]:
         L("shell-commands", "jail-add", f"/jail add {sf['files']}/text-1k.txt", c, covers={"command": ["jail"]}),
         L("shell-commands", "jail-drop", f"/jail drop {sf['files']}/text-1k.txt", c),
         L("shell-commands", "exec", "/exec echo jsmark-exec", shows("jsmark-exec"), covers={"command": ["exec"]}),
+        L("shell-commands", "echo", "/echo jsmark-echo", shows("jsmark-echo"), covers={"command": ["echo"]}),
+        L("shell-commands", "xecho", "/xecho -b jsmark-xecho", shows("jsmark-xecho"), covers={"command": ["xecho"]}),
         L("shell-commands", "alias", f"/alias jt /set {name}", c, covers={"command": ["alias"]}),
         L("shell-commands", "alias-run", "/jt", c),
         L("shell-commands", "on", "/on", c, covers={"command": ["on"]}),
@@ -1241,22 +1253,21 @@ def screen_cases(sf: dict) -> list[ReplCase]:
         out.append(ReplCase("resize", name, lambda s, size=size: _resize(s, size)))
     for rate in (20, 100):
         out.append(ReplCase("answer-text", f"plain-{rate}", lambda s, r=rate: s.stream(f"jsmark:answer n=60 rate={r}"),
-                            samples=1))
+                            samples=2))
     for kind, test in (("structure", "answer-structure"), ("table", "answer-tables"), ("wide-table", "answer-tables"),
                        ("code", "answer-code"), ("code-plain", "answer-code")):
         out.append(ReplCase(test, kind, lambda s, k=kind: s.stream(f"jsmark:answer n=40 rate=50 kind={k}"),
-                            samples=1))
+                            samples=2))
     for look, switch in looks("REASONING_DISPLAY"):
         out.append(ReplCase("reasoning", f"display-{look}", lambda s, on=switch: (
-            s.line(on, None), s.stream("jsmark:reason n=40 rate=50"))[1], samples=1, reset=_calm))
+            s.line(on, None), s.stream("jsmark:reason n=40 rate=50"))[1], samples=2, reset=_calm))
     for look, switch in looks("TOOLS_DISPLAY"):
-        for tool, args in (("read", {"file_path": f"{files}/text-100k.txt", "start_line": 1, "end_line": 300}),
-                           ("write", {"file_path": f"{files}/scratch-out.txt", "content": "x\n" * 50, "overwrite": True}),
-                           ("patch", {"file_path": f"{files}/patch-me.py", "old_string": "alpha = 1", "new_string": "alpha = 1"}),
+        for tool, args in (("read", {"path": f"{files}/text-100k.txt", "limit": 300}),
+                           ("write", {"path": f"{files}/scratch-out.txt", "content": "x\n" * 50}),
+                           ("edit", {"path": f"{files}/edit-me.py", "edits": EDITS}),
                            ("fs_search", {"pattern": "needle_marker", "path": f"{files}/tree", "output_mode": "content"})):
             out.append(ReplCase("file-tool-rows", f"{tool}-display-{look}", lambda s, t=tool, a=args, on=switch: (
-                s.line(on, None), _row(s, _call(t, **a)))[1], covers={"tool": [tool]}, reset=_calm,
-                conditions=score.CONDITIONS if look == (2 if jsapi.has_setting("TOOLS_DISPLAY") else 1) else ("idle",)))
+                s.line(on, None), _row(s, _call(t, **a)))[1], covers={"tool": [tool]}, reset=_calm))
     out += [
         ReplCase("shell-rows", "live-output", lambda s: _row(s, _call(
             "shell", command="for i in 1 2 3 4 5; do echo jsmark-live-$i; sleep 0.1; done"))),
@@ -1267,20 +1278,18 @@ def screen_cases(sf: dict) -> list[ReplCase]:
         for name, code in (("code", "x = 21 * 2\nx"), ("output", "for i in range(50): print('jsmark', i)"),
                            ("error", "1 / 0")):
             out.append(ReplCase("kernel-rows", f"{name}-{look}", lambda s, code=code, on=switch: (
-                s.line(on, None), _row(s, _call("kernel", code=code)))[1], reset=_calm,
-                conditions=score.CONDITIONS if look == "normal" else ("idle",)))
+                s.line(on, None), _row(s, _call("kernel", code=code)))[1], reset=_calm))
     out += [
         ReplCase("tool-row-states", "ok", lambda s: _row(s, _call("shell", command="echo ok"))),
         ReplCase("tool-row-states", "no", lambda s: _row(s, _call("shell", command=f"grep -q zz_nothing {files}/text-1k.txt"))),
-        ReplCase("tool-row-states", "failed", lambda s: _row(s, _call("read", file_path="/no/such/jsmark"))),
+        ReplCase("tool-row-states", "failed", lambda s: _row(s, _call("read", path="/no/such/jsmark"))),
         ReplCase("tool-row-states", "cancelled", lambda s: _interrupt(s, _call("shell", command="sleep 20"), "\x03", sf["interrupted"])),
         ReplCase("tool-row-states", "refused", lambda s: _row(s, _call("zz_no_such_tool", x=1))),
         ReplCase("tool-row-states", "timed-out", lambda s: _row(s, _call("shell", command="sleep 2", timeout=1))),
-        ReplCase("diffs", "small", lambda s: _row(s, _call("patch", file_path=f"{files}/patch-me.py",
-                                                            old_string="alpha = 1", new_string="alpha = 1"))),
-        ReplCase("diffs", "large", lambda s: _row(s, _call("write", file_path=f"{files}/big-diff.txt",
-                                                            content="changed line\n" * 3000, overwrite=True))),
-        ReplCase("images", "image-result", lambda s: _row(s, _call("read", file_path=f"{files}/image.png"))),
+        ReplCase("diffs", "small", lambda s: _row(s, _call("edit", path=f"{files}/edit-me.py", edits=EDITS))),
+        ReplCase("diffs", "large", lambda s: _row(s, _call("write", path=f"{files}/big-diff.txt",
+                                                            content="changed line\n" * 3000))),
+        ReplCase("images", "image-result", lambda s: _row(s, _call("read", path=f"{files}/image.png"))),
         A("images", "attached-image", f"see @{files}/image.png"),
         L("notices", "unknown-command", "/zzunknown", c),
         L("notices", "setting-error", f"/set {a_setting().split()[0]} notavalue", c),
@@ -1571,24 +1580,41 @@ def demo_cases(sf: dict) -> list[ReplCase]:
     if "demo" not in sf["commands"]:
         return []
 
-    def headed(sc: Screen) -> bool:
-        return any(line.startswith(("━━ ", "── ")) for line in transcript(sc.lines))
+    def chat_prompt(sc: Screen) -> bool:
+        # The demo's window has the number after the chat's, and in some versions no status bar.
+        if current_window(sc) not in (None, 1):
+            return False
+        for row in range(len(sc.lines) - 1, 0, -1):
+            if sc.lines[row].lstrip().startswith(PROMPT):
+                return bool(re.match(r"^\[\d\d:\d\d\].*\bctx ", sc.lines[row - 1]))
+        return False
 
     def show(s: Session, group: str) -> float | None:
         s.clear()
         s.type(f"/demo {group}".rstrip())
+
+        def drawn(sc: Screen) -> bool:
+            if chat_prompt(sc) or not at_prompt(sc):
+                return False
+            if group == "colors":
+                return sc.contains("━━ colors ━━") or sc.contains("── palette slots")
+            return any(line.startswith(("━━ ", "── ")) for line in transcript(sc.lines))
+
         # the demo draws one of everything, and closing it redraws the chat: hammered or on the
         # deep chat each takes longer than a key's usual wait
-        ms = s.key("\r", lambda sc: at_prompt(sc) and headed(sc), label="open demo", timeout=60)
-        # The first demo frame is timed, but the examples are still being drawn, and up to
-        # 9d9fe389 js can lose a key typed meanwhile: q goes once the view has settled, and again.
-        for _ in range(3):
-            s.settle_view(timeout=60)
-            s.clear()
-            s.type("q")
-            if s.key("\r", lambda sc: at_prompt(sc) and not headed(sc), label="close demo", timeout=20) is not None:
-                return ms
-        raise WrongResult("closing the demo did not return to the original window")
+        ms = s.key("\r", drawn, label="open demo", timeout=60)
+        if not chat_prompt(s.screen):
+            # The first demo frame is timed, but the examples are still being drawn, and up to
+            # 9d9fe389 js can lose a key typed meanwhile: q goes once the view has settled, and again.
+            for _ in range(3):
+                s.settle_view(timeout=60)
+                s.clear()
+                s.type("q")
+                if s.key("\r", chat_prompt, label="close demo", timeout=20) is not None:
+                    break
+            else:
+                raise WrongResult("closing the demo did not return to the original window")
+        return ms
 
     return [ReplCase("demo", group or "all", lambda s, group=group: show(s, group), covers={"command": ["demo"]})
             for group in ("", "colors")]
@@ -1643,15 +1669,9 @@ def startup_cases(sf: dict) -> list[ReplCase]:
 def all_cases(sf: dict) -> list[ReplCase]:
     # /quit ends the session, so it is each condition's last case
     quit_ = ReplCase("session-commands", "quit", _quit, samples=1, covers={"command": ["quit"]})
-    cases = (edit_cases(sf) + completion_cases(sf) + history_cases(sf) + turn_cases(sf) + help_cases(sf)
-             + command_cases(sf) + window_cases(sf) + screen_cases(sf) + demo_cases(sf) + vi_cases(sf)
-             + [quit_] + startup_cases(sf))
-    repeated: Counter = Counter()
-    for case in cases:
-        repeated[case.test] += len(case.conditions) > 1
-        if repeated[case.test] > FEW:
-            case.conditions = ("idle",)
-    return cases
+    return (edit_cases(sf) + completion_cases(sf) + history_cases(sf) + turn_cases(sf) + help_cases(sf)
+            + command_cases(sf) + window_cases(sf) + screen_cases(sf) + demo_cases(sf) + vi_cases(sf)
+            + [quit_] + startup_cases(sf))
 
 
 # ------------------------------------------------------------------ running
@@ -1871,7 +1891,7 @@ def _files(setup: dict, name: str) -> Path:
     if not files.exists():
         shutil.copytree(setup["files"], files, copy_function=os.link)
         (files / "script.jsrc").write_text("set EDITING_MODE emacs\nset SHELL_LIVE_LINES_MAX 6\n")
-        (files / "patch-me.py").write_text("alpha = 1\n" * 3)
+        (files / "edit-me.py").write_text("alpha = 1\n# here\nbeta = 1\n")
     return files
 
 
@@ -1925,10 +1945,7 @@ def _cell(bench, setup: dict, run_index: int, name: str, condition: str, has: Ca
 def _samples(session: Session, case: ReplCase) -> tuple[list[float], str]:
     samples: list[float] = []
     session.term.mark(case.id)
-    started = time.monotonic()
     for _ in range(min(case.samples, case_mod.COUNTED_SAMPLES) if session.bench.counting else case.samples):
-        if samples and time.monotonic() - started > CASE_LONG_S:
-            break
         try:
             session.no_turn_on_screen()
             session.timed.clear()

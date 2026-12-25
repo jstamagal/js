@@ -8,9 +8,8 @@ run's config. Agents go through what a run does to start
 profile, the expansion), as `js expand` does.
 
 The forms are read from js: the subsystems from `promptexpand._SUBSYSTEMS`,
-the built-in variables from `promptexpand.session_variables`, the escapes
-from the escape groups of `promptexpand._DIRECTIVE`, the control words from
-`agent_messages`, the stock agents from the stock agents directory.
+the built-in variables from `promptexpand.session_variables`, the control
+words from `agent_messages`, the stock agents from the stock agents directory.
 """
 
 from __future__ import annotations
@@ -43,7 +42,7 @@ LANGUAGE = {"py": "python", "js": "node"}
 SHELLS = ("sh", "bash")
 READ_ONLY = ("env", "file")
 
-# Each escape group of promptexpand._DIRECTIVE and a text that takes it.
+# Each way to show a directive, and what it leaves.
 ESCAPES = {
     "bs": ("\\```!sh\necho escaped-fence\n```", "```!sh"),
     "ibs": ("\\!{sh echo escaped-inline}", "!{sh echo escaped-inline}"),
@@ -406,11 +405,9 @@ def enumerate_surface() -> dict:
     """What prompt assembly can do, read from js."""
     from js import agent_messages, promptexpand
 
-    escape_groups = [g for g in promptexpand._DIRECTIVE.groupindex
-                     if g in ("bs", "ibs", "ebs", "vbs", "itick", "etick", "vtick", "literal_span")]
     return {"subsystems": sorted(promptexpand._SUBSYSTEMS),
             "variables": sorted(promptexpand.session_variables(object())),
-            "escapes": escape_groups,
+            "escapes": list(ESCAPES),
             "controls": [agent_messages.PASS, agent_messages.LOOP, agent_messages.HALT],
             "stock_agents": sorted(p.name for p in jsapi.stock_agents_dir().iterdir()
                                    if (p / "agent.yaml").exists())}

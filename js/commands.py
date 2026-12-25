@@ -27,6 +27,7 @@ COMMANDS: dict[str, tuple[str, msgs.Message]] = {
     "say": ("say_cli", msgs.COMMAND_SAY),
     "agents": ("agents_cli", msgs.COMMAND_AGENTS),
     "session": ("session_cli", msgs.COMMAND_SESSION),
+    "web": ("web_cli", msgs.COMMAND_WEB),
     "completions": ("shell_completion", msgs.COMMAND_COMPLETIONS),
 }
 

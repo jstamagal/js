@@ -19,7 +19,8 @@ The home is laid out like a Unix filesystem:
         agents/              agent definitions
         commands/            slash commands: each NAME.md is /NAME
         auth/                logins.toml and .env
-        themes/  keybindings
+        themes/  web/        colours of the terminal and of `js web`
+        keybindings
         custom/              the stock agents' add-in files
         ...                  a file here replaces the stock file of the same
                              relative path in `defaults/etc/` (help/, fset, ...)
@@ -56,7 +57,7 @@ One chat is one directory, `var/sessions/<project>/<chat>/` (`chat_dir`):
     tool-results/  results too large to inline
     agents/<name>-NN/   each subagent the chat started, the same shape
 
-and, when the chat made them, `kernel/` and `probes/`.
+and, when the chat made them, `probes/`.
 """
 
 from __future__ import annotations
@@ -334,6 +335,21 @@ def _dirs_with(names: tuple[str, ...], current: Path) -> list[Path]:
             and directory not in homes and (directory / ".js").resolve(strict=False) not in homes]
 
 
+# DIR of a `js -C DIR` run (`jail.distrust`).
+jail_dir: Path | None = None
+
+
+def in_jail_dir(path: Path | str) -> bool:
+    """Whether ``path`` is in DIR, by its name or by what it resolves to: a
+    jailed command, of this run or an earlier one, can have written it. The
+    js home is not, also where DIR is a directory above it."""
+    if jail_dir is None:
+        return False
+    named, real, tree = os.path.abspath(path), os.path.realpath(path), f"{jail_dir}/"
+    return ((f"{named}/".startswith(tree) or f"{real}/".startswith(tree))
+            and not any(Path(real).is_relative_to(layer) for layer in _home_layers()))
+
+
 _MARKERS = (ISOLATE_MARKER, f".js/{ISOLATE_MARKER}")
 
 
@@ -519,7 +535,10 @@ def agent_dirs(agent_id: str, roots: tuple[Path, ...] | None = None) -> tuple[Pa
     A top-level directory is an agent unless it only groups nested agents
     (`is_namespace_only`); a nested one needs agent files.
     A directory that cannot be listed is a ValueError, so a lower layer never
-    stands in for it."""
+    stands in for it; one that is, or holds, a link out of the jail is left out
+    (`jail.follows`)."""
+    from . import jail
+
     relative = agent_path(agent_id)
     candidates = tuple(dict.fromkeys(root / relative for root in (agent_roots() if roots is None else roots)))
     selected = None
@@ -528,7 +547,10 @@ def agent_dirs(agent_id: str, roots: tuple[Path, ...] | None = None) -> tuple[Pa
         try:
             if candidate.is_dir():
                 entries = tuple(candidate.iterdir())
-                if agent_files.has_agent_source(entries) or (
+                if not jail.follows(candidate, *(entry for entry in entries
+                                                 if entry.suffix in (".md", ".yaml") and entry.is_symlink())):
+                    found_non_agent = True
+                elif agent_files.has_agent_source(entries) or (
                         AGENT_SEP not in agent_id and not is_namespace_only(candidate, entries)):
                     selected = candidate
                 else:
@@ -891,13 +913,6 @@ def tmp_dir() -> Path:
     return path
 
 
-def kernel_dir(chat: Path | None = None) -> Path:
-    """Where the Python kernels of chat ``chat`` keep their rich output and
-    kernel.log, one directory per kernel; for a run that saves no chat, under
-    the scratch directory."""
-    return Path(chat) / KERNEL_DIR if chat is not None else tmp_root() / KERNEL_DIR
-
-
 def layout_dirs() -> tuple[Path, ...]:
     """The directories `ensure_home()` creates: the skeleton of the layout."""
     return (
@@ -940,7 +955,6 @@ READS_FILE = "reads.json"
 IMAGES_DIR = "images"
 TOOL_RESULTS_DIR = "tool-results"
 COMPACTIONS_DIR = "compactions"
-KERNEL_DIR = "kernel"
 PROBES_DIR = "probes"
 # How a session record names a path inside its own chat (a spilled tool
 # result): `$JS_CHAT/tool-results/...`, the chat's directory when it is read.

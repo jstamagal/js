@@ -77,7 +77,7 @@ class Script:
         if since_user < self.steps and not woke:
             order = []
             if "read" in tools:
-                order.append(("read", {"file_path": self.read_path}))
+                order.append(("read", {"path": self.read_path}))
             if "fs_search" in tools:
                 order.append(("fs_search", {"pattern": "def ", "path": os.path.dirname(self.read_path),
                                             "head_limit": 20}))
@@ -109,7 +109,7 @@ class Script:
             return "The workers are done." if woke else "Started the workers.", None
         text = " ".join(MARKDOWN[i % len(MARKDOWN)] for i in range(self.reply_tokens))
         order = [(name, args) for name, args in (
-            ("read", {"file_path": self.read_path}),
+            ("read", {"path": self.read_path}),
             ("fs_search", {"pattern": "def ", "path": os.path.dirname(self.read_path), "head_limit": 20}),
             ("shell", {"command": "echo hello"})) if name in tools]
         if rounds < self.steps and order:

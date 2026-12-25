@@ -30,11 +30,11 @@ from . import (
     generate_route,
     jailed_git,
     model_client,
+    model_roles,
     paths,
     persona,
     retry,
     routing,
-    setting_layers,
     turn_settings,
 )
 from .cli_options import RunOptions, invocation
@@ -85,19 +85,19 @@ class Verdict:
     note: str = ""   # what the log says besides: a verdict that was not given
 
 
-def settings() -> dict:
-    """The watcher's settings: stock, the home and the environment."""
-    # Not config.run_settings(): the swarm can write its directory's .js/ and .isolate.
-    return setting_layers.collect_settings()
+def settings() -> tuple[dict, tuple[routing.Ask, ...]]:
+    """The watcher's settings, and what they ask of the route: stock, the home
+    and the environment."""
+    # Not config.config_files(): the swarm can write its directory's .js/ and .isolate.
+    return config.layered(paths.home_config_files())
 
 
-def route(model: str, values: dict) -> routing.ModelRoute:
+def route(model: str, values: dict, asks: tuple[routing.Ask, ...]) -> routing.ModelRoute:
     """The watcher's route: ``model`` as `-m` takes it, or an endpoint URL as `-u` does."""
-    if "://" in model:
-        return generate_route.resolve(url=model, explicit_model=None, default_model=None, values=values,
-                                      missing="the watcher's URL names no model")
-    return generate_route.resolve(url=None, explicit_model=model, default_model=None, values=values,
-                                  missing="the watcher needs a model")
+    url = "://" in model
+    return generate_route.resolve(
+        asks=asks, url=model if url else None, explicit_model=None if url else model, default_model=None, values=values,
+        missing="the watcher's URL names no model" if url else "the watcher needs a model")
 
 
 def agent_roots() -> tuple[Path, ...]:
@@ -204,7 +204,7 @@ def look(model: routing.ModelRoute, values: dict, watcher: persona.PromptSpec, s
     """One look: the verdict of the agent ``watcher`` on the digest ``shown``.
     A role in ``model`` goes on to its next entry when a request fails for good."""
     def now() -> routing.ModelRoute:
-        return route(model.asks[-1].model, values) if model.pick is not None else model
+        return generate_route.routed(model.asks, values) if model.pick is not None else model
 
     model = now()
     messages = [ai.system_message(watcher.system), ai.user_message(shown)]
@@ -225,7 +225,8 @@ def look(model: routing.ModelRoute, values: dict, watcher: persona.PromptSpec, s
             except Exception as exc:
                 if routing.after_failure(model.asks, model.pick, exc) is None:
                     raise
-                model = now()
+                before, model = model, now()
+                model_roles.say_moved(before.pick, model)
 
     result = ask()
     if (verdict := verdict_of(result)) is not None:

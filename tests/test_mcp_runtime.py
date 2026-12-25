@@ -876,7 +876,8 @@ def test_mcp_safe_media_is_preserved_and_invalid_media_is_suppressed():
                 "blob": base64.b64encode(b"safe-resource").decode(),
             },
         },
-        {"type": "image", "data": "not base64", "mimeType": "image/png"},
+        {"type": "resource", "resource": {"uri": "file:///empty.txt", "blob": ""}},
+        *({"type": "image", "data": data, "mimeType": "image/png"} for data in (None, "", "not base64")),
     ]
 
     result = mcp_tool_result({"content": safe_blocks})
@@ -886,7 +887,7 @@ def test_mcp_safe_media_is_preserved_and_invalid_media_is_suppressed():
         if isinstance(part, model_client.ai.types.messages.FilePart)
     ]
 
-    assert media == [b"safe-image", b"safe-audio", b"safe-resource"]
+    assert media == [b"safe-image", b"safe-audio", b"safe-resource", b""]
     assert result.blocks[-1]["type"] == "text" and "image" in result.blocks[-1]["text"]
 
 

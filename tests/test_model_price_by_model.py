@@ -132,7 +132,9 @@ def test_opencode_go_flash_fast_costs_what_opencode_go_charges(model, provider, 
 
 def test_glm_costs_what_zai_charges_even_under_a_resellers_maker_word():
     assert _first("zai-glm-5-3", "mistral").input == 1.4
-    assert _first("uncensored/glm-5.3", "cpa").input == 1.4
+    # A login of the shape cliproxyapi is a proxy to other people's hardware.
+    for proxy in ("cpa", "cliproxyapi"):
+        assert _first("uncensored/glm-5.3", proxy).input == 1.4
 
 
 @pytest.mark.parametrize("model,provider", [
