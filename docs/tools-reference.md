@@ -605,10 +605,11 @@ Parameters:
   and 120 for a `wait` when left out.
 - `restart`: end the kernel and start a new one.
 
-A cell still running when the wait is over goes on, and the result ends with
-`HANDLE <id> RUNNING`. `poll` and `wait` return what it printed since the last
-result. A message for the turn ends the wait of `run` and `wait` early, as
-`shell`'s. The kernel runs one cell at a time: `code` sent while one runs is
+A cell still running when the wait of a `run` is over goes on, and the result
+ends with `HANDLE <id> RUNNING`. `poll` and `wait` return what it printed since
+the last result. A `wait` that runs out its `timeout` interrupts the cell and
+keeps what is defined. A message for the turn ends the wait of `run` and `wait`
+early, as `shell`'s, and the cell goes on. The kernel runs one cell at a time: `code` sent while one runs is
 refused, naming that cell. What a thread or a program a cell left behind prints
 between two cells opens the result of the next one.
 

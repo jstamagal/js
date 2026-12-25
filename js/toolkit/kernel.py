@@ -593,10 +593,15 @@ def kernel(
         if action == "interrupt":
             live.interrupt(cell)
             seconds = INTERRUPT_GRACE_S
+    begun = time.monotonic()
     told = live.wait(cell, seconds) if seconds else False
+    if action == "wait" and cell.ended is None and not told and time.monotonic() - begun >= seconds:
+        live.interrupt(cell)
+        live.wait(cell, INTERRUPT_GRACE_S, listens=False)
+        head.append(f"INTERRUPTED after {seconds}s: the wait ran out, and everything defined is still there")
     if cell.ended is None or action != "run":
         head.append(f"cell {cell.id} {'is still running' if cell.ended is None else 'ended'} after {cell.age():.1f}s"
-                    + (": it does not stop, restart=true ends it" if action == "interrupt" and cell.ended is None else ""))
+                    + (": it does not stop, restart=true ends it" if action in ("wait", "interrupt") and cell.ended is None and not told else ""))
     if told:
         head.append(context.stops.message_came)
     return _report(live, cell, context, head)

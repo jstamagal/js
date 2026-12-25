@@ -80,6 +80,21 @@ def test_an_interrupt_ends_a_cell_and_keeps_what_was_defined(ctx, stuck):
     assert "still here" in run(ctx, "print(kept)")
 
 
+def test_a_wait_that_runs_out_interrupts_the_cell_and_leaves_the_namespace_intact(ctx):
+    run(ctx, "def survivor():\n    return 'alive'\n")
+    ctx.kernel_wait_seconds = 1
+    run(ctx, "import time\ntime.sleep(60)")
+
+    started = time.monotonic()
+    result = run(ctx, action="wait", timeout=1)
+    elapsed = time.monotonic() - started
+
+    assert "KeyboardInterrupt" in result
+    assert elapsed < 30
+    assert "survivor" in result
+    assert "'alive'" in run(ctx, "survivor()")
+
+
 def test_a_cell_that_outlives_the_wait_is_come_back_to(ctx):
     begun = run(ctx, "import os, time\nprint('first')\nwhile not os.path.exists('go'): time.sleep(0.01)\nprint('second')",
                 timeout=1)
