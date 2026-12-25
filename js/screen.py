@@ -1,4 +1,4 @@
-"""Three-region screen for the async REPL: scrollback, status bar, input line.
+"""The async REPL's full-screen layout, built around its scrollback and input line.
 
 Output never touches the input line because it is a different window. Every
 `sys.stdout`/`sys.stderr` write during the REPL is marshalled onto the loop and
@@ -701,7 +701,7 @@ class Windows:
 
         def label(view: View) -> frames.Text:
             if view.label_row is None:
-                view.label_row = frames.Text(watched(lambda: self.label(view), f"[{view.number}]", lambda: True),
+                view.label_row = frames.Text(watched(lambda: self.label(view), f"[{view.number}]"),
                                              "class:status")
             return view.label_row
 
@@ -1048,13 +1048,10 @@ def build_app(
     # What each text that changes by itself (a clock, a spinner, a setting)
     # read when the last frame drew it. A frame that only a key in the input
     # line, `_refresh` or a running turn's output asked for reads none of them
-    # again (`_before_render`). With each text goes whether it says how a
-    # running turn goes (a spinner, a count), so that every tick reads it; the
-    # others are read once a second.
-    drawn: dict[tuple[Callable[[], object], Callable[[], bool]], object] = {}
+    # again (`_before_render`).
+    drawn: dict[Callable[[], object], object] = {}
 
-    def _watched(text: Callable[[], object], broken: object = " ",
-                 turns: Callable[[], bool] = lambda: False) -> Callable[[], object]:
+    def _watched(text: Callable[[], object], broken: object = " ") -> Callable[[], object]:
         def read() -> object:
             try:
                 return text()
@@ -1062,19 +1059,16 @@ def build_app(
                 return broken
 
         def draw() -> object:
-            if (read, turns) not in drawn:
-                drawn[read, turns] = read()
-            return drawn[read, turns]
+            if read not in drawn:
+                drawn[read] = read()
+            return drawn[read]
         return draw
 
     def _refresh() -> None:
         """Ask for a frame when one of those texts reads otherwise now. It
         draws what was read here."""
-        at = frame["ticked_at"] = time.monotonic()
-        every = at - frame["read_at"] >= status_bar.TICK_IDLE_S
-        if every:
-            frame["read_at"] = at
-        now = {(text, turns): text() if every or turns() else was for (text, turns), was in drawn.items()}
+        frame["ticked_at"] = time.monotonic()
+        now = {text: text() for text in list(drawn)}
         if now != drawn:
             drawn.update(now)
             frame["read"] = True
@@ -1085,7 +1079,7 @@ def build_app(
     bind_actions(kb, keymap, handlers if handler_factory is None else handler_factory(handlers))
     scrollback.toggle_key = screen_scrollback.fold_key_name(keymap)
 
-    @functools.partial(_watched, turns=lambda: True)
+    @_watched
     def _status_text() -> str:
         columns = _screen_size().columns
         focused = next((pane for pane in panes if get_app().layout.has_focus(pane.window)), None)
@@ -1094,20 +1088,19 @@ def build_app(
             return text_layout.elide(focused.keys(columns), columns)
         return status(columns)
 
-    @functools.partial(_watched, turns=lambda: frame["topbar_turns"])
+    @_watched
     def _topbar_text() -> str:
         line = topbar(_screen_size().columns) if topbar is not None else None
         return line or " "
 
     # What the settings say of a frame: its style sheet, whether it has a top
-    # bar and that says how a turn goes, the editing mode and the redraw cap.
-    frame: dict = {"read_at": 0.0, "ticked_at": 0.0}
+    # bar, the editing mode and the redraw cap.
+    frame: dict = {"ticked_at": 0.0}
 
     def _settings() -> dict:
         cap = float(fset.setting_value("SCREEN_REDRAWS_MAX") or 0)
         return {"sheet": status_bar.status_style_sheet(status_bar.status_style()),
                 "topbar": topbar is not None and status_bar.topbar_format() is not None,
-                "topbar_turns": bool(status_bar.codes(status_bar.topbar_format() or "") & status_bar.TURN_CODES),
                 "editing": EditingMode.VI if editing_mode() == "vi" else EditingMode.EMACS,
                 "interval": 1.0 / cap if cap > 0 else None}
 
@@ -1195,7 +1188,7 @@ def build_app(
         if (frame.pop("asked", False) or erased[0] or focused is not line[0]
                 or typed == line[1] and not read and not grown):
             drawn.clear()
-            frame["read_at"] = frame["ticked_at"] = time.monotonic()
+            frame["ticked_at"] = time.monotonic()
         elif not read:
             return
         frame.update(_frame_settings())

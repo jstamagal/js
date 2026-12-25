@@ -177,8 +177,6 @@ CODES: dict[str, str] = {
     "g": "agent", "s": "session", "u": "keepalive", "h": "cache", "$": "cost", "t": "cap", "e": "effort",
     "k": "editing", "T": "title", "D": "directory",
 }
-# Those that show only while a turn runs, and change as it goes.
-TURN_CODES = {"b", "d", "o"}
 # The codes that start the centred group and the right-aligned one.
 CENTRE, RIGHT = "=", "|"
 # The bar js draws when STATUS_FORMAT is not set: the bar as it was before it.
