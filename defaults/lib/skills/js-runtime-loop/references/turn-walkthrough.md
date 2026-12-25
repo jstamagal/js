@@ -254,7 +254,7 @@ transcript, it is the loop, not the operator.
 
 ## Exit paths
 
-- Normal ends return after `events.end(reason)`.
+- Normal ends return after `events.end_waiting(reason)`.
 - `except BaseException`:
   - cancel the turn's `Approval` (pending decisions are revoked)
   - `sink.close()`
@@ -301,7 +301,7 @@ call of the batch a result, and the loop goes on.
 | REPL | `Turns._take_steer` | `STEER_MODE now`: lines typed mid-turn (joined, skill-expanded, attachments built), plus finished background-task notes |
 | `-p` | `prompt_run` `finished_tasks` (`turn_kwargs.setdefault("steer", ...)`) | finished background-task notes |
 | Subagent (no `steered` flag) | its window's lines, its inbox and its tasks' results, read together by the `steer` of `subagents._run_one_task_async` | lines typed in the subagent's window, messages sent to the worker |
-| Swarm | `swarm` member `steer` | its bus inbox, rendered as one steered message |
+| Swarm | `swarm` member `steer` | its bus inbox, plus the results of its own subagents, as one steered message |
 | ACP | `PromptClient.steer` in the js child (`prompt_run`); the parent's `acp_turn.TurnInput.steer` writes it to the child's stdin | a prompt that arrives within `ACP_STEER_TIMEOUT` after a `cancel` |
 
 `STEER_MODE` values: `now` (default), `batch`, `one`

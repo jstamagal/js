@@ -36,6 +36,7 @@ from . import (
     model_client,
     model_roles,
     output,
+    provider_errors,
     providers,
     request_params,
     result_caps,
@@ -673,7 +674,7 @@ async def _run_turn(cfg: Config, system: str, messages: list[dict], telemetry: T
         telemetry.hooks = event_hooks
         if mcp_host is not None:
             mcp_host.telemetry = telemetry
-            mcp_host.event_sink = events.emit
+            mcp_host.event_sink = events.emit_beside
             # Its servers start under this turn's jail settings.
             mcp_host.tool_context = active_context
         if begun is not None:
@@ -692,7 +693,7 @@ async def _run_turn(cfg: Config, system: str, messages: list[dict], telemetry: T
                           suppress_output=suppress_output)
         budget = TurnBudget(
             cfg, convo, token_state, active_context, telemetry=telemetry, turn_status=turn_status,
-            emit=events.emit, resolve_window=resolve_window,
+            emit=events.emit_waiting, resolve_window=resolve_window,
         )
         limits = CallLimits.from_settings(getattr(cfg, "settings", None))
         caller = ModelCaller(
@@ -754,7 +755,9 @@ async def _run_turn(cfg: Config, system: str, messages: list[dict], telemetry: T
                 and resumes_sent < limits.max_output_resumes
                 and cut_off_by_cap(incomplete_reason, [])
             )
-            if incomplete_reason and not suppress_output and not resuming:
+            kept_back = provider_errors.is_refusal(incomplete_reason) and await events.refused(
+                msgs.RESPONSE_INCOMPLETE.words(reason=incomplete_reason))
+            if incomplete_reason and not kept_back and not suppress_output and not resuming:
                 _notice(telemetry, msgs.RESPONSE_INCOMPLETE, stderr=True, flush=True, reason=incomplete_reason)
             if resuming:
                 resumes_sent += 1
@@ -804,7 +807,9 @@ async def _run_turn(cfg: Config, system: str, messages: list[dict], telemetry: T
                 checkpoint()
         finally:
             if not events.ended:
-                events.end(reason, **detail)
+                if reason == "error":
+                    await events.failed(_turn_exc, to_sink=False)
+                await events.end_waiting(reason, **detail)
         raise
     finally:
         sink.close_reasoning()

@@ -14,6 +14,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **To change in your scripts:** in `--json`, `--stats-json` and `--stats-csv` a number nobody said is `null` (empty in CSV): `cost` without a price, `tok_per_s` of a short reply, tokens a provider did not report.
 
+- **`/on` reacts to certain words and runs several commands.** A quoted pattern after the event picks it by its text (`*` any text, `?` one character), and a `{ }` block in the jsrc holds one command a line, with no semicolons:
+
+  ```text
+  on ^error "*content*filter*" {
+      xecho -b the provider refused that
+      rewind 1
+      say Stop here and tell me what you were about to do.
+  }
+  ```
+
+  When several patterns fit, only the closest runs. `error` now comes for whatever ends a turn, also when a content filter stops the reply, and `^error` keeps back js's own line. A handler that said something waits until a turn has ended well before it runs again, so it cannot go round for ever. A handler's command no longer holds up typing, and Ctrl-C ends it.
+
+- **`/say TEXT` sends your message, `/echo TEXT` prints a line the model does not see**, `/xecho` the same with ircII's flags (`-b` banner, `-w` window, `-e` seconds): typed, in the jsrc and in `/on`.
+
 - **`/rewind` takes the chat back to before your last message**, `/rewind 3` to before the third-last, also past a compaction. The message returns to the input line with its pastes and pictures, to edit and send again. `/rewind tool` drops only the last tool call. The session file keeps everything, files stay as they are, and what stays in the chat is sent as it was, so the provider's cache still holds. It works in a subagent's window, in an editor, and after a failed turn as `/on error rewind 1`.
 
 - **js reads what the server says when a model request fails**, and tries again, goes on to the role's next model, or stops. An empty credit balance on a 400 or a used-up daily limit takes the next model at once; an overloaded server is tried again. One line says it, once: the model, the server's own words and what js does. `js generate` and `js commit` do the same with a role's models. The phrase lists are from Hermes Agent by Nous Research (MIT).
@@ -764,6 +778,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **What you type in a subagent's window stays with that subagent.** When the main agent killed it, your unsent lines landed in what you were typing to the main agent; they come back in the subagent's window. A line typed while the main agent's own message to it waited started a second run that failed without a word. `/model` and `/set EFFORT` typed there reach its next request, also after the window was closed and opened again, and a typed line that fails says why. A subagent's lines no longer land in the middle of the main agent's sentence under `js -p --debug`.
+- **A swarm agent hears its own subagents**: their questions and their results, and those still running when it ends are stopped.
+- **A restarted subagent that has ended is not listed as interrupted again** at every resume.
 - **`just sync` failed on musl Linux because Playwright has no musllinux distribution.** Moved the browser backend to an optional extra, made `just` select it automatically on supported libc targets, and skip only the Playwright integration test when the backend cannot be installed.
 - **Test `test_run_turn_hydrates_tool_context_caps_from_config` assertion was too loose.** The old assertion only checked for `"--- stdout ---\nabc"` in the result; the capped subprocess runner appends a truncation marker that the assertion now also verifies, preventing false passes when the truncation message is absent.
 

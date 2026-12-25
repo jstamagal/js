@@ -4,7 +4,7 @@ js has three separate streams. Keep them apart.
 
 | Stream | What | Consumers |
 |---|---|---|
-| **Turn events** | `events.CANONICAL_EVENT_NAMES`, raised by `turn_stream.TurnEvents.emit` | `on` hooks (`EventHooks`), the `event_sink` callback (`--json-stream`, swarm, bench) |
+| **Turn events** | `events.CANONICAL_EVENT_NAMES`, raised by `turn_stream.TurnEvents.emit_waiting` | `on` hooks (`EventHooks`), the `event_sink` callback (`--json-stream`, swarm, bench) |
 | **Output events** | `output.event(name, ...)` to `output.sink_of(telemetry)`: answer chunks, reasoning, notices, the run line, tool exchanges, `call_stats` | the console / screen, `--json-stream` (reasoning, retry) |
 | **Telemetry records** | `Telemetry.event(kind, **fields)` | `--debug-file` as `FLIGHT {json}` lines; the failures among them in `<chat>/session.jsonl` as `event:` marks; `Telemetry.event_observer` |
 
@@ -38,23 +38,22 @@ before the batch when the reply has text and tool calls.
 | `response` | `_record_assistant`, only when there is text | text, finish_reason[, incomplete_reason] |
 | `tool_call` | `_record_tool_results` | id, name (canonical), arguments (JSON text) |
 | `tool_result` | `_record_tool_results` `finally` | id, name, result |
-| `error` | `ModelCaller._fail` | error, retryable |
-| `turn_end` | `TurnEvents.end` | reason, model, provider_id, + extras (`finish_reason`, `incomplete_reason`, `error`); the sink also gets `usage` |
-| `pre_compact` / `post_compact` | `compaction` via `TurnBudget` (`emit=events.emit`) | phase, forced, focus, model, messages, keep_from / summarized |
-| `mcp_log`, `mcp_progress`, `mcp_resource_updated`, `mcp_server_error`, `mcp_catalog_collision` | `mcp/host.py` (`mcp_host.event_sink = events.emit`) | notification params + server |
+| `error` | `TurnEvents.failed` (`ModelCaller._fail`, the end of `_run_turn`), `TurnEvents.refused` for a reply that ended on `content_filter` or `refusal`; `repl_state.say_failed` for what failed outside a turn | error, retryable, body |
+| `turn_end` | `TurnEvents.end_waiting` | reason, model, provider_id, + extras (`finish_reason`, `incomplete_reason`, `error`); the sink also gets `usage` |
+| `pre_compact` / `post_compact` | `compaction` via `TurnBudget` (`emit=events.emit_waiting`) | phase, forced, focus, model, messages, keep_from / summarized |
+| `mcp_log`, `mcp_progress`, `mcp_resource_updated`, `mcp_server_error`, `mcp_catalog_collision` | `mcp/host.py` (`mcp_host.event_sink = events.emit_beside`) | notification params + server |
 | `input` | REPL `Turns._start` and `Turns._take_steer`, `-p` | text, attachments |
 | `cancel` | REPL `Turns.run_turn`, `-p` | reason="cancelled" |
-| `session_start` / `session_end` | REPL, `-p` (`repl_state.emit_session_event`) | session, agent, model, cwd, messages |
+| `session_start` / `session_end` | REPL, `-p` (`repl_state.session_payload`) | session, agent, model, cwd, messages |
 
-The last three go through `repl_state.emit_repl_event` / `emit_session_event`:
-they reach **hooks only**, not `event_sink`. `usage` is not a canonical event.
+The last three go through `repl_state.emit_repl_event`: they reach **hooks only**, not `event_sink`. `usage` is not a canonical event.
 It reaches only `event_sink`, once per model call (`TurnEvents.on_usage`).
 
 `turn_end` reasons: `stop`, `incomplete`, `error`, `cancelled`.
 
 To add an event, add the name to `CANONICAL_EVENT_NAMES` and emit it through
-the turn's `TurnEvents` (`events.emit(...)`). Then it reaches both hooks and
-sink. `EventHooks.emit` raises ValueError for an unknown name. `TurnEvents.emit`
+the turn's `TurnEvents` (`await events.emit_waiting(...)`). Then it reaches both hooks and
+sink. `EventHooks.emit` raises ValueError for an unknown name. `TurnEvents.emit_waiting`
 calls the sink *before* the hooks, so a misspelled name reaches `event_sink`
 first and only then raises.
 
@@ -63,6 +62,13 @@ first and only then raises.
 - `on <event> <handler>` (jsrc or REPL): `setcmd.on_command` →
   `EventHooks.add`. The event name is normalized (lower case, `-`→`_`). A `^`
   prefix sets `EventHook.suppress`. The same hook twice is stored once.
+- `on <event> "PATTERN" <handler>` runs only when the event's text (`events.PATTERN_TEXT`)
+  fits the wildcard. Of the handlers with a pattern only the best fit runs
+  (`EventHook.rank`: the most characters that are no wildcard, then the alphabet); the
+  same pattern again replaces its handler. Handlers without one all run.
+- A handler may be a `{ }` block (`jsrc_line.read_block`). Whatever reads a jsrc reads it
+  through `jsrc_line.commands_in`, which joins the lines of a block. `EventHooks._answer`
+  gives the dispatcher its commands one by one, in order; one that fails does not stop the rest.
 - `on ^EVENT` keeps back what js prints for the event: `EventHooks.keeps_back(name)`
   asks it of a name in `events.DEFAULT_OUTPUT` (event → output events and messages).
   `console.ConsoleSink.emit` asks once for every output event, through
@@ -72,7 +78,8 @@ first and only then raises.
   What js prints before its event (`events.PRINTED_FIRST`) waits in `EventHooks.hold`
   until the handlers have run. A `^` handler that failed has its error printed by
   `EventHooks.emit`, and gives the output back.
-  Failed and refused calls always show. Other sinks (`--json-stream`) get every event.
+  Failed and refused calls always show. A failed turn's line asks for itself, after the
+  `error` event (`repl_state.say_failed`). Other sinks (`--json-stream`) get every event.
 - Dispatcher: in the REPL (`repl.py` `_event_dispatcher`), a handler is a REPL
   command line, expanded with `setcmd.expand_line`. Outside the REPL
   (`standalone_hooks.table`), only `stands_alone` commands are admitted, `/exec` among them.
@@ -80,7 +87,16 @@ first and only then raises.
   (`HandlerCall`). A handler exception becomes `EventHandlerResult.error`
   (telemetry `event_handler_error`) and never aborts the turn. An event
   emitted by a handler reaches the observers but runs no handler, so a hook
-  cannot loop.
+  cannot loop. One that used `/say` starts a turn, so `EventHooks.spend` sets it
+  aside until a turn ends with `stop` while no handler's message waits (`says_wait`).
+- `emit` keeps its thread until a handler's `exec` has ended, `emit_waiting` leaves the
+  loop free. On the REPL's loop only `emit_waiting` is used, or typing would freeze. Code
+  that cannot await has `TurnEvents.emit_started` (the caller gets what to await: the
+  `stream` event, whose wait `model_client` keeps out of the provider's time limit) and
+  `emit_beside` (nothing waits but `turn_end`: the MCP events).
+- `EventHooks.stop` ends the commands that run: a second Ctrl-C, a quit while a turn is
+  being cancelled, and the first Ctrl-C for those of `session_start` and `error`.
+- A `turn_state` command of a handler runs once the turn has ended (`repl_commands._after_the_turns`).
 - Only `tool_call` (`REFUSABLE_EVENTS`) carries a refusal or a rewrite back
   (see tool-dispatch.md §3).
 - Subagent turns get `events.RefusableOnly(parent_hooks)`, which forwards
@@ -89,7 +105,7 @@ first and only then raises.
 ## event_sink and --json-stream
 
 `run_turn_async(event_sink=fn)` calls `fn(event, payload)` for every
-`TurnEvents.emit`, plus `usage`. Subagent turns never reach it.
+`TurnEvents.emit_waiting`, plus `usage`. Subagent turns never reach it.
 
 `--json-stream` wires `headless.JsonEvents.runtime_event` as the sink and
 writes one JSON object per line, `{..., "type": kind}`:

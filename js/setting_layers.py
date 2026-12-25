@@ -152,7 +152,7 @@ def env_value(spec: SettingSpec, env: Mapping[str, str], missing: Any = None, *,
 # ---------------------------------------------------------------------------
 
 
-# A line of a jsrc file the settings layer does not own: (file, line number, text).
+# A command of a jsrc file the settings layer does not own: (file, line number, text).
 JsrcCommand = tuple[Path, int, str]
 
 
@@ -169,13 +169,13 @@ def apply_jsrc(path: Path, settings: dict, stack: list[Path], warnings: list[str
     Returns why a loaded file stopped, or None."""
 
     try:
-        lines = path.read_text(encoding="utf-8-sig").splitlines()
+        text = path.read_text(encoding="utf-8-sig")
     except (OSError, UnicodeError) as exc:
         return msgs.LOAD_UNREADABLE.said(path=path, error=f"{type(exc).__name__}: {exc}")
     loaded = bool(stack)
     stack.append(path)
     try:
-        for lineno, raw in enumerate(lines, 1):
+        for lineno, raw in jsrc_line.commands_in(text):
             # $NAMEs expand once, before the line is read as any command.
             raw = setcmd.expand_line(raw, settings)
             parsed = jsrc_line.split_command(raw)

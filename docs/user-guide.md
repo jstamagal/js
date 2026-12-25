@@ -354,6 +354,45 @@ Handler text runs through the same table when the event fires. Handler errors
 are captured as event results and debug telemetry instead of aborting the
 turn. Nested event dispatch is skipped while a handler is already running.
 
+A quoted pattern before the command holds it back to the events whose text fits
+it, and a `{ }` block runs several commands, in a jsrc over several lines:
+
+```text
+on turn_end "error*" xecho -b that did not work
+on tool_result "shell*no space left*" {
+    # one command a line; a `;` is only needed between two on one line
+    xecho -b the disk is full
+    say Stop here. I will make room first.
+}
+```
+
+In a pattern `*` is any text and `?` one character, in any case. It is held
+against the line you sent (`input`), the text (`stream`, `response`), the tool's
+name and its arguments or result (`tool_call`, `tool_result`), the reason a turn
+ended and its error (`turn_end`), the error (`error`), the model (`turn_start`,
+`prompt`), the agent, model and directory (`session_start`, `session_end`), the
+server and what it sent (`mcp_*`). When several patterns fit, only the handler
+whose pattern has the most characters that are no wildcard runs, and of equals the
+first in the alphabet, as in EPIC. A handler without a pattern runs every time.
+The same pattern again replaces the handler it had.
+
+In a block `\;`, `\{` and `\}` are the plain characters, a line that starts with
+`#` is a comment, and a block may hold an `on` with a block of its own. A command
+that fails is reported and the next one runs. One that changes the chat itself
+(`rewind`, `compact`, `new`) waits until the turn the event came from has ended, and what
+is said after it waits for that.
+
+A handler that used `/say` does not run again until a turn has ended without an
+error and nothing a handler said still waits, so one that says something about an
+error cannot go round for ever: the second time the error shows.
+
+`/echo TEXT` prints a line the model never sees. `/xecho` is `/echo` with ircII's
+flags: `-b` puts js's banner before the text, `-w WINDOW` prints in that window
+(number or name), `-v` in the one on screen, `-a` in all of them, `-e SECONDS`
+takes the line away after that time, `--` ends the flags. Any other flag is text
+(`xecho -> hi`). `/say TEXT` sends TEXT as your message: typed, from a handler, or
+in a jsrc, which sends it once js is up.
+
 `on ^EVENT command` runs the command and keeps back what js prints for that
 event itself, as `^` does in ircII. `/on` lists the handler with its `^`, and
 `/help on` prints this table:
@@ -366,6 +405,7 @@ event itself, as `^` does in ircII. `/on` lists the handler with its `^`, and
 | `^tool_call` | the row of the call, or the kernel's panel, its result with it |
 | `^tool_result` | the result; the row of the call stays |
 | `^turn_end` | the rule under the turn |
+| `^error` | the lines that say what failed |
 | `^cancel` | the line that says the turn was interrupted |
 | `^session_start` | the opening lines of the REPL; notices and errors stay |
 | `^session_end` | the summary box, the Resume line and the Continue line |
@@ -373,12 +413,26 @@ event itself, as `^` does in ircII. `/on` lists the handler with its `^`, and
 | `^post_compact` | the lines that say what it did |
 
 When a `^` handler fails (an unknown command, an `exec` that exits non-zero), its
-error is printed, `*** on ^response echo hi failed: …`, and what js prints for
+error is printed, `*** on ^response exec false failed: …`, and what js prints for
 that event shows as if the handler were not there. A reply kept back for
 `^response` then comes whole, once it is complete.
 
-`^` changes nothing for `turn_start`, the `mcp_*` events and `error`. An error
-always shows, as do a refused or failed tool call and the reason a compaction
+`error` comes when a request fails for good, for any other failure that ends a
+turn, and when the provider stops a reply itself, as a content filter does: `body`
+then has all the provider sent. This one says something of your own and goes on:
+
+```text
+on ^error "*content*filter*" {
+    xecho -b the provider refused that
+    rewind 1
+    say Stop here and tell me what you were about to do.
+}
+```
+
+An error while js waits to try again is no `error` event yet, and its line shows.
+
+`^` changes nothing for `turn_start` and the `mcp_*` events. A refused or
+failed tool call always shows, and so does the reason a compaction
 was skipped. `^` is about what is printed, not what is done: the line is still
 sent, the tool still runs (exit 2 below refuses it), the history is still
 compacted, and the answer of a `-p` run is still its output. The `--json` and
@@ -412,7 +466,10 @@ tool calls and a kernel cell's `tools.<name>(...)` calls go through the same
 `tool_call` handlers; a subagent's turn fires no other event. Any other status, or running past `EXEC_TIMEOUT`
 seconds (30, 0 for no limit; it is killed with all it runs), prints one `exec:`
 line and queues nothing. A handler's command holds up the event that ran it
-until the shell exits; what it starts in the background (`cmd &`) keeps
+until the shell exits, and typing goes on meanwhile. Ctrl-C ends the command with
+the turn; for one that runs because the turn was stopped, press it again. A
+handler of `session_start` or `error` loses its command alone: your waiting line
+goes out, and js's own error line shows. What it starts in the background (`cmd &`) keeps
 running, and its output is read for a moment after the shell exits and then
 dropped. `EXEC_OUTPUT_MAX` caps what is kept of each stream. What a
 handler queues during a turn reaches the model with the next user message.
@@ -423,7 +480,7 @@ the host, outside the jail, with js's own environment.
 files they `load`) too, on the same events in the same order: `session_start`,
 `input`, the turn's events, `pre_compact`/`post_compact`, `session_end`. They
 replay nothing else of the jsrc, so only a handler whose command stands alone
-runs there: `exec`, `name` and `stats`
+runs there: `echo`, `xecho`, `exec`, `name` and `stats`
 (`stands_alone` on the command's row in `COMMANDS`). A handler whose command
 needs the REPL (`set`, `model`, `fset`, `alias`, `cd`, an alias name, ...) is
 reported once on stderr when it registers and never runs. A handler's output
@@ -564,8 +621,9 @@ to the width. A note is a post (`post`), a question (`ask`), an observer flag
 after 4m12s: …`). The row goes once the subagent has ended and the main agent
 has its result. The panel shows the `BOARD_LINES_MAX` subagents heard from last
 (default 4, at most a quarter of the screen); `/set BOARD_LINES_MAX 0` hides
-it. It reads the board's log, so the agent still gets every message. Its
-colours are `/fset COLOR_BOARD_TEXT` (white) and `/fset COLOR_BOARD_BACKGROUND`
+it. It reads the board's log, so the agent still gets every message. A question
+of a subagent you started with a line of your own shows there too: answer it in
+its window, or let the main agent send to it. Its colours are `/fset COLOR_BOARD_TEXT` (white) and `/fset COLOR_BOARD_BACKGROUND`
 (teal); `/fset BOARD_PANEL_LINE` is the row's format.
 
 Each turn ends with a line across the scrollback, drawn when the turn is done,
@@ -603,7 +661,12 @@ as well. `never` leaves it until you clear it. A named window stays in every
 mode. A closed window is still there to read: `/window closed` lists the
 closed windows, newest first, with each agent's session file, and
 `/window reopen N` opens one again with its output; a line typed there goes
-on with its agent. As many closed windows are kept as `WINDOW_MAX`.
+on with its agent. `/agents` lists that run with a handle of its own, and it waits
+for a slot like any other (`SUBAGENT_WORKERS_MAX`). Stop it before it started
+(`/agents stop`, Ctrl-C) and the lines come back to your input, from another
+window once you are back in that one. `/set EFFORT`
+typed in the window holds for its conversation too, from the next turn on. As
+many closed windows are kept as `WINDOW_MAX`.
 `/window kill_finished` clears every ended window now, on screen or not.
 
 `/window` is ircII's: a chain of ops run in order on the current window,
