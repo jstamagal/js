@@ -883,7 +883,7 @@ def test_only_explicit_set_lines_reach_the_set_layer(monkeypatch, tmp_path):
     sent: list = []
 
     def run_turn_stub(turn_cfg, *args, **kwargs):
-        sent.append(kwargs["sampling"].temperature)
+        sent.append(login_defaults.sampling(turn_cfg).temperature)
         if len(sent) == 1:
             # An `on turn_end set -TEMPERATURE` handler, run inside the turn.
             assert repl_settings_commands.cmd_set("-TEMPERATURE", live["state"], cfg) is None

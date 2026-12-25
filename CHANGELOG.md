@@ -64,7 +64,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - A file keeps its line endings and its BOM. A text file named `.png` or `.db` reads as text.
   - Gone: `FILE_REQUIRE_READ`, `READ_BYTES_MAX`, `READ_DEDUPLICATE`, `WRITE_REQUIRE_OVERWRITE`, `HELD_WRITE_MIN` and `HELD_TTL`, with byte ranges, `append`, `replace_all`, `expected_hash` and held content.
 - **js's Rust parts are in `tools/bin` with its other tools**, each under the name of its source, so installs beside each other run their own. When one is missing, js says what to run. A wheel carries them.
-- **`grok_search` works through any login that lists `GROK_SEARCH_MODEL`**, not only one named `cpa`; when none does, js says so once as it starts. The setting is unset in stock, and the tool is off then. xAI's own paid API is asked only for a model you write as `xai/MODEL`. When that is the only login you have for it, the line at the start says so: `xAI's own API is asked only for a model written xai/MODEL`. Its errors name what broke: the proxy, the Grok login or the model.
+- **`grok_search` works through any login that lists `GROK_SEARCH_MODEL`**, not only one named `cpa`; when none does, js says so once as it starts. The model is `grok-4.7`, so with a login that lists it there is nothing to set. xAI's own paid API is asked only for a model you write as `xai/MODEL`. When that is the only login you have for it, the line at the start says so: `xAI's own API is asked only for a model written xai/MODEL`. Its errors name what broke: the proxy, the Grok login or the model.
 - **`docs_search` is now `context7`**: change it in your agent.yaml files. It finds a library by its whole id too, like `vercel/next.js`.
 - **`terminal_session` and `terminal_snapshot` are now one tool, `ptyd`**: change them in your agent.yaml files.
   - Its screenshots are beside the session's recording, so two agents' sessions of one name no longer share files.
@@ -189,7 +189,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **When a model fails for good, js goes on with the next one of its role**: at once when it has no credit, no valid key or does not exist, else after the retries, in the main chat and in subagents too. One line says what failed, why, and what runs now, and the role stays there for the rest of the run.
 
-- **To change in your settings:** a list as a role's value (`"tiny": [a, b]`) is refused; write `{"model": a, "fallback": [b]}`. `GROK_SEARCH_MODEL` has no stock value, and without one `grok_search` is off. `js --commit` runs on the role `commit`, else `smol`, else `default`. `js auth login --non-interactive` sets a default model only with `--default-model`.
+- **To change in your settings:** a list as a role's value (`"tiny": [a, b]`) is refused; write `{"model": a, "fallback": [b]}`. An empty `GROK_SEARCH_MODEL` turns `grok_search` off. `js --commit` runs on the role `commit`, else `smol`, else `default`. `js auth login --non-interactive` sets a default model only with `--default-model`.
 
 - **What Claude says before a tool call is shown.** Newer models send a longer remark as a thinking block that sums it up, and js took it for reasoning: with reasoning hidden, minutes went by without a word. It is the agent's own words now, in place, on the screen, in subagent windows, in `js -p` (on stderr) and `--json-stream`, in `session.txt`, for `/copy` and in a resumed chat, and still goes back to the provider as it came.
 

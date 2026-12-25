@@ -94,5 +94,5 @@ def matches(test_or_case: str, patterns: list[str]) -> bool:
     return False
 
 
-# Names the spec uses for a group of tests.
+# Names docs/jsmark.md uses for a group of tests.
 ALIASES = {"repl.folding": "repl.fold-*"}

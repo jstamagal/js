@@ -153,16 +153,21 @@ def notice(message: Any, /, *, stderr: bool = True, flush: bool = True, **fields
     emit(event("notice", message=message, fields=fields, stderr=stderr, flush=flush))
 
 
-_failed_places: set[str] = set()
-_failed_places_lock = threading.Lock()
+# What `notice_once` has told, and the message and fields it told it in.
+noticed: dict[str, tuple[Any, dict[str, Any]]] = {}
+_noticed_lock = threading.Lock()
+
+
+def notice_once(what: str, message: Any, /, **fields: Any) -> None:
+    with _noticed_lock:
+        if what in noticed:
+            return
+        noticed[what] = message, fields
+    notice(message, **fields)
 
 
 def failed_once(where: str, exc: BaseException) -> None:
-    with _failed_places_lock:
-        if where in _failed_places:
-            return
-        _failed_places.add(where)
-    notice(msgs.FAILED_WARN, error=f"{where}: {type(exc).__name__}: {exc}")
+    notice_once(where, msgs.FAILED_WARN, error=f"{where}: {type(exc).__name__}: {exc}")
 
 
 class _Unbroken:

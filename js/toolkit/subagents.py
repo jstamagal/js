@@ -235,7 +235,6 @@ def kept_system_prompt(session_file: Path, system: str, source: str) -> str:
 def _child_context(parent: ToolContext, registry: Any, agent: str) -> ToolContext:
     # A subagent has the parent's per-turn settings, which it keeps while it runs, and a kernel of its own.
     child = ToolContext(cwd=parent.cwd, model=parent.model, **_turn_settings.inherit(parent))
-    child.subagent_worker = parent.subagent_worker
     child.tool_registry = registry
     child.tool_ceiling = parent.tool_ceiling
     child.agent_id = agent
@@ -631,7 +630,6 @@ async def _run_one_task_async(
         turn_kwargs = {
             "trace": window is not None,
             "suppress_output": window is None,
-            "sampling": login_defaults.sampling(cfg),
             "event_hooks": (None if parent_context.tool_call_hooks is None
                             else RefusableOnly(parent_context.tool_call_hooks)),
             "approve": parent_context.tool_approval,
@@ -675,7 +673,7 @@ async def _run_one_task_async(
 
     if outcome == "ok" and announced and observer.wanted(cfg, agent_id.removeprefix(NAMESPACE + paths.AGENT_SEP)):
         # Its chat is let go: the observer reads it in the background.
-        observer.observe(seat, worker.job.owner, chat, turn_kwargs["sampling"])
+        observer.observe(seat, worker.job.owner, chat)
     # Its result ends with a digest of what js posted for it, its last changes included.
     board_watch.unwatch(seat)
     text = _result_text(parent_context, total, "" if error else answer or "(no final response)",
@@ -843,7 +841,6 @@ def _prepare_fan_out(
         except ValueError as exc:
             raise task_jobs.Refused(f"ERROR: {exc}") from exc
 
-    worker = context.subagent_worker or _run_one_task_async
     # With no chat to file it under, the run is a chat of its own, kind `task`.
     parent_cfg = context.config or config.from_env(save_session=True, chat_kind="task")
     # The roots the child loads from (`agent_prompt_config`); a config that
@@ -866,8 +863,8 @@ def _prepare_fan_out(
         node.queue()
         async with subagent_gate.slot(limit):
             node.begin()
-            return await worker(idx, len(labelled), item, context, parent_cfg, full_registry, agent_id, session_id,
-                                model, **more)
+            return await _run_one_task_async(idx, len(labelled), item, context, parent_cfg, full_registry, agent_id,
+                                             session_id, model, **more)
 
     return _Run(agent_id, list(enumerate((item for item, _label in labelled), 1)),
                 [label for _item, label in labelled], start)

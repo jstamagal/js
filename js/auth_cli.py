@@ -230,7 +230,7 @@ def list_main(argv: list[str]) -> int:
     for name, login in sorted(saved.items()):
         rows.append((name + (msgs.AUTH_LIST_DEFAULT_MARK.words() if name == default else ""),
                      _shape_of(login), login.provider_base_url or msgs.BUILTIN_VALUE.words(),
-                     _key_shown(login, always=True), str(len(cache.get(name, [])))))
+                     logins.shown_key(login), str(len(cache.get(name, [])))))
     widths = [max(len(row[i]) for row in rows) for i in range(len(rows[0]))]
     for row in rows:
         print("  ".join(cell.ljust(width) for cell, width in zip(row, widths)).rstrip())
@@ -241,13 +241,17 @@ def list_main(argv: list[str]) -> int:
     return 0
 
 
-def _login_json(provider_id: str, login: logins.Login) -> dict:
+def _hides_keys() -> bool:
     from . import paranoid
 
+    return paranoid.masks(paranoid.mode())
+
+
+def _login_json(provider_id: str, login: logins.Login) -> dict:
     item = asdict(login)
     item["provider_id"] = provider_id
     item["has_api_key"] = bool(item.get("provider_api_key"))
-    if paranoid.masks(paranoid.mode()):
+    if _hides_keys():
         item["provider_api_key"] = None
         item["provider_headers"] = {}
     item["api_key_link"] = item.pop("provider_api_key_link")
@@ -311,17 +315,6 @@ def _shown(path: Path) -> str:
     return settings_file.shown(path)
 
 
-def _key_shown(login: Any, *, always: bool = False) -> str:
-    from . import paranoid
-
-    if login.provider_api_key_link:
-        return login.provider_api_key_link
-    key = login.provider_api_key
-    if not key:
-        return msgs.NONE_VALUE.words()
-    return logins.mask_key(key, always or paranoid.masks(paranoid.mode()))
-
-
 def _shape_of(login: Any) -> str:
     return login.shape_provider_id or login.sdk_provider_id or login.provider_id
 
@@ -343,11 +336,9 @@ class _Asker:
         return self.ask(prompt, default=default, secret=secret)
 
     def ask(self, prompt: str, *, default: str = "", secret: bool = False) -> str:
-        from . import paranoid
-
         label = f"{prompt} [{default}]: " if default else f"{prompt}: "
         try:
-            hidden = secret and paranoid.masks(paranoid.mode())
+            hidden = secret and _hides_keys()
             value = (getpass if hidden else input)(label)
         except (EOFError, KeyboardInterrupt):
             print()
@@ -692,7 +683,7 @@ def _save(login: Any, to_cache: list[str] | None, metadata: dict, out: _Out) -> 
         raise _Failed(msgs.LOGIN_NOT_SAVED.said(error=exc)) from exc
     out.result.update(saved=True, saved_to=str(logins.login_path()))
     out.say(msgs.AUTH_SAVED, name=name, path=_shown(logins.login_path()), shape=_shape_of(login),
-            url=login.provider_base_url or msgs.BUILTIN_VALUE.words(), key=_key_shown(login))
+            url=login.provider_base_url or msgs.BUILTIN_VALUE.words(), key=logins.shown_key(login, _hides_keys()))
     if login.provider_headers:
         out.say(msgs.AUTH_HEADERS, headers=", ".join(login.provider_headers))
     if out.result["fetch"].get("ok") is False:
@@ -747,7 +738,7 @@ def _login(args: argparse.Namespace, out: _Out, *, models: bool) -> int:
     login, provider = _build_login(args, target, ask, out)
     name = login.provider_id
     out.result.update(name=name, provider=_shape_of(login), base_url=login.provider_base_url,
-                      api_key=_key_shown(login), headers=sorted(login.provider_headers))
+                      api_key=logins.shown_key(login, _hides_keys()), headers=sorted(login.provider_headers))
 
     failures: list[msgs.Said] = []
     previous = logins.load_model_cache().get(name)

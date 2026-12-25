@@ -421,6 +421,6 @@ async def maybe_auto_compact_async(
     return out
 
 
-def compact_hooks(state: ReplState, cfg: Config) -> dict:
+def compact_hooks(state: ReplState) -> dict:
     hook_table = state.events
     return {"emit": printing(None if hook_table is None else hook_table.emit_waiting)}

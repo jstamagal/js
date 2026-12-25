@@ -324,7 +324,6 @@ def write_revision(
     *,
     model: str = "",
     note: str = "",
-    scope: str = "",
     layer: Layer | None = None,
 ) -> str:
     if not _SAFE_NAME.match(name):
@@ -340,7 +339,7 @@ def write_revision(
     if not any(isinstance(node, definitions) and node.name == name for node in tree.body):
         return f"ERROR: source must define a top-level function or class named {name!r}"
 
-    layer = layer or save_layer(cwd, scope, name)
+    layer = layer or save_layer(cwd, name=name)
     if isinstance(layer, str):
         return layer
     if not _jail_writes(layer):

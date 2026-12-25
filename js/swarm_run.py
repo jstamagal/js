@@ -241,9 +241,8 @@ class Runner:
     waits, still taking ``restart``, until told to finish (`heard`), its
     launcher is gone (end of file) or it is signalled."""
 
-    def __init__(self, root: Path, specs: list[AgentSpec], slots: int | None, out: TextIO, *, configure=None,
+    def __init__(self, root: Path, specs: list[AgentSpec], slots: int | None, out: TextIO, *,
                  control: int | None = None) -> None:
-        self.configure = configure
         # The swarm run's directory in the sessions, taken at the first start.
         self.chat: Path | None = None
         self.control = control
@@ -481,12 +480,9 @@ class Runner:
             context.seat = agent
             # A question from a subagent it waits on ends the wait, as in a subagent.
             context.stops.message_waits = lambda: board.urgent(agent)
-            if self.configure is None:
-                if self.chat is None:
-                    self.chat = swarm_chat(self.root)
-                settled = _configure(spec, self.chat)
-            else:
-                settled = self.configure(spec)
+            if self.chat is None:
+                self.chat = swarm_chat(self.root)
+            settled = _configure(spec, self.chat)
             cfg, system = settled.config, settled.system
             if spec.tools is not None:
                 # Every turn on this context, and every subagent it starts,
@@ -593,13 +589,13 @@ def _bus_and_agents(raw: dict) -> tuple[Path, list[AgentSpec]]:
     return root, agents
 
 
-def run(path: str | os.PathLike[str], out: TextIO | None = None, *, configure=None, slots: int | None = None) -> int:
+def run(path: str | os.PathLike[str], out: TextIO | None = None, *, slots: int | None = None) -> int:
     raw = _read_spec(path)
     root, agents = _bus_and_agents(raw)
     control, spec_slots = raw.get("control"), raw.get("slots")
     if slots is None and spec_slots is not None:
         slots = int(spec_slots)
-    runner = Runner(root, agents, slots, out or sys.stdout, configure=configure,
+    runner = Runner(root, agents, slots, out or sys.stdout,
                     control=None if control is None else int(control))
     return owning_loop.run_owning_loop(runner.run())
 

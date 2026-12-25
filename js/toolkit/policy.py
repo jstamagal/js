@@ -400,7 +400,6 @@ def warn_unmatched(tools: Sequence[Tool], rules: Sequence[Rule]) -> None:
 class Selection:
     eager: frozenset[str]
     lazy: frozenset[str]
-    decisions: tuple[Decision, ...]
     mcp: McpReach = McpReach()
 
 
@@ -420,7 +419,6 @@ def select(
     return Selection(
         eager=frozenset(d.tool.name for d in decisions if d.modifier == "eager"),
         lazy=frozenset(d.tool.name for d in decisions if d.modifier == "lazy"),
-        decisions=decisions,
         mcp=McpReach(rules, frozenset(tool.name.lower() for tool in tools)),
     )
 

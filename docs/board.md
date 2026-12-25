@@ -1,8 +1,7 @@
 # The agent board
 
 Every agent js runs has a seat on one bus, and every subagent's board is what
-it and js post there while it works (`js/board.py`). The spec is
-`docs/specs/agent-board.md`.
+it and js post there while it works (`js/board.py`).
 
 ## Seats
 

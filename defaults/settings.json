@@ -389,8 +389,8 @@
       "SERPER_API_KEY": "",
       "_CONTEXT7_API_KEY": "Key for context7. Empty = the CONTEXT7_API_KEY environment variable, else the keyless rate limit.",
       "CONTEXT7_API_KEY": "",
-      "_GROK_SEARCH_MODEL": "The Grok model grok_search asks, on any login that lists it, or a role that names one. xAI's own paid API is asked only for a model written xai/MODEL. Unset, or with no such login: agents get no grok_search.",
-      "GROK_SEARCH_MODEL": null,
+      "_GROK_SEARCH_MODEL": "The Grok model grok_search asks, on any login that lists it, or a role that names one. xAI's own paid API is asked only for a model written xai/MODEL. Empty, or with no such login: agents get no grok_search.",
+      "GROK_SEARCH_MODEL": "grok-4.7",
       "_GROK_SEARCH_TIMEOUT": "grok_search request timeout in seconds. A deep question can run many minutes of server-side searches.",
       "GROK_SEARCH_TIMEOUT": 900,
       "_TYPESAFE_API_KEY": "Key for jev. Empty = the TYPESAFE_API_KEY environment variable.",
@@ -420,7 +420,7 @@
       "_comment": "Tools agents save for later.",
       "_TOOLBOX_REQUIRE_BOUND_NAMES": "on: a toolbox tool that uses an unbound name is refused.",
       "TOOLBOX_REQUIRE_BOUND_NAMES": true,
-      "_TOOLBOX_SEED_EXAMPLES": "on: listing or loading the toolbox first adds the shipped example tools.",
+      "_TOOLBOX_SEED_EXAMPLES": "on: the first list or load of the toolbox copies the shipped example tools into it, once each; a deleted one stays deleted.",
       "TOOLBOX_SEED_EXAMPLES": true
     },
     "inline": {

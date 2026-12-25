@@ -306,7 +306,6 @@ remove
 edit
 shell
 fetch
-plan
 skill
 task
 ```
@@ -520,19 +519,3 @@ A command still running when the call returns hands back its output so far
 and a `[still running after Ns: handle N, pid P. …]` line. Each poll or wait
 reports the output since the last report, cut the same way, with byte offsets
 that count from the start of the output.
-
-## Porting Rules
-
-For another Python project, the behavior to preserve is:
-
-- canonical names only in the public registry
-- descriptions as contract text
-- `agent.yaml` tool selection
-- `Tool` plus `ToolContext` separation
-- what the model has read, kept in the context
-- edit behavior: exact match first, then the normalised one
-- `SHELL_PROGRAM` shell execution
-- task parallelism and child context isolation
-- model-facing aliases from the agent, tool mode and model profile
-- canonical persisted history
-- capped tool results and shell output

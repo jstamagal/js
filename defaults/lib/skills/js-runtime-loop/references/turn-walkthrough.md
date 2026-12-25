@@ -34,7 +34,7 @@ exact. Line numbers are left out on purpose because they drift.
 
 `run_assembly.settle(cfg, ...)` produces the `SettledRun` that `-p`, the REPL,
 `js --bench` and swarm start from. `SettledRun.turn_kwargs()` gives the
-`run_turn_async` keyword arguments: `tool_registry`, `sampling`, and
+`run_turn_async` keyword arguments: `tool_registry` and
 `reasoning_effort_override` when an effort is named. The model and its route
 are the ones in `cfg`; to run a turn on another model, route the config first
 (`run_assembly.route`).
@@ -46,7 +46,7 @@ async def run_turn_async(cfg, system, messages, telemetry,
     trace=True,
     reasoning_effort_override=_UNSET, max_output_override=_UNSET,
     tool_registry=None, tool_context=None, suppress_output=False,
-    sampling=None, call_stats=None, event_hooks=None, mcp_host=None,
+    call_stats=None, event_hooks=None, mcp_host=None,
     steer=None, event_sink=None, approve=None,
     *, skill_catalog=None, checkpoint=None) -> None
 ```
@@ -74,7 +74,7 @@ async def run_turn_async(cfg, system, messages, telemetry,
 
 ## Setup, before the first model call
 
-1. `sampling` defaults to `login_defaults.sampling(cfg)`.
+1. The sampling is `login_defaults.sampling(cfg)`.
 2. `cfg = login_defaults.for_turn(cfg)` applies the saved login defaults of
    cfg's model.
 3. `settings.bind_live_settings(cfg.settings)`: what `settings.live_value` reads in this turn.
@@ -187,7 +187,7 @@ forced) or the window is unknown. It emits a `context_budget` record. When
    (`COMPACTION_KEEP_RECENT_TOKENS`, halved for each overflow round when forced).
 
 Every rewrite calls `_rewritten()`: token state reset, `convo.rebuild()`,
-`context.compacted_during_turn = True`, cache marked broken. Between-turn
+cache marked broken. Between-turn
 compaction is not done here. That is `Conversation.maybe_compact` /
 `conversation.maybe_auto_compact_async` after the turn.
 
