@@ -317,13 +317,14 @@ class _Below(str):
 
 
 @contextlib.contextmanager
-def one_layer(settings: dict) -> Iterator[None]:
+def one_layer(settings: dict, whole: bool = False) -> Iterator[None]:
     """The body lays one layer over ``settings``. A key belongs to the endpoint
     it was set with, so a layer that names another provider than the layers
     below it does not take their URL or key, and one that names another URL
     gets ENDPOINT_DEFAULT_KEY in place of their key, as a -u URL without a key
     does: no login's or environment's key follows it there. A key set with
-    neither is the general one and stays."""
+    neither is the general one and stays. A layer that is a -u URL (``whole``)
+    gets ENDPOINT_DEFAULT_KEY when there is no key at all."""
     provider, url = settings.get("PROVIDER"), settings.get("BASE_URL")
     settings.update({key: _Below(settings[key]) for key in ("BASE_URL", "API_KEY") if settings.get(key)})
     try:
@@ -341,6 +342,8 @@ def one_layer(settings: dict) -> Iterator[None]:
                 settings["API_KEY"] = knob(settings, "ENDPOINT_DEFAULT_KEY")
             else:
                 del settings["API_KEY"]
+        if whole and not settings.get("API_KEY"):
+            settings["API_KEY"] = knob(settings, "ENDPOINT_DEFAULT_KEY")
 
 
 @contextlib.contextmanager
@@ -354,7 +357,7 @@ def asking(settings: dict, asks: list[routing.Ask] | None, source: str = "config
     the `.env` files up to this one say of the route, also what a nearer one or
     the environment overrides: the layer's key is for the server they lead to.
     ``settings`` themselves keep a value from below as `one_layer` says."""
-    with one_layer(settings):
+    with one_layer(settings, whole):
         if asks is None:
             yield
             return
@@ -401,7 +404,7 @@ def jsrc_commands(paths: list[Path]) -> list[JsrcCommand]:
 # The layers each list of config files was last collected with, to collect it
 # again (`collect_again`) or to lay over a config layer the REPL ran
 # (`over_jsrc_layer`).
-_COLLECTED: dict[tuple[Path, ...], tuple[Mapping[str, str] | None, tuple[str, ...]]] = {}
+_COLLECTED: dict[tuple[Path, ...], tuple[Mapping[str, str] | None, tuple[str, ...], bool]] = {}
 
 
 def collect_files(paths: list[Path], warnings: list[str] | None = None,
@@ -419,24 +422,26 @@ def collect_files(paths: list[Path], warnings: list[str] | None = None,
 
 
 def overlay(settings: dict, paths: list[Path], env: Mapping[str, str] | None = None,
-            extras: Iterable[str] | None = None, asks: list[routing.Ask] | None = None) -> dict:
+            extras: Iterable[str] | None = None, asks: list[routing.Ask] | None = None, *, whole: bool = False) -> dict:
     """Lay the environment, then the --extra arguments, over ``settings``,
-    what the config files ``paths`` gave; and remember both for ``paths``."""
+    what the config files ``paths`` gave; and remember both for ``paths``.
+    ``whole``: a -u URL is among the arguments."""
     extras = tuple(extras or ())
     apply_env_overrides(settings, env, asks)
-    with asking(settings, asks, "flag"):
+    with asking(settings, asks, "flag", whole=whole):
         apply_cli_extras(settings, extras)
-    _COLLECTED[tuple(paths)] = (env, extras)
+    _COLLECTED[tuple(paths)] = (env, extras, whole)
     return settings
 
 
 def collect_settings(config_paths: list[Path] | None = None, env: Mapping[str, str] | None = None,
-                     extras: Iterable[str] | None = None, asks: list[routing.Ask] | None = None) -> dict:
+                     extras: Iterable[str] | None = None, asks: list[routing.Ask] | None = None, *,
+                     whole: bool = False) -> dict:
     """Run precedence: defaults/settings.json < config files (in order) < env
     < CLI extras. ``config_paths`` defaults to the home's ``settings.json``
     and ``jsrc``; a run passes every layer's (`js.config.config_files`)."""
     paths = config_paths if config_paths is not None else _paths.home_config_files()
-    return overlay(collect_files(paths, asks=asks), paths, env, extras, asks)
+    return overlay(collect_files(paths, asks=asks), paths, env, extras, asks, whole=whole)
 
 
 def collect_again(paths: list[Path], asks: list[routing.Ask] | None = None) -> dict:
@@ -449,5 +454,5 @@ def collect_again(paths: list[Path], asks: list[routing.Ask] | None = None) -> d
 def over_jsrc_layer(paths: list[Path], layer: dict, asks: list[routing.Ask] | None = None) -> dict:
     """``layer``, the settings the config files ``paths`` set, under the env and
     CLI layers they were last collected with."""
-    env, extras = _COLLECTED.get(tuple(paths), ({}, ()))
-    return overlay(copy.deepcopy(layer), paths, env, extras, asks)
+    env, extras, whole = _COLLECTED.get(tuple(paths), ({}, (), False))
+    return overlay(copy.deepcopy(layer), paths, env, extras, asks, whole=whole)
