@@ -213,6 +213,30 @@ def test_a_question_says_what_it_does_not_show(tmp_path, monkeypatch, browser):
             tab.get_by_text("Done.", exact=True).wait_for()
 
 
+def test_back_closes_the_sheet_then_goes_to_the_chat_before(tmp_path, monkeypatch, browser):
+    with model_server(lambda body, _: ({"content": "Yes."}, "stop")) as (base_url, _requests):
+        workspace = _workspace(tmp_path, monkeypatch, base_url)
+        with _web(workspace, monkeypatch) as (_, page):
+            tab = browser.new_page(viewport={"width": 390, "height": 800})
+            tab.goto(page.base)
+            chats, title = tab.get_by_role("navigation", name="Chats"), tab.locator(".head")
+            box = tab.locator("textarea[aria-label=Message]")
+            box.fill("the first")
+            box.press("Enter")
+            tab.get_by_text("Yes.", exact=True).wait_for()
+            tab.get_by_role("button", name="chats").click()
+            chats.wait_for()
+            tab.go_back()
+            chats.wait_for(state="hidden")
+            title.get_by_text("the first").wait_for()
+            tab.get_by_role("button", name="chats").click()
+            chats.get_by_role("button", name="new").click()
+            tab.keyboard.type(f"{workspace}\n")
+            title.get_by_text("new chat").wait_for()
+            tab.go_back()
+            title.get_by_text("the first").wait_for()
+
+
 def test_hostile_text_stays_text(tmp_path, monkeypatch, browser):
     replies = _script(({"content": f"# {HOSTILE}\n\n{HOSTILE}\n\n- {HOSTILE}\n\n|a|\n|-|\n|{HOSTILE}|\n\n```html\n{HOSTILE}\n```\n"}, "stop"))
     with model_server(replies) as (base_url, _requests):

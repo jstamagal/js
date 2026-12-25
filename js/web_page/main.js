@@ -466,6 +466,25 @@ async function goTo(id) {
   }
   watch();
 }
+// Back closes what lies over the page on a phone, then goes to the chat before
+let returning = false;
+function trail(over) {
+  const at = history.state, now = { chat: S.chat, over };
+  if (returning || !S.chat || at?.chat === S.chat && at.over === over) return;
+  if (at?.over && !over && at.chat === S.chat) {
+    returning = true;
+    history.back();
+  } else if (!at || at.over || !chats.map.has(at.chat)) history.replaceState(now, '');
+  else history.pushState(now, '');
+}
+addEventListener('popstate', ({ state }) => {
+  if (!returning) {
+    if (thin.matches) S.sheet = S.menu = '';
+    if (state && !state.over && state.chat !== S.chat) goTo(state.chat);
+  }
+  returning = false;
+  paint();
+});
 async function fresh(cwd = S.cwd) {
   const empty = [...chats.map.values()].find((c) =>
     c.blank && c.open && !c.items.length && !c.of && c.cwd === cwd && !c.turns.size
@@ -793,6 +812,7 @@ function draw() {
     ]);
   }
   away.hidden = !(phone && (S.sheet || S.menu));
+  trail(!away.hidden);
   root.dataset.sheet = phone && S.sheet ? 'yes' : 'no';
   drawCommands(h);
   stage.sync();
