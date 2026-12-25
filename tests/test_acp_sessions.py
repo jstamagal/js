@@ -204,6 +204,10 @@ def test_a_prompt_to_a_chat_another_js_has_open_is_answered_in_a_copy(tmp_path, 
             other = _hold(chat)
             try:
                 await agent.prompt(session, _said("second"))
+                # js's own page puts the words back in its box
+                await agent.initialize(1, acp.ClientCapabilities.model_validate({"_meta": {"js": True}}))
+                with pytest.raises(RequestError):
+                    await agent.prompt(session, _said("third"))
             finally:
                 _release(other)
             assert (chat / "session.jsonl").read_bytes() == before
@@ -212,6 +216,7 @@ def test_a_prompt_to_a_chat_another_js_has_open_is_answered_in_a_copy(tmp_path, 
 
         said, line = asyncio.run(run())
     assert f"{line}\n\nReply" in said
+    assert len(requests) == 2
     assert "Reply 0." in str(requests[1][1]["messages"])
 
 

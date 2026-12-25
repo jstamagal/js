@@ -446,9 +446,8 @@ class Agent:
                             **kwargs: Any) -> acp.ListSessionsResponse:
         """The saved chats. A client that asked for js's `_meta` is told which
         are open in a js elsewhere, and can search them (`_meta.js.query`)."""
-        if "js" not in self.shows:
-            return await asyncio.to_thread(acp_sessions.listed, cwd, cursor)
-        return await asyncio.to_thread(acp_sessions.listed, cwd, cursor, (kwargs.get("js") or {}).get("query") or "", True)
+        js = "js" in self.shows
+        return await asyncio.to_thread(acp_sessions.listed, cwd, cursor, js and (kwargs.get("js") or {}).get("query"), js)
 
     async def close_session(self, session_id: str, **kwargs: Any) -> acp.CloseSessionResponse:
         """Stop the session's turn and forget the session: it can be resumed."""
