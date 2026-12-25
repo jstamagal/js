@@ -33,7 +33,7 @@ from . import (
     toolkit as T,
     usage_display,
 )
-from .capped_process import descendants
+from .capped_process import descendants, end_started
 from .reasoning_display import ReasoningDisplay, StderrReasoning, whole_thought
 from .screen import Windows, writing_to
 from .toolkit import shell, task_jobs
@@ -85,6 +85,7 @@ def end_within_limit(last: Callable[[], object] = lambda: None) -> None:
         with contextlib.suppress(Exception):
             last()
         signal_children(signal.SIGKILL)
+        end_started()
         os._exit(1)
 
     _thread.start_new_thread(end, ())

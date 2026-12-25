@@ -652,7 +652,7 @@ def expand_agent_text(text: str, cfg, variables: dict[str, str] | None = None, *
         return expand_prompt(
             text,
             allow_code=allow_code,
-            env=Values(given, os.environ),
+            env=Values(given, paranoid.operator_environment()),
             variables=session_variables(cfg, variables),
             timeout_s=timeout_s,
             max_output_bytes=max_output_bytes,

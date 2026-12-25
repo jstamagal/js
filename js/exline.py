@@ -19,7 +19,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Protocol
 
-from . import fset, messages as msgs, output, pastes, paths, settings
+from . import fset, messages as msgs, output, paranoid, pastes, paths, settings
 
 NOTES_FILE = "notes.txt"
 BUFFER_FILE = "buffer.txt"
@@ -39,9 +39,9 @@ def editor_argv() -> list[str]:
     for configured in (settings.live_value("EDITOR_PROGRAM"), os.environ.get("VISUAL"), os.environ.get("EDITOR")):
         argv = shlex.split(configured) if configured else []
         if argv:
-            if not shutil.which(argv[0]):
+            if not (program := shutil.which(argv[0], path=paranoid.operator_environment().get("PATH"))):
                 raise ValueError(msgs.EDITOR_NOT_FOUND.said(program=repr(argv[0])))
-            return argv
+            return [program, *argv[1:]]
     for name in ("nvim", "vim", "vi", "nano"):
         if program := shutil.which(name):
             return [program]
@@ -157,7 +157,7 @@ async def run_ex(
             await command(arg, editor, dispatch)
         elif is_command(verb.lower()):
             dispatch(f"/{verb} {arg}".rstrip())
-        elif shutil.which(verb):
+        elif shutil.which(verb, path=paranoid.operator_environment().get("PATH")):
             await edit_buffer(editor, [verb, *shlex.split(arg)])
         else:
             output.notice(msgs.EX_UNKNOWN, stderr=False, flush=False, verb=verb)

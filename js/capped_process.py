@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import atexit
 import contextlib
+import functools
+import itertools
 import os
 import select
 import shlex
@@ -11,7 +14,7 @@ import subprocess
 import threading
 import time
 import traceback
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -263,16 +266,89 @@ def descendants(root_pid: int) -> list[tuple[int, int]]:
     return found
 
 
-def session_members(sid: int) -> list[int]:
-    """The pids in session ``sid``, a zombie's too."""
-    members = []
+# In the environment of each command a tool starts: the marks of the command and
+# of those it was started under. What a command moves to a session of its own,
+# with its parent gone, is still found by it (`marked`).
+_MARKS = "JS_COMMAND"
+_process_mark = f"{os.getpid()}-{os.urandom(5).hex()}"
+_command_numbers = itertools.count(1)
+
+
+def with_mark(env: dict[str, str] | None) -> tuple[dict[str, str], str]:
+    """``env``, js's own when None, for one command, and the command's mark."""
+    _earlier_sessions()
+    mark = f"{_process_mark}.{next(_command_numbers)}/"
+    return {**(os.environ if env is None else env), _MARKS: f"{os.environ.get(_MARKS, '/')}{mark}"}, mark
+
+
+def _limits(mark: str) -> range:
+    """The realtime CPU limits that stand for ``mark``: one for a command, all of
+    a process's for its own. A program that writes its title over its environment
+    (redis, nginx), or was given an empty one, keeps its limits, and so do its children."""
+    process, _, number = mark.partition(".")
+    first = int(process.partition("-")[2], 16) << 20 | int(number.strip("/") or 0)
+    return range(first, first + (1 if number else 1 << 20))
+
+
+def put_mark(pid: int, mark: str) -> None:
+    """Give the command that was just started as ``pid`` its ``mark`` as a limit."""
+    import resource
+
+    with contextlib.suppress(AttributeError, OSError, ValueError):   # AttributeError: a C library without prlimit
+        resource.prlimit(pid, resource.RLIMIT_RTTIME, (_limits(mark)[0], resource.prlimit(pid, resource.RLIMIT_RTTIME)[1]))
+
+
+def _sessions() -> dict[int, int]:
+    """The session of each pid, a zombie's too."""
+    found = {}
     for pid in _pids():
-        try:
-            if os.getsid(pid) == sid:
-                members.append(pid)
-        except OSError:
-            continue
-    return members
+        with contextlib.suppress(OSError):
+            found[pid] = os.getsid(pid)
+    return found
+
+
+@functools.cache
+def _earlier_sessions() -> set[int]:
+    """The sessions there were before js's first command."""
+    return set(_sessions().values())
+
+
+def marked(mark: str, leader: int = 0) -> list[int]:
+    """The pids of the processes with ``mark`` in their environment or as a limit,
+    and of those in the session of ``leader``, a zombie's too. Reading an environment
+    is slow, and what a command started is in a session younger than js."""
+    import resource
+
+    found, wanted, limits = [], f"/{mark}".encode(), _limits(mark) if mark else ()
+    for pid, session in _sessions().items():
+        if session == leader:
+            found.append(pid)
+        elif mark and session not in _earlier_sessions():
+            with contextlib.suppress(AttributeError, OSError):
+                if resource.prlimit(pid, resource.RLIMIT_RTTIME)[0] in limits:
+                    found.append(pid)
+                    continue
+            # Closed for a program that guards its memory (ssh-agent, gpg-agent).
+            with contextlib.suppress(OSError), open(f"/proc/{pid}/environ", "rb") as file:
+                if wanted in file.read():
+                    found.append(pid)
+    return found
+
+
+def end(find: Callable[[], Iterable[int]]) -> list[int]:
+    """SIGKILL the pids ``find`` gives, and those they started meanwhile; all of them."""
+    killed: list[int] = []
+    while left := set(find()).difference(killed):
+        kill_pids(left)
+        killed += left
+    return killed
+
+
+@atexit.register
+def end_started() -> None:
+    """End what is left of every command this process started; a fork of it started none."""
+    if _process_mark.startswith(f"{os.getpid()}-") and next(_command_numbers) > 1:
+        end(lambda: marked(f"{_process_mark}."))
 
 
 def kill_pids(pids: Iterable[int]) -> None:
@@ -289,10 +365,9 @@ def _log_kill(proc: subprocess.Popen, members: list[int]) -> None:
     path = Path(_settings.live_value("KILL_LOG_FILE") or paths.kill_log_file()).expanduser()
     args = [str(a) for a in (proc.args if isinstance(proc.args, (list, tuple)) else [proc.args])]
 
-    if (args and Path(args[0]).name == "bwrap"
-            and args[1:5] == ["--die-with-parent", "--unshare-ipc", "--unshare-uts", "--unshare-cgroup-try"]
-            and "--" in args):
-        args = args[args.index("--") + 1:]
+    jailed = jail.active()
+    if jailed and (guard := jailed.guard_program[-1]) in args:
+        args = args[args.index("--", args.index(guard)) + 1:]
     command = shlex.join(args)
     frames = traceback.extract_stack()[:-2][-10:]
     via = " < ".join(f"{Path(f.filename).stem}.{f.name}" for f in reversed(frames))
@@ -304,17 +379,13 @@ def _log_kill(proc: subprocess.Popen, members: list[int]) -> None:
             f.write(line)
 
 
-def _signal_tree(proc: subprocess.Popen) -> None:
-    """SIGKILL the child and everything in its session. The child leads a new
-    session, and a grandchild that moves to its own process group (``timeout``
-    does, and so does any job-control shell) stays in it; killing the group
-    alone left those running and the box busy. Returns without waiting for
-    them to die."""
-    members = session_members(proc.pid)
-    _log_kill(proc, members)
-    kill_pids(members)
-    with contextlib.suppress(OSError):
-        os.killpg(proc.pid, signal.SIGKILL)
+def _signal_tree(proc: subprocess.Popen, mark: str = "") -> None:
+    """SIGKILL what is left of a child that leads a session: that session, where
+    a grandchild with a process group of its own (``timeout``, a job-control
+    shell) still is, and what left it, by its ``mark``. Returns without
+    waiting for them to die."""
+    if killed := end(lambda: marked(mark, proc.pid)):
+        _log_kill(proc, killed)
 
 
 class CappedProcess:
@@ -331,8 +402,9 @@ class CappedProcess:
     """
 
     def __init__(self, proc: subprocess.Popen, captures: dict[str, _StreamCapture],
-                 pipe_idle: float | None) -> None:
+                 pipe_idle: float | None, mark: str) -> None:
         self.proc = proc
+        self._mark = mark
         self.started = time.monotonic()
         self._captures = captures
         self._pipe_idle = pipe_idle
@@ -435,10 +507,10 @@ class CappedProcess:
     def send_kill(self) -> None:
         """Kill the whole tree without waiting; a blocked ``wait`` then
         returns. A process that has exited is not signalled: what it left
-        running lives on, and is waited for no longer than READER_GRACE_S."""
+        running lives on until js ends, and is waited for no longer than READER_GRACE_S."""
         self._pipe_idle = None
         if self.running():
-            _signal_tree(self.proc)
+            _signal_tree(self.proc, self._mark)
 
     def kill(self) -> CappedProcessResult:
         """`send_kill`, and what was captured before the end."""
@@ -469,8 +541,8 @@ def start_capped(
     With ``spill_prefix``, each stream keeps its head and tail in memory and
     goes whole to ``<spill_prefix>-stdout.log`` / ``-stderr.log`` once it
     passes ``cap`` (see ``_StreamCapture``). ``pipe_idle`` drains what its
-    descendants still print after it exits (see ``CappedProcess``).
-    Intentionally-spawned daemons are not killed.
+    descendants still print after it exits (see ``CappedProcess``). What it
+    leaves running ends with js (`end_started`).
 
     The child's stdin is /dev/null, or the open file ``stdin``. js's own stdin is the terminal the input
     line reads; a child holding it (ssh, an interactive shell) would consume
@@ -480,6 +552,9 @@ def start_capped(
         if env is None:
             env = paranoid.tool_environment(context, context.shell_env_allow)
         argv = jail.wrap(argv, context, cwd=cwd, env=env, extra_ro=extra_ro)
+    elif env is None:
+        env = paranoid.operator_environment()
+    env, mark = with_mark(env)
     proc = jail.start(
         subprocess.Popen, argv,
         stdin=stdin,
@@ -490,12 +565,13 @@ def start_capped(
         env=env,
         start_new_session=True,
     )
+    put_mark(proc.pid, mark)
     captures = {
         name: _StreamCapture(
             cap, None if spill_prefix is None else Path(f"{spill_prefix}-{name}.log"))
         for name in ("stdout", "stderr")
     }
-    return CappedProcess(proc, captures, pipe_idle)
+    return CappedProcess(proc, captures, pipe_idle, mark)
 
 
 def run_capped(

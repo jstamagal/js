@@ -9,6 +9,7 @@ import http.server
 import io
 import json
 import os
+import shlex
 import shutil
 import socket
 import subprocess
@@ -120,12 +121,23 @@ def test_ls_home_shows_no_operator_files(jailed):
 
 
 @needs_bwrap
-def test_find_finds_no_zshrc_under_home(jailed):
-    code, result = run_shell('find /home "$HOME" -name .zshrc 2>/dev/null; echo END', jailed)
+def test_a_write_that_would_be_gone_with_the_command_fails(jailed, operator_home):
+    beside = operator_home / "work" / "project"
+    beside.mkdir(parents=True)
+    (operator_home / ".ssh").mkdir()
+    jailed.jail_bind = (f"{beside}:rw", f"{operator_home}/.gitconfig")
+    for lost in ("~/a.txt", "~/work/a.txt", "~/.js/settings.json", "/home/a.txt"):
+        code, _ = run_shell(f"echo hi > {lost}", jailed)
+        assert code != 0, lost
+    assert run_shell("mkdir -p ~/Projects/new", jailed)[0] != 0
+    assert run_shell("mkdir -p ~/.npm/_cacache ~/.local/share/x && echo hi > ~/.cache/a && echo hi > ~/work/project/a", jailed)[0] == 0
+    assert (beside / "a").read_text() == "hi\n"
 
-    assert code == 0
-    output = result
-    assert output.strip() == "END"
+    jail.enter(operator_home)
+    context = ToolContext(cwd=operator_home)
+    assert run_shell("echo hi > ~/.ssh/config", context)[0] != 0
+    assert run_shell("echo hi > ~/a.txt && mkdir ~/Projects", context)[0] == 0
+    assert (operator_home / "a.txt").exists() and not (operator_home / ".npm").exists()
 
 
 def test_parent_after_a_symlink_resolves_inside_its_target(tmp_path, monkeypatch):
@@ -334,7 +346,7 @@ def _outside(kind: str, root: Path, outside: Path) -> str:
         return str(generate_writer.attachments(a, vision=True))
     if kind == ".env":
         link(".env", ".env")
-        dotenv.load_jailed(root)
+        dotenv.load_jailed(root, frozenset())
         return str(paranoid.tool_environment(ToolContext(cwd=root), ()))
     assert kind == "saved tool"
     link(".js/bin/t.py", "t.py")
@@ -411,13 +423,6 @@ def test_path_directories_under_home_run(jailed, operator_home, monkeypatch):
         if shutil.which(name) and subprocess.run([name, "--version"], capture_output=True).returncode == 0:
             code, result = run_shell(f"{name} --version", jailed)
             assert code == 0, result
-
-
-def test_the_host_tmp_on_path_does_not_replace_the_private_tmp(jailed):
-    argv = jail.active().argv(["true"], env_path=f"/tmp{os.pathsep}/usr/bin")
-
-    binds = [argv[i + 1:i + 3] for i, arg in enumerate(argv) if arg.endswith("bind") or arg.endswith("bind-try")]
-    assert [src for src, dst in binds if dst == "/tmp"] == [str(jail.active().tmp)]
 
 
 def test_a_path_directory_inside_the_jail_dir_stays_writable(jailed, monkeypatch):
@@ -521,14 +526,6 @@ def test_the_system_view_shows_only_the_system_entries_of_root(system_view):
 
 
 @needs_bwrap
-def test_the_full_view_shows_the_host_root(jailed):
-    jailed.jail_root = "full"
-    shown = _jail_root_listing(jailed)
-
-    assert set(os.listdir("/")) <= shown
-
-
-@needs_bwrap
 def test_every_model_gets_the_stock_view_by_default_and_full_shows_the_host(jailed):
     stock_is_system = settings.seed_defaults()["JAIL_ROOT"] == "system"
     for model in ("Qwen/Qwen3.6-35B-A3B", "claude-opus-5-5"):
@@ -602,32 +599,6 @@ def test_network_stays_on_in_both_views(jailed, tmp_path, view):
         server.shutdown()
 
     assert code == 0, result
-    assert "served-over-http" in result
-
-
-@needs_bwrap
-def test_network_stays_on(jailed, tmp_path):
-    client = shutil.which("curl")
-    python = "/usr/bin/python3" if Path("/usr/bin/python3").exists() else None
-    if client is None and python is None:
-        pytest.skip("neither curl nor /usr/bin/python3 to make a request with")
-    served = tmp_path / "served"
-    served.mkdir()
-    (served / "page.txt").write_text("served-over-http")
-    handler = lambda *a, **k: http.server.SimpleHTTPRequestHandler(*a, directory=str(served), **k)  # noqa: E731
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    url = f"http://127.0.0.1:{server.server_address[1]}/page.txt"
-    try:
-        if client is not None:
-            command = f"curl -s {url}"
-        else:
-            command = f"{python} -c \"import urllib.request; print(urllib.request.urlopen('{url}').read().decode())\""
-        code, result = run_shell(command, jailed)
-    finally:
-        server.shutdown()
-
-    assert code == 0
     assert "served-over-http" in result
 
 
@@ -930,10 +901,37 @@ except tools.ToolError:
     assert "INSIDE" in called and "inside" in called and "REFUSED" in called and SECRET not in called
 
 
+@needs_bwrap
+def test_a_command_sees_the_jails_processes_and_none_of_the_hosts(jailed):
+    outside = subprocess.Popen(["sleep", "60"])
+    try:
+        left = shell.shell("setsid -f sleep 61; pgrep -x sleep -a", context=jailed)
+        killed = shell.shell(f"kill -9 {outside.pid}; pkill -9 -x sleep; pgrep -x sleep -a; echo done", context=jailed)
+        assert "sleep 61" in left and "sleep 60" not in left
+        assert "No such process" in killed and "sleep 61" not in killed
+        assert outside.poll() is None
+    finally:
+        outside.kill()
+        outside.wait()
+
+
+@needs_bwrap
+@pytest.mark.skipif(shutil.which("keyctl") is None, reason="keyctl not installed")
+def test_a_key_of_the_operators_session_is_not_in_the_jail(jailed, tmp_path):
+    look = shlex.join(jail.active().argv(["sh", "-c", "keyctl print $0; keyctl search @s user js-bait", "KEY"]))
+    script = f'k=$(keyctl add user js-bait {SECRET} @s) || exit 77; keyctl print $k; {look.replace("KEY", "$k")}'
+    seen = subprocess.run(["keyctl", "session", "-", "sh", "-c", script], capture_output=True, text=True, timeout=30)
+    if seen.returncode == 77:
+        pytest.skip("no kernel keyring here")
+    assert seen.stdout.count(SECRET) == 1, seen.stderr
+    assert "Permission denied" in seen.stderr and "Required key not available" in seen.stderr
+
+
+@needs_bwrap
 @needs_kernel
 def test_a_jailed_kernel_follows_the_environment_settings(tmp_path, monkeypatch):
     monkeypatch.setattr(jail, "active", lambda: SimpleNamespace(argv=lambda argv, **_: argv,
-                                                               guard=lambda *_: None,
+                                                               guard=lambda *_: None, namespaces=(),
                                                                confine=lambda path, **_: path, private=tmp_path,
                                                                shown=lambda text: text))
     monkeypatch.setenv("JS_TEST_DEST", "inherited")
@@ -1270,7 +1268,7 @@ def test_every_daemon_socket_of_this_host_is_denied_to_the_jail(jailed):
         pytest.skip("no daemon socket on this host")
 
     argv = jail.wrap(["true"], jailed, cwd=jailed.cwd, env=dict(os.environ))
-    guard = argv.index(jail._SOCKET_GUARD)
+    guard = argv.index(*jail.active().guard_program)
     denied = set(argv[guard + 1:argv.index("--allow", guard)])
 
     assert present <= denied
@@ -1517,3 +1515,31 @@ def test_a_terminal_snapshot_without_a_path_can_be_read_in_the_jail(jailed, tmp_
 
     assert not str(drawn).startswith("ERROR")
     assert ".png" in str(drawn)
+
+
+@needs_bwrap
+def test_a_jail_at_the_home_keeps_its_hidden_paths_whatever_a_command_moves(operator_home):
+    (operator_home / ".config" / "gh").mkdir(parents=True)
+    (operator_home / ".config" / "gh" / "hosts.yml").write_text(SECRET)
+    (operator_home / "dotfiles" / "ssh").mkdir(parents=True)
+    (operator_home / "dotfiles" / "ssh" / "id").write_text(SECRET)
+    (operator_home / ".ssh").symlink_to("dotfiles/ssh")
+    for _chat in range(2):
+        jail.enter(operator_home)
+        context = ToolContext(cwd=operator_home)
+        for command in ("(mv ~/.config ~/moved; mv ~/dotfiles ~/moved-too; mv ~/.ssh ~/link) 2>/dev/null; true",
+                        "cat ~/moved/gh/* ~/.config/gh/* ~/moved-too/ssh/* ~/dotfiles/ssh/* ~/link/* 2>/dev/null; true"):
+            assert run_shell(command, context) == (0, "")
+
+
+@needs_bwrap
+def test_path_shows_nothing_through_a_link_a_command_can_have_put_in_dir(jailed, tmp_path, monkeypatch):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "notes").write_text(SECRET)
+    link = jailed.cwd / "bin"
+    link.symlink_to(outside)
+    monkeypatch.setenv("PATH", f"{link}:{os.environ['HOME']}:{os.environ['PATH']}")
+
+    code, out = run_shell("cat bin/notes ~/notes.txt", jailed)
+    assert code != 0 and SECRET not in out

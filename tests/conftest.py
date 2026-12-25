@@ -2,6 +2,7 @@
 and keep the models.dev catalog local."""
 
 import asyncio
+import atexit
 import fcntl
 import gc
 import os
@@ -93,6 +94,9 @@ def isolated_user_profile(monkeypatch, tmp_path):
     # of the process, as a run should; each test ends with the environment
     # it started with.
     environ = dict(os.environ)
+    # A test that fakes `os.execv` lives on: with the exit handlers run, no
+    # `weakref.finalize` of this worker would do anything any more.
+    monkeypatch.setattr(atexit, "_run_exitfuncs", lambda: None)
     # Clear XDG overrides rather than fixing them to this HOME: individual
     # tests deliberately replace HOME again and expect the default layout.
     # Tests of explicit XDG configuration can still set their own overrides.

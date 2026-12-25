@@ -1311,13 +1311,19 @@ see `<dir>`, and it puts the tools in a jail:
   `JAIL_ROOT auto` takes the model's `MODEL_POLICY` `jail_root`, else `full`;
   a subagent follows the model it runs. In both
   views `/home`, your home, `/run/user`, network filesystems (NFS and the
-  like), and any other mount that shows your home are empty. The `PATH` directories under them or
+  like), and any other mount that shows your home are empty. A write there would be
+  gone with its command, so it fails with `Permission denied`; only the
+  directories programs keep caches and state in (`~/.cache`, `~/.config`,
+  `~/.local`, `~/.npm`, `~/.cargo` and the like) take one. The `PATH` directories under them or
   under the host `/tmp` are bound back read-only, so the toolchains on `PATH`
   run, and so is the interpreter the kernel starts. `/tmp` and `~/.js/tmp`
   are directories private to this js process, shared by its commands and
   removed when it exits. The network stays on. The command gets all of js's
   environment, provider keys included; with `PARANOID_MODE on` it gets only
-  the names in `SHELL_ENV_KEEP`. `JAIL_ENV` applies on top with
+  the names in `SHELL_ENV_KEEP`. What a command leaves running, `setsid` or
+  not, ends when js exits, however js ends. A command sees and stops the
+  processes other commands of this js left in the jail and none outside it,
+  and the keys in your kernel keyring are not there. `JAIL_ENV` applies on top with
   `PARANOID_MODE off`; with it on, `JAIL_ENV` adds nothing.
 - No jailed command reaches a host daemon that would act for it outside the
   jail. Each runs in a Landlock domain (Landlock ABI 9 or later; without it
@@ -1346,7 +1352,8 @@ see `<dir>`, and it puts the tools in a jail:
   you put it, and a jailed agent whose tool list names it reaches it over
   the network the jail shares.
 - `exec` commands (typed, or run by an `on` handler) are not tools: they run
-  on the host with js's environment.
+  on the host with js's environment. A program is looked for in the `PATH`
+  directories inside `<dir>` last.
 - A prompt directive (`!{sh …}`, `!{file …}`) in your own agents runs on the
   host as ever. One in a file the jail lets tools write, such as the
   project's `AGENTS.md`, is resolved inside the jail
@@ -1358,7 +1365,8 @@ see `<dir>`, and it puts the tools in a jail:
   change. A project `.js/` that is there when js starts (its `settings.json`, `jsrc`, `on`
   handlers, agents, `tools.yaml`) is read as ever and is read-only in the
   jail, for commands and file tools alike; a `JAIL_BIND` or `/jail add` entry
-  that names it (`"<dir>/.js:rw"`) opens it. `<dir>/.env` fills only the
+  that names it (`"<dir>/.js:rw"`) opens it. Directories inside `<dir>` are left out of the
+  `PATH` js itself starts programs from; jailed commands keep them. `<dir>/.env` fills only the
   environment of the commands the tools start, never js's own: no setting
   (`JS_JAIL_BIND`), and nothing a program js starts on the host reads, comes
   from it. A `.env` above `<dir>` and `~/.js/etc/auth/.env` fill js's
@@ -1375,6 +1383,8 @@ see `<dir>`, and it puts the tools in a jail:
   `--home` or `JS_HOME`, so a jail rooted at your home still shows no keys.
   Replacing `JAIL_HIDE` keeps the operator's explicit choice; an empty list
   clears these entries. The selected profile's private `tmp` stays available.
+  `<dir>` itself is the agent's to write: under `js -C ~` that is your
+  `~/.bashrc` too, which your next login shell runs outside the jail.
 - The `JAIL_ENV` setting gives commands in the jail a variable from another
   variable of js's environment: a JSON object, name in the jail to name on
   the host. With `{"HF_TOKEN": "HF_READ_ONLY_TOKEN"}`, a read-only Hub token
