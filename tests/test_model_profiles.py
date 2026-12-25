@@ -30,7 +30,7 @@ THIRTEEN = ("read", "write", "fs_search", "remove", "patch", "shell", "fetch",
 
 @pytest.fixture(autouse=True)
 def fresh_warnings():
-    model_profiles.reset_warnings()
+    model_profiles.warn_empty.cache_clear()
 
 
 def _agent(tmp_path: Path, models: list | None = None) -> Path:

@@ -483,7 +483,7 @@ def _with_model_profile(spec: PromptSpec, cfg, persona_of) -> PromptSpec:
         registry = registry_for_roots(getattr(cfg, "prompt_roots", ()) or (), flags=policy.schema_flags(cfg))
         chosen = policy.select(registry.tools, options.selectors(chain), config, warn=False)
         if not (chosen.eager or chosen.lazy):
-            model_profiles.warn_empty(profile)
+            model_profiles.warn_empty(profile.label)
             return spec
     if profile.prompt and persona_of is not None:
         persona = persona_of(profile.prompt)

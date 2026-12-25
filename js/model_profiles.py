@@ -25,6 +25,7 @@ number, so `qwen` matches `Qwen3.6-35B-A3B`. A multi-word entry
 
 from __future__ import annotations
 
+import functools
 import json
 import re
 from collections.abc import Iterable, Mapping, Sequence
@@ -41,29 +42,13 @@ MODES = ("replace", "prepend")
 KEYS = ("match", "mode", "tools", "core", "prompt", "sampling", "reasoning")
 
 # The tools.yaml tag a `replace` profile keeps; without that tag, CORE_ENTRIES.
-# `tool_discovery` is on the surface whenever skills, lazy tools or MCP
-# servers are, so keeping `skill` keeps it too.
+# Keeping `skill` keeps tool_discovery too when any skill is installed.
 CORE_TAG = "core"
 CORE_ENTRIES = ("skill:eager",)
 
 
-def _words(text: Any) -> list[str]:
-    return [word for word in re.split(r"[^a-z0-9]+", str(text or "").lower()) if word]
-
-
-def _word_matches(needle: str, word: str) -> bool:
-    """``word`` is ``needle``, or ``needle`` followed by a version number."""
-    return word == needle or (word.startswith(needle) and word[len(needle)].isdigit())
-
-
-def _has_run(words: list[str], needles: list[str]) -> bool:
-    if not needles:
-        return False
-    last = len(words) - len(needles)
-    return any(
-        all(_word_matches(needle, words[start + offset]) for offset, needle in enumerate(needles))
-        for start in range(last + 1)
-    )
+def _words(text: str | None) -> str:
+    return " ".join(re.findall("[a-z0-9]+", (text or "").lower()))
 
 
 @dataclass(frozen=True)
@@ -81,11 +66,13 @@ class ModelProfile:
         return ", ".join(self.match)
 
     def matches(self, model: str, provider_id: str | None) -> bool:
-        haystacks = (_words(model), _words(provider_id))
-        return any(_has_run(words, _words(needle)) for needle in self.match for words in haystacks)
+        # Each word as it is, or followed by a version number.
+        version = r"(?:\d\S*)?"
+        needles = [words.replace(" ", version + " ") for words in map(_words, self.match) if words]
+        return any(re.search(rf"\b{needle}{version}(?: |$)", _words(name))
+                   for needle in needles for name in (model, provider_id))
 
     def chain(self, agent_chain: Sequence[str], config: policy.ToolsConfig) -> tuple[str, ...]:
-        """The tool chain this profile makes of the agent's own."""
         if self.tools is None:
             return tuple(agent_chain)
         if self.mode == "prepend":
@@ -96,24 +83,19 @@ class ModelProfile:
         return (*self.tools, *core)
 
 
-# The agent.yaml value of `model:` or `reasoning:` that takes the value from
-# the parent (a subagent) or the run's settings (a main agent), as leaving the
-# key out does.
+# As a `model:` or `reasoning:` of agent.yaml, the same as leaving the key out.
 INHERIT = "inherit"
 
 
 def coerce_reasoning_effort(path: Path, raw: Any) -> str | None:
-    if raw is None:
-        return None
-    if isinstance(raw, str) and raw.strip().lower() == INHERIT:
+    if raw is None or isinstance(raw, str) and raw.strip().lower() == INHERIT:
         return None
     # PyYAML's YAML 1.1 resolver parses an unquoted `off` as False.
     if raw is False:
         return "off"
     if not isinstance(raw, str):
         raise ValueError(msgs.AGENT_MANIFEST_REASONING_IN_MUST_BE_A_STRING.format(path=path))
-    spec = _settings.SPEC_BY_KEY["EFFORT"]
-    value, error = setting_values.coerce_value(spec, raw)
+    value, error = setting_values.coerce_value(_settings.SPEC_BY_KEY["EFFORT"], raw)
     if error:
         raise ValueError(msgs.AGENT_MANIFEST_REASONING_IN.format(path=path, error=error))
     return value
@@ -126,18 +108,13 @@ def coerce_sampling(path: Path, raw: Any) -> dict[str, Any]:
         raise ValueError(msgs.AGENT_MANIFEST_SAMPLING_FRONTMATTER_IN_MUST_BE_A_MAPPING.format(path=path))
     out: dict[str, Any] = {}
     for key, val in raw.items():
-        # The sampling settings' own names, in lower case.
         if key not in SAMPLING_FIELDS:
             raise ValueError(
                 msgs.AGENT_MANIFEST_UNKNOWN_SAMPLING_KEY_IN_ALLOWED.format(key=key, path=path, value=', '.join(SAMPLING_FIELDS))
             )
-        if isinstance(val, list):
-            text = json.dumps(val)
-        elif isinstance(val, bool) or not isinstance(val, (int, float)):
+        if isinstance(val, bool) or not isinstance(val, (int, float, list)):
             raise ValueError(msgs.AGENT_MANIFEST_SAMPLING_IN_MUST_BE_A_NUMBER.format(key=key, path=path))
-        else:
-            text = str(val)
-        value, error = setting_values.coerce_value(_settings.SPEC_BY_KEY[key.upper()], text)
+        value, error = setting_values.coerce_value(_settings.SPEC_BY_KEY[key.upper()], json.dumps(val))
         if error is not None:
             raise ValueError(msgs.AGENT_MANIFEST_SAMPLING_IN.format(key=key, path=path, error=error))
         out[key] = value
@@ -180,17 +157,11 @@ def parse_profile(raw: Any, where: str) -> ModelProfile:
 
 
 def parse_profiles(raw: Any, where: str) -> tuple[ModelProfile, ...]:
-    """A `models:` list or a TOOL_PROFILES value; None is no profiles."""
     if raw is None:
         return ()
     if not isinstance(raw, list):
         raise ValueError(msgs.MODEL_PROFILES_NOT_A_LIST.format(where=where))
     return tuple(parse_profile(item, f"{where}[{index}]") for index, item in enumerate(raw))
-
-
-def setting_profiles(store: Mapping[str, Any] | None) -> tuple[ModelProfile, ...]:
-    """The TOOL_PROFILES setting's profiles."""
-    return parse_profiles(_settings.knob(dict(store or {}), "TOOL_PROFILES"), "TOOL_PROFILES")
 
 
 def choose(
@@ -199,23 +170,10 @@ def choose(
     model: str,
     provider_id: str | None,
 ) -> ModelProfile | None:
-    """The first agent profile matching the model or provider; with none, the
-    first matching TOOL_PROFILES profile."""
-    return next((profile for profile in (*agent_profiles, *setting_profiles(store))
-                 if profile.matches(model, provider_id)), None)
+    profiles = (*agent_profiles, *parse_profiles(_settings.knob(dict(store or {}), "TOOL_PROFILES"), "TOOL_PROFILES"))
+    return next((profile for profile in profiles if profile.matches(model, provider_id)), None)
 
 
-_warned_empty: set[tuple[str, ...]] = set()
-
-
-def reset_warnings() -> None:
-    """Forget which profiles were warned about; each warns again once."""
-    _warned_empty.clear()
-
-
-def warn_empty(profile: ModelProfile) -> None:
-    """One notice per process for a profile that would leave no tools."""
-    if profile.match in _warned_empty:
-        return
-    _warned_empty.add(profile.match)
-    output.notice(msgs.TOOL_PROFILE_LEAVES_NO_TOOLS, match=profile.label)
+@functools.cache
+def warn_empty(label: str) -> None:
+    output.notice(msgs.TOOL_PROFILE_LEAVES_NO_TOOLS, match=label)
