@@ -8,6 +8,7 @@ keys.
 
 Precedence: the real process environment always wins.  A `.env` only fills
 names that are unset, so `SERPER_API_KEY=x js ...` still beats the file.
+`JS_API_KEY` stays in js (`setting_layers.KEY_VARIABLE`).
 """
 
 from __future__ import annotations
@@ -169,7 +170,8 @@ def load(cwd: Path | None = None, environ: dict[str, str] | None = None, *, sett
         applied.append(path)
         given.append(values)
         for name, value in values.items():
-            env.setdefault(name, value)
+            if name != setting_layers.KEY_VARIABLE:
+                env.setdefault(name, value)
     if env is os.environ:
         setting_layers.FROM_DOTENV = given
     return applied

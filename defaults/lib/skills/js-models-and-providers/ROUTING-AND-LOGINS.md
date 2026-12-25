@@ -326,7 +326,9 @@ layers: above jsrc, below agent.yaml, env and flags.
 Each file is a settings layer of its own under the environment
 (`setting_layers.FROM_DOTENV`): a `JS_API_KEY` in it is for the server that the
 file, or the settings below it, name, also when a nearer file or the
-environment names another.
+environment names another. That one name is not put into the environment, so a
+program js starts does not get it; a js among them reads the `.env` files of its
+own folder.
 
 **What it accepts.** Any `NAME=value`; there is no allow-list.
 - `export ` prefix allowed. Double quotes take JSON escapes; single quotes are literal. An unquoted value ends at ` #`.

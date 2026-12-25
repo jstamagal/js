@@ -90,6 +90,18 @@ def apply_cli_extras(settings: dict, extras: list[str]) -> dict:
 # What each `.env` file says that the environment was filled from
 # (`js.dotenv.load`), the nearest first.
 FROM_DOTENV: list[dict[str, str]] = []
+# The name `js.dotenv.load` leaves in FROM_DOTENV: a js started from this one in
+# another folder would send that key to the server it finds named there.
+KEY_VARIABLE = "JS_API_KEY"
+
+
+def environment() -> Mapping[str, str]:
+    """`os.environ`, with the key of the nearest `.env` that has one when it has none."""
+    if KEY_VARIABLE not in os.environ:
+        for file in FROM_DOTENV:
+            if KEY_VARIABLE in file:
+                return {**os.environ, KEY_VARIABLE: file[KEY_VARIABLE]}
+    return os.environ
 
 
 def apply_env_overrides(settings: dict, env: Mapping[str, str] | None = None,
@@ -99,7 +111,7 @@ def apply_env_overrides(settings: dict, env: Mapping[str, str] | None = None,
     the ``-u`` form gives MODEL, PROVIDER, BASE_URL and its API_KEY together.
     Each `.env` file is a layer of its own under the environment, and its key
     is for the server it names itself, also when that name is overridden."""
-    source = env if env is not None else os.environ
+    source = env if env is not None else environment()
     missing = object()
     together: dict[str, str] = {}
     in_url = endpoint_uri.is_endpoint_form(source.get("JS_BASE_URL", ""))
@@ -114,8 +126,9 @@ def apply_env_overrides(settings: dict, env: Mapping[str, str] | None = None,
     far = {}
     for key in values:
         name = "JS_BASE_URL" if key in together else f"JS_{key}"
-        # A js started by js has the names its parent filled already: equal is from the file.
-        far[key] = next((at for at, file in enumerate(FROM_DOTENV) if name in file and file[name] == source.get(name)), -1)
+        # A js started by js has the names its parent filled already, but for the key: equal is from the file.
+        far[key] = -1 if name == KEY_VARIABLE and name in os.environ else next(
+            (at for at, file in enumerate(FROM_DOTENV) if name in file and file[name] == source.get(name)), -1)
     said: list[dict[str, Any]] = []
     for place in range(len(FROM_DOTENV) - 1, -2, -1):  # -1: the environment itself
         part = {key: value for key, value in values.items() if far[key] == place}

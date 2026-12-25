@@ -563,6 +563,18 @@ def test_a_saved_key_goes_with_the_server_it_was_typed_for(home, extras, model):
     assert chat.route[3] == "typed-key"
 
 
+def test_the_key_of_a_dotenv_is_not_handed_to_the_programs_js_starts(home, tmp_path, monkeypatch):
+    """A js among them would send it to the server its own settings name."""
+    configure(home, MODEL="m")
+    (tmp_path / ".env").write_text("JS_PROVIDER=alpha\nJS_API_KEY=given\n", encoding="utf-8")
+    monkeypatch.setenv("JS_PROVIDER", "beta")
+    dotenv.load(tmp_path)
+    assert "given" not in os.environ.values()
+    assert route(start())[2:] == BETA
+    monkeypatch.setenv("JS_API_KEY", "given")
+    assert route(start())[2:] == (BETA[0], "given")
+
+
 def test_a_key_beside_a_short_name_waits_for_the_model_lists(home, monkeypatch):
     configure(home, MODEL="beta/m")
 

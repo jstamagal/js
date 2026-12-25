@@ -40,6 +40,7 @@ from . import (
     session_catalog,
     session_store,
     session_text,
+    setting_layers,
     setting_values,
     settings,
     snippets,
@@ -713,7 +714,7 @@ def _setup(args: argparse.Namespace, dispatch_argv: list[str]) -> Setup | int:
         # The env layer reads a JS_BASE_URL in the -u form; one it cannot
         # read, or one another JS_ variable contradicts, stops the run here.
         try:
-            endpoint_uri.from_env(os.environ)
+            endpoint_uri.from_env(setting_layers.environment())
         except endpoint_uri.EndpointSpecError as exc:
             msgs.warn(msgs.BAD_BASE_URL, error=exc)
             return 2
