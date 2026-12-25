@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- **A command in the jail cannot reach out of it through the next one.** Under `js -C`, a command could change the folder js keeps for the jail so that the command after it could read and write anywhere you can. Update js wherever you use `-C`.
+
+- **js takes far less of the processor.** Measured in instructions, the REPL costs 70% less, building a prompt 60% less, subagents 52%, tools 47% and shell commands 39%. A js at rest takes a third of what it did, and in a very long chat the first message goes out after 0.2 seconds instead of 2.
+
+- **The window stays alive while an `on` handler's command runs.** A hook of two seconds froze typing for two seconds; keys show at once now, and Esc stops the command.
+
+- **A big paste and Tab in a big folder no longer hang the input line.** 10 MB took 23 seconds to paste, now under one; Tab in a folder of 300 files on a slow disk took 12, now a blink.
+
 - **A usage error exits 2 under `--json` too.** With `-u`, a wrong `--extra` gave 1 there, and 2 without `--json`.
 
 - **`js auth login` opens although a role names a provider that cannot be.** An entry such as `bad!/x` in `MODEL_ROLES` or `MODEL` ended it in a traceback; the screen now says which role is wrong and why.
