@@ -14,7 +14,8 @@
 
 **The shell program**
 - The command runs as `[SHELL_PROGRAM, -l, -c, command]`: bash and zsh run as login shells, so the profile's PATH (ROCm, nix, pnpm) is there. zsh also gets `-o nonomatch`; other shells run with `-c` alone. `SHELL_PROGRAM` defaults to `bash`.
-- With `SHELL_MANAGED_PATH` on, the command text is prefixed with `PATH=<tools/bin>:"$PATH";` so `tools/bin` stays first after the profile.
+- bash reads the profile once for each directory and environment, and again when one of its files changes; its variables, functions, aliases and options are handed to each command. A profile that prints something, fails, takes over 10 seconds, or changes the directory or a limit is read by every command.
+- With `SHELL_MANAGED_PATH` on, `tools/bin` stays first on PATH after the profile.
 - A pipeline exits with its last stage, as in a terminal: `git log | head -5` is exit 0.
 - Every call is a fresh process, so `cd`, `export` and venv activation do not carry over. Use `cwd`, absolute paths, and full paths to venv tools.
 

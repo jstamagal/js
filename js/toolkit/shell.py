@@ -42,21 +42,9 @@ _TOOLCHAIN_ENV = ("RUSTUP_HOME", "CARGO_HOME")
 _VAR_REF_RE = re.compile(r"\$\{?[#!]?([A-Za-z_][A-Za-z0-9_]*)")
 
 
-# Shells run as login shells (`-l`), so their profile puts on PATH what a
-# terminal has there (ROCm, nix, pnpm). Other shells run the command as given.
-_LOGIN_SHELLS = frozenset({"bash", "zsh"})
-
-
-def _shell_argv(shell_path: str, command: str, path_first: str = "") -> list[str]:
-    """The command line running ``command``. A login profile can put its own
-    directories ahead of PATH, so ``path_first`` is put back on top after it."""
-    name = Path(shell_path).name
-    flags = ["-l"] if name in _LOGIN_SHELLS else []
-    if name == "zsh":
-        flags.extend(["-o", "nonomatch"])
-    if path_first and name in _LOGIN_SHELLS:
-        command = f'PATH={shlex.quote(path_first)}:"$PATH"; {command}'
-    return [shell_path, *flags, "-c", command]
+# These shells run as login shells (`-l`), so their profile puts on PATH what
+# a terminal has there (ROCm, nix, pnpm). Others run the command as given.
+_FLAGS = {"bash": ["-l"], "zsh": ["-l", "-o", "nonomatch"]}
 
 
 # Names the shell sets for itself at startup, whatever its environment holds;
@@ -355,19 +343,32 @@ def shell(
     context.invalidate_search_cache()
     job_id = str(next(_JOB_IDS))
     try:
-        path_first = str(TOOLS_DIR) if _managed_path(context, allowed) else ""
-        argv, extra_ro = _shell_argv(shell_path, command, path_first), (Path(shell_path),)
-        if read_only:
-            argv = jail.wrap(argv, context, cwd=str(workdir), env=safe_env, extra_ro=extra_ro, read_only=True)
+        name, command_env, profile = Path(shell_path).name, safe_env, None
+        argv = jail.wrap([shell_path, *_FLAGS.get(name, ()), "-c"], context, cwd=str(workdir), env=safe_env,
+                         extra_ro=(Path(shell_path),), read_only=read_only)
+        if name == "bash":
+            from . import login_shell
+
+            profile = login_shell.state(argv, safe_env, str(workdir), context)
+        if profile is not None:
+            argv[-2:] = "--noprofile", "-l", "-c"
+            command_env = profile.environment(safe_env)
+        # A profile can put its own directories ahead of the managed one.
+        text = command
+        if name in _FLAGS and _managed_path(context, allowed):
+            if profile is not None:
+                command_env["PATH"] = f"{TOOLS_DIR}:{command_env.get('PATH', '')}"
+            else:
+                text = f'PATH={shlex.quote(str(TOOLS_DIR))}:"$PATH"; {command}'
         process = start_capped(
-            argv,
-            None if read_only else context,
-            extra_ro=extra_ro,
+            [*argv, text],
+            None,
             cwd=str(workdir),
-            env=safe_env,
+            env=command_env,
             cap=cap,
             spill_prefix=_spill_prefix(job_id, context),
             merge_stderr=True,
+            pass_fds=(profile.file.fileno(),) if profile is not None and profile.file is not None else (),
         )
     except OSError as exc:
         return f"ERROR: {exc}"

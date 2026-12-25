@@ -61,6 +61,27 @@ def test_the_login_profile_sets_path_and_the_managed_directory_stays_first(tmp_p
     assert "/from-profile" in entries
 
 
+@needs_bash
+def test_a_command_has_all_the_profile_sets_and_sees_it_change(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / ".bash_profile").write_text('. ~/.more\n')
+    (tmp_path / ".more").write_text("""
+shopt -s extglob expand_aliases
+alias hey='echo "from an alias"'
+list=(a $'b\\nc'); export OUT=$'x\\ny'; unset GONE; umask 027
+greet() { echo "${1/+(l)/L} ${#list[@]}"; }
+""")
+    monkeypatch.setenv("GONE", "still here")
+    context = ToolContext(cwd=tmp_path, shell_program="bash")
+    command = 'hey; greet hello; printf "%s|" "$OUT" "${list[1]}" "$GONE" "$BASH_ENV"; umask; echo $LINENO'
+
+    for _ in range(2):
+        assert _output(shell.shell(command, context=context)) == (
+            "from an alias\nheLo 2\nx\ny|b\nc|||0027\n1\n")
+    (tmp_path / ".more").write_text("greet() { echo changed; }")
+    assert _output(shell.shell("greet", context=context)) == "changed\n"
+
+
 @pytest.mark.parametrize("program", [p for p in ("bash", "zsh", "/bin/sh") if shutil.which(p)])
 def test_a_pipeline_exits_with_its_last_stage(tmp_path, program):
     context = ToolContext(cwd=tmp_path, shell_program=program)

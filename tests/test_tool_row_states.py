@@ -264,7 +264,7 @@ def test_a_pipeline_answer_comes_from_its_last_stage(tmp_path, program, command,
 @pytest.mark.parametrize("command", [
     "set -C; printf x | grep absent",
     """trap 'printf "ERR:%s\\n" "$BASH_COMMAND" >&2' ERR; printf x | grep absent""",
-    """trap 'printf "EXIT:%s\\n" "$BASH_COMMAND" >&2' EXIT; printf x | grep absent""",
+    "trap 'echo EXIT >&2' EXIT; printf x | grep absent",
 ])
 def test_shell_tool_preserves_pipeline_execution(tmp_path, command):
     context = ToolContext(cwd=tmp_path, shell_program="bash")

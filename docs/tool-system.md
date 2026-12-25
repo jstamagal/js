@@ -487,7 +487,11 @@ supports:
 `shell` runs the `SHELL_PROGRAM` setting:
 
 - `bash -l -c` by default and `zsh -l -o nonomatch -c` for zsh: login shells,
-  so the profile's PATH (ROCm, nix, pnpm) is there. With `SHELL_MANAGED_PATH`
+  so the profile's PATH (ROCm, nix, pnpm) is there. bash reads the profile
+  once for each directory and environment, and again when one of its files
+  changes: what it sets is handed to `bash --noprofile -l -c`
+  (`js/toolkit/login_shell.py`). A profile that prints, fails, takes over 10
+  seconds, or changes the directory or a limit is read by every command. With `SHELL_MANAGED_PATH`
   on, `tools/bin` is put back first after the profile. Other shells run with
   `-c` alone.
 - A pipeline exits with its last stage, as in a terminal.

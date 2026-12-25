@@ -460,6 +460,7 @@ def start_capped(
     spill_prefix: Path | None = None,
     merge_stderr: bool = False,
     pipe_idle: float | None = None,
+    pass_fds: tuple[int, ...] = (),
 ) -> CappedProcess:
     """Start ``argv`` with both streams captured to at most ``cap`` bytes each.
 
@@ -491,6 +492,7 @@ def start_capped(
         cwd=cwd,
         env=env,
         start_new_session=True,
+        pass_fds=pass_fds,
     )
     captures = {
         name: _StreamCapture(
