@@ -39,7 +39,6 @@ from .. import events, jail, tool_result_messages
 from ..capped_process import _StreamCapture, descendants, kill_pids
 from . import subagents
 from .core import (
-    MESSAGE_CAME,
     MESSAGE_WAIT_S,
     Output,
     StopScope,
@@ -572,7 +571,7 @@ def kernel(
         head.append(f"cell {cell.id} {'is still running' if cell.ended is None else 'ended'} after {cell.age():.1f}s"
                     + (": it does not stop, restart=true ends it" if action == "interrupt" and cell.ended is None else ""))
     if told:
-        head.append(MESSAGE_CAME)
+        head.append(context.stops.message_came)
     return _report(live, cell, context, head)
 
 

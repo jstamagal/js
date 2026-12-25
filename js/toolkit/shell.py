@@ -26,7 +26,7 @@ from ..capped_process import (
 )
 from ..control_sequences import SGR, StreamCleaner
 from ..tool_binaries import TOOLS_DIR
-from .core import MESSAGE_CAME, MESSAGE_WAIT_S, Tool, ToolContext, ToolOutput, view as _view
+from .core import MESSAGE_WAIT_S, Tool, ToolContext, ToolOutput, view as _view
 from .descriptions import load_description, load_parameter_description
 from .presentation import Presentation, command_counts
 from .reads import FOR_MODEL
@@ -288,7 +288,7 @@ def _wait(job: _ShellJob, seconds: int, context: ToolContext, stop: Callable[[],
         result = job.process.kill()
     if told := result is None and early and listens and stops.message_waits():
         stops.cut.append(job.process.send_kill)
-    return _report(job, result, context, since_last=since_last, preface=MESSAGE_CAME if told else "")
+    return _report(job, result, context, since_last=since_last, preface=stops.message_came if told else "")
 
 
 def _managed_path(context: ToolContext, allowed: set[str] | None) -> bool:

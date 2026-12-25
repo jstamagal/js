@@ -401,6 +401,7 @@ class StopScope:
     def __init__(self) -> None:
         self.batch: asyncio.Task | None = None
         self.message_waits: Callable[[], bool] = lambda: False
+        self.message_came = MESSAGE_CAME
         self.cut: list[Callable[[], Any]] = []
         self._waits: list[tuple[Callable[[], Any], Any, Callable[[], Any] | None]] = []
         self._stopped = False

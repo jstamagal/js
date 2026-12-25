@@ -373,7 +373,15 @@ class _Client:
         while self._paused:
             self._paused.pop().pause(False)
         self._go_on.set()
-        self._context.stops.wake()
+        if self._message_waits():
+            self._context.stops.wake()
+
+    def _message_waits(self) -> bool:
+        """Whether something the user said is for the model: js answers a command itself."""
+        from . import acp_commands
+
+        return any(steer.get("files") or acp_commands.for_model(
+            steer["steer"].partition(BESIDE)[0], steer["typed"], self._state.settings)[0] for steer in self.steers)
 
     def subagent_began(self, worker) -> None:
         """One that starts while the turn is held waits with the others."""
@@ -384,11 +392,14 @@ class _Client:
     async def run_turn(self, turn, context) -> None:
         """Run ``turn`` on ``context``. One a hold cut returns when a subagent is
         still running, so the run waits for the steer with it, and else ends the run."""
-        from .toolkit import task_jobs
+        from .toolkit import core, task_jobs
 
         self._loop = asyncio.get_running_loop()
         self._context = context
-        context.stops.message_waits = lambda: bool(self.steers)
+        context.stops.message_waits = self._message_waits
+        # The next turn has a worker of its own.
+        context.stops.message_came = (f"{core.MESSAGE_CAME} What you waited on is killed when your turn "
+                                      "ends: if it has to finish, wait for it again first.")
         self._cut = False
         self._turn = asyncio.ensure_future(turn)
         # Its message is in the chat from its first step on: a hold keeps that.

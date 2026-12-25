@@ -529,8 +529,10 @@ def test_a_cancel_holds_a_subagent_and_a_steer_lets_it_finish(tmp_path, monkeypa
         assert two.exists()
 
 
-def test_a_prompt_after_a_cancel_does_not_wait_for_the_command_that_runs(tmp_path, monkeypatch):
-    replies = _script(_call("shell", command="touch one; sleep 60", timeout=60), ({"content": "Read."}, "stop"))
+@pytest.mark.parametrize("prompt, runs, seen", [("and this", "sleep 60", "and this"), ("/stats", "sleep 1; echo whole", "whole")])
+def test_a_prompt_for_the_model_ends_the_wait_for_a_command_and_one_js_answers_does_not(
+        tmp_path, monkeypatch, prompt, runs, seen):
+    replies = _script(_call("shell", command=f"touch one; {runs}", timeout=60), ({"content": "Read."}, "stop"))
     with model_server(replies) as (base_url, requests):
         workspace = _workspace(tmp_path, monkeypatch, base_url, "shell:eager")
 
@@ -544,10 +546,10 @@ def test_a_prompt_after_a_cancel_does_not_wait_for_the_command_that_runs(tmp_pat
                     await asyncio.sleep(0.02)
                 await agent.cancel(session)
                 await turn
-                await agent.prompt(session, _said("and this"))
+                await agent.prompt(session, _said(prompt))
 
         asyncio.run(run())
-    assert "and this" in str(requests[1][1]["messages"][-1]["content"])
+    assert seen in str(requests[1][1]["messages"][-1]["content"])
 
 
 def test_a_client_with_terminals_and_subagents_is_told_a_commands_output_and_whose_sessions_a_task_started(
