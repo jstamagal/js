@@ -77,9 +77,15 @@ def test_the_offsets_a_long_read_names_give_the_whole_file(tmp_path, monkeypatch
 def test_a_page_of_a_file_over_file_bytes_max_is_read_where_it_is(tmp_path):
     target = tmp_path / "big.log"
     target.write_text(_lines(300_000))
-    page = str(fs.read("big.log", 200_000, 3, context=ToolContext(cwd=tmp_path, max_file_bytes=10_000)))
+    context = ToolContext(cwd=tmp_path, max_file_bytes=10_000)
+    page = str(fs.read("big.log", 200_000, 3, context=context))
     assert page.startswith("line 200000\nline 200001\nline 200002\n\n[")
     assert "offset=200003" in page
+    # Limits that count from the last line, or are no whole number.
+    held = ToolContext(cwd=tmp_path, max_file_bytes=10_000_000)
+    for offset, limit in ((None, -299_990), (299_990.5, 2.5)):
+        assert "line " in (page := str(fs.read("big.log", offset, limit, context=context)))
+        assert page == str(fs.read("big.log", offset, limit, context=held))
 
 
 # --------------------------------------------------------- what is text

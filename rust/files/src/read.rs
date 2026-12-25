@@ -1,7 +1,7 @@
 //! Pi's `read`: whole lines up to so many lines or bytes, and where to go on.
 
 use std::fs::File;
-use std::io::{self, Read};
+use std::io::{self, Read, Seek, SeekFrom};
 use std::mem::ManuallyDrop;
 use std::os::fd::FromRawFd;
 use std::os::unix::fs::FileExt;
@@ -18,6 +18,7 @@ pub struct Room {
 }
 
 /// What a file's bytes come from.
+#[derive(Clone, Copy)]
 pub enum Source<'a> {
     Held(&'a [u8]),
     /// js keeps the descriptor and closes it.
@@ -170,7 +171,8 @@ impl Picker {
 }
 
 /// As Node reads a file: a regular one up to its size when opened, anything else to its end.
-fn in_pieces(file: &File, mut take: impl FnMut(&[u8])) -> io::Result<()> {
+fn in_pieces(mut file: &File, take: &mut dyn FnMut(&[u8])) -> io::Result<()> {
+    file.seek(SeekFrom::Start(0))?;
     let found = file.metadata()?;
     let size = if found.is_file() && found.len() > 0 { found.len() } else { u64::MAX };
     let (mut source, mut buffer) = (file.take(size), vec![0; 1 << 16]);
@@ -184,23 +186,10 @@ fn in_pieces(file: &File, mut take: impl FnMut(&[u8])) -> io::Result<()> {
     }
 }
 
-/// Fractions and negative limits select what JavaScript's `slice` does.
-fn pick_unusual(bytes: &[u8], start: f64, limit: Option<f64>, room: Room) -> Result<Picked, String> {
-    let text = String::from_utf8_lossy(bytes);
-    let lines: Vec<&str> = text.split('\n').collect();
-    let count = lines.len() as f64;
-    let index = |at: f64| if at.trunc() < 0.0 { (count + at.trunc()).max(0.0) } else { at.trunc().min(count) } as usize;
-    let (from, to) = (index(start), limit.map_or(lines.len(), |l| index((start + l).min(count))));
-    let text = lines.get(from..to).unwrap_or_default().join("\n");
-    let mut first_line_bytes = 0;
-    if cut(&text, room).by == Some(By::FirstLine) {
-        if start.fract() != 0.0 {
-            let wanted = "The \"string\" argument must be of type string or an instance of Buffer or ArrayBuffer.";
-            return Err(format!("{wanted} Received undefined"));
-        }
-        first_line_bytes = lines[from].len();
-    }
-    Ok(Picked { text, file_lines: count, first_line_bytes })
+/// Which of `count` lines JavaScript's `slice` cuts at for `at`.
+fn slice_index(at: f64, count: f64) -> u64 {
+    let at = at.trunc();
+    (if at < 0.0 { (count + at).max(0.0) } else { at.min(count) }) as u64
 }
 
 /// A number as JavaScript prints it.
@@ -271,33 +260,30 @@ pub fn read(source: Source, offset: Option<f64>, limit: Option<f64>, room: Room,
         return Ok(Found::Binary);
     }
     let start = offset.filter(|o| *o != 0.0).map_or(0.0, |o| (o - 1.0).max(0.0));
-    let whole = |n: f64| n.fract() == 0.0;
-    let picked = if offset.is_none_or(whole) && limit.is_none_or(|l| whole(l) && l >= 0.0) {
-        let end = limit.map_or(u64::MAX, |l| (start + l) as u64);
-        let mut picker = Picker {
-            start: start as u64,
-            end,
-            room,
-            kept: Vec::new(),
-            breaks: 0,
-            line: 0,
-            first: DecodedSize::default(),
-        };
-        match source {
-            Source::Held(data) => picker.feed(data),
-            Source::Open(fd) => in_pieces(&open(fd), |piece| picker.feed(piece)).map_err(failed)?,
+    let feed = |take: &mut dyn FnMut(&[u8])| match source {
+        Source::Held(data) => {
+            take(data);
+            Ok(())
         }
-        picker.done()
-    } else {
-        match source {
-            Source::Held(data) => pick_unusual(data, start, limit, room)?,
-            Source::Open(fd) => {
-                let mut all = Vec::new();
-                in_pieces(&open(fd), |piece| all.extend_from_slice(piece)).map_err(failed)?;
-                pick_unusual(&all, start, limit, room)?
-            }
-        }
+        Source::Open(fd) => in_pieces(&open(fd), take).map_err(failed),
     };
+    let whole = |n: f64| n.fract() == 0.0;
+    let (from, to) = if offset.is_none_or(whole) && limit.is_none_or(|l| whole(l) && l >= 0.0) {
+        (start as u64, limit.map_or(u64::MAX, |l| (start + l) as u64))
+    } else {
+        // Fractions and negative limits select what JavaScript's `slice` does, which can count from the last line.
+        let mut count = 1.0;
+        feed(&mut |piece| count += memchr_iter(b'\n', piece).count() as f64)?;
+        (slice_index(start, count), limit.map_or(u64::MAX, |l| slice_index((start + l).min(count), count)))
+    };
+    let mut picker =
+        Picker { start: from, end: to, room, kept: Vec::new(), breaks: 0, line: 0, first: DecodedSize::default() };
+    feed(&mut |piece| picker.feed(piece))?;
+    let picked = picker.done();
+    if start.fract() != 0.0 && cut(&picked.text, room).by == Some(By::FirstLine) {
+        let wanted = "The \"string\" argument must be of type string or an instance of Buffer or ArrayBuffer.";
+        return Err(format!("{wanted} Received undefined"));
+    }
     let total = picked.file_lines;
     if start >= total {
         let offset = number(offset.unwrap_or(0.0));
