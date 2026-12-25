@@ -24,7 +24,7 @@ the totals of its last `usage` record.
 from __future__ import annotations
 
 import contextvars
-import json
+import io
 import os
 import threading
 import time
@@ -243,11 +243,8 @@ def load(session_file: Path) -> UsageTotals:
     end = len(data)
     while (found := data.rfind(b'"kind":"usage"', 0, end)) >= 0:
         end = data.rfind(b"\n", 0, found) + 1
-        try:
-            record = json.loads(data[end:].split(b"\n", 1)[0])
-        except (json.JSONDecodeError, UnicodeDecodeError):
-            continue
-        if isinstance(record, dict) and record.get("kind") == RECORD_KIND and record.get("version") == RECORD_VERSION:
+        _, _, record = next(session_store.records(io.BytesIO(data), end), (end, b"", None))
+        if record is not None and record.get("kind") == RECORD_KIND and record.get("version") == RECORD_VERSION:
             return UsageTotals.from_dict(record.get("totals"))
     return UsageTotals()
 

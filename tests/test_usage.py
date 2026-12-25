@@ -271,6 +271,10 @@ def test_concurrent_charges_leave_the_file_with_the_final_totals(tmp_path):
 
     assert usage.totals(session_file).input_tokens == 200
     assert usage.load(session_file).input_tokens == 200
+    # A byte that is not UTF-8 in the last record does not take the chat back to the totals before it.
+    head, last = session_file.read_bytes().rsplit(b'"model":"m"', 1)
+    session_file.write_bytes(head + b'"model":"\xff"' + last)
+    assert usage.load(session_file).input_tokens == 200
 
 
 def test_sibling_task_workers_of_an_unsaved_session_do_not_see_each_other(tmp_path, monkeypatch):

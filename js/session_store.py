@@ -506,20 +506,23 @@ def loads(text: str | bytes) -> Any:
 _BLOCK = 1 << 20
 
 
-def records(stream: IO[bytes], start: int = 0) -> Iterator[tuple[int, bytes, dict[str, Any] | None]]:
+def records(stream: IO[bytes], start: int = 0, *,
+            wanted: Callable[[bytes], bool] | None = None) -> Iterator[tuple[int, bytes, dict[str, Any] | None]]:
     """Each line of the session file open as ``stream`` from the byte
     ``start`` on: the offset it ends at, its bytes and its record, None when it
     holds none. Every reader of a session file goes through here. Only LF ends
     a line, and bytes that are not UTF-8 (a torn character from a crashed
     writer) are replaced, so they never make the file unreadable. A last line
     with no LF is left out unless it holds a record: a writer may still be in
-    it."""
+    it. A line ``wanted`` turns down is left out and costs no parsing."""
     stream.seek(start)
     while lines := stream.readlines(_BLOCK):
         if stream.tell() - start >= _BLOCK:
             import pydantic_core  # noqa: F401 - what it saves `loads` on this much repays its import
         for line in lines:
             start += len(line)
+            if wanted is not None and not wanted(line):
+                continue
             try:
                 record = loads(line)
             except ValueError:

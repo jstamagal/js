@@ -19,7 +19,6 @@ restart by `task` resume, or a run with its ``session_id``).
 
 from __future__ import annotations
 
-import json
 import os
 import re
 from dataclasses import dataclass
@@ -66,21 +65,9 @@ class Interrupted:
         return self.handle.partition(".")[0]
 
 
-def _records(session_file: Path):
-    try:
-        with open(session_file, encoding="utf-8", errors="replace") as stream:
-            for line in stream:
-                # Only starts, task calls, their results and the reminders matter.
-                if '"task' not in line and "Background task" not in line and '"session_metadata"' not in line:
-                    continue
-                try:
-                    record = json.loads(line)
-                except ValueError:
-                    continue
-                if isinstance(record, dict):
-                    yield record
-    except OSError:
-        return
+def _of_tasks(line: bytes) -> bool:
+    """Whether ``line`` can hold a start, a task call, its result or a reminder."""
+    return b'"task' in line or b"Background task" in line or b'"session_metadata"' in line
 
 
 class _Reader:
@@ -148,9 +135,6 @@ class _Reader:
                 self.end_job(job_id)
 
 
-_MESSAGE_TS = re.compile(r'"kind":\s*"message".*?"ts":\s*([0-9.]+)|"ts":\s*([0-9.]+).*?"kind":\s*"message"')
-
-
 def _starts(chat: Path, since: float) -> tuple[dict[Path, list[dict]], dict[Path, list[float]]]:
     """Each subagent chat of ``chat`` written since ``since``, with its start
     records (their ``ts``, ``job_id`` and ``agent``), oldest first; and when
@@ -170,18 +154,13 @@ def _starts(chat: Path, since: float) -> tuple[dict[Path, list[dict]], dict[Path
             continue
         starts = []
         written[folder] = []
-        with open(record, encoding="utf-8", errors="replace") as stream:
-            for line in stream:
-                if (message := _MESSAGE_TS.search(line)) is not None:
-                    written[folder].append(float(message[1] or message[2]))
+        with open(record, "rb") as stream:
+            for _, _, data in session_store.records(stream):
+                if data is None:
                     continue
-                if '"session_metadata"' not in line:
-                    continue
-                try:
-                    data = json.loads(line)
-                except ValueError:
-                    continue
-                if isinstance(data, dict) and data.get("kind") == session_store.START_KIND:
+                if data.get("kind") == "message":
+                    written[folder].append(float(data.get("ts") or 0))
+                elif data.get("kind") == session_store.START_KIND:
                     starts.append(data)
         found[folder] = sorted(starts, key=lambda start: float(start.get("ts") or 0))
     return found, written
@@ -203,12 +182,16 @@ def interrupted(session_file: Path) -> list[Interrupted]:
     back and that were not run again since, oldest first; each with its own
     chat when it got one."""
     reader = _Reader()
-    for record in _records(session_file):
-        kind = record.get("kind")
-        if kind == session_store.START_KIND:
-            reader.run += 1
-        elif kind == "message" and isinstance(record.get("message"), dict):
-            reader.message(record["message"], float(record.get("ts") or 0))
+    try:
+        with open(session_file, "rb") as stream:
+            for _, _, record in session_store.records(stream, wanted=_of_tasks):
+                kind = None if record is None else record.get("kind")
+                if kind == session_store.START_KIND:
+                    reader.run += 1
+                elif kind == "message" and isinstance(record.get("message"), dict):
+                    reader.message(record["message"], float(record.get("ts") or 0))
+    except OSError:
+        return []
     found = sorted((w for _, workers in reader.jobs for w in workers.values()), key=lambda w: w.started)
     if not found:
         return []
