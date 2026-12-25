@@ -683,17 +683,23 @@ class Agent:
         msgs = self._take(self.inbox.drain(skip=RUNNER_KINDS))
         return self.wake_message(msgs, steered=True) if msgs else None
 
-    async def sleep_async(self) -> list[Msg]:
-        """Wait until something lands, or the alarm set by `wake_me` goes off.
-        No model call is made while waiting. A burst is handed over as one wake."""
+    async def sleep_async(self, tasks: Callable[[], list[bool]] = list) -> list[Msg]:
+        """Wait until something lands, the alarm set by `wake_me` goes off, or
+        one of the agent's own ``tasks`` has ended, [] then: each is True once
+        it has. No model call is made while waiting. A burst is handed over as
+        one wake. An agent that has tasks is not marked asleep: they are the
+        swarm's work still."""
         marker = self.room.root / self.name / "asleep"
-        marker.touch()
         self._step()
         try:
-            first = None
+            first, marked = None, False
             while True:
+                out = tasks()
+                if marked is bool(out):
+                    marked = not out
+                    marker.touch() if marked else marker.unlink(missing_ok=True)
                 first, landed = self._wake(first)
-                if landed:
+                if landed or any(out):
                     return landed
                 await next_look()
         finally:
@@ -721,10 +727,10 @@ class Agent:
 
     def wake_message(self, msgs: list[Msg], **flags: bool) -> dict:
         """``msgs`` as one user message, from their sender when they have one, else from js."""
-        from . import history_record  # `js.swarm send` never needs the SDK it loads
+        from . import board, history_record  # `js.swarm send` never needs the SDK it loads
 
         senders = {m.sender for m in msgs}
-        return history_record.js_message(render(msgs, self.name), author=senders.pop() if len(senders) == 1 else "js", **flags)
+        return history_record.js_message(render(msgs, self.name) + board.asks(msgs, self), author=senders.pop() if len(senders) == 1 else "js", **flags)
 
     def send(self, to: str, body: str, kind: str = "say") -> Msg:
         return self.room.send(self.name, to, body, kind)

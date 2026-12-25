@@ -230,9 +230,10 @@ its task; operations include `show`, `hide`, `goto`, `next`, `previous`,
 `up` (the window of the agent that started this one), `kill`,
 `kill_finished`, `closed`, `reopen N`, `name`, `new` (a window that
 launches the current agent) and `agent ID`; `/window help [OP]` lists them.
-Typing in a worker's window steers it while it runs, or starts another turn
-on its session after it ends (that turn does not change the parent's
-result). A window closes by itself once its agent has ended, as
+Typing in a worker's window steers it while it runs, or runs it again on its
+session after it ends: a job of the tree with a handle and a gate slot of its
+own, whose result the parent is not told. Older handles of the chat reach that
+run too. A session has one window, whoever continues it. A window closes by itself once its agent has ended, as
 `WINDOW_CLOSE` says (`ended`, the default: at once off screen; `seen`: once
 its output was on screen; `never`); a named window stays. `/jobs open` (Ctrl-W
 a) is the agents pane: every subagent of the main agent's tasks at every
@@ -289,5 +290,7 @@ on inbox messages. Operators use `python -m js.swarm send|members|quiet|cells|po
 Transcripts go to `<home>/var/sessions/<project>/swarm-.../<member>/` (the
 member's `session` renames or relocates it).
 A member can still use `task`; its workers are ordinary subagents filed
-under its own chat and are not on the bus. Use a swarm when agents must talk
+under its own chat, with seats on the bus as `<member>.t1.2`. Their questions
+and results reach it at a tool boundary or wake it, it does not count as
+asleep while one is out, and they are stopped when it ends. Use a swarm when agents must talk
 to each other over time; use `task` when a parent needs results.

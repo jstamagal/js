@@ -664,6 +664,52 @@ def test_runner_flushes_a_delta_during_a_provider_pause(tmp_path, monkeypatch):
     assert visible_during_turn
 
 
+def test_a_swarm_agent_gets_its_subagents_question_and_then_its_result(tmp_path, monkeypatch):
+    _agent_dir(tmp_path, monkeypatch)
+    worker = tmp_path / ".js" / "etc" / "agents" / "subagents" / "worker"
+    worker.mkdir(parents=True)
+    (worker / "00-role.md").write_text("WORKER", encoding="utf-8")
+    (worker / "agent.yaml").write_text("tools: [ask]\n", encoding="utf-8")
+    (tmp_path / ".js/etc/agents/voice/agent.yaml").write_text("tools: [task]\n", encoding="utf-8")
+    room = swarm.Room(tmp_path / "bus")
+    turns = {"a": 0, "worker": 0}
+    heard: list[str] = []
+
+    def call(name: str, **args) -> ModelStreamResult:
+        message = ai.types.messages.Message(role="assistant", parts=[ai.types.messages.ToolCallPart(
+            tool_call_id=f"{name}-{sum(turns.values())}", tool_name=name, tool_args=json.dumps(args))])
+        return ModelStreamResult(text="", tool_calls=[ModelToolCall(
+            id=f"{name}-{sum(turns.values())}", name=name, arguments=json.dumps(args))], reasoning="",
+            usage=ai.types.usage.Usage(input_tokens=1, output_tokens=1), finish_reason="tool_calls",
+            assistant_message=message)
+
+    def stream(**kwargs):
+        me = "a" if "a-opener" in _user_texts(kwargs)[0] else "worker"
+        turns[me] += 1
+        if me == "worker":
+            return call("ask", question="which port?") if turns[me] == 1 else _text("listening on 8080")
+        heard.append(repr(kwargs["messages"][-3:]))
+        if turns[me] == 1:
+            return call("task", tasks=["serve"], agent_id="worker")
+        if turns[me] == 2:
+            return call("task", action="send", handle=re.search(r"t\d+\.1", heard[-1])[0], message="8080")
+        if "listening on 8080" in heard[-1]:
+            room.send("steer", "a", "enough", kind="stop")
+        return _text("ok")
+
+    monkeypatch.setattr(runtime.model_client, "stream_model_async", stream)
+    spec = _spec(tmp_path, [{"name": "a", "agent": "voice", "opener": "a-opener", "cwd": str(tmp_path)}])
+    out = io.StringIO()
+    runner = threading.Thread(target=lambda: swarm_run.run(spec, out=out), daemon=True)
+    runner.start()
+    runner.join(30)
+    if runner.is_alive():
+        room.send("steer", "a", "enough", kind="stop")
+
+    assert "which port?" in heard[1]
+    assert "listening on 8080" in heard[-1]
+
+
 def test_compaction_runs_before_a_swarm_agent_sleeps(tmp_path, monkeypatch):
     _agent_dir(tmp_path, monkeypatch)
     room = swarm.Room(tmp_path / "bus")
