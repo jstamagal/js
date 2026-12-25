@@ -118,7 +118,6 @@ persists each completed turn.
 | `js/turn_budget.py` | the turn's SDK conversation (`TurnConvo`) and the context budget it is held to (`TurnBudget`) |
 | `js/turn_call.py` | one model call with its retries, overflow recovery, escalated resend and signed-reasoning resend (`ModelCaller`) |
 | `js/memory.py` | locked JSONL persistence and loader control marks |
-| `js/allocator.py` | has the C library give back what js frees: one arena, large strings mapped, free pages returned when a turn ends, a chat is compacted or a subagent finishes |
 | `js/session_text.py` | a session's parse (`_Transcript`), which every lookup of a mark, title or stamp reads: the `session.txt` beside it, and what the index stores for it (summary with its preview and `js sessions --json` fields, message rows, search lines) |
 | `js/session_index.py` | the index `var/cache/sessions.sqlite`: `store` keeps a chat's entry; `catch_up` brings it in step for a listing; rebuilt when damaged or of another layout |
 | `js/session_binary.py` | the `js-sessions` binary (`rust/sessions`): where it is, running a mode; missing is an error naming `just install` |
@@ -127,6 +126,7 @@ persists each completed turn.
 | `js/message_times.py` | when each message happened, noted as it happens and taken when its record is written |
 | `js/compaction.py` | the "history is too big" decision and the summary that replaces it (`compact_now`) |
 | `js/compaction_settings.py` | the compaction settings a run reads, each with its stock default when unset or out of range |
+| `js/allocator.py` | has the C library give back what js frees: one arena, large strings mapped, free pages returned when a turn ends, a chat is compacted or a subagent finishes |
 | `js/microcompact.py` | old tool results cleared in place, for overflow recovery (`recover_overflow`) or a turn's budget (`clear_for_budget`) |
 | `js/compaction_summary.py` | the summary request: the last request replayed with the instructions appended (`replay_messages`), else the conversation as a plain-text transcript; the prompt, the call |
 | `js/compaction_attempt.py` | one compaction attempt (`attempt`): its notices (`notice`) and its record in the chat's `session.jsonl` |
