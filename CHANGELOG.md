@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- **The first window after an install or update starts as fast as any other**, and so does the first turn: `just install` does the compiling they had to do. On an emulated Raspberry Pi 3 it is about 2 seconds to the prompt after an update instead of 14. The update itself takes a little longer.
+- **`just install` compiles js's Rust programs on a board with 1 GB of memory**, such as a Raspberry Pi 3. That takes about an hour there, once for each version of those programs, and nearly all of the memory: close other programs first.
 - **`--leg 100k` is the largest prompt a request may have**, those of subagents, compactions and titles included. Near it the chat is compacted and the work goes on, so a long job can run on a model that is cheap only up to a size.
 - **The agent sees its `--cap`.** It reads what is left after each step, and once that it should come to an end when the cap is nearly spent. The rest of `--cap` is as it was.
 - **A key for a server you set goes to no other.** With no `PROVIDER` and no `BASE_URL` set, an `API_KEY` or `JS_API_KEY` still goes along with whichever model you name.
