@@ -462,9 +462,11 @@ Recordings and screenshots are in the chat's `probes/terminal/`
 private directory for one under `-C`).
 
 Each agent has its own sessions, so two may use the same name. A subagent's
-end with its turn. The main agent's outlive a `/compact`; `/jobs` lists them,
-`/cancel NAME` stops one, and they end when js does, however it does. A resumed
-chat has none, and a call on an old one says so.
+end with its turn. The main agent's outlive a `/compact`; `/jobs` lists
+those whose program still runs, `/cancel NAME` stops one, and they end when js
+does, however it does. A `-p` run and each prompt of an editor's chat (`js acp`)
+is a js of its own, so there they end with the answer. A resumed chat has none,
+and a call on an old one says so.
 
 ### `browser_probe`
 

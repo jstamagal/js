@@ -26,7 +26,13 @@ cursor (row,col), and why the wait ended: "waiting for input", "timed out ...",
 "exit 0". Rows count from 1. `highlights` is text that stands out, usually the
 selected item or the focused field; `styles` is coloured and bold text.
 
+{{#if repl}}
 A session ends with js; a subagent's ends with its turn.
+{{/if}}
+{{#unless repl}}
+Finish with a session before you answer: js may end then, and the session with
+it.
+{{/unless}}
 {{#if jail}}
 The program runs in the same jail as every command.
 {{/if}}

@@ -12,7 +12,7 @@ from functools import cache, cached_property, lru_cache
 from pathlib import Path
 from typing import Any
 
-from .. import jail, messages as msgs, model_policy, output, paths, snippets
+from .. import jail, messages as msgs, model_policy, output, paths, snippets, supervisor
 from ..skills import SkillCatalog, ToolActivationResult, discover_skills, load_skill
 from . import (
     browser,
@@ -159,7 +159,11 @@ class ToolRegistry:
         # {{#unless fs_search}} block never reaches the model unresolved.
         # `jail` is on when the run is jailed (`-C`); {{JAIL_DIR}} is its DIR.
         # `read_only` is on for a tool that writes nothing on this surface.
+        # `repl` is on in the REPL, where js goes on after the answer; an
+        # editor's prompt (`js acp`) is a js of its own, as a `-p` run is.
         present = frozenset(self.by_name)
+        if supervisor.get_current() is not None:
+            present |= {"repl"}
         jailed = jail.active()
         if jailed is not None:
             present |= {"jail"}

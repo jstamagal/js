@@ -31,8 +31,9 @@ Two independent conditional axes flip parts of a description on and off:
    `render_tool_name_sections(text, present)` keeps an `#unless` block only when
    NONE of its named tools are on the surface, and an `#if` block only when ANY
    are. The name `jail` counts as present when the run is jailed (`-C`), and
-   then `{{JAIL_DIR}}` is its DIR. This is why one description renders several
-   ways: composition across the final tool set, not forked files. See
+   then `{{JAIL_DIR}}` is its DIR; `repl` counts in the REPL, where js goes on
+   after the answer. This is why one description renders several ways:
+   composition across the final tool set, not forked files. See
    `render_tool_name_sections`.
 """
 from __future__ import annotations
