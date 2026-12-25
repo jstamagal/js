@@ -1,4 +1,4 @@
-"""`js init`, `js init --full` and `js agents new NAME`."""
+"""`js init`, `js init --full` and `js init agent NAME`."""
 
 from __future__ import annotations
 
@@ -198,8 +198,8 @@ def test_the_gitignore_ignores_secrets_and_local_settings_only(project):
         assert _git(project, "check-ignore", "-q", rel).returncode == 1, rel
 
 
-def test_agents_new_makes_the_agent_in_the_home(project):
-    assert entry.main(["agents", "new", "dan"]) == 0
+def test_init_agent_makes_the_agent_in_the_home(project):
+    assert entry.main(["init", "agent", "dan"]) == 0
     agent = paths.global_agents_dir() / "dan"
     assert {path.name for path in agent.iterdir()} == {"agent.yaml", "01-prompt.md"}
     assert "dan" in paths.agent_names()
@@ -210,8 +210,8 @@ def test_agents_new_makes_the_agent_in_the_home(project):
     assert persona.load_agent_prompt_spec("dan", (paths.global_agents_dir(),)).system.strip() == ""
 
 
-def test_agents_new_flags_set_the_manifest_and_the_prompt(project):
-    assert entry.main(["agents", "new", "-t", "shell:eager,kernel:eager", "-m", "some-model",
+def test_init_agent_flags_set_the_manifest_and_the_prompt(project):
+    assert entry.main(["init", "agent", "-t", "shell:eager,kernel:eager", "-m", "some-model",
                        "--secondary-model", "small-model", "-r", "high", "--max-tokens", "900",
                        "-p", "Review diffs.", "dan"]) == 0
     agent = paths.global_agents_dir() / "dan"
@@ -228,41 +228,41 @@ def _chosen(agent: str) -> policy.Selection:
 
 
 @pytest.mark.parametrize("tools", ["*:ban, shell fetch:lazy, tag:read_only:lazy", "*:ban,shell,fetch:lazy,tag:read_only:lazy"])
-def test_agents_new_tools_take_the_policy_grammar(project, tools):
-    assert entry.main(["agents", "new", "-t", tools, "dan"]) == 0
+def test_init_agent_tools_take_the_policy_grammar(project, tools):
+    assert entry.main(["init", "agent", "-t", tools, "dan"]) == 0
     chosen = _chosen("dan")
     read_only = {tool.name for tool in build_default_registry().tools if tool.read_only}
     assert chosen.eager == {"shell"}
     assert chosen.lazy == read_only | {"fetch"}
 
 
-def test_agents_new_tools_without_a_modifier_are_eager(project):
-    assert entry.main(["agents", "new", "-t", "shell,fs_*,patch:lazy", "dan"]) == 0
+def test_init_agent_tools_without_a_modifier_are_eager(project):
+    assert entry.main(["init", "agent", "-t", "shell,fs_*,patch:lazy", "dan"]) == 0
     chosen = _chosen("dan")
     assert {"shell", "fs_search"} <= chosen.eager and "patch" not in chosen.eager
     assert chosen.lazy == {"patch"}
 
 
 @pytest.mark.parametrize("tools", ["shell:weird", "tag:web:lazy", ":lazy", "shell:"])
-def test_agents_new_refuses_tools_it_cannot_read(project, tools, capsys):
+def test_init_agent_refuses_tools_it_cannot_read(project, tools, capsys):
     with pytest.raises(SystemExit) as refused:
-        entry.main(["agents", "new", "-t", tools, "dan"])
+        entry.main(["init", "agent", "-t", tools, "dan"])
     assert refused.value.code == 2
     assert tools in capsys.readouterr().err
     assert not (paths.global_agents_dir() / "dan").exists()
 
 
-def test_agents_new_without_tools_keeps_the_scaffold_tools(project):
-    assert entry.main(["agents", "new", "-m", "some-model", "dan"]) == 0
+def test_init_agent_without_tools_keeps_the_scaffold_tools(project):
+    assert entry.main(["init", "agent", "-m", "some-model", "dan"]) == 0
     spec = persona.load_agent_manifest(paths.global_agents_dir() / "dan/agent.yaml")
     assert spec.tool_selectors == _scaffold_manifest(project).tool_selectors
     assert spec.model == "some-model"
 
 
-def test_agents_new_json_is_the_whole_order(project):
+def test_init_agent_json_is_the_whole_order(project):
     order = {"agent": "dan", "tools": ["*:ban", "shell", "kernel:lazy"], "model": "some-model", "reasoning": "low",
              "sampling": {"temperature": 0.3}, "prompt": "Hello."}
-    assert entry.main(["agents", "new", "-j", json.dumps(order)]) == 0
+    assert entry.main(["init", "agent", "-j", json.dumps(order)]) == 0
     agent = paths.global_agents_dir() / "dan"
     spec = persona.load_agent_manifest(agent / "agent.yaml")
     chosen = _chosen("dan")
@@ -272,8 +272,8 @@ def test_agents_new_json_is_the_whole_order(project):
     assert (agent / "01-prompt.md").read_text() == "Hello.\n"
 
 
-def test_agents_new_json_takes_the_name_from_the_command_line(project):
-    assert entry.main(["agents", "new", "-j", '{"model": "some-model"}', "dan"]) == 0
+def test_init_agent_json_takes_the_name_from_the_command_line(project):
+    assert entry.main(["init", "agent", "-j", '{"model": "some-model"}', "dan"]) == 0
     assert persona.load_agent_manifest(paths.global_agents_dir() / "dan/agent.yaml").model == "some-model"
 
 
@@ -285,9 +285,9 @@ def test_agents_new_json_takes_the_name_from_the_command_line(project):
     ["-j", "{}"],
     [],
 ])
-def test_agents_new_refuses_a_bad_command_line(project, argv):
+def test_init_agent_refuses_a_bad_command_line(project, argv):
     with pytest.raises(SystemExit) as refused:
-        entry.main(["agents", "new", *argv])
+        entry.main(["init", "agent", *argv])
     assert refused.value.code == 2
     assert not paths.global_agents_dir().exists() or not any(paths.global_agents_dir().iterdir())
 
@@ -296,8 +296,8 @@ def test_agents_new_refuses_a_bad_command_line(project, argv):
                                    {"agent": "dan", "tools": ["shell:weird"]}, {"agent": "dan", "tools": [None]},
                                    {"agent": "dan", "tools": "shell:eager"},
                                    {"agent": "dan", "max_tokens": "many"}])
-def test_agents_new_refuses_a_bad_manifest_and_makes_nothing(project, order):
-    assert entry.main(["agents", "new", "-j", json.dumps(order)]) == 1
+def test_init_agent_refuses_a_bad_manifest_and_makes_nothing(project, order):
+    assert entry.main(["init", "agent", "-j", json.dumps(order)]) == 1
     assert not (paths.global_agents_dir() / "dan").exists()
 
 
@@ -310,49 +310,49 @@ def _scaffold_manifest(directory: Path) -> persona.PromptSpec:
 
 
 @pytest.mark.parametrize("description", ["Reads the tree: returns a map", "two\nlines and a \"quote\""])
-def test_agents_new_declares_the_kind_and_description_given(project, description):
-    assert entry.main(["agents", "new", "dan", "--kind", "subagent", "--description", description]) == 0
+def test_init_agent_declares_the_kind_and_description_given(project, description):
+    assert entry.main(["init", "agent", "dan", "--kind", "subagent", "--description", description]) == 0
     spec = persona.load_agent_manifest(paths.global_agents_dir() / "dan/agent.yaml")
     assert (spec.kind, spec.description) == ("subagent", " ".join(description.split()))
 
 
-def test_agents_new_refuses_an_unknown_kind(project):
+def test_init_agent_refuses_an_unknown_kind(project):
     with pytest.raises(SystemExit) as refused:
-        entry.main(["agents", "new", "dan", "--kind", "persona"])
+        entry.main(["init", "agent", "dan", "--kind", "persona"])
     assert refused.value.code == 2
     assert not (paths.global_agents_dir() / "dan").exists()
 
 
-def test_agents_new_respects_the_home_flag(project, tmp_path):
+def test_init_agent_respects_the_home_flag(project, tmp_path):
     other = tmp_path / "other-home"
-    assert entry.main(["--home", str(other), "agents", "new", "dan"]) == 0
+    assert entry.main(["--home", str(other), "init", "agent", "dan"]) == 0
     assert (other / "etc/agents/dan/agent.yaml").is_file()
 
 
-def test_agents_new_makes_a_nested_agent(project):
+def test_init_agent_makes_a_nested_agent(project):
     assert agents_cli.make("meta/child") == 0
     assert (paths.global_agents_dir() / "meta/child/agent.yaml").is_file()
     assert "meta/child" in paths.agent_names()
 
 
-def test_agents_new_refuses_an_existing_agent(project):
+def test_init_agent_refuses_an_existing_agent(project):
     agent = paths.global_agents_dir() / "dan"
     agent.mkdir(parents=True)
     (agent / "01-prompt.md").write_text("mine\n")
-    assert entry.main(["agents", "new", "dan"]) != 0
+    assert entry.main(["init", "agent", "dan"]) != 0
     assert {path.name for path in agent.iterdir()} == {"01-prompt.md"}
     assert (agent / "01-prompt.md").read_text() == "mine\n"
 
 
 @pytest.mark.parametrize("name", ["bad name", "../up", "a::b", ""])
-def test_agents_new_refuses_an_invalid_name(project, name):
+def test_init_agent_refuses_an_invalid_name(project, name):
     before = sorted(paths.global_agents_dir().rglob("*")) if paths.global_agents_dir().exists() else []
-    assert entry.main(["agents", "new", name]) != 0
+    assert entry.main(["init", "agent", name]) != 0
     after = sorted(paths.global_agents_dir().rglob("*")) if paths.global_agents_dir().exists() else []
     assert after == before
 
 
-def test_agents_new_proceeds_over_a_stock_name(project):
+def test_init_agent_proceeds_over_a_stock_name(project):
     stock = min(paths.stock_agents_dir().glob("*/agent.yaml"))
     name = stock.parent.name
     assert agents_cli.make(name) == 0

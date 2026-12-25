@@ -160,9 +160,8 @@ class ToolRegistry:
         # {{#unless fs_search}} block never reaches the model unresolved.
         # `jail` is on when the run is jailed (`-C`); {{JAIL_DIR}} is its DIR.
         # `read_only` is on for a tool that writes nothing on this surface.
-        # `repl` is on in the REPL, where js goes on after the answer; an
-        # editor's prompt (`js acp`) is a js of its own, as a `-p` run is, which
-        # does without the supervisor's module.
+        # `repl` is on in the REPL, where js goes on after the answer: a `-p`
+        # run and an editor's prompt (`js acp`) end then, and load no supervisor.
         present = frozenset(self.by_name)
         if (supervisor := sys.modules.get("js.supervisor")) and supervisor.get_current() is not None:
             present |= {"repl"}

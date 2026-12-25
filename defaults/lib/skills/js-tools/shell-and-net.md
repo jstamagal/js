@@ -165,7 +165,7 @@ Reads a page the way a browser does, JavaScript included.
 | `docs_search` | `CONTEXT7_API_KEY` (optional) | `library`, `topic`, `tokens` (4000) | works unauthenticated |
 | `grok_search` | the `cpa` login's key | `question`, `allowed_domains`/`excluded_domains` (≤5), `x_search` (true) | removed |
 
-- `grok_search` posts to `<base>/v1/responses` of a CLIProxyAPI logged in to xAI (the `cpa` login's base URL) with model `GROK_SEARCH_MODEL` (unset in stock: the tool is off) and returns Grok's answer, cited URLs and search count. `GROK_SEARCH_TIMEOUT` (900 s) bounds the request. `js auth login` warns (and saves) when a `cpa` login is not CLIProxyAPI.
+- `grok_search` posts to `<base>/v1/responses` of a CLIProxyAPI logged in to xAI (the `cpa` login's base URL) with model `GROK_SEARCH_MODEL` (unset in stock: the tool is off) and returns Grok's answer, cited URLs and search count. `GROK_SEARCH_TIMEOUT` (900 s) bounds the request. `js --login` warns (and saves) when a `cpa` login is not CLIProxyAPI.
 
 - Keys are registered secret settings. Set them in the environment or in `settings.json` (the `tools` tab's `services` section).
 - Calling a removed tool gives `ERROR: serper_search needs SERPER_API_KEY, which is not set, so it is not on this agent's tools.`

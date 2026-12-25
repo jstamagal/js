@@ -211,7 +211,6 @@ def _answer(reply: dict[str, Any], context: ToolContext) -> str:
 
 
 def _left(session: str, context: ToolContext) -> str:
-    """What a call that left its wait says."""
     came = f"{MESSAGE_CAME}\n" if context.stops.message_waits() else ""
     return f'{came}[{session}] the wait ended early and the program goes on; action="view" shows its screen'
 
