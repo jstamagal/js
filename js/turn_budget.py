@@ -13,6 +13,7 @@ prompt cache as broken.
 
 from __future__ import annotations
 
+import asyncio
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -67,6 +68,12 @@ class TurnConvo:
         if self._ai is None:
             self._ai = history_record.SentMessages(self._render_history(self.system, self.messages))
         return self._ai
+
+    async def build(self) -> None:
+        """Build ``ai``, that of a long chat beside the loop: 500 messages
+        take 2 ms on a desktop, 6,000 take 100."""
+        if self._ai is None and len(self.messages) > 500:
+            await asyncio.to_thread(getattr, self, "ai")
 
     def drop_vision(self) -> None:
         """Send no more media this turn: the endpoint refused it."""

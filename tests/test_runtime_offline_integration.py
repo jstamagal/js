@@ -178,9 +178,9 @@ class RecordingHooks(events.EventHooks):
         self.emitted: list[tuple[str, dict]] = []
         self.emissions: list[events.EventEmission] = []
 
-    def emit(self, event: str, **payload):
+    async def _emit(self, event: str, payload: dict, **how):
         self.emitted.append((event, payload))
-        emission = super().emit(event, **payload)
+        emission = await super()._emit(event, payload, **how)
         self.emissions.append(emission)
         return emission
 
@@ -636,14 +636,14 @@ def test_run_turn_dispatches_registered_command_handler(monkeypatch, tmp_path):
 
     monkeypatch.chdir(tmp_path)
     emissions: list[events.EventEmission] = []
-    emit = events.EventHooks.emit
+    emit = events.EventHooks._emit
 
-    def recording_emit(self, event, **payload):
-        emission = emit(self, event, **payload)
+    async def recording_emit(self, event, payload, **how):
+        emission = await emit(self, event, payload, **how)
         emissions.append(emission)
         return emission
 
-    monkeypatch.setattr(events.EventHooks, "emit", recording_emit)
+    monkeypatch.setattr(events.EventHooks, "_emit", recording_emit)
 
     def stream_stub(**kwargs):
         kwargs["on_text"]("OK")
