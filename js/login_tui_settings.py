@@ -21,7 +21,6 @@ from __future__ import annotations
 import copy
 import functools
 import json
-import os
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -203,12 +202,8 @@ def collect(cwd: Path | None = None) -> Collected:
         after = _values(settings)
         sources.update((name, path) for name, value in after.items() if value != before[name])
         before = after
-    setting_layers.apply_env_overrides(copy.deepcopy(settings), asks=asks)
-    for spec in _s.REGISTRY:
-        value = setting_layers.env_value(spec, os.environ, REMOVE)
-        if value is not REMOVE:
-            settings[spec.key] = value
-            sources[spec.key] = "env"
+    settings = setting_layers.apply_env_overrides(copy.deepcopy(settings), asks=asks)
+    sources.update((name, "env") for name, value in _values(settings).items() if value != before[name])
     shown = {name: fset.lookup(name) or "" for name in fset.FIXED}
     return Collected(settings, shown, sources, warnings, asks)
 
@@ -688,7 +683,10 @@ class SettingsView(RowsView):
         parts: list[str] = [msgs.LOGIN_META_STOCK.text(value=stock_text)]
         source = self.app.collected.sources.get(entry.name)
         if source == "env":
-            parts.append(msgs.LOGIN_META_FROM_ENV.text(variable=key_variable(entry)))
+            held = setting_layers.environment()
+            # JS_BASE_URL in the -u form gives MODEL, PROVIDER and API_KEY too.
+            parts.append(msgs.LOGIN_META_FROM_ENV.text(
+                variable=next((name for name in _s.env_names_for(entry.spec) if name in held), "JS_BASE_URL")))
         elif source is not None:
             parts.append(msgs.LOGIN_META_SET_IN.text(path=settings_file.shown(source)))
         when = _WHEN.get(entry.when)
