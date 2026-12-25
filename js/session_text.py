@@ -106,9 +106,10 @@ def _operator_lines(lines: list[str]) -> list[str]:
 _CACHED_FILES = 64
 
 # A chat of more bytes goes on from the `.txt` it has: with less, making the
-# rows is as quick as comparing. So many of its last messages are compared.
+# rows is as quick as comparing. So many of its last messages are compared: more
+# than a compaction keeps, whose cleared results are written again and name their call.
 _LONG = 1 << 20
-_COMPARED = 64
+_COMPARED = 512
 _ROW = re.compile(rb"\n#(\d+) ")
 _LAST = re.compile(rb"   last: \S+(?: \d\d:\d\d)?   ")
 
