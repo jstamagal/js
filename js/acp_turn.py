@@ -600,7 +600,8 @@ def _worker() -> int:
         os.dup2(null.fileno(), 0)
         request = json.loads(next(lines))
         sys.stdin = io.TextIOWrapper(io.BytesIO(request["prompt"].encode("utf-8", "replace")), encoding="utf-8")
-        server = _Client(request["subagents"])
+        # A server still running from before an update does not say.
+        server = _Client(request.get("subagents", False))
 
         def serve() -> None:
             server.read(lines)
