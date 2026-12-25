@@ -412,6 +412,14 @@ assert not context.reads.paths()
     assert result.returncode == 0, result.stderr.decode("utf-8", errors="replace")
 
 
+@pytest.mark.parametrize("path", ["a\0b", "a\0/../f", "\udcff\0"])
+def test_a_path_with_a_nul_is_an_error(tmp_path, path):
+    context = ToolContext(cwd=tmp_path)
+    for said in (fs.read(path, context=context), fs.write(path, "x", context=context), _edit(path, "a", "b", context)):
+        assert str(said).startswith("ERROR: ")
+    assert not (tmp_path / "f").exists()
+
+
 @pytest.mark.parametrize("before, content, after", [
     (b"\xef\xbb\xbfa\r\nb\r\n", "a\nc\nd", b"\xef\xbb\xbfa\r\nc\r\nd"),
     (b"a\r\nb\nc\r\nd\n", "a\nb\nB\nc\nd\n", b"a\r\nb\nB\nc\r\nd\n"),

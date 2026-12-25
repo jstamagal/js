@@ -117,9 +117,11 @@ def places(cwd: str, path: str) -> list[tuple[str, str]]:
     """Where ``path`` may lead from the folder ``cwd``, in the order tried:
     each a spelling of it, as messages show it, and the absolute path. A name
     that is not UTF-8, as `os.listdir` spells it, is taken as it is."""
-    if not path.isascii() and any("\udc80" <= letter <= "\udcff" for letter in path):
+    if "\0" not in path and not path.isascii() and any("\udc80" <= letter <= "\udcff" for letter in path):
         return [(path, os.path.abspath(os.path.join(cwd, path)))]
     _, found = _ask("places", utf8(cwd), utf8(path))
+    if "\0" in path:  # in a name that a ".." after it takes back
+        raise Failed("The argument 'path' must be a string, Uint8Array, or URL without null bytes.")
     names = found.decode().split("\0")
     return list(zip(names[::2], names[1::2], strict=True))
 
