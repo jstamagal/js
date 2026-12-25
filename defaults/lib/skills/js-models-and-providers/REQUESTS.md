@@ -41,10 +41,10 @@ The DeepSeek wire also gets `max_reasoning_tokens = DEEPSEEK_REASONING_TOKENS_MA
 | Model | effort word | Sent |
 | --- | --- | --- |
 | name contains `claude`, `fable` or `mythos` | ladder word | `thinking={"type":"adaptive","display": ANTHROPIC_THINKING_DISPLAY}` (default `summarized`) + `output_config.effort` snapped to {low, medium, high, xhigh, max}; Claude 4.6: {low, medium, high, max} |
-| same | `off` / `none` on Claude ≥ 5.5, fable, mythos | no `thinking`; effort `ANTHROPIC_REQUIRED_EFFORT` (`low`), because `disabled` is a 400 there |
-| same | `off` / `none` on older Claude | `thinking={"type":"disabled"}`, no effort |
+| same | `off` / `none` on Claude ≥ 5.5 except haiku, fable, mythos | no `thinking`; effort `ANTHROPIC_REQUIRED_EFFORT` (`low`), because `disabled` is a 400 there |
+| same | `off` / `none` on any other Claude | `thinking={"type":"disabled"}`, no effort |
 | any other model on the wire | any | the effort word as typed; `thinking` only if `THINKING_BUDGET` is set |
-| provider `minimax` | see `minimax_thinking` | M3.1-Flash always thinks (adaptive + snapped effort); M3 thinks only with `{"type":"adaptive"}`, and `off` gives disabled |
+| provider `minimax` | see `minimax_thinking` | M4 and M3.1-Flash always think (adaptive + snapped effort); M3 thinks only with `{"type":"adaptive"}`, and `off` gives disabled |
 
 **`THINKING_BUDGET N`** makes `thinking={"type":"enabled","budget_tokens":N}`.
 - It replaces adaptive thinking, but only when an effort is set and is not `off`.

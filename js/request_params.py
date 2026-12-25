@@ -121,7 +121,7 @@ def build_request_params(
             if plan.effort is not None:
                 reasoning_params = ai_params.ReasoningParams(effort=plan.effort)
         thinking = extra_body.get("thinking")
-        if (reasoning._claude_version(model_name) or (0, 0)) >= (4, 7):
+        if reasoning.claude_version(model_name) >= (4, 7):
             # These take none of the three, thinking or not.
             sampling = replace(sampling, temperature=None, top_k=None, top_p=None)
         elif isinstance(thinking, dict) and thinking.get("type") != "disabled":

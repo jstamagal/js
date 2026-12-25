@@ -59,7 +59,7 @@ def parse(text: str) -> dict[str, Any]:
     the first bad entry."""
     values: dict[str, Any] = {}
     # A ',' inside a JSON list or string stays, so a `DRY_SEQUENCE_BREAKERS` list is one entry.
-    for entry in split_entries(text or "", containers="[]"):
+    for entry in split_entries(text or ""):
         entry = entry.strip()
         if not entry:
             continue
