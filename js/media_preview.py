@@ -95,15 +95,16 @@ def bind_terminal(write: Callable[[str], None] | None) -> None:
 def way(choice: Any, environ: Any = None) -> str | None:
     """How pictures are drawn for GENERATE_PREVIEW ``choice``: "kitty",
     "sixel" or "symbols"; None for off. `auto` reads the terminal from the
-    environment: kitty and ghostty take kitty, foot sixel, any other symbols."""
+    environment: kitty and ghostty take kitty, foot sixel, any other
+    symbols, and so does tmux, which swallows a kitty image."""
     if choice is False or choice == "off":
         return None
     if choice in ("kitty", "sixel", "symbols"):
         return choice
     environ = os.environ if environ is None else environ
     term = environ.get("TERM", "")
-    if (environ.get("KITTY_WINDOW_ID") or term in ("xterm-kitty", "xterm-ghostty")
-            or environ.get("TERM_PROGRAM") == "ghostty"):
+    if not environ.get("TMUX") and (environ.get("KITTY_WINDOW_ID") or term in ("xterm-kitty", "xterm-ghostty")
+                                    or environ.get("TERM_PROGRAM") == "ghostty"):
         return "kitty"
     if term == "foot" or term.startswith("foot-"):
         return "sixel"
