@@ -1,10 +1,8 @@
-"""What a copy off the screen takes of the rows js drew: the text, without
-the margins, marks and frames around it and without the line breaks js put in
-it to fit the width (`js.mouse` copies what was selected).
+"""The text a copy off the screen takes from the rows js drew: without the
+margins and frames around it and the line breaks js put in to fit the width.
 
-A renderer says where those are with a mark of no width in the row it lays
-out; `marked` makes each an escape that draws nothing, as
-`control_sequences.CODE_ROW` is, and `text_of` reads them back.
+Renderers mark those places with marks of no width; `marked` makes each an
+escape that draws nothing, and `text_of` reads them back.
 """
 
 from __future__ import annotations
@@ -24,14 +22,12 @@ _START = re.compile("|".join(re.escape(_ESCAPES[mark]) for mark in (LINE, WRAP, 
 
 
 def marked(text: str) -> str:
-    """``text`` as it goes to the screen: its marks as escapes."""
     for mark, escape in _ESCAPES.items():
         text = text.replace(mark, escape)
     return text
 
 
 def text_of(rows: list[str]) -> str:
-    """What a copy of drawn ``rows`` holds."""
     lines: list[list[str]] = []
     for row in rows:
         own, drawn, _ = row.partition(_ESCAPES[DRAWN])
@@ -50,5 +46,4 @@ def text_of(rows: list[str]) -> str:
 
 
 def goes_on(row: str) -> bool:
-    """Whether ``row`` goes on from the row above it."""
     return _ESCAPES[WRAP] in row or _ESCAPES[SPLIT] in row
