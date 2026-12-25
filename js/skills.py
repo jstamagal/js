@@ -241,7 +241,7 @@ class SkillInvocationError(ValueError):
     """A ``/skill`` line that names no skill, or one the catalog lacks."""
 
 
-_USER_INVOCATION = re.compile(r"/skill(?:\s+(\S+))?(?:\s+(.*))?", re.DOTALL)
+_USER_INVOCATION = re.compile(r"/skill(?:\s+(\S+))?(?:\s+(.*))?", re.DOTALL | re.IGNORECASE)
 
 
 def match_user_invocation(text: str) -> re.Match | None:
