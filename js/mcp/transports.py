@@ -144,6 +144,8 @@ class StdioTransport:
                     await self._exits(process, self._terminate_timeout)
             finally:
                 _signal_tree(process._transport.get_extra_info("subprocess"), self._mark)
+                # close() polls a process still running, and asyncio complains when that takes its exit status.
+                await self._exits(process, 1)
                 # A helper that left the session can still hold the pipes.
                 process._transport.close()
                 await process.wait()

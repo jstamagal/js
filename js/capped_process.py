@@ -324,8 +324,13 @@ def marked(mark: str, leader: int = 0) -> list[int]:
         if session == leader:
             found.append(pid)
         elif mark and session not in _earlier_sessions():
-            with contextlib.suppress(AttributeError, OSError), open(f"/proc/{pid}/environ", "rb") as file:
-                if wanted in file.read() or resource.prlimit(pid, resource.RLIMIT_RTTIME)[0] in limits:
+            with contextlib.suppress(AttributeError, OSError):
+                if resource.prlimit(pid, resource.RLIMIT_RTTIME)[0] in limits:
+                    found.append(pid)
+                    continue
+            # Closed for a program that guards its memory (ssh-agent, gpg-agent).
+            with contextlib.suppress(OSError), open(f"/proc/{pid}/environ", "rb") as file:
+                if wanted in file.read():
                     found.append(pid)
     return found
 

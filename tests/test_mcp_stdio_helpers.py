@@ -14,8 +14,10 @@ from js.mcp.client import MCPClient, MCPClientError
 from js.mcp.transports import StdioTransport
 
 SERVER = textwrap.dedent("""
-    import json, subprocess, sys, time
+    import json, signal, subprocess, sys, time
     end, pids = sys.argv[1:]
+    if end == "stays":
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
     # js reads a dead server's stdout until the last process that holds it ends.
     out = subprocess.DEVNULL if end == "crashes" else None
     helpers = [
@@ -48,7 +50,7 @@ def running(pid: int) -> bool:
 
 @pytest.mark.skipif(not os.path.exists("/proc/self/stat"), reason="a session's processes are read from /proc")
 @pytest.mark.parametrize("end", ["exits", "stays", "crashes"])
-def test_a_stopped_server_leaves_none_of_its_helpers_behind(end, tmp_path):
+def test_a_stopped_server_leaves_none_of_its_helpers_behind(end, tmp_path, caplog):
     script, pids = tmp_path / "server.py", tmp_path / "pids"
     script.write_text(SERVER)
 
@@ -69,3 +71,4 @@ def test_a_stopped_server_leaves_none_of_its_helpers_behind(end, tmp_path):
     while any(map(running, helpers)) and time.monotonic() < deadline:
         time.sleep(0.01)
     assert not any(map(running, helpers))
+    assert not caplog.records    # js would print what asyncio warns of
