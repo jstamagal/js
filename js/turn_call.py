@@ -378,7 +378,7 @@ class ModelCaller:
         if not self._convo.vision or not provider_errors.is_image_rejection(error):
             return False
         model = self._request.model
-        mark_text_only(model)
+        mark_text_only(model, self._request.provider_id, self._request.base_url)
         self._context.vision_enabled = False
         self._convo.drop_vision()
         compaction.history_rewritten(self._context)

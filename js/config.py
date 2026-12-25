@@ -60,12 +60,12 @@ def _vision_by_name(model: str) -> bool:
 
 
 # Models whose endpoint refused a request for carrying an image, this process.
-_TEXT_ONLY_MODELS: set[str] = set()
+_TEXT_ONLY_MODELS: set[tuple[str, str | None, str | None]] = set()
 
 
-def mark_text_only(model: str) -> None:
-    """``model``'s endpoint refused images: send it none for the rest of the run."""
-    _TEXT_ONLY_MODELS.add(model)
+def mark_text_only(model: str, provider_id: str | None, base_url: str | None) -> None:
+    """``model`` refused images at this endpoint: send it none for the rest of the run."""
+    _TEXT_ONLY_MODELS.add((model, provider_id, base_url))
 
 
 def vision_enabled_for_model(
@@ -92,7 +92,7 @@ def vision_enabled_for_model(
         explicit = _settings.get_dotted(settings, ("VISION",))
     if isinstance(explicit, bool):
         return explicit
-    if model in _TEXT_ONLY_MODELS:
+    if (model, provider_id, base_url) in _TEXT_ONLY_MODELS:
         return False
 
     try:
