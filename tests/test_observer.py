@@ -147,7 +147,7 @@ def test_its_own_model_and_effort_by_default_or_the_ones_set(tmp_path, monkeypat
     asyncio.run(observer.wait("o"))
     assert given[0]["cfg"].model == "offline-test-model" and given[0]["reasoning_effort_override"] == "low"
     routed = []
-    monkeypatch.setattr("js.run_assembly.route", lambda cfg, model: routed.append(model) or cfg)
+    monkeypatch.setattr("js.run_assembly.route", lambda cfg, model, _source: routed.append(model) or cfg)
     observer.observe(worker, "o", _worker_chat(tmp_path / "b", OBSERVER_MODEL="cpa/claude-sonnet-5-5",
                                                OBSERVER_EFFORT="high"), {"reasoning_effort_override": "low"})
     asyncio.run(observer.wait("o"))
