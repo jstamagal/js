@@ -2,6 +2,7 @@
 counts it in the list it saves and replay counts it in the one it rebuilds:
 whatever a chat goes through, those are the same list."""
 
+import contextlib
 import random
 
 import pytest
@@ -46,6 +47,13 @@ class _Chat:
         memory.append_mark(self.path, mark)
         self.live[:] = after
 
+    def rewind(self):
+        self.heal()
+        with contextlib.suppress(ValueError):  # not that many messages, or no tool call
+            memory.rewind(self.path, self.live, self.random.choice([None, 1, 2, 5]))
+        called = {call["id"] for message in self.live for call in message.get("tool_calls", ())}
+        assert called == {message["tool_call_id"] for message in self.live if message["role"] == "tool"}
+
     def reopen(self):
         self.live = memory.load_replay_messages(self.path)
 
@@ -67,7 +75,7 @@ def test_the_saved_history_replays_to_the_live_one(tmp_path, seed):
     chat = _Chat(path, seed)
     for _ in range(30):
         chat.random.choice([chat.turn, chat.turn, chat.turn, chat.abort, chat.edit, chat.heal, chat.compact,
-                            chat.reopen, chat.forget])()
+                            chat.rewind, chat.reopen, chat.forget])()
         memory.persist_messages(path, chat.live)
         live = _healed(chat.live)
         assert _healed(memory.load_replay_messages(path)) == live

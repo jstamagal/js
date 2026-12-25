@@ -94,6 +94,8 @@ COMMANDS: dict[str, Command] = {
                     "repl_session_commands._cmd_name", stands_alone=True),
     "new": Command("new", msgs.CMD_NEW, msgs.HELP_GROUP_CHAT, "repl_session_commands._cmd_new", turn_state=True),
     "quit": Command("quit [note]", msgs.CMD_QUIT, msgs.HELP_GROUP_CHAT, "repl_session_commands._cmd_quit"),
+    "rewind": Command("rewind [N | tool]", msgs.CMD_REWIND, msgs.HELP_GROUP_CHAT,
+                      "repl_session_commands._cmd_rewind", turn_state=True, in_window=True),
     "session": Command("session [query]", msgs.CMD_SESSION, msgs.HELP_GROUP_CHAT,
                        "repl_session_commands._cmd_session", turn_state=True),
     "stats": Command("stats", msgs.CMD_STATS, msgs.HELP_GROUP_CHAT,
@@ -299,8 +301,13 @@ def standalone(line: str) -> Command | None:
 
 def waits_for_turn(command: Command, arg: str) -> bool:
     """Whether ``command`` with ``arg`` is refused while a turn runs: a
-    `turn_state` command, but for `/compact auto on|off`, which sets a setting."""
-    return command.turn_state and not (command is COMMANDS["compact"] and repl_session_commands.sets_auto(arg))
+    `turn_state` command, but for `/compact auto on|off`, which sets a setting,
+    and an `on` handler's /rewind, which waits."""
+    if command is COMMANDS["compact"]:
+        return not repl_session_commands.sets_auto(arg)
+    if command is COMMANDS["rewind"]:
+        return events.current_call() is None
+    return command.turn_state
 
 
 async def finished(outcome: Outcome) -> str | None:

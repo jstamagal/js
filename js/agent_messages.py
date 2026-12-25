@@ -102,8 +102,10 @@ async def initialize(cfg, spec, messages: list[dict], telemetry, *,
                 if word == PASS:
                     continue
                 return Initialization(word, took_prompt)
-            prompt_in_history = prompt_in_history or takes_prompt(exchange.user, user_text, prompt)
-            message = {"role": "user", "content": user_text}
+            carries = takes_prompt(exchange.user, user_text, prompt)
+            prompt_in_history = prompt_in_history or carries
+            # What the user typed of it (`memory.user_wrote`).
+            message = {"role": "user", "content": user_text, "typed": prompt if carries and prompt else None}
             messages.append(message)
             if save:
                 memory.append_message(cfg.session_file, message)
