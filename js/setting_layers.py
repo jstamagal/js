@@ -90,9 +90,15 @@ def apply_cli_extras(settings: dict, extras: list[str]) -> dict:
 # What each `.env` file says that the environment was filled from
 # (`js.dotenv.load`), the nearest first.
 FROM_DOTENV: list[dict[str, str]] = []
-# The name `js.dotenv.load` leaves in FROM_DOTENV: a js started from this one in
-# another folder would send that key to the server it finds named there.
 KEY_VARIABLE = "JS_API_KEY"
+# What says where that key goes.
+_SERVER_VARIABLES = "JS_MODEL", "JS_MODEL_ROLES", "JS_PROVIDER", "JS_BASE_URL"
+
+
+def shell_value(env: Mapping[str, str], name: str) -> str | None:
+    """What ``env`` has for ``name`` when no `.env` gave it."""
+    value = env.get(name)
+    return None if any(file.get(name) == value for file in FROM_DOTENV) else value
 
 
 def environment() -> Mapping[str, str]:
@@ -104,14 +110,41 @@ def environment() -> Mapping[str, str]:
     return os.environ
 
 
+def hand_on_key(files: list[Path]) -> None:
+    """Put the key `environment` has from a `.env` into `os.environ`, for the
+    programs js starts. A js among them that finds no `.env` takes it for the
+    server the variables name: where that is another one than the key is for
+    here, with the settings ``files``, it stays out."""
+    env = environment()
+    if env is os.environ:
+        return
+    given = next(file for file in FROM_DOTENV if KEY_VARIABLE in file)
+    if any(env.get(name) != given.get(name) for name in _SERVER_VARIABLES):
+        here = _key_server(files, env, FROM_DOTENV)
+        if here is None or here != _key_server(files, env, []):
+            return
+    os.environ[KEY_VARIABLE] = env[KEY_VARIABLE]
+
+
+def _key_server(files: list[Path], env: Mapping[str, str], dotenvs: list[dict[str, str]]) -> Any:
+    """The address the key in ``env`` is for (`routing.Ask.key_at`)."""
+    asks: list[routing.Ask] = []
+    env = {name: env[name] for name in (KEY_VARIABLE, *_SERVER_VARIABLES) if name in env}
+    with aside():
+        apply_env_overrides(collect_files(files, asks=asks), env, asks, dotenvs)
+    return next((ask.key_at for ask in reversed(asks) if ask.api_key), None)
+
+
 def apply_env_overrides(settings: dict, env: Mapping[str, str] | None = None,
-                        asks: list[routing.Ask] | None = None) -> dict:
+                        asks: list[routing.Ask] | None = None, dotenvs: list[dict[str, str]] | None = None) -> dict:
     """Overlay env vars onto ``settings``: each setting's ``JS_<KEY>``, or
     its ``spec.env`` name when ``JS_<KEY>`` is not set. A ``JS_BASE_URL`` in
     the ``-u`` form gives MODEL, PROVIDER, BASE_URL and its API_KEY together.
-    Each `.env` file is a layer of its own under the environment, and its key
-    is for the server it names itself, also when that name is overridden."""
+    Each `.env` file (``dotenvs``, FROM_DOTENV) is a layer of its own under the
+    environment, and its key is for the server it names itself, also when that
+    name is overridden."""
     source = env if env is not None else environment()
+    dotenvs = FROM_DOTENV if dotenvs is None else dotenvs
     missing = object()
     together: dict[str, str] = {}
     in_url = endpoint_uri.is_endpoint_form(source.get("JS_BASE_URL", ""))
@@ -126,13 +159,12 @@ def apply_env_overrides(settings: dict, env: Mapping[str, str] | None = None,
     far = {}
     for key in values:
         name = "JS_BASE_URL" if key in together else f"JS_{key}"
-        # A js started by js has the names its parent filled already, but for the key: equal is from the file.
-        far[key] = -1 if name == KEY_VARIABLE and name in os.environ else next(
-            (at for at, file in enumerate(FROM_DOTENV) if name in file and file[name] == source.get(name)), -1)
+        # A js started by js has the names its parent filled already: equal is from the file.
+        far[key] = next((at for at, file in enumerate(dotenvs) if name in file and file[name] == source.get(name)), -1)
     said: list[dict[str, Any]] = []
-    for place in range(len(FROM_DOTENV) - 1, -2, -1):  # -1: the environment itself
+    for place in range(len(dotenvs) - 1, -2, -1):  # -1: the environment itself
         part = {key: value for key, value in values.items() if far[key] == place}
-        file = FROM_DOTENV[place] if place >= 0 else {}
+        file = dotenvs[place] if place >= 0 else {}
         whole = bool(together) and "BASE_URL" in part
         said.append({"whole": whole, "model": part.get("MODEL", file.get("JS_MODEL")),
                      "provider_id": part.get("PROVIDER", file.get("JS_PROVIDER")),

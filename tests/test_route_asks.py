@@ -563,16 +563,24 @@ def test_a_saved_key_goes_with_the_server_it_was_typed_for(home, extras, model):
     assert chat.route[3] == "typed-key"
 
 
-def test_the_key_of_a_dotenv_is_not_handed_to_the_programs_js_starts(home, tmp_path, monkeypatch):
-    """A js among them would send it to the server its own settings name."""
-    configure(home, MODEL="m")
-    (tmp_path / ".env").write_text("JS_PROVIDER=alpha\nJS_API_KEY=given\n", encoding="utf-8")
-    monkeypatch.setenv("JS_PROVIDER", "beta")
+@pytest.mark.parametrize("shell, said, handed", [
+    ({}, ["PROVIDER=alpha"], True), ({}, ["MODEL=alpha/m"], True), ({}, [], True),
+    ({"JS_MODEL": "alpha/n"}, ["MODEL=alpha/m"], True), ({"JS_MODEL": "beta/m"}, ["MODEL=alpha/m"], False),
+    ({"JS_MODEL": "beta/m"}, [], False), ({"JS_PROVIDER": "beta"}, ["PROVIDER=alpha"], False),
+    ({"JS_BASE_URL": BETA[0]}, [f"BASE_URL={ALPHA[0]}"], False)])
+def test_a_js_started_from_js_has_the_key_of_the_dotenv_with_its_server_only(home, tmp_path, monkeypatch, shell, said, handed):
+    configure(home, MODEL="alpha/m")
+    (tmp_path / ".env").write_text("".join(f"JS_{line}\n" for line in (*said, "API_KEY=given")), encoding="utf-8")
+    for name, value in shell.items():
+        monkeypatch.setenv(name, value)
     dotenv.load(tmp_path)
-    assert "given" not in os.environ.values()
-    assert route(start())[2:] == BETA
+    here = route(start())[2:]
+    assert here[1] == "given" if handed else "given" not in here
+    (tmp_path / ".env").unlink()
+    dotenv.load(tmp_path)
+    assert route(start())[2:] == here
     monkeypatch.setenv("JS_API_KEY", "given")
-    assert route(start())[2:] == (BETA[0], "given")
+    assert route(start())[3] == "given"
 
 
 def test_a_key_beside_a_short_name_waits_for_the_model_lists(home, monkeypatch):

@@ -394,8 +394,8 @@ Provider credentials are a separate matter: a model with no saved login, no
 `PROVIDER` and no `BASE_URL` is refused, whatever SDK keys the environment holds
 (`js/model_client.py`). A `.env` sets env vars, so it feeds the same settings
 env vars do — including `JS_API_KEY` — but it does not bypass the login gate.
-`JS_API_KEY` is the one name js keeps to itself: the programs it starts do not
-get it from a `.env`.
+The programs js starts get them too, but for a `JS_API_KEY` whose server the
+shell overrides: `JS_BASE_URL=... js` where the `.env` has another one.
 
 ## CLI Overrides
 
