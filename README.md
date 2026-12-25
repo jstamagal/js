@@ -107,7 +107,7 @@ js/toolkit/core.py                Tool, ToolContext, call_tool
 js/toolkit/registry.py            registry assembly and selector filtering
 js/toolkit/fs_tools.py            the file tools' table
 js/toolkit/fs.py                  read/write/edit/remove
-js/toolkit/pi_text.py             Pi's rules for them, in rust/files
+js/toolkit/pi_text.py             Pi's rules for them, in rust/files (or pi_plain.py)
 js/toolkit/file_search.py         fs_search
 js/toolkit/shell.py               shell
 js/toolkit/fetch.py               fetch

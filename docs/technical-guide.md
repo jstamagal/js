@@ -150,6 +150,7 @@ persists each completed turn.
 | `js/toolkit/fs_tools.py` | the fs suite's tool table, and the path-skill offer on read, write and edit results |
 | `js/toolkit/fs.py` | read, write, edit and remove tools: files opened as the jail allows, checked against what the model has seen, saved; the unified diff |
 | `js/toolkit/pi_text.py` | the `js-files` library (`rust/files`): Pi's rules for the text of the file tools |
+| `js/toolkit/pi_plain.py` | the same rules in Python, where that library is not there |
 | `js/toolkit/file_bytes.py` | opening and reading regular files, and their hash |
 | `js/toolkit/file_search.py` | fs_search (ripgrep), its child processes, and stopping them on cancel |
 | `js/toolkit/path_hints.py` | the hint for a path that does not exist: nearest directory, close names, same-tail paths |
@@ -182,7 +183,10 @@ and exit 2 on failure.
 `rust/files` is the `js-files` library: what Pi's `read`, `write` and `edit` do
 with paths and text, as a copy of Pi 1.11.0's rules in its words
 (`LICENSE-PI`). `js/toolkit/pi_text.py` calls it through ctypes, loaded by the
-first file call. It opens nothing but a descriptor js hands it.
+first file call. It opens nothing but a descriptor js hands it. Where it is not
+built or does not load, `js/toolkit/pi_plain.py` gives the same answers in
+Python; a change to one goes into both, and `tests/test_file_tools.py` runs
+against each and compares them.
 
 `rust/term` is `js-term`, the terminal engine behind `terminal_session` and
 `terminal_snapshot` (`js/toolkit/terminal.py`). It is ptyd

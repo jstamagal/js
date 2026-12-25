@@ -8,7 +8,8 @@ act on.
 
 `read`, `write` and `edit` are Pi's (1.11.0): the model sees Pi's names,
 parameters, texts and errors. What they do with a text is Rust
-(`rust/files`, the library `js-files`), which js loads at the first file call;
+(`rust/files`, the library `js-files`), which js loads at the first file call,
+or the same in Python (`js/toolkit/pi_plain.py`) where there is no build of it;
 `js/toolkit/fs.py` opens, checks and saves the files.
 
 A path is relative to js's working directory, `~` is the home directory, and

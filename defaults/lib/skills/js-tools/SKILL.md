@@ -2,7 +2,7 @@
 name: js-tools
 description: js tools: tool selection in agent.yaml and tools.yaml (`noun:eager` `noun:lazy` `noun:ban`), lazy `tool_discovery`, read, write and edit, shell and kernel jobs and handles, toolbox saved tools, skills (SKILL.md frontmatter, `paths:` reminders), MCP servers, and adding a tool. Load when a tool is missing, refused or misbehaving, or when writing a skill.
 paths:
-  - js/toolkit/{core,registry,policy,discovery,descriptions,tool_suites,fs,fs_tools,file_search,file_bytes,reads,notebook,pi_text,shell,pi_bash,fetch,kernel,kernel_process,toolbox,toolbox_source,skill}.py
+  - js/toolkit/{core,registry,policy,discovery,descriptions,tool_suites,fs,fs_tools,file_search,file_bytes,reads,notebook,pi_text,pi_plain,shell,pi_bash,fetch,kernel,kernel_process,toolbox,toolbox_source,skill}.py
   - js/skills.py
   - js/mcp
   - defaults/etc/tool_descriptions

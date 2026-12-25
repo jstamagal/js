@@ -5,7 +5,8 @@ check and save the files.
 
 It is loaded at the first call and stays: a call costs a fiftieth of what
 starting a program for it would. This module is imported by the call that
-needs it, so a js that touches no file loads neither it nor ctypes."""
+needs it, so a js that touches no file loads neither it nor ctypes. Where
+there is no library, `pi_plain` answers in its place."""
 
 from __future__ import annotations
 
@@ -28,7 +29,7 @@ NOTICE_BYTES = 128
 # How far into a file its type is looked for.
 SNIFF_BYTES = 4100
 
-_FAILED, _IMAGE, _NOT_TEXT = 1, 2, 3
+_FAILED, IMAGE, _NOT_TEXT = 1, 2, 3
 
 
 class Failed(Exception):
@@ -56,24 +57,42 @@ _TAKES = {
 
 
 @functools.cache
-def _library() -> dict[str, Any]:
-    """The library's functions by name. One of older sources lacks a function
-    whose arguments have changed since: that one has a new name."""
+def _library() -> dict[str, Any] | None:
+    """The library's functions by name, None where it is not built or does
+    not load. One of older sources lacks a function whose arguments have
+    changed since: that one has a new name."""
     try:
         library = ctypes.CDLL(tool_binaries.built(NAME))
         calls = {name: getattr(library, f"js_files_{name}") for name in _TAKES}
         free = library.js_files_free
-    except (tool_binaries.NotBuilt, OSError, AttributeError) as exc:
-        raise Failed(tool_binaries.not_built(NAME)) from exc
+    except (tool_binaries.NotBuilt, OSError, AttributeError):
+        return None
     for name, call in calls.items():
         call.argtypes, call.restype = (*_TAKES[name], ctypes.POINTER(_Answer)), None
     free.argtypes, free.restype = (ctypes.c_void_p, ctypes.c_size_t), None
     return {**calls, "free": free}
 
 
+def _as_c(given: Any) -> tuple[Any, ...]:
+    match given:
+        case None:
+            return None, 0
+        case bytes():
+            return given, len(given)
+        case list():  # an old text and its new one for each edit
+            sizes = (ctypes.c_size_t * len(given))(*map(len, given))
+            return (ctypes.c_char_p * len(given))(*given), sizes, len(given) // 2
+    return (given,)
+
+
 def _ask(name: str, *given: Any) -> tuple[_Answer, bytes]:
     library, answer = _library(), _Answer()
-    library[name](*given, answer)
+    if library is None:
+        from . import pi_plain
+
+        text, answer.body, answer.first, answer.total, answer.kind = getattr(pi_plain, name)(*given)
+        return answer, text
+    library[name](*(part for each in given for part in _as_c(each)), answer)
     try:
         text = ctypes.string_at(answer.data, answer.size)
     finally:
@@ -94,17 +113,13 @@ def utf8(text: str) -> bytes:
         return text.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace").encode()
 
 
-def _sized(data: bytes) -> tuple[bytes, int]:
-    return data, len(data)
-
-
 def places(cwd: str, path: str) -> list[tuple[str, str]]:
     """Where ``path`` may lead from the folder ``cwd``, in the order tried:
     each a spelling of it, as messages show it, and the absolute path. A name
     that is not UTF-8, as `os.listdir` spells it, is taken as it is."""
     if not path.isascii() and any("\udc80" <= letter <= "\udcff" for letter in path):
         return [(path, os.path.abspath(os.path.join(cwd, path)))]
-    _, found = _ask("places", *_sized(utf8(cwd)), *_sized(utf8(path)))
+    _, found = _ask("places", utf8(cwd), utf8(path))
     names = found.decode().split("\0")
     return list(zip(names[::2], names[1::2], strict=True))
 
@@ -136,8 +151,7 @@ class Page:
         body = self.body.encode()
         if len(body) + len(self.notice.encode()) <= most:
             return self
-        page = _page(self.shown, "shorten", *_sized(body), self.first, self.total, max(0, most - NOTICE_BYTES),
-                     *_sized(utf8(self.shown)))
+        page = _page(self.shown, "shorten", body, self.first, self.total, max(0, most - NOTICE_BYTES), utf8(self.shown))
         page.cut, page.read_as = self.cut, self.read_as
         if page.cut:
             page.cut(page)
@@ -152,7 +166,7 @@ class Page:
 
 def _page(shown: str, name: str, *given: Any) -> Page | str:
     answer, text = _ask(name, *given)
-    if answer.kind == _IMAGE:
+    if answer.kind == IMAGE:
         return text.decode()
     return Page(text[:answer.body].decode(), text[answer.body:].decode(), answer.first, answer.total, shown)
 
@@ -168,17 +182,15 @@ def read(source: bytes | int, offset: float | None, limit: float | None, shown: 
          most: int = PAGE_BYTES, lines: int = 2000) -> Page | str:
     """The page of a file that starts at line ``offset``, of at most ``most``
     bytes and ``lines`` lines; for an image, its type. ``source`` is the file's bytes or a descriptor open on it."""
-    held, fd = (_sized(source), -1) if isinstance(source, bytes) else ((None, 0), source)
-    return _page(shown, "read", *held, fd, _number(offset), _number(limit), most, lines, *_sized(utf8(shown)))
+    held, fd = (source, -1) if isinstance(source, bytes) else (None, source)
+    return _page(shown, "read", held, fd, _number(offset), _number(limit), most, lines, utf8(shown))
 
 
 def edit(data: bytes, edits: list[tuple[str, str]], shown: str, fuzzy: bool = True) -> bytes:
     """The file ``data`` with each ``(old, new)`` of ``edits`` made in it."""
-    texts = [utf8(text) for pair in edits for text in pair]
-    return _ask("edit", *_sized(data), *_sized(utf8(shown)), (ctypes.c_char_p * len(texts))(*texts),
-                (ctypes.c_size_t * len(texts))(*map(len, texts)), len(edits), fuzzy)[1]
+    return _ask("edit", data, utf8(shown), [utf8(text) for pair in edits for text in pair], fuzzy)[1]
 
 
 def fault(error: int, call: str, path: str = "") -> str:
     """What Node says when the system call ``call`` fails with ``error``."""
-    return _ask("fault", error, *_sized(call.encode()), *_sized(utf8(path)))[1].decode()
+    return _ask("fault", error, call.encode(), utf8(path))[1].decode()
