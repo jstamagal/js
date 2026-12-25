@@ -10,6 +10,8 @@ export const el = (tag, props, ...kids) => {
   return e;
 };
 const LONG = 3000, LINES = 100;
+// a string of its own: a slice keeps all of the text it was cut from, and one that grows leaves a copy a drawing
+const own = (s) => (' ' + s).slice(1);
 // long text in pieces the page can hold a few of. A cut falls on a line's end if it can
 export function pieces(text, size = LONG, lines = LINES) {
   const out = [];
@@ -27,7 +29,7 @@ export function pieces(text, size = LONG, lines = LINES) {
     }
     end = Math.min(end, text.length);
     if (/[\ud800-\udbff]/.test(text[end - 1]) && end < text.length) end++;
-    out.push(text.slice(at, end));
+    out.push(own(text.slice(at, end)));
     at = end;
   }
   return out;
@@ -369,15 +371,25 @@ function* rows(b) {
 const sign = (b) =>
   b.type + '\0' + (b.lang || b.level || b.n || '') + '\0' + (b.cut || '') + '\0' +
   (b.type === 'table' ? (b.wide ? 'w' : '') + b.head.join('|') + '\n' + b.rows.join('\n') : b.text || '');
+// Outside of `rows`: made in there, each would hold on to all the text there was when it was drawn
+const rowOf = (b, key) => ({
+  key,
+  sig: sign(b),
+  est: b.type === 'code'
+    ? 20 + 21 * b.text.split('\n').length
+    : b.type === 'table'
+    ? 30 + 27 * b.rows.length
+    : 16 + 26 * Math.ceil((b.text || '').length / 72),
+  cls: 'md t-' + b.type + (b.cut ? ' cut' : ''),
+  make: () => draw(b),
+});
 // A text that grows: all but its last block is finished and never looked at again.
 export class Md {
-  constructor() {
-    this.src = '';
-    this.from = 0;
-    this.done = [];
-    this.tail = [];
-    this.over = false;
-  }
+  src = ''; // what is not finished, from the `from`th character on
+  from = 0;
+  done = [];
+  tail = [];
+  over = false;
   add(s) {
     this.src += s;
     this.fresh = true;
@@ -388,28 +400,15 @@ export class Md {
   rows() {
     if (this.fresh) {
       this.fresh = false;
-      const found = blocks(this.src.slice(this.from)), keep = [];
-      found.forEach((b, i) => {
+      const found = blocks(this.src), left = this.over ? this.src.length : found.at(-1)?.at || 0;
+      this.tail = [];
+      for (const b of found) {
+        const to = b.at < left ? this.done : this.tail;
         let k = 0;
-        for (const r of rows(b)) {
-          const row = {
-            key: (this.from + b.at) + '/' + k++,
-            sig: sign(r),
-            est: r.type === 'code'
-              ? 20 + 21 * r.text.split('\n').length
-              : r.type === 'table'
-              ? 30 + 27 * r.rows.length
-              : 16 + 26 * Math.ceil((r.text || '').length / 72),
-            cls: 'md t-' + r.type + (r.cut ? ' cut' : ''),
-            make: () => draw(r),
-          };
-          if (i < found.length - 1 || this.over) this.done.push(row);
-          else keep.push(row);
-        }
-      });
-      if (this.over) this.from = this.src.length;
-      else if (found.length) this.from += found.at(-1).at;
-      this.tail = keep;
+        for (const r of rows(b)) to.push(rowOf(r, `${this.from + b.at}/${k++}`));
+      }
+      this.from += left;
+      this.src = this.src.slice(left);
     }
     return this.tail.length ? [...this.done, ...this.tail] : this.done;
   }
