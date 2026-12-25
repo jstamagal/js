@@ -54,7 +54,7 @@ here unless `--on` says otherwise.
 
 ### A CPU with no baseline
 
-    just jsmark --on NAME --record-baseline
+    just jsmark --on NAME --record-reference
 
 measures 0d9fbf24 there, every mark, and writes
 `bench/jsmark/baselines/<cpu>.json`. With `--mark` it records one mark again,
@@ -326,9 +326,9 @@ recorded under `full`.
     just jsmark --test repl.folding               # both folding tests (a spec name for a group)
     just jsmark --profile lowend                  # one core at 50%, disk at 5 MB/s, software rendering
     just jsmark --commit B --against A            # measure A, then B, and compare them
-    just jsmark --save before                     # keep this run's scorecard under a name
-    just jsmark --compare before                  # compare this run against it
-    just jsmark --record-baseline                 # time 0d9fbf24, which is 100, on this CPU
+    just jsmark --save-baseline before            # keep this run's scorecard as a baseline
+    just jsmark --baseline before                 # compare this run against it
+    just jsmark --record-reference                # time 0d9fbf24, which is 100, on this CPU
     just jsmark --list                            # each mark's tests and case counts
     just jsmark --gaps                            # what js can do that no case fires
     just jsmark --probe                           # which profile dials work on this box
@@ -472,7 +472,7 @@ profile, number of runs and load it was recorded with too. The file is named for
 as its model name says it (`ryzen-9950x`), and a run finds the one of the CPU
 it is on. Without one its cases are timed, not scored, and the scorecard says how to
 record one. The commit is always 0d9fbf24 (`results.BASELINE_COMMIT`).
-`--record-baseline` refuses to run off profile `full`, with fewer than 5 runs,
+`--record-reference` refuses to run off profile `full`, with fewer than 5 runs,
 without all three REPL conditions, or when `bench/jsmark` has uncommitted
 changes; a void mark is not recorded. REPL Mark is scored only on the backend
 its times were taken on (the eval terminal waits for a frame, the pty for

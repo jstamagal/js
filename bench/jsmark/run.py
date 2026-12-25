@@ -7,9 +7,9 @@
     just jsmark --profile lowend                  # one core at 50%, disk at 5 MB/s, software rendering
     just jsmark --commit c7af0c28                 # the js of another commit
     just jsmark --commit B --against A            # run A, then B on one machine, and compare them
-    just jsmark --save before                     # keep this run's scorecard under a name
-    just jsmark --compare before                  # compare this run against a saved one, or a run
-    just jsmark --record-baseline                 # time the js 100 stands for on this CPU
+    just jsmark --save-baseline before            # keep this run's scorecard as a baseline
+    just jsmark --baseline before                 # compare this run against a saved one, or a run
+    just jsmark --record-reference                # time the js 100 stands for on this CPU
     just jsmark --list                            # what each mark has: tests and case counts
     just jsmark --probe                           # which profile dials work on this box
     just jsmark --mark tool --counts FILE         # instructions, not time (counts.py compares two)
@@ -205,9 +205,9 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     ap.add_argument("--commit", help="measure the js of this commit")
     ap.add_argument("--js-root", help="measure the js in this checkout")
     ap.add_argument("--against", help="first run this commit, then compare the run against it")
-    ap.add_argument("--save", metavar="NAME", help="keep this run's scorecard under a name")
-    ap.add_argument("--compare", metavar="NAME|RUN", help="compare this run against a saved scorecard or a run")
-    ap.add_argument("--record-baseline", action="store_true",
+    ap.add_argument("--save-baseline", metavar="NAME", help="keep this run's scorecard under a name")
+    ap.add_argument("--baseline", metavar="NAME|RUN", help="compare this run against a saved scorecard or a run")
+    ap.add_argument("--record-reference", action="store_true",
                     help=f"measure {results.BASELINE_COMMIT[:8]}, which is 100, and write the CPU's baselines/ file")
     ap.add_argument("--backend", choices=("pty", "evalterm"),
                     help="REPL Mark's terminal (the baseline's, or pty without one)")
@@ -461,15 +461,15 @@ def main(argv: list[str] | None = None) -> int:
         with js_under_test(root):
             measure(args, root)
         return 0
-    if args.record_baseline and (why := refusal(args)):
+    if args.record_reference and (why := refusal(args)):
         print(f"jsmark: no baseline recorded: {why}", file=sys.stderr)
         return 2
     # a profile's limits and the eval terminal are set up on this machine
     machine = machines.pick(args.on or (
         machines.HERE if args.counts or args.profile != "full" or args.backend == "evalterm" else None))
     before = taken(args, machine, args.against) if args.against else None
-    card = taken(args, machine, results.BASELINE_COMMIT if args.record_baseline else args.commit)
-    if args.record_baseline:
+    card = taken(args, machine, results.BASELINE_COMMIT if args.record_reference else args.commit)
+    if args.record_reference:
         path = results.write_baseline(card)
         machines.say(f"baseline written: {path.relative_to(REPO)}")
         card = results.rescored(card, results.load_baseline(card["machine"]["name"]))
@@ -490,10 +490,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.counts and (counted := results.RESULTS / card["run_id"] / COUNTS).is_file():
         shutil.copyfile(counted, args.counts)
         machines.say(f"counts: {args.counts}")
-    if args.save:
-        machines.say(f"saved: {results.save(args.save, card)}")
-    if args.compare:
-        before = results.saved(args.compare)
+    if args.save_baseline:
+        machines.say(f"saved: {results.save(args.save_baseline, card)}")
+    if args.baseline:
+        before = results.saved(args.baseline)
     if before is not None:
         print()
         print(report.comparison(before, card))
