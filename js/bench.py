@@ -1,12 +1,12 @@
-"""`js bench SELECTOR...`: run benchmark agents over their cases, one after
+"""`js --bench SELECTOR`: run benchmark agents over their cases, one after
 another, and print one row per case.
 
 A selector is comma-separated items, each AGENT[:PICK]. AGENT is an agent id
 (`codebench3`, `benchmarks/web-art`) or a glob over agent ids, each `/` part
 matched on its own (`benchmarks/*`, `benchmarks/web*`): every agent it matches
 that has benchmark files, in name order. PICK is NN or NN..MM, inclusive, by
-the number a benchmark's file name starts with. Every item of every selector
-runs in the order given, with the same model and flags.
+the number a benchmark's file name starts with. `--bench` may be given more
+than once; every item runs in the order given, with the same model and flags.
 
 A saved run is a directory of its own in the start directory's project,
 `bench-YYYY-MM-DD-HH-MM[-N]`, holding one chat per benchmark and per setup
@@ -217,22 +217,13 @@ def selected_agents(selectors: Iterable[str]) -> list[str]:
 
 # --- Running -------------------------------------------------------------------
 
-# A benchmark shows all it does, so --debug and its file add nothing.
-_OPTIONS = command_line.RUN_OPTION_DESTS - {"debug", "debug_file"} | {
-    "cd", "home", "isolate", "no_isolate", "no_save", "loop", "lock", "json", "json_stream", "stats_json", "stats_csv"}
-
-
-def parser() -> argparse.ArgumentParser:
-    p = command_line.run_parser("bench", msgs.BENCH_DESCRIPTION.words(), _OPTIONS)
-    p.add_argument("bench", nargs="+", metavar="SELECTOR", help=msgs.BENCH_OPT_SELECTOR.words())
-    p.add_argument("-s", "--session", metavar="RUN", help=msgs.BENCH_OPT_SESSION.words())
-    return p
-
-
-def main(argv: list[str]) -> int:
-    from . import cli
-
-    return cli.run_command("bench", parser(), argv)
+def run_bench_mode(args: argparse.Namespace, sources: InvocationSources) -> int:
+    """`js --bench SELECTOR`. It runs the agents it names, so --agent,
+    --commit or --compact beside it exits 2."""
+    if args.commit or args.compact or args.agent:
+        msgs.warn(msgs.BENCH_EXCLUSIVE)
+        return 2
+    return run_agent_bench(args.bench, args, sources)
 
 
 def run_agent_bench(selectors: str | Sequence[str], args: argparse.Namespace, sources: InvocationSources) -> int:
@@ -343,7 +334,7 @@ def _member_names(plan: list[Block]) -> list[tuple[str, list[str]]]:
 
 
 class _Run:
-    """One `js bench` invocation: its blocks one after another, the rows
+    """One `js --bench` invocation: its blocks one after another, the rows
     they make, and the run directory its chats are filed in."""
 
     def __init__(self, selectors: list[str], plan: list[Block], *, model: str | None, reasoning: str | None,
@@ -360,8 +351,7 @@ class _Run:
         self.multi = len({block.agent for block in plan}) > 1
         self.rows: list[dict] = []
         self.setups: list[dict] = []
-        self.ran_model = self.ran_provider = None
-        self.started = False
+        self.ran: Config | None = None  # what the first block runs on
         self.interrupted = False
         # Whether a benchmark of the plan did not finish ok: the run has more to do.
         self.unfinished = False
@@ -391,7 +381,7 @@ class _Run:
     def _finish(self, code: int | None) -> int:
         stats_ok = True
         if self.rows or self.setups:
-            payload = {"agent": ",".join(self.selectors), "model": self.ran_model, "provider": self.ran_provider,
+            payload = {"agent": ",".join(self.selectors), "model": self.ran.model, "provider": self.ran.provider_id,
                        "session": self.directory.name if self.directory is not None and self.save_session else None,
                        "benchmarks": self.rows}
             if len(self.setups) == 1:
@@ -413,13 +403,22 @@ class _Run:
             return code
         return 1 if not stats_ok or any(not row["ok"] for row in self.rows) else 0
 
+    # The options a resume command leaves out of this run's command line:
+    # what names the benchmarks and the run, and what is no benchmark input.
+    _NOT_RESUMED = frozenset({"bench", "agent", "session", "session_key", "last", "prompt", "last_prompt",
+                              "files", "loop", None})
+
     def _resume_words(self) -> list[str]:
-        """This run's command line with its --session. The run may have been
-        started as `js --agent AGENT`, whose other options `js bench` has not."""
-        words = ["js", "bench", *self.selectors]
-        for arg in command_line.read(command_line.INVOKED):
-            if arg.dest in _OPTIONS and arg.dest != "loop":
-                words += arg.words
+        """This run's command line with its --session, and the model and effort
+        one agent ran on when the line named none; several can each have their own."""
+        given = [arg for arg in command_line.read(command_line.INVOKED) if arg.dest not in self._NOT_RESUMED]
+        named = {arg.dest for arg in given}
+        words = ["js", *(word for selector in self.selectors for word in ("--bench", selector)),
+                 *(word for arg in given for word in arg.words)]
+        if self.ran is not None and not self.multi and not named & {"model", "url"}:
+            words += run_assembly.resume_model_words(self.ran, False)
+            if "reasoning" not in named:
+                words += ["-r", self.ran.reasoning_effort or "off"]
         if paths.custom_home():
             words += ["--home", str(paths.home())]
         return [*words, "--session", self.directory.name]
@@ -447,12 +446,10 @@ class _Run:
         maxout = self.maxout if self.maxout is not None else (cfg.layer_chat or {}).get("OUTPUT_TOKENS_MAX")
         prompt_spec = settled.prompt_spec
         events = self.events
-        if events is not None and not self.started:
+        if events is not None and self.ran is None:
             events.emit("start", version=headless.SCHEMA_VERSION, agent=agent_id,
                         model=cfg.model, provider=cfg.provider_id)
-        self.started = True
-        if self.ran_model is None:
-            self.ran_model, self.ran_provider = cfg.model, cfg.provider_id
+        self.ran = self.ran or cfg
         # The resolved OUTPUT_TOKENS_MAX: agent.yaml's max_tokens is one of its layers.
         agent_default_max = cfg.max_output_tokens
         run_dir = None

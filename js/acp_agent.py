@@ -277,7 +277,7 @@ class Agent:
 
     def _options(self, session: Session, chat: Path) -> list[acp.SessionConfigOptionSelect]:
         """The options of ``chat``, for the client: each on what the next turn
-        runs with. One that `js acp` was started with is not the client's to change."""
+        runs with. One that `js --acp` was started with is not the client's to change."""
         cwd = session.cwd
         with self._as_a_turn(cwd):
             picks, now, default = self._settled(chat)

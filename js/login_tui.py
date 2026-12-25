@@ -1,4 +1,4 @@
-"""`js auth login`: one full-screen app for everything js logs in with and runs on.
+"""`js --login`: one full-screen app for everything js logs in with and runs on.
 
 Four tabs, each a stack of views (`js.login_tui_kit.View`):
 
@@ -310,7 +310,7 @@ class RoleRow:
     wrong: str
 
 
-def _route(asks: tuple[routing.Ask, ...]) -> tuple[routing.ModelRoute, str]:
+def _route(*asks: routing.Ask) -> tuple[routing.ModelRoute, str]:
     """Where ``asks`` lead, or nowhere and what is wrong with the model they name."""
     try:
         return routing.resolve(asks), ""
@@ -323,7 +323,7 @@ def role_rows(settings: dict, asks: Iterable[routing.Ask] = ()) -> list[RoleRow]
     whose layers asked ``asks`` of the route."""
     main = config.configured_asks(asks, settings)
     return [RoleRow(name, role.use if (role := model_roles.BY_NAME.get(name)) else "", model_roles.own(name, settings),
-                    *_route((*main, routing.Ask("role", model=name)))) for name in model_roles.names(settings)]
+                    *_route(*main, routing.Ask("role", model=name))) for name in model_roles.names(settings)]
 
 
 def role_cell(row: RoleRow) -> Line:
@@ -537,7 +537,7 @@ class FallbacksView(ListView):
             return msgs.LOGIN_CHOICE_NOTHING.text(), "bad"
         if model != entry:
             return model, "plain"
-        here, wrong = _route((routing.Ask("role", model=model, strict=True),))
+        here, wrong = _route(routing.Ask("role", model=model, strict=True))
         if wrong:
             return wrong, "bad"
         if here.unlogged:
@@ -639,7 +639,7 @@ def key_name(press: Any) -> str:
 
 
 class LoginScreen:
-    """The state of `js auth login`'s screen: the data it shows, a stack of
+    """The state of `js --login`'s screen: the data it shows, a stack of
     views per tab, and what is said at the bottom."""
 
     def __init__(self, tab: str = "providers") -> None:
@@ -743,7 +743,7 @@ class LoginScreen:
                           if not (isinstance(view, ProviderDetail) and view.pid == pid)]
 
     def open_provider(self, name: str, models: bool = False) -> None:
-        """Where `js auth login NAME` and `js auth models NAME` open: a saved
+        """Where `js --login NAME` and `js --models-edit NAME` open: a saved
         login's details or its models; else the form that adds it."""
         pid = providers.normalize_provider_id(name) or name
         self.tab = 0
@@ -1028,7 +1028,7 @@ def _terminal() -> tuple[Any, Any]:
 
 
 def run(*, tab: str = "providers", provider: str | None = None, models: bool = False) -> int:
-    """`js auth login`: the screen, open on ``tab``; ``provider`` opens that
+    """`js --login`: the screen, open on ``tab``; ``provider`` opens that
     login's details, or the form that adds it when it is not saved;
     ``models`` opens its model list."""
     screen = LoginScreen(tab)

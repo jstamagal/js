@@ -1,32 +1,87 @@
-"""The printers of `js models`, as text or JSON."""
+"""The `--list-*` printers: sessions, agents, providers, logins and models, as text or JSON."""
 
 from __future__ import annotations
 
+import argparse
 import contextlib
 import fnmatch
 import json
 import operator
 import re
+import sys
 from collections.abc import Callable
+from dataclasses import asdict
 
 from . import (
     logins,
     messages as msgs,
     model_metadata,
+    model_roles,
+    paranoid,
     providers,
+    routing,
 )
 from .config import (
     Config,
 )
 
 
-def run_models(words: list[str], as_json: bool, config: Callable[[], Config]) -> int:
-    """`js models [WORD...]`. The listing covers every saved login and the
+def run(args: argparse.Namespace, config: Callable[[], Config]) -> int:
+    """The listing `args` names. `config()` is the run's Config."""
+    if args.list_agents is not None:
+        from . import agents_cli
+
+        return agents_cli.print_list(args.list_agents, config, as_json=args.json)
+    if args.list_providers:
+        return print_json(providers_json())
+    if args.list_logins:
+        return print_json(logins_json())
+    return run_list_models(args.list_models, args.json, config)
+
+
+def run_list_sessions(args: argparse.Namespace) -> int:
+    """`js --list-sessions --json`. It names no session and runs nothing, so a
+    prompt, session, agent or other mode beside it exits 2."""
+    ambiguous = any(
+        (
+            args.prompt is not None,
+            args.session is not None,
+            args.session_key is not None,
+            args.agent is not None,
+            args.commit,
+            args.compact is not None,
+            args.bench is not None,
+            args.target is not None,
+        )
+    )
+    if ambiguous:
+        msgs.warn(msgs.LIST_EXCLUSIVE)
+        return 2
+    return print_session_list()
+
+
+def print_session_list() -> int:
+    """Every session as one JSON array, newest file first."""
+    from . import session_cli
+
+    sys.stdout.write(session_cli.catalog())
+    return 0
+
+
+def run_list_models(words: str, as_json: bool, config: Callable[[], Config]) -> int:
+    """`js --list-models [TERM...]`. The listing covers every saved login and the
     provider of `config()`, the run's Config. The words keep only the lines
-    that match them all (`search_models`), and it exits 1 when none does. A failure prints as
-    an error, a JSON object ``as_json``, and exits 1."""
+    that match them all (`search_models`), and it exits 1 when none does. `names`
+    alone lists the short names instead. A failure prints as an error, a JSON
+    object ``as_json``, and exits 1."""
+    term = words.strip() or None
+    if term == "names":
+        try:
+            asks = routing.asks_of(config())
+        except Exception:  # noqa: BLE001 - with no settled run a name still means what the logins have
+            asks = ()
+        return _names(asks, as_json=as_json)
     try:
-        term = " ".join(words).strip() or None
         try:
             cfg = config()
         except Exception:  # noqa: BLE001 - a search with no settled run still searches the logins
@@ -65,7 +120,7 @@ def _models_cached_or_live(provider_id: str, cfg: Config | None) -> list[str]:
 
 
 def _listed_provider_ids(term: str | None, cfg: Config | None) -> list[str]:
-    """Which providers `js models` covers: every provider the operator has
+    """Which providers `js --list-models` covers: every provider the operator has
     a stake in — saved logins plus the active provider — and the provider a
     search term names, if it names one (`opencode-go`, or `^opencode-go/` as a
     line starts)."""
@@ -81,7 +136,7 @@ def _listed_provider_ids(term: str | None, cfg: Config | None) -> list[str]:
 
 
 def _line_matches(words: list[str], line: str) -> bool:
-    """Whether a `js models` line matches every search word, the way
+    """Whether a `js --list-models` line matches every search word, the way
     `grep -i` would: a word matches anywhere in the line, a leading `^`
     anchors it to the line's start, and `*`, `?` and `[...]` glob."""
     line = line.casefold()
@@ -141,7 +196,7 @@ def _not_searched(provider_id: str, error: Exception) -> str:
 
 
 def search_models(term: str, cfg: Config | None) -> tuple[list[str], list[str]]:
-    """The `js models` lines that match every word of `term`
+    """The `js --list-models` lines that match every word of `term`
     (`_line_matches`), in listing order and format, and one note per provider
     that could not be searched (`deepseek needs a key`). A word that names a
     provider brings that provider into the search; a provider that cannot be
@@ -215,3 +270,59 @@ def print_json(value: object) -> int:
     print(json.dumps(value, ensure_ascii=False))
     return 0
 
+
+def _names(asks: tuple[routing.Ask, ...], *, as_json: bool) -> int:
+    """Each short name with the model a run started now takes for it, and the
+    next two it would take without that one."""
+    roles = asks[0].roles if asks else None
+    models = routing.short_names(asks, tuple(model_roles.SHORT_NAMES))
+    for name in models:
+        if model_roles.is_role(name, roles):
+            models[name] = _pinned(name, asks)
+    rows = [{"name": name, "model": found[0] if found else None, "next": found[1:3]} for name, found in models.items()]
+    if as_json:
+        return print_json({"names": rows})
+    width = max(map(len, models))
+    for row in rows:
+        line = msgs.MODELS_NAME if row["next"] else msgs.MODELS_NAME_ONLY if row["model"] else msgs.MODELS_NAME_NOWHERE
+        print(line.text(name=row["name"].ljust(width), model=row["model"], next=", ".join(row["next"])))
+    return 0
+
+
+def _pinned(name: str, asks: tuple[routing.Ask, ...]) -> list[str]:
+    """The model a short name runs on that MODEL_ROLES sets, then the entries
+    that would take over from it, as written."""
+    route = routing.resolve((*asks, routing.Ask("--model flag", model=name)))
+    if not route.model:
+        return []
+    after = model_roles.entries(name, asks[0].roles)
+    return [providers.qualified_model_id(route.provider_id, route.model), *after[after.index(route.pick.entry) + 1:]]
+
+
+def providers_json() -> list[dict]:
+    saved = logins.load_logins()
+    known_ids = {p.id for p in providers.login_providers()}
+    rows: list[dict] = []
+    for provider in providers.login_providers():
+        env_configured = providers.first_env(provider.api_key_env + provider.base_url_env + provider.model_env) is not None
+        source = "login" if provider.id in saved else ("env" if env_configured else "registry")
+        rows.append({"id": provider.id, "name": provider.display_name, "source": source})
+    for provider_id in sorted(set(saved) - known_ids):
+        rows.append({"id": provider_id, "name": provider_id, "source": "custom"})
+    return rows
+
+
+def logins_json() -> list[dict]:
+    rows: list[dict] = []
+    masked = paranoid.masks(paranoid.mode())
+    for provider_id, login in sorted(logins.load_logins().items()):
+        item = asdict(login)
+        item["provider_id"] = provider_id
+        item["has_api_key"] = bool(item.get("provider_api_key"))
+        if masked:
+            item["provider_api_key"] = None
+            item["provider_headers"] = {}
+        if item.get("provider_api_key_link"):
+            item["provider_api_key"] = item["provider_api_key_link"]
+        rows.append(item)
+    return rows

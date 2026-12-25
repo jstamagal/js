@@ -98,10 +98,8 @@ class ReplState:
     # The main turns and the sent lines that wait for one, while the REPL runs.
     turns: Turns | None = None
     running: bool = True
-    # The session `/sessions search` chose to continue in.
+    # The session `/session` chose to continue in.
     switch_session: SessionTarget | None = None
-    # The commands that still ran when the REPL ended, which it stopped.
-    stopped: list[str] = field(default_factory=list)
     # When this REPL run started (epoch): what /stats and the exit summary cover.
     started: float = field(default_factory=time.time)
     # The run named its endpoint (-u): the resume command names it too.

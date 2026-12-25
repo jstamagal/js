@@ -111,10 +111,10 @@ Rules:
 
 | Server | Easiest | Saved |
 | --- | --- | --- |
-| llama-server (llama.cpp) | `js -u http://<model>@host:8080/v1` | `js auth login llama.cpp`: the base URL prompt is seeded with `http://127.0.0.1:8080/v1` (`local=True`, so it is never routed on unasked); key placeholder `x` |
-| ollama | `js -u http://qwen3:27b@host:11434/v1` | `js auth login ollama` (default key `ollama`) |
-| vLLM / SGLang / LM Studio / TabbyAPI / TGI / ... | `-u ...` | `js auth login vllm` etc. (builtins with default local ports) |
-| Any OpenAI-compatible server | `-u http://m@host/v1` | `js auth login` → `<add custom provider>` → shape `openai-completions` |
+| llama-server (llama.cpp) | `js -u http://<model>@host:8080/v1` | `js --login llama.cpp`: the base URL prompt is seeded with `http://127.0.0.1:8080/v1` (`local=True`, so it is never routed on unasked); key placeholder `x` |
+| ollama | `js -u http://qwen3:27b@host:11434/v1` | `js --login ollama` (default key `ollama`) |
+| vLLM / SGLang / LM Studio / TabbyAPI / TGI / ... | `-u ...` | `js --login vllm` etc. (builtins with default local ports) |
+| Any OpenAI-compatible server | `-u http://m@host/v1` | `js --login` → `<add custom provider>` → shape `openai-completions` |
 | Anthropic-compatible proxy (CLIProxyAPI, DeepSeek `/anthropic`) | `js -u anthropic+http://m@host:8317 --extra API_KEY=x` | custom provider, shape `anthropic-custom` |
 | CLIProxyAPI on the OpenAI wire | — | custom provider, shape `cliproxyapi` (adds the optional headers prompt, `include_reasoning`, `reasoning_blocks`, `prompt_cache_key`) |
 
@@ -170,7 +170,7 @@ window only if `/v1/models` reports one of those keys. Logging in as the
 models.dev adds a few hundred more ids at run time (`llama`, `opencode`,
 `google`, `groq`, `mistral`...). Each is taken from the catalog when the `ai`
 SDK has a client for its id or npm package (`providers._SDK_HANDLES`), and uses
-the catalog's env names. `js providers --json` shows them all.
+the catalog's env names. `js --list-providers --json` shows them all.
 
 ### Every env var js reads for model access
 
@@ -240,21 +240,22 @@ the opencode-go headers. opencode-go also counts by host: any request to
 
 | Command | Effect |
 | --- | --- |
-| `js auth login` | The login screen (providers, keys, roles and their choices in order); needs a TTY |
-| `js auth login <id>` | The login screen on that login |
-| `js auth login [NAME] FLAGS` | Log in with no screen and no TTY (`js/auth_cli.py`); see below |
-| `js auth logout <id>` | Delete the login **and** its model cache |
-| `js auth models <id>` | The screen on its models; with flags, `js auth login <id>` for a saved login |
+| `js --login` / `js login` / `js auth login` | The login screen (providers, keys, roles and their choices in order); needs a TTY |
+| `js --login <id>` / `js auth login <id>` | The login screen on that login |
+| `js auth login [NAME] FLAGS` / `js --login [NAME] FLAGS` | Log in with no screen and no TTY (`js/auth_cli.py`); see below |
+| `js auth logout <id>` / `js --logout <id>` | Delete the login **and** its model cache |
+| `js auth models <id>` / `js --models-edit <id>` | The screen on its models; with flags, `js auth login <id>` for a saved login |
 | `js auth list [--json]` | Saved logins: shape, base URL, key ends, cached model count, which holds the default model |
-| `js models [WORD...]` | Cached list, else live fetch, cached for a saved login. Words filter the lines (all must match, case-insensitive, `^` anchors, `*` `?` glob; a provider name lists it). Text, or `--json` → `{"models": [...]}` |
-| `js models names` | Each short name, the model it means now and the next two; `--json` → `{"names": [...]}` |
+| `js --list-models [WORD...]` | Cached list, else live fetch, cached for a saved login. Words filter the lines (all must match, case-insensitive, `^` anchors, `*` `?` glob; a provider name lists it). Text, or `--json` → `{"models": [...]}` |
+| `js --list-models names` | Each short name, the model it means now and the next two; `--json` → `{"names": [...]}` |
 | `js --refresh-model-catalog` | Download the models.dev catalog now |
 | REPL `/set PROVIDER <name>`, `/set BASE_URL <url>`, `/set API_KEY <key>` | This session's endpoint; `PROVIDER` takes a saved login's URL, key and headers, else the provider's own |
 | REPL `/model [name]`, `/model list [N]` | Switch model (a logged-in prefix also switches provider, URL, key and headers), bare the picker; live list |
 | REPL `/save server` | Write this session's `KEYS` values into the login's `model_defaults[<model>]` |
 
-`js auth` runs before js's own options are read, so it needs no valid agent or
-config; `/auth ...` in the REPL is the same command.
+First on the line, `--login`, `--logout`, `--models-edit` run before argparse
+and need no valid agent or config; after js options (`--extra ...`) they run
+after setup, so those options apply. Every word after one is `js auth`'s.
 
 ### `js auth login` with flags
 
@@ -292,7 +293,7 @@ exit 2.
 
 A login can carry `defaults` (server) and `model_defaults[model]` for
 `login_defaults.KEYS`: `CONTEXT_SIZE`, `OUTPUT_TOKENS_MAX`, `VISION`, `EFFORT`,
-`THINKING_BUDGET` and every sampling field in upper case. In `js auth login`,
+`THINKING_BUDGET` and every sampling field in upper case. In `js --login`,
 open a saved provider and press `p` (Parameters) for the server, or `m`
 (Models) then `p` to override them for one model. In the editor, `r` clears
 the selected parameter.
@@ -334,7 +335,7 @@ file, or the settings below it, name.
 
 ## 8. Adding a provider
 
-**No code** (almost always enough): `js auth login` → `<add custom provider>`
+**No code** (almost always enough): `js --login` → `<add custom provider>`
 with the right shape, or a `-u` URL, or `PROVIDER`/`BASE_URL`/`API_KEY` in jsrc.
 
 **A builtin** (a vendor that deserves a first-class id):
@@ -349,4 +350,4 @@ with the right shape, or a `-u` URL, or `PROVIDER`/`BASE_URL`/`API_KEY` in jsrc.
    - `env_key_routes_prefix=True` only for a gateway whose env key alone should route its prefix.
 2. If the vendor needs request quirks, add them in `js/request_params.py` (gate on `wire.provider_name`, never the model name alone; see `Wire.deepseek`). Effort families go in `reasoning._FAMILY_EFFORTS`.
 3. Regenerate `tests/fixtures/provider_routes.json` (`UPDATE_SNAPSHOTS=1 ... tests/test_provider_routes.py`) and run `just test-file tests/test_provider_routes.py`, `tests/test_custom_login_routing.py`, `tests/test_provider_params.py`.
-4. If it is a models.dev provider the `ai` SDK already supports, nothing is needed: it appears in `js providers` on its own.
+4. If it is a models.dev provider the `ai` SDK already supports, nothing is needed: it appears in `--list-providers` on its own.

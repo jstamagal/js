@@ -13,11 +13,8 @@ from dataclasses import replace
 import pytest
 
 from js import (
-    commit_cli,
-    config,
     dotenv,
     endpoint_uri,
-    login_defaults,
     logins,
     memory as M,
     messages as msgs,
@@ -29,12 +26,12 @@ from js import (
     session_catalog,
     settings_watch,
 )
-from js.config import InvocationSources, OpenChat, config_files, from_env
+from js.config import InvocationSources, config_files, from_env
 from js.logins import Login, cache_models, save_login
 from js.repl import live_state
 from js.repl_commands import run_rc_commands
 from js.repl_state import ReplState
-from js.routing import Ask, ProviderNotLoggedInError, asks_of, resolve
+from js.routing import Ask, ProviderNotLoggedInError, resolve
 
 ALPHA = ("https://alpha.test/v1", "alpha-key")
 BETA = ("https://beta.test/v1", "beta-key")
@@ -82,12 +79,6 @@ class Chat:
     @property
     def route(self):
         return route(self.state.config_for_turn(self.cfg))
-
-    def typed(self, *extras):
-        """What a run typed in the chat with ``extras`` has for its sources."""
-        turn = self.state.config_for_turn(self.cfg)
-        chat = OpenChat(asks=asks_of(turn), settings=turn.settings, layer=login_defaults.chat_layer(turn))
-        return InvocationSources(extras=extras, chat=chat)
 
 
 def agent(model):
@@ -194,30 +185,6 @@ def test_no_other_key_takes_the_place_of_one_that_stayed_behind(home, tmp_path, 
     (tmp_path / ".js").mkdir()
     (tmp_path / ".js" / "jsrc").write_text("set BASE_URL http://two.test/v1\n", encoding="utf-8")
     assert route(start())[2:] == ("http://two.test/v1", "stand-in")
-
-
-@pytest.mark.parametrize("line", ["BASE_URL=http://two.test/v1", "PROVIDER=beta", "MODEL=beta/m"])
-@pytest.mark.parametrize("held", ["environment", "settings file", "command line", "/set"])
-def test_the_key_of_a_chat_does_not_go_to_the_server_a_run_typed_in_it_names(home, monkeypatch, held, line):
-    configure(home, MODEL="m", BASE_URL="http://one.test/v1", **({"API_KEY": "the-key"} if held == "settings file" else {}))
-    if held == "environment":
-        monkeypatch.setenv("JS_API_KEY", "the-key")
-    chat = Chat(start(*(["API_KEY=the-key"] if held == "command line" else [])))
-    if held == "/set":
-        chat.set("API_KEY the-key")
-    assert route(from_env(save_session=False, sources=chat.typed()))[2:] == ("http://one.test/v1", "the-key")
-    _, _, url, key = route(from_env(save_session=False, sources=chat.typed(line)))
-    assert url != "http://one.test/v1"
-    assert key != "the-key"
-
-
-@pytest.mark.parametrize("extras, model", [((), "n"), (("MODEL=n",), None)])
-def test_a_model_named_for_a_typed_commit_is_the_chats_providers(home, extras, model):
-    configure(home, MODEL="beta/m", MODEL_ROLES={"smol": "alpha/s"})
-    chat = Chat(start())
-    assert route(from_env(save_session=False, sources=commit_cli._on_commit_role(chat.typed(), None)))[:2] == ("s", "alpha")
-    cfg = from_env(save_session=False, sources=commit_cli._on_commit_role(chat.typed(*extras), model))
-    assert route(cfg if model is None else config.asked(cfg, Ask("given", model=model)))[:2] == ("n", "beta")
 
 
 @pytest.mark.parametrize("line, then", [

@@ -65,10 +65,6 @@ AGENT, GIVEN = "agent", "given"
 # The run's -m, a typed /set, a resumed session's last stamp, a row of the
 # /model picker.
 MODEL_FLAG, SET, RESUME, PICK = "--model flag", "set", "resume", "/model picker"
-# What the line of a run typed in the REPL names, over the asks of the chat it
-# is typed in. Not FLAG, which that chat's own can be: a key of the chat's and
-# a URL of the line's were not asked for together.
-TYPED = "command line"
 # The settings that make up a route, and the `Ask` field of each.
 FIELDS = {"MODEL": "model", "PROVIDER": "provider_id", "BASE_URL": "base_url", "API_KEY": "api_key"}
 # What goes with one of them when it is taken back.

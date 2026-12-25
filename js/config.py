@@ -419,19 +419,15 @@ def locate_session_file(sessions_dir: Path, session: str, *, create: bool = Fals
 
 @dataclass(frozen=True)
 class OpenChat:
-    """The chat a command was typed in, as the run that command starts has it
-    (`js.repl_child`): ``asks`` lead to its model and endpoint, ``settings``
+    """The chat a window's suite was started in, as the suite has it
+    (`js.repl_benchmark`): ``asks`` lead to its model and endpoint, ``settings``
     are its live ones, and ``layer`` holds its login-default settings
-    (`login_defaults.chat_layer`). ``presets``, ``ignore_local_config``,
-    ``ignore_global_config`` and ``isolate`` are the options its js was started
+    (`login_defaults.chat_layer`). ``isolate`` is the option its js was started
     with, and ``jail`` is the DIR of its jail with what `/jail add` gave it."""
 
     asks: tuple[_routing.Ask, ...]
     settings: dict
     layer: dict
-    presets: tuple[str, ...] = ()
-    ignore_local_config: bool = False
-    ignore_global_config: bool = False
     isolate: bool | None = None
     jail: tuple[str, tuple[str, ...]] | None = None
 
@@ -441,9 +437,8 @@ class InvocationSources:
     """What a command line adds to the settings a run loads: ``extras`` from
     --extra and the flags turned into it, ``presets`` from --preset (one name
     each, in order), and the --no-local-config / --no-global-config switches.
-    ``chat`` is the open chat a run typed in the REPL starts from: its settings
-    and its route stand under what the command line names, in place of the
-    config files'."""
+    ``chat`` is the open chat a window's suite starts from: its settings
+    and its route stand in place of the config files'."""
 
     extras: tuple[str, ...] = ()
     presets: tuple[str, ...] = ()
@@ -496,7 +491,7 @@ def run_settings(cwd: Path | None = None, *, sources: InvocationSources | None =
     project_dir = (cwd or Path.cwd()).resolve(strict=False)
     with _fset.held() if held else contextlib.nullcontext():
         found = setting_layers.collect_settings(config_paths=config_files(project_dir, sources), extras=sources.extras)
-        return found if sources.chat is None else over_chat(sources, project_dir)[0]
+        return found if sources.chat is None else copy.deepcopy(sources.chat.settings)
 
 
 def layered(paths: list[Path], env: Mapping[str, str] | None = None) -> tuple[dict, tuple[_routing.Ask, ...]]:
@@ -505,26 +500,6 @@ def layered(paths: list[Path], env: Mapping[str, str] | None = None) -> tuple[di
     asks: list[_routing.Ask] = []
     settings = setting_layers.collect_settings(paths, env, asks=asks)
     return settings, configured_asks(asks, settings)
-
-
-def over_chat(sources: InvocationSources, project_dir: Path) -> tuple[dict, tuple[_routing.Ask, ...], dict]:
-    """The settings, the asks and the login-default layer of a run started
-    from ``sources.chat``: the chat's, under what the command line names in a
-    --preset of its own, -u, --extra and the flags turned into it."""
-    chat = sources.chat
-    settings = copy.deepcopy(chat.settings)
-    # Taken out, so that what stands there afterwards is the command line's.
-    ours = {key: settings.pop(key, None) for key in (*_routing.FIELDS, *_login_defaults.KEYS)}
-    own_presets = replace(sources, presets=sources.presets[len(chat.presets):])
-    typed: list[_routing.Ask] = []
-    setting_layers.load_config_files(_preset_config_paths(own_presets, project_dir), settings, asks=typed)
-    with setting_layers.asking(settings, typed, _routing.TYPED, whole=sources.explicit_endpoint):
-        setting_layers.apply_cli_extras(settings, sources.extras)
-    asks = (*chat.asks, *(replace(ask, source=_routing.TYPED, stand_in=_settings.knob(settings, "ENDPOINT_DEFAULT_KEY"))
-                          for ask in typed))
-    named = {key: settings[key] for key in ours if settings.get(key) is not None}
-    layer = chat.layer | {key: value for key, value in named.items() if key in _login_defaults.KEYS}
-    return ours | settings, asks, layer
 
 
 def config_files(project_dir: Path, sources: InvocationSources = InvocationSources()) -> list[Path]:
@@ -579,7 +554,7 @@ def instruction_files_for(project_dir: Path, setup_names: list[str], project_nam
 
 
 def agent_from_settings(settings: dict, agent_id: str | None = None) -> str:
-    """The agent a run uses: ``agent_id`` (from --agent or `js commit`) when
+    """The agent a run uses: ``agent_id`` (from --agent or `js --commit`) when
     given, else the ``DEFAULT_AGENT`` setting from ``settings``."""
     return validate_agent_id(agent_id or _settings.knob(settings, "DEFAULT_AGENT"))
 
@@ -642,7 +617,7 @@ def from_env(
     if sources.chat is None:
         asks = configured_asks(asks, js_root_settings, explicit_endpoint=sources.explicit_endpoint)
     else:
-        js_root_settings, asks, layer_chat = over_chat(sources, project_dir)
+        js_root_settings, asks, layer_chat = copy.deepcopy(sources.chat.settings), sources.chat.asks, sources.chat.layer
     agent_id = agent_from_settings(js_root_settings, agent_id)
     msgs.set_banner(str(_settings.knob(js_root_settings, "BANNER")))
 
@@ -723,7 +698,7 @@ def from_env(
         layer_chat=layer_chat,
         **_turn_settings.project(js_root_settings),
     ), route, asks=asks)
-    if sources.chat is not None and len(asks) == len(sources.chat.asks):
+    if sources.chat is not None:
         # The effort of the chat's own role stands under the chat's effort.
         cfg = replace(cfg, layer_role=cfg.layer_role | cfg.layer_asked, layer_asked={})
     return _login_defaults.for_turn(cfg)

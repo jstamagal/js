@@ -34,6 +34,7 @@ streamed stays on screen and the fresh reply follows it.
 What a run prints (real output, dead endpoint, `--extra RETRY_COUNT_MAX=1`):
 
 ```
+*** openai+http://qwen@127.0.0.1:9/v1 · medium
 *** Retry 1/1 in 8.0s: Connection failed: 127.0.0.1 All connection attempts failed
 *** Gave up after 1 retries: Connection failed: 127.0.0.1 All connection attempts failed
 *** ProviderConnectionError: Connection error.
@@ -52,7 +53,7 @@ Outages are worded through `network_display.outage_failure` (`... is overloaded 
 | Images refused | "does not support vision", "image_url is only supported", "accepts text only", ... | mark the model text-only for the run, drop images, resend |
 | Output cap cut the reply | finish `length` | escalate the cap once (up to `OUTPUT_TOKENS_RETRY_MAX` 64000) if nothing was shown, then up to `OUTPUT_RESUMES_MAX` (3) resume nudges |
 | Escalated cap refused | non-retryable error on the larger cap | keep the reply the configured cap cut; resume nudges go on from it |
-| Auth failure | `ai.ProviderAuthenticationError` | fatal: `Provider 'x' authentication failed: ... Run `js auth login x` or `set API_KEY <value>`.` |
+| Auth failure | `ai.ProviderAuthenticationError` | fatal: `Provider 'x' authentication failed: ... Run `js --login x` or `set API_KEY <value>`.` |
 | Content policy / safety refusal (e.g. an upstream `cyber_policy`) | no special handling | a 400 is fatal; `finish_reason content_filter` gives `Response incomplete: content_filter`. **There is no fallback model.** |
 
 ## 3. "The model returned no answer."
@@ -74,19 +75,20 @@ The model-output-limit nudge text is the snippet `output-limit-resume` ("Output 
 
 | Symptom | Cause | Fix |
 | --- | --- | --- |
-| `Provider 'x' is not logged in. Run `js auth login x`.` | known prefix, no saved login, no pin (env key alone routes only `openrouter`) | `js auth login x`; or `JS_PROVIDER=x` and a bare id |
-| `model: none is set; run js auth login` | fresh home: js ships no model | `js auth login`, Roles, Enter on DEFAULT |
+| `Provider 'x' is not logged in. Run `js --login x`.` | known prefix, no saved login, no pin (env key alone routes only `openrouter`) | `js --login x`; or `JS_PROVIDER=x` and a bare id |
+| `model: none is set; run js --login` | fresh home: js ships no model | `js --login`, Roles, Enter on DEFAULT |
 | `Model 'box/m' has no provider and no login.` | `MODEL` names a login that is not here | `js auth login box ...`, or name another model |
-| `NAME: no login lists a model of that name` | a short name (`opus`) none of the cached lists has a model for | `js models names`; `js auth login`; or pin the name in `MODEL_ROLES` |
+| `NAME: no login lists a model of that name` | a short name (`opus`) none of the cached lists has a model for | `js --list-models names`; `js auth login`; or pin the name in `MODEL_ROLES` |
 | `NAME: you have no login yet.` | a short name with no saved login; a key in the environment is none | `js auth login` |
 | `Invalid provider name: '...'` | first slash segment has characters outside `[A-Za-z0-9_.-]` | quote or fix the model id |
 | `provider 'omp' has no base URL configured; refusing to fall back to the 'openai' SDK default endpoint and credentials.` | borrowed-SDK provider (`omp`, `cliproxyapi`, `openai-completions`, custom login) without a base URL | set its `*_BASE_URL`, `BASE_URL`, or the login URL |
 | Requests go to `/v1/messages` and 404 | `-u` URL without `/v1` → Anthropic wire | add `/v1` or the `openai+` prefix |
 | `-u http://m:x@h/v1` sends model `m:x` | `x` is not a secret, so it stays in the model | real key, or `--extra API_KEY=x` |
 | `ProviderNotFound` / "Could not list the models" at `js auth login` | wrong shape or URL; the login is saved anyway, exit 1 | `js auth login <id> --base-url URL --all-models` |
-| `The login screen needs a terminal` | `js auth login` with no flags and no TTY | log in with flags: `js auth login --help` |
+| `The login screen needs a terminal` | `js --login` with no flags and no TTY | log in with flags: `js auth login --help` |
 | `--base-url is needed: ...` / `--api-key or --api-key-env is needed: ...` | `js auth login` could not ask: no TTY, `--non-interactive` or `--json` | give that flag |
-| Key visible in `js auth list --json` / while typing | `PARANOID_MODE off` (default) | `set PARANOID_MODE on` |
+| `--list-logins requires --json` | text mode not supported | add `--json` |
+| Key visible in `--list-logins --json` / while typing | `PARANOID_MODE off` (default) | `set PARANOID_MODE on` |
 | `LoginsCorruptError` on save | `logins.toml` is not valid TOML | fix the file by hand; js will not overwrite it |
 | `HOME_PREVIOUS_LAYOUT` and "Not starting" | home still in the layout before `etc/` and `var/` (`~/.js/auth/logins.toml`); the code reads only `~/.js/etc/auth/` | js does not read that home; `js init -b` starts a new one, whose logins go in `etc/auth/` |
 | 400 on the effort word | endpoint does not serve it; the word went out as typed (unknown family, or no provider) | `-r` with a served level; add the family to `reasoning._FAMILY_EFFORTS` |
