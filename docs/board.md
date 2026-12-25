@@ -177,4 +177,5 @@ worker's latest board lines when its row is open.
 `js say TEXT` sends TEXT to the main agent of the newest running js (`--room`
 picks another); `js say t1.2 TEXT` to one of its subagents. It reads it at its
 next tool call, or wakes to it when idle; a `-p` run that waits on its
-subagents wakes to it too.
+subagents wakes to it too. Typed in the REPL, `/say TEXT` is your own message to
+the chat of that window.

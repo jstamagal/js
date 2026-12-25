@@ -192,7 +192,7 @@ def test_event_hook_dispatches_handler_through_the_command_table(tmp_path, monke
 def test_event_hook_handler_errors_are_captured_without_raising(tmp_path, monkeypatch):
     state = _repl_made_state(monkeypatch, tmp_path)
     hooks = state.events
-    hooks.add("turn_start", "echo nope")
+    hooks.add("turn_start", "frob nope")
     hooks.add("turn_start", "set nope.nope.nope x")
 
     emission = hooks.emit("turn_start")
