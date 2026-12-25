@@ -580,7 +580,7 @@ def meta_cases(env: Env) -> list[ToolCase]:
     surface = lambda e: e.js.lazy_surface(e)  # noqa: E731
     out += [
         ToolCase("tool-discovery", "index", lambda e: [(D, {})], registry=surface, fresh=True),
-        ToolCase("tool-discovery", "query", lambda e: [(D, {"query": "run python in a kernel"})], registry=surface),
+        ToolCase("tool-discovery", "query", lambda e: [(D, {"query": "run a command"})], registry=surface),
         ToolCase("tool-discovery", "kind-native", lambda e: [(D, {"query": "search", "kind": "native"})],
                  registry=surface),
         ToolCase("tool-discovery", "kind-skill", lambda e: [(D, {"kind": "skill"})], registry=surface),
@@ -608,44 +608,6 @@ def _handle_of(text: str) -> str:
     return "1"
 
 
-def kernel_cases(env: Env) -> list[ToolCase]:
-    """One live kernel serves every kernel case (the `kernel` shared
-    context); ``start`` restarts it each sample, the cold start."""
-    K = "kernel"
-    jobs: dict = {}
-
-    def job(e, ctx, code="import time; time.sleep(30)"):
-        text = result_text(e.js, e.js.call_tool(e.registry.resolve(K), {"code": code, "timeout": 1}, ctx))
-        jobs["handle"] = _handle_of(text)
-
-    def k(name, calls, **kw):
-        return ToolCase(K, name, calls, shared="kernel", **kw)
-
-    cases = [
-        k("start", lambda e: [(K, {"code": "1 + 1", "restart": True})], samples_min=3, samples_max=3, warm=False),
-        k("expression", lambda e: [(K, {"code": "21 * 2"})], contains="42"),
-        k("print", lambda e: [(K, {"code": "for i in range(100): print('jsmark-out', i)"})], contains="jsmark-out 99"),
-        k("error", lambda e: [(K, {"code": "1 / 0"})], expect="any", contains="ZeroDivisionError"),
-        k("state-kept", lambda e: [(K, {"code": "jsmark_value"})], contains="7",
-          prepare=lambda e, ctx: e.js.call_tool(e.registry.resolve(K), {"code": "jsmark_value = 7"}, ctx)),
-        k("large-output", lambda e: [(K, {"code": "print('x' * 500000)"})]),
-        k("action-run", lambda e: [(K, {"action": "run", "code": "2"})]),
-        k("handle", lambda e: [(K, {"code": "import time; time.sleep(3)", "timeout": 1})], samples_min=3,
-          samples_max=3, prepare=lambda e, ctx: e.js.call_tool(e.registry.resolve(K), {"code": "1", "restart": True},
-                                                               ctx)),
-        k("poll", lambda e: [(K, {"action": "poll", "handle": jobs.get("handle", "1")})], prepare=job,
-          samples_min=3, samples_max=3, warm=False),
-        k("wait", lambda e: [(K, {"action": "wait", "handle": jobs.get("handle", "1"), "timeout": 5})],
-          prepare=lambda e, ctx: job(e, ctx, "import time; time.sleep(1.2); print('waited')"),
-          samples_min=3, samples_max=3, warm=False),
-        k("interrupt", lambda e: [(K, {"action": "interrupt", "handle": jobs.get("handle", "1")})],
-          prepare=job, samples_min=3, samples_max=3, warm=False),
-    ]
-    for level in env.js.schema_enum(env.registry, K, "verbosity"):
-        cases.append(k(f"verbosity-{level}", lambda e, v=level: [(K, {"code": "print('v'); 5", "verbosity": v})]))
-    return cases
-
-
 def toolbox_cases(env: Env) -> list[ToolCase]:
     T = "toolbox"
     def source(name: str) -> str:
@@ -664,13 +626,12 @@ def toolbox_cases(env: Env) -> list[ToolCase]:
                                                   "note": "a note", "scope": "local"})]),
         ToolCase(T, "save-global", lambda e: [(T, {"action": "save", "name": "jsmark_global", "source": source("jsmark_global"),
                                                    "scope": "global"})]),
-        ToolCase(T, "load", lambda e: [(T, {"action": "load", "name": "jsmark_tool"})], prepare=saved, shared="kernel"),
+        ToolCase(T, "load", lambda e: [(T, {"action": "load", "name": "jsmark_tool"})], prepare=saved, expect="error"),
         ToolCase(T, "history", lambda e: [(T, {"action": "history", "name": "jsmark_tool"})], prepare=saved),
         ToolCase(T, "restore", lambda e: [(T, {"action": "restore", "name": "jsmark_tool", "revision": 1})],
                  prepare=saved),
         # A name no saved tool has loads every saved tool (as of this writing).
-        ToolCase(T, "load-unknown-name", lambda e: [(T, {"action": "load", "name": "zz_no_tool"})], expect="any",
-                 shared="kernel"),
+        ToolCase(T, "load-unknown-name", lambda e: [(T, {"action": "load", "name": "zz_no_tool"})], expect="any"),
     ]
     for level in env.js.schema_enum(env.registry, T, "verbosity"):
         out.append(ToolCase(T, f"list-{level}", lambda e, v=level: [(T, {"action": "list", "verbosity": v})],
@@ -974,7 +935,7 @@ def generate_cases(env: Env) -> list[ToolCase]:
     ]
 
 
-BUILDERS = (file_cases, search_cases, shell_cases, pi_cases, web_cases, meta_cases, kernel_cases, toolbox_cases,
+BUILDERS = (file_cases, search_cases, shell_cases, pi_cases, web_cases, meta_cases, toolbox_cases,
             terminal_cases, swarm_cases, board_cases, batch_cases, result_cases, generate_cases)
 
 

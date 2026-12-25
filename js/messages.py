@@ -798,7 +798,7 @@ ADD_BAD = Message("/jail add: {error}")
 ADD_MISSING = Message("/jail add: no such path: {path}")
 ADD_HIDDEN = Message("/jail add: hidden in the jail (JAIL_HIDE), an add does not show it: {path}")
 ADD_DONE = Message(
-    "{path} is visible in the jail, {access}, from the next tool call. A running kernel or "
+    "{path} is visible in the jail, {access}, from the next tool call. A running "
     "terminal session sees it after a restart.")
 DROP_ROOT = Message("/jail drop: {path} is the -C root and cannot be dropped.")
 DROP_UNKNOWN = Message("/jail drop: {path} was not added with /jail add.")
@@ -857,7 +857,7 @@ ON_KEEPS_BACK = {
     "input": "the echo of your line, and Steered when it joins a running turn",
     "prompt": "the run line and connection lines `--debug` shows, the wait's count",
     "stream": "the reply",
-    "tool_call": "the row of the call, or the kernel's panel, its result with it",
+    "tool_call": "the row of the call, its result with it",
     "tool_result": "the result; the row of the call stays",
     "response": "the reply",
     "turn_end": "the rule under the turn",
@@ -1336,7 +1336,7 @@ AGENTS_SHOW_TOOLS = Message("tools", banner=False)
 AGENTS_SHOW_BENCHMARKS = Message("benchmarks", banner=False)
 AGENTS_NEW_DESCRIPTION = Message("Make a new agent NAME in the home's agents directory: an agent.yaml from the "
                                  "scaffold template and an empty 01-prompt.md.")
-AGENTS_NEW_EPILOG = Message("Examples: js agents new -t shell,kernel,toolbox -p \"You review diffs.\" "
+AGENTS_NEW_EPILOG = Message("Examples: js agents new -t shell,read,patch -p \"You review diffs.\" "
                             "reviewer; js agents new -j '{{\"agent\": \"reviewer\", \"tools\": [\"shell\", \"fetch:lazy\"], "
                             "\"model\": \"...\", \"reasoning\": \"high\", \"prompt\": \"...\"}}'.")
 AGENTS_NEW_OPT_NAME = Message("The agent's name; a/b makes agent b inside agent a. With -j it may come from the "
@@ -2600,8 +2600,6 @@ TOOL_NO_OUTPUT = Message("no output")
 TOOL_RUNNING = Message("running {elapsed}")
 # Before a call's last word on the row under its header.
 TOOL_RESULT_LEAD = Message("⎿")
-
-# --- The kernel panel --------------------------------------------------------
 
 DEFAULTS_MISSING = Message("Stock settings file {path} is missing or unreadable, so js cannot start; restore it in the js checkout.")
 DEFAULTS_BAD_LINE = Message("{location}: {error}")

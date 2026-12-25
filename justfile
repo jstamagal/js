@@ -13,13 +13,13 @@
 
 set dotenv-load
 
-# Every install carries the kernel, vision and browser extras. Playwright
+# Every install carries the vision and browser extras. Playwright
 # publishes no musllinux wheels, so a musl system goes without `browser`.
 # Termux gets the base packages only.
 termux := `if [ -n "${TERMUX_VERSION:-}" ]; then printf true; else case "${PREFIX:-}" in /data/*/com.termux/files/usr|/data/*/com.termux/files/usr/) printf true ;; *) printf false ;; esac; fi`
 android := if termux == "true" { "true" } else { `if [ "$(uname -o 2>/dev/null)" = Android ]; then printf true; else printf false; fi` }
 musl := `if ldd --version 2>&1 | grep -qi musl; then printf true; else printf false; fi`
-extras := if android == "true" { "" } else if musl == "true" { "--extra kernel --extra vision" } else { "--extra kernel --extra vision --extra browser" }
+extras := if android == "true" { "" } else if musl == "true" { "--extra vision" } else { "--extra vision --extra browser" }
 
 # show all recipes (default when `just` is called with no argument)
 default:

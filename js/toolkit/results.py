@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -13,7 +12,7 @@ from .. import atomic, paths, settings as _settings
 from ..capped_process import truncation_marker
 from ..text_bytes import byte_prefix, byte_size, cap_text, fits
 from . import file_bytes
-from .core import Output, ToolResult
+from .core import Output, ToolOutput, ToolResult
 from .outcome import shell_exit
 
 
@@ -55,6 +54,13 @@ def truncate(text: str, context: Any, *, cut: bool = False) -> str:
         return text
     marker = f"\n{truncation_marker(budget, 'TOOL_RESULT_MAX')}"
     return cap_text(f"{text}{marker}" if cut else text, budget, marker)
+
+
+def cap_for_model(text: str, context: Any) -> str | ToolOutput:
+    """``text`` within TOOL_RESULT_MAX (`truncate`); cut, it comes back as a
+    `ToolOutput` whose ``whole`` the operator sees."""
+    model = truncate(text, context)
+    return text if model == text else ToolOutput(model, text)
 
 
 class _SpilledResult(str):
@@ -101,7 +107,6 @@ def spill_oversized_result(
     limit_name: str = "TOOL_RESULT_INLINE_MAX",
     force: bool = False,
     registry: Any = None,
-    preview: Callable[[int], str] | None = None,
 ) -> str:
     """Write an oversized result to disk and return a preview plus the path.
 
@@ -110,8 +115,7 @@ def spill_oversized_result(
     names the `read` call that continues at the byte where the preview stops,
     and, when the text has more than one line, the line-range call too. A
     single-line payload (JSON, say) is reachable only by byte range. 0 or
-    less disables. A custom preview gets the remaining inline byte budget
-    and uses a recovery notice that points to the start of the full text.
+    less disables.
     """
     if inline_cap <= 0:
         return result
@@ -150,11 +154,6 @@ def spill_oversized_result(
         )
 
     cls = _SpilledOutput if isinstance(result, Output) else _SpilledResult
-    if preview is not None:
-        notice = spill_notice(0, 1)
-        text = preview(max(0, inline_cap - byte_size(notice) - 2))
-        return cls(f"{notice}\n\n{text}" if text else notice, notice)
-
     # Keep a usable pointer even when the notice alone exceeds the text budget.
     # The budget is sized with the widest offsets the notice can name.
     widest = spill_notice(total_bytes, line_count + 1)

@@ -2,7 +2,7 @@
 keeps them out of the processes its tools start.
 
 - off: keys echo as typed and print in full where js shows them to you, and
-  every process a tool starts (shell, terminal, kernel) gets all of js's
+  every process a tool starts (shell, terminal) gets all of js's
   environment.
 - on: login and install prompts do not echo, `/set` shows a secret setting
   as <set>, and `js auth login` views show a key's ends only. A tool's process

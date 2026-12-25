@@ -9,7 +9,7 @@ runtime tool loops, registry surfaces, subagent isolation, memory, and live prox
 UV_PROJECT_ENVIRONMENT=/tmp/js-private-venv just sync
 ```
 
-The `test` extra includes the kernel, vision and browser packages. `just sync`
+The `test` extra includes the vision and browser packages. `just sync`
 also fetches js's CLI binaries and the Chromium build the browser-probe tests
 drive; `just install-browser` fetches Chromium on its own. Without it those
 tests skip rather than fail.
@@ -84,8 +84,7 @@ A linked worktree whose `rust/` is the main checkout's copies the Rust binaries
 built there instead of compiling its own. `--dist worksteal` lets
 an idle worker take queued tests from a busy one; without it, xdist hands each
 worker a run of neighbouring tests up front, and one worker ends up alone with
-all of `test_kernel_toolbox.py`'s real Jupyter kernels long after the others
-are done. Pass `-n0` when a failure needs readable interleaved output.
+the slowest file long after the others are done. Pass `-n0` when a failure needs readable interleaved output.
 
 ## Focused Suites
 
@@ -193,7 +192,7 @@ its own HOME and points the models.dev catalog at one local copy per worker;
 a js subprocess started in the test's HOME also needs the
 `home_model_catalog` fixture. A test waits on an event or a gate file, not
 on the clock: tool waits that exist to be outlasted (`ToolContext.
-kernel_wait_seconds`, `capped_process.READER_GRACE_S`) are shortened in the
+shell_wait_seconds`, `capped_process.READER_GRACE_S`) are shortened in the
 test instead of slept through.
 
 This project intentionally favors granular commits:

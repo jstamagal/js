@@ -109,7 +109,7 @@ than the run had adds the new benchmarks to that run.
 3. For each case: a copy of the setup history, plus the case body expanded
    **now** (so `!{sh ...}` in a case runs per case, after setup), sent as one
    user message. The model runs a full turn with the agent's tools. Setup and
-   cases each have a tool context with its own kernel lifetime.
+   cases each have a tool context.
    A case body whose expanded text ends in `%%HALT%%` (the last line) is
    not sent: no model call, its row is `ok: false` with an `error` naming
    HALT, and the remaining cases still run. Use it to refuse a case whose

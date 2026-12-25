@@ -57,7 +57,7 @@ release of every tool in [defaults/etc/tools](defaults/etc/tools/README.md) into
 `shellcheck`, `shfmt`, `ruff`, `hyperfine`, `sd`, `xh`, `watchexec`, `difft`,
 `dust`, `btop`, `lazygit`, `duckdb`, `cmake`, `ninja`, `bun`, `pnpm`, `direnv`,
 `hf` and `sculta` (with its MCP server and skill). rustup brings cargo. Then js
-itself: `js` and `jswarm` on PATH, the kernel, vision and browser
+itself: `js` and `jswarm` on PATH, the vision and browser
 packages, the Chromium build `browser_probe` drives. One line at the top of
 `~/.bashrc`, `~/.zshrc` and `~/.profile` sources `~/js/tools/env.sh`. Tab
 completes `js` commands, options and their values in bash, zsh and fish.
@@ -70,8 +70,7 @@ A musl box goes without what has no musl build: Playwright (so the `browser`
 extra and Chromium), obscura, cmake and ninja; nvim comes from its package
 manager there.
 
-An agent has `kernel` and `toolbox` when its agent.yaml lists them, like any
-other tool. The `jev` tool needs `TYPESAFE_API_KEY`.
+The `jev` tool needs `TYPESAFE_API_KEY`.
 
 Python 3.12+ is required. The base packages include native extensions: core
 tool validation needs `jsonschema`/`rpds-py`, and the provider SDKs need

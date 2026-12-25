@@ -24,7 +24,6 @@ from . import (
     generate,
     jev,
     policy,
-    python_kernel,
     shell,
     skill,
     subagents,
@@ -100,20 +99,15 @@ class ToolRegistry:
 
     def runnable(self, context: Any, model: str = "") -> tuple[ToolRegistry, dict[str, str]]:
         """This registry without the tools that cannot run for ``context``,
-        and the ERROR line a call to each of them gets: `kernel` without its
-        packages, a keyed search tool without its API key, a tool the
-        context's MODEL_POLICY bans for ``model``."""
+        and the ERROR line a call to each of them gets: a keyed search tool
+        without its API key, a tool the context's MODEL_POLICY bans for
+        ``model``."""
         bans = model_policy.rules(model, getattr(context, "model_policy", None)).bans
         left_out: dict[str, str] = {}
         for tool in self.tools:
             if tool.name.lower() in bans:
                 left_out[tool.name] = (f"ERROR: {tool.name} is banned for model {model} by MODEL_POLICY, "
                                        "so it is not on this agent's tools.")
-                continue
-            if tool.name == "kernel":
-                problem = python_kernel.missing_dependencies()
-                if problem:
-                    left_out[tool.name] = problem
                 continue
             setting = web_search.missing_api_key(tool.name, context)
             if setting is not None:
@@ -996,7 +990,6 @@ def build_default_registry(
             ("browser", browser.tools()),
             ("meta", (*skill.tools(), task_tool(prompts_root, flags))),
             ("media", generate.tools()),
-            ("kernel", python_kernel.tools()),
             ("toolbox", toolbox.tools()),
             # The bus tools: on every swarm agent's surface (js.swarm_run),
             # selectable by agent.yaml like any tool otherwise.

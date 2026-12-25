@@ -121,7 +121,7 @@ def test_a_shell_command_counts_as_what_its_first_program_does():
 
 
 def test_a_program_is_shown_whole():
-    programs = {"shell": "command", "terminal_session": "command", "kernel": "code", "toolbox": "source"}
+    programs = {"shell": "command", "terminal_session": "command", "toolbox": "source"}
     for name, key in programs.items():
         rows = _rows(name, {key: "echo one\necho two\necho three"}, "done")
         assert _in_order(rows, ["echo one", "echo two", "echo three"]), name

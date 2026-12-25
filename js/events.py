@@ -377,7 +377,7 @@ class Approval:
     _lock: Any = field(default_factory=threading.Lock, init=False, repr=False, compare=False)
 
     def cancel(self) -> None:
-        """Revoke this turn's pending decisions, including kernel bridge calls."""
+        """Revoke this turn's pending decisions."""
         with self._lock:
             self._cancelled.set()
             pending = tuple(self._pending)
@@ -426,8 +426,8 @@ class Approval:
             return _failed(call, exc)
 
     def refusal_from_thread(self, call: dict) -> str | None:
-        """``refusal`` from a thread that runs no event loop, such as the
-        kernel's tool bridge: this thread waits for the decision."""
+        """``refusal`` from a thread that runs no event loop: this thread
+        waits for the decision."""
         if self._on_own_loop():
             return asyncio.run(self._decide(call))
         future = asyncio.run_coroutine_threadsafe(self._decide(call), self.loop)

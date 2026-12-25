@@ -273,8 +273,8 @@ def _wait(job: _ShellJob, seconds: int, context: ToolContext, stop: Callable[[],
     and the model gets a handle to come back to it instead of the operator
     sitting through the wait. A poll waits 0 seconds and never kills. ``stop``
     is what a cancelled turn does about it. A message for the turn ends the
-    wait early, and never kills; a kernel cell's call, whose code waits for
-    the command's end, does not listen for one."""
+    wait early, and never kills; a call made by code, which waits for the
+    command's end, does not listen for one."""
     stops, listens = context.stops, FOR_MODEL.get()
     deadline = time.monotonic() + seconds
     with context.stoppable(stop, (job.command, job.process), job.process.stop_waiting if listens else None):

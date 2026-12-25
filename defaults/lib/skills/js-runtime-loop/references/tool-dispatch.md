@@ -136,7 +136,7 @@ there counts as not read-only).
 Stock read-only tools: `read`, `fs_search`, `serper_search`, `docs_search`, `skill`, `jev`, `who`,
 `tasks`, `pi_read`. Conditionally read-only: `fetch` (GET/HEAD with no `save`) and
 `browse` (no `screenshot`). **Not read-only: `shell`, `write`, `patch`,
-`remove`, kernel, `task`**.
+`remove`, `task`**.
 
 Concurrent calls print their exchange whole (`trace_together=True`), so
 interleaved output stays readable. A single call prints its header before it
@@ -163,8 +163,8 @@ not scoped, no read reconciliation). Steps:
    (plus the held `write` content), capped.
 3. `console.trace_call` (the header; deferred when concurrent).
 4. The handler runs under `_call_scopes`: the turn's output sink and
-   `toolkit.core.enter_call` with `cell_call_observer`, so tool calls a kernel
-   cell makes are traced and logged too.
+   `toolkit.core.enter_call` with `cell_call_observer`, so tool calls
+   made by code are traced and logged too.
 5. Success: `tool_ok` (latency_ms). Exception: `tool_exception`, result
    `ERROR running X: Type: msg`. A `SnippetError` propagates and ends the run.
 6. `as_output(result)`: `.model` is what the model gets, and `.whole` is what

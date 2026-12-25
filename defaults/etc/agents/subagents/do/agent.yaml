@@ -2,7 +2,6 @@ description: "Make or change something: code, a document, a prompt, a machine, t
 kind: subagent
 tools:
   - shell:eager
-  - kernel:eager
   - toolbox:eager
   - terminal_session:eager
   - terminal_snapshot:eager

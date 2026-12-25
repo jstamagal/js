@@ -35,8 +35,7 @@ Use `~/js` for development. The live `js` runs from a frozen release in
 commit just switches back to it. `just uninstall` removes the launcher, the
 `jswarm` symlink and the Tab completion.
 
-The install includes the kernel, vision and browser packages. An agent has
-kernel/toolbox when its agent.yaml lists them. Playwright does not publish
+The install includes the vision and browser packages. Playwright does not publish
 musllinux wheels, so a musl system goes without the `browser` extra, and a
 Termux install carries the base packages only; all other js tools remain
 available.
@@ -194,7 +193,7 @@ When nothing is running the cancel ends the turn, what the model had said so
 far stays in the conversation, and the prompt starts the next one.
 Each turn runs in a fresh
 worker in the session directory. Conversation history and workspace files
-carry across prompts. In-memory shell, terminal and kernel handles last for
+carry across prompts. In-memory shell and terminal handles last for
 the turn that opened them. A process a command started with `&` goes on after
 the turn, a stop and the end of js; stop it yourself. The ACP input supports
 text, images and text resources.
@@ -342,7 +341,7 @@ event itself, as `^` does in ircII. `/on` lists the handler with its `^`, and
 | `^input` | the echo of your line, and `Steered` when it joins a running turn |
 | `^prompt` | the run line and connection lines `--debug` shows, the wait's count |
 | `^stream`, `^response` | the reply |
-| `^tool_call` | the row of the call, or the kernel's panel, its result with it |
+| `^tool_call` | the row of the call, its result with it |
 | `^tool_result` | the result; the row of the call stays |
 | `^turn_end` | the rule under the turn |
 | `^cancel` | the line that says the turn was interrupted |
@@ -387,7 +386,7 @@ model's own arguments, and one that fails them, or is not a JSON object,
 refuses the call. The model's history keeps the arguments it sent; only the
 tool sees the rewrite. A later handler reads the call as the one before it
 left it. Subagents'
-tool calls and a kernel cell's `tools.<name>(...)` calls go through the same
+tool calls go through the same
 `tool_call` handlers; a subagent's turn fires no other event. Any other status, or running past `EXEC_TIMEOUT`
 seconds (30, 0 for no limit; it is killed with all it runs), prints one `exec:`
 line and queues nothing. A handler's command holds up the event that ran it
@@ -457,7 +456,7 @@ jsrc itself goes on past an error.
 directory is now `DIR`. Under `-C`, `/cd` goes only to `DIR` or a bound path;
 anywhere else is refused with a pointer to `/jail add`. `/jail add PATH` (under `-C`
 only) shows `PATH` in the jail from the next tool call on, read-only, or
-read-write as `PATH:rw`; the file tools accept it at once. A kernel or terminal
+read-write as `PATH:rw`; the file tools accept it at once. A terminal
 session already running sees it after a restart. `/jail drop PATH` takes back a path
 added with `/jail add`; the `-C` root cannot be dropped, and neither can the path
 the working directory is in. Each of the three tells the model once, and
@@ -556,7 +555,7 @@ place to the new one, unless it is on screen or named; when every window
 holds a running agent, the new subagent runs without one, as under `-p`: only
 its launch and end lines show, and the first subagent of a task call to find
 no window free says so. A subagent's window shows everything it streams: its
-launch and end lines, its answer, reasoning, tool exchanges and kernel cells,
+launch and end lines, its answer, reasoning, and tool exchanges,
 each at the same display levels as the original conversation. A launch or end line that arrives while a
 reply streams in its window waits until the reply has ended. Output in a hidden window marks it on the
 bar's `[Act: ...]` list until you show it; runs of numbers show as one,
@@ -729,7 +728,7 @@ A line typed while a turn runs is handled by `STEER_MODE`:
 - `now` (default): the line joins the running turn. It reaches the model as a
   user message at the next tool boundary, after the tool results and before
   the next model call, and `*** Steered.` marks the spot. A running `shell`
-  command or kernel cell does not hold it up: the call returns with the command
+  command does not hold it up: the call returns with the command
   still running, and the model can wait for it again. Several lines typed
   before the boundary go in together, in order. If the turn makes no further
   tool call, the lines go in as one message right after it ends.
@@ -1183,8 +1182,7 @@ js --no-global-config -p "prompt"
 doing anything, so the working directory, project config lookup, and tools all
 see `<dir>`, and it puts the tools in a jail:
 
-- Every tool that starts a process (`shell`, `kernel` and the toolbox on it,
-  `terminal_session`, the MCP stdio servers) runs under
+- Every tool that starts a process (`shell`, `terminal_session`, the MCP stdio servers) runs under
   bubblewrap. `<dir>` is
   bound read-write at its real path. What else `/` shows is `JAIL_ROOT`:
   `full` is the host's `/`, read-only; `system` is only the `JAIL_SYSTEM_DIRS`
@@ -1199,7 +1197,7 @@ see `<dir>`, and it puts the tools in a jail:
   views `/home`, your home, `/run/user`, network filesystems (NFS and the
   like), and any other mount that shows your home are empty. The `PATH` directories under them or
   under the host `/tmp` are bound back read-only, so the toolchains on `PATH`
-  run, and so is the interpreter the kernel starts. `/tmp` and `~/.js/tmp`
+  run. `/tmp` and `~/.js/tmp`
   are directories private to this js process, shared by its commands and
   removed when it exits. The network stays on. The command gets all of js's
   environment, provider keys included; with `PARANOID_MODE on` it gets only
@@ -1522,7 +1520,7 @@ js generate --stt -m mistral/voxtral-mini-latest --audio-file line.mp3 --diarize
 js init                  # this directory becomes a js project
 js init --full           # the same, plus README.md, LICENSE and .gitignore
 js agents new NAME       # a new agent in the home
-js agents new -t shell,kernel,patch:lazy -m MODEL -r high -p "prompt" NAME
+js agents new -t shell,read,patch:lazy -m MODEL -r high -p "prompt" NAME
 js agents new -j '{"agent": "NAME", "tools": ["shell", "fetch:lazy"], "prompt": "..."}'
 ```
 

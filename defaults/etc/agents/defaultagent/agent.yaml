@@ -1,8 +1,7 @@
-description: "The stock main agent for the operator's own chat: coding and operations through shell, kernel and subagents, in the ape voice. Not for delegated work."
+description: "The stock main agent for the operator's own chat: coding and operations through shell and subagents, in the ape voice. Not for delegated work."
 kind: chat
 tools:
   - shell:eager
-  - kernel:eager
   - toolbox:eager
   - grok_search:eager
   - jev:lazy

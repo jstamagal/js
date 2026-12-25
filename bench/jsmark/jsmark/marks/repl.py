@@ -77,7 +77,7 @@ TESTS = ("typing", "typing-burst", "cursor", "deleting", "multi-line-input", "ex
          "session-commands", "compaction", "model-commands", "agent-commands", "job-commands", "shell-commands",
          "demo", "window-open-and-close", "window-switching", "window-splits", "window-list", "many-windows",
          "fold-reasoning", "fold-results", "paging", "scrolling", "resize", "answer-text", "answer-structure",
-         "answer-tables", "answer-code", "reasoning", "file-tool-rows", "shell-rows", "kernel-rows",
+         "answer-tables", "answer-code", "reasoning", "file-tool-rows", "shell-rows",
          "tool-row-states", "diffs", "images", "notices", "subagent-notices", "status-bar", "pickers",
          "agents-view", "startup-view")
 
@@ -1206,11 +1206,10 @@ def a_setting() -> str:
     return "TOOLS_DISPLAY 2" if jsapi.has_setting("TOOLS_DISPLAY") else "DEBUG off"
 
 
-# How much js shows of a tool's exchange, of reasoning and of a kernel cell: what each look is called
-# in a case, and what sets it. Up to 9d9fe389 each was a setting of its own, whose default is the calm look
-# js has now, and whose fullest is the one /debug turns on.
-LEVELS = {"TOOLS_DISPLAY": (0, 1, 2, 3), "REASONING_DISPLAY": (0, 1, 2, 3),
-          "KERNEL_VERBOSITY": ("quiet", "normal", "verbose")}
+# How much js shows of a tool's exchange and of reasoning: what each look is called in a case, and what
+# sets it. Up to 9d9fe389 each was a setting of its own, whose default is the calm look js has now, and
+# whose fullest is the one /debug turns on.
+LEVELS = {"TOOLS_DISPLAY": (0, 1, 2, 3), "REASONING_DISPLAY": (0, 1, 2, 3)}
 
 
 def looks(setting: str) -> list[tuple[int | str, str]]:
@@ -1286,12 +1285,6 @@ def screen_cases(sf: dict) -> list[ReplCase]:
         ReplCase("shell-rows", "handle", lambda s: _row(s, _call("shell", command="sleep 3; echo late", timeout=1))),
         ReplCase("shell-rows", "long-result", lambda s: _row(s, _call("shell", command=f"cat {files}/text-1m.txt"))),
     ]
-    for look, switch in looks("KERNEL_VERBOSITY"):
-        for name, code in (("code", "x = 21 * 2\nx"), ("output", "for i in range(50): print('jsmark', i)"),
-                           ("error", "1 / 0")):
-            out.append(ReplCase("kernel-rows", f"{name}-{look}", lambda s, code=code, on=switch: (
-                s.line(on, None), _row(s, _call("kernel", code=code)))[1], reset=_calm,
-                conditions=score.CONDITIONS if look == "normal" else ("idle",)))
     out += [
         ReplCase("tool-row-states", "ok", lambda s: _row(s, _call("shell", command="echo ok"))),
         ReplCase("tool-row-states", "no", lambda s: _row(s, _call("shell", command=f"grep -q zz_nothing {files}/text-1k.txt"))),

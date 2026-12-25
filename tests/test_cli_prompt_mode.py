@@ -1727,7 +1727,7 @@ def test_tools_replaces_the_agents_tools_in_the_policy_grammar(monkeypatch, tmp_
     # A list that says nothing of MCP has every server, through tool_discovery.
     ("read", {"read", "tool_discovery"}),
     ("jev:eager", {"jev", "tool_discovery"}),
-    ("read, shell, kernel", {"read", "shell", "kernel", "tool_discovery"}),
+    ("read, shell, patch", {"read", "shell", "patch", "tool_discovery"}),
     ("read, mcp:lazy", {"read", "tool_discovery"}),
     ("read, files", {"read", "tool_discovery"}),
     ("read, files__write:ban", {"read", "tool_discovery"}),

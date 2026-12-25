@@ -3,10 +3,8 @@ the home hidden, file tools refuse paths outside DIR and the bound paths."""
 
 from __future__ import annotations
 
-import asyncio
 import contextlib
 import http.server
-import importlib.util
 import json
 import os
 import shutil
@@ -44,10 +42,8 @@ from js import (
     setting_values,
     settings,
     skills,
-    tool_calls,
     tool_errors,
     tool_result_messages,
-    turn_dispatch,
     turn_settings,
 )
 from js.toolkit import (
@@ -55,7 +51,6 @@ from js.toolkit import (
     browser,
     call_tool,
     outcome,
-    python_kernel,
     results,
     shell,
     terminal,
@@ -63,11 +58,6 @@ from js.toolkit import (
     web_search,
 )
 from js.toolkit.registry import build_default_registry
-
-needs_kernel = pytest.mark.skipif(
-    not all(importlib.util.find_spec(name) for name in ("jupyter_client", "ipykernel")),
-    reason="jupyter_client/ipykernel not installed",
-)
 
 SECRET = "operator-secret-7731"
 
@@ -898,85 +888,6 @@ def test_terminal_runs_in_the_jail(jailed, monkeypatch, mode, shown):
     assert ".zshrc" not in screen
 
 
-@needs_bwrap
-@needs_kernel
-def test_kernel_runs_in_the_jail_and_survives_an_interrupt(jailed):
-    jailed.kernel_wait_seconds = 0.5
-    try:
-        listing = python_kernel.kernel(code="import os\nprint(sorted(os.listdir(os.path.expanduser('~'))))",
-                              context=jailed)
-        python_kernel.kernel(code="import time\ntime.sleep(60)", context=jailed)
-        stopped = python_kernel.kernel(action="interrupt", context=jailed)
-        after = python_kernel.kernel(code="print('still-here')", context=jailed)
-    finally:
-        session = jailed.kernel_session
-        if session is not None:
-            session.shutdown()
-
-    assert ".zshrc" not in listing
-    assert "KeyboardInterrupt" in stopped
-    assert "still-here" in after
-
-
-@needs_bwrap
-@needs_kernel
-def test_a_kernel_and_a_background_command_outlive_the_call_that_started_them(jailed):
-    """Each batch of calls runs on a thread of its own, which ends with it;
-    bwrap's --die-with-parent follows the thread that started bwrap."""
-    jailed.kernel_wait_seconds = 30
-    registry = build_default_registry()
-
-    async def call(name: str, **args) -> str:
-        [(_call, _args, result)] = await turn_dispatch.dispatch_batch(
-            [tool_calls.PendingToolCall("1", name, [json.dumps(args)])], runtime.Telemetry(None),
-            0, False, tool_errors.ToolErrorTracker(), registry, jailed, asyncio.get_running_loop())
-        return str(result)
-
-    async def drive() -> list[str]:
-        return [
-            await call("kernel", code="x = 'kept'"),
-            await call("kernel", code="print(x)"),
-            await call("kernel", restart=True, code="y = 'restarted'"),
-            await call("kernel", code="print(y)"),
-            await call("shell", command="for i in 1 2 3 4; do echo tick $i; sleep 0.5; done", timeout=1),
-            await call("shell", action="wait", timeout=30),
-        ]
-
-    try:
-        _, kept, _, restarted, started, waited = asyncio.run(drive())
-    finally:
-        if jailed.kernel_session is not None:
-            jailed.kernel_session.shutdown()
-
-    assert "kept" in kept
-    assert "restarted" in restarted
-    assert outcome.shell_exit(started) is None
-    code, ticks = outcome.shell_exit(waited)
-    assert code == 0 and "tick 4" in ticks
-
-
-@needs_bwrap
-@needs_kernel
-def test_a_kernel_cell_calls_tools_under_the_jail(jailed, tmp_path, monkeypatch):
-    jailed.kernel_wait_seconds = 30
-    code = ("print('INSIDE', tools.read('inside.txt', show_line_numbers=False).strip())\n"
-            "try:\n"
-            "    print(tools.read('~/.zshrc'))\n"
-            "except tools.ToolError as exc:\n"
-            "    print('REFUSED')\n")
-    try:
-        result = run_turn(tmp_path, monkeypatch, build_default_registry(),
-                          [[("cell", "kernel", json.dumps({"code": code}))]], context=jailed).results()["cell"]
-    finally:
-        session = jailed.kernel_session
-        if session is not None:
-            session.shutdown()
-
-    assert "INSIDE inside" in result
-    assert "REFUSED" in result
-    assert SECRET not in result
-
-
 def test_no_bwrap_refuses_dash_C(monkeypatch, tmp_path, capsys):
     target = tmp_path / "foo"
     target.mkdir()
@@ -1143,67 +1054,6 @@ def test_jail_env_masks_inherited_destination_when_source_has_no_value(monkeypat
     jail.wrap(["true"], context, env=env)
 
     assert env == {"PATH": "/bin"}
-
-
-@needs_kernel
-def test_jailed_kernel_refreshes_mapped_environment(tmp_path, monkeypatch):
-    monkeypatch.setattr(jail, "active", lambda: SimpleNamespace(argv=lambda argv, **_: argv,
-                                                               guard=lambda *_: None,
-                                                               confine=lambda path, **_: path))
-    monkeypatch.setenv("JS_TEST_DEST", "inherited")
-    monkeypatch.setenv("JS_TEST_SOURCE", "original")
-    context = ToolContext(cwd=tmp_path)
-    context.shell_env_allow = ("PATH", "JS_TEST_DEST")
-    context.jail_env = (("JS_TEST_DEST", "JS_TEST_SOURCE"),)
-    cell = 'import os; print(os.getenv("JS_TEST_DEST", "missing"))'
-
-    def read(expected):
-        session, error, _ = python_kernel.get_session(context)
-        assert session is not None, error
-        result = python_kernel.run_cell(session, cell, timeout=10)
-        assert result.stdout.strip() == expected
-        return session
-
-    try:
-        first = read("original")
-        assert read("original") is first
-        monkeypatch.setenv("JS_TEST_SOURCE", "rotated")
-        assert read("rotated") is not first
-        monkeypatch.delenv("JS_TEST_SOURCE")
-        read("missing")
-    finally:
-        if context.kernel_session is not None:
-            context.kernel_session.shutdown()
-
-
-@needs_kernel
-def test_jailed_kernel_environment_follows_paranoid_mode_and_restarts_on_a_flip(tmp_path, monkeypatch):
-    monkeypatch.setattr(jail, "active", lambda: SimpleNamespace(argv=lambda argv, **_: argv,
-                                                               guard=lambda *_: None,
-                                                               confine=lambda path, **_: path))
-    monkeypatch.setenv("JS_TEST_SECRET_X", "reached")
-    context = ToolContext(cwd=tmp_path, paranoid_mode="off")
-    context.shell_env_allow = ("PATH",)
-    cell = 'import os; print(os.getenv("JS_TEST_SECRET_X", "missing"))'
-
-    def read(expected):
-        session, error, _ = python_kernel.get_session(context)
-        assert session is not None, error
-        result = python_kernel.run_cell(session, cell, timeout=10)
-        assert result.stdout.strip() == expected
-        return session
-
-    try:
-        first = read("reached")
-        assert read("reached") is first
-        context.paranoid_mode = "on"
-        second = read("missing")
-        assert second is not first and second.replaced == "jail"
-        context.shell_env_allow = ("PATH", "JS_TEST_SECRET_X")
-        assert read("reached") is not second
-    finally:
-        if context.kernel_session is not None:
-            context.kernel_session.shutdown()
 
 
 @needs_bwrap

@@ -69,7 +69,7 @@ def test_look_has_no_tool_that_can_write():
 # --- read_only: ----------------------------------------------------------------
 
 def test_a_read_only_agent_keeps_only_what_its_tools_do_without_writing():
-    entries = ["read", "fs_search", "write", "patch", "kernel:lazy", "task", "terminal_session", "fetch", "browse", "shell"]
+    entries = ["read", "fs_search", "write", "patch", "task", "terminal_session", "fetch", "browse", "shell"]
     surface = registry_for_roots((paths.stock_agents_dir(),)).select(entries, read_only=True)
 
     assert set(surface.by_name) == {"read", "fs_search", "fetch", "browse", "shell"}

@@ -116,9 +116,8 @@ What the demo draws as a sample sets its own look with `settings.sampling(DEBUG=
 
 To change how one tool looks, edit its `Presentation`. To change how every tool looks, edit `tool_display`.
 
-### Kernel and network
+### Network
 
-- **Kernel**: a cell is a call like any other. Its result does not mark an exception as an error, so the tool tells the screen with `core.view(error=...)` and the row counts it as failed.
 - **Network** (`network_display`): a line said with `debug=True` shows while DEBUG is on, any other always. In `-p`, the countdown is one stderr row redrawn with `\r\033[2K`.
 
 ## Reasoning

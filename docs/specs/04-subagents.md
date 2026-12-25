@@ -19,7 +19,6 @@ A subagent runs inside the js process that started it, so a restart kills it. On
 - every subagent at any depth is a tracked job with a handle; the task tool shows the live tree; kill cascades and reports; pause and resume;
 - the `/agents` pane for the human (Ctrl-W a);
 - notices name who started a subagent and what for;
-- a subagent's kernel output stays in its own window;
 - The descendant budget defaults to 12 workers per task tree
   (`SUBAGENT_TREE_MAX`). The main agent's initial fan-out counts toward
   the tree budget and can exceed it. Further starts by workers must fit

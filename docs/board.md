@@ -116,7 +116,7 @@ wake nobody. The subagents a swarm agent starts are task workers, and are.
 
 ## Files changed outside a worker's folder
 
-Every program a worker's tools start (shell, terminal sessions, kernel, and
+Every program a worker's tools start (shell, terminal sessions, and
 whatever those run) is started with `js/board_shim.c` preloaded (`LD_PRELOAD`,
 built with the system's C compiler the first time it is needed and kept in
 `var/lib/board/`). The shim adds a line to the worker's log,

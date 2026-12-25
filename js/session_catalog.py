@@ -126,7 +126,7 @@ def open_read_only(session_file: Path, pid: int) -> Path:
     under the journal's shared lock; the workspace record and the read
     ledger, copied; the images and spilled results, cloned (`_clone_or_copy`); and any other file inside the chat that a
     record names (`_IN_CHAT`), copied. Every file is the copy's own: nothing
-    the run does in it changes the held chat. Logs, kernels and subagent chats
+    the run does in it changes the held chat. Logs and subagent chats
     are left out."""
     held = Path(session_file).resolve(strict=False)
     chat = session_store.chat_of(held)

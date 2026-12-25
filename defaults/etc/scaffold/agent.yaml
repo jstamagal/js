@@ -8,7 +8,6 @@ kind: ${kind}
 tools:
   - shell:eager
   - jev:lazy
-  - kernel:eager
   - toolbox:eager
   - patch:eager
   - skill:eager

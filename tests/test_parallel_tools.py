@@ -282,7 +282,7 @@ def test_which_calls_are_read_only():
     assert not ro("fetch", url="https://example.com", save="page.html")
     assert ro("browse", url="https://example.com")
     assert not ro("browse", url="https://example.com", screenshot="shot.png")
-    for name in ("write", "patch", "remove", "shell", "kernel", "terminal_session",
+    for name in ("write", "patch", "remove", "shell", "terminal_session",
                  "terminal_snapshot", "toolbox", "task", "browser_probe"):
         assert not ro(name), name
 

@@ -2,7 +2,7 @@
 places for its parent, those in them for the board alone.
 
 Every program a worker's tools start (its shell commands, its terminal
-sessions, its kernel, and whatever those run in turn) carries js's board
+sessions, and whatever those run in turn) carries js's board
 shim (`board_shim.c`, preloaded with LD_PRELOAD by `board.tool_env`). The
 shim adds a line to the worker's own log, ``ROOT/<seat>/writes``, for each
 file the program opens for writing, creates, renames onto or removes, and

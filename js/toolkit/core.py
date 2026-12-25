@@ -86,12 +86,10 @@ def call_view() -> dict | None:
     return dict(holder) if holder else None
 
 
-# The registry the running tool call was dispatched through. The kernel's tool
-# bridge dispatches a cell's `tools.<name>(...)` calls through it, so a cell
-# reaches exactly the tools, and the argument bans, of the agent that ran it.
+# The registry the running tool call was dispatched through.
 _REGISTRY: contextvars.ContextVar[Any] = contextvars.ContextVar("js_tool_registry", default=None)
 # What the dispatcher of the running call wants told about calls made on its
-# behalf (the bridge's cell calls): the runtime traces and logs them with it.
+# behalf: the runtime traces and logs them with it.
 _OBSERVER: contextvars.ContextVar[Any] = contextvars.ContextVar("js_tool_observer", default=None)
 
 
@@ -458,7 +456,6 @@ class ToolContext(_turn_settings.ContextSettings):
     cwd: Path = field(default_factory=Path.cwd)
     vision_enabled: bool = False
     model: str = ""                       # model id, for toolbox revision provenance
-    kernel_session: Any = None            # the live IPython kernel, one per process
     # Runs one subagent in place of `subagents._run_one_task_async`, here and below; None is that.
     subagent_worker: Any = field(default=None, repr=False)
     skill_catalog: SkillCatalog | None = field(default=None, repr=False)
@@ -468,8 +465,8 @@ class ToolContext(_turn_settings.ContextSettings):
     # The `on` table whose tool_call handlers vet the calls of subagents started
     # through this context; set by the turn that runs with it.
     tool_call_hooks: Any = field(default=None, repr=False)
-    # The approval (js.events.Approval) that holds the calls of this turn, of
-    # the subagents it starts and of its kernel cells; None runs every call.
+    # The approval (js.events.Approval) that holds the calls of this turn, and
+    # of the subagents it starts; None runs every call.
     tool_approval: Any = field(default=None, repr=False)
     # The turn's Config with the model, provider and effort the turn runs on;
     # None until a turn sets it. Subagents started here build theirs from it.

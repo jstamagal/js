@@ -230,8 +230,7 @@ message sent to a subagent) ends the wait of `run` and `wait` early. The result
 opens with that and ends with the `[still running …]` line; the command is not
 killed, `SHELL_KILL_UNFINISHED` or not. A call behind it in the same batch waits
 `MESSAGE_WAIT_S` (2) seconds at most, so a short one still ends in its call. A
-command cut short that way is still the turn's: ^C kills it. A command a kernel
-cell runs through `tools.shell` is waited for to its end.
+command cut short that way is still the turn's: ^C kills it.
 
 The command's stdin is `/dev/null` and it has no controlling terminal, so it
 never reads the keystrokes meant for js's input line.
@@ -266,8 +265,8 @@ the network shared, `--die-with-parent`, and a Landlock domain
 (`jail._SOCKET_GUARD`) that refuses to connect the command to the daemon
 sockets (`jail.DAEMON_SOCKETS`: docker, containerd, podman, libvirt, incus,
 lxd), to unix sockets inside a `JAIL_BIND` or `/jail add` path, or to abstract
-unix sockets (X11), made outside the jail. `kernel` and
-`terminal_session` run in the same jail. The file tools
+unix sockets (X11), made outside the jail.
+`terminal_session` runs in the same jail. The file tools
 refuse paths outside DIR and the bound paths with one `ERROR` line, `fs_search`'s
 ripgrep runs in the jail, and `fetch` saves without aria2c. A skill, command, agent,
 `AGENTS.md`, `.env`, attachment or saved tool that is a link from DIR to a place
@@ -593,143 +592,7 @@ connections are shut down (`generate_http.Network`) and it returns
 `ERROR: cancelled`, with `job ID (resume=ID fetches it)` when the provider
 already took the job.
 
-## Persistent Kernel Tools
-
-`kernel` and `toolbox` are the other side of js from the curated tool surface:
-instead of handing an agent forty fixed tools, hand it a stateful Python REPL and
-let it build its own. They do not replace the hardened tools, do not wrap them,
-and do not import their rails.
-
-An agent has them when its agent.yaml lists them, like any other tool. Both
-need `jupyter_client` and `ipykernel`, the `kernel` extra: `just install` puts
-it in the release's venv and `just sync` in this checkout's, except on Termux. Without
-them the tools return one ERROR naming the missing package instead of a
-traceback, and the rest of js is unaffected.
-
-### `kernel`
-
-Executes Python in a persistent IPython kernel. One kernel per ToolContext, held
-for the life of the session, so a function defined in call 3 is callable in call
-30.
-
-Parameters:
-
-- `code`: the Python to run. Empty `code` reports the namespace and runs nothing.
-- `action`: `run` (default), `poll`, `interrupt`, or `wait`.
-- `handle`: the cell a `poll`/`interrupt`/`wait` acts on; defaults to the running
-  or most recently submitted cell.
-- `timeout`: the longest one call blocks, default 120.
-- `restart`: kill and restart, destroying every definition.
-
-A cell is submitted with a bounded wait (`PYTHON_KERNEL_WAIT`, capped by
-`timeout`). A cell that finishes inside the wait returns whole; one still running
-returns a `HANDLE <id> RUNNING` line and whatever it has printed so far, and the
-agent polls or waits for the rest instead of blocking the turn. A new `code`
-submitted while a cell runs is refused — `ERROR: the previous cell is still
-running (<first line>); interrupt it or wait` — never queued behind it. Output
-that arrives between polls is buffered per handle and delivered on the next one.
-`restart` clears every handle.
-
-Every result for a finished cell carries a `NAMESPACE` line naming the functions
-and classes this session defined, re-derived from the kernel on every call rather
-than remembered. That is what makes the tool survive compaction: the transcript
-that defined `parse_log` may be gone, the listing is not. New definitions also
-get a `DEFINED` line, deletions a `GONE` line.
-
-A message for the turn ends the wait of `run` and `wait` early, as `shell`'s, and
-the cell goes on.
-
-A `wait` that exceeds `timeout`, an `action="interrupt"`, and Ctrl-C on the turn
-that submitted the cell all SIGINT the cell, exactly like Ctrl-C in a notebook —
-never a restart. The cell dies, the namespace lives. A signalled cell that is
-still running is signalled again every second (`RESIGNAL_INTERVAL`), since the
-kernel can record a SIGINT without waking a cell blocked in `time.sleep`. A cell blocked in a syscall
-that ignores SIGINT (a DNS lookup on a dead resolver is the observed case) is
-cleared only by `restart=true`. A kernel that actually dies is reported as such,
-naming the cell, instead of blocking until the deadline. Image output (matplotlib
-and friends) is written under the chat's `kernel/<run>/` (`~/.js/tmp/kernel/<run>/` for a run that saves no chat) and reported as
-`IMAGE <path>`; the kernel process's own stderr goes to `kernel.log` in the same
-directory, never the terminal. The kernel's sockets are unix sockets in a
-private `js-kernel-*` directory under the temp dir, removed at shutdown, so two
-js processes starting kernels at once cannot be handed the same TCP port.
-The result string is capped by `TOOL_RESULT_MAX` with the standard
-truncation marker.
-
-Ctrl-C on a turn that has a kernel cell in flight interrupts that cell before the
-runtime abandons the worker running the tool call, so the next call does not
-queue behind a cell nobody is watching. A cell an earlier call left running is
-not touched while the turn waits on something else.
-
-Cells run in the interpreter running js, never in a venv of their own: the
-`python3` kernelspec's `python` argv is replaced with `sys.executable`, so the
-`js` on PATH gives cells its release's venv and `just run` this checkout's. A
-module installed into some other project's venv is not importable in a cell. To
-add a package to the kernel's environment, read `sys.executable` in a cell and
-install with `uv pip install --python <that path> <package>`; inexact syncs
-preserve it, while an exact `uv sync` removes what `uv.lock` does not list, and
-the release of the next `just install` has a venv without it.
-
-Cells run inside a live asyncio loop: `await` works at cell top level,
-`asyncio.run(...)` and `loop.run_until_complete(...)` raise `RuntimeError: This
-event loop is already running` in a cell, and `import nest_asyncio` fails there.
-A cell that waits on the kernel's own loop — a sync wrapper calling
-`run_coroutine_threadsafe(...).result()` is the shape reproduced from the
-2026-08-11 session — blocks until it is interrupted, and the tool returns a
-handle for it instead of stalling the turn; the next `code` is refused as still
-running, and `action="interrupt"` clears it. `restart` is only for a cell stuck
-in a syscall SIGINT cannot reach.
-
-A cell calls js tools through `tools`, which js binds in the kernel namespace
-at start and after every restart: `tools.read("setup.py")`,
-`tools.fs_search(pattern="TODO")`. Keyword arguments are the tool's parameters;
-positional ones fill them in schema order. The result comes back as a Python
-value — the text the model would have received, uncapped — and a result that
-starts with `ERROR` raises `tools.ToolError` carrying that text. A tool that
-returns content it was asked for marks it `core.Output` (`read` does for a
-file's lines and byte ranges), and that is a value even when the content
-starts with `ERROR`.
-`tools.names()` lists what a cell can call; `tools.call(name, ...)` takes a name
-that is not an identifier.
-
-The kernel is a separate process, so the bridge is a unix socket (`tools.sock`)
-in the session's private `js-kernel-*` directory, which the `-C` jail already
-binds into the kernel. `python_kernel_client.py` is sent to the kernel as a cell and
-talks to it; `python_kernel_bridge.py` serves it in the js process, one request at a
-time, and checks a per-session token. A call runs as a direct call does: the
-registry the `kernel` call was dispatched through resolves the name (so a cell
-reaches the agent's surface and nothing else), the arguments are checked
-against the schema and the tools.yaml argument bans, and the handler runs with
-the live ToolContext. Jail confinement, read-before-write and read coverage are
-therefore the same: a file a cell read counts as read for a later `patch`.
-`kernel` and `toolbox` (they run cells in the busy kernel), fan-out tools
-(`task`) and async handlers (MCP tools, `tool_discovery`) are
-refused from a cell. A kernel driven without a dispatch registry — a direct
-`kernel()` call from Python — refuses every tool call. A relative path in a
-cell's tool call resolves against the ToolContext's cwd, as a direct call's
-does, not against the kernel's `os.getcwd()`; after an `os.chdir` in a cell, or
-after `/cd` moves js while the kernel keeps its start directory, the two differ.
-
-Each cell call is traced and logged like a direct call: the trace shows the
-exchange whole, and its telemetry records (`tool_ok`, `tool_exception`) carry
-`"via": "kernel"`. The `on` table of the turn running the `kernel` call
-(`ToolContext.tool_call_hooks`) sees each cell call as it sees a direct one:
-`tool_call` fires first and a refusal comes back to the cell as
-`tools.ToolError` without the tool running; `tool_result` fires after a call
-that ran. A kernel started from a subagent answers to the parent's guards.
-The bridge serves one request at a time and runs a tool call to its end:
-interrupting the cell ends its wait, not the tool, and the cell's next tool
-call waits behind it. A cell left running in the background keeps the
-ToolContext, registry and trace of the `kernel` call that started it, and its
-tool calls are not ordered against the model's direct calls.
-Every connection gets a reply; a request or result the bridge cannot handle
-comes back as `tools.ToolError`, and results carry any `str`, including the
-lone surrogates a non-UTF-8 file name decodes to. If the serving thread stops
-anyway, the next `kernel` call or restart serves again on the same socket with
-the same token. A kernel that died is shut down, bridge included, before its
-replacement starts.
-
-This tool has no opinion about persistence. It does not save, load, or version
-anything, and it does not import `toolbox`.
+## The toolbox
 
 ### `toolbox`
 
@@ -744,7 +607,7 @@ Parameters:
   reads.
 - `scope`: `local` or `global`, or left out. See below for where each lands.
 - `revision`: for `restore`.
-- `source`: an explicit definition, for saving without a live kernel.
+- `source`: an explicit definition, the definition to save.
 
 A fix goes with the tool it fixes: a save with no `scope` under a name the
 session already loads writes the next revision of that tool where it lives —
@@ -800,14 +663,11 @@ Each tool is one file with a machine-readable provenance header:
 # js-toolbox: {"history":[{"date":"2026-08-10","model":"qwen","note":"first cut","revision":1}],"name":"summarise","revision":1}
 ```
 
-`save` reads the definition out of the live kernel, resolves the free names it
-references against the kernel namespace, and prepends the `import` lines it needs
-so the saved file stands alone. A definition that still reads a name the file
+A saved file stands alone. A definition that reads a name the file
 would not carry — a session constant, a sibling function, a client built in an
 earlier cell — is refused: the ERROR names every one of them and says to save
 them as their own tools, inline them, or pass a complete definition in `source`.
-Nothing is written and no revision is bumped by a refused save. The same check
-runs on an explicit `source`.
+Nothing is written and no revision is bumped by a refused save.
 
 `save` never overwrites: revision N is archived to `.history/<name>.rN.py` and
 N+1 is written. `restore` rolls back by writing the old body as a *new* revision,
@@ -819,17 +679,11 @@ global toolbox (`<home>/bin/word_frequencies.py`), so a fresh box has
 something to read; from then on it is the owner's file, and neither a later run
 nor a reinstall overwrites it.
 
-`load` execs every healthy tool file into the kernel, each inside its own
+`load` execs every healthy tool file, each inside its own
 try/except. One broken tool file costs that tool and reports it by name; the rest
 of the box loads. Files share one namespace, so a tool may call a sibling; a file
 whose module level needs a sibling that has not loaded yet is retried once the
 rest are in, so load order does not depend on the names sorting favourably.
-
-### On the screen
-
-A cell is counted in the row of its run like any call (`ran 2 cells · 1 failed`),
-the end of a traceback under it; Ctrl-O opens the whole cell, and while `DEBUG` is on
-each is drawn whole. The model gets the same result either way.
 
 ## Lazy Discovery And MCP Controls
 

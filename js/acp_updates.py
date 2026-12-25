@@ -33,7 +33,7 @@ _TITLES = {
     "remove": ("Delete", "path"), "fs_search": ("Search files for", "pattern"),
     "fetch": ("Fetch", "url"), "browse": ("Open", "url"), "browser_probe": ("Open", "url"),
     "serper_search": ("Search the web for", "query"), "grok_search": ("Search the web for", "question"),
-    "docs_search": ("Look up", "topic"), "skill": ("Skill", "name"), "kernel": ("Python:", "code"),
+    "docs_search": ("Look up", "topic"), "skill": ("Skill", "name"),
     "terminal_session": ("Terminal:", "command"), "generate": ("Generate", "operation"),
 }
 TITLE_CHARS = 200

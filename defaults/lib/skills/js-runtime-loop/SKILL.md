@@ -96,7 +96,7 @@ Deep dive, including caps, error streaks and read coverage: [references/tool-dis
 - **Steer** = a user message appended at a tool boundary,
   after a batch's results, when another round follows. The model reads it
   before its next call. It never stops a running call or stream; it ends the
-  waits of `shell`, the kernel and a subagent on its own subagents early, what
+  waits of `shell` and of a subagent on its own subagents early, what
   they wait on going on (`StopScope.wake`, `message_waits`). It is
   marked `"steered": True`, so `last_user_message_index` does not treat it as
   the start of a new turn.
@@ -116,7 +116,7 @@ Deep dive, including caps, error streaks and read coverage: [references/tool-dis
   to its tool boundary.
 - **^C mid-batch**: queued calls never start. Running sync calls cannot be
   killed as threads, so the cancel ends what each is blocked on
-  (`ToolContext.stoppable`: a command, kernel cell, search or HTTP request),
+  (`ToolContext.stoppable`: a command, a search or an HTTP request),
   then waits for them.
   Finished results are recorded. The REPL then saves, marks `turn_interrupted`
   and gives calls that never ran orphan results
@@ -198,7 +198,7 @@ parent through `inherit()` (`subagents._child_context`). How to add one:
 ## Mistakes agents make here
 
 - **"All tools run in parallel."** No. Only consecutive read-only sync calls
-  overlap. `shell`, `write`, `patch` and kernel calls each run alone, and one
+  overlap. `shell`, `write` and `patch` calls each run alone, and one
   MCP call in the batch puts the whole batch in model order.
 - **Expecting `tool_result` per call as it finishes.** The events and history
   records for a batch come together after it ends. Live per-call output comes

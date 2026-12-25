@@ -3,7 +3,6 @@ kind: subagent
 tools:
   - shell:eager
   - read:eager
-  - kernel:eager
   - toolbox:eager
   - terminal_session:eager
   - terminal_snapshot:eager

@@ -392,7 +392,7 @@ class RunCall:
     running: bool = True
     elapsed: str = ""
     failed: bool = False
-    error: str = ""                    # what a kernel cell raised, which its result does not mark
+    error: str = ""                    # what a call failed with that its result does not mark
     exit_code: int | None = None
     tail: list[str] = field(default_factory=list)
     changed: tuple[int, int] = (0, 0)  # lines added and removed

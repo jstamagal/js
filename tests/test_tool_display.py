@@ -383,7 +383,7 @@ def test_a_long_run_of_calls_renders_each_call_a_fixed_number_of_times(monkeypat
 
 
 def test_a_call_shown_only_when_it_returns_unfolds_at_once():
-    # A call made inside a kernel cell reaches the trace only with its result.
+    # A call made by code reaches the trace only with its result.
 
     scroll = screen_scrollback.Scrollback()
     scroll.toggle_key = "c-o"

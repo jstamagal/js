@@ -16,7 +16,7 @@ from turn_driver import config, reply
 
 from js import runtime
 from js.config import from_env
-from js.toolkit import outcome, python_kernel, shell, subagents, terminal
+from js.toolkit import outcome, shell, subagents, terminal
 from js.toolkit.core import MESSAGE_CAME, ToolContext, call_scope
 from js.toolkit.registry import _registry_from_tools
 
@@ -29,8 +29,6 @@ def context(tmp_path):
     yield context
     for job in [job for job in shell._JOBS.values() if job.owner == context.task_owner and job.running()]:
         job.process.kill()
-    if context.kernel_session is not None:
-        context.kernel_session.shutdown()
 
 
 def tell(context, after: float = 0.0) -> None:
@@ -86,24 +84,11 @@ def test_a_call_behind_it_in_the_batch_still_ends_a_short_command(context, monke
     assert took < 5 and tells_of_a_running_job(result, context)
 
 
-def test_a_cells_call_gets_the_whole_command(context):
+def test_a_call_from_code_gets_the_whole_command(context):
     """Its result goes to code, which has no message to read."""
     tell(context, 0.1)
     with call_scope("cell", for_model=False):
         assert outcome.shell_exit(shell.shell("sleep 1", timeout=20, context=context)) == (0, "")
-
-
-def test_it_ends_the_wait_on_a_cell_and_not_the_cell(context):
-    python_kernel.kernel("import time", context=context)
-    tell(context, 0.3)
-    result, took = timed(python_kernel.kernel, "time.sleep(3); print('over')", context=context)
-    assert took < 2 and MESSAGE_CAME in result and python_kernel.busy_handle(context.kernel_session)
-    tell(context, 0.1)
-    result, took = timed(python_kernel.kernel, action="wait", timeout=20, context=context)
-    assert took < 2 and MESSAGE_CAME in result and python_kernel.busy_handle(context.kernel_session)
-    context.came.clear()
-    result = python_kernel.kernel(action="wait", timeout=20, context=context)
-    assert "over" in result and "INTERRUPTED" not in result
 
 
 @pytest.mark.parametrize("cancelled", [True, False])

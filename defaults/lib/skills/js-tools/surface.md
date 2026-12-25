@@ -24,7 +24,6 @@ tools:
   - fs_search:eager
   - skill:eager
   - task:eager
-  - kernel:lazy
   - toolbox:lazy
   - "tag:read_only:lazy"   # an intrinsic tag can carry a modifier
   - "*search:lazy"         # glob
@@ -88,7 +87,7 @@ When you see "matched no tool":
 
 ### Per-model bans: `MODEL_POLICY`
 
-`MODEL_POLICY` (JSON, stock `{}`, e.g. `{"qwen": {"ban": ["generate"], "jail_root": "system"}}`) maps a part of the model id, matched ignoring case, to `ban` (tools) and `jail_root` (`full`|`system`, the `-C` root view while `JAIL_ROOT` is `auto`). Every matching key applies. A banned tool is dropped each turn for the model the turn runs (`ToolRegistry.runnable`): it is not offered, not in `tool_discovery`, whatever agent.yaml, a profile or `--tools` says, and a call gets `ERROR: generate is banned for model … by MODEL_POLICY …`. A banned tool that is a `js <command>` (`generate`) is also refused as a shell or pi_bash command: `js generate`, `/path/to/js --home X generate`, after `;`, `&&`, `|`. It is a tripwire, not a wall: `bash -c "js generate"` or `python -m js generate` are not parsed. Subagents and kernel `tools.*` calls follow the model they run on. Code: `js/model_policy.py`.
+`MODEL_POLICY` (JSON, stock `{}`, e.g. `{"qwen": {"ban": ["generate"], "jail_root": "system"}}`) maps a part of the model id, matched ignoring case, to `ban` (tools) and `jail_root` (`full`|`system`, the `-C` root view while `JAIL_ROOT` is `auto`). Every matching key applies. A banned tool is dropped each turn for the model the turn runs (`ToolRegistry.runnable`): it is not offered, not in `tool_discovery`, whatever agent.yaml, a profile or `--tools` says, and a call gets `ERROR: generate is banned for model … by MODEL_POLICY …`. A banned tool that is a `js <command>` (`generate`) is also refused as a shell or pi_bash command: `js generate`, `/path/to/js --home X generate`, after `;`, `&&`, `|`. It is a tripwire, not a wall: `bash -c "js generate"` or `python -m js generate` are not parsed. Subagents follow the model they run on. Code: `js/model_policy.py`.
 
 ### Aliases
 
@@ -118,7 +117,7 @@ ban:
 - A pattern containing glob characters must match a whole string, so `git push*` matches `"git push origin"` but not `"echo git push"`.
 - A plain pattern matches as a substring.
 - Pi tools inherit their native counterpart's bans: `pi_bash` is checked against `shell`'s.
-- Bans also apply to kernel `tools.*` calls and to arguments a hook rewrote.
+- Bans also apply to arguments a hook rewrote.
 - Refusal: `ERROR: shell call refused before running: an argument matches ban pattern 'rm -rf' in tools.yaml.`
 
 ## Lazy tools and `tool_discovery`

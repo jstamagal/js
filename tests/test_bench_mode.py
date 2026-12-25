@@ -470,35 +470,6 @@ def test_fresh_cases_write_relative_stats_from_the_run_start(tmp_path, monkeypat
     assert (tmp_path / "stats" / "results.csv").is_file()
 
 
-def test_fresh_cases_start_without_a_previous_directory_kernel(tmp_path, monkeypatch):
-    from js import runtime
-    from js.toolkit.core import ToolContext
-
-    monkeypatch.chdir(tmp_path)
-    _write_agent(tmp_path)
-    monkeypatch.setattr(runtime.T, "STOCK_CONTEXT", ToolContext(cwd=tmp_path))
-    started, stopped = [], []
-
-    class Kernel:
-        def __init__(self, cwd):
-            self.cwd = cwd
-
-        def shutdown(self):
-            stopped.append(self.cwd)
-
-    async def turn(cfg, system, messages, telemetry, **kw):
-        context = kw.get("tool_context", runtime.T.STOCK_CONTEXT)
-        if context.kernel_session is None:
-            started.append(context.cwd)
-            context.kernel_session = Kernel(context.cwd)
-        assert context.kernel_session.cwd == Path.cwd()
-
-    monkeypatch.setattr(runtime, "run_turn_async", turn)
-    assert cli.main(["bench", "jokertest", "-q", "--extra", "BENCH_FRESH_DIR=benchmark"]) == 0
-    assert len(set(started)) == 4
-    assert stopped == started
-
-
 def test_picker_resume_uses_the_fresh_case_directory(tmp_path, monkeypatch):
     import index_entries
 

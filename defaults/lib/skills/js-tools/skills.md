@@ -58,7 +58,7 @@ Relative paths in this skill are relative to the skill directory.
 <file>ref.txt</file>
 </skill_resources>
 Tools loaded for this skill: jev
-Skill tool requirements unavailable: policy-denied: kernel; unknown: nosuch
+Skill tool requirements unavailable: policy-denied: shell; unknown: nosuch
 
 …SKILL.md body…
 </skill_content>
@@ -74,7 +74,7 @@ Skill tool requirements unavailable: policy-denied: kernel; unknown: nosuch
 ---
 name: my-skill
 description: What it covers and exactly when to load it (≤1024 chars).
-tools: [jev, kernel]        # optional; activates lazy tools on load
+tools: [jev, fetch]         # optional; activates lazy tools on load
 paths: ["src/**/*.rs"]      # optional; offer when these files are touched
 ---
 
