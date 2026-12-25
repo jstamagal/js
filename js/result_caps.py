@@ -366,10 +366,13 @@ def _spill_tool_result(result: ToolResult, budget: int, limit_name: str,
     """``result``, whose text is over ``budget`` bytes, with it spilled to a
     tool-results file: a head of the text and the notice naming the file
     in place of its text blocks, its media and js's media notices after them.
+    A head and notice that `cap_result` made already are only shortened.
     Unchanged (same object) when the file cannot be written."""
     kept = [block for block in result.blocks if _media_payload(block) is not None or _is_media_notice(block)]
     text = ToolResult([block for block in result.blocks if block not in kept], is_error=result.is_error).dehydrated()
     room = budget - (_tool_result_content_size(ToolResult(kept, is_error=result.is_error)) + 1 if kept else 0)
+    if is_spilled(earlier := result.blocks[0].get("text")):
+        return replace(result, blocks=[{"type": "text", "text": cap_result_text(earlier, max(1, room), "")}, *kept])
     spilled = spill_oversized_result(text, max(1, room), limit_name=limit_name,
                                      registry=getattr(context, "tool_registry", None),
                                      spill_dir=getattr(context, "tool_results_dir", None))
