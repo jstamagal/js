@@ -404,21 +404,29 @@ completions request loads no `openai`.
 
 ## Starting, 2026-12-24
 
-User instructions, in millions, against a fake model:
+User instructions, in millions, against a fake model; "before" is 6dd241b0:
 
 | what | before | after |
 |---|---|---|
-| `js -p hi` | 1,705 | 867 |
-| the REPL until its prompt stands, in a new home | 2,053 | 1,297 |
-| the REPL until its prompt stands, JS Mark's home | 4,270 | 1,705 |
+| `js -p hi` | 1,698 | 870 |
+| `js --list-models` | 1,141 | 826 |
+| the REPL until its prompt stands | 2,056 | 1,301 |
+| the same, compiling envctx | 5,222 | 2,113 |
+| the first start in a new home, which also unpacks the model catalog | 8,529 | 5,396 |
+| JS Mark's `start-to-prompt`, compiling envctx | 4,267 | 1,700 |
+
+A home compiles envctx once for each version of it. JS Mark copies its homes
+from one without it, so each of its starts compiles.
 
 - `ai` gets `js.plain_models` where it imports pydantic: a run over chat
   completions no longer loads pydantic or builds a schema for each message and
-  event class. The Anthropic and OpenAI SDKs still load it.
+  event class, unless the server sends a value of a wrong type. The Anthropic
+  and OpenAI SDKs still load it.
 - The imports inside the libraries wait as js's own do, and so do regexes built
   at import (`js.lazy`).
 - A dataclass's `__init__` is compiled when its hundredth object is made;
-  until then the fields are filled in one by one.
-- All clients share one TLS context, and a plain http server's client has none.
+  until then `js.lazy` fills the objects in.
+- All clients share one TLS context until a CA certificate changes, and a plain
+  http server's client has none.
 - The system prompt's git jail is only made in a directory with a `.git` in it
   or above it.
