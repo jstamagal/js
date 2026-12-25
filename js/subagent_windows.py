@@ -477,22 +477,23 @@ class SubagentWindows:
         elif self.app is not None and (view := self._view()) is not None:
             window = view.owner = SubagentWindow(self, view, launch, parent=parent)
         _running_in.set(window or _Launched(_who(launch), parent))
-        if window is not None and worker is not None and window.worker is not worker:
+        if window is not None and worker not in (None, window.worker):
             window.follow(worker)
         return window
 
     def _window_of_chat(self, worker: task_jobs.Worker) -> SubagentWindow | None:
         """The window that shows the chat the run of ``worker`` goes on with,
         a closed one opened again; None when it has none."""
-        closed = next((owner for owner in self.closed_windows if self._shows(owner, worker)), None)
-        return self._open_window_of(worker) or (closed if closed is not None and self._reopened(closed) else None)
+        return self._open_window_of(worker) or next(
+            (owner for owner in self.closed_windows if self._shows(owner, worker) and self._reopened(owner)), None)
 
     def _reopened(self, owner: SubagentWindow) -> bool:
         """Open the closed window of ``owner`` again; False when there is no place for it."""
         self.reclaim()
         if not self.windows.reopen(owner.view):
             return False
-        self.closed_windows.remove(owner)
+        # `reclaim` may have pushed it off the end of the list.
+        self.closed_windows = [closed for closed in self.closed_windows if closed is not owner]
         return True
 
     def _view(self) -> screen.View | None:

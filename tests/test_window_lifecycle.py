@@ -226,6 +226,20 @@ def test_reopen_brings_a_closed_window_back_with_its_output():
     _with({"WINDOW_CLOSE": "ended"}, body)
 
 
+def test_the_oldest_closed_window_reopens_when_that_closes_another():
+    async def body():
+        owner = _subagent_windows()
+        for name in "abcde":
+            window, _ = _launch(owner, name)
+            window.finished()
+        assert [closed.who() for closed in owner.closed_windows] == ["c", "b", "a"]
+        assert owner.reopen("a") is None
+        assert owner.windows.view().owner.who() == "a"
+        assert "a" not in [closed.who() for closed in owner.closed_windows]
+
+    _with({"WINDOW_CLOSE": "never", "WINDOW_MAX": 3}, body)
+
+
 def _is_line(row: str, message: msgs.Message, name: str, label: str = "VARIES") -> bool:
     """Whether ``row`` is ``message``, the line of a subagent's start or of
     its good end, for the subagent ``name`` and its task ``label``."""
