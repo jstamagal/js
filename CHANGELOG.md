@@ -46,7 +46,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **In an editor, a prompt sent while a command or a cell runs is answered at once**, and `/stats` and js's other commands leave the command alone.
 - **`js -p "/skill NAME ..."` and `js -p "/COMMAND ..."` send the skill's or the command file's text**, as the REPL does; js sent the line itself. They work in a subagent's window too.
 - **The prompt history keeps no key**: a command with a key, a login's header or a password in a URL is left out, whatever the command. Long model names, folders and digests stay.
-- **`js auth list --json` shows a key and a header's value by their ends**, as the plain list does. `js --list-logins --json` is as it was.
 - `/exec` shows a command's output without its escape sequences, `/jail drop` reads `PATH:rw` as `/jail add` does, `-u` takes a key of 32 hex digits, and `SUBAGENT_DEPTH_MAX` refuses 0, which meant 2. `logins.toml` may be a link.
 - **`read`, `write` and `edit` are Pi 1.11.0's, in Rust**, and replace js's `read`, `write` and `patch`, and `pi_read`, `pi_write` and `pi_edit`. In your agent.yaml files `patch` and `pi_edit` become `edit`, `pi_read` becomes `read`, `pi_write` becomes `write`.
   - A long file comes in pages, and the line at a page's end names the `offset` that goes on exactly there, for one read and for many at once. No page is cut a second time.
