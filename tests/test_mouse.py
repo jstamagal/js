@@ -13,6 +13,7 @@ import sys
 import types
 
 import pytest
+from prompt_toolkit.input.vt100_parser import Vt100Parser
 from repl_driver import live_screen, painted_rows, until
 
 from js import (
@@ -24,6 +25,7 @@ from js import (
     rich_text,
     screen,
     screen_scrollback,
+    terminal_background,
     tool_display,
 )
 
@@ -40,7 +42,8 @@ def _drag(start: tuple[int, int], end: tuple[int, int], modifier: int = 0) -> st
 
 
 def _type(live, text: str) -> None:
-    screen.type_keys(live.app, text)
+    Vt100Parser(lambda key: live.app.key_processor.feed_multiple([key])).feed_and_flush(text)
+    live.app.key_processor.process_keys()
     live.paint()
 
 
@@ -101,18 +104,31 @@ def test_a_wheel_event_inside_a_key_sequence_does_not_end_it():
     asyncio.run(test())
 
 
-def test_an_event_that_comes_in_two_pieces_is_not_read_as_escape_and_text():
+def test_what_comes_in_two_pieces_is_not_read_as_escape_and_text(monkeypatch):
+    monkeypatch.setattr(terminal_background, "_colour", None)
+
     async def test():
         async with live_screen() as live:
             _lines(live)
-            bottom, wheel = live.shown()[1], _sent(UP, 20, 3)
-            for cut in range(3, len(wheel)):
-                for piece in (wheel[:cut], wheel[cut:]):
-                    live.app.input.send_text(piece)
-                    await asyncio.sleep(live.app.ttimeoutlen * 2)
-            live.paint()
+            bottom, wheel, paste = live.shown()[1], _sent(UP, 20, 3), "\x1b[200~a\x03\x1b[201~"
+
+            async def in_two(sent: str, cuts: range) -> None:
+                for cut in cuts:
+                    for piece in (sent[:cut], sent[cut:]):
+                        live.app.input.send_text(piece)
+                        await asyncio.sleep(live.app.ttimeoutlen * 2)
+                live.paint()
+
+            await in_two(wheel, range(3, len(wheel)))
             assert live.shown()[1] == bottom - mouse.WHEEL_ROWS * (len(wheel) - 3)
-            assert live.app.current_buffer.text == ""
+            # The terminal says its background, late and in pieces too: no text, but in a paste.
+            answer = "\x1b]11;rgb:fafa/1212/0d0d\x1b\\"
+            await in_two(answer, range(1, len(answer)))
+            assert (live.app.current_buffer.text, terminal_background.colour()) == ("", "#fa120d")
+            live.app.input.send_text(f"ls\x1b]11;rgb:f/8/0\x07 -l\x1b[200~{answer}\x1b[201~")
+            await in_two(paste, range(1, len(paste)))
+            assert live.app.current_buffer.text == f"ls -l{answer}" + "a\x03" * (len(paste) - 1)
+            assert terminal_background.colour() == "#ff8800"
 
     asyncio.run(test())
 
@@ -396,4 +412,4 @@ def test_a_stuck_js_told_to_end_gives_the_terminal_its_mouse_back_first():
 def test_old_style_events_are_read_and_unknown_ones_are_not_events():
     event = mouse.read("\x1b[M" + chr(96) + chr(32 + 5) + chr(32 + 7))
     assert (event.event_type, event.position) == (mouse.MouseEventType.SCROLL_UP, (4, 6))
-    assert mouse.read("\x1b[<66;1;1M") is None
+    assert mouse.read("\x1b[<66;1;1M") is None and mouse.read("\x1b[31m") is None
