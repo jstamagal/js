@@ -28,7 +28,7 @@
    - The same file pins core schemas, and pins the `fs_search` section of `docs/tools-reference.md` to the schema.
    - Run `just test-tools`, then `just lint`.
 6. **Optional extras:**
-   - an API-key gate, in `web_search.API_KEY_SETTINGS`, read by `ToolRegistry.runnable`
+   - an API-key gate, in `web_search.unavailable`, read by `ToolRegistry.runnable`
    - intent words for discovery search, in `discovery._NATIVE_INTENTS`
    - new settings: a `SettingSpec` in `js/settings.py`, its default and `_NAME` help in its section of `defaults/settings.json`, and a `TurnSetting(..., on_context=True)` row in `js/turn_settings.py` if the handler reads it from the context
    - a section in `docs/tools-reference.md`

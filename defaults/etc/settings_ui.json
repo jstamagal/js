@@ -235,7 +235,7 @@
       "label": "Job-Specific Models",
       "help": "tiny titles chats; look, do, check and custom are the subagents.",
       "example": "{\"tiny\": {\"model\": \"openai/gpt-6-luna\", \"fallback\": [\"claude-haiku >= 5.5\"], \"effort\": \"low\"}}",
-      "details": "js ships no model: you name yours here, by role. default is your main chat, tiny names your chats, commit is js commit; look, do, check and custom are the subagents of those names, and any other subagent takes the role of its own name. smol, vision, fast, slow and visual-design are there for -m, like js -m fast. A role is a main model, a list of fallbacks as long as you like, and an effort. Each model is login/model, or a family from a version up, like gpt-luna >= 6, which takes the newest your logins list. When a model has no login here or its request fails for good, js says so in one line and goes on with the next for the rest of the run. An unset tiny uses smol, and with both unset chats get no title; an unset subagent role runs on the model of the agent that started it. js auth login's Roles tab edits this.",
+      "details": "js ships no model: you name yours here, by role. default is your main chat, tiny names your chats, commit is js commit, grok is the Grok that grok_search asks; look, do, check and custom are the subagents of those names, and any other subagent takes the role of its own name. smol, vision, fast, slow and visual-design are there for -m, like js -m fast. A role is a main model, a list of fallbacks as long as you like, and an effort. Each model is login/model, or a family from a version up, like gpt-luna >= 6, which takes the newest your logins list. When a model has no login here or its request fails for good, js says so in one line and goes on with the next for the rest of the run. An unset tiny uses smol, and with both unset chats get no title; an unset grok is grok-4.7-build-fast on any login that lists it; an unset subagent role runs on the model of the agent that started it. js auth login's Roles tab edits this.",
       "when": "next_turn"
     },
     "AUTO_TITLE": {
@@ -1480,13 +1480,6 @@
       "label": "Context7 API Key",
       "help": "For context7, from context7.com. Works without one, at a lower rate limit.",
       "details": "Your key for Context7 (context7.com), which gives the context7 tool up-to-date docs for libraries and frameworks. It works without a key, at a lower rate limit, and a key from context7.com raises that limit. If the key is rejected, js tries again without it. Empty means the CONTEXT7_API_KEY environment variable, or no key.",
-      "when": "new_agents"
-    },
-    "GROK_SEARCH_MODEL": {
-      "label": "Grok Search Model",
-      "help": "Needs a cpa login. Empty turns grok_search off.",
-      "example": "grok-4.7",
-      "details": "Which xAI Grok model the grok_search tool asks. Grok searches the web and X itself, then answers with its sources. Requests go through your saved cpa login (a CLIProxyAPI signed in to xAI, set up with js auth login). Without that login, or with no model here, the tool is hidden.",
       "when": "new_agents"
     },
     "GROK_SEARCH_TIMEOUT": {

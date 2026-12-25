@@ -244,11 +244,7 @@ def ask_rename(app: Any, pid: str) -> None:
         new_id = providers.normalize_provider_id(name)
         app.refresh()
         app.renamed(pid, new_id)
-        problem = logins.cpa_problem(app.saved[new_id])
-        if problem:
-            app.say(msgs.LOGIN_NOT_CLIPROXYAPI.text(problem=problem), "bad")
-        else:
-            app.say(msgs.LOGIN_RENAMED.text(old=pid, new=new_id))
+        app.say(msgs.LOGIN_RENAMED.text(old=pid, new=new_id))
         return None
 
     app.push(PromptView(app, msgs.LOGIN_FRAME_RENAME.text(provider=pid), msgs.LOGIN_FIELD_NAME.text(), rename,
@@ -755,9 +751,6 @@ class ProviderForm(View):
         else:
             self.app.say(msgs.LOGIN_SAVED_WITHOUT_MODELS.text(provider=login.provider_id), "bad")
             self.app.land_on(login.provider_id)
-        problem = logins.cpa_problem(login)
-        if problem:
-            self.app.say(msgs.LOGIN_NOT_CLIPROXYAPI.text(problem=problem), "bad")
 
 
 # ---------------------------------------------------------------------------
@@ -781,10 +774,10 @@ class FetchView(View):
         self.running = True
         login = self.login
 
-        def work() -> tuple[list[str], dict, dict[str, str], str]:
+        def work() -> tuple[list[str], dict, dict[str, str]]:
             models, metadata = logins.test_login_with_metadata(login)
             tags = login_cli.dialect_map(login.provider_id) if self.draft.mode != "update" else {}
-            return models, metadata, tags, logins.cpa_problem(login)
+            return models, metadata, tags
 
         self.app.job(work, self.done)
 
@@ -795,10 +788,9 @@ class FetchView(View):
         if error is not None:
             self.error = f"{type(error).__name__}: {error}"
             return
-        models, metadata, tags, problem = result
+        models, metadata, tags = result
         self.app.pop()
-        self.app.push(ModelChecklist(self.app, self.login, self.draft, models=models, metadata=metadata, tags=tags,
-                                     problem=problem))
+        self.app.push(ModelChecklist(self.app, self.login, self.draft, models=models, metadata=metadata, tags=tags))
 
     def title(self) -> Line:
         return [("title", msgs.LOGIN_FRAME_FETCH.text(provider=self.login.provider_id))]
@@ -872,14 +864,13 @@ class ModelChecklist(ListView):
     adds = (msgs.LOGIN_ADD_MODEL_ID,)
 
     def __init__(self, app: Any, login: logins.Login, draft: Draft, *, models: list[str] | None,
-                 metadata: dict | None = None, tags: dict[str, str] | None = None, problem: str = "") -> None:
+                 metadata: dict | None = None, tags: dict[str, str] | None = None) -> None:
         super().__init__(app)
         self.login = login
         self.draft = draft
         self.pid = login.provider_id
         self.metadata = metadata or {}
         self.tags = tags or {}
-        self.problem = problem
         cached = app.cache.get(self.pid, [])
         fetched = cached if models is None else models
         self.options = list(dict.fromkeys([*fetched, *cached]))
@@ -938,8 +929,6 @@ class ModelChecklist(ListView):
             elif self.new:
                 line += [("quiet", "   "), ("good", msgs.LOGIN_MODELS_NEW.text(count=len(self.new)))]
             head = [line]
-        if self.problem:
-            head.append([("bad", elide(msgs.LOGIN_NOT_CLIPROXYAPI.text(problem=self.problem), room))])
         head.append([])
         ctx_w = 6
         defaults_w = max(0, min(30, room // 3))
@@ -1106,9 +1095,7 @@ class ModelChecklist(ListView):
         models = msgs.plural(len(keep), "model")
         said = msgs.LOGIN_CACHED if self.draft.mode == "update" else msgs.PROVIDER_ADDED
         self.app.say(said.text(provider=self.pid, models=models))
-        if self.problem:
-            self.app.say(msgs.LOGIN_NOT_CLIPROXYAPI.text(problem=self.problem), "bad")
-        elif keep:
+        if keep:
             self.app.offer_default()
 
 

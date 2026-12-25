@@ -355,8 +355,8 @@ snippets. Requires `SERPER_API_KEY`.
 
 Hands a question to Grok with xAI's server-side web search and returns Grok's
 answer, its cited URLs, and how many searches it ran. Grok is only the search
-engine; the agent's own model is unchanged. It posts to
-`<base>/v1/responses` of a CLIProxyAPI logged in to xAI.
+engine; the agent's own model is unchanged. It posts to `<base>/v1/responses`
+of a login that lists the model: a proxy logged in to xAI, or xAI itself.
 
 Parameters:
 
@@ -365,14 +365,21 @@ Parameters:
   `web_search` tool's `filters`.
 - `x_search`: also search X, default `true`.
 
-Base URL and key come from the saved `cpa` login (CLIProxyAPI); the model is
-`GROK_SEARCH_MODEL` (unset in stock) and the timeout `GROK_SEARCH_TIMEOUT` (900 s).
-Without that login or that model it returns one ERROR line
-saying so, and is left off the agent's tools; otherwise it sends the request
-and a wrong endpoint answers with its own error. The endpoint is checked once,
-by `js auth login`: a `cpa` login whose `GET /` does not answer
-`"CLI Proxy API Server"` is saved with a warning that grok_search and other
-cpa-only features will not work through it.
+The model is the role `grok` (`MODEL_ROLES`, or the Roles tab of
+`js auth login`): `grok-4.7-build-fast` in stock, on any login that lists it, then
+`grok-4.7` on an `xai` login or with `XAI_API_KEY` set. As a chat starts js asks
+the logins which models they list, once and for 2 seconds at most, while the rest
+of js starts. With the model on no list the agent does not get the tool, and the
+first screen says so:
+
+```text
+*** grok_search disabled: no login lists grok-4.7-build-fast
+```
+
+An answer given without a search is an error. A failed request is one that names
+what broke: the proxy, the Grok login on it, or the model. The next model or login
+of the role is asked then, and its answer ends with what failed before it.
+`GROK_SEARCH_TIMEOUT` (900 s) bounds each request.
 
 ### `context7`
 

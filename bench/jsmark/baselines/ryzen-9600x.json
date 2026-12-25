@@ -943,7 +943,6 @@
   "repl.help/set-generate-preview-rows-max@idle": 35.1269,
   "repl.help/set-generate-preview@idle": 35.4114,
   "repl.help/set-global-instruction-files@idle": 34.1856,
-  "repl.help/set-grok-search-model@idle": 34.3795,
   "repl.help/set-grok-search-timeout@idle": 35.3711,
   "repl.help/set-held-ttl@idle": 35.0594,
   "repl.help/set-held-write-min@idle": 35.3388,

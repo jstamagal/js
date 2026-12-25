@@ -5,7 +5,7 @@ agent.yaml can name exactly the surface it needs. Every backend
 reads its API key from a setting or the environment at call time and fails with a plain
 ERROR string when the key is missing, so a surface can carry a tool the
 current shell cannot use without breaking registry assembly. grok_search
-uses the base URL and key of the saved `cpa` login (CLIProxyAPI).
+asks a model of the `grok` role on a login that lists it.
 """
 
 from __future__ import annotations
@@ -15,17 +15,27 @@ import functools
 import http.client
 import ipaddress
 import json
+import queue
 import re
 import socket
 import subprocess
 import tempfile
+import threading
+import time
 import urllib.parse
 import urllib.request
 from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
-from .. import logins as _logins, model_roles, routing, settings as _settings
+from .. import (
+    logins as _logins,
+    messages as msgs,
+    model_roles,
+    providers,
+    routing,
+    settings as _settings,
+)
 from ..capped_process import CappedProcessResult, run_capped
 from ..routing import ModelRoute
 from ..tool_binaries import resolve_binary
@@ -33,7 +43,7 @@ from .core import Tool, ToolContext
 from .descriptions import load_description, load_parameter_description
 from .presentation import Presentation
 from .results import truncate
-from .sanitize import int_or_default, text_or_default
+from .sanitize import text_or_default
 
 # A header that carries a credential, by its name.
 _CREDENTIAL_HEADER = re.compile(r"auth|cookie|token|key|secret|credential", re.IGNORECASE)
@@ -126,11 +136,14 @@ class _OnConnections(urllib.request.HTTPHandler, urllib.request.HTTPSHandler, ur
     """Opens http and https URLs on the request's `Connections`. A redirect
     to another server leaves the request's credentials behind."""
 
+    def __init__(self) -> None:  # HTTPSHandler's own makes a TLS context at once
+        urllib.request.AbstractHTTPHandler.__init__(self)
+
     def http_open(self, req: Any) -> Any:
         return self.do_open(req.connections.opening(http.client.HTTPConnection), req)
 
     def https_open(self, req: Any) -> Any:
-        return self.do_open(req.connections.opening(http.client.HTTPSConnection), req, context=self._context)
+        return self.do_open(req.connections.opening(http.client.HTTPSConnection), req, context=_tls_context())
 
     def redirect_request(self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> Any:
         new = super().redirect_request(req, fp, code, msg, headers, newurl)
@@ -145,7 +158,7 @@ class _OnConnections(urllib.request.HTTPHandler, urllib.request.HTTPSHandler, ur
 @functools.lru_cache(maxsize=1)
 def _opener(proxies: tuple[tuple[str, str], ...]) -> urllib.request.OpenerDirector:
     """What opens every tool call's URLs, while the environment names ``proxies``."""
-    return urllib.request.build_opener(urllib.request.ProxyHandler(dict(proxies)), _OnConnections(context=_tls_context()))
+    return urllib.request.build_opener(urllib.request.ProxyHandler(dict(proxies)), _OnConnections())
 
 
 def urlopen(request: Any, timeout: float, opened: Connections) -> Any:
@@ -209,58 +222,22 @@ def _http_json(url: str, **request: Any) -> dict[str, Any] | str:
     except ValueError:
         return f"ERROR: non-JSON response from {host}"
     if not isinstance(parsed, dict):
-        return f"ERROR: expected a JSON object from {host}, got {_json_kind(parsed)}"
+        return f"ERROR: expected a JSON object from {host}"
     return parsed
-
-
-_JSON_KINDS = {type(None): "null", bool: "boolean", dict: "object", list: "array", str: "string",
-               int: "number", float: "number"}
-
-
-def _json_kind(value: Any) -> str:
-    return _JSON_KINDS[type(value)]
 
 
 def _key(name: str, context: ToolContext) -> str | None:
     return (getattr(context, name.lower()) or "").strip() or None
 
 
-# The setting each keyed search tool reads its API key from.
-API_KEY_SETTINGS = {
-    "serper_search": "SERPER_API_KEY",
-}
-
-
-def missing_api_key(tool_name: str, context: ToolContext) -> str | None:
-    """The API key setting ``tool_name`` needs and ``context`` and the
-    environment leave unset, or None."""
+def unavailable(tool_name: str, context: ToolContext) -> str | None:
+    """The ERROR line of a search tool that ``context`` has no API key or no
+    login for, or None."""
     if tool_name == "grok_search":
-        return _grok_route(context)[1] or None
-    setting = API_KEY_SETTINGS.get(tool_name)
-    return setting if setting and _key(setting, context) is None else None
-
-
-def _bounded_int(raw: Any, default: int, *, minimum: int, maximum: int | None = None) -> int:
-    if isinstance(raw, float) and not raw.is_integer():
-        value = default
-    else:
-        value = int_or_default(raw, default)
-    value = max(minimum, value)
-    return min(maximum, value) if maximum is not None else value
-
-
-def _numbered(results: Any) -> str:
-    if not isinstance(results, list):
-        return f"ERROR: expected search results to be an array, got {_json_kind(results)}"
-    lines: list[str] = []
-    for i, hit in enumerate(results, 1):
-        if not isinstance(hit, dict):
-            return f"ERROR: expected search result {i} to be an object, got {_json_kind(hit)}"
-        title = str(hit.get("title") or "").strip()
-        url = str(hit.get("link") or "").strip()
-        body = str(hit.get("snippet") or "").strip()
-        lines.append(f"{i}. {title}\n{url}" + (f"\n{body}" if body else ""))
-    return "\n\n".join(lines) if lines else "no results"
+        off = grok_lookup(context.grok_role, context.user_agent).off()
+        return f"ERROR: {off.words()}" if off is not None else None
+    missing = tool_name == "serper_search" and _key("SERPER_API_KEY", context) is None
+    return "ERROR: serper_search needs SERPER_API_KEY, which is not set, so it is not on this agent's tools." if missing else None
 
 
 def serper_search(
@@ -272,64 +249,95 @@ def serper_search(
     query = text_or_default(query).strip()
     if not query:
         return "ERROR: query is required"
+    if off := unavailable("serper_search", context):
+        return off
     key = _key("SERPER_API_KEY", context)
-    if key is None:
-        return "ERROR: SERPER_API_KEY is not set"
     reply = _http_json(
         "https://google.serper.dev/search",
         method="POST",
         headers={"X-API-KEY": key},
-        payload={"q": query, "num": _bounded_int(num, 8, minimum=1, maximum=100)},
+        payload={"q": query, "num": num or 8},
         secrets=(key,),
         timeout=context.fetch_timeout_s,
         context=context,
     )
     if isinstance(reply, str):
         return reply
-    organic = reply.get("organic")
-    if organic is None:
-        organic = []
-    numbered = _numbered(organic)
-    if numbered.startswith("ERROR: "):
-        return numbered
-    box = reply.get("answerBox")
-    if box is None:
-        box = {}
-    if not isinstance(box, dict):
-        return f"ERROR: expected answerBox to be an object, got {_json_kind(box)}"
-    parts: list[str] = []
-    answer = str(box.get("answer") or box.get("snippet") or "").strip()
-    if answer:
-        parts.append(f"answer box: {answer}")
-    parts.append(numbered)
-    return truncate("\n\n".join(parts), context)
+    box = reply.get("answerBox") or {}
+    parts = [f"answer box: {answer}"] if (answer := box.get("answer") or box.get("snippet")) else []
+    for i, hit in enumerate(reply.get("organic") or [], 1):
+        parts.append("\n".join(filter(None, (f"{i}. {hit.get('title', '')}", hit.get("link"), hit.get("snippet")))))
+    return truncate("\n\n".join(parts) or "no results", context)
 
 
-# The saved login grok_search goes through: the CLIProxyAPI one.
-GROK_SEARCH_LOGIN = "cpa"
+# Seconds the first request of a chat waits for the logins' model lists.
+_GROK_LOOKUP_S = 2.0
 
 
-def _grok_route(context: ToolContext) -> tuple[ModelRoute | None, str]:
-    """The route GROK_SEARCH_MODEL leads to from the saved `cpa` login (a
-    CLIProxyAPI logged in to xAI), and "" -- or None and what is missing."""
-    if GROK_SEARCH_LOGIN not in _logins.load_logins():
-        return None, f"the {GROK_SEARCH_LOGIN} login"
-    route = routing.resolve([routing.Ask(
-        routing.CONFIG, model=context.grok_search_model or None, provider_id=GROK_SEARCH_LOGIN,
-        roles=model_roles.table(getattr(context.config, "settings", None)))], fetch=True)
-    return (route, "") if route.provider_id and route.model else (None, "GROK_SEARCH_MODEL")
+class GrokLookup:
+    """Which logins list a model of the `grok` role, asked once as a chat
+    starts. Whether the agent has grok_search is settled then: the tools are
+    the start of the chat's cached prompt. A later list is one more login to try."""
+
+    def __init__(self, role: model_roles.Entry, user_agent: str) -> None:
+        self.role, self.user_agent = role, user_agent
+        self.lists: dict[str, list[str]] = {}
+        self.done = threading.Event()
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def _run(self) -> None:
+        ends = time.monotonic() + _GROK_LOOKUP_S
+        answers: queue.SimpleQueue[None] = queue.SimpleQueue()
+
+        def ask(name: str, route: ModelRoute) -> None:
+            listed = _http_json(_grok_url(route, "models"), headers=_grok_headers(route), secrets=(route.api_key,),
+                                timeout=_GROK_LOOKUP_S, context=ToolContext(user_agent=self.user_agent))
+            if isinstance(listed, dict):
+                self.lists[name] = [model.get("id") for model in listed.get("data") or [] if isinstance(model, dict)]
+            answers.put(None)
+
+        try:
+            routes = _grok_logins()
+            for login in routes.items():
+                threading.Thread(target=ask, args=login, daemon=True).start()
+            for _ in routes:
+                answers.get(timeout=max(0.0, ends - time.monotonic()))
+                if model_roles.placed(self.role.model, dict(self.lists)):
+                    break
+        except queue.Empty:
+            pass
+        finally:
+            self.offered = bool(self.places())
+            self.done.set()
+
+    def places(self) -> list[tuple[str, str]]:
+        """Each login with a model of the role that it lists, in the role's order."""
+        return [place for entry in self.role.models if self.lists for place in model_roles.placed(entry, dict(self.lists))]
+
+    def off(self) -> msgs.Said | None:
+        """Why there is no grok_search, or None."""
+        self.done.wait()
+        return None if self.offered else msgs.GROK_OFF.said(model=self.role.model)
 
 
-def _grok_domains(raw: Any, name: str) -> list[str] | str:
-    if raw is None or raw == "":
-        return []
-    domains = [raw] if isinstance(raw, str) else raw
-    if not isinstance(domains, list) or not all(isinstance(d, str) for d in domains):
-        return f"ERROR: {name} must be a list of domain names"
-    domains = [d.strip() for d in domains if d.strip()]
-    if len(domains) > 5:
-        return f"ERROR: {name} takes at most 5 domains, got {len(domains)}"
-    return domains
+# One lookup for the chat of this process and its subagents.
+grok_lookup = functools.cache(GrokLookup)
+
+
+def _grok_logins() -> dict[str, ModelRoute]:
+    """The address and key of each login, and of XAI_API_KEY with none saved
+    for it. A login with no address of its own is Anthropic's or OpenAI's API."""
+    names = {*_logins.load_logins(), *(["xai"] if _logins.env_key(providers.get_provider("xai")) else [])}
+    routes = {name: routing.resolve([routing.Ask(routing.CONFIG, provider_id=name)]) for name in names}
+    return {name: route for name, route in routes.items() if route.base_url}
+
+
+def _grok_url(route: ModelRoute, path: str) -> str:
+    return f"{route.base_url.strip().rstrip('/').removesuffix('/v1')}/v1/{path}"
+
+
+def _grok_headers(route: ModelRoute) -> dict[str, str]:
+    return {**route.headers, "Authorization": f"Bearer {(route.api_key or '').strip()}"}
 
 
 def grok_search(
@@ -343,35 +351,57 @@ def grok_search(
     question = text_or_default(question).strip()
     if not question:
         return "ERROR: question is required"
-    route, missing = _grok_route(context)
-    if route is None:
-        return f"ERROR: {missing} is not set; add it with js auth login"
     web_tool: dict[str, Any] = {"type": "web_search"}
-    filters: dict[str, list[str]] = {}
-    for name, raw in (("allowed_domains", allowed_domains), ("excluded_domains", excluded_domains)):
-        domains = _grok_domains(raw, name)
-        if isinstance(domains, str):
-            return domains
-        if domains:
-            filters[name] = domains
+    filters = {name: domains for name, domains in (
+        ("allowed_domains", allowed_domains), ("excluded_domains", excluded_domains)) if domains}
     if filters:
         web_tool["filters"] = filters
     search_tools: list[dict[str, Any]] = [web_tool]
     if x_search is not False:
         search_tools.append({"type": "x_search"})
-    base_url, key = (route.base_url or "").strip().rstrip("/"), (route.api_key or "").strip()
-    root = base_url if base_url.endswith("/v1") else base_url + "/v1"
+    payload: dict[str, Any] = {"input": question, "tools": search_tools}
+    if context.grok_role.effort not in (None, "off"):
+        payload["reasoning"] = {"effort": context.grok_role.effort}
+    if off := unavailable("grok_search", context):
+        return off
+    failed: list[str] = []
+    routes = _grok_logins()
+    for name, model in grok_lookup(context.grok_role, context.user_agent).places():
+        if name not in routes:
+            continue
+        answer = _ask_grok(routes[name], {"model": model, **payload}, context)
+        if not answer.startswith("ERROR: "):
+            return truncate("\n\n".join([answer, *(f"[tried first: {error}]" for error in failed)]), context)
+        if answer == "ERROR: cancelled":
+            return answer
+        failed.append(answer.removeprefix("ERROR: "))
+    return "ERROR: " + ("; then ".join(failed) or "the login grok_search ran on is gone")
+
+
+# What CLIProxyAPI, or xAI behind it, answers when it has no Grok login that works.
+_GROK_LOGIN_BROKEN = re.compile(r"HTTP 429|auth_unavailable|auth_not_found|no auth available|bad-credentials|OAuth2")
+
+
+def _ask_grok(route: ModelRoute, payload: dict[str, Any], context: ToolContext) -> str:
+    """The answer of one Grok with its sources, or an ERROR that names the part that broke."""
     reply = _http_json(
-        root + "/responses",
+        _grok_url(route, "responses"),
         method="POST",
-        headers={"Authorization": f"Bearer {key}"},
-        payload={"model": route.model, "input": question, "tools": search_tools},
-        secrets=(key,),
+        headers=_grok_headers(route),
+        payload=payload,
+        secrets=(route.api_key,),
         timeout=context.grok_search_timeout,
         context=context,
     )
+    model = f"the model {payload['model']} on login {route.provider_id}"
     if isinstance(reply, str):
-        return reply
+        if reply == "ERROR: cancelled":
+            return reply
+        own_api = providers.get_provider(route.provider_id).kind_id == "xai"
+        proxy = f"{'xAI' if own_api else 'the proxy'} (login {route.provider_id})"
+        broke = (f"the Grok login on {proxy}" if _GROK_LOGIN_BROKEN.search(reply) else
+                 model if re.match("ERROR: HTTP 4(?!0[13])", reply) else proxy)
+        return f"ERROR: {broke} failed: {reply.removeprefix('ERROR: ')}"
     texts: list[str] = []
     urls: list[str] = []
     for item in reply.get("output") or []:
@@ -391,9 +421,11 @@ def grok_search(
     if not texts:
         error = reply.get("error")
         detail = f": {error.get('message') or error}" if isinstance(error, dict) else (f": {error}" if error else "")
-        return f"ERROR: grok_search got no answer (status {status or 'unknown'}){detail}"
+        return f"ERROR: {model} gave no answer (status {status or 'unknown'}){detail}"
     usage = reply.get("usage")
     searches = usage.get("num_server_side_tools_used") if isinstance(usage, dict) else None
+    if not searches and not urls:
+        return f"ERROR: {model} answered without searching, so its answer is left out"
     parts = ["\n\n".join(texts)]
     if urls:
         parts.append("sources:\n" + "\n".join(f"{i}. {link}" for i, link in enumerate(urls, 1)))
@@ -402,7 +434,7 @@ def grok_search(
         footer.append(f"{searches} server-side searches")
     if footer:
         parts.append(f"[{', '.join(footer)}]")
-    return truncate("\n\n".join(parts), context)
+    return "\n\n".join(parts)
 
 
 # Context7's search is best-effort keyword matching: a query that is not a real
@@ -411,38 +443,17 @@ def grok_search(
 # it cannot say whether a hit is the requested library. The name can: a hit is
 # only presented when the whole requested name matches the hit's own project
 # name — an id path segment or its title — as a whole word.
-_CONTEXT7_SEPARATORS = re.compile(r"[^a-z0-9]+")
-
-
 def _context7_words(text: str) -> list[str]:
     """The lowercased alphanumeric words of a name, separators and punctuation gone."""
-    return [word for word in _CONTEXT7_SEPARATORS.split(text.lower()) if word]
-
-
-def _context7_names(result: dict[str, Any]) -> set[str]:
-    """Every whole word a hit goes by: its id path segments and its title."""
-    library_id = str(result.get("id") or "").strip().strip("/")
-    names: set[str] = set()
-    for form in (*library_id.split("/"), str(result.get("title") or "")):
-        words = _context7_words(form)
-        names.add("".join(words))
-        names.update(words)
-    return names
+    return re.findall(r"[a-z0-9]+", text.lower())
 
 
 def _context7_plausible(library: str, result: dict[str, Any]) -> bool:
+    """Whether a hit goes by the name ``library``: one of its id's path segments,
+    its title, or a word of them."""
     name = "".join(_context7_words(library))
-    return bool(name) and name in _context7_names(result)
-
-
-def _context7_rank(result: dict[str, Any]) -> tuple[float, int, float]:
-    score = result.get("score")
-    trust = result.get("trustScore")
-    return (
-        float(score) if isinstance(score, (int, float)) and not isinstance(score, bool) else 0.0,
-        1 if result.get("verified") else 0,
-        float(trust) if isinstance(trust, (int, float)) and not isinstance(trust, bool) else 0.0,
-    )
+    forms = map(_context7_words, (*result["id"].split("/"), result.get("title") or ""))
+    return bool(name) and any(name in ("".join(words), *words) for words in forms)
 
 
 def context7(
@@ -470,29 +481,12 @@ def context7(
     )
     if isinstance(found, str):
         return found
-    results = found.get("results")
-    if results is None:
-        results = []
-    if not isinstance(results, list):
-        return f"ERROR: expected search results to be an array, got {_json_kind(results)}"
-    if not results:
-        return f"no library on context7 matches {library!r}"
-    first = results[0]
-    if not isinstance(first, dict):
-        return f"ERROR: expected search result 1 to be an object, got {_json_kind(first)}"
-    matches = [
-        result
-        for result in results
-        if isinstance(result, dict) and _context7_plausible(library, result)
-    ]
+    matches = [result for result in found.get("results") or [] if _context7_plausible(library, result)]
     if not matches:
         return f"no library on context7 matches {library!r}"
-    best = max(matches, key=_context7_rank)
-    library_id = str(best.get("id") or "").strip()
-    if not library_id:
-        return f"no library on context7 matches {library!r}"
+    library_id = max(matches, key=lambda hit: (hit.get("score") or 0, bool(hit.get("verified")), hit.get("trustScore") or 0))["id"]
 
-    params = {"type": "txt", "tokens": str(_bounded_int(tokens, 4000, minimum=500))}
+    params = {"type": "txt", "tokens": str(tokens or 4000)}
     topic = text_or_default(topic).strip()
     if topic:
         params["topic"] = topic

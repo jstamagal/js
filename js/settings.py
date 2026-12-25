@@ -186,7 +186,6 @@ REGISTRY: tuple[SettingSpec, ...] = (
     SettingSpec("BROWSE_STEALTH", "bool"),
     SettingSpec("CONTEXT7_API_KEY", "str", env="CONTEXT7_API_KEY", secret=True),
     SettingSpec("SERPER_API_KEY", "str", env="SERPER_API_KEY", secret=True),
-    SettingSpec("GROK_SEARCH_MODEL", "str"),
     SettingSpec("GROK_SEARCH_TIMEOUT", "int"),
     SettingSpec("SHELL_KILL_UNFINISHED", "bool"),
     SettingSpec("KILL_LOG_FILE", "str"),

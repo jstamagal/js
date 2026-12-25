@@ -98,10 +98,17 @@ class ToolRegistry:
         }
         return found.pop() if len(found) == 1 else ""
 
+    def grok_lookup(self, source: Any, model: str) -> web_search.GrokLookup | None:
+        """The lookup `runnable` waits for with ``source``, a Config or a
+        ToolContext, begun if it was not; None without grok_search."""
+        if "grok_search" not in self.by_name or "grok_search" in model_policy.rules(model, source.model_policy).bans:
+            return None
+        return web_search.grok_lookup(source.grok_role, source.user_agent)
+
     def runnable(self, context: Any, model: str = "") -> tuple[ToolRegistry, dict[str, str]]:
         """This registry without the tools that cannot run for ``context``,
         and the ERROR line a call to each of them gets: `kernel` without its
-        packages, a keyed search tool without its API key, a tool the
+        packages, a search tool without its API key or its model, a tool the
         context's MODEL_POLICY bans for ``model``."""
         bans = model_policy.rules(model, getattr(context, "model_policy", None)).bans
         left_out: dict[str, str] = {}
@@ -115,9 +122,9 @@ class ToolRegistry:
                 if problem:
                     left_out[tool.name] = problem
                 continue
-            setting = web_search.missing_api_key(tool.name, context)
-            if setting is not None:
-                left_out[tool.name] = f"ERROR: {tool.name} needs {setting}, which is not set, so it is not on this agent's tools."
+            problem = web_search.unavailable(tool.name, context)
+            if problem is not None:
+                left_out[tool.name] = problem
         if not left_out and not bans:
             return self, left_out
         return replace(

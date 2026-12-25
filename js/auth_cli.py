@@ -799,9 +799,6 @@ def _login(args: argparse.Namespace, out: _Out, *, models: bool) -> int:
     name = login.provider_id
     out.result.update(name=name, provider=_shape_of(login), base_url=login.provider_base_url,
                       api_key=_key_shown(login), headers=sorted(login.provider_headers))
-    problem = logins.cpa_problem(login)
-    if problem:
-        out.warn(msgs.LOGIN_NOT_CLIPROXYAPI, problem=problem)
 
     failures: list[msgs.Said] = []
     previous = logins.load_model_cache().get(name)

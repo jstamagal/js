@@ -24,7 +24,8 @@ which it passed over, since nothing here has them or since their request
 failed in this run (`fail`). `default` is what MODEL names in stock. A role
 with nothing of its own takes the entries of the roles in `Role.borrows`; one
 that borrows from `default` leaves out its effort, which is the main chat's.
-Any other name in MODEL_ROLES is a role too.
+Any other name in MODEL_ROLES is a role too. `grok` has models in stock, and runs
+on the logins that list them (`placed`).
 
 `ask` makes one plain text request (no tools) on a role and charges its cost
 to the chat in ``cfg.session_file``: None when the role names no model.
@@ -59,20 +60,37 @@ def family_from(text: str) -> re.Match[str] | None:
 
 
 @dataclass(frozen=True)
+class Entry:
+    """What MODEL_ROLES says of a role: its main model and its fallbacks, as
+    written, and its effort (None: the model's own)."""
+
+    model: str
+    fallback: tuple[str, ...] = ()
+    effort: str | None = None
+
+    @property
+    def models(self) -> tuple[str, ...]:
+        return (self.model, *self.fallback)
+
+
+@dataclass(frozen=True)
 class Role:
     """A role js knows: its name, what it is for, and the roles whose entries
     it takes, the first that has some, when it has none. ``wired`` says
     whether anything in js asks for it yet; ``subagent`` that the stock
     subagent of its name does, which with nothing set runs on the model of
-    the agent that starts it (`subagents.choose_model`)."""
+    the agent that starts it (`subagents.choose_model`). ``stock`` is what it
+    has when nothing sets it."""
 
     name: str
     use: str
     borrows: tuple[str, ...] = (DEFAULT,)
     wired: bool = False
     subagent: bool = False
+    stock: Entry | None = None
 
 
+GROK = "grok"
 ROLES: tuple[Role, ...] = (
     Role(DEFAULT, "the main model", (), wired=True),
     Role("tiny", "the smallest jobs: chat titles", ("smol",), wired=True),
@@ -86,6 +104,8 @@ ROLES: tuple[Role, ...] = (
     Role("do", "subagents that build, change or run something", (), wired=True, subagent=True),
     Role("check", "subagents that judge something that exists", (), wired=True, subagent=True),
     Role("custom", "subagents whose brief is their whole prompt", (), wired=True, subagent=True),
+    # A bare grok-4.7 can be GitHub Copilot's behind a proxy, which cannot search.
+    Role(GROK, "web and X search for grok_search", (), wired=True, stock=Entry("grok-4.7-build-fast", ("xai/grok-4.7",))),
 )
 BY_NAME: dict[str, Role] = {role.name: role for role in ROLES}
 
@@ -127,20 +147,6 @@ def short_name(text: str | None) -> str | None:
     """The short name ``text`` is, in any case and with spaces for its dashes."""
     name = "-".join((text or "").lower().split())
     return name if name in SHORT_NAMES else None
-
-
-@dataclass(frozen=True)
-class Entry:
-    """What MODEL_ROLES says of a role: its main model and its fallbacks, as
-    written, and its effort (None: the model's own)."""
-
-    model: str
-    fallback: tuple[str, ...] = ()
-    effort: str | None = None
-
-    @property
-    def models(self) -> tuple[str, ...]:
-        return (self.model, *self.fallback)
 
 
 @dataclass(frozen=True)
@@ -275,7 +281,7 @@ def lookup(role: str, roles: Mapping[str, Any] | None) -> Entry | None:
     for name in chain(role):
         if (found := _entry((roles or {}).get(name))) is not None:
             return replace(found, effort=None) if name == DEFAULT != role else found
-    return None
+    return BY_NAME[role].stock if role in BY_NAME else None
 
 
 def entries(role: str, roles: Mapping[str, Any] | None) -> tuple[str, ...]:
@@ -390,6 +396,18 @@ def model_of(entry: str, login: str | None = None) -> str | None:
         if found := _newest((named,), models, least):
             return found[0]
     return None
+
+
+def placed(entry: str, lists: Mapping[str, Sequence[str]]) -> list[tuple[str, str]]:
+    """Each login of ``lists`` that lists the model ``entry`` names, and its id
+    there. An entry with no login in front is any login's."""
+    from . import providers
+
+    entry = model_of(entry) or entry
+    login, _, model = entry.partition("/")
+    return [(name, entry if entry in models else model) for name, models in lists.items()
+            if entry in models or model in models and providers.normalize_provider_id(login) in (
+                name, providers.get_provider(name).kind_id)]
 
 
 def short_models(name: str, lists: Mapping[str, Sequence[str]], login: str | None = None) -> list[str]:

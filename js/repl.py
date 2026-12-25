@@ -1032,7 +1032,7 @@ class Repl:
         self._print_startup()
         background = [status_bar.tick(windows.windows.refresh, lambda: _bar_turning(sup, windows)),
                       agents_view.tick(agents), self._board_looks(panel),
-                      self._settings_changes(), self._keepalive.run()]
+                      self._settings_changes(), self._keepalive.run(), self._grok_lookup()]
         if state.mcp_host is not None:
             state.mcp_eager_ready = threading.Event()
             background.append(repl_agent_commands.connect_eager_mcp(state, cfg))
@@ -1162,6 +1162,13 @@ class Repl:
                 repl_settings_commands.apply_reload(reload, self.state, self.turns.cfg)
                 if self.state.route(self.turns.cfg).unread:
                     await self.state.read_lists(self.turns.cfg)
+
+    async def _grok_lookup(self) -> None:
+        cfg = self.state.config_for_turn(self.cfg)
+        lookup = self.state.tool_registry.grok_lookup(cfg, cfg.model)
+        # With no model at all the first screen has its line already.
+        if lookup is not None and cfg.model and (off := await asyncio.to_thread(lookup.off)) is not None:
+            msgs.say_said(off)
 
     async def _board_looks(self, panel: board_panel.BoardPanel) -> None:
         # The panel shows a message that came, and the main agent wakes to one.

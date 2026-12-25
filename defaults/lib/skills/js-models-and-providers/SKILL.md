@@ -83,7 +83,8 @@ until the user fills it (`js auth login`, Roles). A fresh home says
 - The next entry is used when the one before has no login, and when its request fails for good: at
   once for an error no retry cures, else after `RETRY_COUNT_MAX`. One line says so, and the role
   stays there for the rest of the run. A plain `provider/model` has no fallback.
-- js asks for `default`, `tiny` (titles; else `smol`; else no title), `commit`, and `look`, `do`,
+- js asks for `default`, `tiny` (titles; else `smol`; else no title), `commit`, `grok` (`grok_search`;
+  stock `grok-4.7-build-fast` on any login that lists it, then `xai/grok-4.7`), and `look`, `do`,
   `check`, `custom` (subagents; unset: the parent's model). A list as a role's value is refused.
 - `js --verify` names each entry nothing here can run.
 

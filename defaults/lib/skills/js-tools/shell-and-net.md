@@ -160,9 +160,9 @@ Reads a page the way a browser does, JavaScript included.
 |---|---|---|---|
 | `serper_search` | `SERPER_API_KEY` | `query`, `num` (8) | removed from surface |
 | `context7` | `CONTEXT7_API_KEY` (optional) | `library`, `topic`, `tokens` (4000) | works unauthenticated |
-| `grok_search` | the `cpa` login's key | `question`, `allowed_domains`/`excluded_domains` (≤5), `x_search` (true) | removed |
+| `grok_search` | the key of a login that lists its model | `question`, `allowed_domains`/`excluded_domains` (≤5), `x_search` (true) | removed |
 
-- `grok_search` posts to `<base>/v1/responses` of a CLIProxyAPI logged in to xAI (the `cpa` login's base URL) with model `GROK_SEARCH_MODEL` (unset in stock: the tool is off) and returns Grok's answer, cited URLs and search count. `GROK_SEARCH_TIMEOUT` (900 s) bounds the request. `js auth login` warns (and saves) when a `cpa` login is not CLIProxyAPI.
+- `grok_search` posts to `<base>/v1/responses` of a login that lists a model of the `grok` role (`MODEL_ROLES`; stock `grok-4.7-build-fast` on any login, then `xai/grok-4.7`) and returns Grok's answer, cited URLs and search count. The logins are asked for their lists once per process, beside the start (`GrokLookup`, 2 s at most); the first turn waits for what is left. Listed nowhere: no tool, and the REPL banner says `grok_search disabled: no login lists ...`. An answer without a search is an ERROR; a failed request names the proxy, the Grok login on it or the model. `GROK_SEARCH_TIMEOUT` (900 s) bounds the call.
 
 - Keys are registered secret settings. Set them in the environment or in `settings.json` (the `tools` tab's `services` section).
 - Calling a removed tool gives `ERROR: serper_search needs SERPER_API_KEY, which is not set, so it is not on this agent's tools.`

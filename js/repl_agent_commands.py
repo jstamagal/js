@@ -78,9 +78,9 @@ def _next_surface(state: ReplState, cfg: Config) -> tuple[TurnToolSurface, Surfa
     base = state.tool_registry if state.tool_registry is not None else full.select(state.tool_selectors, warn=False)
     base = base.with_public_aliases(tool_calls.resolve_alias_profile(
         getattr(turn_cfg, "settings", {}) or {}, turn_cfg.model, turn_cfg.provider_id, base))
-    pool = full.runnable(context, turn_cfg.model)[0]
     surface = base.runnable(context, turn_cfg.model)[0].lazy_surface(
-        context.cwd, mcp_host=state.mcp_host, disabled_skills=turn_cfg.skills_disabled, pool=lambda: pool)
+        context.cwd, mcp_host=state.mcp_host, disabled_skills=turn_cfg.skills_disabled,
+        pool=lambda: full.runnable(context, turn_cfg.model)[0])
     journal = SurfaceJournal(turn_cfg.session_file, agent_id=turn_cfg.agent_id, registry=surface)
     surface.restore_known(journal.saved)
     return surface, journal, full

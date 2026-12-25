@@ -329,6 +329,8 @@ def role_cell(row: RoleRow) -> Line:
     """What a role runs on: its main model, its effort and how many fallbacks
     it has, or what it borrows."""
     if row.own is None:
+        if row.name == model_roles.GROK:
+            return [("quiet", msgs.LOGIN_ROLE_AUTO.text(model=model_roles.BY_NAME[row.name].stock.model))]
         if row.here.model:
             return [("quiet", msgs.LOGIN_ROLE_AUTO.text(
                 model=providers.qualified_model_id(row.here.provider_id, row.here.model)))]
@@ -448,7 +450,8 @@ class RolesView(ListView):
 
     def pick_effort(self, role: str, entry: model_roles.Entry) -> None:
         known = model_roles.BY_NAME.get(role)
-        means = msgs.LOGIN_EFFORT_MEANS_MAIN if known is not None and known.subagent else msgs.LOGIN_EFFORT_MEANS_SETTING
+        means = (msgs.LOGIN_EFFORT_MEANS_MAIN if known is not None and known.subagent else
+                 msgs.LOGIN_EFFORT_MEANS_INHERIT if role == model_roles.GROK else msgs.LOGIN_EFFORT_MEANS_SETTING)
         effort = str(self.app.collected.settings.get("EFFORT") or "") or msgs.LOGIN_EFFORT_NONE.text()
         runs = model_roles.model_of(entry.model) or entry.model
         self.app.push(EffortPicker(self.app, msgs.LOGIN_FRAME_EFFORT.text(role=role.upper()), role, runs, entry.effort,

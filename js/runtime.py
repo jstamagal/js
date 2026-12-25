@@ -645,6 +645,9 @@ async def _run_turn(cfg: Config, system: str, messages: list[dict], telemetry: T
         # A tool that cannot run here is left off the surface the model sees,
         # judged by this turn's settings (a keyed search tool by its API key).
         _turn_settings.install(active_context, cfg)
+        lookup = base_registry.grok_lookup(active_context, model)
+        if lookup is not None and not lookup.done.is_set():
+            await asyncio.to_thread(lookup.done.wait)
         runnable_registry, left_out = base_registry.runnable(active_context, model)
         for name, reason in left_out.items():
             telemetry.event("tool_unpublished", tool=name, reason=reason)

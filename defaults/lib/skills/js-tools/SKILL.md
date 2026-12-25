@@ -54,7 +54,7 @@ for t in registry_for_roots(paths.agent_roots()).tools: print(t.source, t.name)"
 | (per turn) | `tool_discovery`; `mcp_resource_*`, `mcp_prompt_*`; remote `server__tool` | `toolkit/discovery.py`, `js/mcp/host.py` | Deferred loading; MCP |
 
 Some tools are only published when something is present:
-- `serper_search` is dropped from the surface without `SERPER_API_KEY`; `grok_search` without a `cpa` login. `context7` works without `CONTEXT7_API_KEY`.
+- `serper_search` is dropped from the surface without `SERPER_API_KEY`; `grok_search` when no login lists a model of the `grok` role. `context7` works without `CONTEXT7_API_KEY`.
 - `kernel` is dropped without `jupyter_client` and `ipykernel`.
 - `jev` stays published without `TYPESAFE_API_KEY` and errors when called.
 - `browse` needs obscura and `browser_probe` needs Playwright and Chromium. Both only check when called.

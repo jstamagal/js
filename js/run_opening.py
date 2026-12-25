@@ -88,6 +88,8 @@ def open_run(session: str | None, sources: InvocationSources, mode: str, *, save
         except ValueError as exc:
             raise run_assembly.RunNotSettled(exc) from exc
     cfg, resumed = settled.config, settled.resume
+    if mode != run_assembly.COMPACT:
+        settled.registry.grok_lookup(cfg, cfg.model)  # beside the rest of the start
     if resumed.from_stamp:
         notices.append(msgs.RESUMED_MODEL.said(model=resumed.model))
     if agent_id is None and resumed.left != session_catalog.NO_AGENT and run_assembly.agent_gone(resumed.left):

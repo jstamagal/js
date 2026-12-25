@@ -1,22 +1,25 @@
 from __future__ import annotations
 
 import asyncio
+import functools
+import io
 import json
 import threading
 import time
-import urllib.request
+import urllib.error
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from js import logins, runtime, tool_calls, tool_errors, turn_dispatch
+from js import model_roles, runtime, tool_calls, tool_errors, turn_dispatch
 from js.logins import Login
 from js.toolkit import web_search
 from js.toolkit.core import ToolContext
 from js.toolkit.registry import _registry_from_tools
 
+_LISTED = "grok-4.7-build-fast"
 _REPLY = {
     "status": "completed",
     "usage": {"num_server_side_tools_used": 3},
@@ -49,59 +52,98 @@ class _Response:
         return self.body
 
 
-def _cpa(monkeypatch: pytest.MonkeyPatch, saved: dict[str, Login]) -> None:
+def _logins(monkeypatch: pytest.MonkeyPatch, **servers: str) -> None:
+    """Saved logins by name, each with its server's URL, and no lookup made yet."""
+    saved = {name: Login(name, shape_provider_id="openai-completions", provider_base_url=url, provider_api_key=f"{name}-key")
+             for name, url in servers.items()}
     monkeypatch.setattr(web_search._logins, "load_logins", lambda: dict(saved))
+    monkeypatch.delenv("XAI_API_KEY", raising=False)
+    monkeypatch.setattr(web_search, "grok_lookup", functools.cache(web_search.GrokLookup))
 
 
-def test_grok_search_posts_the_question_through_the_cpa_login(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    _cpa(monkeypatch, {"cpa": Login("cpa", provider_base_url="http://proxy.test:8317", provider_api_key="cpa-key")})
-    calls: list[tuple[Any, float]] = []
+def _servers(monkeypatch: pytest.MonkeyPatch, lists: dict[str, list[str]], answers: dict[str, Any]) -> list[Any]:
+    """The hosts of ``lists`` with the models each lists and what each
+    ``answers`` a search with (an int: that HTTP error); returns the searches."""
+    _logins(monkeypatch, **{host: f"http://{host}.test" for host in lists})
+    searches: list[Any] = []
 
     def fake_urlopen(request: Any, timeout: float, _opened: Any) -> _Response:
-        calls.append((request, timeout))
-        return _Response(json.dumps(_REPLY).encode())
+        host = request.host.removesuffix(".test")
+        if request.full_url.endswith("/v1/models"):
+            return _Response(json.dumps({"data": [{"id": model} for model in lists[host]]}).encode())
+        searches.append(request)
+        status, body = answers[host]
+        if status != 200:
+            raise urllib.error.HTTPError(request.full_url, status, "", {}, io.BytesIO(json.dumps(body).encode()))
+        return _Response(json.dumps(body).encode())
 
     monkeypatch.setattr(web_search, "urlopen", fake_urlopen)
-    context = ToolContext(cwd=tmp_path, grok_search_model="grok-4.7")
+    return searches
 
+
+def _offered(context: ToolContext) -> bool:
+    return "grok_search" in _registry_from_tools(web_search.tools()).runnable(context)[0].by_name
+
+
+def test_a_search_goes_to_whichever_login_lists_the_model(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    searches = _servers(monkeypatch, {"plain": ["grok-4.7"], "box": [_LISTED]}, {"box": (200, _REPLY)})
+    context = ToolContext(cwd=tmp_path)
+
+    assert _offered(context)
     result = web_search.grok_search("latest rich release?", excluded_domains=["reddit.com"], context=context)
 
-    (request, timeout), = calls
-    assert request.full_url == "http://proxy.test:8317/v1/responses"
-    assert request.get_header("Authorization") == "Bearer cpa-key"
+    request, = searches
+    assert request.full_url == "http://box.test/v1/responses"
+    assert request.get_header("Authorization") == "Bearer box-key"
     assert json.loads(request.data) == {
-        "model": "grok-4.7",
+        "model": _LISTED,
         "input": "latest rich release?",
         "tools": [{"type": "web_search", "filters": {"excluded_domains": ["reddit.com"]}}, {"type": "x_search"}],
     }
-    assert timeout == context.grok_search_timeout
-    assert "v14.2.0" in result
     assert result.count("https://github.com/Textualize/rich/releases") == 1
-    assert "https://pypi.org/project/rich/" in result
-    assert web_search.missing_api_key("grok_search", context) is None
+    assert "v14.2.0" in result and "https://pypi.org/project/rich/" in result
 
 
-def test_grok_search_without_the_cpa_login_is_an_error_and_off_the_surface(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    _cpa(monkeypatch, {})
-    context = ToolContext(cwd=tmp_path, grok_search_model="grok-4.7")
+def test_the_tools_of_a_chat_stay_as_its_first_lookup_left_them(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    lists = {"box": ["gpt-6-luna"]}
+    _servers(monkeypatch, lists, {})
+    assert not _offered(ToolContext(cwd=tmp_path))
+    lists["box"] = [_LISTED]
+    assert not _offered(ToolContext(cwd=tmp_path))
 
-    refused = web_search.grok_search("anything", context=context)
-    assert refused.startswith("ERROR") and "cpa" in refused
-    assert "cpa" in (web_search.missing_api_key("grok_search", context) or "")
+
+_FROM_MEMORY = {"output": [{"type": "message", "content": [{"type": "output_text", "text": "From memory."}]}],
+                "usage": {"num_server_side_tools_used": 0}}
 
 
-def test_cliproxyapi_is_told_by_its_root_message(monkeypatch: pytest.MonkeyPatch) -> None:
-    answers = iter([{"message": "CLI Proxy API Server", "endpoints": []}, {"message": "hello"}])
-    monkeypatch.setattr(urllib.request, "urlopen", lambda url, timeout: _Response(json.dumps(next(answers)).encode()))
+@pytest.mark.parametrize(("answer", "broken"), [
+    ((401, {"error": "Invalid API key"}), "the proxy"),
+    ((503, {"error": {"message": "no auth available (providers=xai)", "code": "auth_unavailable"}}), "the Grok login"),
+    ((400, {"error": {"message": "unknown provider", "code": "model_not_found"}}), "the model"),
+    ((200, _FROM_MEMORY), "the model"),
+])
+def test_a_failed_search_names_what_broke_and_the_fallback_answers(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path, answer: tuple[int, dict], broken: str) -> None:
+    answers = {"one": answer, "two": answer}
+    _servers(monkeypatch, {"one": ["grok-a"], "two": ["grok-b"]}, answers)
+    context = ToolContext(cwd=tmp_path, grok_role=model_roles.Entry("no/such", ("one/grok-a", "two/grok-b")))
 
-    assert logins.cliproxyapi_problem("http://proxy.test:8317/v1") == ""
-    assert "http://other.test" in logins.cliproxyapi_problem("http://other.test")
+    result = web_search.grok_search("anything", context=context)
+    assert result.startswith(f"ERROR: {broken}") and "From memory." not in result
+    answers["two"] = 200, _REPLY
+    assert "v14.2.0" in web_search.grok_search("anything", context=context)
 
 
 def test_cancelling_the_turn_aborts_a_grok_search_waiting_on_its_answer(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     asked, release = threading.Event(), threading.Event()
 
     class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = json.dumps({"data": [{"id": _LISTED}]}).encode()
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(body)
+
         def do_POST(self):
             self.rfile.read(int(self.headers["Content-Length"]))
             asked.set()
@@ -114,8 +156,8 @@ def test_cancelling_the_turn_aborts_a_grok_search_waiting_on_its_answer(monkeypa
     server.daemon_threads = True
     threading.Thread(target=server.serve_forever, daemon=True).start()
     port = server.server_address[1]
-    _cpa(monkeypatch, {"cpa": Login("cpa", provider_base_url=f"http://127.0.0.1:{port}", provider_api_key="cpa-key")})
-    context = ToolContext(cwd=tmp_path, grok_search_model="grok-4.7")
+    _logins(monkeypatch, box=f"http://127.0.0.1:{port}")
+    context = ToolContext(cwd=tmp_path)
     progress = turn_dispatch.DispatchProgress()
 
     async def drive() -> float:

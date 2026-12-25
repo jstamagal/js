@@ -75,7 +75,7 @@ _WHEN = {
 _EMPTY = {_s.EMPTY_UNSET: msgs.LOGIN_VALUE_NOT_SENT, _s.EMPTY_OFF: msgs.LOGIN_VALUE_OFF,
           _s.EMPTY_NONE: msgs.LOGIN_VALUE_NONE}
 _MODEL_SETTINGS = frozenset({"MODEL", "OBSERVER_MODEL", "COMPACTION_EXTERNAL_MODEL", "IMAGE_MODEL", "VIDEO_MODEL",
-                             "MUSIC_MODEL", "SFX_MODEL", "TTS_MODEL", "STT_MODEL", "JEV_MODEL", "GROK_SEARCH_MODEL"})
+                             "MUSIC_MODEL", "SFX_MODEL", "TTS_MODEL", "STT_MODEL", "JEV_MODEL"})
 
 
 @functools.cache

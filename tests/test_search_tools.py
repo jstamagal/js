@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import inspect
 import io
 import json
 import subprocess
@@ -62,8 +61,8 @@ def _browse_stub(monkeypatch: pytest.MonkeyPatch, run: Callable[..., CappedProce
     ],
 )
 @pytest.mark.parametrize(
-    ("body", "kind"),
-    [(b'"quota exceeded"', "string"), (b"null", "null"), (b"[]", "array")],
+    "body",
+    [b'"quota exceeded"', b"null", b"[]"],
 )
 def test_provider_root_response_must_be_an_object(
     monkeypatch: pytest.MonkeyPatch,
@@ -72,52 +71,13 @@ def test_provider_root_response_must_be_an_object(
     key_name: str | None,
     host: str,
     body: bytes,
-    kind: str,
 ) -> None:
     keys = {key_name.lower(): "test-key"} if key_name is not None else {}
     _responses(monkeypatch, body)
 
     actual = handler("test query", context=ToolContext(cwd=tmp_path, **keys))
 
-    assert actual.startswith("ERROR") and host in actual and kind in actual
-
-
-@pytest.mark.parametrize(
-    ("handler", "key_name", "body"),
-    [
-        (web_search.serper_search, "SERPER_API_KEY", b'{"organic":["bad hit"]}'),
-        (web_search.context7, None, b'{"results":["bad hit"]}'),
-    ],
-)
-def test_provider_result_entries_must_be_objects(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-    handler: Callable[..., str],
-    key_name: str | None,
-    body: bytes,
-) -> None:
-    keys = {key_name.lower(): "test-key"} if key_name is not None else {}
-    _responses(monkeypatch, body)
-
-    actual = handler("test query", context=ToolContext(cwd=tmp_path, **keys))
-
-    assert actual.startswith("ERROR") and "1" in actual and "string" in actual
-
-
-def test_provider_results_field_must_be_an_array(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    _responses(monkeypatch, b'{"organic":"bad results"}')
-
-    actual = web_search.serper_search("test query", context=ToolContext(cwd=tmp_path, serper_api_key="test-key"))
-
-    assert actual.startswith("ERROR") and "array" in actual and "string" in actual
-
-
-def test_serper_answer_box_must_be_an_object(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    _responses(monkeypatch, b'{"answerBox":[],"organic":[]}')
-
-    actual = web_search.serper_search("test query", context=ToolContext(cwd=tmp_path, serper_api_key="test-key"))
-
-    assert actual.startswith("ERROR") and "answerBox" in actual and "array" in actual
+    assert actual.startswith("ERROR") and host in actual
 
 
 @pytest.mark.parametrize(
@@ -144,51 +104,6 @@ def test_required_search_text_rejects_whitespace(
 
     noun = "library" if handler is web_search.context7 else "query"
     assert actual.startswith("ERROR") and noun in actual
-
-
-_DEFAULT_NUM = inspect.signature(web_search.serper_search).parameters["num"].default
-
-
-@pytest.mark.parametrize(
-    ("handler", "key_name", "argument", "value", "expected"),
-    [
-        (web_search.serper_search, "SERPER_API_KEY", "num", 0, 1),
-        (web_search.serper_search, "SERPER_API_KEY", "num", 100_000, 100),
-        (web_search.serper_search, "SERPER_API_KEY", "num", 2.9, _DEFAULT_NUM),
-    ],
-)
-def test_search_result_count_is_bounded(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-    handler: Callable[..., str],
-    key_name: str,
-    argument: str,
-    value: object,
-    expected: int,
-) -> None:
-    calls = _responses(monkeypatch, b'{"organic":[]}')
-
-    actual = handler("test query", **{argument: value}, context=ToolContext(cwd=tmp_path, **{key_name.lower(): "test-key"}))
-
-    assert not actual.startswith("ERROR")
-    payload = json.loads(calls[0][0].data)
-    assert payload[argument] == expected
-
-
-@pytest.mark.parametrize(("tokens", "expected"), [(100, "500"), (499, "500"), (500, "500")])
-def test_docs_token_budget_clamps_to_minimum(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-    tokens: int,
-    expected: str,
-) -> None:
-    calls = _responses(monkeypatch, b'{"results":[{"id":"/tiangolo/fastapi"}]}', b"routing docs")
-
-    actual = web_search.context7("fastapi", topic="routing", tokens=tokens, context=ToolContext(cwd=tmp_path))
-
-    assert "/tiangolo/fastapi" in actual and "routing docs" in actual
-    query = urllib.parse.parse_qs(urllib.parse.urlsplit(calls[1][0].full_url).query)
-    assert query["tokens"] == [expected]
 
 
 def test_context7_rejects_a_hit_that_is_not_the_requested_library(

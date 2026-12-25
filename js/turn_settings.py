@@ -26,7 +26,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, make_dataclass
 from typing import Any
 
-from . import setting_choices, setting_values, settings as _settings
+from . import model_roles, setting_choices, setting_values, settings as _settings
 
 # What a reader returns for a stored value it cannot use.
 INVALID: Any = object()
@@ -140,6 +140,11 @@ def answer_exits(raw: Any) -> Any:
         return INVALID
 
 
+def grok_role(raw: Any) -> Any:
+    """The `grok` role of MODEL_ROLES (`model_roles.Entry`)."""
+    return model_roles.lookup(model_roles.GROK, model_roles.table({model_roles.SETTING: raw}))
+
+
 @dataclass(frozen=True)
 class TurnSetting:
     attr: str                    # attribute on Config, and on ToolContext when on_context
@@ -166,7 +171,7 @@ TURN_SETTINGS: tuple[TurnSetting, ...] = (
     TurnSetting("browse_stealth", "BROWSE_STEALTH", flag, on_context=True),
     TurnSetting("context7_api_key", "CONTEXT7_API_KEY", text, on_context=True),
     TurnSetting("serper_api_key", "SERPER_API_KEY", text, on_context=True),
-    TurnSetting("grok_search_model", "GROK_SEARCH_MODEL", optional_text, on_context=True),
+    TurnSetting("grok_role", "MODEL_ROLES", grok_role, on_context=True),
     TurnSetting("grok_search_timeout", "GROK_SEARCH_TIMEOUT", integer, on_context=True),
     TurnSetting("shell_kill_unfinished", "SHELL_KILL_UNFINISHED", flag, on_context=True),
     TurnSetting("shell_managed_path", "SHELL_MANAGED_PATH", flag, on_context=True),

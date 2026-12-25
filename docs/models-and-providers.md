@@ -268,7 +268,10 @@ the main model. The roles js asks for:
 | `default` | the main chat, through the stock `MODEL` | a prompt is refused |
 | `tiny` | chat titles (`AUTO_TITLE`) | `smol`; with that unset too, no title |
 | `commit` | `js commit` | `smol`, then `default` |
+| `grok` | `grok_search` ([its page](tools-reference.md#grok_search)) | `grok-4.7-build-fast`, then `xai/grok-4.7` |
 | `look`, `do`, `check`, `custom` | the subagents of those names, and any `subagents/NAME` of yours by its own name | the model and effort of the agent that starts it |
+
+`-m grok` is the newest Grok until you give the role `grok` a model of your own.
 
 `smol`, `vision`, `fast`, `slow`, `visual-design` and any name of your own are
 there for you to name; unset, `visual-design` takes `vision`'s models, and all
