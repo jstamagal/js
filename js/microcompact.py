@@ -24,20 +24,21 @@ SKILL_CONTENT_PREFIX = '<skill_content name="'
 _MICROCOMPACT_MIN_CHARS = 400
 
 
-def _candidates(messages: list[dict], keep_recent: int, min_chars: int) -> list[int]:
-    """Indexes of the tool results :func:`microcompact` would clear."""
-    indexes = [
+def _results(messages: list[dict]) -> list[int]:
+    """Indexes of the tool results `microcompact` counts, the ones to keep among them."""
+    return [
         i for i, m in enumerate(messages)
-        if isinstance(m, dict)
-        and m.get("role") == "tool"
-        and isinstance(m.get("content"), str)
-        and m["content"] != MICROCOMPACT_CLEARED_MESSAGE
+        if m.get("role") == "tool" and isinstance(content := m.get("content"), str)
+        and content != MICROCOMPACT_CLEARED_MESSAGE
         # A loaded skill's instructions stay: the model is following them.
-        and not m["content"].startswith(SKILL_CONTENT_PREFIX)
+        and not content.startswith(SKILL_CONTENT_PREFIX)
     ]
-    if keep_recent > 0:
-        indexes = indexes[:-keep_recent] if keep_recent < len(indexes) else []
-    return [i for i in indexes if len(messages[i]["content"]) >= min_chars or messages[i].get(media.MEDIA_KEY)]
+
+
+def _clearable(messages: list[dict], results: list[int], keep_recent: int, min_chars: int) -> list[int]:
+    """Those of ``results`` `microcompact` would clear."""
+    return [i for i in results[:max(0, len(results) - keep_recent)]
+            if len(messages[i]["content"]) >= min_chars or messages[i].get(media.MEDIA_KEY)]
 
 
 # Tool results are the bulk of a long session and the cheapest thing to drop:
@@ -49,6 +50,7 @@ def microcompact(
     *,
     keep_recent: int = 20,
     min_chars: int = _MICROCOMPACT_MIN_CHARS,
+    results: list[int] | None = None,
 ) -> tuple[int, int]:
     """Blank the bodies of old tool results in place.
 
@@ -57,10 +59,11 @@ def microcompact(
     that clearing them buys nothing, and keeps every loaded skill's
     ``<skill_content>``; a result carrying media (`js.media`) is
     always worth clearing, and loses its media too. Signed reasoning after the
-    first cleared result is dropped (`history_record.drop_signed_reasoning`). Returns
+    first cleared result is dropped (`history_record.drop_signed_reasoning`).
+    ``results`` are the `_results` of ``messages`` when they are known. Returns
     (results_cleared, chars_reclaimed).
     """
-    indexes = _candidates(messages, keep_recent, min_chars)
+    indexes = _clearable(messages, _results(messages) if results is None else results, keep_recent, min_chars)
     reclaimed = 0
     for i in indexes:
         reclaimed += max(0, len(messages[i]["content"]) - len(MICROCOMPACT_CLEARED_MESSAGE))
@@ -74,9 +77,9 @@ def microcompact(
 _OPERATION = "tool-result-clearing"
 
 
-def _clear_and_save(attempt: CompactionAttempt, messages: list[dict], keep_recent: int,
+def _clear_and_save(attempt: CompactionAttempt, messages: list[dict], results: list[int], keep_recent: int,
                     again: Callable[[], bool] = lambda: False) -> tuple[int, int, bool]:
-    """Clear old tool results, with half as many kept intact each time for as
+    """Clear old ``results`` (`_results`), with half as many kept intact each time for as
     long as ``again()`` says so and more than one is, and save what each round
     left; once ``again()`` still says so at the end, only what there was: a
     summary comes next, and none of what it replaces is written for it.
@@ -91,7 +94,8 @@ def _clear_and_save(attempt: CompactionAttempt, messages: list[dict], keep_recen
     try:
         while True:
             before = messages.copy()
-            cleared, chars = microcompact(messages, keep_recent=keep_recent)
+            cleared, chars = microcompact(messages, keep_recent=keep_recent, results=results)
+            results = results[max(0, len(results) - keep_recent):]
             if cleared and whole:
                 earlier.append(before)
             elif cleared:
@@ -127,7 +131,7 @@ def recover_overflow(
                  "provider_error": provider_errors.provider_error_fields(error)},
     ) as current:
         current.notice("start", msgs.CLEARING_OVERFLOW_START.words(round_=round_, keep_recent=keep_recent))
-        cleared, reclaimed, _ = _clear_and_save(current, messages, keep_recent)
+        cleared, reclaimed, _ = _clear_and_save(current, messages, _results(messages), keep_recent)
         result = (msgs.CLEARING_OVERFLOW_RESULT.words(cleared=cleared, reclaimed=reclaimed)
                   if cleared else msgs.CLEARING_NO_RESULTS.words())
         current.finish("success" if cleared else "skipped", result)
@@ -146,11 +150,12 @@ def clear_for_budget(
     With nothing to clear even at the last round it returns (0, 0) at once,
     with no record or notice."""
     keep_recent = compaction_settings.get_nonnegative_int(cfg, "COMPACTION_KEEP_TOOL_RESULTS")
-    if not _candidates(messages, min(keep_recent, 1), _MICROCOMPACT_MIN_CHARS):
+    results = _results(messages)
+    if not _clearable(messages, results, min(keep_recent, 1), _MICROCOMPACT_MIN_CHARS):
         return 0, 0
     with attempt(cfg, _OPERATION, emit=emit, trigger=trigger) as current:
         current.notice("start", msgs.CLEARING_BUDGET_START.words(value=trigger.get('phase'), keep_recent=keep_recent))
-        total, reclaimed, still_over = _clear_and_save(current, messages, keep_recent, over_budget)
+        total, reclaimed, still_over = _clear_and_save(current, messages, results, keep_recent, over_budget)
         result = (msgs.CLEARING_BUDGET_RESULT.words(total=total, reclaimed=reclaimed)
                   + (msgs.CLEARING_STILL_OVER_BUDGET.words() if still_over else ""))
         current.finish("success" if total else "skipped", result)

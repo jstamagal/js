@@ -368,7 +368,7 @@ def check_due(cfg: Any) -> bool:
     if session_file is None or not every:
         return False
     chat = session_text.current(session_file)
-    return chat.title_auto and chat.written() - max(chat.titled_at, _KEPT.get(session_file, 0)) >= every
+    return chat.title_auto and chat.typed - max(chat.titled_at, _KEPT.get(session_file, 0)) >= every
 
 
 async def _title(cfg: Any, messages: list[dict], regenerate: bool, *, asked: bool = False) -> str | None:
@@ -401,8 +401,8 @@ async def _check(cfg: Any) -> None:
     session_file = _saved(cfg)
     _BUSY.add(session_file)
     try:
-        chat = session_text.current(session_file)
-        title, written, unsure = chat.title, chat.written(), _UNSURE.get(session_file)
+        chat = session_text.current(session_file, rows=True)
+        title, written, unsure = chat.title, chat.typed, _UNSURE.get(session_file)
         answer = await model_roles.ask(ROLE, check_prompt(title, unsure, chat.prose(), project_name()), cfg)
         verdict, new = parse_check(answer or "")
         chat = session_text.current(session_file)

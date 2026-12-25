@@ -323,7 +323,7 @@ async def compact_now(
         bare = mark()
         rehydrated = _post_compact_rehydration(
             cfg, context, context_window.attachment_room(cfg, system, bare[1], context=context))
-        marker, after = mark(rehydrated=rehydrated)
+        marker, after = mark(rehydrated=rehydrated) if rehydrated else bare
         required_savings = 1 if forced else min_savings
         if rehydrated and original_est - tokens.estimate(after) < required_savings:
             marker, after = bare

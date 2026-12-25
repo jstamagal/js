@@ -19,6 +19,7 @@ import contextlib
 import errno
 import hashlib
 import json
+import operator
 import os
 import time
 from collections.abc import Iterator, Sequence
@@ -85,14 +86,19 @@ def _revision(path: Path) -> _Revision:
 _ROLES = frozenset({"user", "assistant", "tool", "system"})
 
 
+def is_current(record: dict) -> bool:
+    """Whether a message or mark record is on SCHEMA_VERSION. A version bump
+    should teach the readers to upgrade an older record instead of skipping
+    it; until then a load counts what it skips, so none is dropped silently.
+    Only these two kinds are judged: the file also carries records from other
+    writers, each versioning itself independently."""
+    return type(version := record.get("version")) is int and version == SCHEMA_VERSION
+
+
 def replays(record: dict) -> bool:
     """Whether replay reads ``record``: a mark, or a message whose role a
-    history holds, on SCHEMA_VERSION. A version bump should teach the readers
-    to upgrade an older record instead of skipping it; until then a load
-    counts what it skips, so none is dropped silently. Only these two kinds
-    are judged: the file also carries records from other writers, each
-    versioning itself independently."""
-    if type(version := record.get("version")) is not int or version != SCHEMA_VERSION:
+    history holds, on the current schema version."""
+    if not is_current(record):
         return False
     kind = record.get("kind")
     if kind != "message":
@@ -119,17 +125,17 @@ def _placed(record: dict, chat: str) -> dict:
     return record
 
 
-def _call_id(call: object) -> str | None:
+def call_id(call: object) -> str | None:
     """A tool call's id when it is a usable one (a non-empty string)."""
     cid = call.get("id") if isinstance(call, dict) else None
     return cid if isinstance(cid, str) and cid else None
 
 
-def _balanced(messages: list[dict]) -> int:
+def _balanced(messages: list[dict], at: int = 0) -> int:
     """How many messages at the front `balance_orphaned_tool_calls` leaves as
     they are, whatever follows them: each call with an id of its own, and its
-    result next in line."""
-    at, end = 0, len(messages)
+    result next in line. The first ``at`` are known to be."""
+    end = len(messages)
     while at < end:
         message = messages[at]
         role = message.get("role")
@@ -137,25 +143,32 @@ def _balanced(messages: list[dict]) -> int:
             break
         following = at + 1
         if role == "assistant" and isinstance(calls := message.get("tool_calls"), list):
-            ids = [_call_id(call) for call in calls]
-            results = messages[following:following + len(ids)]
-            if (None in ids or len(set(ids)) < len(ids)
-                    or [result.get("tool_call_id") for result in results if result.get("role") == "tool"] != ids):
-                break
-            following += len(ids)
+            for call in calls:
+                if ((asked := call_id(call)) is None or following == end
+                        or (result := messages[following]).get("role") != "tool" or result.get("tool_call_id") != asked):
+                    return at
+                following += 1
+            if len(calls) > 1 and len(set(map(call_id, calls))) < len(calls):
+                return at
         at = following
     return at
 
 
 def whole(messages: list[dict], start: int = 0) -> bool:
-    """Whether `balance_orphaned_tool_calls` leaves ``messages`` from ``start``
-    on as they are."""
+    """Whether `balance_orphaned_tool_calls` leaves ``messages`` as they are;
+    the first ``start`` were part of a history that is."""
+    # Whether the last calls among those have their results shows only here.
+    while start and messages[start - 1].get("role") == "tool":
+        start -= 1
+    start = max(0, start - 1)
+    if _balanced(messages, start) == len(messages):
+        return True
     rest = messages[start:]
     healed = balance_orphaned_tool_calls(rest)
     return len(healed) == len(rest) and all(a is b for a, b in zip(healed, rest))
 
 
-def balance_orphaned_tool_calls(messages: list[dict]) -> list[dict]:
+def balance_orphaned_tool_calls(messages: list[dict], healthy: int = 0) -> list[dict]:
     """``messages`` with every assistant ``tool_calls`` message followed by exactly one tool
     message per ``tool_call_id`` — a hard requirement of OpenAI-shape providers
     (DeepSeek rejects the whole request otherwise). A result found anywhere later
@@ -166,8 +179,9 @@ def balance_orphaned_tool_calls(messages: list[dict]) -> list[dict]:
     id already answered, a result with no call in front of it, and a tool call
     with no usable id are dropped: a cancelled turn can land the real result
     after the synthetic one, and the SDK refuses to send either shape. Replay
-    applies it to what it reads, the REPL to the live history before each turn."""
-    healthy = _balanced(messages)
+    applies it to what it reads, the REPL to the live history before each turn. The
+    first ``healthy`` messages are known to be so."""
+    healthy = _balanced(messages, healthy)
     kept, messages = messages[:healthy], messages[healthy:]
     results: dict[str, list[int]] = {}
     for position, message in enumerate(messages):
@@ -182,7 +196,7 @@ def balance_orphaned_tool_calls(messages: list[dict]) -> list[dict]:
             continue
         calls = message.get("tool_calls") if message.get("role") == "assistant" else None
         if isinstance(calls, list):
-            usable = [call for call in calls if _call_id(call)]
+            usable = [call for call in calls if call_id(call)]
             if len(usable) != len(calls):
                 message = ({key: value for key, value in message.items() if key != "tool_calls"}
                            if not usable else {**message, "tool_calls": usable})
@@ -190,7 +204,7 @@ def balance_orphaned_tool_calls(messages: list[dict]) -> list[dict]:
         healed.append(message)
         answered: set[str] = set()
         for call in calls or ():
-            cid = _call_id(call)
+            cid = call_id(call)
             if cid in answered:
                 continue
             for owner in results.get(cid, ()):
@@ -200,7 +214,7 @@ def balance_orphaned_tool_calls(messages: list[dict]) -> list[dict]:
                     healed.append(messages[owner])
                     break
         for call in calls or ():
-            cid = _call_id(call)
+            cid = call_id(call)
             if cid and cid not in answered:
                 function = call.get("function")
                 healed.append({
@@ -278,12 +292,15 @@ def load_replay_messages(memory_file: Path) -> list[dict]:
             return _Snapshot([], key, None, [])
         chat = _chat_prefix(memory_file)
         with loading.growing():
-            handed, start = session_text.handed_over(memory_file)
+            handed, skipped, start = session_text.handed_over(memory_file)
             records = [_placed(record, chat) for record in handed]
-            records += [record for _, record in _history_records(stream, start, chat)]
+            for _, record in _history_records(stream, start, chat):
+                if replays(record):
+                    records.append(record)
+                else:
+                    skipped += not is_current(record)
         revision = _revision(memory_file)
-    if skipped := sum([
-            type(version := record.get("version")) is not int or version != SCHEMA_VERSION for record in records]):
+    if skipped:
         output.notice(msgs.SESSION_RECORDS_SKIPPED, path=memory_file,
                   records=msgs.plural(skipped, "record"), version=SCHEMA_VERSION)
     messages, _ = _replay(records)
@@ -376,11 +393,11 @@ def tool_call_ids(message: dict) -> list[str]:
     calls = message.get("tool_calls")
     if not isinstance(calls, list):
         return []
-    return [cid for cid in (_call_id(call) for call in calls) if cid]
+    return [cid for cid in (call_id(call) for call in calls) if cid]
 
 
 def _replay(records: list[dict]) -> tuple[list[dict], list[dict]]:
-    """The history a whole file's message and mark ``records`` add up to, and
+    """The history a whole file's ``records`` that `replays` add up to, and
     the messages its rollbacks and the undoing of repeated runs took out.
 
     An epoch is the stretch of records between two marks that rewrite the
@@ -433,8 +450,9 @@ def retained_messages(memory_file: Path) -> list[dict]:
     return [message for number, message in enumerate(messages) if number not in gone]
 
 
-def rewrite_history(history: list[dict], marker: object) -> list[dict] | None:
+def rewrite_history(history: list[dict], marker: object, healthy: int = 0) -> list[dict] | None:
     """Rewrite ``history`` in place as the mark ``marker`` rewrites a session's history.
+    Its first ``healthy`` messages are known to be `whole`.
 
     A session_reset empties it. An agent mark (`agent_marks`) keeps every
     message without its signed reasoning, which was produced with another
@@ -473,9 +491,11 @@ def rewrite_history(history: list[dict], marker: object) -> list[dict] | None:
         keep_from = data.get("keep_from", 1 << 62)
         if type(keep_from) is not int:
             return None
-    healed = balance_orphaned_tool_calls(history)
-    kept = {id(message) for message in healed}
-    taken_out = [message for message in history if id(message) not in kept]
+    healed = balance_orphaned_tool_calls(history, healthy)
+    taken_out = []
+    if len(healed) != len(history) or any(map(operator.is_not, healed, history)):
+        kept = {id(message) for message in healed}
+        taken_out = [message for message in history if id(message) not in kept]
     if data is None:
         history[:] = healed[:keep]
         return taken_out + healed[keep:]
@@ -489,7 +509,7 @@ def rewrite_history(history: list[dict], marker: object) -> list[dict] | None:
 
 def _apply(records: list[dict], base: list[dict], *,
            undo_epochs: frozenset[int] = frozenset()) -> tuple[list[dict], frozenset[int], list[dict]]:
-    """The history the message and mark ``records`` make of the history
+    """The history the ``records`` that `replays` make of the `whole` history
     ``base``, unhealed, the epochs whose message records repeat a tool-call
     id, and the messages taken out (`_replay`). Runs the old writer appended
     twice are undone in ``undo_epochs`` only."""
@@ -499,14 +519,14 @@ def _apply(records: list[dict], base: list[dict], *,
     undo = _Reappends(messages, taken_out) if epoch in undo_epochs else None
     call_ids: set[str] = set()
     repeated: set[int] = set()
+    healthy = len(base)
     for record in records:
-        if not replays(record):
-            continue
         if record["kind"] == "mark":
             if undo is not None:
                 undo.finish()
-            dropped = rewrite_history(messages, record.get("marker"))
+            dropped = rewrite_history(messages, record.get("marker"), healthy)
             if dropped is not None:
+                healthy = 0
                 taken_out += dropped
                 epoch += 1
                 undo = _Reappends(messages, taken_out) if epoch in undo_epochs else None
@@ -612,7 +632,7 @@ def persist_messages(memory_file: Path, messages: list[dict], stamp: dict | None
             if common < len(saved):
                 records.append(_mark_record(_rollback_marker(common)))
             records += [_message_record(message, stamp) for message in history[common:]]
-            unchecked = 0 if common < len(saved) else min(unchecked, common)
+            unchecked = min(unchecked, common)
             saved = history
         if records:
             _append(memory_file, records)
@@ -648,7 +668,7 @@ def persist_compaction(memory_file: Path, messages: list[dict], marker: str, sta
         as_saved = messages
         changed = [(old, new) for old, new in zip(saved, messages) if old is not new]
         if (changed and len(saved) <= len(messages) and all(_cleared(old, new) for old, new in changed)
-                and whole(messages)):
+                and whole(messages, len(saved))):
             as_saved = messages.copy()
             as_saved[:len(saved)] = saved
         persist_messages(memory_file, as_saved, stamp, refresh_text=False)
@@ -678,12 +698,14 @@ def _on_disk(memory_file: Path, stream: IO[bytes] | None, messages: list[dict]) 
     for end, record in _history_records(stream, seen if since else 0, _chat_prefix(memory_file)):
         if live is not None and end > seen and _changes_history(record) and record.get("id") not in own:
             raise OSError(errno.ESTALE, "session changed; reload before saving", str(memory_file))
-        records.append(record)
+        if replays(record) and _changes_history(record):
+            records.append(record)
     if not since:
         return _replay(records)[0]
     if not records:
         return live.saved
-    return balance_orphaned_tool_calls(_apply(records, live.saved)[0])
+    grown = all(record["kind"] == "message" for record in records)
+    return balance_orphaned_tool_calls(_apply(records, live.saved)[0], len(live.saved) if grown else 0)
 
 
 def append_mark(memory_file: Path, marker: str, *, sync: bool = True) -> None:

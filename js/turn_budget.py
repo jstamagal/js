@@ -157,7 +157,7 @@ class _Check:
     phase: str
     force: bool
     trigger: dict
-    # How far the request was over the input limit, and its history then.
+    # How far a request with this history is over the input limit.
     excess: int
     history: list[dict]
     changed: bool = False
@@ -321,8 +321,15 @@ class TurnBudget:
         compaction.history_rewritten(self._context)
 
     def _over_budget(self, check: _Check) -> bool:
-        """Whether the history as it is now is still over the input limit."""
-        return check.excess > self._tokens.estimate(check.history) - self._tokens.estimate(self._convo.messages)
+        """Whether the history as it is now is still over the input limit;
+        ``check`` then holds what it is over and that history."""
+        before, now = check.history, self._convo.messages
+        if len(before) == len(now):
+            changed = [(old, new) for old, new in zip(before, now) if old is not new]
+            before, now = [old for old, _ in changed], [new for _, new in changed]
+        check.excess -= self._tokens.estimate(before) - self._tokens.estimate(now)
+        check.history = list(self._convo.messages)
+        return check.excess > 0
 
     def _clear(self, check: _Check) -> bool:
         """Clear old tool-result bodies; True when that brought the request

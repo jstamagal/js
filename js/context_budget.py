@@ -10,6 +10,7 @@ summary's savings and an attachment's room all count with it.
 from __future__ import annotations
 
 import contextlib
+import functools
 import json
 import math
 import re
@@ -106,19 +107,28 @@ _ESTIMATED_LOCK = threading.Lock()
 
 
 def _tokens(text: Any, ratio: float) -> int:
-    if not text and (text is None or text == ""):
-        return 0
     if type(text) is not str:
-        text = str(text)
-    key = hash(text), len(text), ratio
-    found = _ESTIMATED.get(key)
+        text = "" if text is None else str(text)
+    size = len(text)
+    if text.isidentifier() and text.isascii():
+        # One word (a role, a call's id, a tool's name): quicker counted than looked up.
+        return math.ceil(size / (ratio if ratio < 6 else 6))
+    if not size:
+        return 0
+    found = _ESTIMATED.get(key := (hash(text), size, ratio))
     if found is None:
-        found = _count_str(text, ratio) if text else 0
+        found = _count_str(text, ratio)
         with _ESTIMATED_LOCK:
             if len(_ESTIMATED) >= _ESTIMATED_MAX:
                 del _ESTIMATED[next(iter(_ESTIMATED))]
             _ESTIMATED[key] = found
     return found
+
+
+@functools.lru_cache(maxsize=256)
+def _name_tokens(name: Any, ratio: float) -> int:
+    """`_tokens` of a role or a tool's name, of which a chat has a few."""
+    return _tokens(name, ratio)
 
 
 def _ascii_tokens(s: str) -> int:
@@ -191,7 +201,7 @@ def estimate_message_tokens(message: dict, *, chars_per_token: float = 4.0) -> i
     get = message.get
     role = str(get("role", ""))
     content = get("content", "")
-    total = 4 + _tokens(role, ratio)
+    total = 4 + _name_tokens(role, ratio)
     if isinstance(content, (list, tuple)):
         total += sum(_part_tokens(part, ratio) for part in content)
     else:
@@ -214,10 +224,10 @@ def estimate_message_tokens(message: dict, *, chars_per_token: float = 4.0) -> i
             if narrates(part["provider_metadata"]):
                 total += _tokens(part.get("text", ""), ratio)
     if role == "tool":
-        total += _tokens(get("tool_call_id", ""), ratio) + _tokens(get("name", ""), ratio)
+        total += _tokens(get("tool_call_id", ""), ratio) + _name_tokens(str(get("name", "")), ratio)
     for call in get("tool_calls") or ():
         fn = call.get("function", {}) if isinstance(call, dict) else {}
-        total += (8 + _tokens(call.get("id", ""), ratio) + _tokens(fn.get("name", ""), ratio)
+        total += (8 + _tokens(call.get("id", ""), ratio) + _name_tokens(str(fn.get("name", "")), ratio)
                   + _tokens(fn.get("arguments", ""), ratio))
     return total
 

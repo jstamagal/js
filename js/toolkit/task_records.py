@@ -26,7 +26,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from .. import messages as msgs, paths, resume_view, session_store, snippets
+from .. import messages as msgs, paths, resume_view, session_store, session_text, snippets
 from .task_jobs import task_label
 
 if TYPE_CHECKING:
@@ -64,23 +64,6 @@ class Interrupted:
     @property
     def job_id(self) -> str:
         return self.handle.partition(".")[0]
-
-
-def _records(session_file: Path):
-    try:
-        with open(session_file, encoding="utf-8", errors="replace") as stream:
-            for line in stream:
-                # Only starts, task calls, their results and the reminders matter.
-                if '"task' not in line and "Background task" not in line and '"session_metadata"' not in line:
-                    continue
-                try:
-                    record = json.loads(line)
-                except ValueError:
-                    continue
-                if isinstance(record, dict):
-                    yield record
-    except OSError:
-        return
 
 
 class _Reader:
@@ -203,7 +186,7 @@ def interrupted(session_file: Path) -> list[Interrupted]:
     back and that were not run again since, oldest first; each with its own
     chat when it got one."""
     reader = _Reader()
-    for record in _records(session_file):
+    for record in session_text.current(session_file).tasks:
         kind = record.get("kind")
         if kind == session_store.START_KIND:
             reader.run += 1
