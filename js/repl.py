@@ -473,8 +473,12 @@ class Turns:
         self._stopped = None
         prompt = _Prompt(line, steers=self.sup.turn_active() and _steer_mode(self.state) == "now")
         self._add(prompt)
-        if prompt in self.waiting and not prompt.steers:
-            msgs.say(msgs.QUEUED, ahead=self.waiting.index(prompt) + self.sup.turn_active())
+        if not prompt.steers:
+            self._say_queued(prompt)
+
+    def _say_queued(self, item: _Prompt | _Work) -> None:
+        if item in self.waiting:
+            msgs.say(msgs.QUEUED, ahead=self.waiting.index(item) + self.sup.turn_active())
 
     def run_command(self, slow: Coroutine, *, main: bool, line: str = "") -> None:
         """Run the slow part of a command sent in the caller's context."""
@@ -506,12 +510,17 @@ class Turns:
 
     def rewind(self, back: int | None, *, typed: bool) -> None:
         """`conversation.rewind` of the main chat, once the turn that runs has
-        ended: before the lines that wait, which are no part of what an `on`
-        handler rewinds. What was ``typed`` gets the message back in the
-        input line."""
-        ahead = itertools.takewhile(lambda item: isinstance(item, _Work) and item.label == "rewind", self.waiting)
-        self.waiting.insert(sum(1 for _ in ahead), _Work(functools.partial(self._rewind, back, typed), "rewind"))
+        ended. A ``typed`` one keeps its place among what was sent, a /compact
+        that runs before it, and puts the message back in the input line. An
+        `on` handler's goes before the lines that wait, which are no part of
+        what it rewinds."""
+        work = _Work(functools.partial(self._rewind, back, typed), "rewind")
+        ahead = self.waiting if typed else itertools.takewhile(
+            lambda item: isinstance(item, _Command) or isinstance(item, _Work) and item.label == "rewind", self.waiting)
+        self.waiting.insert(sum(1 for _ in ahead), work)
         self.advance()
+        if typed:
+            self._say_queued(work)
 
     async def _rewind(self, back: int | None, typed: bool) -> None:
         state, failed = self.state, self._failed

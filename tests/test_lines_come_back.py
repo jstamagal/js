@@ -248,6 +248,30 @@ def test_a_rewound_message_comes_back_as_it_was_typed(monkeypatch, cfg, tmp_path
     assert sent_in(-1) == sent_in({1: 2, 2: 0}[back])
 
 
+def test_a_rewind_waits_for_the_compaction_sent_before_it(monkeypatch, cfg):
+    turn, summarize, held = Turn(monkeypatch), asyncio.Event(), []
+    turn.answer = True
+    turn.release.set()
+
+    async def compact(cfg, system, messages, **options):
+        before = list(messages)
+        await summarize.wait()
+        held.append(messages == before)
+
+    monkeypatch.setattr(repl.conversation, "compact_and_say", compact)
+
+    async def script(live):
+        await live.enter("go")
+        live._pipe.send_text("/compact\r/rewind\r")
+        await until(lambda: len(live.session.turns.waiting) == 2, "/rewind to wait")
+        summarize.set()
+        await until(lambda: input_of(live).text == "go", "the message to come back")
+        input_of(live).reset()
+
+    assert run_on_screen(monkeypatch, cfg, script).messages == []
+    assert held == [True]
+
+
 @pytest.mark.parametrize("tools", [False, True])
 def test_a_handler_rewinds_the_turn_that_failed_and_not_the_line_that_waits(monkeypatch, cfg, tools):
     asked, sessions = [], []
