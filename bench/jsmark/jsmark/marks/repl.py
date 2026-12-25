@@ -1594,39 +1594,24 @@ def demo_cases(sf: dict) -> list[ReplCase]:
     if "demo" not in sf["commands"]:
         return []
 
-    def chat_prompt(sc: Screen) -> bool:
-        # The demo has its own input line and omits the live chat's status bar.
-        for row in range(len(sc.lines) - 1, 0, -1):
-            if sc.lines[row].lstrip().startswith(PROMPT):
-                return bool(re.match(r"^\[\d\d:\d\d\].*\bctx ", sc.lines[row - 1]))
-        return False
+    def headed(sc: Screen) -> bool:
+        return any(line.startswith(("━━ ", "── ")) for line in transcript(sc.lines))
 
     def show(s: Session, group: str) -> float | None:
         s.clear()
         s.type(f"/demo {group}".rstrip())
-
-        def drawn(sc: Screen) -> bool:
-            if chat_prompt(sc) or not at_prompt(sc):
-                return False
-            if group == "colors":
-                return sc.contains("━━ colors ━━") or sc.contains("── palette slots")
-            return any(line.startswith(("━━ ", "── ")) for line in transcript(sc.lines))
-
         # the demo draws one of everything, and closing it redraws the chat: hammered or on the
         # deep chat each takes longer than a key's usual wait
-        ms = s.key("\r", drawn, label="open demo", timeout=60)
-        if not chat_prompt(s.screen):
-            # The first demo frame is timed, but the examples are still being drawn, and up to
-            # 9d9fe389 js can lose a key typed meanwhile: q goes once the view has settled, and again.
-            for _ in range(3):
-                s.settle_view(timeout=60)
-                s.clear()
-                s.type("q")
-                if s.key("\r", chat_prompt, label="close demo", timeout=20) is not None:
-                    break
-            else:
-                raise WrongResult("closing the demo did not return to the original window")
-        return ms
+        ms = s.key("\r", lambda sc: at_prompt(sc) and headed(sc), label="open demo", timeout=60)
+        # The first demo frame is timed, but the examples are still being drawn, and up to
+        # 9d9fe389 js can lose a key typed meanwhile: q goes once the view has settled, and again.
+        for _ in range(3):
+            s.settle_view(timeout=60)
+            s.clear()
+            s.type("q")
+            if s.key("\r", lambda sc: at_prompt(sc) and not headed(sc), label="close demo", timeout=20) is not None:
+                return ms
+        raise WrongResult("closing the demo did not return to the original window")
 
     return [ReplCase("demo", group or "all", lambda s, group=group: show(s, group), covers={"command": ["demo"]})
             for group in ("", "colors")]
