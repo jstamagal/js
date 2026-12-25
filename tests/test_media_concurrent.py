@@ -90,3 +90,19 @@ def test_a_chat_puts_back_a_shared_image_the_cache_lost(tmp_path):
     memory.load_replay_messages(session)
 
     assert media.load(part) == b"\x89PNG kept"
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can list an unreadable directory")
+def test_a_chat_whose_images_folder_cannot_be_read_still_opens(tmp_path):
+    from js import memory, paths, session_store
+
+    part = media.store(b"\x89PNG locked", "image/png")
+    session = session_store.claim(paths.sessions_root() / "-proj", "repl")
+    memory.append_message(session, {"role": "user", "content": "look", media.MEDIA_KEY: [part]})
+    images = paths.image_path(session.parent, part["sha256"]).parent
+    images.chmod(0)
+    try:
+        assert [message["content"] for message in memory.load_replay_messages(session)] == ["look"]
+        assert media.load(part) == b"\x89PNG locked"
+    finally:
+        images.chmod(0o700)

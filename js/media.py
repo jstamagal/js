@@ -79,7 +79,11 @@ def adopt(chat: Path) -> None:
     """Read the images of ``chat`` from its own copies from now on, and link
     those the shared store lacks back into it."""
     images = Path(chat) / paths.IMAGES_DIR
-    for digest in filter(_DIGEST.fullmatch, os.listdir(images) if images.is_dir() else ()):
+    try:
+        names = os.listdir(images)
+    except OSError:
+        return
+    for digest in filter(_DIGEST.fullmatch, names):
         _known.setdefault(digest, set()).add(f"{images}/{digest}")
         shared = paths.shared_image_path(digest)
         if not shared.exists():
