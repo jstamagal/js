@@ -833,7 +833,8 @@ takes about half a minute once and says so.
 ## The `session.txt` Transcript
 
 Every write to a chat's `session.jsonl` brings the `session.txt` beside it up to date, except
-the saves after each tool batch inside a turn: the turn's end catches those up.
+the note that an old chat was opened again and the saves after each tool batch inside a turn: the
+next message and the turn's end catch those up.
 
 ```text
 agent: defaultagent   dir: /home/me/js   mode: repl
