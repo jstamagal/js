@@ -72,7 +72,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **`terminal_session` and `terminal_snapshot` are now one tool, `ptyd`**: change them in your agent.yaml files.
   - With an MCP server called `ptyd`, `ptyd` in a tool list now means js's own tool; the server is `ptyd__*` there.
   - Its screenshots are beside the session's recording, so two agents' sessions of one name no longer share files.
-  - `/jobs` lists the programs in the agent's terminals, `/cancel NAME` stops one, and `/new` ends them.
+  - `/jobs` lists the programs in the agent's terminals, and `/cancel NAME` stops one.
   - What is wrong in an agent's tool list is said in the window too; its screen covered that before.
 - With no model set, js says so as it starts, and how to pick one.
 - The login screen keeps a finished model list that came while another tab was open.
