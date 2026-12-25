@@ -204,6 +204,8 @@ def load_skill(
     metadata = catalog.get(name)
     if metadata is None or not (metadata.model_invocable or user):
         return None
+    # Raises when the file was changed since and its header no longer reads.
+    _indexed(metadata.path, metadata.source)
     text = jail.named(metadata.path).read_text(encoding="utf-8", errors="replace")
     _, body = _split_frontmatter(text)
     activation = ToolActivationResult()
