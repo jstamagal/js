@@ -12,7 +12,7 @@ import pytest
 from PIL import Image
 from turn_driver import config, reply
 
-from js import capped_process, paths, runtime
+from js import capped_process, paths, runtime, tool_binaries
 from js.toolkit import browser as browser_module, terminal
 from js.toolkit.browser import browser_probe
 from js.toolkit.core import ToolContext
@@ -206,11 +206,10 @@ def test_terminal_replacement_keeps_running_session_when_spawn_fails(tmp_path):
 
 
 def test_a_missing_engine_names_the_command_that_builds_it(tmp_path, monkeypatch):
-    monkeypatch.setattr(terminal, "engine_path", lambda: tmp_path / "js-term")
+    monkeypatch.setattr(tool_binaries, "TOOLS_DIR", tmp_path)
     result = terminal_session(action="start", command="true", context=ToolContext(cwd=tmp_path))
     assert result.startswith("ERROR:")
-    assert str(tmp_path / "js-term") in result
-    assert "just install" in result
+    assert "js-term" in result and "just install" in result
 
 
 def test_terminal_snapshot_output_is_not_credited_to_later_input(tmp_path):

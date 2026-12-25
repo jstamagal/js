@@ -80,7 +80,7 @@ def test_logins_json_empty_store(tmp_logins_dir):
 
 def test_logins_json_hides_credentials_when_paranoid_mode_is_on(tmp_logins_dir, capsys):
     logins.save_login(logins.Login(
-        provider_id="private-proxy", provider_api_key="key-secret",
+        provider_id="private-proxy", provider_api_key="sk-proxy-key-secret-0123",
         provider_headers={"Authorization": "Bearer header-secret"},
     ))
 
@@ -92,6 +92,19 @@ def test_logins_json_hides_credentials_when_paranoid_mode_is_on(tmp_logins_dir, 
     assert all(secret not in json.dumps(rows) for secret in (
         "key-secret", "header-secret",
     ))
+
+
+def test_auth_list_json_never_prints_a_whole_key_or_header(tmp_logins_dir, capsys):
+    logins.save_login(logins.Login(
+        provider_id="private-proxy", provider_api_key="sk-proxy-key-secret-0123",
+        provider_headers={"Authorization": "Bearer header-secret"},
+    ))
+
+    assert cli.main(["auth", "list", "--json"]) == 0
+    [row] = _stdout_json(capsys)
+
+    assert row["provider_id"] == "private-proxy" and row["has_api_key"] is True
+    assert "key-secret" not in json.dumps(row) and "header-secret" not in json.dumps(row)
 
 
 def test_logins_json_shows_a_key_link_not_the_key_it_reads(tmp_logins_dir):

@@ -1,4 +1,4 @@
-"""Path-scoped skills: frontmatter ``paths:`` offers a skill when read, patch or
+"""Path-scoped skills: frontmatter ``paths:`` offers a skill when read, edit or
 write first touches a matching file, once per session."""
 
 import json
@@ -10,10 +10,10 @@ import pytest
 from turn_driver import config, one_turn, reply
 
 from js import memory, runtime, skills as skills_mod
-from js.toolkit import ToolContext, fs
+from js.toolkit import ToolContext
 from js.toolkit.registry import build_default_registry
 
-SELECTION = ['read:eager', 'write:eager', 'patch:eager', 'skill:lazy']
+SELECTION = ['read:eager', 'write:eager', 'edit:eager', 'skill:lazy']
 
 
 def _skill(root: Path, name: str, frontmatter: str) -> Path:
@@ -107,11 +107,11 @@ def test_paths_frontmatter_of_the_wrong_type_skips_the_skill(project):
 
 def test_first_matching_touch_offers_the_skill_once(project, monkeypatch):
     results = _turn(project, monkeypatch, config(project), [
-        ('read', {'file_path': 'notes.py'}),
-        ('read', {'file_path': 'src/main.rs'}),
-        ('read', {'file_path': str(project / 'src' / 'lib.rs')}),
-        ('patch', {'file_path': 'src/main.rs', 'old_string': 'main', 'new_string': 'start'}),
-        ('write', {'file_path': 'src/new.rs', 'content': 'fn g() {}\n'}),
+        ('read', {'path': 'notes.py'}),
+        ('read', {'path': 'src/main.rs'}),
+        ('read', {'path': str(project / 'src' / 'lib.rs')}),
+        ('edit', {'path': 'src/main.rs', 'edits': [{'oldText': 'main', 'newText': 'start'}]}),
+        ('write', {'path': 'src/new.rs', 'content': 'fn g() {}\n'}),
     ])
     assert _reminders(results[:1]) == []
     offered = _reminders(results[1:2])
@@ -126,20 +126,16 @@ def test_first_matching_touch_offers_the_skill_once(project, monkeypatch):
 
 def test_a_write_as_first_touch_offers_the_skill(project, monkeypatch):
     results = _turn(project, monkeypatch, config(project), [
-        ('write', {'file_path': 'src/fresh.rs', 'content': 'fn h() {}\n'}),
+        ('write', {'path': 'src/fresh.rs', 'content': 'fn h() {}\n'}),
     ])
     offered = _reminders(results)
     assert len(offered) == 1 and 'rust-style' in offered[0]
 
 
-def test_a_patch_as_first_touch_offers_the_skill(project, monkeypatch):
-    # patch needs a prior read; a direct read outside any turn gives it one
-    # without touching the session's record.
-    context = ToolContext(cwd=project)
-    fs.fs_read(file_path='src/main.rs', context=context)
+def test_an_edit_as_first_touch_offers_the_skill(project, monkeypatch):
     results = _turn(project, monkeypatch, config(project), [
-        ('patch', {'file_path': 'src/main.rs', 'old_string': 'main', 'new_string': 'start'}),
-    ], context)
+        ('edit', {'path': 'src/main.rs', 'edits': [{'oldText': 'main', 'newText': 'start'}]}),
+    ])
     assert not results[0].startswith('ERROR')
     offered = _reminders(results)
     assert len(offered) == 1 and 'rust-style' in offered[0]
@@ -147,22 +143,22 @@ def test_a_patch_as_first_touch_offers_the_skill(project, monkeypatch):
 
 def test_offer_is_once_per_session_across_turns_and_resume(project, monkeypatch):
     cfg = config(project)
-    first = _turn(project, monkeypatch, cfg, [('read', {'file_path': 'src/main.rs'})])
+    first = _turn(project, monkeypatch, cfg, [('read', {'path': 'src/main.rs'})])
     assert len(_reminders(first)) == 1
     # A later turn in a fresh ToolContext, as a resumed process has, keeps the
     # session's record.
-    again = _turn(project, monkeypatch, cfg, [('read', {'file_path': 'src/lib.rs'})])
+    again = _turn(project, monkeypatch, cfg, [('read', {'path': 'src/lib.rs'})])
     assert _reminders(again) == []
     # A reset starts a new conversation, which has not seen the offer.
     memory.append_mark(cfg.session_file, 'session_reset')
-    after_reset = _turn(project, monkeypatch, cfg, [('read', {'file_path': 'src/lib.rs'})])
+    after_reset = _turn(project, monkeypatch, cfg, [('read', {'path': 'src/lib.rs'})])
     assert len(_reminders(after_reset)) == 1
 
 
 def test_a_loaded_skill_is_not_offered(project, monkeypatch):
     results = _turn(project, monkeypatch, config(project), [
         ('tool_discovery', {'load': 'skill:rust-style'}),
-        ('read', {'file_path': 'src/main.rs'}),
+        ('read', {'path': 'src/main.rs'}),
     ])
     assert 'Body of rust-style' in results[0]
     assert _reminders(results) == []
@@ -171,7 +167,7 @@ def test_a_loaded_skill_is_not_offered(project, monkeypatch):
 def test_a_skill_loaded_with_the_skill_tool_is_not_offered(project, monkeypatch):
     results = _turn(project, monkeypatch, config(project), [
         ('skill', {'name': 'rust-style'}),
-        ('read', {'file_path': 'src/main.rs'}),
+        ('read', {'path': 'src/main.rs'}),
     ], selection=['read:eager', 'skill:eager'])
     assert 'Body of rust-style' in results[0]
     assert _reminders(results) == []
@@ -180,27 +176,26 @@ def test_a_skill_loaded_with_the_skill_tool_is_not_offered(project, monkeypatch)
 def test_a_skill_the_user_loaded_with_slash_skill_is_not_offered(project, monkeypatch):
     prompt = skills_mod.expand_user_invocation(skills_mod.discover_skills(project), '/skill rust-style fix it')
     cfg = config(project)
-    results = _turn(project, monkeypatch, cfg, [('read', {'file_path': 'src/main.rs'})], prompt=prompt)
+    results = _turn(project, monkeypatch, cfg, [('read', {'path': 'src/main.rs'})], prompt=prompt)
     assert _reminders(results) == []
     # The record outlives the turn that carried the skill.
-    again = _turn(project, monkeypatch, cfg, [('read', {'file_path': 'src/lib.rs'})])
+    again = _turn(project, monkeypatch, cfg, [('read', {'path': 'src/lib.rs'})])
     assert _reminders(again) == []
 
 
-def test_offer_survives_a_result_spilled_past_the_inline_cap(project, monkeypatch):
+def test_the_offer_stays_when_many_reads_share_a_turns_room(project, monkeypatch):
     (project / 'big.rs').write_text(('// ' + 'x' * 200 + '\n') * 1200)
     context = ToolContext(cwd=project)
-    context.max_tool_result_inline_bytes = 51200
-    results = _turn(project, monkeypatch, config(project), [('read', {'file_path': 'big.rs'})], context)
-    assert list(project.rglob('tool-results/result-*'))
+    results = _turn(project, monkeypatch, config(project, max_tool_results_per_turn_bytes=20_000), [('read', {'path': 'big.rs'})], context)
+    assert len(results[0].encode()) <= 20_000 and 'offset=' in results[0]
     offered = _reminders(results)
     assert len(offered) == 1 and 'rust-style' in offered[0]
 
 
 def test_failed_touch_offers_nothing(project, monkeypatch):
     results = _turn(project, monkeypatch, config(project), [
-        ('read', {'file_path': 'src/missing.rs'}),
-        ('read', {'file_path': 'src/main.rs'}),
+        ('read', {'path': 'src/missing.rs'}),
+        ('read', {'path': 'src/main.rs'}),
     ])
     assert results[0].startswith('ERROR')
     assert _reminders(results[:1]) == []
@@ -209,7 +204,7 @@ def test_failed_touch_offers_nothing(project, monkeypatch):
 
 def test_parallel_reads_in_one_batch_offer_once(project, monkeypatch):
     responses = iter([
-        reply(('a', 'read', '{"file_path":"src/main.rs"}'), ('b', 'read', '{"file_path":"src/lib.rs"}')),
+        reply(('a', 'read', '{"path":"src/main.rs"}'), ('b', 'read', '{"path":"src/lib.rs"}')),
         reply(text='done'),
     ])
     assert len(_reminders(_run(project, monkeypatch, config(project), responses))) == 1

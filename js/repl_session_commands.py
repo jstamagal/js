@@ -35,13 +35,14 @@ from . import (
     session_store,
     session_summary,
     setcmd,
+    skills,
     snippets,
     turn_surface,
     usage as usage_mod,
     usage_display,
 )
 from .config import Config
-from .repl_state import Outcome, ReplState
+from .repl_state import Outcome, ReplState, disabled_skills
 from .session_catalog import append_title, session_title
 from .subagent_windows import SubagentWindow
 from .toolkit import task_jobs
@@ -57,8 +58,12 @@ def cmd_say(arg: str, state: ReplState, cfg: Config, window: SubagentWindow | No
     if call is not None:
         state.events.spend(call.hook)
     if window is not None:
+        try:
+            sent = skills.user_message(arg, disabled_skills(state))
+        except skills.SkillInvocationError as error:
+            return msgs.of_error(error)
         print(display.user_line(arg), end="")
-        window.send(arg)
+        window.send(arg, sent)
     elif state.turns is None:
         state.to_say.append(arg)
     elif call is not None:

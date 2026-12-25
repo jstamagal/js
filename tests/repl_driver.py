@@ -18,6 +18,7 @@ import copy
 import inspect
 import sys
 import threading
+from concurrent.futures import Future
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -47,6 +48,7 @@ from js import (
     runtime,
     screen,
     screen_scrollback,
+    turn_dispatch,
 )
 from js.config import Config
 from js.repl_state import ReplState
@@ -445,6 +447,8 @@ def run_on_screen(monkeypatch, cfg, script, *, columns: int = 200, rows: int = 5
     """Run the REPL on its real screen, on a terminal ``columns`` by ``rows``
     that nothing reads, and ``await script(ReplScreen)`` once it is up; then
     Ctrl-D closes it. Returns the session's state."""
+    # Quitting sets it for the whole process, which goes on with the next test.
+    monkeypatch.setattr(turn_dispatch, "_ABANDON", Future())
     state, prompt_spec = repl_state(cfg, **state_kwargs)
     session = repl.Repl(cfg, state, history=history)
 

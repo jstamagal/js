@@ -148,9 +148,6 @@ class _Reader:
             self.jobs.append((worker.job_id, {worker.handle: worker}))
 
 
-_MESSAGE_TS = re.compile(r'"kind":\s*"message".*?"ts":\s*([0-9.]+)|"ts":\s*([0-9.]+).*?"kind":\s*"message"')
-
-
 def _starts(chat: Path, since: float, named: set[Path]) -> tuple[dict[Path, list[dict]], dict[Path, list[float]]]:
     """Each subagent chat of ``chat``, and each ``named``, written since
     ``since``, with its start records (their ``ts`` and ``job_id``),
@@ -170,18 +167,13 @@ def _starts(chat: Path, since: float, named: set[Path]) -> tuple[dict[Path, list
             continue
         starts = []
         written[folder] = []
-        with open(record, encoding="utf-8", errors="replace") as stream:
-            for line in stream:
-                if (message := _MESSAGE_TS.search(line)) is not None:
-                    written[folder].append(float(message[1] or message[2]))
+        with open(record, "rb") as stream:
+            for _, _, data in session_store.records(stream):
+                if data is None:
                     continue
-                if '"session_metadata"' not in line:
-                    continue
-                try:
-                    data = json.loads(line)
-                except ValueError:
-                    continue
-                if isinstance(data, dict) and data.get("kind") == session_store.START_KIND:
+                if data.get("kind") == "message":
+                    written[folder].append(float(data.get("ts") or 0))
+                elif data.get("kind") == session_store.START_KIND:
                     starts.append(data)
         found[folder] = sorted(starts, key=lambda start: float(start.get("ts") or 0))
     return found, written

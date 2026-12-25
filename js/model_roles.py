@@ -167,7 +167,9 @@ class Pick:
             return said.said(name=self.role, families=" or ".join(SHORT_NAMES[self.role]), unread=self.passed_over())
         if self.passed:
             return (msgs.ROLE_NOTHING_HERE if here else msgs.ROLE_NO_LOGIN).said(role=self.role, passed=self.passed_over())
-        return msgs.MODEL_NOT_SET.said() if self.role == DEFAULT else msgs.ROLE_NOT_SET.said(role=self.role)
+        if self.role != DEFAULT:
+            return msgs.ROLE_NOT_SET.said(role=self.role)
+        return (msgs.MODEL_NOT_PICKED if here else msgs.MODEL_NOT_SET).said()
 
     def passed_over(self) -> str:
         return reasons(self.passed)
@@ -383,6 +385,19 @@ def model_of(entry: str, login: str | None = None) -> str | None:
         if found := _newest((named,), models, least):
             return found[0]
     return None
+
+
+def placed(entry: str, lists: Mapping[str, Sequence[str]]) -> list[tuple[str, str]]:
+    """Each login of ``lists`` that lists the model ``entry`` names, and its id
+    there. An entry with no login in front is any login's."""
+    from . import providers
+
+    entry = model_of(entry) or entry
+    login, _, model = entry.partition("/")
+    # A login removed since it gave its list has no provider any more.
+    return [(name, entry if entry in models else model) for name, models in lists.items()
+            if entry in models or model in models and providers.normalize_provider_id(login) in (
+                name, getattr(providers.get_provider(name), "kind_id", None))]
 
 
 def short_models(name: str, lists: Mapping[str, Sequence[str]], login: str | None = None, *,

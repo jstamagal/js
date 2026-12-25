@@ -1043,7 +1043,7 @@ function drawAsks(list) {
         ? []
         : Object.keys(input).filter((name) =>
           made
-            ? !['file_path', 'path', 'content', 'old_string', 'new_string'].includes(name) &&
+            ? !['path', 'content', 'oldText', 'newText'].includes(name) &&
               !(name === 'edits' && input.edits.length === made && input.edits.every((e) => !e.replace_all))
             : name === 'command'
             ? what !== input.command

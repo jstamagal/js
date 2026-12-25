@@ -61,15 +61,24 @@ def _cmd_cd(arg: str, state: ReplState, cfg: Config) -> str | None:
     return None
 
 
+_JAIL_USAGE = "/jail add <path>[:ro|:rw] | drop <path>"
+
+
+def _bind(arg: str) -> _jail.Bind:
+    """The path, and its access, that `/jail add` and `/jail drop` name; a
+    relative one from the working directory. Raises ValueError."""
+    spec = arg.strip()
+    if spec and not spec.startswith(("/", "~")):
+        spec = str(runtime.T.STOCK_CONTEXT.cwd / spec)
+    return _jail.parse_bind(spec)
+
+
 def _jail_add(arg: str, state: ReplState, cfg: Config) -> str | None:
     jail = _jail.active()
     if jail is None:
         return msgs.NO_JAIL.said(verb="jail add")
-    spec = arg.strip()
-    if spec and not spec.startswith(("/", "~")):
-        spec = str(runtime.T.STOCK_CONTEXT.cwd / spec)
     try:
-        bind = _jail.parse_bind(spec)
+        bind = _bind(arg)
     except ValueError as exc:
         return msgs.ADD_BAD.said(error=exc)
     if not bind.path.exists():
@@ -87,8 +96,10 @@ def _jail_drop(arg: str, state: ReplState, cfg: Config) -> str | None:
     jail = _jail.active()
     if jail is None:
         return msgs.NO_JAIL.said(verb="jail drop")
-    raw = arg.strip()
-    path = Path(os.path.abspath(runtime.T.STOCK_CONTEXT.cwd / os.path.expanduser(raw)))
+    try:
+        path = _bind(arg).path
+    except ValueError:
+        return msgs.USAGE.said(usage=_JAIL_USAGE)
     if path.resolve() == jail.root:
         return msgs.DROP_ROOT.said(path=path)
     dropped = next((bind for bind in jail.added if bind.path == path), None)
@@ -111,7 +122,7 @@ def _cmd_jail(arg: str, state: ReplState, cfg: Config) -> str | None:
     if verb == "add":
         return _jail_add(rest, state, cfg)
     if verb != "drop":
-        return msgs.USAGE.said(usage="/jail add <path>[:ro|:rw] | drop <path>")
+        return msgs.USAGE.said(usage=_JAIL_USAGE)
     sup = supervisor.get_current()
     if sup is not None and sup.turn_active():
         return msgs.TURN_RUNNING.said(command="/jail drop")

@@ -141,14 +141,12 @@ def isolated_user_profile(monkeypatch, tmp_path):
     os.environ.update(environ)
 
 @pytest.fixture(scope="session", autouse=True)
-def sessions_binary():
-    """The `js-sessions` and `js-term` binaries (rust/): js lists, searches and
-    picks sessions through the one and runs terminal sessions on the other."""
-    from js import session_binary
-
+def rust_parts():
+    """What js runs and loads of rust/, built once per run into tools/bin,
+    which linked worktrees share. Workers that start together wait on cargo's
+    own build lock."""
     subprocess.run([str(ROOT / "scripts" / "rust-build.sh")], check=True, stdout=subprocess.DEVNULL,
                    env={**os.environ, "CARGO_BUILD_JOBS": str(parallel_workers())})
-    return session_binary.binary()
 
 
 @pytest.fixture(scope="session")
