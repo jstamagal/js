@@ -136,6 +136,7 @@ fn key_of(event: KeyEvent) -> Option<Key> {
     let control = event.modifiers.contains(KeyModifiers::CONTROL);
     Some(match event.code {
         KeyCode::Char('c') if control => Key::CtrlC,
+        KeyCode::Char('d') if control => Key::CtrlD,
         KeyCode::Char('u') if control => Key::CtrlU,
         KeyCode::Char('w') if control => Key::CtrlW,
         KeyCode::Char('h') if control => Key::Backspace,
@@ -279,12 +280,14 @@ pub fn run(
         }
         if reader.is_none() && catching_up.is_none() {
             reader = Some(Reader::start(home.clone())?);
-            prefetch = Some(start_prefetch(&home, &picker.root, Arc::clone(&picker.by_path)));
+            prefetch = (!picker.one_chat).then(|| start_prefetch(&home, &picker.root, Arc::clone(&picker.by_path)));
             continue;
         }
         let waiting = catching_up.is_some() || !picker.pending.is_empty();
         let wait = if waiting { Duration::from_millis(15) } else { Duration::from_secs(3600) };
+        let wait = picker.closing_for().map_or(wait, |left| wait.min(left));
         if !event::poll(wait).map_err(|e| e.to_string())? {
+            dirty = picker.stop_closing();
             continue;
         }
         match event::read().map_err(|e| e.to_string())? {

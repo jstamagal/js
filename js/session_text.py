@@ -118,6 +118,16 @@ def _day(ts: float | None) -> str:
     return datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M") if ts is not None else "-"
 
 
+def typed_text(message: dict) -> str | None:
+    """What the user wrote of ``message``, "" when that has no text (an
+    image); None for a message that js, an agent or the model wrote."""
+    if message.get("role") != "user" or history_record.author(message) is not None:
+        return None
+    text = _content_text(message.get("content"))
+    typed = "\n".join(_operator_lines(text.split("\n"))).strip()
+    return typed if typed or not text.strip() else None
+
+
 def _lines(text: str) -> list[str]:
     if "\r" in text:
         text = text.replace("\r\n", "\n").replace("\r", "\n")
@@ -545,6 +555,12 @@ class _Transcript:
     def written(self) -> int:
         """How many messages the user has written, steered ones included."""
         return sum(row.typed for row in self.rows())
+
+    def replayed(self) -> list[int]:
+        """The numbers of the messages the user wrote that are in the history
+        now: before a reset, a rollback or a compaction there are more."""
+        now = {light["_entry"] for light in self.replay if "_entry" in light}
+        return [row.number for row in self.rows() if row.typed and row.number in now]
 
     def prose(self) -> list[tuple[str, str]]:
         """What the user and the model wrote, as (role, text) in order: no

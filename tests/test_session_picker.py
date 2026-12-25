@@ -159,7 +159,7 @@ def test_b_lists_the_messages_and_enter_branches_at_the_highlighted_one(home):
     assert (found["action"], found["message"], found["message_id"]) == ("branch", first.number, first.id)
 
 
-@pytest.mark.parametrize("key", [b"q", b"\x1b", b"\x03"])
+@pytest.mark.parametrize("key", [b"q", b"\x1b", b"\x03\x03"])
 def test_q_esc_and_ctrl_c_close_with_no_choice(home, key):
     assert _pick(key) == {"action": "cancel"}
 
@@ -201,7 +201,7 @@ def test_js_session_resumes_the_session_picked_on_the_terminal(home, tmp_path):
         terminal.wait_for(FRAME_END, start=terminal.press(bytes([key])), raw=True)
     start = terminal.press(b"\r")
     terminal.wait_for(REPL_UP, start=start, raw=True)
-    terminal.press(b"\x04")
+    terminal.press(b"\x04\x04")
     assert terminal.finish() == 0
     resumed = _starts(home["zebra"])
     assert len(resumed) == 2 and resumed[1]["cwd"] == str((tmp_path / "proj" / "zebra").resolve())
@@ -217,7 +217,7 @@ def test_slash_session_in_the_repl_hands_over_the_terminal_and_switches(home, tm
     # js starts again in the chosen session, and its screen says so.
     said = max(msgs.RESUMED.text(messages="\0").split("\0"), key=len).strip()
     terminal.wait_for(said, start=start)
-    terminal.press(b"\x04")
+    terminal.press(b"\x04\x04")
     assert terminal.finish() == 0
     resumed = _starts(home["zebra"])
     assert len(resumed) == 2 and resumed[1]["agent"] == "defaultagent"
