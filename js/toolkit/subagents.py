@@ -632,7 +632,6 @@ async def _run_one_task_async(
             telemetry.sink = output.Unattended()
         telemetry.sink = output.followed(output.sink_of(telemetry))
         started = time.monotonic()
-        call_stats: list[dict] = []
         # Its answers to the turns before the one it ended on.
         answered: list[str] = []
         outcome = "error"
@@ -681,12 +680,12 @@ async def _run_one_task_async(
                 message = _noted(chat, prompt)
                 if call.sender != board.OWNER:
                     message["typed"] = None  # nothing the user wrote (`memory.user_wrote`)
-                await turn(message, call_stats=call_stats, **turn_kwargs)
+                await turn(message, **turn_kwargs)
                 # What was sent to it after its last tool call is its next
                 # turn; the answer it had given stays in its result.
                 while (came := await _next_message(worker, context)) is not None:
                     answered.append(chat.answer().strip())
-                    await turn(came, call_stats=call_stats, **turn_kwargs)
+                    await turn(came, **turn_kwargs)
             outcome = "ok"
         except snippets.SnippetError:
             raise
@@ -698,10 +697,9 @@ async def _run_one_task_async(
             outcome = "cancelled"
             raise
         finally:
+            used = worker.own_usage()
             end = output.event("subagent_end", **launch, outcome=outcome, elapsed_s=time.monotonic() - started,
-                               prompt_tokens=sum(int(stat.get("prompt_tokens") or 0) for stat in call_stats),
-                               output_tokens=sum(int(stat.get("output_tokens") or 0) for stat in call_stats),
-                               calls=len(call_stats))
+                               prompt_tokens=used.input_tokens, output_tokens=used.output_tokens)
             output.emit(end)
             close_child_tools(context)
             if window is not None:

@@ -181,7 +181,7 @@ def test_words_js_did_not_take_stand_in_the_box_again(tmp_path, monkeypatch, bro
         workspace = _workspace(tmp_path, monkeypatch, base_url)
         tab = browser.new_page()
         box = tab.locator("textarea[aria-label=Message]")
-        holds = "text => document.querySelector('textarea[aria-label=Message]').value === text"
+        holds = "text => document.querySelector('textarea[aria-label=Message]')?.value === text"
         with _web(workspace, monkeypatch) as (_, page):
             tab.goto(page.base)
             box.fill("hello")
@@ -192,11 +192,16 @@ def test_words_js_did_not_take_stand_in_the_box_again(tmp_path, monkeypatch, bro
         with _web(workspace, monkeypatch, page.base.rpartition(":")[2]):
             tab.wait_for_function(holds, arg="said while the server was away")
             [chat] = (each for each in session_store.project_folder(workspace).iterdir() if each.is_dir())
-            other = _hold(chat)
+            other, on_its_way = _hold(chat), []
             try:
-                box.press("Enter")
-                tab.get_by_text("on its way").wait_for(state="detached")
+                # js refuses the message once these words are typed, not before.
+                with tab.expect_request("**/say"):
+                    tab.route("**/say", lambda route: on_its_way.append(route))
+                    box.press("Enter")
                 box.type("and more")
+                for route in on_its_way:
+                    route.continue_()
+                tab.unroute("**/say")
                 tab.wait_for_function(holds, arg="said while the server was away\nand more")
             finally:
                 _release(other)
