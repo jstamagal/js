@@ -24,6 +24,9 @@ from .reasoning import narrates
 # of a word with any letter outside ASCII, two characters.
 _TOKENISH_RE = re.compile(r"\w{1,6}|[^\w\s]")
 _WORD_RE = re.compile(r"\w+")
+_NOT_ASCII = re.compile(r"[^\x00-\x7f]")
+# Each ASCII character as `_lexical` counts it: in a word, white space, or a token of its own.
+_KINDS = "".join("a" if chr(c).isalnum() or c == 95 else " " if chr(c).isspace() else "." for c in range(128)).ljust(256).encode()
 
 
 @dataclass(frozen=True)
@@ -120,12 +123,22 @@ def _tokens(text: Any, ratio: float) -> int:
 
 
 def _count_str(s: str, ratio: float) -> int:
-    lexical = len(_TOKENISH_RE.findall(s))
-    if not s.isascii():
-        for word in _WORD_RE.findall(s):
-            if not word.isascii():
-                lexical += math.ceil(len(word) / 2) - math.ceil(len(word) / 6)
-    return max(1, math.ceil(len(s) / ratio), lexical)
+    return max(1, math.ceil(len(s) / ratio), _lexical(s))
+
+
+def _lexical(s: str) -> int:
+    """The words of ``s``, a token for each six characters (two in a word that
+    is not ASCII), and its punctuation."""
+    ascii_ = s
+    for strange in set(_NOT_ASCII.findall(s)):
+        if strange.isalnum():
+            return len(_TOKENISH_RE.findall(s)) + sum(
+                math.ceil(len(word) / 2) - math.ceil(len(word) / 6) for word in _WORD_RE.findall(s) if not word.isascii())
+        ascii_ = ascii_.replace(strange, " " if strange.isspace() else ".")
+    # The same count as below a thirtieth of the work of the regexes: six
+    # letters are one mark, and so is what is left of a word.
+    kinds = b" " + ascii_.encode().translate(_KINDS).replace(b"aaaaaa", b".")
+    return sum(map(kinds.count, (b".", b" a", b".a")))
 
 
 def _jsonish(value: Any) -> str:

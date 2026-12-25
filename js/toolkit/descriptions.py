@@ -159,7 +159,8 @@ def _load_description(path: Path, flags: tuple[str, ...]) -> str:
         flag, body = m.group(1), m.group(2)
         return (body + "\n") if flag in active else ""
 
-    return _IF_BLOCK.sub(_resolve, text.split(_PARAMETERS, 1)[0]).strip()
+    text = text.split(_PARAMETERS, 1)[0]
+    return (_IF_BLOCK.sub(_resolve, text) if "<!--if:" in text else text).strip()
 
 
 @cache
@@ -226,9 +227,18 @@ def render_tool_name_sections(text: str, present: Iterable[str], *, tool: str = 
             keep = not keep
         return (body + "\n") if keep else ""
 
-    rendered = _NAME_BLOCK.sub(_resolve, text)
+    # `_NAME_BLOCK.sub`, looking only where a block opens: its regex starts
+    # with nothing the engine could search for.
+    kept, rendered, done, opens = [], [], 0, text.find("{{#")
+    while opens >= 0:
+        block = next(filter(None, (_NAME_BLOCK.match(text, start) for start in range(max(done, opens - 2), opens + 1))), None)
+        if block is not None:
+            kept.append(text[done:block.start()])
+            rendered += kept[-1], _resolve(block)
+            done = block.end()
+        opens = text.find("{{#", max(done, opens + 1))
     # A marker surviving where every BALANCED block (escaped ones still match the
     # block regex) has been stripped is a genuinely unpaired open/close tag.
-    if _STRAY_MARKER.search(_NAME_BLOCK.sub("", text)):
+    if _STRAY_MARKER.search("".join(kept) + text[done:]):
         _warn_once(msgs.DESCRIPTION_UNBALANCED.said(label=label))
-    return rendered.strip()
+    return ("".join(rendered) + text[done:]).strip()

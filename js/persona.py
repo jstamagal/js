@@ -645,9 +645,11 @@ def expand_agent_text(text: str, cfg, variables: dict[str, str] | None = None, *
         "JS_ROOT": str(paths.defaults_dir().parent),
         secret_patterns.ENV_VAR: lambda: str(secret_patterns.patterns_file()),
     }
-    with jailed_git.shell_prefix(Path.cwd()) if allow_code and "envctx" in text else contextlib.nullcontext() as prefix:
+    # envctx runs git in the working directory, if that or one above it has a `.git`.
+    here = Path.cwd()
+    git = allow_code and "envctx" in text and any(os.path.lexists(top / ".git") for top in (here, *here.parents))
+    with jailed_git.shell_prefix(here) if git else contextlib.nullcontext() as prefix:
         if prefix:
-            # envctx runs git in the working directory.
             given["JS_GIT_JAIL"] = prefix
         return expand_prompt(
             text,
