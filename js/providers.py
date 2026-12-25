@@ -13,6 +13,7 @@ import time
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from typing import Any
+from urllib.parse import parse_qsl
 
 import modelsdotdev
 
@@ -615,17 +616,25 @@ def provider_base_url(provider: ProviderDef, explicit: str | None, env: Mapping[
     return explicit or first_env(provider.base_url_env, env) or provider.default_base_url
 
 
+_SDK_API_KEY_ENV = {"openai": "OPENAI_API_KEY", "anthropic": "ANTHROPIC_API_KEY"}
+_SDK_BASE_URL = {"openai": "https://api.openai.com/v1", "anthropic": "https://api.anthropic.com"}
+
+
+def same_url(a: str | None, b: str | None) -> bool:
+    return (a or "").rstrip("/") == (b or "").rstrip("/")
+
+
+def at_home(provider: ProviderDef | None, base_url: str | None, own: str | None = None) -> bool:
+    """Whether ``base_url`` is ``own``, or with none the provider's default
+    endpoint. None is the endpoint the provider's SDK goes to by itself."""
+    sdk = provider.effective_sdk_provider_id if provider is not None else None
+    default = _SDK_BASE_URL.get(sdk) if provider is not None and _SDK_API_KEY_ENV.get(sdk) in provider.api_key_env else None
+    return same_url(base_url or default, own or (provider.default_base_url if provider is not None else None) or default)
+
+
 def is_custom_base_url(provider: ProviderDef | None, base_url: str | None) -> bool:
     """Whether an explicit endpoint differs from the provider's default."""
-    if not base_url:
-        return False
-    default = provider.default_base_url if provider is not None else None
-    if provider is not None and provider.id == "openai" and default is None:
-        default = "https://api.openai.com/v1"
-    return base_url.rstrip("/") != (default or "").rstrip("/")
-
-
-_SDK_API_KEY_ENV = {"openai": "OPENAI_API_KEY", "anthropic": "ANTHROPIC_API_KEY"}
+    return bool(base_url) and not at_home(provider, base_url)
 
 
 def sdk_api_key(sdk: str, provider: ProviderDef | None, api_key: str | None) -> str | None:
@@ -634,6 +643,18 @@ def sdk_api_key(sdk: str, provider: ProviderDef | None, api_key: str | None) -> 
     if env_name and (provider is None or env_name not in provider.api_key_env):
         return api_key or ""
     return api_key
+
+
+def sdk_provider(sdk: str, *, base_url: str | None, **settings: Any) -> Any:
+    """`ai.get_provider` with the query of ``base_url`` on every request: the
+    SDK would put a request's path after it."""
+    import ai
+
+    base, _mark, query = (base_url or "").partition("?")
+    provider = ai.get_provider(sdk, base_url=base or None, **settings)
+    if query and (client := getattr(provider, "sdk_client", None)) is not None:
+        client._custom_query = {**client._custom_query, **dict(parse_qsl(query, keep_blank_values=True))}
+    return provider
 
 
 def sdk_keyless_headers(sdk: str, configured_names: Iterable[str]) -> dict[str, Any]:

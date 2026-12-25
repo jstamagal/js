@@ -118,10 +118,11 @@ def _settled_as(state: ReplState, cfg: Config, agent: str) -> run_assembly.Settl
     now = state.config_for_turn(cfg)
     stamp, effort = M.config_stamp(now), run_assembly.stamped_effort(M.config_stamp(now))
     if not state.messages:
-        effort, first = None, now.asks[0]
-        if not (any(ask.source == routing.MODEL_FLAG for ask in state.loaded(cfg)[1:])
+        effort, (given, rest) = None, routing.of_settings(state.loaded(cfg))
+        if not (any(ask.source == routing.MODEL_FLAG for ask in rest)
                 or any(ask.model or ask.provider_id or ask.base_url for ask in state.typed)):
-            stamp, now = None, config.apply_route(now, routing.resolve((first,)), asks=(first,))
+            given = (replace(given[0], roles=now.asks[0].roles), *given[1:])
+            stamp, now = None, config.apply_route(now, routing.resolve(given), asks=given)
     now = login_defaults.for_turn(run_assembly.as_agent(replace(now, layer_agent={}, layer_agent_default={}), agent))
     return run_assembly.settle_for(run_assembly.REPL, now, resumed=run_assembly.Resume(
         stamp=stamp, layer={"EFFORT": effort} if effort else {}, left=cfg.agent_id))

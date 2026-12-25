@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import functools
 import json
+from pathlib import Path
 from typing import Any
 
 from .. import messages as msgs
@@ -163,7 +164,7 @@ def _charge(a: Any, ticks: int | None) -> None:
 
 def generate(context: ToolContext | None = None, **args: Any) -> str:
     assert context is not None
-    from .. import config, generate_cli, generate_http
+    from .. import config, generate_cli, generate_http, routing
 
     try:
         a = generate_cli.read_args(argv(args, context), _parser())
@@ -175,9 +176,11 @@ def generate(context: ToolContext | None = None, **args: Any) -> str:
         # be changed as a whole, and a file beside it may be written.
         a.base, a.say = context.resolve_path("."), lambda _line: None
         a.writable = lambda path: context.resolve_path(path, write=True)
-        values = getattr(context.config, "settings", None) or config.run_settings(context.cwd)
+        cfg = context.config
+        ran = ((cfg.settings, routing.asks_of(cfg)) if getattr(cfg, "settings", None)
+               else config.layered(config.config_files(Path(context.cwd))))
         with context.stoppable(a.network.abort):
-            done = generate_cli.run(a, values)
+            done = generate_cli.run(a, *ran)
         if (done.outputs or done.data is not None) and not a.list_voices:
             _charge(a, done.cost_ticks)
         return _report(done)

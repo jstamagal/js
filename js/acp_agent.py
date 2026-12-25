@@ -37,6 +37,7 @@ from . import (
     run_assembly,
     session_catalog,
     session_store,
+    setting_layers,
     settings,
 )
 from .acp_library import Connection, RequestError, build_agent_router, schema as acp, stdio_streams
@@ -215,7 +216,7 @@ class Agent:
     @contextmanager
     def _as_a_turn(self, cwd: Path):
         """What a turn in ``cwd`` finds: its directory, its `.env` files and js's options."""
-        previous, environ = paths.isolate_override(), dict(os.environ)
+        previous, environ, given = paths.isolate_override(), dict(os.environ), setting_layers.FROM_DOTENV
         paths.configure_isolate(self.isolate)
         try:
             with chdir(cwd), cli_options.invocation(self.run_options):
@@ -224,6 +225,7 @@ class Agent:
         finally:
             for name in os.environ.keys() - environ.keys():
                 del os.environ[name]
+            setting_layers.FROM_DOTENV = given
             paths.configure_isolate(previous)
 
     def _runs(self, chat: Path | None, picks: dict[str, str]) -> dict[str, str]:
@@ -235,8 +237,8 @@ class Agent:
         sources = cli.invocation_sources(self.args)
         try:
             if self.args.url:
-                endpoint = endpoint_uri.parse(self.args.url, settings=run_settings(sources=sources))
-                sources = replace(sources, extras=(*endpoint.as_settings(), *sources.extras), explicit_endpoint=True)
+                extras = endpoint_uri.as_extras(self.args.url, os.environ, sources.extras)
+                sources = replace(sources, extras=extras, explicit_endpoint=True)
             with cli_options.invocation(replace(self.run_options, agent=agent)):
                 cfg = (config.from_env(save_session=False, inherit_session=False, sources=sources, agent_id=agent)
                        if chat is None else

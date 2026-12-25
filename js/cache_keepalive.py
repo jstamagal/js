@@ -109,7 +109,7 @@ def not_replayable(request: ModelRequest) -> str | None:
     """Why ``request`` is not refreshed, or None when it is."""
     if "claude" not in request.model.lower():
         return msgs.KEEPALIVE_WHY_NOT_CLAUDE.words(model=request.model)
-    wire = routing.resolve_wire(request.provider_id, base_url=request.base_url, model_id=request.model)
+    wire = routing.resolve_wire(request.provider_id, base_url=request.base_url)
     if wire.anthropic and not _settings.knob(request.settings, "ANTHROPIC_PROMPT_CACHE"):
         return msgs.KEEPALIVE_WHY_CACHE_OFF.words()
     thinking = request_params.effective_extra_body(request.extra).get("thinking")

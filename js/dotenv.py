@@ -8,6 +8,7 @@ keys.
 
 Precedence: the real process environment always wins.  A `.env` only fills
 names that are unset, so `SERPER_API_KEY=x js ...` still beats the file.
+A `JS_API_KEY` goes in with the server it is for (`setting_layers.hand_on_key`).
 """
 
 from __future__ import annotations
@@ -18,7 +19,7 @@ import os
 import re
 from pathlib import Path
 
-from . import atomic, config, jail, paranoid, paths as _paths, settings as _settings
+from . import atomic, config, jail, paranoid, paths as _paths, setting_layers, settings as _settings
 
 FILENAME = ".env"
 
@@ -157,6 +158,9 @@ def load(cwd: Path | None = None, environ: dict[str, str] | None = None, *, sett
             settings = None
     env = os.environ if environ is None else environ
     applied: list[Path] = []
+    given: list[dict[str, str]] = []
+    # Started by js, the key can be the one its parent had from a file here.
+    inherited, key = "JS_MODE" in env, env.get(setting_layers.KEY_VARIABLE)
     for path in candidate_files(cwd, settings=settings)[jailed:]:
         try:
             text = path.read_text(encoding="utf-8", errors="replace")
@@ -166,8 +170,16 @@ def load(cwd: Path | None = None, environ: dict[str, str] | None = None, *, sett
         if not values:
             continue
         applied.append(path)
+        if key is not None and not (inherited and values.get(setting_layers.KEY_VARIABLE) == key):
+            values.pop(setting_layers.KEY_VARIABLE, None)
+        given.append(values)
         for name, value in values.items():
-            env.setdefault(name, value)
+            if name != setting_layers.KEY_VARIABLE:
+                env.setdefault(name, value)
+    if env is os.environ:
+        setting_layers.FROM_DOTENV = given
+        if any(setting_layers.KEY_VARIABLE in values for values in given):
+            setting_layers.hand_on_key(config.config_files((cwd or Path.cwd()).resolve(strict=False), config.invocation()))
     return applied
 
 

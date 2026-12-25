@@ -18,7 +18,6 @@ from dataclasses import asdict, dataclass, field, fields, replace
 from pathlib import Path
 from typing import Any
 
-import ai
 import tomli_w
 from ai.providers.openai import errors as openai_errors
 from ai.providers.openai.provider import OpenAICompatibleProvider
@@ -354,12 +353,11 @@ def _read_store(*, strict: bool = False) -> _Store:
     raises for the last two instead: rewriting a file that could not be read
     would drop every login in it."""
     global _loaded
-    _loaded = _EMPTY_STORE
     path = _logins_path()
     try:
         ident = _file_ident(path)
         if ident is None:
-            return _loaded
+            return _EMPTY_STORE
         with path.open("rb") as f:
             tables = tomllib.load(f)
     except (OSError, ValueError) as exc:
@@ -367,9 +365,10 @@ def _read_store(*, strict: bool = False) -> _Store:
             raise LoginsCorruptError(
                 msgs.LOGIN_STORE_EXISTS_BUT_FAILED_TO_PARSE_AS_TOML.format(path=path, exc=exc)) from exc
         _tell_once(str(path), exc, msgs.LOGINS_UNREADABLE, path=path)
-        return _loaded
-    _loaded = _parse_store(ident, tables)
-    return _loaded
+        return _EMPTY_STORE
+    # Other threads read `_loaded` at any time: it only ever holds a whole read.
+    store = _loaded = _parse_store(ident, tables)
+    return store
 
 
 def _current_store() -> _Store:
@@ -380,7 +379,8 @@ def _current_store() -> _Store:
         ident = None
     if ident is None:
         return _EMPTY_STORE
-    return _loaded if _loaded.ident == ident else _read_store()
+    held = _loaded
+    return held if held.ident == ident else _read_store()
 
 
 def _tell_once(which: str, exc: Exception, message: msgs.Message, **fields: Any) -> None:
@@ -688,18 +688,19 @@ async def fetch_models_with_metadata(login: Login) -> tuple[list[str], dict[str,
     # The shape selects a protocol for a new login. The login's own provider
     # determines which environment credentials the endpoint can use.
     api_key = providers.sdk_api_key(sdk, provider_def, login.provider_api_key)
-    provider = ai.get_provider(
-        sdk,
-        base_url=login.provider_base_url,
-        api_key=api_key,
-        headers=login.provider_headers or None,
-    )
+    provider = providers.sdk_provider(
+        sdk, base_url=login.provider_base_url, api_key=api_key, headers=login.provider_headers or None)
     metadata: dict[str, ModelCacheMetadata] = {}
     # No client-side allowlist: the live API list is the source of truth, so the
     # login picker shows exactly what the endpoint serves (e.g. opencode-go's
     # glm-5.2) instead of a curated tuple that goes stale the moment a model ships.
     try:
         omissions = providers.sdk_keyless_headers(sdk, login.provider_headers) if api_key == "" else None
+        client = getattr(provider, "sdk_client", None)
+        if (http := getattr(client, "_client", None)) is not None:
+            from . import stream_transport
+
+            http.event_hooks["request"].append(stream_transport.stay_home(client.base_url))
         if isinstance(provider, OpenAICompatibleProvider):
             from openai import OpenAIError
 

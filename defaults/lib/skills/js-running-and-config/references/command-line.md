@@ -47,7 +47,7 @@ guide; `js --help-full` prints this list with the parser's own wording.
 Sampling and run flags (`-r`, `--max-out`,
 `--template-kwargs`, `--temperature` …) are turned into `--extra` entries
 appended **after** yours, so a flag beats an `--extra` of the same key.
-`-u SPEC` becomes MODEL/PROVIDER/BASE_URL/API_KEY entries **prepended**, so
+`-u SPEC` becomes MODEL/PROVIDER/BASE_URL entries, and API_KEY when there is a key, **prepended**, so
 an explicit `--extra` beats `-u`. Both beat env and every jsrc.
 
 ## Options by purpose

@@ -405,10 +405,10 @@ def agent_ask(cfg, prompt_spec, model: str | None, *, config_pins: bool = True) 
     when this run names ``model`` or the operator pinned one. A JS_* env var,
     --extra and the open chat the run was typed in always pin; a `MODEL` in the
     settings files other than the stock one pins only when ``config_pins``."""
-    first = routing.asks_of(cfg)[0]
-    pinned = (first.source in (routing.ENV, routing.FLAG) or cfg.layer_chat is not None
-              or config_pins and first.source == routing.CONFIG
-              and first.model != settings.default_value("MODEL"))
+    named = routing.settings_model(routing.asks_of(cfg))
+    pinned = (named.source in (routing.ENV, routing.FLAG) or cfg.layer_chat is not None
+              or config_pins and named.source == routing.CONFIG
+              and named.model != settings.default_value("MODEL"))
     if model is not None or not prompt_spec.model or pinned:
         return None
     return routing.Ask(f"{routing.AGENT} {cfg.agent_id}", model=prompt_spec.model)

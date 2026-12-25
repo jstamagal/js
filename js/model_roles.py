@@ -290,6 +290,12 @@ def entries(role: str, roles: Mapping[str, Any] | None) -> tuple[str, ...]:
     return tuple(dict.fromkeys(models(role, (role,))))
 
 
+def changed_role(name: str | None, before: Mapping[str, Any] | None, now: Mapping[str, Any] | None) -> bool:
+    """Whether ``name`` is a role that the table ``now`` gives other models
+    than ``before`` did."""
+    return before != now and is_role(name, now) and entries(name, before) != entries(name, now)
+
+
 # --- the models here ----------------------------------------------------------
 
 def cached_lists(provider_id: str | None = None) -> dict[str, list[str]]:
@@ -586,7 +592,7 @@ async def ask(role: str, prompt: str, cfg: Any, *, system: str | None = None,
     from . import output, routing, stream_transport
 
     asks = (*routing.asks_of(cfg), routing.Ask(role, model=role, roles=table(getattr(cfg, "settings", None)),
-                                               strict=True, beside=True))
+                                               strict=True))
     failed: list[tuple[str, str]] = []
 
     async def request(route: ModelRoute) -> str:
