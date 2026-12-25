@@ -1,8 +1,8 @@
-"""The wire protocols of the models js reaches through a provider SDK: Anthropic thinking and redacted thinking, and a Responses stream checked as it goes. Chat completions are js.chat_completions."""
+"""What js adds to ai's Anthropic Messages and OpenAI Responses protocols. Chat completions are js.chat_completions."""
 
 from __future__ import annotations
 
-import uuid
+from collections.abc import Callable
 from contextlib import aclosing, asynccontextmanager
 from types import SimpleNamespace
 from typing import Any, Literal
@@ -15,199 +15,127 @@ from ai.providers.openai.protocol import OpenAIResponsesProtocol
 from . import messages as msgs
 
 
-def _field(obj: Any, name: str) -> Any:
-    """``obj[name]`` for a dict, else the attribute (a pydantic extra is one)."""
-    return obj.get(name) if isinstance(obj, dict) else getattr(obj, name, None)
+def _with_metadata(message: ai.messages.Message, vendor: str, change: Callable[[Any, dict], dict | None]) -> ai.messages.Message:
+    """``message`` with the ``vendor`` metadata of each part as ``change`` gives it, None for as it is."""
+    def changed(part: Any) -> Any:
+        own = (getattr(part, "provider_metadata", None) or {}).get(vendor)
+        new = own and change(part, own)
+        return part.model_copy(update={"provider_metadata": {vendor: new}}) if new else part
+
+    return message.model_copy(update={"parts": [changed(part) for part in message.parts]})
 
 
-class _RedactedThinkingStream:
-    """Expose the native snapshot and queue redacted blocks the ai parser skips."""
+async def _anthropic_events(events: Any, redacted: list[Any]):
+    """The raw stream ``events``, with the redacted thinking blocks, which ai's
+    parser skips, added to ``redacted`` as events of ai's.
 
-    def __init__(self, stream: Any, pending: list[Any]) -> None:
-        self._stream = stream
-        self._pending = pending
+    llama-server omits message_start when a reply opens inside a UTF-8 character
+    (an emoji); the SDK then has no message to build on and fails at the end."""
+    opened = False
+    async for event in events:
+        if not opened and event.type != "message_start":
+            from anthropic.types import RawMessageStartEvent
 
-    def __getattr__(self, name: str) -> Any:
-        return getattr(self._stream, name)
-
-    async def __aiter__(self):
-        async for event in self._stream:
-            if event.type == "content_block_start" and event.content_block.type == "redacted_thinking":
-                block = event.content_block.model_dump(exclude_none=True)
-                self._pending.extend([
-                    ai.events.ReasoningStart(block_id=str(event.index)),
-                    ai.events.ReasoningEnd(block_id=str(event.index), provider_metadata={
-                        "anthropic": {"redacted_thinking": block}}),
-                ])
-            yield event
-
-
-class _OpenedRawStream:
-    """The raw Anthropic events with a `message_start` ahead of them when the
-    server sent none. llama-server sends it only with the first generated
-    token, and holds a token back while it ends inside a UTF-8 character, so
-    a reply that opens with an emoji streams without one; the SDK then has no
-    message to build on and fails at the end of the reply."""
-
-    def __init__(self, raw: Any) -> None:
-        self._raw = raw
-
-    def __getattr__(self, name: str) -> Any:
-        return getattr(self._raw, name)
-
-    async def __aiter__(self):
-        opened = False
-        async for event in self._raw:
-            if not opened and event.type != "message_start":
-                from anthropic.types import RawMessageStartEvent
-
-                yield RawMessageStartEvent.model_validate({
-                    "type": "message_start", "message": {
-                        "id": "", "type": "message", "role": "assistant", "model": "", "content": [],
-                        "stop_reason": None, "stop_sequence": None,
-                        "usage": {"input_tokens": 0, "output_tokens": 0}}})
-            opened = True
-            yield event
+            yield RawMessageStartEvent.model_validate({
+                "type": "message_start", "message": {
+                    "id": "", "type": "message", "role": "assistant", "model": "", "content": [],
+                    "stop_reason": None, "stop_sequence": None, "usage": {"input_tokens": 0, "output_tokens": 0}}})
+        opened = True
+        if event.type == "content_block_start" and event.content_block.type == "redacted_thinking":
+            block = event.content_block.model_dump(exclude_none=True)
+            redacted += [ai.events.ReasoningStart(block_id=str(event.index)),
+                         ai.events.ReasoningEnd(block_id=str(event.index), provider_metadata={
+                             "anthropic": {"redacted_thinking": block}})]
+        yield event
 
 
 class AnthropicThinkingProtocol(AnthropicMessagesProtocol):
-    """Round-trip redacted thinking blocks and expose reported thinking tokens."""
-
     protocol_class_id: Literal["js_anthropic_thinking"] = "js_anthropic_thinking"
     explicit_prompt_cache: bool = False
 
     async def stream(self, client: Any, model: ai.Model, messages: list[ai.messages.Message], **kwargs: Any):
-        redacted: dict[str, dict] = {}
-        projected = []
-        for message in messages:
-            parts = []
-            for part in message.parts:
-                metadata = getattr(part, "provider_metadata", None) or {}
-                block = (metadata.get("anthropic") or {}).get("redacted_thinking")
-                if isinstance(part, ai.types.messages.ReasoningPart) and isinstance(block, dict):
-                    # Let the SDK place the part through its normal serializer;
-                    # replace this request-local marker before sending the body.
-                    marker = uuid.uuid4().hex
-                    redacted[marker] = block
-                    part = ai.thinking("", provider_metadata={"anthropic": {"signature": marker}})
-                parts.append(part)
-            projected.append(message.model_copy(update={"parts": parts}))
-
-        pending: list[Any] = []
+        redacted: list[Any] = []
 
         @asynccontextmanager
         async def open_message(**api_kwargs: Any):
-            # An explicit message breakpoint covers the tools, system and history
-            # prefix. CPA counts block breakpoints when enforcing its cache limit.
-            cache_control = api_kwargs.pop("cache_control", None)
-            if cache_control is not None and not self.explicit_prompt_cache:
-                api_kwargs["extra_body"] = {
-                    "cache_control": cache_control,
-                    **(api_kwargs.get("extra_body") or {}),
-                }
-            elif cache_control is not None:
-                for message in reversed(api_kwargs["messages"]):
-                    content = message.get("content")
-                    if isinstance(content, str) and content:
-                        content = [{"type": "text", "text": content}]
-                        message["content"] = content
-                    if isinstance(content, list):
-                        block = next((block for block in reversed(content)
-                                      if block.get("type") not in {"thinking", "redacted_thinking"}), None)
-                        if block is not None:
-                            block["cache_control"] = cache_control
-                            break
             for message in api_kwargs["messages"]:
-                content = message.get("content")
-                if isinstance(content, list):
-                    message["content"] = [redacted.get(block.get("signature"), block)
-                                          if block.get("type") == "thinking" else block for block in content]
+                if isinstance(message["content"], list):
+                    message["content"] = [block["signature"] if isinstance(block.get("signature"), dict) else block
+                                          for block in message["content"]]
+            if self.explicit_prompt_cache and (cache_control := api_kwargs.pop("cache_control", None)):
+                # The breakpoint on the last non-thinking block caches tools, system and history up to it.
+                for message in reversed(api_kwargs["messages"]):
+                    if message["content"] and isinstance(message["content"], str):
+                        message["content"] = [{"type": "text", "text": message["content"]}]
+                    block = next((block for block in reversed(message["content"])
+                                  if block["type"] not in ("thinking", "redacted_thinking")), None)
+                    if block:
+                        block["cache_control"] = cache_control
+                        break
             async with client.messages.stream(**api_kwargs) as stream:
-                stream._raw_stream = _OpenedRawStream(stream._raw_stream)
-                yield _RedactedThinkingStream(stream, pending)
+                raw = stream._raw_stream
+                raw._iterator = _anthropic_events(raw._iterator, redacted)
+                yield stream
 
+        # ai's serializer drops redacted thinking but copies any signature, so the block goes as one until sending.
+        sent = [_with_metadata(message, "anthropic", lambda _part, own: (block := own.get("redacted_thinking"))
+                               and {"signature": block}) for message in messages]
         view = SimpleNamespace(messages=SimpleNamespace(stream=open_message))
-        async with aclosing(super().stream(view, model, projected, **kwargs)) as stream:
+        async with aclosing(super().stream(view, model, sent, **kwargs)) as stream:
             async for event in stream:
-                for redacted_event in pending:
-                    yield redacted_event
-                pending.clear()
-                if isinstance(event, ai.events.StreamEnd) and event.usage is not None:
-                    usage = event.usage
-                    details = (usage.raw or {}).get("output_tokens_details")
-                    thinking = _field(details, "thinking_tokens")
-                    if usage.reasoning_tokens is None and type(thinking) is int and thinking >= 0:
-                        usage = usage.model_copy(update={"reasoning_tokens": thinking})
-                        event = event.model_copy(update={"usage": usage})
+                for skipped in redacted:
+                    yield skipped
+                redacted.clear()
+                if isinstance(event, ai.events.StreamEnd) and event.usage and event.usage.reasoning_tokens is None:
+                    details = (event.usage.raw or {}).get("output_tokens_details") or {}
+                    usage = event.usage.model_copy(update={"reasoning_tokens": details.get("thinking_tokens")})
+                    event = event.model_copy(update={"usage": usage})
                 yield event
 
 
-class _CheckedResponsesStream:
-    def __init__(self, stream: Any, provider: str) -> None:
-        self._stream = stream
-        self._provider = provider
-
-    async def __aiter__(self):
-        async with self._stream:
-            async for event in self._stream:
-                kind = _field(event, "type")
-                # The SDK ends the reasoning part here, and then never reads
-                # the finished item, which alone holds the encrypted content.
-                if kind == "response.reasoning_summary_part.done":
-                    continue
-                if kind in {"response.failed", "error"}:
-                    error = (_field(_field(event, "response"), "error")
-                             if kind == "response.failed" else event)
-                    code = _field(error, "code")
-                    body = event if isinstance(event, dict) else event.model_dump(exclude_none=True)
-                    raise ai.ProviderAPIError(
-                        _field(error, "message") or msgs.RESPONSES_STREAM_FAILED.words(),
-                        provider=self._provider, body=body, code=code,
-                        param=_field(error, "param"), error_type=_field(error, "type"),
-                    )
+async def _responses_events(stream: Any, provider: str):
+    async with stream:
+        async for event in stream:
+            if event.type in ("response.failed", "error"):
+                # ai's own error would leave out the body, param and type.
+                body = event.model_dump(exclude_none=True)
+                error = body if event.type == "error" else body["response"].get("error") or {}
+                raise ai.ProviderAPIError(
+                    error.get("message") or msgs.RESPONSES_STREAM_FAILED.words(), provider=provider, body=body,
+                    code=error.get("code"), param=error.get("param"), error_type=error.get("type"))
+            # ai ends the part here and then skips the finished item with its encrypted_content.
+            if event.type != "response.reasoning_summary_part.done":
                 yield event
-
-
-def _with_phase(message: ai.messages.Message) -> ai.messages.Message:
-    """``message`` with each text whose item had a ``phase`` as that item again."""
-    def item(part: Any) -> Any:
-        own = (getattr(part, "provider_metadata", None) or {}).get("openai") or {}
-        phase = (own.get("raw_item") or {}).get("phase")
-        return part if phase is None else part.model_copy(update={"provider_metadata": {"openai": {"raw_item": {
-            "type": "message", "role": "assistant", "phase": phase,
-            "content": [{"type": "output_text", "text": part.text}]}}}})
-
-    return message.model_copy(update={"parts": [item(part) for part in message.parts]})
 
 
 def _whole_items(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """``items`` without the reasoning the server would look up by id, and
-    with the rest once: the SDK repeats an item for each of its summaries."""
+    """Drops reasoning the server would look up by id; the SDK repeats items per summary."""
     kept: list[dict[str, Any]] = []
     for item in items:
         if item.get("type") == "reasoning":
             if item.get("encrypted_content"):
                 # A proxy's secret scrubber takes the long id for a key.
                 item = {key: value for key, value in item.items() if key != "id"}
-            elif not item.get("content"):
-                continue
-            if item in kept[-1:]:
+            if not (item.get("encrypted_content") or item.get("content")) or item in kept[-1:]:
                 continue
         kept.append(item)
     return kept
 
 
-class ResponsesProtocol(OpenAIResponsesProtocol):
-    """Send the items of earlier replies whole, and keep stream failures
-    intact before SDK event normalization."""
+def _phase_item(part: Any, own: dict) -> dict | None:
+    """A text whose item had a ``phase`` goes back as that item."""
+    phase = (own.get("raw_item") or {}).get("phase")
+    return phase and {"raw_item": {"type": "message", "role": "assistant", "phase": phase,
+                                   "content": [{"type": "output_text", "text": part.text}]}}
 
+
+class ResponsesProtocol(OpenAIResponsesProtocol):
     protocol_class_id: Literal["js_openai_responses"] = "js_openai_responses"
 
     def stream(self, client: Any, model: ai.Model, messages: list[ai.messages.Message], **kwargs: Any):
         async def create(**api_kwargs: Any):
-            api_kwargs["input"] = _whole_items(api_kwargs["input"])
-            stream = await client.responses.create(**api_kwargs)
-            return _CheckedResponsesStream(stream, kwargs["provider"])
+            stream = await client.responses.create(**{**api_kwargs, "input": _whole_items(api_kwargs["input"])})
+            return _responses_events(stream, kwargs["provider"])
 
         view = SimpleNamespace(responses=SimpleNamespace(create=create))
-        return super().stream(view, model, [_with_phase(message) for message in messages], **kwargs)
+        return super().stream(view, model, [_with_metadata(message, "openai", _phase_item) for message in messages], **kwargs)
