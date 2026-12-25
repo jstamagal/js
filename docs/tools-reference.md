@@ -368,8 +368,9 @@ Parameters:
 The model is the role `grok` (`MODEL_ROLES`, or the Roles tab of
 `js --login`): `grok-4.7-build-fast` in stock, on any login that lists it, then
 `grok-4.7` on an `xai` login or with `XAI_API_KEY` set. As a chat starts js asks
-the logins which models they list, once and for 2 seconds at most, while the rest
-of js starts. With the model on no list the agent does not get the tool, and the
+the logins which models they list, once, while the rest of js starts. The first
+request waits 0.3 seconds for them, and 2 for a login that listed such a model
+when js last kept its list. With the model on no list the agent does not get the tool, and the
 first screen says so:
 
 ```text

@@ -112,6 +112,19 @@ def test_the_tools_of_a_chat_stay_as_its_first_lookup_left_them(monkeypatch: pyt
     assert not _offered(ToolContext(cwd=tmp_path))
 
 
+def test_only_a_login_known_for_its_grok_is_waited_for(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    lists, wakes = {"asleep": [_LISTED]}, threading.Event()
+    _servers(monkeypatch, lists, {})
+    answer = web_search.urlopen
+    monkeypatch.setattr(web_search, "urlopen", lambda *given: wakes.wait(5) and answer(*given))
+
+    monkeypatch.setattr(model_roles, "cached_lists", lambda: {"asleep": ["gpt-6-luna"]})
+    assert not _offered(ToolContext(cwd=tmp_path)) and not wakes.is_set()
+    monkeypatch.setattr(model_roles, "cached_lists", lambda: lists)
+    threading.Timer(0.6, wakes.set).start()
+    assert _offered(ToolContext(cwd=tmp_path, user_agent="another chat"))
+
+
 def test_a_search_the_reply_lists_counts_without_a_count_or_a_link(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     found = {"type": "message", "content": [{"type": "output_text", "text": "Nothing was published on it."}]}
     _servers(monkeypatch, {"box": [_LISTED]}, {"box": (200, {"output": [{"type": "web_search_call"}, found]})})

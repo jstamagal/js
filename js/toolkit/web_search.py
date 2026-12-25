@@ -270,7 +270,9 @@ def serper_search(
     return truncate("\n\n".join(parts) or "no results", context)
 
 
-# Seconds the first request of a chat waits for the logins' model lists.
+# Seconds the first request of a chat waits for the logins' model lists, and
+# the most it waits for one that had such a model when js last kept its list.
+_GROK_BRIEF_S = 0.3
 _GROK_LOOKUP_S = 2.0
 
 
@@ -286,26 +288,31 @@ class GrokLookup:
         threading.Thread(target=self._run, daemon=True).start()
 
     def _run(self) -> None:
-        ends = time.monotonic() + _GROK_LOOKUP_S
-        answers: queue.SimpleQueue[None] = queue.SimpleQueue()
+        begun = time.monotonic()
+        answers: queue.SimpleQueue[str] = queue.SimpleQueue()
 
         def ask(name: str, route: ModelRoute) -> None:
             listed = _http_json(_grok_url(route, "models"), headers=_grok_headers(route), secrets=(route.api_key,),
                                 timeout=_GROK_LOOKUP_S, context=ToolContext(user_agent=self.user_agent))
             if isinstance(listed, dict):
                 self.lists[name] = [model.get("id") for model in listed.get("data") or [] if isinstance(model, dict)]
-            answers.put(None)
+            answers.put(name)
+
+        def hear(seconds: float) -> None:
+            with contextlib.suppress(queue.Empty):
+                while waiting and not model_roles.placed(self.role.model, dict(self.lists)):
+                    waiting.discard(answers.get(timeout=max(0.0, begun + seconds - time.monotonic())))
 
         try:
             routes = _grok_logins()
+            waiting = set(routes)
             for login in routes.items():
                 threading.Thread(target=ask, args=login, daemon=True).start()
-            for _ in routes:
-                answers.get(timeout=max(0.0, ends - time.monotonic()))
-                if model_roles.placed(self.role.model, dict(self.lists)):
-                    break
-        except queue.Empty:
-            pass
+            hear(_GROK_BRIEF_S)
+            if waiting and not self.places():
+                kept = {"xai": ["grok-4.7"], **model_roles.cached_lists()}
+                if waiting & {name for entry in self.role.models for name, _ in model_roles.placed(entry, kept)}:
+                    hear(_GROK_LOOKUP_S)
         finally:
             self.offered = bool(self.places())
             self.done.set()
@@ -455,10 +462,8 @@ def context7(
     library = text_or_default(library).strip()
     if not library:
         return "ERROR: library is required"
-    headers: dict[str, str] = {}
     key = _key("CONTEXT7_API_KEY", context)
-    if key is not None:
-        headers["Authorization"] = f"Bearer {key}"
+    headers = {"Authorization": f"Bearer {key}"} if key is not None else {}
 
     found = _http_json(
         "https://context7.com/api/v1/search?query=" + urllib.parse.quote(library),
@@ -491,11 +496,10 @@ def context7(
     if isinstance(body, str):
         return body
     text = body.decode("utf-8", errors="replace")
+    about = library_id + (f", topic: {topic}" if topic else "")
     if not text.strip():
-        suffix = f", topic: {topic}" if topic else ""
-        return f"ERROR: context7 returned empty docs for {library_id}{suffix}"
-    header = f"[context7 {library_id}" + (f", topic: {topic}" if topic else "") + "]\n"
-    return truncate(header + text, context)
+        return f"ERROR: context7 returned empty docs for {about}"
+    return truncate(f"[context7 {about}]\n{text}", context)
 
 
 def _is_private_ip_literal(url: str) -> bool:
