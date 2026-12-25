@@ -458,11 +458,10 @@ class Turns:
 
     def holds_chat(self) -> bool:
         """Whether a turn has the message list: it has from the handlers of
-        its `input` event on, which may still start a new chat, as may those
-        of session_start."""
-        call = events.current_call()
+        its `input` event on, which may still start a new chat. Those of
+        session_start have it to themselves."""
         return self.sup.turn_active() and not (
-            call is not None and (self._greeting or call.emission.event == "session_start"))
+            events.current_call() is not None and (self._greeting or self._opens()))
 
     async def quiet(self) -> None:
         """Return once nothing runs and nothing waits."""
@@ -482,8 +481,11 @@ class Turns:
 
     def _steers(self) -> bool:
         """Whether the turn that runs takes a line sent now."""
-        return (self.sup.turn_active() and (self.opening is None or self.opening.done())
-                and _steer_mode(self.state) == "now")
+        return self.sup.turn_active() and not self._opens() and _steer_mode(self.state) == "now"
+
+    def _opens(self) -> bool:
+        """Whether the session_start handlers still run."""
+        return self.opening is not None and not self.opening.done()
 
     def say(self, text: str) -> None:
         """Send ``text`` for a `/say` nobody typed."""

@@ -11,7 +11,7 @@ import pytest
 from repl_driver import run_on_screen, until
 from turn_driver import config, reply
 
-from js import events, messages as msgs, repl, runtime, setcmd, settings_save
+from js import conversation, events, messages as msgs, repl, runtime, setcmd, settings_save
 from js.config import from_env
 from js.repl_commands import run_rc_commands
 from js.repl_state import ReplState
@@ -178,6 +178,34 @@ def test_handlers_that_say_more_than_one_turn_takes_do_not_set_each_other_off(mo
     _on(monkeypatch, "input set STEER_MODE one", "response say one", 'turn_end "stop*" { say two; say three }')
     run_on_screen(monkeypatch, cfg, script)
     assert asked[4:] == ["again", "one", "two", "three"]
+
+
+@pytest.mark.parametrize("handler", ["{ exec while [ ! -e TYPED ]\\; do sleep 0.02\\; done; new; compact }", "compact"])
+def test_a_compaction_at_the_start_and_a_line_typed_meanwhile_take_turns(monkeypatch, tmp_path, cfg, handler):
+    """Beside a turn it replaces the history under it, and the result of a tool that runs is lost."""
+    did: list[str] = []
+
+    async def takes_its_time(what: str) -> None:
+        did.append(f"{what} began")
+        await asyncio.sleep(0.1)
+        did.append(f"{what} ended")
+
+    async def model(**request):
+        await takes_its_time("turn")
+        return reply(text="fine")
+
+    async def script(live):
+        live._pipe.send_text("hi\r")
+        await until(lambda: "hi" in live.scrollback.text, "the line")
+        (tmp_path / "typed").touch()
+        await live.idle()
+
+    monkeypatch.setattr(runtime.model_client, "stream_model_async", model)
+    monkeypatch.setattr(conversation, "compact_and_say", lambda *args, **options: takes_its_time("compaction"))
+    _on(monkeypatch, f"session_start {handler}".replace("TYPED", str(tmp_path / "typed")))
+    run_on_screen(monkeypatch, cfg, script)
+    assert did in (["turn began", "turn ended", "compaction began", "compaction ended"],
+                   ["compaction began", "compaction ended", "turn began", "turn ended"])
 
 
 def test_a_press_ends_the_command_the_first_line_or_an_error_line_waits_on(monkeypatch, tmp_path, cfg):

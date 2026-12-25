@@ -270,14 +270,17 @@ async def _unless_a_turn_runs(verb: str, slow: Coroutine, state: ReplState) -> s
     return await slow
 
 
-async def _after_the_turn(verb: str, arg: str, run: Callable[..., Outcome], state: ReplState,
-                          cfg: Config) -> str | None:
-    """``run``, a `turn_state` command, once the turn that runs has ended."""
-    await state.turns.sup.ended("turn")
-    if not state.running:
-        return None
-    outcome = run(arg, state, state.config_now(cfg))
-    return await _unless_a_turn_runs(verb, outcome, state) if inspect.iscoroutine(outcome) else outcome
+async def _later(run: Callable[..., Outcome], arg: str, state: ReplState, cfg: Config) -> str | None:
+    return await finished(run(arg, state, state.config_now(cfg)))
+
+
+async def _after_the_turns(slow: Coroutine, state: ReplState) -> str | None:
+    """``slow``, of a handler's `turn_state` command, once no turn runs."""
+    try:
+        await state.turns.sup.ended("turn")
+        return await slow if state.running else None
+    finally:
+        slow.close()
 
 
 def run_command(line: str, state: ReplState, cfg: Config, depth: int = 0, *,
@@ -317,15 +320,18 @@ def run_command(line: str, state: ReplState, cfg: Config, depth: int = 0, *,
         return True, run(arg, state, cfg, window)
     if not waits_for_turn(command, arg):
         return True, run(arg, state, cfg)
-    if _turn_running(state):
-        if events.current_call() is None:
-            return True, msgs.TURN_RUNNING.said(command=f"/{verb}")
-        # A handler's: the turn whose event it answers has the chat until it ends,
-        # and a `/say` that comes next waits for this.
-        state.turns.run_command(say_when_finished(_after_the_turn(verb, arg, run, state, cfg)), main=True)
-        return True, None
-    outcome = run(arg, state, cfg)
-    return True, _unless_a_turn_runs(verb, outcome, state) if inspect.iscoroutine(outcome) else outcome
+    running, handler = _turn_running(state), state.turns is not None and events.current_call() is not None
+    if running and not handler:
+        return True, msgs.TURN_RUNNING.said(command=f"/{verb}")
+    outcome = _later(run, arg, state, cfg) if running else run(arg, state, cfg)
+    if not inspect.iscoroutine(outcome):
+        return True, outcome
+    if not handler:
+        return True, _unless_a_turn_runs(verb, outcome, state)
+    # The turn whose event it answers and the lines sent before it have the chat
+    # first; what is sent after it waits for it.
+    state.turns.run_command(say_when_finished(_after_the_turns(outcome, state)), main=True)
+    return True, None
 
 
 def _run_script_line(line: str, state: ReplState, cfg: Config) -> Outcome:
