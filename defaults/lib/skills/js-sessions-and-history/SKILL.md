@@ -73,7 +73,7 @@ var/sessions/<project-slug>/<chat>/
        WHERE docs MATCH '\"exact phrase\"' ORDER BY bm25(docs) LIMIT 10;"; done   # the picker's FTS index
    ```
    A `--session` name, a Continue line, or `{"js_session":…}` on a `-p` run's
-   stderr gives the display name directly: `<slug>/<name>/` under the sessions root.
+   stderr (not on a terminal) gives the display name directly: `<slug>/<name>/` under the sessions root.
 2. Read it (`scripts/` is relative to this skill's directory):
    ```bash
    python3 scripts/js-session-mine.py "$H/var/sessions/-home-me-js/repl-2026-11-29-11-19" --marks   # everything said

@@ -1441,6 +1441,8 @@ CAP_RAN_OUT_TOKENS = Message("--cap {cap} ran out at {spent} tokens: the run sto
 TURN_INTERRUPTED_KEPT = Message("Turn interrupted. Partial work kept.")
 TURN_ABORTED = Message("Turn cancelled before the model answered.")
 NO_ANSWER = Message("The model returned no answer.")
+# What a -p run begins with: its model as --model or -u takes it, and " · EFFORT".
+PROMPT_MODEL = Message("{model}{effort}")
 CONTINUE_HINT = Message("Continue: {command}")
 
 # One-shot: what a turn is doing, while nothing else shows it.

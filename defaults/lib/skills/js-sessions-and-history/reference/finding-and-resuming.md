@@ -89,16 +89,16 @@ saved. Resume unavailable.`
 
 ## What a `-p` run prints for resuming
 
-- An unnamed saved `-p` run prints one JSON line on **stderr** at start:
+- An unnamed saved `-p` run prints one JSON line on **stderr** at start, unless stderr is a terminal:
   `{"js_session":{"agent":…,"session_id":<display name>,"path":<abs session.jsonl>}}`.
 - At every exit (answer, error, ^C), unless `-q` or `-n`, it prints on stderr
   `Continue: <command>`, built from the settled run:
-  `js [--agent A] (--model provider/model | -u …) -r <effort|off> [sampling flags] [--chat --no-tools --no-env --no-agents-md --no-skills --no-mcp --tools … --pi --you-are --system-prompt* --append-system-prompt] [--home DIR] [--isolate|--no-isolate] --session <display name>`.
+  `js [--agent A] (--model provider/model | --model ROLE | -u …) -r <effort|off> [sampling flags] [--chat --no-tools --no-env --no-agents-md --no-skills --no-mcp --tools … --pi --you-are --system-prompt* --append-system-prompt] [--home DIR] [--isolate|--no-isolate] --session <display name>`.
   `--agent` is left out only when the agent and `DEFAULT_AGENT` are both the stock
   `defaultagent`; without it the chat keeps its agent.
 - **Not** carried: `--extra`, `--preset`, `--max-out`, `--template-kwargs`,
   `-f`, `--debug*`, `--json*`. `-C` is, with the jail's root.
-- The REPL prints `Resume: js [--agent A] [--model M] [--home] [--isolate] --session NAME`
+- The REPL prints `Resume: js [--agent A] (--model M | -u …) [--home] [--isolate] --session NAME`
   at exit, when the session is saved and has messages.
 
 ## What a resume restores
@@ -106,7 +106,7 @@ saved. Resume unavailable.`
 | thing | restored? |
 |---|---|
 | messages | yes: `memory.load_replay_messages` (marks applied). The REPL prints `Resumed: N prior messages.` and redraws the last `RESUME_EXCHANGES` (3) exchanges |
-| **model** | **the last stamp**, not the start model: the newest of an assistant `stamp`, a `/model` switch, or a start record's model. `--model` beats it. If that provider has no login: `No login for P/M, the model this session last ran on. Continuing on X.` agent.yaml `model:` applies to fresh sessions, and to a chat another agent takes over (`--agent OTHER`, `/agent OTHER`); one the old agent brought goes with it |
+| **model** | **the last stamp**, not the start model: the newest of an assistant `stamp`, a `/model` switch, or a start record's model. `--model` beats it; naming the stamp's own model keeps the role it ran for, and so its fallbacks. If that provider has no login: `No login for P/M, the model this session last ran on. Continuing on X.` agent.yaml `model:` applies to fresh sessions, and to a chat another agent takes over (`--agent OTHER`, `/agent OTHER`); one the old agent brought goes with it |
 | reasoning effort | yes, from the stamp, unless `-r` is given |
 | system prompt | the recorded `system:` mark, byte for byte (keeps the provider's prompt cache valid). Changed prompt files on disk add one `prompt-changed` reminder and the notice `Agent prompt changed on disk. Session keeps the one it started with.` `--system-prompt*`, `--you-are`, `--append-system-prompt` and `--chat` replace it; an agent that takes the chat over brings its own |
 | agent | yes: the last one the file names (a start record or an `agent:` mark), unless `--agent` names another, whose chat it then is for good. One that is gone: the default agent takes the chat, and `No such agent: X, which this session was with. Continuing with Y.` says so |

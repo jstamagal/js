@@ -962,8 +962,8 @@ recorded progress can be discarded; completed tool work is preserved.
 js -p "write a short repo summary"
 ```
 
-One-shot mode appends the user prompt to a new unique session by default, runs
-one turn, prints the final assistant message, persists new messages, and prints
+One-shot mode names its model and effort on stderr (`*** cpa/claude-opus-5-6 · medium`),
+appends the user prompt to a new unique session by default, runs one turn, prints the final assistant message, persists new messages, and prints
 a `*** Continue:` command. A driven agent should keep that default across correction
 rounds so it can resume instead of paying to re-read the repository and prior
 context on every invocation.
