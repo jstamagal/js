@@ -330,9 +330,7 @@ async def idle_compact_async(cfg: Config, state: ReplState) -> None:
 
 
 async def maybe_auto_compact_async(cfg: Config, state: ReplState) -> None:
-    """The REPL's between-turn trigger: the policy lives in compaction, the
-    printing lives here. The gate reads the live settings, so a /set made
-    during the turn decides whether the turn's end compacts."""
+    """Reads COMPACTION_AUTO live, so a /set made during the turn decides at its end."""
     active_cfg = state.config_for_turn(cfg)
     if not compaction_settings.get_bool(active_cfg, "COMPACTION_AUTO"):
         return

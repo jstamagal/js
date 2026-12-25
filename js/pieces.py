@@ -151,8 +151,7 @@ def word_breaks(plain: str, width: int, measure: Callable[[str], int] = cells) -
 
 def wrapped(text: Row, width: int, align: str = "", *, marks: bool = False,
             measure: Callable[[str], int] = cells) -> list[Row]:
-    """``text`` word-wrapped to ``width``; with ``marks``, each row starting
-    with the one a copy reads. ``measure`` counts the columns of a text."""
+    """With marks, each non-blank row starts with a copy marker: line, wrap or split."""
     moved = align in ("center", "right")
     rows: list[Row] = []
     for line in fset.split_lines(text):

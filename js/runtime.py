@@ -160,8 +160,7 @@ def _prepare_turn_context(context: ToolContext, cfg: Config, request: ModelReque
                           vision: bool, registry: ToolRegistry, event_hooks: Any,
                           approve: event_mod.Approve | event_mod.Approval | None = None,
                           ) -> context_budget.TokenState:
-    """Set ``context`` up for this turn and return its token state, which
-    persists across the turns of one context."""
+    """Its token state persists across the turns of one context."""
     # Delegation inherits this turn's effective settings, not a fresh env load
     # or a stale config left on a reused context. Do not mutate the caller's cfg.
     context.config = (
@@ -178,9 +177,7 @@ def _prepare_turn_context(context: ToolContext, cfg: Config, request: ModelReque
     token_state = context_window.token_state(cfg, context)
     context.vision_enabled = context.config.vision_enabled
     context.tool_call_hooks = event_hooks
-    # Each turn owns its cancellation scope. A subagent asks what its parent
-    # asks, on the parent's loop, and goes on asking when the parent's turn is
-    # cut: it runs on.
+    # A subagent keeps its parent's approval loop even after the parent's turn is cut.
     if isinstance(approve, event_mod.Approval):
         context.tool_approval = event_mod.Approval(approve.approve, approve.loop)
     else:
@@ -484,41 +481,8 @@ async def run_turn_async(cfg: Config, system: str, messages: list[dict],
              approve: event_mod.Approve | event_mod.Approval | None = None,
              *, skill_catalog: skills.SkillCatalog | None = None,
              checkpoint: Callable[[], None] | None = None) -> None:
-    """One user turn → tool-use loop until the model stops. The real primitive:
-    it awaits the model stream and runs tool dispatch in a thread executor, so it
-    NEVER blocks the loop — many turns/subagents run concurrently. Mutates
-    `messages` in place so the caller can persist new entries.
-
-    ``steer`` is called at each tool boundary: after a batch's results are
-    recorded, when another model call follows. It returns a user message or
-    None, directly or as an awaitable. A returned message is appended there, so
-    the model reads it before choosing its next tool call.
-
-    ``event_sink`` sees every event this turn emits, as ``(event, payload)``:
-    the `events.CANONICAL_EVENT_NAMES` the turn raises, with the turn's usage
-    totals added to ``turn_end``, and ``usage`` after each model call charged
-    to the session (`js.usage`). Subagent turns do not reach it.
-
-    ``approve`` (`events.Approve`) is awaited for each tool call the
-    `tool_call` handlers let through, one call at a time, before the batch
-    runs. It returns None to let the call run, or the line the model reads as
-    the refused call's result. Subagents started in this turn and tool calls
-    from kernel cells answer to it too. None runs every call.
-
-    ``skill_catalog`` supplies this turn's skill discovery policy and the
-    built-in skill tool's catalog. None discovers skills from the usual roots.
-
-    ``checkpoint`` is called, off the loop, after each batch of tool results is
-    recorded: `messages` then holds every assistant message with all its
-    results, so the caller can save it and a killed process keeps the turn. A
-    turn that fails or is cancelled calls it once more, before `turn_end`.
-
-    ``reasoning_effort_override`` and ``max_output_override`` win over what
-    ``cfg`` and the model's saved login defaults give; the model and its route
-    are ``cfg``'s. When they are a role's (`Config.pick`) and the model fails
-    for good, the turn says so and goes on with the role's next entry from
-    where it stands; ``tool_context.moved_to`` is then the Config to go on with.
-    """
+    """Changes ``messages`` in place; on failure ``checkpoint`` runs on the loop, otherwise in a
+    thread."""
     context = tool_context or T.STOCK_CONTEXT
     events, tried = None, set()
     now = config.on_live_entry(cfg)

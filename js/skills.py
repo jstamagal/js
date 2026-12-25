@@ -166,15 +166,8 @@ class SkillCatalog:
 def load_skill(
     catalog: SkillCatalog, name: str, tool_registry: Any = None, *, user: bool = False
 ) -> LoadedSkill | None:
-    """Load one exact skill and activate declared tools when supported.
-
-    ``user`` marks a load the user asked for; without it a skill whose
-    frontmatter disables model invocation is not loaded and None is returned.
-
-    Lazy registries advertise the capability with ``activate_tools(names)`` and
-    return ``ToolActivationResult``. Plain registries intentionally remain a
-    no-op compatibility path.
-    """
+    """user=True also loads skills whose frontmatter disables model invocation; a registry without
+    activate_tools activates nothing."""
     metadata = catalog.get(name)
     if metadata is None or not (metadata.model_invocable or user):
         return None
@@ -406,9 +399,7 @@ def _split_frontmatter(text: str) -> tuple[str, str]:
 
 
 def _manifest(yaml_text: str) -> dict[str, Any]:
-    """The mapping a SKILL.md's frontmatter holds."""
-    # Installed skills use plain descriptions with colons and unquoted path
-    # globs. The second text has those scalar values quoted.
+    # ': ' in a description or a glob's leading * breaks YAML; the retry quotes them.
     quoted = _quote_plain_description(_quote_path_globs(yaml_text))
     try:
         manifest = policy.load_yaml(yaml_text, quoted) if yaml_text.strip() else {}

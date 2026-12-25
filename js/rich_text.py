@@ -68,14 +68,7 @@ _HEADING_SETTINGS = {"h2": "MARKDOWN_HEADING_TWO_STYLE", "h3": "MARKDOWN_HEADING
 
 
 class _Page:
-    """Parsed Markdown laid out as rows. Strong emphasis is drawn bold without
-    its `**`. Italic and strikethrough keep their `*`, `_` and `~~` markers
-    inside the style, a backslash escape or an entity is drawn as written, and
-    HTML is text, so a shell command written outside a code fence copies off
-    the screen with its glob stars. Inline code is a chip:
-    MARKDOWN_INLINE_PADDING each side of it. Outside a table the text of a row
-    starts with the mark a copy reads (`js.copy_rows`), but after a list's
-    bullet, which is part of its line."""
+    """Outside tables, a row starts with its copy mark (js.copy_rows), after any list bullet."""
 
     def __init__(self, tokens: list[Token], measure: Callable[[str], int]) -> None:
         self._tokens, self._at, self._measure = tokens, 0, measure
@@ -206,10 +199,7 @@ class _Page:
         return out
 
     def _table(self, width: int, codes: str) -> list[Row]:
-        """A table whose cells wrap: an answer is never cut. One too wide even
-        so is drawn a row at a time: each cell on its own line after its
-        column's heading, a rule between rows; without a data row, its
-        headings a line each."""
+        """A table too narrow for its columns is drawn cell by cell, each after its heading."""
         grid: list[list[Row]] = []
         aligned: list[str] = []
         while (token := self._next()).type != "table_close":
@@ -240,7 +230,7 @@ class _Page:
                      for cell, room, align in zip(line, widths, aligned, strict=True)]
             height = max(map(len, drawn))
             for cell in drawn:
-                # Headings stand on the rule under them, other cells hang from the top.
+                # Headings sit at the bottom of their row; other cells sit at the top.
                 blank: list[Row] = [[] for _ in range(height - len(cell))]
                 cell[:] = cell + blank if index else blank + cell
             for pieces in zip(*drawn, strict=True):
@@ -259,10 +249,8 @@ _MARKERS = {"em_open": "3", "s_open": "9", "strong_open": "1"}
 
 
 def _column_widths(grid: list[list[Row]], width: int, measure: Callable[[str], int]) -> list[int] | None:
-    """How wide each column of a table is in ``width`` columns: as wide as its
-    widest cell, the widest columns narrowed to the next until all fit. None
-    when a cell would not show whole. Two spaces go between columns, one of
-    them counted here with the column before it, and one at each side."""
+    """Narrows the widest columns first; None when a column is narrower than one of its
+    characters."""
     columns = [[fset.to_plain(cell) for cell in column] for column in zip(*grid, strict=True)]
     last = len(columns) - 1
     room = width - last - 2

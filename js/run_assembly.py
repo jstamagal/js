@@ -79,8 +79,7 @@ class SettledRun:
     # The system prompt the session recorded, read when the run resumes its
     # session; None when it has none yet for this agent.
     recorded_system: str | None
-    # The effort every turn is told to run with: the one the run names, else
-    # the resumed session's.
+    # None leaves the effort to the Config, as in the REPL and swarms.
     effort: str | None
 
     def turn_kwargs(self, **more: Any) -> dict[str, Any]:

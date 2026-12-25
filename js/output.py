@@ -159,8 +159,6 @@ _noticed_lock = threading.Lock()
 
 
 def notice_once(what: str, message: Any, /, **fields: Any) -> None:
-    """`notice` the first time this process has ``what`` to tell; later times
-    stay quiet."""
     with _noticed_lock:
         if what in noticed:
             return
@@ -169,7 +167,6 @@ def notice_once(what: str, message: Any, /, **fields: Any) -> None:
 
 
 def failed_once(where: str, exc: BaseException) -> None:
-    """Report ``exc`` the first time ``where`` fails in this process."""
     notice_once(where, msgs.FAILED_WARN, error=f"{where}: {type(exc).__name__}: {exc}")
 
 

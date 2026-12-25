@@ -326,8 +326,6 @@ def write_revision(
     note: str = "",
     layer: Layer | None = None,
 ) -> str:
-    """Promote a body to disk as revision N+1, archiving revision N first.
-    It goes to ``layer``, else to where a save of ``name`` from ``cwd`` goes."""
     if not _SAFE_NAME.match(name):
         return f"ERROR: {name!r} is not a valid tool name"
     body = body.strip()

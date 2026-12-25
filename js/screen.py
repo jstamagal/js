@@ -1141,12 +1141,6 @@ def build_app(
 
 @dataclass(eq=False)
 class KeysPane:
-    """A pane on the screen that takes the focus and, while it has it, puts
-    its own keys on the status bar in place of the bar (`build_app`).
-    ``window`` is what takes the focus, ``keys`` the line the bar shows on
-    a terminal so many columns wide (`msgs.PANE_KEYS`), ``wheel`` what a
-    notch of the wheel over it does."""
-
     window: Window
     keys: Callable[[int], str]
     wheel: Callable[[int], None]

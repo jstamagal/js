@@ -82,7 +82,6 @@ def stat(live: Path) -> os.stat_result:
 
 @contextlib.contextmanager
 def open_read(live: Path, *, binary: bool = False) -> Iterator[IO[Any]]:
-    """Open `live`'s bytes for reading, from the live file or its archive."""
     found = located(live)
     if found is None:
         raise FileNotFoundError(2, "No such file", str(live))

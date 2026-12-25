@@ -177,8 +177,7 @@ def env_value(spec: SettingSpec, env: Mapping[str, str], missing: Any = None, *,
             continue
         value, error = coerce_value(spec, env[name])
         if error is not None:
-            # garbage in the env: skip rather than clobber a working value,
-            # but say so — a silently dropped JS_BASE_URL costs an evening
+            # Skip a garbage value, so a working one is not clobbered.
             if warn:
                 output.notice_once(f"{name}: {error}", msgs.ENV_SETTING_IGNORED, name=name, error=error)
             continue

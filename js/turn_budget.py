@@ -214,11 +214,7 @@ class TurnBudget:
             excess=-(remaining or 0), history=list(messages),
         )
 
-        # 1. Old tool-result bodies are the bulk of a long turn and cost no
-        #    model call to drop. Rewriting them mid-history busts the prompt
-        #    cache, so while the cache is warm a summary of the earlier turns
-        #    goes first and clearing waits for step 3. A cold cache, or a
-        #    provider that already refused the request (force), clears first.
+        # Rewriting old results busts a warm prompt cache, so clearing waits unless cold or forced.
         clearing_deferred = not (force or compaction.cache_expired(cfg, context))
         if clearing_deferred:
             self._telemetry.event("context_clearing_deferred", phase=phase,
@@ -236,12 +232,8 @@ class TurnBudget:
         #    summaries are paused or failing it is the only step left.
         if clearing_deferred and self._clear(check):
             return True
-        # 4. The current turn alone is over budget: summarize it too, keeping
-        #    at most half of the history as its tail so the summary always has
-        #    something to replace. A provider rejection (force) says the request
-        #    did not fit no matter what the budget believed, so keep half as
-        #    much tail each round. A summary that already failed in this check
-        #    is not retried here.
+        # The tail budget is at most half the history, halved again each round after a provider's
+        # refusal; one big message can exceed it.
         if check.summary_failed:
             return check.changed
         tail_tokens = compaction_settings.keep_recent_tokens(cfg, window)
