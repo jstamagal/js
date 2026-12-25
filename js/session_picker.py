@@ -1,4 +1,4 @@
-"""The session picker: `/session` in the REPL, `js sessions search` and a bare
+"""The session picker: `/session` in the REPL, `js session search` and a bare
 `js --session`.
 
 The picker is the `js-sessions` binary (`js.session_binary`): js brings the

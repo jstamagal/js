@@ -119,8 +119,8 @@ persists each completed turn.
 | `js/session_text.py` | a session's parse (`_Transcript`), which every lookup of a mark, title or stamp reads: the `session.txt` beside it, and what the index stores for it (summary with its preview and `--list-sessions` fields, message rows, search lines) |
 | `js/session_index.py` | the index `var/cache/sessions.sqlite`: `store` keeps a chat's entry; `catch_up` brings it in step for a listing; rebuilt when damaged or of another layout |
 | `js/session_binary.py` | the `js-sessions` binary (`rust/sessions`): where it is, running a mode; missing is an error naming `just install` |
-| `js/sessions_cli.py` | `js sessions`: the chats a query lists, as a table or JSON; `show`, `rename`, and `search`, the picker |
-| `js/session_picker.py` | `js sessions search`, `/session` and bare `js --session`: the binary on the terminal (handed over by the REPL's prompt_toolkit), its choice turned into the session js continues in, a branch made |
+| `js/session_cli.py` | `js session`: the chats a query lists, as a table or JSON; `show`, `rename`, and `search`, the picker |
+| `js/session_picker.py` | `js session search`, `/session` and bare `js --session`: the binary on the terminal (handed over by the REPL's prompt_toolkit), its choice turned into the session js continues in, a branch made |
 | `js/message_times.py` | when each message happened, noted as it happens and taken when its record is written |
 | `js/compaction.py` | the "history is too big" decision and the summary that replaces it (`compact_now`) |
 | `js/compaction_settings.py` | the compaction settings a run reads, each with its stock default when unset or out of range |
@@ -186,7 +186,7 @@ when the REPL ends, and the binary reads that index and never writes it:
 - `js-sessions stale` walks the sessions (live and rotated) and names the
   files the index is behind on; `session_index.catch_up` parses those.
 - `js-sessions list` is `js --list-sessions --json`; `js-sessions query` is what
-  `js sessions WORD...` keeps.
+  `js session WORD...` keeps.
 - `js-sessions pick` is the picker; `js/session_picker.py` runs it on the
   terminal with the home, the directory, the query, the `SESSION_*` settings
   and the theme, and reads back resume, branch or cancel.

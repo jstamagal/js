@@ -287,23 +287,23 @@ def listing_cases() -> list[CliCase]:
         CliCase(T, "sessions-empty-home", P("--list-sessions", "--json"), home="empty"),
         CliCase(T, "agents-empty-home", P("--list-agents", "--json"), home="empty"),
     ]
-    if not jsapi.has_command("sessions"):
+    if not jsapi.has_command("session"):
         return out
     return out + [
-        CliCase(T, "sessions-table", P("sessions"), contains="jsmark-standard"),
+        CliCase(T, "session-table", P("session"), contains="jsmark-standard"),
         CliCase(T, "logins-table", P("auth", "list")), CliCase(T, "logins-table-json", P("auth", "list", "--json")),
         CliCase(T, "models-names", P("--list-models", "names", "--json"), contains="opus"),
-        CliCase(T, "sessions-words", P("sessions", "dir:/", "mode:repl"), exits=(0, 1)),
-        CliCase(T, "sessions-words-json", P("sessions", "dir:/", "--json")),
-        CliCase(T, "sessions-show", P("sessions", "show", "jsmark-standard"), contains="jsmark-standard"),
-        CliCase(T, "sessions-show-json", P("sessions", "show", "jsmark-standard", "--json"),
+        CliCase(T, "session-words", P("session", "dir:/", "mode:repl"), exits=(0, 1)),
+        CliCase(T, "session-words-json", P("session", "dir:/", "--json")),
+        CliCase(T, "session-show", P("session", "show", "jsmark-standard"), contains="jsmark-standard"),
+        CliCase(T, "session-show-json", P("session", "show", "jsmark-standard", "--json"),
                 contains="jsmark-standard"),
-        CliCase(T, "sessions-show-none", P("sessions", "show", "zz-no-such-chat"), exits=(1,)),
-        CliCase(T, "sessions-rename", P("sessions", "rename", "jsmark-standard", "a", "title"), copy_home=True),
+        CliCase(T, "session-show-none", P("session", "show", "zz-no-such-chat"), exits=(1,)),
+        CliCase(T, "session-rename", P("session", "rename", "jsmark-standard", "a", "title"), copy_home=True),
         # no terminal, so the picker says so and exits 2
-        CliCase(T, "sessions-search", P("sessions", "search", "x"), exits=(2,)),
-        CliCase(T, "sessions-help", P("sessions", "--help")),
-        *(CliCase(T, f"sessions-{word}-help", P("sessions", word, "--help"))
+        CliCase(T, "session-search", P("session", "search", "x"), exits=(2,)),
+        CliCase(T, "session-help", P("session", "--help")),
+        *(CliCase(T, f"session-{word}-help", P("session", word, "--help"))
           for word in ("search", "show", "rename")),
         CliCase(T, "agents-help", P("agents", "--help")),
         CliCase(T, "agents-new-help", P("agents", "new", "--help")),
@@ -370,7 +370,7 @@ def command_cases() -> list[CliCase]:
         CliCase(T, "init-agent-help", P("init", "agent", "--help")),
         CliCase(T, "init-agent-help-short", P("init", "agent", "-h")),
     ]
-    if jsapi.has_command("sessions"):
+    if jsapi.has_command("session"):
         out += [
             # auth login's flags on a login this home does not have: refused, nothing sent
             CliCase(T, "auth-models-flags", P("auth", "models", "jsmark-box", "--api", "openai-completions",
@@ -644,8 +644,8 @@ def session_cases() -> list[CliCase]:
         CliCase(T, "save-new", lambda s, slot, home: ["-s", f"jsmark-saved-{slot.tag}", "-p", "x"],
                 contains="jsmark-answer", prepare=lambda s, slot, home, cwd: slot.fresh("noop")),
         CliCase(T, "save-generated-name", run_prompt(), contains="jsmark-answer"),
-        CliCase(T, "list", P("sessions", "--json"), contains="jsmark-deep"),
-        CliCase(T, "list-many", P("sessions", "--json"), contains="jsmark-many-49"),
+        CliCase(T, "list", P("session", "--json"), contains="jsmark-deep"),
+        CliCase(T, "list-many", P("session", "--json"), contains="jsmark-many-49"),
         CliCase(T, "compact-standard", P("--compact", "jsmark-standard"), copy_home=True),
         CliCase(T, "compact-deep", P("--compact", "jsmark-deep"), copy_home=True),
     ]
