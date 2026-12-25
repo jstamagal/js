@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- **Esc, Ctrl-C and Ctrl-D do what they do in Claude Code.**
+  - Esc or Ctrl-C stops the whole turn at once, with the command it runs, and the model is told with your next message. A turn that had shown nothing yet is taken back: its message is in the input line again.
+  - Esc twice clears the text in the input line; on an empty line it lists your messages, to go back to one.
+  - Ctrl-C clears the text; twice on an empty line it quits, as Ctrl-D twice does. The second press counts for 0.8 seconds (`EXIT_ARM_TIMEOUT`, which was 2), and the row under the input says so for as long.
+  - Quitting asks first while a subagent, a command, a terminal or a kernel cell still runs.
+
 - **Under `js -C DIR` a write that would be lost fails.** `echo hi > ~/notes.txt` said it went well, and the file was gone with its command. It now says `Permission denied`, in the shell, a kernel cell and a terminal alike. Programs still write their caches and state (`~/.cache`, `~/.config`, `~/.npm`, `~/.cargo` and the like) for as long as a command runs.
 - **Under `js -C DIR` nothing a command started outlives js**, also what moved to a session of its own (`setsid`, a server that went into the background), and also when js itself is killed. Without `-C` such a program stays, as before.
 - **`js -C` holds in more places.**
@@ -96,6 +102,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **A stuck js that is killed gives the terminal back whole.** The shell after it showed nothing of what you typed.
 
 - **A command in the jail cannot reach out of it through the next one.** Under `js -C`, a command could change the folder js keeps for the jail so that the command after it could read and write anywhere you can. Update js wherever you use `-C`.
+
+- **A very long chat opens and answers with a third to half of the work.** A chat of 17 MB opened by name took 6.7 billion CPU instructions to its answer and takes 2.0, or 4.6 instead of 12.9 when it has to be compacted first; its first message in the REPL takes a quarter. Its file no longer grows by the tool results a compaction is about to drop, and a tool call that was cleared keeps its command and size in `session.txt`.
 
 - **js takes far less of the processor.** Measured in instructions, the REPL costs 70% less, building a prompt 60% less, subagents 52%, tools 47% and shell commands 39%. A js at rest takes a third of what it did, and in a very long chat the first message goes out after 0.2 seconds instead of 2.
 
@@ -209,9 +217,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **Stopping a turn gives back what you typed.** ^C dropped the lines waiting behind a turn or steering it. They go back to the input line, ahead of the text in it, as do lines the model had not answered yet and a prompt it had not begun to answer; a large paste comes back as its label. ^C on an idle line keeps the text for Up. A turn you stop also stays stopped: a background task that had finished by then no longer starts the next one by itself.
 
-- **Esc stops the running tool, not the turn.** The command is killed, the model is told and carries on. Esc again within two seconds, or with no tool running, stops the turn as ^C does. Every press says what it stops at once, in a subagent's window too, and a cancelled MCP call no longer stays on screen as running.
-
-- **Esc acts at once.** It took 1.5 s to stop a turn, waiting for the rest of a key sequence. Alt keys and `bind escape KEY` lines work as before, typed as Alt and the key; Esc, a pause and then the key is Esc and the key. With the completion menu open Esc closes it, where it did nothing, and with no turn running it says so.
+- **Esc acts at once.** It took 1.5 s to stop a turn, waiting for the rest of a key sequence. Alt keys and `bind escape KEY` lines work as before, typed as Alt and the key; Esc, a pause and then the key is Esc and the key. With the completion menu open Esc closes it, where it did nothing.
 
 - **A chat's title can follow the chat.** `AUTO_TITLE_CHECK` is how many of your messages pass between looks at the title: the `smol` model reads it with your last 20 messages and the agent's answers, and renames the chat when another subject has taken over, not for a side trip. 0, the stock value, titles a chat once. A title you set with `/name TEXT` is never replaced; `/name auto` hands it back. Titles are written for the top bar now, up to about 70 characters with the most telling words first, not for a narrow sidebar.
 
