@@ -242,7 +242,7 @@ spec's `"processes"`, says how many; 0 (the default) is one per 16 agents, up
 to one per CPU, and 1 runs every agent in one process. One process runs every
 agent on one core, so a large swarm queues behind itself there: each runner is
 a `python -m js.swarm run` of its share, and the one started relays their
-events, sends `SIGINT` and `SIGTERM` on to each, and ends with one `run_end`.
+events, sends `SIGINT`, `SIGTERM` and `SIGHUP` on to each, and ends with one `run_end`.
 Closing the reader of a piped event stream stops the run, including agents
 that are asleep. The bus is files, so agents in different runners talk as
 agents in one do.
@@ -266,7 +266,7 @@ released when its run ends and again when it starts (what a killed runner
 left), and a sharded run releases the claims of every agent of a runner that
 exits. The process ends when every
 agent of the swarm, in every runner, has stopped or retired, so a `restart`
-has to land while another agent is still running. `SIGTERM` and `SIGINT` cancel every agent,
+has to land while another agent is still running. `SIGTERM`, `SIGINT` and `SIGHUP` cancel every agent,
 persist every session and exit 130.
 
 What an agent writes to stderr (a warning, an `on` handler's output, a
