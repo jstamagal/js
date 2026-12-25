@@ -786,7 +786,7 @@ SHORT_NAME_NOWHERE = Message(
     "`js --list-models` prints what yours serve.")
 SHORT_NAME_NO_LOGIN = Message("{name}: you have no login yet. Run `js auth login`, then `js -m {name}` runs.")
 SHORT_NAME_UNREAD = Message(
-    "{name}: no login lists a model of that name ({families}), and these model lists could not be read: {unread}.")
+    "{name}: no login lists a model of that name ({families}), and these model lists were not read: {unread}.")
 SESSION_NOT_SAVED_TITLE = Message("This session is not saved. Nothing to title.")
 CWD_IS = Message("{path}")
 CD_DONE = Message("Working directory: {path}")
@@ -3223,7 +3223,9 @@ ROLE_ENTRY_NO_LOGIN = "has no login"
 # After a provider's refusal of a model named by one word.
 MODEL_NO_SHORT_NAME = "{model!r} is no short name of js either: {names}. `js --list-models` prints every model."
 
-ROLE_ENTRY_UNREAD = "is on no list js could read ({unread})"
+ROLE_ENTRY_UNREAD = "is on no list js read ({unread})"
+
+LOGIN_BILLED = "bills by the token: write `{name}/…` to go there"
 
 LIST_NOT_READ = "is not read yet, `js --list-models` reads it"
 

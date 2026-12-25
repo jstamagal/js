@@ -7,13 +7,12 @@ import pytest
 from prompt_toolkit.application import create_app_session
 from prompt_toolkit.history import InMemoryHistory
 from prompt_toolkit.input import create_pipe_input
-from prompt_toolkit.output import DummyOutput
 from repl_driver import live_screen, painted_rows
 
 from js import keys, messages as msgs, screen
 
 
-def _drive(chunks, *, active=True, mode="emacs", prefix=False, completer=None):
+def _drive(chunks, *, active=True, mode="emacs", prefix=False, completer=None, columns=80):
     cancelled = []
     redrawn = []
 
@@ -31,7 +30,7 @@ def _drive(chunks, *, active=True, mode="emacs", prefix=False, completer=None):
         if prefix:
             keymap, errors = keys.parse("bind escape r redraw", "/keys")
             assert not errors
-        with create_pipe_input() as pipe, create_app_session(input=pipe, output=DummyOutput()):
+        with create_pipe_input() as pipe, create_app_session(input=pipe, output=screen.FixedOutput(columns, 24)):
             app, _ = screen.build_app(
                 prompt="> ", history=InMemoryHistory(), completer=completer,
                 on_line=lambda line: None, on_interrupt=lambda: None, on_escape=interrupt, on_eof=lambda: None,
@@ -48,6 +47,7 @@ def _drive(chunks, *, active=True, mode="emacs", prefix=False, completer=None):
                 text = app.layout.current_buffer.text
                 current_mode = app.vi_state.input_mode
                 app.exit()
+                pipe.send_text("\r")  # A drawing that failed waits for Enter.
                 await task
             finally:
                 if not task.done():
@@ -92,6 +92,8 @@ def test_escape_closes_the_completion_menu_and_the_next_one_cancels():
     assert (cancelled, text) == ([], "a")
     cancelled, _, text, _ = _drive(["a", "\t", "\t", "\x1b", "\x1b"], completer=completer)
     assert (cancelled, text) == ([True], "a")
+    cancelled, _, text, _ = _drive(["a", "\t", "\t", "\x1b", "b"], completer=completer, columns=3)
+    assert (cancelled, text) == ([], "ab")
 
 
 def test_a_letter_typed_after_an_idle_escape_is_a_letter():

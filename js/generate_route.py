@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 from . import endpoint_uri, logins, routing, setting_values
 
 
-def resolve(*, asks, url, explicit_model, default_model, values, missing, media=False):
+def resolve(*, asks, url, explicit_model, default_model, values, missing, media=False, source=routing.CONFIG):
     """The route of a model beside the chat's, or of the endpoint ``url``.
     ``asks`` is what the chat or the settings ask of theirs, ``values`` the
     settings themselves."""
@@ -32,7 +32,8 @@ def resolve(*, asks, url, explicit_model, default_model, values, missing, media=
         return routing.ModelRoute(model.split("/", 1)[1], "elevenlabs", "https://api.elevenlabs.io/v1",
                                   os.getenv("ELEVENLABS_API_KEY"),
                                   headers=setting_values.parse_header_lines(values.get("EXTRA_HEADERS")))
-    return routed((*asks, routing.Ask(routing.FLAG, model=model, strict=True, apart=True)), values)
+    ask = routing.Ask(source if explicit_model else routing.CONFIG, model=model, strict=True, apart=True)
+    return routed((*asks, ask), values)
 
 
 def routed(asks: Iterable[routing.Ask], values: dict) -> routing.ModelRoute:

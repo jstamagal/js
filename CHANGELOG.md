@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **A closed terminal or a kill loses no message and no answer.** When the terminal closed, or js got SIGTERM, `/quit` or `^D` before the model had begun its answer, your message, or a finished subagent's result, was taken out of the chat; it stays now. What the model had said so far is saved before the `on turn_end` commands run: with one that took over 10 seconds, a killed `js -p` lost it.
 
+- **A picker or an editor that is open ends with js.** With one open SIGTERM took 10 seconds and js was then killed, and so did a closed terminal with the session picker open; under `nohup` js and the picker stayed behind for good.
+
+- **A terminal of 3 columns no longer shows an error in place of the completion menu.**
+
 - **`jswarm` ends as on ^C when its terminal closes or it gets SIGTERM**: every chat saved, exit 130. The commands its agents were running went on after a closed terminal. `nohup jswarm` runs on.
 
 - **An MCP server that will not stop ends with `js -p`** also when ^C comes twice; it was left running.
@@ -68,7 +72,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **`just install` compiles js's Rust programs once per source and downloads only what is missing.** After a pull that changed only Python it takes about two seconds, without network or compiler, and it says in plain English what happened and what to type.
 
-- **A role never goes to a maker's own paid API by itself**, also not over a short name like `sonnet`: only when the chat runs there already, or has run nowhere yet and no other login has the model. A name you type still may.
+- **js never goes to a maker's own paid API by itself**, not for a short name like `sonnet` in a role, `MODEL`, an agent.yaml or the task tool, and not when your other logins cannot be reached: only for a name that says so (`anthropic/…`), one you type for this run (`-m`, `/model`), a chat that is on it already, or when it is your only login.
 
 - **A model name goes out as typed to a server you named** with `-u`, `BASE_URL` or `PROVIDER`: with `"BASE_URL": "http://box:8080/v1"`, `js -m qwen` asks for `qwen`.
 
