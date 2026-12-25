@@ -149,15 +149,13 @@ def _prompt_run(inputs: PromptInputs, at_exit: contextlib.ExitStack) -> int:
     except run_assembly.RunNotSettled as exc:
         msgs.warn(msgs.FAILED, error=exc.shown)
         return 2
-    if inputs.client is not None and (held := session_catalog.read_only(opened.config.session_file)) is not None:
-        # Its user would not know that a copy took the turn.
-        msgs.warn(msgs.CHAT_OPEN_ELSEWHERE, pid=held.pid, path=session_store.chat_of(held.held))
-        session_catalog.close_read_only(opened.config.session_file)
-        return 2
     if inputs.save and inputs.session is None and os.environ.get("JS_SESSION") is None:
         session_catalog.announce_generated_session(opened.config)
     for notice in opened.notices:
-        if notice.message not in _REPL_NOTICES:
+        if notice.message is msgs.CHAT_READ_ONLY and inputs.client is not None:
+            # A client's user sees no stderr.
+            inputs.events.emit("text", delta=f"{notice}\n\n")
+        elif notice.message not in _REPL_NOTICES:
             msgs.say_said(notice, file=sys.stderr, flush=True)
     run = _Run(inputs, opened)
     # A read-only run is in no chat it could be resumed from.
