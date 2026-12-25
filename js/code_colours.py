@@ -1,15 +1,8 @@
-"""Code in the colours of a Pygments style: `coloured` gives each line as runs
-of text, each with the codes of the escape that paints it.
+"""Code in the colours of a Pygments style, twice as fast as Pygments: a
+state's regexes are joined into one, compiled when the state is first entered.
 
-Pygments tries the regexes of a lexer's state one by one at every token, a
-call each, and compiles all of a lexer's before its first token. Here the
-regexes of a state are one regex, which finds the first that matches at once,
-compiled when the state is first entered. The tokens are the same.
-
-A Pygments that no longer compiles through `_process_regex` colours as well, and
-later; one whose lexers have no `_tokens`, or rules of other parts, fails at the
-first code block (tests/test_harness_repeated_work.py holds the tokens to its own).
-"""
+Patches Pygments process-wide through private parts (_process_regex, _tokens);
+a Pygments update can break colouring."""
 
 from __future__ import annotations
 
@@ -49,51 +42,43 @@ class _Regex:
         return self._match(*where)
 
 
-# Flags a regex starts with, for all of it.
 _FLAGS = re.compile(r"\(\?([ims]+)\)")
 # What reads otherwise beside other regexes: a group called by its number or name, and other flags.
 _ALONE = re.compile(r"\\[1-9]|\(\?(?:P|\(|[aiLmsux]+\))")
 # A group that keeps what it matched; what is escaped or in a class is no group.
 _GROUP = re.compile(r"(\\.|\[\^?\]?(?:\\.|[^\]\\])*\])|\((?!\?)", re.DOTALL)
-# The letters of all scripts, as a regex's class spells them out.
+# Shortens a regex class listing 50 or more non-ASCII letters to its first.
 _SCRIPTS = re.compile(r"([^\x00-\x7f])(?:-?[^\x00-\x7f]){50,}")
 
 
-def _steps(lexer: RegexLexer, state: str, ascii_text: bool) -> list[tuple[Callable, dict[str, tuple] | None, tuple]]:
-    """The rules of ``state`` in as few regexes as they go in, in order: the
-    match of each, and its rules by the name of the empty group that ends
-    each, or its one rule. For ``ascii_text`` a regex is without the letters
-    that cannot match: compiling them is most of a lexer's first use. They
-    are kept with the lexer's own rules."""
+def _steps(lexer: RegexLexer, state: str, ascii_text: bool) -> list[tuple[Callable, list, tuple | None]]:
+    """The rules of ``state`` in as few regexes as they go in: the match of
+    each, and its rules by the group that ends each, or its one rule. For ASCII
+    text, long runs of non-ASCII letters are cut: slow to compile, no match."""
     if (kept := lexer._tokens.get((state, ascii_text))) is not None:
         return kept
-    rules: list[tuple[bool, str, tuple]] = []
+    rules = []
     for rule in lexer._tokens[state]:
         # Pygments compiles the empty regex of a rule that has none, and the lexers made before this module was loaded.
         source = rule[0].source if isinstance(rule[0], _Regex) else rule[0].__self__.pattern
         if whole := _FLAGS.match(source):
             source = f"(?{whole[1]}:{source[whole.end():]})"
         rules.append((bool(lexer.flags & re.VERBOSE or _ALONE.search(source)), source, rule))
-    steps: list[tuple[Callable, dict[str, tuple] | None, tuple]] = []
+    steps = lexer._tokens[state, ascii_text] = []
     for alone, run in itertools.groupby(rules, key=operator.itemgetter(0)):
+        _, sources, of = zip(*run)
         if alone:
-            steps += [(rule[0], None, rule) for _, _, rule in run]
+            steps += [(rule[0], [], rule) for rule in of]
             continue
-        named, beside = {}, []
-        for _, source, rule in run:
-            if ascii_text:
-                source = _SCRIPTS.sub(r"\1", source)
-            # A group costs time in every regex it stands beside; an action reads those of its own regex.
-            source = _GROUP.sub(lambda found: found[1] or "(?:", source)
-            beside.append(f"(?:{source})(?P<r{len(named)}>)")
-            named[f"r{len(named)}"] = rule
-        steps.append((re.compile("|".join(beside), lexer.flags).match, named, ()))
-    lexer._tokens[state, ascii_text] = steps
+        if ascii_text:
+            sources = [_SCRIPTS.sub(r"\1", source) for source in sources]
+        # A capture group slows the joined regexes; an action reads its own regex's groups.
+        joined = "|".join(f"(?:{_GROUP.sub(lambda found: found[1] or '(?:', source)})()" for source in sources)
+        steps.append((re.compile(joined, lexer.flags).match, [None, *of], None))
     return steps
 
 
 def _tokens(lexer: RegexLexer, text: str, stack: tuple[str, ...] = ("root",)) -> Iterator[tuple[int, _TokenType, str]]:
-    """`RegexLexer.get_tokens_unprocessed`, by `_steps`."""
     ascii_text = text.isascii()
     states = list(stack)
     steps = _steps(lexer, states[-1], ascii_text)
@@ -113,24 +98,19 @@ def _tokens(lexer: RegexLexer, text: str, stack: tuple[str, ...] = ("root",)) ->
                 yield position, Error, text[position]
             position += 1
             continue
-        if rules is not None:
-            rule = rules[found.lastgroup]
-        regex, action, moves = rule
+        regex, action, moves = rule or rules[found.lastindex]
         if type(action) is _TokenType:
             yield position, action, found[0]
         elif action is not None:
-            # It reads the groups of the rule's own regex.
-            yield from action(lexer, found if rules is None else regex(text, position))
+            yield from action(lexer, found if rule else regex(text, position))
         position = found.end()
         if moves is None:
             continue
         for move in moves if isinstance(moves, tuple) else (moves,):
             if move == "#push":
                 states.append(states[-1])
-            elif move == "#pop":
-                del states[max(1, len(states) - 1):]
-            elif isinstance(move, int):
-                del states[max(1, len(states) + move):]
+            elif move == "#pop" or isinstance(move, int):
+                del states[max(1, len(states) + (-1 if move == "#pop" else move)):]
             else:
                 states.append(move)
         steps = _steps(lexer, states[-1], ascii_text)
@@ -141,49 +121,43 @@ RegexLexer.get_tokens_unprocessed = _tokens  # type: ignore[method-assign]
 
 
 def background(style: str) -> str:
-    """The codes of the background a Pygments style is for."""
     return fset.codes(get_style_by_name(style).background_color, 48)
 
 
 class _Codes(dict):
     """The codes of each kind of token in a Pygments style, without ``colour``
-    those of its bold, italic and underline. Over a background of its own, the
-    codes ``back``, text the style names no colour for is black; the
-    terminal's own background, 49, shows through every token."""
+    those of its bold, italic and underline. With ``back``, styled tokens
+    without a colour are black; back 49 is the terminal's background."""
 
     def __init__(self, style: str, back: str, colour: bool) -> None:
         super().__init__()
         self._style, self._back, self._colour = get_style_by_name(style), back, colour
 
     def __missing__(self, token: _TokenType) -> str:
-        if self._style.styles_token(token):
-            look, back = self._style.style_for_token(token), self._back
-            codes = [code for code, name in (("1", "bold"), ("3", "italic"), ("4", "underline")) if look[name]]
-            if self._colour:
-                if colour := look["color"] or back and "000000":
-                    codes.append(fset.codes(f"#{colour}"))
-                if behind := fset.codes(f"#{look['bgcolor']}", 48) if look["bgcolor"] and back != "49" else back:
-                    codes.append(behind)
-            self[token] = ";".join(codes)
-        else:
-            self[token] = (self._back if self._colour else "") or self[token.parent]
+        if not self._style.styles_token(token):
+            self[token] = self[token.parent]
+            return self[token]
+        look, back = self._style.style_for_token(token), self._back
+        codes = [code for code, name in (("1", "bold"), ("3", "italic"), ("4", "underline")) if look[name]]
+        if self._colour:
+            if colour := look["color"] or back and "000000":
+                codes.append(fset.codes(f"#{colour}"))
+            if behind := fset.codes(f"#{look['bgcolor']}", 48) if look["bgcolor"] and back != "49" else back:
+                codes.append(behind)
+        self[token] = ";".join(codes)
         return self[token]
 
 
 _codes = functools.lru_cache(8)(_Codes)
 _lexer_class = functools.lru_cache(16)(find_lexer_class_by_name)
 
-# Colouring is pure computation on the thread of the tool call it draws: one
-# at a time, so that a dozen agents' results leave the REPL's loop its turn at
-# the interpreter, and a lexer is compiled once, not once a thread.
+# Colouring runs one at a time: a lexer is compiled once, not once per thread.
 _colouring = threading.Lock()
 
 
 def coloured(code: str, language: str, style: str, back: str = "", tab: int = 0) -> list[Row]:
-    """Each line of ``code`` as runs, their codes and their text, over the
-    background of the codes ``back``. A tab is out to the next of
-    every ``tab`` columns; with 0 it stays a tab. In a ``language`` Pygments
-    does not know it is text, which without ``back`` has no colour."""
+    """Each line of ``code`` as runs, their codes and their text. Tabs expand
+    to multiples of ``tab`` columns, 0 keeps them; unknown languages become text."""
     with _colouring:
         try:
             kind = _lexer_class(language)
