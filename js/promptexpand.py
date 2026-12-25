@@ -237,7 +237,7 @@ class _Expansion:
                 jail.named(source).write_text(body, encoding="utf-8")
                 if name != "c":
                     return self.capture(directive, [program, str(source)], label)
-                self.capture(directive, [program, str(source), "-o", f"{d}/snippet.out"], f"{label} compile")
+                self.capture(directive, [program, str(source), "-o", f"{d}/snippet.out"], f"{label} compile", strict=True)
                 return self.capture(directive, [f"{d}/snippet.out"], label)
         except (OSError, ValueError) as exc:
             raise _Failed(msgs.DIRECTIVE_.words(name=directive.name, __name__=type(exc).__name__, exc=exc)) from exc
@@ -253,8 +253,8 @@ class _Expansion:
             directive.reason = f"{path}: {exc.strerror or exc}" if isinstance(exc, OSError) else str(exc)
             return ""
 
-    def capture(self, directive: Directive, argv: list[str], label: str) -> str:
-        """The stdout of ``argv``, also when it exits non-zero and printed some."""
+    def capture(self, directive: Directive, argv: list[str], label: str, *, strict: bool = False) -> str:
+        """The stdout of ``argv``, unless ``strict`` also when it exits non-zero and printed some."""
         argv = self.place.wrap(argv)
         try:
             proc = run_capped(argv, None, cwd=None, env=dict(self.place.environ), timeout=self.timeout_s,
@@ -270,7 +270,7 @@ class _Expansion:
 
         code, stderr = proc.returncode, text(proc.stderr, proc.stderr_truncated).strip()
         directive.exit_code, directive.stderr = code, stderr
-        if code and not proc.stdout:
+        if code and (strict or not proc.stdout):
             raise _Failed(msgs.DIRECTIVE_EXITED.said(label=label, code=code, stderr=stderr) if stderr
                           else msgs.DIRECTIVE_EXITED_SILENT.said(label=label, code=code))
         if code:
