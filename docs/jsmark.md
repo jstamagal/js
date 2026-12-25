@@ -14,8 +14,8 @@ After every change made for speed, once it is committed:
     just jsmark
 
 That is every mark five times, against the
-stored baseline, on whichever of the owner's machines is freer: 11 minutes for
-9d9fe389 on a Ryzen 9600X, 30 for the slower 0d9fbf24. At
+stored baseline, on whichever of the owner's machines is freer: an hour for
+f8ccb92b on a Ryzen 9600X, two and a quarter for the slower 0d9fbf24. At
 the end it adds the commit's line to `bench/jsmark/scores.md`; commit that line
 with the change's branch:
 
@@ -472,6 +472,8 @@ profile, number of runs and load it was recorded with too. The file is named for
 as its model name says it (`ryzen-9950x`), and a run finds the one of the CPU
 it is on. Without one its cases are timed, not scored, and the scorecard says how to
 record one. The commit is always 0d9fbf24 (`results.BASELINE_COMMIT`).
+The Ryzen 9600X's is recorded, and an old js is measured with the benchmark of
+its time: 1f57c4cf's for 0d9fbf24 and 0c20a24b, whose file tools took other arguments.
 `--record-reference` refuses to run off profile `full`, with fewer than 5 runs,
 without all three REPL conditions, or when `bench/jsmark` has uncommitted
 changes; a void mark is not recorded. REPL Mark is scored only on the backend
@@ -583,4 +585,5 @@ file names the machine, its user or a path in their home.
   32 workers fit in one call with the watched ones beside them; the depth cap
   is js's own.
 - "Any single mark in about two minutes" does not hold for REPL Mark: a run of
-  its 1028 cases takes 3 to 4 minutes, Tool Mark about 1, the others less.
+  f8ccb92b's 2021 cases takes 8 to 9 minutes, CLI Mark and Tool Mark 1 to 2, the
+  others less.

@@ -627,8 +627,10 @@ def vi_cases(sf: dict) -> list[ReplCase]:
     # vi mode: a multi-line input and the ex line
     # both ways said by js, or keys typed at once go to the mode before it
     vi = lambda s: s.line("/set EDITING_MODE vi", shows_to("to: vi", "to: vi"))  # noqa: E731
+    # a second Esc on an empty line within 0.8 s opens the list of messages, whatever was typed between
+    apart = lambda: time.sleep(1)  # noqa: E731
     # ggdG: every line a sample left in the input, where `clear` empties one
-    emacs = lambda s: (s.term.send("\x1b"), s.settle(60, 2), s.term.send("ggdG"), s.settle(60, 2),  # noqa: E731
+    emacs = lambda s: (apart(), s.term.send("\x1b"), s.settle(60, 2), s.term.send("ggdG"), s.settle(60, 2),  # noqa: E731
                        s.term.send(":"), s.settle(60, 2), s.term.send("set EDITING_MODE emacs\r"),
                        s.term.wait(lambda sc: shows_to("to: emacs", "to: emacs")(sc, None), since=0, timeout=WAIT_S),
                        s.clear())
@@ -639,16 +641,16 @@ def vi_cases(sf: dict) -> list[ReplCase]:
             f"line {n}" for n in range(9))), s.key("\rline 9", changed()))[3], reset=emacs),
         ReplCase("multi-line-input", "between-lines", lambda s: (vi(s), s.clear(), s.type("ione\rtwo\rthree"),
                                                                 s.key("\x1b[A", cursor_moved()))[3], reset=emacs),
-        ReplCase("ex-line", "open", lambda s: (vi(s), s.clear(), s.key("\x1b"), s.key(":", changed()))[3],
+        ReplCase("ex-line", "open", lambda s: (vi(s), s.clear(), apart(), s.key("\x1b"), s.key(":", changed()))[4],
                  reset=lambda s: (s.key("\x1b"), emacs(s)), covers={"action": ["ex_open"]}),
-        ReplCase("ex-line", "cancel", lambda s: (vi(s), s.clear(), s.key("\x1b"), s.key(":"), s.key("\x1b", changed()))[4],
+        ReplCase("ex-line", "cancel", lambda s: (vi(s), s.clear(), apart(), s.key("\x1b"), s.key(":"), s.key("\x1b", changed()))[5],
                  reset=emacs, covers={"action": ["ex_cancel"]}),
-        ReplCase("ex-line", "run", lambda s: (vi(s), s.clear(), s.key("\x1b"), s.key(":"), s.type(f"set {a_setting()}"),
-                                             s.key("\r", changed()))[5], reset=emacs, covers={"action": ["ex_run"]}),
+        ReplCase("ex-line", "run", lambda s: (vi(s), s.clear(), apart(), s.key("\x1b"), s.key(":"), s.type(f"set {a_setting()}"),
+                                             s.key("\r", changed()))[6], reset=emacs, covers={"action": ["ex_run"]}),
         ReplCase("ex-line", "normal-mode-keys", lambda s: (vi(s), s.clear(), s.term.send("i"), s.type("word one two"),
                                                           s.key("\x1b"), s.key("b", cursor_moved()))[5], reset=emacs),
-        ReplCase("ex-line", "insert-mode", lambda s: (vi(s), s.clear(), s.key("\x1b"), s.key("i"),
-                                                     s.key("x", input_changed()))[4], reset=emacs),
+        ReplCase("ex-line", "insert-mode", lambda s: (vi(s), s.clear(), apart(), s.key("\x1b"), s.key("i"),
+                                                     s.key("x", input_changed()))[5], reset=emacs),
     ]
     return out
 
