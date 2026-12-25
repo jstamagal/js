@@ -150,7 +150,8 @@ class CacheKeepalive:
     ``busy`` is true while a turn runs or waits in the queue; ``route``
     returns what names the live model and provider, so a switch stops the
     refreshing; ``compact`` queues the idle compaction and is called at most
-    once per idle stretch. Nothing of it shows in the chat: the status
+    once per idle stretch. Only a failure the user has to put right shows in
+    the chat: the status
     bar has the next refresh, the trace why the refreshing stopped.
     """
 
@@ -255,7 +256,7 @@ class CacheKeepalive:
                     result = await self._send(cached)
             except Exception as exc:  # noqa: BLE001 - a failed refresh ends the refreshing, never the REPL
                 self._stop(msgs.KEEPALIVE_WHY_FAILED.words(error=msgs.of_error(exc)))
-                if isinstance(exc, routing.ProviderNotLoggedInError) or provider_errors.failure_status(exc) in _USERS:
+                if isinstance(exc, routing.ProviderNotLoggedInError) or provider_errors.error_status(exc) in _USERS:
                     msgs.say(msgs.KEEPALIVE_FAILED, error=network_display.error_text(exc))
                 return
             request, usage = cached.request, result.usage
