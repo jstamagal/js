@@ -43,11 +43,14 @@ import threading
 import time
 import traceback
 import warnings
+import weakref
 from concurrent.futures import Future
 
 PICTURES = {"image/png": b"\x89PNG\r\n\x1a\n", "image/jpeg": b"\xff\xd8\xff", "image/gif": b"GIF8", "image/webp": b"RIFF"}
 # What the namespace holds before the first cell.
 NOT_THE_AGENTS = {"In", "Out", "get_ipython", "exit", "quit", "open", "tools"}
+# Of each function and class once: the names go to js after every cell.
+SIGNATURES = weakref.WeakKeyDictionary()
 
 
 def guard(js: socket.socket) -> None:
@@ -228,6 +231,7 @@ class Kernel:
 
     async def answer(self, message: dict):
         """Run the cell or answer the question; the question's value."""
+        signal.signal(signal.SIGINT, self.interrupt)   # a cell can have set its own
         self.send({"begin": self.pid})
         self.open_streams()
         if "cell" in message:
@@ -283,7 +287,7 @@ class Kernel:
             if ((inspect.isfunction(value) or inspect.isclass(value))
                     and getattr(value, "__module__", None) in (None, "__main__")):
                 try:
-                    names[name] = name + str(inspect.signature(value))
+                    names[name] = name + signature(value)
                 except Exception:  # noqa: BLE001 - it may evaluate the annotations, and any may raise
                     names[name] = name + "(...)"
         return names
@@ -327,6 +331,14 @@ class Kernel:
             return
         if "text/plain" in data:
             print(data["text/plain"])
+
+
+def signature(value) -> str:
+    """That of a function or class, cut in the middle when a default makes it long."""
+    if value not in SIGNATURES:
+        whole = str(inspect.signature(value))
+        SIGNATURES[value] = whole if len(whole) <= 300 else f"{whole[:200]} ... {whole[-100:]}"
+    return SIGNATURES[value]
 
 
 def picture_of(data: bytes) -> dict | None:
@@ -416,6 +428,9 @@ def make_shell(kernel: Kernel):
         def ask_exit(self):
             raise SystemExit
 
+        def enable_gui(self, gui=None):
+            """`%matplotlib` and `%pylab` call it. Figures need no event loop here."""
+
     def page(_shell, data, **_):
         kernel.show(data if isinstance(data, dict) else {"text/plain": data})
 
@@ -437,10 +452,10 @@ def main() -> None:
     faulthandler.enable(all_threads=False, **({"c_stack": False} if sys.version_info >= (3, 14) else {}))
     kernel = Kernel(js)
     kernel.open_streams()
-    signal.signal(signal.SIGINT, kernel.interrupt)
     asyncio.set_event_loop(kernel.loop)
     threading.Thread(target=kernel.listen, daemon=True).start()
 
+    warnings.filterwarnings("ignore", module=r"IPython\.paths")   # a ~/.ipython it cannot write
     kernel.shell = make_shell(kernel)
     spec = importlib.util.spec_from_file_location("js_toolbox_source", sys.argv[1])
     kernel.toolbox = importlib.util.module_from_spec(spec)

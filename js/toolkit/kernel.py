@@ -13,6 +13,7 @@ from __future__ import annotations
 import base64
 import contextlib
 import contextvars
+import copy
 import fcntl
 import functools
 import importlib.util
@@ -41,6 +42,7 @@ from .core import (
     MESSAGE_CAME,
     MESSAGE_WAIT_S,
     Output,
+    StopScope,
     Tool,
     ToolContext,
     ToolOutput,
@@ -133,6 +135,7 @@ class Kernel:
         self.dead = False
         self.pid = 0
         self.count = 0
+        self.calls: list[StopScope] = []          # of each js tool its cells wait for
         self._sending, self._serving = threading.Lock(), threading.Lock()
         self._begin_collecting()
 
@@ -207,12 +210,17 @@ class Kernel:
         return question
 
     def interrupt(self, cell: Cell) -> None:
-        """One SIGINT to the cell and the programs it runs."""
+        """One SIGINT to the cell and the programs it runs; the js tools it waits for are stopped."""
         with self.changed:
             cell.unwanted = True
             if cell.begun and cell.ended is None:
                 with contextlib.suppress(ProcessLookupError):
                     os.killpg(self.pid, signal.SIGINT)
+                self._stop_calls()
+
+    def _stop_calls(self) -> None:
+        for stops in list(self.calls):
+            stops.stop()
 
     def wait(self, cell: Cell, seconds: float, *, listens: bool = True) -> bool:
         """Wait up to ``seconds`` for ``cell`` to end. A cancelled turn
@@ -270,6 +278,7 @@ class Kernel:
             with self.changed:
                 self.dead = True
                 self._over(_NOTHING, died=True)
+            self._stop_calls()
 
     def _listen(self, talk: int, pipe: int, exited: int) -> None:
         ready = select.poll()
@@ -349,12 +358,17 @@ class Kernel:
     # --- a cell's tool calls -------------------------------------------------
 
     def _serve(self, message: dict) -> None:
+        stops = StopScope()
+        self.calls.append(stops)
         with self._serving:
             scope, context = self.caller
+            context = copy.copy(context)
+            context.stops = stops   # its own: an interrupt stops no call of the turn
             try:
                 reply = scope.copy().run(self._call, message, context)
             except Exception as exc:  # noqa: BLE001 - the cell gets it as a ToolError
                 reply = {"error": f"ERROR running {message['tool']}: {type(exc).__name__}: {exc}"}
+        self.calls.remove(stops)
         self._send({"reply": message["call"], **reply})
 
     def _call(self, message: dict, context: ToolContext) -> dict:

@@ -19,8 +19,8 @@ from test_terminal_reader import _gone
 from turn_driver import config, registry, reply, run as run_turn
 
 from js import events, runtime, supervisor, tool_result_messages
-from js.toolkit import Tool, ToolContext, kernel
-from js.toolkit.core import Output, ToolOutput, ToolResult, view
+from js.toolkit import Tool, ToolContext, kernel, shell
+from js.toolkit.core import Output, ToolOutput, ToolResult, registry_scope, view
 
 pytestmark = pytest.mark.skipif(bool(kernel.missing()), reason="IPython is not installed")
 
@@ -70,7 +70,7 @@ def test_cells_share_a_namespace_and_a_loop(ctx):
     "import asyncio; asyncio.run_coroutine_threadsafe(asyncio.sleep(0), asyncio.get_running_loop()).result()",
 ])
 def test_an_interrupt_ends_a_cell_and_keeps_what_was_defined(ctx, stuck):
-    run(ctx, "kept = 'still here'")
+    run(ctx, "import signal; kept = 'still here'; signal.signal(signal.SIGINT, signal.SIG_DFL)")
     run(ctx, stuck, timeout=1)
     assert ctx.kernel.running is not None
     run(ctx, action="interrupt")
@@ -184,8 +184,8 @@ def test_the_picture_a_tool_returned_to_a_cell_is_shown(ctx):
 
 def test_output_over_the_cap_keeps_its_ends_and_the_traceback(ctx):
     ctx.max_tool_result_bytes = 4000
-    run(ctx, "def kept(): pass")
-    shown = run(ctx, "for i in range(3000): print('row', i)\nraise ValueError('the real error')")
+    shown = run(ctx, "def kept(rows=list(range(100000))): pass\n"
+                     "for i in range(3000): print('row', i)\nraise ValueError('the real error')")
     assert len(shown.encode()) <= 4000
     assert "row 0" in shown and "row 2999" in shown
     assert "ValueError: the real error" in shown and "kept" in shown
@@ -217,6 +217,13 @@ for call in (lambda: tools.echo(), lambda: tools.echo('a', 2, 3), lambda: tools.
 """, echo(received)).results()["cell"]
     assert "LEN 18000 ['echo']" in result
     assert result.count("REFUSED") == 5 and received == [("xy", 9000)]
+
+
+def test_an_interrupted_cell_leaves_no_tool_call_the_next_waits_for(ctx):
+    with registry_scope(registry(*shell.tools()), None):
+        run(ctx, "tools.shell('sleep 60', timeout=60)", timeout=1)
+        run(ctx, action="interrupt")
+        assert "QUICK" in run(ctx, "print(tools.shell('echo quick').upper())", timeout=10)
 
 
 def test_a_failing_tool_raises_and_one_that_answers_with_the_word_does_not(ctx):

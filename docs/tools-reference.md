@@ -651,7 +651,8 @@ and adds `[exit N]` when it fails; `lines = !command` keeps the output. Cells
 get js's environment; under `js -C` only what a shell command gets there.
 They run in the interpreter that runs js, never in a project's venv. To add a
 package, `uv pip install --python <sys.executable> <package>`: `just sync` keeps
-it, and the release of the next `just install` has a venv without it. A cell runs
+it, and the release of the next `just install` has a venv without it. Under
+`js -C` that venv is read-only. A cell runs
 on a live event loop: `await` works at the top level, `asyncio.run(...)` raises.
 
 **Pictures.** A figure of matplotlib's, a PIL image, `display(Image(...))`, the
@@ -674,7 +675,7 @@ argument bans, the schema, the `on` handlers, the approval, the jail and
 read-before-write, for which a file read in a cell counts as read. It is traced
 and logged (`"via": "kernel"`). Calls run one at a time, in js, whose working
 directory a relative path starts from, whatever a cell made of its own with
-`os.chdir`. Interrupting a cell ends its wait for a tool, not the tool.
+`os.chdir`. Interrupting a cell stops the tool it waits for.
 
 **What runs.** js starts `js/toolkit/kernel_process.py` with one end of a socket
 pair as its stdin and one pipe for all that is printed. That process forks the

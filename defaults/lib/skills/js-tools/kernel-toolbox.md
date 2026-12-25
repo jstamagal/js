@@ -8,7 +8,7 @@ An agent has them when its `agent.yaml` lists `kernel:eager` and `toolbox:eager`
 
 ### The process
 
-- IPython in a process of its own, on **the interpreter that runs js**. To add a package: `uv pip install --python <sys.executable> pkg`. `just sync` keeps it; the release of the next `just install` has a venv without it. A project's venv is reached with `!.venv/bin/python …`.
+- IPython in a process of its own, on **the interpreter that runs js**. To add a package: `uv pip install --python <sys.executable> pkg`. `just sync` keeps it; the release of the next `just install` has a venv without it. Under `-C` it is read-only. A project's venv is reached with `!.venv/bin/python …`.
 - **One kernel per ToolContext**: one a session, and one for each subagent, ended when its turn ends. It starts with the first cell, about 0.1 s.
 - It gets js's environment. Under `-C` it runs in the jail with the environment a `shell` command gets there (`PARANOID_MODE`, `SHELL_ENV_KEEP`, `JAIL_ENV`), and when one of those, `JAIL_BIND` or `JAIL_HIDE` changes, the next call starts a new kernel and says that everything defined is gone.
 - js holds one end of a socket pair. When js closes it or dies in any way, the kernel's parent process kills the kernel and all its cells started, `setsid` or not.
@@ -50,7 +50,7 @@ Cells run on a live event loop: use top-level `await`; `asyncio.run(...)` raises
 - A refusal or failure raises `tools.ToolError` with the `ERROR` text.
 - There are the tools on the agent's surface, but `kernel` and `toolbox` (they need the kernel idle), `task`, and what runs on js's event loop: `ask`, MCP tools and `tool_discovery`.
 - A call is checked like a direct one: the schema, the tools.yaml bans, the `on tool_call` handlers, the approval, path confinement and read-before-write. A cell's `read` counts for a later edit.
-- Calls run one at a time. Interrupting a cell does not stop the tool it waits for. Relative paths start from js's working directory, not the kernel's `os.getcwd()`.
+- Calls run one at a time. Interrupting a cell stops the tool it waits for. Relative paths start from js's working directory, not the kernel's `os.getcwd()`.
 
 ```python
 hits = tools.fs_search(pattern="def ", path="js/toolkit", output_mode="count")

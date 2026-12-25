@@ -28,9 +28,12 @@ Use them there to work on many files or results at once and print only what
 matters.
 {{/if}}
 
-Cells run in js's own Python, whose packages you have. Add one with
-`!uv pip install --python {sys.executable} NAME` after `import sys`. A project
-with an environment of its own is run with that one: `!.venv/bin/python ...`.
+Cells run in js's own Python, whose packages you have.
+{{#unless jail}}
+Add one with `!uv pip install --python {sys.executable} NAME` after `import sys`.
+{{/unless}}
+A project with an environment of its own is run with that one:
+`!.venv/bin/python ...`.
 {{#if jail}}
 
 The kernel runs jailed: only {{JAIL_DIR}} (and bound paths) is writable, /tmp
