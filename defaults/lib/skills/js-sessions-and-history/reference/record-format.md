@@ -50,8 +50,9 @@ last line from a crashed writer is closed with `\n` before the next record.
 - `ts` is when the message happened, not when it was written (a turn's records
   are written at checkpoints and at its end).
 - `version` must be 1; replay skips others and prints `SESSION_RECORDS_SKIPPED`.
-- A line that holds no record is skipped with `SESSION_RECORDS_UNREADABLE`; one
-  cut off before its end, as a crash leaves it, without a word.
+- A line that holds no record, or a message that cannot be read, is skipped with
+  `SESSION_RECORDS_UNREADABLE`; one a kill cut off, which the next run's start
+  record follows, without a word.
 - `stamp` is on assistant messages written by current turn writers; it is how
   the resume model is found.
 
@@ -190,11 +191,13 @@ twice); js repairs those epochs (`memory._Reappends`).
 - Otherwise it replays the file, finds the first index where the live list
   differs, appends `rollback_to:<index>`, then the live messages from there.
 - A call without a result is given one first, in the live list and the file.
+- A message written again after a `rollback_to:` keeps the `ts` it had.
 - If another writer added history-changing records meanwhile, it refuses with
   `OSError(ESTALE, "session changed; reload before saving")`.
 - If the file is gone, or lost its end, and holds no message the live list has
   not, what is missing is written again and `SESSION_WRITTEN_BACK` says so. The
-  title and usage records of a file that was gone do not come back.
+  last start record and the title come back too; the usage records and the times
+  of the messages do not.
 
 | operation | what lands in the file |
 |---|---|
