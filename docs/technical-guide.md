@@ -541,7 +541,7 @@ The model-client stream scope owns HTTP response byte iterators for the OpenAI
 and Anthropic SDKs. `stream_transport.py` closes each iterator before its pool
 entry on normal completion or cancellation. This covers SSE termination before
 HTTP EOF with httpx2 2.12 (upstream pydantic/httpx2#1195). Custom transports are
-left as supplied. Recheck this adapter when upstream stream ownership changes.
+left as supplied.
 
 The same wrapper carries the network channel. `stream_model_async` opens a
 `NetCall` per request (`stream_transport.begin_call`); the response iterator

@@ -1,11 +1,10 @@
 # JS Mark: the js benchmark
 
 The scores so far are in [bench/jsmark/scores.md](../bench/jsmark/scores.md).
-When to run it comes first here. The spec after it is the owner's definition,
-copied in whole: its names, structure and formulas are fixed, and a problem
+When to run it comes first here, then the definition of its marks, tests and
+scoring: the names, structure and formulas are fixed, and a problem
 with one is reported rather than changed. The implementation is `bench/jsmark` (`just jsmark`); how it is
-built, what it writes and what it could not build as written come after the
-spec.
+built, what it writes and where it differs from the definition come after.
 
 ## When to run it
 
@@ -60,10 +59,9 @@ measures 0d9fbf24 there, every mark, and writes
 `bench/jsmark/baselines/<cpu>.json`. With `--mark` it records one mark again,
 which is what a changed or new case needs.
 
-## The spec
+## The definition
 
-This replaces snap-spec.md. It is the definition the eval rig implements.
-Names, structure and formulas are fixed; report a problem with one rather
+What the benchmark measures. Names, structure and formulas are fixed; report a problem with one rather
 than changing it.
 
 ### The idea
@@ -323,7 +321,7 @@ recorded under `full`.
     just jsmark --on here                         # on this machine
     just jsmark --mark tool                       # one mark
     just jsmark --test tool.read --target 400     # one test; exit 0 only when it scores 400 or more
-    just jsmark --test repl.folding               # both folding tests (a spec name for a group)
+    just jsmark --test repl.folding               # both folding tests (a name for a group)
     just jsmark --profile lowend                  # one core at 50%, disk at 5 MB/s, software rendering
     just jsmark --commit B --against A            # measure A, then B, and compare them
     just jsmark --save-baseline before            # keep this run's scorecard as a baseline
@@ -386,7 +384,7 @@ operator's own js home.
 
 ### Time
 
-A case's time in a run is (p50 + p95) / 2 of its samples. The spec gives that
+A case's time in a run is (p50 + p95) / 2 of its samples. The definition gives that
 rule for REPL Mark; it is used for every mark. Model time is taken out with the
 scripted model's request log: each request is one line with its arrival and
 the end of its stream (CLOCK_MONOTONIC), and the union of the requests
@@ -466,7 +464,7 @@ got dearer.
 ### Scoring and the baselines
 
 `bench/jsmark/baselines/<cpu>.json` holds each case's reference time on that
-CPU (a REPL case's key is `id@condition`): the spec's reference, and one for each
+CPU (a REPL case's key is `id@condition`): the definition's reference, and one for each
 CPU because times of two do not compare. It has the commit, hardware, Python,
 profile, number of runs and load it was recorded with too. The file is named for the CPU
 as its model name says it (`ryzen-9950x`), and a run finds the one of the CPU
@@ -561,7 +559,7 @@ record is `{"t_ns", "ev": "start"|"key"|"pty_write"|"pty_read"|"resize"|"dump"|"
 each test's cases pooled over the runs, and their time in each run. Neither
 file names the machine, its user or a path in their home.
 
-### What could not be built as written
+### Where the benchmark differs
 
 - REPL Mark's Demo test opens and closes `/demo` and `/demo colors`, not
   each group separately or a redraw after a setting change.
@@ -579,7 +577,7 @@ file names the machine, its user or a path in their home.
   the session's provider, so the picker is opened and closed but not moved
   through.
 - browse's fixed settle window (`_BROWSE_SETTLE_SECONDS`, 5 s, a constant) is
-  set to 0 in the child, because timed as written every browse case would
+  set to 0 in the child, because otherwise every browse case would
   measure that sleep.
 - Agent Mark raises SUBAGENT_WORKERS_MAX to 96 and SUBAGENT_TREE_MAX to 64 so
   32 workers fit in one call with the watched ones beside them; the depth cap

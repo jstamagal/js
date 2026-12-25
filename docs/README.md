@@ -15,8 +15,7 @@ Root `README.md` is only a launch pad.
 4. [Technical Guide](technical-guide.md): module map and runtime architecture.
 5. [Tool System](tool-system.md): registry, schemas, descriptions, and dispatch.
 6. [Tools Reference](tools-reference.md): every built-in tool and what it does.
-7. [Subagents](subagents.md): `task`, who may call which agent, parallelism, isolation,
-   and what is not implemented.
+7. [Subagents](subagents.md): `task`, who may call which agent, parallelism, isolation.
    [The agent board](board.md): what subagents post while they work, `js board`, `js say`.
 8. [Models And Providers](models-and-providers.md): ai-python, proxies, Claude
    name handling, reasoning, output caps, and vision.
@@ -25,7 +24,7 @@ Root `README.md` is only a launch pad.
 10. [Headless JSON Events](headless-json.md): final JSON output and the `js -p --json-stream` event schema.
 
 Also here: [swarm](swarm.md), [prompt text](prompt-text.md), [JS Mark](jsmark.md),
-[performance](performance.md), and `specs/`, designs with their state at the top.
+[skills](skills-implementation.md), [performance](performance.md).
 
 ## What This Project Is
 
