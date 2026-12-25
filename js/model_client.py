@@ -34,6 +34,7 @@ from . import (
     chat_completions,
     debug_trace,
     history_record,
+    model_roles,
     owning_loop,
     paranoid,
     provider_errors,
@@ -546,6 +547,8 @@ async def stream_model_async(
     ``stream_limits`` are the request's clocks (`retry.StreamLimits`; None:
     none): CONNECT_TIMEOUT, FIRST_BYTE_TIMEOUT and STREAM_IDLE_TIMEOUT.
     """
+    if model_roles.limited:
+        provider_errors.refuse_limited(provider_id, provider_base_url, model_id)
     async with _opened_model(model_id, provider_id=provider_id, provider_base_url=provider_base_url,
                              provider_api_key=provider_api_key, provider_headers=provider_headers,
                              cache_key=cache_key) as model:
@@ -630,8 +633,7 @@ async def stream_model_async(
         except routing.ProviderNotLoggedInError:
             raise
         except Exception as exc:
-            if net_call is not None:
-                net_call.failed(exc)
+            provider_errors.judge(exc, provider_id=provider_id, base_url=provider_base_url, model_id=model_id)
             friendly = provider_errors.friendly_provider_error(exc, provider_id=provider_id)
             if friendly is not None:
                 raise friendly from exc
@@ -646,7 +648,8 @@ def stream_model(*, retry_budget: retry.Budget | None = None, **kwargs: Any) -> 
     ``stream_model_async`` directly on its shared loop. Kept for callers
     off the loop.
 
-    With ``retry_budget`` a provider_errors.retryable failure sends the request again under it;
+    With ``retry_budget`` a failure that `provider_errors.judge` calls
+    retryable sends the request again under it;
     without one the first failure raises.
     """
     if retry_budget is None:

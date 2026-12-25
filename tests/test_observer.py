@@ -155,7 +155,7 @@ def test_its_own_model_and_effort_by_default_or_the_ones_set(tmp_path, monkeypat
     chat = _worker_chat(tmp_path, **settings)
     chat.cfg = chat.cfg.changed(reasoning_effort="low")
     # A route has the effort its own layers give it, not the worker's.
-    monkeypatch.setattr("js.run_assembly.route", lambda cfg, model: cfg.changed(
+    monkeypatch.setattr("js.run_assembly.route", lambda cfg, model, _source: cfg.changed(
         model=model.partition("/")[2], reasoning_effort="medium"))
     observer.observe(worker, "o", chat)
     asyncio.run(observer.wait("o"))

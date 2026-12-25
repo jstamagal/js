@@ -57,6 +57,8 @@ from . import (
     login_defaults,
     memory,
     messages as msgs,
+    model_roles,
+    network_display,
     output,
     providers,
     run_assembly,
@@ -293,7 +295,7 @@ class SubagentWindow(_Launched):
         if (role := subagents.role_of(self.agent, parent)) is not None:
             return apply_route(parent, role, asks=role.asks)
         model, source = subagents.choose_model(parent, spec)
-        return parent if source == "parent" else run_assembly.route(parent, model)
+        return parent if source == "parent" else run_assembly.route(parent, model, source)
 
     def set_model_config(self, cfg: Config) -> None:
         """Apply a selected route to an idle window without changing its chat."""
@@ -366,7 +368,7 @@ class SubagentWindow(_Launched):
                         cfg, chat.system, chat.messages, model=model, focus=focus, forced=forced,
                         context=chat.context, emit=compaction.printing())
             except Exception as exc:  # noqa: BLE001 - shown in this window, like errors from its turns
-                msgs.say(msgs.COMPACTION_FAILED, error=f"{type(exc).__name__}: {exc}")
+                msgs.say(msgs.COMPACTION_FAILED, error=network_display.error_text(exc))
             finally:
                 self._go_on_or_settle()
 
@@ -377,6 +379,7 @@ class SubagentWindow(_Launched):
             with self.writing():
                 msgs.say(msgs.WINDOW_BENCH_INPUT, agent=self.agent)
             return
+        model_roles.limited.clear()
         if self.busy():
             self.inbox.append(text)
             if self.context is not None:

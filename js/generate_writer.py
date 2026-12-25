@@ -13,8 +13,8 @@ from . import (
     generate_route,
     imagefit,
     jail,
-    messages as msgs,
     model_client,
+    model_roles,
     paths,
     persona,
     retry,
@@ -102,7 +102,7 @@ def setup(a, values, target):
     spec = persona.load_agent_prompt_spec(name, paths.agent_roots(), env=False)
     route = generate_route.resolve(url=a.enhance_url, explicit_model=a.enhance_model,
                                    default_model=spec.model or values.get("MODEL"), values=values,
-                                   missing="supply --enhance-model or a model in --enhance-url")
+                                   missing="supply --enhance-model or a model in --enhance-url", source=a.source)
     return name, spec, route
 
 
@@ -121,8 +121,7 @@ def enhance(a, target, values):
             if routing.after_failure(route.asks, route.pick, exc) is None:
                 raise
             ready = setup(a, values, target)
-            now = ready[2]
-            msgs.warn(msgs.ROLE_MOVED, role=now.pick.role, passed=now.pick.passed_over(), model=now.model)
+            model_roles.say_moved(route.pick, ready[2])
 
 
 def _enhance(a, target, values, name, spec, route):
