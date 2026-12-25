@@ -9,7 +9,15 @@ from test_acp_stdio import model_server
 from test_acp_turn import _call, _Client, _said, _script, _workspace
 from test_read_only_chat import _hold, _release
 
-from js import acp_agent, messages as msgs, paths, session_catalog, session_store
+from js import (
+    acp_agent,
+    acp_sessions,
+    memory,
+    messages as msgs,
+    paths,
+    session_catalog,
+    session_store,
+)
 
 
 def _agent():
@@ -94,6 +102,16 @@ def test_a_fork_knows_the_chat_and_leaves_it_alone(tmp_path, monkeypatch):
     said = [[str(each["content"]) for each in body["messages"] if each["role"] == "user"] for _, body in requests]
     assert [len(each) for each in said] == [1, 2, 2]
     assert "first" in said[1][0] and "in the fork" in said[1][1] and "in the source" in said[2][1]
+
+
+@pytest.mark.parametrize("mark, said", [("rollback_to:1", ["first"]), ("session_reset", [])])
+def test_a_fork_leaves_out_what_the_chat_took_back(tmp_path, mark, said):
+    chat = session_store.claim(paths.sessions_root() / "-p", "repl")
+    for content in ("first", "second"):
+        memory.append_message(chat, {"role": "user", "content": content})
+    memory.append_mark(chat, mark)
+    acp_sessions.fork(chat.parent, tmp_path / "copy", tmp_path)
+    assert [each["content"] for each in memory.load_replay_messages(tmp_path / "copy/session.jsonl")] == said
 
 
 def test_a_replayed_call_through_tool_discovery_is_the_tool_it_ran(tmp_path, monkeypatch):

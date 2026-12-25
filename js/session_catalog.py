@@ -319,7 +319,7 @@ def branch_session(parent_file: Path, message: str, *, cwd: Path | str, agent: s
                    mode: str | None = None) -> Path:
     """A new chat in the parent's project directory, of the parent's kind
     (`repl` for a named or subagent parent), holding the parent's records up
-    to and including the message record whose id is `message`, with its branch
+    to and including the message or mark whose id is `message`, with its branch
     point recorded. The copied records keep their ids, and the images and
     spilled results they name are linked into the branch first
     (`_carry_files`). Usage records are not copied: the branch's usage
@@ -343,7 +343,7 @@ def branch_session(parent_file: Path, message: str, *, cwd: Path | str, agent: s
                     continue
                 kept.append(line if line.endswith("\n") else line + "\n")
                 parts += media.parts_of(record)
-                if record.get("id") == message and session_store.on_path(record) and record.get("kind") != "mark":
+                if record.get("id") == message and session_store.on_path(record):
                     break
             else:
                 raise ValueError(msgs.SESSION_BRANCH_NO_MESSAGE.said(path=parent_file, message=message))
