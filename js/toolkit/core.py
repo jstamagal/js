@@ -86,12 +86,11 @@ def call_view() -> dict | None:
     return dict(holder) if holder else None
 
 
-# The registry the running tool call was dispatched through. The kernel's tool
-# bridge dispatches a cell's `tools.<name>(...)` calls through it, so a cell
+# The registry the running tool call was dispatched through: a kernel cell
 # reaches exactly the tools, and the argument bans, of the agent that ran it.
 _REGISTRY: contextvars.ContextVar[Any] = contextvars.ContextVar("js_tool_registry", default=None)
 # What the dispatcher of the running call wants told about calls made on its
-# behalf (the bridge's cell calls): the runtime traces and logs them with it.
+# behalf (a kernel cell's): the runtime traces and logs them with it.
 _OBSERVER: contextvars.ContextVar[Any] = contextvars.ContextVar("js_tool_observer", default=None)
 
 
@@ -402,6 +401,7 @@ class StopScope:
     def __init__(self) -> None:
         self.batch: asyncio.Task | None = None
         self.message_waits: Callable[[], bool] = lambda: False
+        self.message_came = MESSAGE_CAME
         self.cut: list[Callable[[], Any]] = []
         self._waits: list[tuple[Callable[[], Any], Any, Callable[[], Any] | None]] = []
         self._stopped = False
@@ -458,7 +458,7 @@ class ToolContext(_turn_settings.ContextSettings):
     cwd: Path = field(default_factory=Path.cwd)
     vision_enabled: bool = False
     model: str = ""                       # model id, for toolbox revision provenance
-    kernel_session: Any = None            # the live IPython kernel, one per process
+    kernel: Any = None                    # its Python kernel (js.toolkit.kernel), once a cell ran
     # Runs one subagent in place of `subagents._run_one_task_async`, here and below; None is that.
     subagent_worker: Any = field(default=None, repr=False)
     skill_catalog: SkillCatalog | None = field(default=None, repr=False)

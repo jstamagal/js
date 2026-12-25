@@ -7,8 +7,10 @@ with it. What they were is still on disk: the chat's `session.jsonl` holds
 each `task` call (its agent, labels, task text, model, effort and
 `session_id`), the line that started it (``task tN started ... (tN.1, ...)``)
 and whatever said it ended (the result's reminder, a poll or wait that
-returned it, a kill). Each subagent's own chat, `agents/<name>-NN/`, records
-at every start the handle it ran as (``job_id``) and when.
+returned it, a kill). A line typed in a subagent's window and a restart
+have events there for their start and their end (`subagents._record`). Each
+subagent's own chat, `agents/<name>-NN/`, records at every start the handle
+it ran as (``job_id``) and when.
 
 Handles count from t1 in each process, so the records are read per start of
 the chat (one ``session_metadata`` record each): an end names a job of the
@@ -22,11 +24,11 @@ from __future__ import annotations
 import json
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from .. import messages as msgs, paths, resume_view, session_store, session_text, snippets
+from .. import memory, messages as msgs, paths, resume_view, session_store, session_text, snippets
 from .task_jobs import task_label
 
 if TYPE_CHECKING:
@@ -34,8 +36,6 @@ if TYPE_CHECKING:
 
 # The line a task call's result starts a job with.
 _STARTED = re.compile(r"task (t\d+) started: \d+ subagents? of agent `([^`]+)` \(([^)]*)\)")
-# A restart of an interrupted subagent, ahead of its started line.
-_RESTARTED = re.compile(r"^restarted (t\d+\.\d+) as (t\d+)\b", re.M)
 # The first line of a task result that says a job ended.
 _JOB_ENDED = re.compile(r"(?:task (t\d+) (?:finished|had already finished|was cancelled)|killed task (t\d+))\b")
 # The first line of a task result that says one subagent ended.
@@ -96,7 +96,6 @@ class _Reader:
         return self._open(handle.partition(".")[0]).pop(handle, None)
 
     def started(self, text: str, args: dict, ts: float) -> None:
-        restarts = {new: old for old, new in _RESTARTED.findall(text)}
         tasks = args.get("tasks")
         tasks = [str(t) for t in tasks if str(t).strip()] if isinstance(tasks, list) else []
         if not tasks and args.get("message"):
@@ -104,18 +103,12 @@ class _Reader:
         labels = args.get("labels") if isinstance(args.get("labels"), list) else []
         for job_id, agent, handles in _STARTED.findall(text):
             workers: dict[str, Interrupted] = {}
-            before = self.end_worker(restarts[job_id]) if job_id in restarts else None
             for n, handle in enumerate(h.strip() for h in handles.split(",") if h.strip()):
                 task = tasks[n] if n < len(tasks) else ""
                 label = str(labels[n]) if n < len(labels) else ""
-                worker = Interrupted(handle, agent, task_label(label.strip() or task), task, ts, self.run,
-                                     str(args.get("model") or ""), str(args.get("reasoning") or ""),
-                                     str(args.get("session_id") or ""))
-                if before is not None:
-                    # A restart carries on what the interrupted one was for.
-                    worker.label, worker.task = before.label, before.task
-                    worker.model, worker.reasoning = before.model, before.reasoning
-                workers[handle] = worker
+                workers[handle] = Interrupted(handle, agent, task_label(label.strip() or task), task, ts, self.run,
+                                              str(args.get("model") or ""), str(args.get("reasoning") or ""),
+                                              str(args.get("session_id") or ""))
             self.jobs.append((job_id, workers))
 
     def result(self, text: str, args: dict, ts: float) -> None:
@@ -124,7 +117,7 @@ class _Reader:
             self.end_job(ended[1] or ended[2])
         elif (ended := _WORKER_ENDED.match(first)) is not None:
             self.end_worker(ended[1] or ended[2])
-        if "started:" in text:
+        if "started:" in text and args.get("action") != "resume":  # a restart is an event
             self.started(text, args, ts)
 
     def message(self, message: dict, ts: float) -> None:
@@ -142,18 +135,30 @@ class _Reader:
             for job_id in _NOTE_ENDED.findall(resume_view.content_text(message.get("content"))):
                 self.end_job(job_id)
 
+    def event(self, event: dict, ts: float) -> None:
+        kind = event.pop("kind")
+        if kind == "task_typed":
+            handle = event["handle"]
+            self.jobs.append((handle.partition(".")[0], {handle: Interrupted(**event, started=ts, run=self.run)}))
+        elif kind == "task_ended":
+            self.end_worker(event["handle"])
+        elif kind == "task_restarted" and (before := self.end_worker(event.pop("of"))) is not None:
+            # It carries on what the interrupted one was for.
+            worker = replace(before, **event, started=ts, run=self.run)
+            self.jobs.append((worker.job_id, {worker.handle: worker}))
+
 
 _MESSAGE_TS = re.compile(r'"kind":\s*"message".*?"ts":\s*([0-9.]+)|"ts":\s*([0-9.]+).*?"kind":\s*"message"')
 
 
-def _starts(chat: Path, since: float) -> tuple[dict[Path, list[dict]], dict[Path, list[float]]]:
-    """Each subagent chat of ``chat`` written since ``since``, with its start
-    records (their ``ts``, ``job_id`` and ``agent``), oldest first; and when
-    each wrote its messages."""
+def _starts(chat: Path, since: float, named: set[Path]) -> tuple[dict[Path, list[dict]], dict[Path, list[float]]]:
+    """Each subagent chat of ``chat``, and each ``named``, written since
+    ``since``, with its start records (their ``ts`` and ``job_id``),
+    oldest first; and when each wrote its messages."""
     found: dict[Path, list[dict]] = {}
     written: dict[Path, list[float]] = {}
     try:
-        folders = sorted((chat / paths.AGENTS_DIR).iterdir())
+        folders = sorted({*(chat / paths.AGENTS_DIR).iterdir(), *named})
     except OSError:
         return found, written
     for folder in folders:
@@ -189,10 +194,6 @@ def _named_folder(chat: Path, session_id: str) -> Path:
     return raw if raw.is_absolute() else chat / paths.AGENTS_DIR / raw
 
 
-def _first_after(starts: list[dict], ts: float) -> float | None:
-    return next((float(s.get("ts") or 0) for s in starts if float(s.get("ts") or 0) >= ts), None)
-
-
 def interrupted(session_file: Path) -> list[Interrupted]:
     """The subagents ``session_file``'s chat started whose result never came
     back and that were not run again since, oldest first; each with its own
@@ -204,34 +205,24 @@ def interrupted(session_file: Path) -> list[Interrupted]:
             reader.run += 1
         elif kind == "message" and isinstance(record.get("message"), dict):
             reader.message(record["message"], float(record.get("ts") or 0))
+        elif kind == "mark" and str(record.get("marker")).startswith(memory.EVENT_MARK):
+            reader.event(json.loads(record["marker"].removeprefix(memory.EVENT_MARK)), float(record["ts"]))
     found = sorted((w for _, workers in reader.jobs for w in workers.values()), key=lambda w: w.started)
     if not found:
         return []
     chat = session_store.chat_of(Path(session_file))
-    starts, written = _starts(chat, min(w.started for w in found))
+    starts, written = _starts(chat, min(w.started for w in found),
+                              {_named_folder(chat, w.session_id) for w in found if w.session_id})
     claimed: set[tuple[Path, float]] = set()
     kept = []
     for worker in found:
-        own: float | None = None
-        folder: Path | None = None
-        if worker.session_id:
-            folder = _named_folder(chat, worker.session_id)
-            own = _first_after(starts.get(folder, []), worker.started)
-        else:
-            # Its chat records the handle it ran as; a chat from before that
-            # was recorded is the first of its agent to start after the call.
-            for by_handle in (True, False):
-                picks = [(ts, f) for f, ss in starts.items() for s in ss
-                         if (ts := float(s.get("ts") or 0)) >= worker.started and (f, ts) not in claimed
-                         and (s.get("job_id") == worker.handle if by_handle
-                              else s.get("job_id") is None and s.get("agent") == worker.agent)]
-                if picks:
-                    own, folder = min(picks)
-                    break
-        if own is not None:
-            claimed.add((folder, own))
-            if any(float(s.get("ts") or 0) > own for s in starts.get(folder, [])):
-                continue   # its chat was run again since
+        named = _named_folder(chat, worker.session_id) if worker.session_id else None
+        own, folder = min(((ts, f) for f, ss in starts.items() if named in (None, f) for s in ss
+                           if (ts := float(s.get("ts") or 0)) >= worker.started and (f, ts) not in claimed
+                           and s.get("job_id") == worker.handle), default=(None, named))
+        claimed.add((folder, own))
+        if any(float(s.get("ts") or 0) > (own or worker.started) for s in starts.get(folder, [])):
+            continue   # its chat was run again since
         worker.folder, worker.began = folder, own is not None
         # A turn is saved as it goes only in part; its task may not be there.
         worker.ran = own is not None and any(ts >= own for ts in written.get(folder, ()))

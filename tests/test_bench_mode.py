@@ -483,15 +483,15 @@ def test_fresh_cases_start_without_a_previous_directory_kernel(tmp_path, monkeyp
         def __init__(self, cwd):
             self.cwd = cwd
 
-        def shutdown(self):
+        def end(self):
             stopped.append(self.cwd)
 
     async def turn(cfg, system, messages, telemetry, **kw):
         context = kw.get("tool_context", runtime.T.STOCK_CONTEXT)
-        if context.kernel_session is None:
+        if context.kernel is None:
             started.append(context.cwd)
-            context.kernel_session = Kernel(context.cwd)
-        assert context.kernel_session.cwd == Path.cwd()
+            context.kernel = Kernel(context.cwd)
+        assert context.kernel.cwd == Path.cwd()
 
     monkeypatch.setattr(runtime, "run_turn_async", turn)
     assert cli.main(["--bench", "jokertest", "-q", "--extra", "BENCH_FRESH_DIR=benchmark"]) == 0

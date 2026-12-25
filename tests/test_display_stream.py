@@ -368,3 +368,16 @@ def test_the_resumed_tail_leaves_out_jss_own_request_to_go_on():
     shown = "".join(text for kind, text in resume_view.resume_parts(messages, 2) if kind != "call")
     assert "write the report" in shown and all(f"part {n}" in shown for n in ("one", "two", "three"))
     assert "NUDGE" not in shown and "WAKE" not in shown
+
+
+def test_a_line_of_its_own_waits_for_the_answers_that_stream():
+    out = io.StringIO()
+    first, second = (display.Display.for_stream(out, markdown=False) for _ in range(2))
+    first.chunk("one ")
+    second.chunk("two ")
+    display.between_answers(lambda: out.write("LINE\n"))
+    first.end()
+    second.chunk("more")
+    second.end()
+    display.between_answers(lambda: out.write("LATER\n"))
+    assert out.getvalue().splitlines()[-2:] == ["LINE", "LATER"]

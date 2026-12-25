@@ -108,6 +108,7 @@ _CACHED_FILES = 64
 # rows is as quick as comparing. So many of its last messages are compared.
 _LONG = 1 << 20
 _COMPARED = 64
+_TASK_EVENT = memory.EVENT_MARK + '{"kind":"task_'
 _ROW = re.compile(rb"\n#(\d+) ")
 _LAST = re.compile(rb"   last: \S+(?: \d\d:\d\d)?   ")
 
@@ -364,8 +365,8 @@ class _Transcript:
     compacted: list[list[dict]] = field(default_factory=list)
     # The calls no result has come for; of a chat read without rows, what `_row` takes.
     calls: dict[str, Any] = field(default_factory=dict)
-    # The records `toolkit.task_records` reads: the starts, and what the
-    # `task` calls and the reminders of their jobs say.
+    # The records `toolkit.task_records` reads: the starts, what the `task`
+    # calls and the reminders of their jobs say, and the events of subagents.
     tasks: list[dict] = field(default_factory=list)
     task_calls: set[str] = field(default_factory=set)
     # The ids of the tool calls in `replay`, and whether one came a second time.
@@ -465,6 +466,8 @@ class _Transcript:
             if kind == "mark":
                 if replayed and isinstance(record.get("marker"), str):
                     self._mark(record["marker"])
+                    if record["marker"].startswith(_TASK_EVENT):
+                        self.tasks.append(record)
             elif replayed or isinstance(record.get("message"), dict):
                 self._message(record["message"], ts, record, replayed)
             return replayed

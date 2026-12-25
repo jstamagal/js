@@ -511,8 +511,7 @@ project.
           session.txt    # its readable transcript
           reads.json     # what the model has read, for read-before-write
           images/        # images the chat sent: hard links of var/cache/images
-          tool-results/  # results too large to inline
-          kernel/<run>/  # kernel.log and rich-output images
+          tool-results/  # results too large to inline, pictures kernel cells showed
           probes/browser/ probes/terminal/   # browser_probe runs, terminal_snapshot images
           agents/<name>-NN/   # each subagent run the chat started, the same shape
         swarm-<time>/    # a swarm run: one chat directory per member

@@ -98,7 +98,7 @@ def test_handler_reads_the_event_as_json_on_stdin(tmp_path):
     state, cfg = _state(tmp_path)
     _on(state, cfg, "session_start exec cat")
 
-    repl_state.emit_session_event(state, runtime.Telemetry(None), cfg, "session_start")
+    state.events.emit("session_start", **repl_state.session_payload(state, cfg))
 
     [note] = state.pending_notes
     payload = json.loads(note.removeprefix("<js-reminder>").removesuffix("</js-reminder>"))
@@ -119,7 +119,7 @@ def test_blank_stdout_queues_nothing(tmp_path):
     state, cfg = _state(tmp_path)
     _on(state, cfg, "session_start exec true")
 
-    repl_state.emit_session_event(state, runtime.Telemetry(None), cfg, "session_start")
+    state.events.emit("session_start", **repl_state.session_payload(state, cfg))
 
     assert not state.pending_notes
 
