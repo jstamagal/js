@@ -22,7 +22,7 @@ How one ask moves the route:
 
 1. **A provider** (`PROVIDER`): another provider than the current one leaves the URL, key and headers behind.
 2. **A URL** (`BASE_URL`): another URL than the current one leaves the key and headers behind.
-3. **A key** (`API_KEY`). While nothing sets a PROVIDER or BASE_URL (`routing.sets_server`) it is the general key: it goes to whichever provider a model id names, in place of that login's key, but for a request beside the chat's own (a role's, a compaction summary's: `Ask.beside`). Once something sets one, a key is for one address and goes to no other: a settings layer's for the PROVIDER or BASE_URL set there or below, else for the server its model leads to, and a typed one for the server in use. Back at an address, its key counts again; a typed one is forgotten when the chat leaves (`repl_state.ask_route`).
+3. **A key** (`API_KEY`). While nothing sets a PROVIDER or BASE_URL (`routing.sets_server`) it is the general key: it goes to whichever provider a model id names, in place of that login's key, but for a request beside the chat's own (a role's, a compaction summary's: `Ask.beside`). Once something sets one, a key is for one address and goes to no other: a settings layer's for the PROVIDER or BASE_URL set there or below, else for the server its model leads to, and a typed one for the server in use. The first BASE_URL typed takes along the general key and a key typed before it. Back at an address, its key counts again; a typed one is forgotten when the chat leaves (`repl_state.ask_route`).
 4. **A model id.** `providers.parse_model_prefix` splits on the first `/`.
    - The first segment must match `[A-Za-z0-9_.-]+`, else `ValueError: Invalid provider name`.
    - It splits only if the segment names a provider js knows, and the rest is non-empty: builtins (`_BUILTINS` in `providers.py`, aliases, any case), then models.dev providers the `ai` SDK supports (`_catalog_providers`), then a saved login.
@@ -41,9 +41,9 @@ of it back out, and with a provider its URL and key, with a URL its key
 Last, what nobody asked for is filled in (`routing._filled`):
 
 - the URL: the saved login's, else the provider's (`provider_base_url`: first set `base_url_env`, else `default_base_url`);
-- the saved login's key and headers, at the login's own server only;
-- the provider's first set `api_key_env`, at the URL its `base_url_env` or `default_base_url` gives only;
-- at any other URL `ENDPOINT_DEFAULT_KEY`: no login's key and no key of the environment goes to a `BASE_URL` it was not given for. With the role `default` empty, the `*_MODEL` env var of a pinned PROVIDER names the model.
+- the saved login's key and headers, at the login's own server and at a BASE_URL set together with its PROVIDER, in one layer or in the chat (`_Point.through`);
+- the provider's first set `api_key_env`, at such a BASE_URL and at the URL its `base_url_env` or `default_base_url` gives;
+- `ENDPOINT_DEFAULT_KEY` where a key stayed behind, and at a `-u` URL without one. A BASE_URL with no key anywhere gets none. With the role `default` empty, the `*_MODEL` env var of a pinned PROVIDER names the model.
 
 A request that a server redirects to another origin goes there without the key
 and without the login's headers (`stream_transport.stay_home`); the same host's

@@ -58,10 +58,15 @@ them set, a key goes to the server it was given for and to no other: the
 `PROVIDER` or `BASE_URL` set beside it or in the files below it, or, for
 `/set API_KEY`, the one the chat is on. Naming another server leaves it behind,
 whether a project file, a nearer `.env`, `JS_BASE_URL`, `-u`, `-m`, `/set` or
-`/model` does it. `/save` writes a
-typed key alone: save the server it is for with it. A saved login's key and
-headers go to that login's server only, whatever the path, and `OPENAI_API_KEY` and its like to
-their provider's own. At any other address js sends `ENDPOINT_DEFAULT_KEY`.
+`/model` does it. Only the first `/set BASE_URL` of a chat takes along the key
+typed before it, or one from your settings that was set with no server. `/save`
+writes a typed key alone: save the server it is for with it.
+
+A saved login's key and headers go to that login's server, whatever the path.
+To send them through a proxy, set `PROVIDER` and `BASE_URL` in one place: one
+file, the environment, the command line or the chat. `OPENAI_API_KEY` and its
+like go to their provider's own address or through such a proxy. Where a key
+stays behind, js sends `ENDPOINT_DEFAULT_KEY` instead.
 
 Provider env overrides (always win over the config files):
 
@@ -108,8 +113,7 @@ Provider env overrides (always win over the config files):
 
 Official env vars (`OPENAI_API_KEY`, `OPENAI_BASE_URL`, `ANTHROPIC_API_KEY`)
 are used for their own provider and do not need to be copied into `API_KEY` or
-`BASE_URL`. `OPENAI_API_KEY` goes to `OPENAI_BASE_URL` or api.openai.com, not to
-a `BASE_URL` set in js.
+`BASE_URL`.
 
 ### Login store and REPL model picker
 
@@ -206,7 +210,7 @@ and the cached models from those logins. Use `js --login` or
 provider's model cache.
 
 For quick one-off REPL changes without saving a provider, set its parts for
-this session, the key last: it is for the server the chat is on when you type it.
+this session:
 
 ```text
 /set PROVIDER ollama

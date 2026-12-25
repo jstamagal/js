@@ -170,7 +170,7 @@ def test_a_key_typed_for_an_endpoint_does_not_follow_a_switch(home, held):
         chat.model("beta/n") if line == "/model" else chat.set(line)
         assert chat.route[1:] == ("beta", *BETA)
         assert chat.state.settings["API_KEY"] is None
-        assert before[3] == (ALPHA[1] if "PROVIDER" in held else endpoint_uri.DUMMY_KEY)
+        assert before[3] == ALPHA[1]
 
 
 def test_a_key_typed_on_its_own_follows_a_model_but_not_a_provider(home):
@@ -231,15 +231,16 @@ def test_only_another_model_takes_the_place_of_a_name_whose_list_is_being_read(h
     assert bool(said) == line.startswith("MODEL")
 
 
-def test_a_typed_key_is_for_the_url_in_use_when_it_was_typed(home):
+def test_a_typed_key_and_a_typed_url_go_together_in_either_order(home):
     configure(home, MODEL="m", PROVIDER="alpha", BASE_URL="http://one.test/v1", API_KEY="one-key")
-    lines = ["BASE_URL http://two.test/v1", "API_KEY typed-key"]
-    for order, key in (lines, "typed-key"), (lines[::-1], endpoint_uri.DUMMY_KEY):
+    lines = ["API_KEY typed-key", "BASE_URL http://two.test/v1"]
+    for order in (lines, lines[::-1]):
         chat = Chat(start())
         for line in order:
             chat.set(line)
-        assert chat.route[2:] == ("http://two.test/v1", key)
-        assert chat.set("BASE_URL http://three.test/v1").route[2:] == ("http://three.test/v1", endpoint_uri.DUMMY_KEY)
+        assert chat.route[2:] == ("http://two.test/v1", "typed-key")
+        assert chat.set("BASE_URL http://three.test/v1").route[2] == "http://three.test/v1"
+        assert chat.route[3] not in ("typed-key", "one-key", ALPHA[1])
 
 
 @pytest.mark.parametrize("change", [{"PROVIDER": "beta"}, {"BASE_URL": "https://two.test/v1"}])
@@ -445,7 +446,7 @@ def test_a_layer_that_repeats_the_url_keeps_it_for_its_own_provider(home, tmp_pa
 def test_a_layer_can_clear_the_url_and_the_key_below(home, tmp_path):
     configure(home, MODEL="alpha/m", BASE_URL="http://box.test/v1", API_KEY="k", PROVIDER="alpha")
     (tmp_path / ".js").mkdir()
-    for cleared, there in (({"API_KEY": None}, ("http://box.test/v1", endpoint_uri.DUMMY_KEY)), ({"BASE_URL": None}, ALPHA)):
+    for cleared, there in (({"API_KEY": None}, ("http://box.test/v1", ALPHA[1])), ({"BASE_URL": None}, ALPHA)):
         (tmp_path / ".js" / "settings.json").write_text(json.dumps(cleared))
         assert route(start())[2:] == there
 
@@ -539,13 +540,15 @@ def test_a_key_goes_with_any_model_until_a_server_is_set_and_then_to_that_one_on
                 wrong.append((low, high, url, key))
             continue
         of_its_own = {ALPHA[1]: ALPHA[0], BETA[1]: BETA[0]}
+        if low[0] == high[0] and {low[1], high[1]} == {"PROVIDER", "BASE_URL"}:  # that login through that URL
+            of_its_own = {ALPHA[1]: url, BETA[1]: url}
         if low[0] != high[0] or low[0] == "chat":
             # A key set below, or typed before, is for the server there was then.
             of_its_own["given-0"] = alone[low][0]
         elif named := {"PROVIDER": BETA[0], "BASE_URL": "https://url1.test/v1"}.get(high[1]):
             of_its_own["given-0"] = named
-        if (low, high) == (("environment", "API_KEY"), ("flags", "-u")):  # typed for that URL
-            of_its_own["given-0"] = "http://url1.test/v1"
+        if low[1] == "API_KEY" and (high == ("chat", "BASE_URL") or (low[0], *high) == ("environment", "flags", "-u")):
+            of_its_own["given-0"] = url  # the first URL typed, or the one it was typed beside
         if of_its_own.get(key, url) != url:
             wrong.append((low, high, url, key))
     assert wrong == []
@@ -563,7 +566,8 @@ def test_a_key_set_where_a_server_is_set_is_for_that_server_whatever_the_other_l
             continue
         url, (key, beside) = there.get(high[1], BETA[0]), ((n, layer, "API_KEY") for n, (layer, _) in enumerate((low, high)))
         below, above = (0, *low), (1, *high)
-        if {low[1], high[1]} & SERVERS and led(home, project, [below, key, above])[1] == "given-0":
+        general = low[1] in ("MODEL", "-m") and high == ("chat", "BASE_URL")  # which goes along to the first URL typed
+        if {low[1], high[1]} & SERVERS and not general and led(home, project, [below, key, above])[1] == "given-0":
             wrong.append((low, high, "the key of the layer below"))
         of_below = low[1] in SERVERS and high[1] not in SERVERS and high[0] != "chat"
         if led(home, project, [below, key, above, beside]) != (BETA if of_below else (url, "given-1")):
@@ -584,6 +588,22 @@ def test_a_provider_the_settings_do_not_lead_to_does_not_move_an_open_chat(home,
     assert chat.route == route(start()) == ("m", "alpha", *ALPHA)
 
 
+@pytest.mark.parametrize("held", ["environment", "settings file", "command line"])
+def test_a_key_set_with_no_server_goes_along_to_the_first_url_typed(home, monkeypatch, held):
+    configure(home, MODEL="alpha/m", **({"API_KEY": "the-key"} if held == "settings file" else {}))
+    if held == "environment":
+        monkeypatch.setenv("JS_API_KEY", "the-key")
+    chat = Chat(start(*(["API_KEY=the-key"] if held == "command line" else [])))
+    assert chat.set("BASE_URL http://one.test/v1").route[2:] == ("http://one.test/v1", "the-key")
+    assert chat.set("BASE_URL http://two.test/v1").route[3] != "the-key"
+
+
+def test_an_address_set_with_no_key_anywhere_gets_none(home, monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "shell-key")
+    configure(home, MODEL="m", BASE_URL="http://one.test/v1")
+    assert route(start())[2:] == ("http://one.test/v1", None)
+
+
 @pytest.mark.parametrize("url, sent", [
     ("http://127.0.0.1:81/v1/", True), ("http://127.0.0.1:81", True), ("http://localhost:81/v1", True),
     ("http://127.0.0.1:82/v1", False), ("https://127.0.0.1:81/v1", False), ("http://127.0.0.1:81@box.test/v1", False),
@@ -591,8 +611,8 @@ def test_a_provider_the_settings_do_not_lead_to_does_not_move_an_open_chat(home,
 def test_a_logins_key_goes_to_its_server_however_the_address_is_written(home, url, sent):
     save_login(Login(provider_id="gamma", sdk_provider_id="openai", provider_base_url="http://127.0.0.1:81/v1",
                      provider_api_key="gamma-key", provider_headers={"x-login": "gamma"}))
-    configure(home, MODEL="m", PROVIDER="gamma", BASE_URL=url)
-    cfg = start()
+    configure(home, MODEL="m", PROVIDER="gamma")
+    cfg = start(f"BASE_URL={url}")
     assert (cfg.provider_api_key == "gamma-key", bool(cfg.provider_headers)) == (sent, sent)
 
 

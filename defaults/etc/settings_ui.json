@@ -320,7 +320,7 @@
       "label": "Fallback Key for -u URLs",
       "help": "Used when you don't give one.",
       "example": "sk-local",
-      "details": "The key js sends to a server you name by its address (js -u URL, JS_BASE_URL, Server Address) without giving a key for it. Your logins' keys never go there. Most OpenAI-style local servers ignore the key but still want one sent, so any text works, and the run line then shows key=none. js generate -u falls back to it too.",
+      "details": "The key js sends when you start it with js -u URL, or with JS_BASE_URL in that form, and neither the URL, JS_API_KEY nor API Key gives one. It also takes the place of a key that belongs to another server. Most OpenAI-style local servers ignore the key but still want one sent, so any text works, and the run line then shows key=none. js generate -u falls back to it too.",
       "when": "restart"
     },
     "LOCAL_API_KEY_PLACEHOLDER": {
