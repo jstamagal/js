@@ -7,7 +7,7 @@ plain data; nothing here runs js.
     JS Mark    = weighted geometric mean of the marks
 
 A case's measured time in one run is (p50 + p95) / 2 of its samples. A mark
-is taken over its RUNS runs and printed as their mean and standard deviation; a
+is taken over RUNS runs and printed as their mean and standard deviation; a
 change smaller than twice the spread is noise. A case that came out wrong
 scores 0 and voids its mark, and a void mark voids JS Mark. A case with no
 reference time (what the baseline's js cannot do) is timed and in no score.
@@ -20,8 +20,7 @@ import statistics
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 
-# How often each mark is run.
-RUNS = {"repl": 2, "tool": 3, "agent": 3, "cli": 3, "prompt": 3}
+RUNS = 5
 
 # The marks, their --mark spelling and their weight in JS Mark.
 MARKS: dict[str, tuple[str, float]] = {
@@ -297,14 +296,14 @@ class MarkResult:
 
 
 def js_mark(results: Mapping[str, MarkResult]) -> tuple[float, float] | None:
-    """JS Mark and its spread, or None when a mark is missing, void or not
-    scored: the weighted geometric mean of the marks, and the spread the
-    marks' own give it (each a share of its mark, by its weight)."""
+    """JS Mark's mean and spread over the runs, or None when a mark is
+    missing, void or not scored. Run i's JS Mark is the weighted geometric
+    mean of each mark's run i."""
     if any(key not in results or not results[key].scored for key in MARKS):
         return None
-    weights = {key: weight for key, (_name, weight) in MARKS.items()}
-    mean = geomean([results[key].mean for key in MARKS], weights.values())
-    return mean, mean * math.hypot(*(weights[key] * results[key].spread / results[key].mean for key in MARKS))
+    weights = [weight for _name, weight in MARKS.values()]
+    return mean_sd([geomean([run.score for run in runs], weights)
+                    for runs in zip(*(results[key].runs for key in MARKS), strict=False)])
 
 
 def change(before: tuple[float, float], after: tuple[float, float]) -> str:

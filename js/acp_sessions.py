@@ -201,7 +201,7 @@ async def replay(chat: Path, updates: TurnUpdates, worker: str | None = None) ->
         return answered
     if used := next((message[memory.CALL] for message in reversed(messages) if message.get(memory.CALL)), None):
         await updates.send(update(
-            "usage_update", used=used["input_tokens"] + used["output_tokens"],
+            "usage_update", used=(used["input_tokens"] or 0) + (used["output_tokens"] or 0),
             size=model_metadata.context_window(used["model"], used["provider"]) or 0,
             cost={"amount": usage.load(session_store.session_file_of(chat)).cost, "currency": "USD"}), updates.children.get(worker))
     if "subagents" in updates.shows:

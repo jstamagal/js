@@ -191,7 +191,7 @@ def described(baseline: dict) -> dict:
 
 SCORES_HEAD = """# JS Mark scores
 
-Each line is one js measured whole on one CPU: every mark, the mean of its runs
+Each line is one js measured whole on one CPU: every mark, the mean of 5 runs
 and their spread. 100 is that CPU's baseline, js at 0d9fbf24; 200 is twice as
 fast. Compare lines of the same CPU. `others` is the most of the machine that
 other programs took during a run: over 10% the line says noisy and is worth
