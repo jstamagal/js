@@ -1004,6 +1004,7 @@ COMMANDS_ROW = Message("  js {name}   {summary}", banner=False)
 COMMAND_GENERATE = Message("Generate images, video, music and speech.", banner=False)
 COMMAND_AGENTS = Message("List the agents, show what one is, or make a new one.", banner=False)
 COMMAND_SESSION = Message("List the saved chats, search them in the picker, show one or rename it.", banner=False)
+COMMAND_WEB = Message("Open js in the browser, on this machine or with --lan on the home network.", banner=False)
 COMMAND_INIT = Message("Make this directory a js project, or make the js home's directories.", banner=False)
 COMMAND_ROTATE = Message("Move old sessions and logs to ~/.js/var/archive; --restore puts them back.", banner=False)
 COMMAND_CLEANUP = Message("Archive old work in the agent workspaces on a clock, with its junk gone.", banner=False)
@@ -1258,6 +1259,15 @@ OPT_REFRESH_MODEL_CATALOG = Message("Force-refresh js's local models.dev catalog
 OPT_COMMIT = Message(
     "Run the built-in commit agent against the target dir, the cwd by default. A missing repo is initialized.")
 OPT_COMPACT = Message("Compact an existing session id or path offline, append-only.")
+# `js web`.
+WEB_DESCRIPTION = Message(
+    "Serve js to the browser: every chat, of every folder, and new ones. It prints the address to open and runs "
+    "until ^C. WEB_PORT is its port.", banner=False)
+WEB_OPT_LAN = Message("let the other computers and phones of the home network in; there is no login", banner=False)
+WEB_ADDRESS = Message("web: {url}")
+WEB_LAN_OPEN = Message("web: anybody on this network can run commands here while it runs")
+WEB_PORT_TAKEN = Message("web: port {port} is taken, by another js web or another program. WEB_PORT names the port.")
+WEB_NO_PORT = Message("web: cannot serve on port {port}: {error}")
 # `js session`.
 SESSION_USAGE = Message("js session [WORD...] [--json]", banner=False)
 SESSION_DESCRIPTION = Message(

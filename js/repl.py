@@ -1077,10 +1077,6 @@ class Repl:
         """Build the app, with the main chat in its first window, whose pane
         this returns."""
         state, windows = self.state, self.windows
-        if build_screen is screen.build_app and sys.stdin.isatty() and sys.stdout.isatty():
-            # A band of the screen is drawn a hair off the terminal's own
-            # background: ask it for that once, before the screen reads the keys.
-            terminal_background.query()
         app, scrollback = build_screen(
             prompt=fset.kept(display_mod.prompt),
             history=self.history,
@@ -1107,9 +1103,8 @@ class Repl:
         windows.windows.set_main(scrollback)
         windows.attach(app)
         agents.invalidate = panel.invalidate = windows.windows.invalidate
-        if typed := terminal_background.typed():
-            # Keys typed while the terminal answered: the screen reads them first.
-            app.pre_run_callables.append(lambda: screen.type_keys(app, typed))
+        if build_screen is screen.build_app and sys.stdin.isatty() and sys.stdout.isatty():
+            app.output.write_raw(terminal_background.ASK)  # goes out with the first frame
         return windows.windows.main.pane
 
     @contextlib.contextmanager
