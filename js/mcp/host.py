@@ -4,6 +4,7 @@ its first discovery, an eager one as the run starts (`connect_eager`)."""
 from __future__ import annotations
 
 import asyncio
+import base64
 import functools
 import hashlib
 import itertools
@@ -80,8 +81,25 @@ def transport_factory(server: MCPServer, *, timeout: float, context: Callable[[]
     return lambda: StreamableHTTPTransport(server.url, headers=server.headers, name=server.name, timeout=timeout)
 
 
+def _checked(block: dict[str, Any], resource_label: str = "embedded resource") -> dict[str, Any]:
+    """``block``, or a text in its place when its media is not base64: a
+    provider refuses the whole request over it. A file may be empty, a
+    picture may not."""
+    kind, resource = block.get("type"), block.get("resource")
+    data, label = "", kind
+    if kind in {"image", "audio"}:
+        data = block.get("data") or None
+    elif kind == "resource" and isinstance(resource, dict):
+        data, label = resource.get("blob") or "", resource_label
+    try:
+        base64.b64decode(data, validate=True)
+    except (ValueError, TypeError):
+        return {"type": "text", "text": f"[{label} content suppressed]"}
+    return block
+
+
 def mcp_tool_result(result: dict[str, Any]) -> ToolResult:
-    blocks = list(result["content"])
+    blocks = [_checked(block) for block in result["content"]]
     if result.get("structuredContent") is not None:
         blocks.append({"type": "structured", "value": result["structuredContent"]})
     return ToolResult(blocks, is_error=bool(result.get("isError")))
@@ -90,7 +108,7 @@ def mcp_tool_result(result: dict[str, Any]) -> ToolResult:
 def resource_result(result: dict[str, Any]) -> ToolResult:
     return ToolResult([
         {"type": "text", "text": f'[{item.get("uri", "")}]\n{item["text"]}'} if "text" in item
-        else {"type": "resource", "resource": item}
+        else _checked({"type": "resource", "resource": item}, "resource")
         for item in result["contents"] if "text" in item or "blob" in item])
 
 
@@ -101,6 +119,7 @@ def prompt_result(result: dict[str, Any]) -> ToolResult:
     for label, content in said:
         if not isinstance(content, dict):
             content = {"type": "text", "text": compact_json(content)}
+        content = _checked(content)
         if content.get("type") == "text":
             blocks.append({"type": "text", "text": f'[{label}]\n{content.get("text", "")}'})
         else:
