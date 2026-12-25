@@ -527,7 +527,6 @@ class Turns:
             await agent_messages.initialize(
                 turn_cfg, state.prompt_spec, state.messages, self.telemetry, system=state.system,
                 tool_registry=state.tool_registry,
-                sampling=login_defaults.sampling(turn_cfg),
                 event_hooks=state.events, mcp_host=state.mcp_host,
                 echo_user=display_mod.echo_user,
             )
@@ -851,7 +850,6 @@ class Turns:
                 started=lambda: conversation.append_turn(cfg, user_message),
                 reasoning_effort_override=turn_cfg.reasoning_effort,
                 max_output_override=turn_cfg.max_output_tokens,
-                sampling=login_defaults.sampling(turn_cfg),
                 event_hooks=state.events,
                 mcp_host=state.mcp_host,
                 steer=lambda: self._take_steer(turn_cfg),
@@ -1593,6 +1591,8 @@ def start_repl(args: argparse.Namespace, sources: InvocationSources, agent: str 
     state.settings_watch = settings_watch.SettingsWatch(files)
     # The settled config still names the session that a -n run reads.
     history = _repl_history(settled.config, lambda: state.config_now(cfg).agent_id)
+    # The screen covers what was told on the terminal before it opened.
+    notices += [msgs.line_for(message, **fields) for message, fields in output.noticed.values()]
     session = Repl(cfg, state, history,
                    _startup_banner(cfg, state, [*notices, *state.to_show], [*rc_errors, *key_errors, *no_model]),
                    save_session=not args.no_save)

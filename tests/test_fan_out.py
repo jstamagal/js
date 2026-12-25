@@ -1,74 +1,37 @@
-"""The task tool's fan-out has two ramps. Existing subagent tests cover the
-no-supervisor ramp (asyncio.run gather). This covers the supervisor ramp: when
-a non-blocking REPL loop is live, subagents schedule onto it as cancelable jobs
-via run_coroutine_threadsafe, called from an off-loop (tool-dispatch) thread."""
+"""The task tool's fan-out while a REPL's loop runs: called off that loop, as a
+tool's thread calls it, its subagents run on the loop as jobs that can be
+stopped. Without such a loop it is tested in test_subagents_cancelled_fanout.py."""
 
 from __future__ import annotations
 
 import asyncio
-import threading
-import types
 
-from js import supervisor
-from js.toolkit import ToolContext, subagents
+from scripted_subagents import main_context
 
-
-def _loop_in_thread() -> tuple[asyncio.AbstractEventLoop, threading.Thread]:
-    loop = asyncio.new_event_loop()
-    t = threading.Thread(target=loop.run_forever, name="js-repl-loop", daemon=True)
-    t.start()
-    return loop, t
+from js.toolkit import subagents
 
 
-def _task(tasks: list[str], worker) -> str:
-    """The result of the task tool running ``worker(idx, item)`` as each
-    subagent, called off the loop as a tool dispatch thread calls it."""
-    async def subagent(idx, total, item, *args, **kwargs):
-        return await worker(idx, item)
-
-    context = ToolContext()
-    context.config = types.SimpleNamespace(lock_subagent_model=False, prompt_roots=None)
-    context.subagent_worker = subagent
-    return subagents.task(tasks=tasks, agent_id="do", context=context)
-
-
-def test_supervisor_ramp_runs_subagents_as_jobs_off_loop():
-    loop, thread = _loop_in_thread()
-    sup = supervisor.Supervisor(loop)
-    supervisor.set_current(sup)
+def test_supervisor_ramp_runs_subagents_as_jobs_off_loop(loop_sup, monkeypatch, tmp_path):
+    _loop, sup = loop_sup
     seen_kinds: list[str] = []
-    try:
-        async def work(idx, item):
-            # Snapshot our job kind from the registry while we run.
-            seen_kinds.extend(j.kind for j in sup.jobs())
-            await asyncio.sleep(0.01)
-            return item.upper()
 
-        # Called from the MAIN thread — off the loop, exactly like a tool
-        # dispatch worker calling task().
-        text = _task(["alpha", "beta", "gamma"], work)
-        assert text.index("ALPHA") < text.index("BETA") < text.index("GAMMA")
-        # A job of kind "turn" would hold what is typed in the queue.
-        assert seen_kinds and "turn" not in seen_kinds
-    finally:
-        supervisor.set_current(None)
-        loop.call_soon_threadsafe(loop.stop)
-        thread.join(timeout=2)
+    async def model(task, _results):
+        seen_kinds.extend(job.kind for job in sup.jobs())
+        await asyncio.sleep(0.01)
+        return task.upper()
+
+    text = subagents.task(tasks=["alpha", "beta", "gamma"], agent_id="do",
+                          context=main_context(monkeypatch, tmp_path, model))
+    assert text.index("ALPHA") < text.index("BETA") < text.index("GAMMA")
+    # A job of kind "turn" would hold what is typed in the queue.
+    assert seen_kinds and "turn" not in seen_kinds
 
 
-def test_supervisor_ramp_reports_per_task_errors():
-    loop, thread = _loop_in_thread()
-    sup = supervisor.Supervisor(loop)
-    supervisor.set_current(sup)
-    try:
-        async def work(idx, item):
-            if idx == 2:
-                raise RuntimeError("boom")
-            return "went well"
+def test_supervisor_ramp_reports_per_task_errors(loop_sup, monkeypatch, tmp_path):
+    async def model(task, _results):
+        if task == "b":
+            raise RuntimeError("boom")
+        return "went well"
 
-        text = _task(["a", "b"], work)
-        assert text.index("went well") < text.index("ERROR") < text.index("boom")
-    finally:
-        supervisor.set_current(None)
-        loop.call_soon_threadsafe(loop.stop)
-        thread.join(timeout=2)
+    text = subagents.task(tasks=["a", "b"], agent_id="do", context=main_context(monkeypatch, tmp_path, model))
+    assert text.index("went well") < text.index("ERROR") < text.index("boom")

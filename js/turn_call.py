@@ -418,7 +418,6 @@ class ModelCaller:
         context.last_prompt_tokens = counted.prompt_tokens
         context.last_cached_tokens = counted.cache_read_tokens
         context.last_output_tokens = counted.output_tokens
-        context.last_incomplete_reason = result.incomplete_reason
         cache_break = compaction.note_response(
             context, model_key=f"{provider_id}/{model}",
             cache_read=counted.cache_read_tokens if counted.prompt_tokens else None, now=time.time(),

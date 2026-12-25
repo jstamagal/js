@@ -201,7 +201,7 @@ async def replay(chat: Path, updates: TurnUpdates, worker: str | None = None) ->
         for message in messages:
             for call in message.get("tool_calls") or ():
                 name, args = _called(call["function"].get("name"), call["function"].get("arguments"))
-                args = headless._arguments(args) if name == "task" else None
+                args = headless.arguments_of(args) if name == "task" else None
                 if isinstance(args, dict) and isinstance(args.get("tasks"), list) and isinstance(args.get("labels"), list):
                     labels |= {task_label(str(task)): str(label) for task, label in zip(args["tasks"], args["labels"])}
         starts = [(start, each) for each in (chat / "agents").glob(f"*/{session_store.SESSION_FILE}")
@@ -221,7 +221,7 @@ async def replay(chat: Path, updates: TurnUpdates, worker: str | None = None) ->
 def _called(name: str, args: Any) -> tuple[str, Any]:
     """The tool a saved call ran: one reached through tool_discovery's `call`
     is that tool's own call, as it is while a turn runs."""
-    given = headless._arguments(args)
+    given = headless.arguments_of(args)
     if name == DISCOVERY_TOOL_NAME and isinstance(given, dict) and given.get("call"):
         return str(given["call"]).strip(), given.get("arguments") or {}
     return name, args
@@ -243,6 +243,6 @@ async def _reply(message: dict, results: dict[Any, dict], updates: TurnUpdates, 
         made = await updates.start_tool({"id": call.get("id"), "name": name, "arguments": args, "worker": worker})
         made.workers_due = 0  # its subagents have long ended
         text, _failed = headless.result_text(result)
-        ok = headless.tool_result_summary(result, name, headless._arguments(args))["ok"]
+        ok = headless.tool_result_summary(result, name, headless.arguments_of(args))["ok"]
         updates.at = answer.get(memory.AT)
         await updates.emit({"type": "call_done", "id": call.get("id"), "ok": ok, "text": text, "worker": worker})

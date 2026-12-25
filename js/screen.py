@@ -701,7 +701,6 @@ def build_app(
     keymap: keys.Keymap | None = None,
     echo: Callable[[str], bool] = lambda line: True,
     application_factory: Callable | None = None,
-    handler_factory: Callable[[dict[str, Handler]], dict[str, Handler]] | None = None,
     windows: Windows | None = None,
     agents=None,
     board=None,
@@ -967,7 +966,7 @@ def build_app(
 
     agents_pane = (_agents_pane(agents, input_buffer, handlers, panes, _watched, _watched(status_bar.pane_style))
                    if agents is not None else None)
-    bind_actions(kb, keymap, handlers if handler_factory is None else handler_factory(handlers))
+    bind_actions(kb, keymap, handlers)
     scrollback.toggle_key = screen_scrollback.fold_key_name(keymap)
 
     @_watched
@@ -1144,7 +1143,6 @@ def build_app(
 class KeysPane:
     window: Window
     keys: Callable[[int], str]
-    shown: Callable[[], bool]
     wheel: Callable[[int], None]
 
 
@@ -1227,7 +1225,7 @@ def _agents_pane(agents, input_buffer: Buffer, handlers: dict[str, Handler], pan
             agents.disarm()
         act()
 
-    agents.focus_pane, agents.focus_input = focus_pane, focus_input
+    agents.focus_pane = focus_pane
     table = (
         (msgs.AGENTS_KEY_MOVE, (((("up",), ("k",)), lambda: agents.move(-1)),
                                 ((("down",), ("j",)), lambda: agents.move(1)))),
@@ -1245,8 +1243,7 @@ def _agents_pane(agents, input_buffer: Buffer, handlers: dict[str, Handler], pan
         for keys_of, act in bindings:
             for sequence in keys_of:
                 kb.add(*sequence, eager=_esc_alone if sequence == ("escape",) else False)(lambda event, act=act: _press(act))
-    panes.append(KeysPane(pane, lambda columns: pane_keys(msgs.AGENTS_PANE, table, columns), lambda: agents.shown,
-                          agents.move))
+    panes.append(KeysPane(pane, lambda columns: pane_keys(msgs.AGENTS_PANE, table, columns), agents.move))
 
     def _toggle(event) -> None:
         if not agents.shown or not get_app().layout.has_focus(pane):

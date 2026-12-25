@@ -5,7 +5,7 @@ from pathlib import Path
 from repl_driver import record_turns, run_async
 from turn_driver import config
 
-from js import events, messages as msgs, repl_commands, setcmd, settings
+from js import events, login_defaults, messages as msgs, repl_commands, setcmd, settings
 from js.config import Config
 from js.repl_state import ReplState
 
@@ -265,4 +265,4 @@ def test_cli_load_sampling_set_updates_live_sampling_override(tmp_path, monkeypa
     _state, turn = _type(monkeypatch, tmp_path, [f"/load {script.name}"])
 
     assert turn.cfg.layer_set["TEMPERATURE"] == 0.2
-    assert turn.kwargs["sampling"].temperature == 0.2
+    assert login_defaults.sampling(turn.cfg).temperature == 0.2

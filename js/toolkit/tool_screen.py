@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import math
 import re
 from dataclasses import dataclass
@@ -35,6 +36,16 @@ def declared(name: str) -> Presentation:
 def _script(args: Any) -> str:
     command = args.get("command") if isinstance(args, dict) else None
     return command if isinstance(command, str) else ""
+
+
+def arguments_of(raw: Any) -> Any:
+    """A call's arguments, parsed when they are JSON text."""
+    if isinstance(raw, str):
+        try:
+            return json.loads(raw)
+        except ValueError:
+            return raw
+    return raw
 
 
 def outcome_of(name: str, result: Any, args: Any = None) -> _outcome.Outcome:

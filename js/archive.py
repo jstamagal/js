@@ -81,15 +81,12 @@ def stat(live: Path) -> os.stat_result:
 
 
 @contextlib.contextmanager
-def open_read(live: Path, *, binary: bool = False, shared_lock: bool = False) -> Iterator[IO[Any]]:
+def open_read(live: Path, *, binary: bool = False) -> Iterator[IO[Any]]:
     found = located(live)
     if found is None:
         raise FileNotFoundError(2, "No such file", str(live))
-    is_live = found == Path(live)
-    opener = open if is_live else _opener(found)
+    opener = open if found == Path(live) else _opener(found)
     with opener(found, "rb") if binary else opener(found, "rt", encoding="utf-8", errors="replace") as stream:
-        if shared_lock and is_live:
-            fcntl.flock(stream.fileno(), fcntl.LOCK_SH)
         yield stream
 
 

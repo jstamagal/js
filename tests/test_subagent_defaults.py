@@ -11,6 +11,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from scripted_subagents import main_context, task_call
 from task_loop import result_of
 
 from js import agent_messages, cli, login_defaults, logins, memory, output, paths, persona, runtime
@@ -327,32 +328,18 @@ def test_a_subagent_is_held_to_its_tree_only(tmp_path):
                       task_jobs.TaskJob)
 
 
-def test_a_tree_of_eager_workers_stops_at_the_tree_budget(tmp_path):
+def test_a_tree_of_eager_workers_stops_at_the_tree_budget(monkeypatch, tmp_path):
     # Five workers each try to start three helpers, then two, then one: the
     # tree holds SUBAGENT_TREE_MAX in all.
-    helpers: list[int] = []
-    roots: list[task_jobs.TaskJob] = []
+    async def model(task, results):
+        return task_call(["help"] * (3 - len(results))) if task == "job" and len(results) < 3 else "done"
 
-    async def worker(idx, total, item, context, *args, **kwargs):
-        child = _context(context.task_depth + 1, worker=task_jobs.CURRENT_WORKER.get())
-        child.subagent_worker = context.subagent_worker
-        child.config = context.config
-        if child.task_depth == 1:
-            roots.append(child.task_worker.job.root())
-            for width in (3, 2, 1):
-                await subagents.task_async(tasks=["help"] * width, agent_id="worker", context=child)
-            helpers.append(len(child.task_worker.descendants()))
-        return "done"
+    main = main_context(monkeypatch, tmp_path, model, subagent_tree_max=12)
+    asyncio.run(subagents.task_async(tasks=["job"] * 5, agent_id="do", context=main))
 
-    main = _context(0)
-    agents = _agents(tmp_path / "agents", "tools: []\n")
-    main.config = type("Cfg", (), {"lock_subagent_model": False, "prompt_roots": (agents,)})()
-    main.subagent_worker = worker
-    asyncio.run(subagents.task_async(tasks=["job"] * 5, agent_id="worker", context=main))
-
-    assert len(helpers) == 5
-    assert 5 + sum(helpers) == 12
-    assert len(roots[0].nodes()) == 12
+    [root] = task_jobs.jobs(main.task_owner)
+    assert len(root.workers) == 5
+    assert len(root.nodes()) == 12
 
 
 @pytest.mark.parametrize(("depth_max", "has_task"), [(1, False), (2, True)])
@@ -395,20 +382,12 @@ def test_the_parent_hears_what_its_workers_started(tmp_path):
     assert {"1", "2", "3"} <= set(re.findall(r"\d+", line))
 
 
-def test_a_background_jobs_report_carries_what_its_workers_started(loop_sup, tmp_path):
-    async def worker(idx, total, item, context, *args, **kwargs):
-        child = _context(context.task_depth + 1, worker=task_jobs.CURRENT_WORKER.get())
-        child.subagent_worker = context.subagent_worker
-        child.config = context.config
-        if child.task_depth == 1:
-            await subagents.task_async(tasks=["help", "help"], agent_id="worker", context=child)
-        return "done"
+def test_a_background_jobs_report_carries_what_its_workers_started(loop_sup, monkeypatch, tmp_path):
+    async def model(task, results):
+        return task_call(["help", "help"]) if task == "job" and not results else "done"
 
-    main = _context(0)
-    agents = _agents(tmp_path / "agents", "tools: []\n")
-    main.config = type("Cfg", (), {"lock_subagent_model": False, "prompt_roots": (agents,)})()
-    main.subagent_worker = worker
-    started = subagents.task(tasks=["job"], agent_id="worker", background=True, context=main)
+    main = main_context(monkeypatch, tmp_path, model)
+    started = subagents.task(tasks=["job"], agent_id="do", background=True, context=main)
     [job] = task_jobs.jobs(main.task_owner)
     assert job.id in started
     result_of(job)

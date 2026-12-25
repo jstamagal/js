@@ -267,16 +267,15 @@ def _well_formed_result(result: ToolResult) -> ToolResult:
     return replace(result, blocks=blocks)
 
 
-def cap_result(result: Any, cap_bytes: int, inline_cap: int | None = None,
-                context: ToolContext | None = None) -> Any:
+def cap_result(result: Any, cap_bytes: int, context: ToolContext | None = None) -> Any:
     """Spill-then-clip a tool result.
 
-    inline_cap (TOOL_RESULT_INLINE_MAX) sends anything larger to a
+    TOOL_RESULT_INLINE_MAX sends anything larger to a
     file first, so what the model loses is only its position in the text, not
     the text. cap_bytes bounds the preview after that; a recovery notice alone
     may exceed it so the full result remains reachable. A ToolResult (an MCP
-    tool's) is not held to inline_cap: past cap_bytes its text is spilled the
-    same way. A read's `Page` keeps to inline_cap itself and is never spilled:
+    tool's) is not held to it: past cap_bytes its text is spilled the
+    same way. A read's `Page` keeps to it itself and is never spilled:
     past cap_bytes it is a shorter page.
 
     Original contract below: clip to the byte cap, leaving a visible marker when
@@ -311,8 +310,7 @@ def cap_result(result: Any, cap_bytes: int, inline_cap: int | None = None,
     result = well_formed(result)
     if is_content and not isinstance(result, Output):
         result = Output(result)
-    if inline_cap is None:
-        inline_cap = int(getattr(limits, "max_tool_result_inline_bytes", 0) or 0)
+    inline_cap = int(getattr(limits, "max_tool_result_inline_bytes", 0) or 0)
     if inline_cap > 0 and not fits(result, inline_cap):
         result = spill_oversized_result(result, inline_cap, spill_dir=getattr(context, "tool_results_dir", None))
     if cap_bytes > 0:

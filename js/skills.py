@@ -6,7 +6,7 @@ import re
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from fnmatch import fnmatchcase, translate
-from functools import cached_property, lru_cache
+from functools import cached_property
 from html import escape
 from pathlib import Path
 from typing import Any
@@ -171,6 +171,8 @@ def load_skill(
     metadata = catalog.get(name)
     if metadata is None or not (metadata.model_invocable or user):
         return None
+    # Raises when the file was changed since and its header no longer reads.
+    _indexed(metadata.path, metadata.source)
     text = jail.named(metadata.path).read_text(encoding="utf-8", errors="replace")
     _, body = _split_frontmatter(text)
     activation = ToolActivationResult()
@@ -359,7 +361,8 @@ def _indexed(path: Path, source: str) -> SkillMetadata:
 
 def _index_skill(path: Path, source: str) -> SkillMetadata:
     text = jail.named(path).read_text(encoding="utf-8", errors="replace")
-    manifest, body = _split_frontmatter(text)
+    header, body = _split_frontmatter(text)
+    manifest = _manifest(header)
     derived_name = path.parent.name
     name = _string_field(manifest, "name") or derived_name
     _validate_name(name)
@@ -384,19 +387,18 @@ def _index_skill(path: Path, source: str) -> SkillMetadata:
     )
 
 
-def _split_frontmatter(text: str) -> tuple[dict[str, Any], str]:
+def _split_frontmatter(text: str) -> tuple[str, str]:
+    """The YAML between ``text``'s `---` lines ("" without them), and what follows."""
     text = text.removeprefix("\ufeff")
     if not text.startswith("---") or text[:4] not in {"---\n", "---\r"}:
-        return {}, text
+        return "", text
     match = re.search(r"\r?\n---[ \t]*(?:\r?\n|$)", text[3:])
     if match is None:
         raise ValueError(msgs.SKILL_FRONTMATTER_FRONTMATTER_IS_MISSING_A_CLOSING.format())
-    return _manifest(text[text.find("\n") + 1:3 + match.start()]), text[3 + match.end():]
+    return text[text.find("\n") + 1:3 + match.start()], text[3 + match.end():]
 
 
-@lru_cache(maxsize=64)
 def _manifest(yaml_text: str) -> dict[str, Any]:
-    """Cached, because a skill's frontmatter is read at indexing and again at loading."""
     # ': ' in a description or a glob's leading * breaks YAML; the retry quotes them.
     quoted = _quote_plain_description(_quote_path_globs(yaml_text))
     try:

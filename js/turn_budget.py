@@ -194,7 +194,6 @@ class TurnBudget:
             system=system, messages=messages, tools=specs)
         remaining = None if limit is None else limit - current
         context.context_tokens = current
-        context.tokens_until_compaction = remaining
         self._telemetry.event(
             "context_budget",
             phase=phase,
@@ -277,7 +276,6 @@ class TurnBudget:
     def _rewritten(self) -> None:
         self._tokens.reset()
         self._convo.rebuild()
-        self._context.compacted_during_turn = True
         compaction.history_rewritten(self._context)
 
     def _over_budget(self, check: _Check) -> bool:

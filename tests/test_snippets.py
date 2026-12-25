@@ -237,21 +237,18 @@ def test_tool_dispatch_propagates_snippet_configuration_failure(monkeypatch, tmp
 
 
 @pytest.mark.parametrize("mode", ["sync", "async", "supervised"])
-def test_worker_snippet_failures_are_not_tool_results(mode):
+def test_worker_snippet_failures_are_not_tool_results(mode, monkeypatch, tmp_path):
     import asyncio
-    import types
+
+    from scripted_subagents import main_context
 
     from js import supervisor
-    from js.toolkit import ToolContext, subagents
+    from js.toolkit import subagents
 
-    error = snippets.SnippetError("missing worker instruction")
+    async def model(_task, _results):
+        raise snippets.SnippetError("missing worker instruction")
 
-    async def worker(*args, **kwargs):
-        raise error
-
-    context = ToolContext()
-    context.config = types.SimpleNamespace(lock_subagent_model=False, prompt_roots=None)
-    context.subagent_worker = worker
+    context = main_context(monkeypatch, tmp_path, model)
 
     async def drive():
         previous = supervisor.get_current()
