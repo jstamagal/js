@@ -58,15 +58,16 @@ def truncate(text: str, context: Any, *, cut: bool = False) -> str:
 
 
 class _SpilledResult(str):
-    """A preview with a recovery notice retained through downstream caps."""
+    """A preview of the text in ``path``, with a recovery notice retained
+    through downstream caps."""
 
-    def __new__(cls, text: str, restart_notice: str):
+    def __new__(cls, text: str, restart_notice: str, path: Path):
         value = super().__new__(cls, text)
-        value.restart_notice = restart_notice
+        value.restart_notice, value.path = restart_notice, path
         return value
 
-    def __getnewargs__(self) -> tuple[str, str]:
-        return str(self), self.restart_notice
+    def __getnewargs__(self) -> tuple[str, str, Path]:
+        return str(self), self.restart_notice, self.path
 
 
 class _SpilledOutput(_SpilledResult, Output):
@@ -78,6 +79,17 @@ def is_spilled(result: Any) -> bool:
     return isinstance(result, _SpilledResult)
 
 
+def _spill_name(data: bytes) -> str:
+    return f"result-{hashlib.sha256(data).hexdigest()[:16]}.txt"
+
+
+def spilled_to(result: Any, text: str) -> Path | None:
+    """The file that holds ``text``, when ``result`` is the preview of it."""
+    if not is_spilled(result) or result.path.name != _spill_name(text.encode("utf-8", "replace")):
+        return None
+    return result.path
+
+
 def cap_result_text(result: str, budget: int, marker: str) -> str:
     """``result`` cut to ``budget`` bytes, ending in ``marker`` when cut. A
     spilled preview keeps its recovery notice in place of the marker."""
@@ -87,10 +99,10 @@ def cap_result_text(result: str, budget: int, marker: str) -> str:
     notice = result.restart_notice
     # Recovery pointers take precedence over a text allowance too small to name them.
     if byte_size(notice) > budget:
-        return type(result)(notice, notice)
+        return type(result)(notice, notice, result.path)
     head = byte_prefix(result, max(0, budget - byte_size(notice) - 2))
     text = f"{head}\n\n{notice}" if head else notice
-    return type(result)(text, notice)
+    return type(result)(text, notice, result.path)
 
 
 def spill_oversized_result(
@@ -122,8 +134,7 @@ def spill_oversized_result(
         return result
     target_dir = spill_dir or paths.tool_results_dir()
     try:
-        digest = hashlib.sha256(data).hexdigest()[:16]
-        path = target_dir / f"result-{digest}.txt"
+        path = target_dir / _spill_name(data)
         if not path.exists():
             # Two parallel calls can spill the same text; neither may see the
             # other's half-written file.
@@ -153,7 +164,7 @@ def spill_oversized_result(
     if preview is not None:
         notice = spill_notice(0, 1)
         text = preview(max(0, inline_cap - byte_size(notice) - 2))
-        return cls(f"{notice}\n\n{text}" if text else notice, notice)
+        return cls(f"{notice}\n\n{text}" if text else notice, notice, path)
 
     # Keep a usable pointer even when the notice alone exceeds the text budget.
     # The budget is sized with the widest offsets the notice can name.
@@ -164,4 +175,4 @@ def spill_oversized_result(
     # The line the preview stops inside, or the next one when it ends on a break.
     notice = spill_notice(shown, file_bytes.line_ends(data[:shown]) + 1)
     text = f"{head}\n\n{notice}" if head else notice
-    return cls(text, spill_notice(0, 1))
+    return cls(text, spill_notice(0, 1), path)

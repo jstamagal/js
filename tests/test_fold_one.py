@@ -11,9 +11,12 @@ from types import SimpleNamespace
 import pytest
 from prompt_toolkit.data_structures import Size
 from prompt_toolkit.key_binding.vi_state import InputMode
-from repl_driver import live_screen
+from repl_driver import live_screen, pane_on
 
-from js import fset, keys, repl_window_commands, screen_scrollback
+from js import fset, keys, memory, repl_window_commands, runtime, screen_scrollback
+from js.console import ToolTrace
+from js.toolkit.core import Output
+from js.toolkit.results import spill_oversized_result
 
 FILLER = 30  # lines of text between two folds: more than a page between them
 
@@ -351,3 +354,43 @@ def test_bulk_fold_then_page_up_at_tail_matches_painted_inputs(starts_open):
     async def test():
         assert await page(paint_between=False) == await page(paint_between=True)
     _run(test)
+
+
+def test_a_fold_reads_what_it_hides_from_the_chats_file_again(tmp_path):
+    """The row holds a call and the thinking before it only until the chat's
+    file does; a result that was spilled is read from its own file."""
+    session = tmp_path / "chat" / "session.jsonl"
+    scrollback = screen_scrollback.Scrollback()
+    trace = ToolTrace(runtime.Telemetry(session, pane=pane_on(scrollback)))
+    results = {"c1": Output("result-one 🙂\n" * 50), "c2": Output("result-two\n" * 9000)}
+    messages = [
+        {"role": "user", "content": "go"},
+        {"role": "assistant", "content": "", "reasoning_content": "thought-one", "tool_calls": [
+            {"id": call_id, "type": "function", "function": {"name": "shell", "arguments": '{"command": "command-one"}'}}
+            for call_id in results]},
+        *({"role": "tool", "tool_call_id": call_id, "content": spill_oversized_result(result, 51200, spill_dir=tmp_path)}
+          for call_id, result in results.items())]
+    trace.think("thought-one")
+    for call_id, result in results.items():
+        opened = trace.call(None, "shell", {"command": "command-one"}, False)
+        trace.result(None, "shell", result, args={"command": "command-one"}, malformed=False, opened=opened, call_id=call_id)
+    trace.settle()
+
+    def unfolded() -> str:
+        scrollback.toggle_all(False)
+        text = scrollback.text
+        scrollback.toggle_all(True)
+        return text
+
+    before = unfolded()
+    memory.persist_messages(session, messages)
+    assert all(text in before for text in ("thought-one", "command-one", "result-one 🙂", "result-two"))
+    assert unfolded() == before
+
+    # From the files and from nowhere else.
+    [spilled] = tmp_path.glob("result-*.txt")
+    for path in (session, spilled):
+        path.write_text(path.read_text("utf-8").replace("-one", "-1st").replace("-two", "-2nd"), "utf-8")
+    assert unfolded() == before.replace("-one", "-1st").replace("-two", "-2nd")
+    session.unlink()
+    assert "-1st" not in unfolded()

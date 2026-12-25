@@ -21,6 +21,7 @@ import hashlib
 import json
 import os
 import time
+import weakref
 from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import IO, Any
@@ -68,6 +69,10 @@ class _Snapshot(list):
 # The ids of the records that change a history this process wrote, by session
 # file: a live history may be behind these, never behind another writer's.
 _written: dict[str, set[str]] = {}
+
+# What waits for a message to be in its chat's file (`await_saved`), by that
+# file and what names the message.
+_awaited: weakref.WeakValueDictionary[tuple[str, str, str], Any] = weakref.WeakValueDictionary()
 
 
 def _file_key(path: Path) -> str:
@@ -522,12 +527,45 @@ def _append(memory_file: Path, records: list[dict], *, sync: bool = True) -> Non
     relative to it (`paths.CHAT_TOKEN`), so the chat can be moved or branched
     and the reference still names its own copy."""
     chat = _chat_prefix(memory_file)
+    start = os.path.getsize(memory_file) if _awaited and os.path.exists(memory_file) else 0
     written = session_store.append_all(memory_file, [
         {**record, "message": _swap_paths(record["message"], chat, paths.CHAT_TOKEN + "/")}
         if "message" in record else record for record in records], sync=sync)
-    if str(memory_file) != os.devnull:
-        _written.setdefault(_file_key(memory_file), set()).update(
-            record["id"] for record in written if _changes_history(record))
+    if str(memory_file) == os.devnull:
+        return
+    file = _file_key(memory_file)
+    _written.setdefault(file, set()).update(record["id"] for record in written if _changes_history(record))
+    if _awaited:
+        for record, saved in zip(records, written, strict=True):
+            for name in _names(record.get("message") or {}):
+                if (waiting := _awaited.pop((file, *name), None)) is not None:
+                    waiting.saved(record["message"], (start, saved["id"]))
+
+
+def _names(message: dict) -> list[tuple[str, str]]:
+    """What `await_saved` knows ``message`` by: the call whose result it is,
+    the calls it makes, the text of its thinking."""
+    if message.get("role") == "tool":
+        return [("result", str(message.get("tool_call_id")))]
+    names = [("call", call_id) for call_id in tool_call_ids(message)]
+    return [*names, ("thought", thought)] if (thought := message.get("reasoning_content")) else names
+
+
+def await_saved(memory_file: Path, name: tuple[str, str], waiting: Any) -> None:
+    """Call ``waiting.saved(message, place)`` once the message ``name`` names
+    (`_names`) is in the file, unless ``waiting`` is gone by then. ``place``
+    is where `saved_message` finds it again."""
+    _awaited[(_file_key(memory_file), *name)] = waiting
+
+
+def saved_message(memory_file: Path, place: tuple[int, str]) -> dict:
+    """The message at ``place``, read from the file; LookupError when it is not there."""
+    start, record_id = place
+    with open(memory_file, "rb") as stream:
+        for _end, record in _history_records(stream, start, _chat_prefix(memory_file)):
+            if record.get("id") == record_id:
+                return record["message"]
+    raise LookupError(record_id)
 
 
 def _chat_prefix(memory_file: Path) -> str:

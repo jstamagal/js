@@ -99,7 +99,7 @@ class _Drawn:
 class _Answer(_Drawn):
     """`display.LiveSurface` over an open reply (`screen_scrollback.Reply`)."""
 
-    def __init__(self, pane: Pane, thought: str) -> None:
+    def __init__(self, pane: Pane, thought: screen_scrollback.Whole | None) -> None:
         super().__init__(pane.loop, lambda: pane.scrollback.reply(thought))
         self.width, self.shown = pane.width, pane.scrollback.on_screen
 
@@ -129,7 +129,7 @@ class Pane:
         as a folded tool row is."""
         self.exchange().close(folded, whole)
 
-    def reply(self, markdown: bool, thought: str = "") -> display.Display:
+    def reply(self, markdown: bool, thought: screen_scrollback.Whole | None = None) -> display.Display:
         """What one streamed answer draws with: rendered Markdown, else its
         text as it comes. `Display.end` closes the reply, which the fold keys
         then unfold to ``thought``, the thinking before it."""

@@ -2592,6 +2592,7 @@ FOLD_HINT_EXPAND = Message("▸ {key} to expand", banner=False)
 FOLD_HINT_REASONING = Message("▸ {key} shows the reasoning", banner=False)
 FOLD_HINT_FOLD = Message("▸ {key} to fold", banner=False)
 FOLD_NONE = Message("Nothing in this window folds.")
+UNFOLD_GONE = Message("The chat's file no longer has this: {error}")
 
 # --- Tool exchanges ----------------------------------------------------------
 
