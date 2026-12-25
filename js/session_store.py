@@ -341,6 +341,18 @@ def chats(root: Path | None = None) -> list[Path]:
             for chat in chats_in(folder) for record in with_runs(chat_of(chat))]
 
 
+def latest_changed() -> list[tuple[float, Path]]:
+    """The record of every chat a person can be in, live or rotated, with the
+    time of its last change, newest first: not those of subagents and of the
+    members of a run, which are a directory further down."""
+    found = []
+    for folder in _child_dirs(paths.sessions_root()):
+        for chat in _child_dirs(folder):
+            with contextlib.suppress(OSError):
+                found.append((archive.stat(session_file_of(chat)).st_mtime, session_file_of(chat)))
+    return sorted(found, reverse=True)
+
+
 def _in(folder: Path, relative: Path) -> list[Path]:
     """The chats `relative` names in `folder`: the one at that path, else
     the run members of that name."""
@@ -446,31 +458,10 @@ def display_name(session_file: Path) -> str:
     return name or project
 
 
-def write_latest(agent_state_dir: Path, session_file: Path) -> None:
-    """Record `session_file` as this agent's most recent session, for --last.
-    A `latest.json` of the layout before one directory per chat is left as it
-    is: js does not change the files of that layout."""
-    try:
-        before = json.loads((agent_state_dir / "latest.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        before = None
-    if isinstance(before, dict) and "chat" not in before:
-        return
-    latest = {"chat": link_name(chat_of(session_file)), "session_name": display_name(session_file)}
-    atomic.write(agent_state_dir / "latest.json", (json.dumps(latest, separators=(",", ":")) + "\n").encode("utf-8"))
-
-
-def read_latest(agent_state_dir: Path) -> Path | None:
-    """This agent's most recent session file, or None when it is gone."""
-    try:
-        payload = json.loads((agent_state_dir / "latest.json").read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return None
-    chat = payload.get("chat") if isinstance(payload, dict) else None
-    if not isinstance(chat, str) or not chat or Path(chat).is_absolute() or ".." in Path(chat).parts:
-        return None
-    session_file = session_file_of(linked_file(chat))
-    return session_file if archive.exists(session_file) else None
+# The last start, with the agent the chat has now, and the title of each chat
+# this process runs, by `file_key` and kind: what a save puts back into a file
+# that lost them.
+kept: dict[str, dict[str, dict[str, Any]]] = {}
 
 
 # --- the journal ------------------------------------------------------------------
@@ -506,20 +497,23 @@ def loads(text: str | bytes) -> Any:
 _BLOCK = 1 << 20
 
 
-def records(stream: IO[bytes], start: int = 0) -> Iterator[tuple[int, bytes, dict[str, Any] | None]]:
+def records(stream: IO[bytes], start: int = 0, *,
+            wanted: Callable[[bytes], bool] | None = None) -> Iterator[tuple[int, bytes, dict[str, Any] | None]]:
     """Each line of the session file open as ``stream`` from the byte
     ``start`` on: the offset it ends at, its bytes and its record, None when it
     holds none. Every reader of a session file goes through here. Only LF ends
     a line, and bytes that are not UTF-8 (a torn character from a crashed
     writer) are replaced, so they never make the file unreadable. A last line
     with no LF is left out unless it holds a record: a writer may still be in
-    it."""
+    it. A line ``wanted`` turns down is left out and costs no parsing."""
     stream.seek(start)
     while lines := stream.readlines(_BLOCK):
         if stream.tell() - start >= _BLOCK:
             import pydantic_core  # noqa: F401 - what it saves `loads` on this much repays its import
         for line in lines:
             start += len(line)
+            if wanted is not None and not wanted(line):
+                continue
             try:
                 record = loads(line)
             except ValueError:

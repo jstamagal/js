@@ -21,9 +21,11 @@ from pathlib import Path
 
 from . import (
     fset,
+    memory,
     messages as msgs,
     paths,
     picker,
+    resume_view,
     run_assembly,
     runtime,
     session_binary,
@@ -32,12 +34,14 @@ from . import (
     settings,
 )
 from .session_catalog import branch_session, last_agent
+from .toolkit import task_jobs
 
 RESUME = "resume"
 BRANCH = "branch"
 # The settings the binary reads, by name.
 _SETTINGS = ("SESSION_HIDDEN_KINDS", "SESSION_SCRIPT_MODES", "SESSION_QUICK_TURNS_MAX",
-             "SESSION_QUICK_TOOL_CALLS_MAX", "SESSION_QUICK_REPLY_CHARACTERS_MAX", "SESSION_SORT")
+             "SESSION_QUICK_TOOL_CALLS_MAX", "SESSION_QUICK_REPLY_CHARACTERS_MAX", "SESSION_SORT",
+             "EXIT_ARM_TIMEOUT")
 _THEME = {"accent": "COLOR_ACCENT", "ok": "COLOR_OK", "dim": "COLOR_DIM", "warn": "COLOR_WARN"}
 
 
@@ -93,6 +97,25 @@ def pick_session(cwd: str | Path, query: str = "") -> Choice | None:
         return None
     return Choice(found["action"], found["path"], found.get("cwd"), found.get("agent"), bool(found.get("jailed")),
                   found.get("message"), found.get("message_id"))
+
+
+def pick_message(session_file: Path, numbers: list[int]) -> int | None:
+    """Let the operator pick one of the messages numbered ``numbers`` of the
+    chat of ``session_file``; its number, None when closed."""
+    session_index.catch_up(([Path(session_file)], []))
+    run = functools.partial(session_binary.run_tty, [
+        *picker_args(Path.cwd()), "--chat", os.path.realpath(session_file), "--messages", ",".join(map(str, numbers))])
+    found = picker.with_terminal(run, functools.partial(asyncio.to_thread, run))
+    return found.get("message") if isinstance(found, dict) else None
+
+
+def pick_unsaved(wrote: list[dict]) -> int | None:
+    """`pick_message` for a chat with no file: one of the messages the user
+    ``wrote``, by its place from the end; None for "(current)" too."""
+    labels = [task_jobs.task_label(memory.user_wrote(message) or resume_view.content_text(message["content"]))
+              for message in wrote]
+    chosen = picker.ask(msgs.REWIND_PICK.words(), [], [*labels, msgs.REWIND_CURRENT.words()], at=len(wrote))
+    return None if chosen in (None, len(wrote)) else chosen - len(wrote)
 
 
 @dataclass(frozen=True)

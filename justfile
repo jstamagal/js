@@ -52,6 +52,7 @@ sync:
     uv sync --inexact --extra test {{ extras }}
     just install-browser
     just tools
+    just rust-build
 
 # drop into a shell with the project env active (uv owns the venv).
 shell:
@@ -99,6 +100,11 @@ release:
     mkdir -p "$root/releases" "$bin"
     exec 9<"$root/releases"
     flock 9
+    if grep -qsF -- "--project \"$repo\"" "$launcher"; then
+        # The launcher from before releases: its js runs from this checkout, whose files the pull changed.
+        old="$(pgrep -u "$(id -u)" -f "^$repo/\.venv/bin/" | tr '\n' ' ' || true)"
+        [ -z "$old" ] || echo "!! Close the js windows that are still open, their files changed. Their chats open again in the new js. Process: $old"
+    fi
     commit="$(git rev-parse HEAD)"
     release="$root/releases/$(git rev-parse --short "$commit")"
     switch() {
@@ -116,6 +122,7 @@ release:
         git archive "$commit" | tar -x -C "$release"
         (
             cd "$release"
+            trap 'exit 130' INT # else ^C ends one step and the next one runs
             unset UV_PROJECT_ENVIRONMENT CARGO_TARGET_DIR
             # uv's own Python, never the system's: a distro Python can be
             # built against libraries too old for it (Rocky 8's expat).
@@ -124,11 +131,11 @@ release:
             # one is missing here, and the second call says anything that is wrong.
             uv sync --quiet --offline --no-dev --inexact {{ extras }} 2>/dev/null ||
                 uv sync --quiet --no-dev --inexact {{ extras }}
-            scripts/rust-build.sh "$repo" "$commit"
             # The CLI tools live once, in the checkout's tools/bin, put there
             # by install.sh through eget; every release points at them.
             mkdir -p tools
             ln -sfn "$repo/tools/bin" tools/bin
+            scripts/rust-build.sh "$repo"
             # Chromium is browser_probe's alone; a box it cannot run on
             # (no libatomic, no nss) still gets js.
             just install-browser || echo "!! Chromium did not install, so browser_probe does not work. To try again: just install-browser" >&2
@@ -230,12 +237,12 @@ uninstall:
         if grep -qF 'written by `js completions' "$script" 2>/dev/null; then rm -f "$script"; fi
     done
 
-# ── rust (rust/: a Cargo workspace; js runs rust/target/release/js-sessions and js-term) ──
+# ── rust (rust/: a Cargo workspace; js runs its js-sessions and js-term and loads its js-files) ──
 # js-term is ptyd's engine, whose Ghostty VT core builds with Zig 0.15.2 only:
 # scripts/ghostty-zig.sh finds it or fetches it once, and these recipes put it
 # first on PATH for cargo alone.
 
-# build the binaries js runs, or take the kept ones of the same source.
+# put the Rust parts of js into tools/bin, compiled when no kept ones are of the same source.
 [no-exit-message]
 rust-build:
     @scripts/rust-build.sh
@@ -393,9 +400,10 @@ tool-bytes *args:
 
 # ── build / lockfile / housekeeping ─────────────────────────────────────────
 
-# build sdist + wheel into dist/.
+# build sdist + wheel into dist/. The wheel is for this kind of machine: it carries the Rust parts.
 build:
-    uv build
+    uv build --sdist
+    uv build --wheel
 
 # relock deps against the current pyproject (no version upgrades).
 lock:

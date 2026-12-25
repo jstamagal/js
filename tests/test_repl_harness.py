@@ -148,14 +148,14 @@ def test_repl_cancelled_turn_emits_cancel_event(monkeypatch, tmp_path, capsys):
     append_message(cfg.session_file, {"role": "user", "content": "existing"})
     seen: list[tuple[str, dict]] = []
 
-    def recording_emit(self, event: str, _emit=events.EventHooks.emit, **payload):
+    async def recording_emit(self, event: str, _emit=events.EventHooks.emit_waiting, **payload):
         seen.append((event, payload))
-        return _emit(self, event, **payload)
+        return await _emit(self, event, **payload)
 
     def run_turn_stub(*args, **kwargs):
         raise asyncio.CancelledError
 
-    monkeypatch.setattr(events.EventHooks, "emit", recording_emit)
+    monkeypatch.setattr(events.EventHooks, "emit_waiting", recording_emit)
     monkeypatch.setattr(cli.runtime, "run_turn_async", turn_stub(run_turn_stub))
 
     run_async(monkeypatch, cfg, ["interrupt me", "exit"], wait=True)
@@ -220,14 +220,14 @@ def test_repl_input_hook_error_is_recorded_in_the_session(monkeypatch, tmp_path)
 
     monkeypatch.setattr(cli.runtime, "run_turn_async", turn_stub(run_turn_stub))
 
-    run_async(monkeypatch, cfg, ["/on input echo nope", "hello", "exit"], wait=True)
+    run_async(monkeypatch, cfg, ["/on input frob nope", "hello", "exit"], wait=True)
 
     records = recorded_events(cfg.session_file)
     assert {
         "kind": "event_handler_error",
         "event": "input",
-        "handler": "echo nope",
-        "error": msgs.EVENT_HANDLER_COMMAND_UNSUPPORTED.words(value="echo"),
+        "handler": "frob nope",
+        "error": msgs.EVENT_HANDLER_COMMAND_UNSUPPORTED.words(value="frob"),
     }.items() <= records[0].items()
 
 
@@ -241,14 +241,14 @@ def test_repl_cancel_hook_error_is_recorded_in_the_session(monkeypatch, tmp_path
 
     monkeypatch.setattr(cli.runtime, "run_turn_async", turn_stub(run_turn_stub))
 
-    run_async(monkeypatch, cfg, ["/on cancel echo nope", "interrupt me", "exit"], wait=True)
+    run_async(monkeypatch, cfg, ["/on cancel frob nope", "interrupt me", "exit"], wait=True)
 
     records = recorded_events(cfg.session_file)
     assert {
         "kind": "event_handler_error",
         "event": "cancel",
-        "handler": "echo nope",
-        "error": msgs.EVENT_HANDLER_COMMAND_UNSUPPORTED.words(value="echo"),
+        "handler": "frob nope",
+        "error": msgs.EVENT_HANDLER_COMMAND_UNSUPPORTED.words(value="frob"),
     }.items() <= records[0].items()
 
 

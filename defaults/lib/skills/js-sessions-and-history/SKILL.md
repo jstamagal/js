@@ -102,8 +102,8 @@ Every line: `{"id":<8 hex>,"parent":<id|null>,"kind":…,"ts":<epoch float>,…}
 | kind | holds |
 |---|---|
 | `session_metadata` | one per launch/resume: `version` 3, `cwd`, `home`, `agent`, `model`, `provider`, `mode` (`repl -p pipe commit subagent swarm bench`), `command`, `caller_key`, `parent_session`, `branched_from` |
-| `message` | `version` 1, `message` (OpenAI-shaped: `role`, `content`, `tool_calls[].function.arguments` as a JSON string, `tool_call_id`, `name`, `media`, `author`, `steered`, `resume_nudge`, reasoning keys), `stamp` `{model,provider,reasoning}` on assistant messages |
-| `mark` | `version` 1, `marker`: `session_reset`, `rollback_to:N`, `compaction:{json}` change history; `system:{…}`, `prompt_seen:…`, `turn_mode:…`, `workspace:{…}`, `tool_surface:{…}`, `tool_list:{…}`, `agent:{…}` (the chat goes on with another agent), `session_start`, `turn_interrupted`, `turn_aborted`, `error: …`, `event:{…}` are notes |
+| `message` | `version` 1, `message` (OpenAI-shaped: `role`, `content`, `tool_calls[].function.arguments` as a JSON string, `tool_call_id`, `name`, `media`, `author`, `typed`, `steered`, `resume_nudge`, reasoning keys), `stamp` `{model,provider,reasoning}` on assistant messages |
+| `mark` | `version` 1, `marker`: `session_reset`, `rollback_to:N` or `rollback_to:N:K`, `compaction:{json}` change history; `system:{…}`, `prompt_seen:…`, `turn_mode:…`, `workspace:{…}`, `tool_surface:{…}`, `tool_list:{…}`, `agent:{…}` (the chat goes on with another agent), `session_start`, `turn_interrupted`, `turn_aborted`, `error: …`, `event:{…}` are notes |
 | `usage` | per model call: `call` tokens/cost, `totals` running (the last one is the session total; subagent calls are also charged to every parent) |
 | `title`, `model_switch` | `/name`, `/model` |
 
@@ -121,9 +121,9 @@ lines: `reference/record-format.md`.
   `js session rename NAME TITLE` titles it.
 - `js session search [WORD...]`, bare `js --session`, or `/session [query]` in the REPL opens the picker:
   search, browse messages, branch, resume.
-- `js --last` / `-lp "…"`: the default agent's most recently used session, whichever
-  agent it is with now; with `--agent NAME`, the last one that is NAME's now. The
-  chats js opens for subagents and swarm agents do not count.
+- `js --last` / `-lp "…"`: the chat a person typed in last, whichever agent it is
+  with; with `--agent NAME`, the last one that is NAME's now. A `-p` run counts
+  only when typed in a shell: not from a script, a program or a js tool.
   `--session-key KEY`: a stable `derived-<sha256>` name per agent + cwd + key.
 - No `--continue`, `--resume`, `--new` or `--fork` flags exist. No lookup by hash.
 - `-p` prints `Continue: js … --session NAME` on stderr at exit (it carries
@@ -194,14 +194,15 @@ Details: `reference/attachments-and-reminders.md`.
 - Looking for chats in `var/sessions/<project>/<id>.jsonl` (an older layout) or
   only in `var/sessions/` on a previous-layout home.
 - Editing or truncating `session.jsonl` to "fix" history. Use `/new`,
-  `/compact`, or a branch; js appends marks. An edited record breaks replay of
+  `/rewind`, `/compact`, or a branch; js appends marks. An edited record breaks replay of
   every later mark index.
 - Summing `usage` across a chat and its `agents/` runs (double counts).
 - Expecting `session.txt` to hold tool output.
 - Trusting `docs/` over code for this area; several pages lag (the code is what
   runs).
-- Running two js processes on one chat: the second opens a read-only copy, and
-  nothing it does is saved to the chat.
+- Running two js processes on one chat: the second works on a read-only
+  copy, and nothing it does is saved to the chat. A second `-p` beside a `-p`,
+  and `--compact`, exit 2.
 
 ## Locks and logs
 
@@ -233,7 +234,7 @@ automatically when opened. Details: `reference/disk-layout.md`.
 | file | holds |
 |---|---|
 | `js/paths.py` | home layout, `project_namespace`, `project_slug`, `chat_name`, `subagent_dir`, file-name constants |
-| `js/session_store.py` | chat directories: claim, named, `find`, display names, `latest.json`, append with flock, fsync on a thread of its own, `$JS_WORK` |
+| `js/session_store.py` | chat directories: claim, named, `find`, display names, append with flock, fsync on a thread of its own, `$JS_WORK` |
 | `js/session_catalog.py` | start records, titles, model switches, `last_stamp`, branches, leases / in-flight |
 | `js/memory.py` | the journal: message and mark records, `load_replay_messages`, `retained_messages`, `persist_messages`, marks, `HARNESS_USER_TAGS` |
 | `js/history_record.py` | message shape: assistant records, reasoning, media parts, how records become SDK messages |
@@ -243,7 +244,7 @@ automatically when opened. Details: `reference/disk-layout.md`.
 | `js/session_index.py` | `var/cache/sessions.sqlite` (summaries, message rows, FTS5); `catch_up` |
 | `js/session_picker.py`, `rust/sessions/` | the picker: js runs the `js-sessions` binary; it also serves `js session` (`js/session_cli.py`) |
 | `js/resume_view.py`, `js/message_times.py` | redraw on resume; message timestamps |
-| `js/repl_session_commands.py`, `js/repl_workspace_commands.py` | `/session /name /new /compact /stats /copy /view /quit`, `/cd /jail` |
+| `js/repl_session_commands.py`, `js/repl_workspace_commands.py` | `/session /name /new /rewind /compact /stats /copy /view /quit`, `/cd /jail` |
 | `js/run_assembly.py` | what a resume restores (model, effort, prompt, chat mode) |
 | `js/prompt_run.py`, `js/repl.py`, `js/cli.py`, `js/config.py`, `js/command_line.py` | `-p` run and Continue line; REPL resume; picker launch; `locate_session_file`; flags |
 | `js/compaction.py`, `compaction_summary.py`, `compaction_settings.py`, `compaction_attempt.py`, `microcompact.py` | compaction |

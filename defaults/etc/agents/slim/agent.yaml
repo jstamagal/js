@@ -1,7 +1,7 @@
-description: A lighter main agent for the operator's own chat; terse ape voice, with read, write, patch and shell only.
+description: A lighter main agent for the operator's own chat; terse ape voice, with read, write, edit and shell only.
 kind: chat
 tools:
   - read:eager
   - write:eager
-  - patch:eager
+  - edit:eager
   - shell:eager

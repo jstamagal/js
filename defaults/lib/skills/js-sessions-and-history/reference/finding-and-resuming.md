@@ -1,8 +1,8 @@
 # Finding, resuming, continuing and naming sessions
 
 Code: `js/command_line.py` (flags), `js/config.py` (`locate_session_file`),
-`js/session_store.py` (names, `find`, `latest.json`), `js/session_catalog.py`
-(start records, titles, branches, liveness), `js/session_index.py`
+`js/session_store.py` (names, `find`), `js/session_catalog.py`
+(start records, `last_typed`, titles, branches, liveness), `js/session_index.py`
 (SQLite index), `rust/sessions/` (the `js-sessions` binary: the picker, its
 search grammar and kinds, the lists of `js session`; its README is the contract),
 `js/session_cli.py` (`js session`), `js/session_picker.py` (runs the picker), `js/repl_session_commands.py` (slash
@@ -22,7 +22,7 @@ lookup by hash or record id. There are no REPL commands `/resume`,
                        Bare: open the session picker.
 --session-key KEY      stable name derived from agent, cwd and KEY (exclusive with --session)
 -n, --no-save          skip saving a resumable chat
---last                 resume the most recently used session of this agent
+--last                 resume the chat a person typed in last
 -lp [PROMPT]           --last -p PROMPT
 --compact SESSION      compact an existing session offline (-p FOCUS, -m MODEL)
 -q, --quiet            no Continue line
@@ -73,14 +73,21 @@ chat every time for this agent here" without inventing names.
 
 ### `--last`, `-lp`
 
-Reads `var/cache/agents/<agent>/latest.json`
-(`{"chat": <link name>, "session_name": <display name>}`). It is rewritten on
-every saved claim, every saved `--session` resolve and by `/new`, so it is the
-most recently **used** session of that agent across every project. The chats js
-opens for subagents and swarm agents are not recorded. No record →
-`No previous session for agent: X`, exit 2. `--last` with `--session` or
-`--session-key` exits 2. With `--agent NAME` a chat that has gone on with another
-agent is passed over for the newest one that is NAME's now. A chat that was opened and left empty is passed over for the newest one with messages.
+Opens the chat with the newest message a person typed, across every project and
+agent (`session_catalog.last_typed`); it goes on with the agent it has. Read from
+the chats themselves, newest file first: nothing else records it.
+
+- Typed: a message in the REPL or from an ACP client, and a `-p` or piped run that
+  was the foreground command of an interactive shell (`run_from_a_shell`). Its
+  start record says `"by_hand": true`.
+- Not typed: a `-p` run of a script, a cron job, another program or a js tool, and
+  one put in the background with `&`. One that writes to a chat a person typed in
+  does not make that chat newer.
+- Never looked at: the chats of subagents, swarm agents and benchmark runs. A chat
+  without a typed message, an empty one too, is passed over.
+- `--agent NAME`: only a chat that is with NAME now.
+- None → a line that says so, exit 2. `--last` with `--session` or `--session-key`
+  exits 2.
 
 ### `-n` with `--session NAME`
 
@@ -202,7 +209,7 @@ line starting with SESSION_STATUS_MARK 📌>`, else its last line.
 
 Keys: `↑/k ↓/j PgUp PgDn Home/g End/G`; **Enter** resume; `s` sort; `v` flat / by dir / by
 agent; `/` search; `b` messages; `i` info; `a` hidden kinds; Esc clears the query
-or closes; `q` closes. In the messages screen **Enter branches** at the
+or closes; `q` closes, Ctrl-C or Ctrl-D twice too. In the messages screen **Enter branches** at the
 highlighted message and `r` resumes at the end. Choosing a session from inside the
 REPL re-execs js on it (`Switching to session NAME in DIR`).
 
@@ -213,6 +220,7 @@ REPL re-execs js on it (`Switching to session NAME in DIR`).
 | `/session [query]` | the picker (refused while a turn runs) |
 | `/name [title]` | append a `title` record; bare prints it |
 | `/new` | leave this chat whole, claim a new chat of the same kind, re-exec into it |
+| `/rewind [N \| tool]` | move this chat back to before the user's Nth-last message, or before the last step's tool calls; one `rollback_to:` mark |
 | `/compact [-m model] [focus]` | compact now (see `compaction-and-context.md`) |
 | `/stats` | this run's summary box (also printed when the REPL ends); usage totals by kind and model; message count |
 | `/copy [N]` | Nth last answer to the clipboard (`COPY_COMMAND`, `wl-copy`, `xclip`, OSC 52) |
@@ -223,8 +231,8 @@ REPL re-execs js on it (`Switching to session NAME in DIR`).
 ## Prompt history
 
 `HISTORY_FILE` (unset → `var/sessions/history.jsonl`), one line per REPL prompt:
-`{"ts","cwd","session","agent","text"}`, pastes expanded. `-p` prompts are not
-stored. `HISTORY_SIZE` (10000) entries are loaded; `HISTORY_ORDER` `last` (newest
+`{"ts","cwd","session","agent","text"}`, pastes expanded. `-p` prompts and
+commands with a secret in them are not stored. `HISTORY_SIZE` (10000) entries are loaded; `HISTORY_ORDER` `last` (newest
 first) or `cwd` (this directory first). Ctrl-R searches them.
 
 ## Branches, and "diverged"
@@ -241,5 +249,7 @@ What exists:
   raises `[Errno 116] session changed; reload before saving: '<path>'`; the REPL
   reloads from disk and drops its in-memory turn.
 - **Live list ≠ file**: healed silently with `rollback_to:N` + re-append.
+- **File gone or cut short while the chat is open**: the next save writes the
+  missing messages back and says so.
 - **Rotation conflict**: an archive that is not a byte-prefix of the live file;
   `js rotate` leaves both alone.

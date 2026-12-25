@@ -811,9 +811,9 @@ class Chatty:
             return f"resumed {session_id}: {item}"
         worker = task_jobs.CURRENT_WORKER.get()
         worker.session_file = session_store.session_file_of(self.tmp_path / f"worker-{idx}")
-        worker.messages = [{"role": "user", "content": item},
-                           {"role": "assistant", "content": f"working on {item}",
-                            "tool_calls": [{"function": {"name": "read"}}]}]
+        worker.chat = types.SimpleNamespace(resting=False, messages=[
+            {"role": "user", "content": item},
+            {"role": "assistant", "content": f"working on {item}", "tool_calls": [{"function": {"name": "read"}}]}])
         try:
             while True:
                 sent = worker.take_inbox()
@@ -853,7 +853,7 @@ def test_a_subagent_waits_for_its_own_subagents_by_default(workers, ctx):
 
 def test_poll_shows_each_subagent_at_work(chatty, ctx, loop_sup):
     job = _job(_handle(subagents.task(tasks=["alpha", "beta"], agent_id="do", context=ctx)), ctx)
-    _until(lambda: all(w.messages for w in job.workers), "workers started")
+    _until(lambda: all(w.chat for w in job.workers), "workers started")
     polled = subagents.task(action="poll", handle=job.id, context=ctx)
     assert all(worker.handle in polled for worker in job.workers)
     detailed = subagents.task(action="poll", handle=job.id, detail=True, context=ctx)
@@ -868,7 +868,7 @@ def test_poll_shows_each_subagent_at_work(chatty, ctx, loop_sup):
 
 def test_send_reaches_a_running_subagent(chatty, ctx, loop_sup):
     job = _job(_handle(subagents.task(tasks=["alpha"], agent_id="do", context=ctx)), ctx)
-    _until(lambda: job.workers[0].messages, "worker started")
+    _until(lambda: job.workers[0].chat, "worker started")
     assert not subagents.task(action="send", handle=job.id, message="please finish", context=ctx).startswith("ERROR")
     assert result_of(job) == "result of alpha"
     assert chatty.heard == ["please finish"]
@@ -889,7 +889,7 @@ def test_send_to_one_of_several_reaches_only_it_and_to_the_task_reaches_each(cha
 
 def test_send_to_a_finished_subagent_continues_its_session(chatty, ctx, loop_sup):
     job = _job(_handle(subagents.task(tasks=["alpha"], agent_id="do", context=ctx)), ctx)
-    _until(lambda: job.workers[0].messages, "worker started")
+    _until(lambda: job.workers[0].chat, "worker started")
     subagents.task(action="send", handle=job.id, message="finish", context=ctx)
     result_of(job)
     again = _job(_handle(subagents.task(action="send", handle=f"{job.id}.1", message="and the tests?",
@@ -912,7 +912,7 @@ def test_a_resumed_subagent_keeps_the_model_and_effort_it_ran_on(chatty, ctx, mo
     monkeypatch.setattr(subagents, "_run_one_task_async", run)
     caller = ctx if depth == 0 else _subagent_ctx()
     job = _job(_handle(subagents.task(tasks=["alpha"], agent_id="do", background=True, context=caller)), caller)
-    _until(lambda: job.workers[0].messages, "worker started")
+    _until(lambda: job.workers[0].chat, "worker started")
     [worker] = job.workers
     # What its start chose, which its agent.yaml or the caller would not choose again.
     worker.model, worker.effort = "cpa/the-model-it-ran-on", "xhigh"
@@ -931,7 +931,7 @@ def test_a_resumed_subagent_keeps_the_model_and_effort_it_ran_on(chatty, ctx, mo
 def test_a_send_that_moves_a_finished_worker_to_another_model_or_effort_says_the_cache_is_lost(
         chatty, ctx, loop_sup, named, told):
     job = _job(_handle(subagents.task(tasks=["alpha"], agent_id="do", background=True, context=ctx)), ctx)
-    _until(lambda: job.workers[0].messages, "worker started")
+    _until(lambda: job.workers[0].chat, "worker started")
     [worker] = job.workers
     worker.model, worker.effort = "cpa/one", "xhigh"
     subagents.task(action="send", handle=job.id, message="finish", context=ctx)
@@ -950,7 +950,7 @@ def test_a_send_that_moves_a_finished_worker_to_another_model_or_effort_says_the
 
 def test_kill_of_one_subagent_leaves_the_others_running(chatty, ctx, loop_sup):
     job = _job(_handle(subagents.task(tasks=["alpha", "beta"], agent_id="do", context=ctx)), ctx)
-    _until(lambda: all(w.messages for w in job.workers), "workers started")
+    _until(lambda: all(w.chat for w in job.workers), "workers started")
     stopped = subagents.task(action="kill", handle=f"{job.id}.1", context=ctx)
     assert not stopped.startswith("ERROR")
     _until(lambda: job.workers[0].state == "stopped", "first worker stopped")
@@ -1009,7 +1009,7 @@ def test_a_subagent_that_launches_its_own_stays_the_one_its_handle_reaches(monke
     assert inner_ended.wait(10)
 
     # The inner subagent has come and gone: the handle still shows the outer one.
-    assert [m["content"] for m in worker.messages if m["role"] == "user"] == ["outer"]
+    assert [m["content"] for m in worker.chat.messages if m["role"] == "user"] == ["outer"]
     outer_session = worker.session_file
     loop.call_soon_threadsafe(release.set)
     assert without_digest(result_of(_job(handle, main))) == "outer saw inner answer"

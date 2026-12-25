@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import bisect
+import itertools
 import mimetypes
 import os
 import re
@@ -29,7 +30,7 @@ def _image_mime(header: bytes) -> str | None:
     return mime if mime and mime.startswith("image/") else None
 
 
-class AttachmentError(ValueError):
+class AttachmentError(msgs.AskedWrong):
     """Raised when a requested attachment cannot be prepared."""
 
 
@@ -91,6 +92,22 @@ def split_repl_attachments(line: str) -> tuple[str, list[str]]:
 def _images(line: str) -> list[str]:
     """The pasted images in ``line``, in order, each once."""
     return list(dict.fromkeys(part for part in pastes.parts(line) if isinstance(part, pastes.Image)))
+
+
+def typed_line(message: dict, typed: str) -> str:
+    """``typed``, what the user typed as ``message``, as the input line takes
+    it: each pasted image it names is one again."""
+    named = [(label, int(stub[1])) for label in dict.fromkeys(pastes.image_labels(typed))
+             if (stub := re.search(rf"VISUAL_FILE {re.escape(label)} mime=\S+ size=(\d+) ", message["content"]))]
+    if not named:
+        return typed
+    # A message lists its pasted images after its @path ones, and with vision
+    # off none at all.
+    stored = [media.load(part) for part in (message.get(media.MEDIA_KEY) or ())[-len(named):] if media.is_part(part)]
+    for (label, size), data in itertools.zip_longest(named, stored):
+        if image := pastes.kept_image(label, size, data) or data and pastes.keep_image(data):
+            typed = typed.replace(label, image)
+    return typed
 
 
 def _names_file(raw: str) -> bool:

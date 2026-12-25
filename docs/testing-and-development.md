@@ -80,12 +80,11 @@ a quarter of the CPU threads (at least two), at a lower priority, and one such
 run at a time on the machine: a second one waits for the first, whichever
 checkout it is in. `-n N` names another count.
 
-A linked worktree whose `rust/` is the main checkout's copies the Rust binaries
-built there instead of compiling its own. `--dist worksteal` lets
+The Rust parts are built into `tools/bin` before the first test, unless those of
+the same sources are there. `--dist worksteal` lets
 an idle worker take queued tests from a busy one; without it, xdist hands each
 worker a run of neighbouring tests up front, and one worker ends up alone with
-all of `test_kernel_toolbox.py`'s real Jupyter kernels long after the others
-are done. Pass `-n0` when a failure needs readable interleaved output.
+the slowest file long after the others are done. Pass `-n0` when a failure needs readable interleaved output.
 
 ## Focused Suites
 
@@ -161,7 +160,7 @@ The offline suite covers:
 - Runtime context cap hydration.
 - Claude provider-facing names with canonical persisted history.
 - Repeated tool errors and repeated calls: reminders, never a turn's end.
-- Filesystem read/write/patch/remove behavior, including multi-edit atomicity.
+- Filesystem read/write/edit/remove behavior, including multi-edit atomicity.
 - Image result dehydration.
 - Registry generation and tool selector behavior.
 - Tool description file coverage.

@@ -13,6 +13,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
+from prompt_toolkit.buffer import Buffer
+from prompt_toolkit.enums import DEFAULT_BUFFER
+from prompt_toolkit.layout import BufferControl, Layout, Window
 from prompt_toolkit.output import DummyOutput
 
 from js import repl
@@ -146,6 +149,7 @@ async def type_line(cfg, messages, line, during=None):
         def __init__(self, on_line, on_eof, on_interrupt):
             self.on_line, self.on_eof, self.on_interrupt = on_line, on_eof, on_interrupt
             self.output = DummyOutput()
+            self.layout = Layout(Window(BufferControl(Buffer(name=DEFAULT_BUFFER))))
             self.exited = False
 
         async def run_async(self):
@@ -155,7 +159,7 @@ async def type_line(cfg, messages, line, during=None):
                 await during(self.on_interrupt, session.idle)
             await session.idle()
             if not self.exited:
-                self.on_eof()
+                await self.on_eof()
 
         def exit(self):
             self.exited = True
@@ -280,7 +284,7 @@ async def rehydration():
     file = cfg.agent_dir / "edited.py"
     file.write_text("FACT_99 = 1\n")
     context = ToolContext(cwd=cfg.agent_dir)
-    context.reads.remember(file, "read")
+    context.reads.saw(file, b"")
     messages = [
         {"role": "user", "content": "old " * 1000},
         {"role": "assistant", "content": "answer " * 1000},
@@ -519,8 +523,8 @@ async def context_isolation():
     a.write_text("FACT_11=1")
     b = cfg.agent_dir / "foreign.py"
     b.write_text("FACT_22=2")
-    own.reads.remember(a, "read")
-    foreign.reads.remember(b, "read")
+    own.reads.saw(a, b"")
+    foreign.reads.saw(b, b"")
     messages = [
         {"role": "user", "content": "prefix " * 2000},
         {"role": "user", "content": "current"},

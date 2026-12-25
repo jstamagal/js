@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import os
 import shlex
+import time
 from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -207,7 +208,8 @@ def route(cfg: Any, model: str | None, source: str = routing.MODEL_FLAG) -> Any:
                                          whole=model == cfg.model and routing.whole_model(cfg)))
 
 
-def start_route(cfg: Any, prompt_spec: P.PromptSpec, resumed: Resume, *, config_pins: bool) -> Any:
+def start_route(cfg: Any, prompt_spec: P.PromptSpec, resumed: Resume, *, config_pins: bool,
+                source: str = routing.MODEL_FLAG) -> Any:
     """``cfg`` on the model a session starts with: the one the run names, else
     the session's stamp, else agent.yaml's `model:` for a fresh session."""
     if resumed.ask is not None:
@@ -216,7 +218,7 @@ def start_route(cfg: Any, prompt_spec: P.PromptSpec, resumed: Resume, *, config_
         ask = P.agent_ask(cfg, prompt_spec, resumed.model, config_pins=config_pins)
         if ask is not None:
             return config.asked(cfg, ask)
-    return config.looked_up(cfg) if resumed.model is None else route(cfg, resumed.model)
+    return config.looked_up(cfg) if resumed.model is None else route(cfg, resumed.model, source)
 
 
 def resume_command(cfg: Any, *, prefix: str | None = None, flags: Iterable[str] = (),
@@ -311,10 +313,11 @@ def exact_surface(prompt_spec: P.PromptSpec, cfg: Any, tools: Any) -> tuple[P.Pr
 def settle(cfg: Any, *, model: str | None = None, reasoning: str | None = None,
            resumed: Resume | None = None, config_pins: bool = False, agent_reasoning: bool = True,
            layered: bool = True, expand_recorded: bool = False, tools: Any = None,
-           expand_prompt: bool = True, trace: list | None = None) -> SettledRun:
+           expand_prompt: bool = True, trace: list | None = None, source: str = routing.MODEL_FLAG) -> SettledRun:
     """The settled run of ``cfg``'s agent on the model this run names.
 
-    ``model`` and ``reasoning`` are what the run names (--model, --reasoning);
+    ``model`` and ``reasoning`` are what the run names (--model, --reasoning,
+    or another ``source``);
     ``resumed`` is `resume` of its session, whose model then stands for
     ``model``, and whose recorded system prompt is sent in place of the
     agent's unless the prompt is replaced or the run is a chat. A run without
@@ -341,7 +344,7 @@ def settle(cfg: Any, *, model: str | None = None, reasoning: str | None = None,
         resumed = Resume(model=model)
     prompt_spec = load_spec(cfg)
     try:
-        cfg = start_route(cfg, prompt_spec, resumed, config_pins=config_pins)
+        cfg = start_route(cfg, prompt_spec, resumed, config_pins=config_pins, source=source)
     except ValueError as exc:
         raise RunNotSettled(exc) from exc
     prompt_spec = for_model(prompt_spec, cfg)
@@ -442,17 +445,19 @@ def from_env(
     sources: InvocationSources = InvocationSources(),
     agent_id: str | None = None,
     chat_kind: str | None = None,
+    repl: bool = False,
 ) -> Config:
     """The run's Config (`config.from_env`). A run that resumes a chat and
-    names no agent runs the chat's, or the default one when that is gone. A
-    saved run that resumes a chat another live process holds runs read-only:
-    on a copy of the chat in the scratch directory
-    (`session_catalog.open_read_only`), so nothing it does reaches the held
-    chat."""
+    names no agent runs the chat's, or the default one when that is gone.
+    A saved run that resumes a chat a REPL has open runs read-only: on a copy
+    of the chat in the scratch directory (`session_catalog.open_read_only`), so
+    nothing it does reaches the held chat. The ``repl`` itself does so whoever
+    holds the chat; any other run is refused one that is not a REPL's
+    (`session_catalog.acquire_session`)."""
     if inherit_session_chat(session):
         agent_id = current().agent or (None if agent_id == session_catalog.NO_AGENT else agent_id)
     agent_id = agent_id or session_agent(session)
-    held = _held_elsewhere(session) if save_session else None
+    held = _held_elsewhere(session, repl) if save_session else None
     cfg = config.from_env(
         save_session=save_session and held is None,
         sources=sources,
@@ -466,8 +471,14 @@ def from_env(
     return replace(cfg, session_file=copy)
 
 
-def _held_elsewhere(session: str | None) -> int | None:
+def _held_elsewhere(session: str | None, repl: bool) -> int | None:
     """The pid of another process holding the existing chat ``session`` (or
-    `JS_SESSION`) names; None when it names none or no other process holds it."""
+    `JS_SESSION`) names; None when it names none, no other process holds it, or
+    one that is no REPL does and this is no ``repl`` either."""
     path = _existing(session)
-    return session_catalog.holder(path) if path is not None and path.is_file() else None
+    held = session_catalog.holder(path) if path is not None and path.is_file() else None
+    if held is None or repl:
+        return held
+    # The run that holds a chat writes the last start record, just after it took the chat.
+    time.sleep(0.05)
+    return held if (session_text.current(path).start or {}).get("mode") == "repl" else None

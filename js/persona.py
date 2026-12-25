@@ -481,7 +481,7 @@ def _with_model_profile(spec: PromptSpec, cfg, persona_of) -> PromptSpec:
         registry = registry_for_roots(getattr(cfg, "prompt_roots", ()) or (), flags=policy.schema_flags(cfg))
         chosen = policy.select(registry.tools, options.selectors(chain), config, warn=False)
         if not (chosen.eager or chosen.lazy):
-            model_profiles.warn_empty(profile)
+            model_profiles.warn_empty(profile.label)
             return spec
     if profile.prompt and persona_of is not None:
         persona = persona_of(profile.prompt)
@@ -605,8 +605,8 @@ def _confinement(text: str, parts, cfg, environ: Values) -> Confinement | None:
     env = paranoid.tool_environment(cfg, tuple(getattr(cfg, "shell_env_allow", ()) or ()))
     env.update(environ)
 
-    def wrap(argv: list[str], cwd: str | None) -> list[str]:
-        return jail.wrap(argv, cfg, cwd=cwd or os.getcwd(), env=env)
+    def wrap(argv: list[str]) -> list[str]:
+        return jail.wrap(argv, cfg, cwd=os.getcwd(), env=env)
 
     def readable(path: Path) -> Path:
         return active.confine(path if path.is_absolute() else Path.cwd() / path, setting=bind, hide=hide)
@@ -643,14 +643,16 @@ def expand_agent_text(text: str, cfg, variables: dict[str, str] | None = None, *
         "JS_ROOT": str(paths.defaults_dir().parent),
         secret_patterns.ENV_VAR: lambda: str(secret_patterns.patterns_file()),
     }
-    with jailed_git.shell_prefix(Path.cwd()) if allow_code and "envctx" in text else contextlib.nullcontext() as prefix:
+    # envctx runs git in the working directory, if that or one above it has a `.git`.
+    here = Path.cwd()
+    git = allow_code and "envctx" in text and any(os.path.lexists(top / ".git") for top in (here, *here.parents))
+    with jailed_git.shell_prefix(here) if git else contextlib.nullcontext() as prefix:
         if prefix:
-            # envctx runs git in the working directory.
             given["JS_GIT_JAIL"] = prefix
         return expand_prompt(
             text,
             allow_code=allow_code,
-            env=Values(given, os.environ),
+            env=Values(given, paranoid.operator_environment()),
             variables=session_variables(cfg, variables),
             timeout_s=timeout_s,
             max_output_bytes=max_output_bytes,

@@ -12,7 +12,7 @@ import ai.types.messages
 
 from . import history_record, jail, media
 from .history_record import MEDIA_LABEL_ID_MAX, media_label
-from .toolkit.core import ToolResult, sorted_json
+from .toolkit.core import ToolResult, is_image_marker, sorted_json
 
 
 def _without_parts(messages: list[ai.messages.Message], dropped: Callable[[Any], bool]) -> list[ai.messages.Message]:
@@ -40,7 +40,7 @@ def without_empty_text_parts(messages: list[ai.messages.Message]) -> list[ai.mes
 
 
 def _image_result_payload(result: str) -> tuple[str, str, bytes] | str | None:
-    if not isinstance(result, str) or not result.startswith(media.IMAGE_RESULT_PREFIX):
+    if not is_image_marker(result):
         return None
     parts = result.split("\t", 3)
     if len(parts) != 4:
@@ -108,7 +108,7 @@ def provider_text(result: Any) -> str:
     longest call id. A native read's image marker is its stub and the label,
     as `build_tool_result_messages` sends it."""
     widest = "x" * MEDIA_LABEL_ID_MAX
-    if isinstance(result, str) and result.startswith(media.IMAGE_RESULT_PREFIX):
+    if is_image_marker(result):
         parts = result.split("\t", 3)
         if len(parts) != 4:
             return 'ERROR: malformed image result marker'
@@ -123,26 +123,26 @@ def provider_text(result: Any) -> str:
     return f"{text}\n{media_label(widest, text)}" if files else text
 
 
+def text_and_media(result: Any) -> tuple[str, list[tuple[bytes, str]]]:
+    """A tool result's text, and the media it returned (a native read's image,
+    a tool's image or audio blocks) with their MIME types."""
+    payload = _image_result_payload(result) if isinstance(result, str) else None
+    if isinstance(payload, tuple):
+        text, mime, data = payload
+        return text, [(data, mime)]
+    if isinstance(result, str):
+        # A `Page` holds the file it is of, and the record of a call stays.
+        return str(payload or result), []
+    text, parts = _mixed_result_parts(result)
+    return text, [(part.data, part.media_type) for part in parts]
+
+
 def tool_result_record(tool_call_id: str, tool_name: str, result: Any) -> dict:
     """The history record of a completed tool call: its text, and the media
-    it returned (a native read's image, a tool's image or audio blocks) kept
-    in `js.media` and listed under ``media.MEDIA_KEY``. The model gets the
+    it returned, kept in `js.media` and listed under ``media.MEDIA_KEY``. The model gets the
     record through `history_record.history_to_ai_messages`, this turn and every later one."""
     record = {"role": "tool", "tool_call_id": tool_call_id, "name": tool_name}
-    files: list[tuple[bytes, str]] = []
-    if isinstance(result, str):
-        payload = _image_result_payload(result)
-        if payload is None:
-            text = result
-        elif isinstance(payload, str):
-            text = payload
-        else:
-            text, mime, data = payload
-            files.append((data, mime))
-    else:
-        text, parts = _mixed_result_parts(result)
-        files.extend((part.data, part.media_type) for part in parts)
-    record["content"] = text
+    record["content"], files = text_and_media(result)
     if files:
         record[media.MEDIA_KEY] = [media.store(data, mime) for data, mime in files]
     return record

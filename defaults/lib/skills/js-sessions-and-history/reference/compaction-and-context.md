@@ -197,7 +197,8 @@ jq -c 'select(.kind=="mark") | .marker | select(startswith("event:")) | .[6:] | 
   request with `max_output_tokens=1` at `min(0.9×TTL, TTL−10 s)` after the last
   read, TTL = `COMPACTION_CACHE_TTL` (300). Claude routes only; never with
   `THINKING_BUDGET`. Stops at the idle limit, on a < 50% cache read, on failure, or
-  on a route change. Prints nothing; the status bar shows
+  on a route change. Prints nothing, but one line when it fails
+  for want of a login, access or credit; the status bar shows
   `warm HH:MM`, the trace each refresh and why it stopped.
 
 ## Settings (all `/set`-able; env `JS_<NAME>`)

@@ -25,6 +25,7 @@ from prompt_toolkit.enums import DEFAULT_BUFFER, EditingMode
 from prompt_toolkit.filters import (
     Condition,
     FilterOrBool,
+    has_completions,
     has_focus,
     is_searching,
     to_filter,
@@ -33,8 +34,7 @@ from prompt_toolkit.filters import (
     vi_navigation_mode,
 )
 from prompt_toolkit.formatted_text import ANSI, to_formatted_text
-from prompt_toolkit.input.vt100_parser import Vt100Parser
-from prompt_toolkit.key_binding import KeyBindings, KeyBindingsBase, KeyPress, merge_key_bindings
+from prompt_toolkit.key_binding import KeyBindings, KeyBindingsBase, merge_key_bindings
 from prompt_toolkit.key_binding.key_processor import KeyProcessor
 from prompt_toolkit.key_binding.vi_state import InputMode
 from prompt_toolkit.layout import (
@@ -53,6 +53,7 @@ from prompt_toolkit.layout.processors import HighlightIncrementalSearchProcessor
 from prompt_toolkit.layout.screen import Screen, WritePosition
 from prompt_toolkit.output import ColorDepth, DummyOutput
 from prompt_toolkit.output.vt100 import _EscapeCodeCache
+from prompt_toolkit.search import stop_search
 from prompt_toolkit.styles import DynamicStyle, default_ui_style, merge_styles
 from prompt_toolkit.widgets import SearchToolbar
 
@@ -64,8 +65,10 @@ from . import (
     media_preview,
     messages as msgs,
     mouse,
+    paranoid,
     pastes,
     screen_scrollback,
+    second_press,
     status_bar,
     text_layout,
 )
@@ -99,7 +102,7 @@ class _Drawn:
 class _Answer(_Drawn):
     """`display.LiveSurface` over an open reply (`screen_scrollback.Reply`)."""
 
-    def __init__(self, pane: Pane, thought: str) -> None:
+    def __init__(self, pane: Pane, thought: screen_scrollback.Whole | None) -> None:
         super().__init__(pane.loop, lambda: pane.scrollback.reply(thought))
         self.width, self.shown = pane.width, pane.scrollback.on_screen
 
@@ -129,7 +132,7 @@ class Pane:
         as a folded tool row is."""
         self.exchange().close(folded, whole)
 
-    def reply(self, markdown: bool, thought: str = "") -> display.Display:
+    def reply(self, markdown: bool, thought: screen_scrollback.Whole | None = None) -> display.Display:
         """What one streamed answer draws with: rendered Markdown, else its
         text as it comes. `Display.end` closes the reply, which the fold keys
         then unfold to ``thought``, the thinking before it."""
@@ -195,7 +198,8 @@ class Windows:
     it active until it is shown, and asks for one only to show the mark.
     ``WINDOW_MAX`` caps how many windows are open at once. ``parent_of``
     names the window of whatever started a window's owner, for `up`;
-    ``left`` hears of each window that leaves the screen and stays open,
+    ``entered`` hears of each window made the current one, ``left`` of
+    each window that leaves the screen and stays open,
     ``closed`` of each window closed. Once `attach` has told it the loop and
     the application, each window has its `Pane`."""
 
@@ -228,6 +232,7 @@ class Windows:
         # The number of the open window whose owner started this one's; None
         # when there is none open.
         self.parent_of: Callable[[View], int | None] = lambda view: None
+        self.entered: Callable[[View], None] = lambda view: None
         self.left: Callable[[View], None] = lambda view: None
         self.closed: Callable[[View], None] = lambda view: None
         # The mouse over them, once they are on a screen (`build_app`).
@@ -324,6 +329,7 @@ class Windows:
         self.current = number
         view = self._views[number]
         view.active = False
+        self.entered(view)
         self.invalidate()
 
     def switch(self, number: int) -> bool:
@@ -773,7 +779,8 @@ class InputEditor:
     async def run(argv: list[str]) -> int:
         """Run a program on the real terminal, the screen suspended until it
         exits; its exit status."""
-        return await run_in_terminal(lambda: subprocess.call(argv), in_executor=True)
+        env = paranoid.operator_environment()
+        return await run_in_terminal(lambda: subprocess.call(argv, env=env), in_executor=True)
 
 
 @dataclass(frozen=True)
@@ -810,7 +817,8 @@ def build_app(
     on_line: Callable[[str], None],
     on_interrupt: Callable[[], bool | None],
     on_eof: Callable[[], Awaitable | None],
-    on_escape: Callable[[], object] = lambda: None,
+    on_idle_interrupt: Callable[[], object] = lambda: None,
+    on_rewind: Callable[[], Awaitable | None] = lambda: None,
     turn_active: Callable[[], bool] = lambda: False,
     status: Callable[[int], str] = lambda width: "",
     topbar: Callable[[int], str | None] | None = None,
@@ -832,18 +840,26 @@ def build_app(
     opens the ex line, whose text goes to ``on_ex``. ``keymap`` names the keys
     of each action (`js.keys`); None is the defaults. The history_search key
     opens a reverse incremental search over ``history``. ``key_bindings`` are
-    added after the screen's own and win a shared key. ``on_eof`` quits: it
-    ends the app with `app.exit()`, and an awaitable it returns runs as the
-    key's handler. The interrupt key calls ``on_interrupt``; when that returns
-    false (no turn to cancel), the key clears an input line with text, which
-    the history keeps, and arms the exit; on an empty line, or while a turn
-    is still stopping, a press within `EXIT_ARM_TIMEOUT` of the last one
-    quits, else arms. The cancel_turn key calls ``on_escape`` while a turn
-    runs. The eof key quits at an empty line, deletes the character under the
-    cursor inside a line, and at the end of a line with text arms the exit,
-    quitting on a second press within the same window. The row under the input
-    says so for as long; it says too that the cancel_turn key found no turn to
-    stop, and what ``windows.hint`` is given.
+    added after the screen's own and win a shared key.
+
+    ``on_interrupt`` stops what runs in the window on screen and is false when
+    nothing there could be stopped. The interrupt and the cancel_turn key both
+    call it, and a press that stopped something does nothing else. In a window
+    other than the first, interrupt goes back to that one, and so does
+    cancel_turn when nothing ran; a cancel_turn that stopped something there
+    is a first press too. Else an act that would cost something takes a second
+    press within `EXIT_ARM_TIMEOUT` (`second_press.SecondPress`), and the row
+    under the input says so meanwhile:
+    - interrupt clears the input line, which the history keeps, calls
+      ``on_idle_interrupt``, and pressed again quits.
+    - cancel_turn closes the completion menu; else it clears a line with text
+      when pressed again, and on an empty line calls ``on_rewind``. In vi's
+      normal mode a line with text stays.
+    - eof deletes the character under the cursor; on an empty line it quits
+      when pressed again, also while a turn runs.
+    ``on_eof`` quits: it ends the app with `app.exit()`. An awaitable that it
+    or ``on_rewind`` returns runs as the key's handler.
+
     A sent line's pastes (`js.pastes`) are put back before ``on_line`` gets it; the
     scrollback echoes the line as it was drawn when ``echo`` of the expanded line is true.
     A sent line is echoed and handed to ``on_line`` as its Enter is read,
@@ -878,9 +894,7 @@ def build_app(
     # The focusable panes that put their keys on the status bar.
     panes: list[KeysPane] = []
 
-    # What the row under the input says, the loop time it goes, and the action
-    # whose next press quits until then.
-    hint: dict = {}
+    hint = second_press.SecondPress(lambda: app.invalidate())
 
     def send() -> None:
         line = input_buffer.text
@@ -890,7 +904,7 @@ def build_app(
         sent = pastes.expand(line).strip()
         windows.scrollback().line_sent()
         if sent and echo(sent):
-            windows.scrollback().append(display.user_line(pastes.shown(line)))
+            windows.scrollback().sent(sent, display.user_line(pastes.shown(line)))
         on_line(sent)
 
     editor = InputEditor(input_buffer, send)
@@ -914,62 +928,73 @@ def build_app(
     def _ex_cancel(event) -> None:
         _ex_close(event.app)
 
-    def _expire(until: float) -> None:
-        if hint.get("until") == until:
-            hint.clear()
-            app.invalidate()
-
-    def _hint(text: str, quits: str = "") -> None:
-        loop = asyncio.get_running_loop()
-        until = loop.time() + float(fset.setting_value("EXIT_ARM_TIMEOUT"))
-        hint.update(text=text, until=until, quits=quits)
-        loop.call_at(until, _expire, until)
-        app.invalidate()
-
-    def _armed(action: str) -> bool:
-        """Whether this press of the action's key quits. The row starts anew with it."""
-        quits = hint.get("quits") == action and asyncio.get_running_loop().time() < hint["until"]
-        hint.clear()
-        return quits
-
-    def _quit_or_arm(quits: bool, action: str):
-        if quits:
-            input_buffer.append_to_history()
-            return on_eof()
+    def _armed(message: msgs.Message, action: str) -> None:
+        """Say what the action's next press does, after what the row says already."""
         sequences = keymap.get(action, ())
-        again = msgs.EXIT_ARMED.body(key=msgs.describe_keys(sequences[0]) if sequences else "")
-        _hint(" · ".join(filter(None, (hint.get("text"), again))), action)
-        return None
+        again = message.body(key=msgs.describe_keys(sequences[0]) if sequences else "")
+        hint.say(" · ".join(filter(None, (hint.text, again))))
+
+    def _quit():
+        input_buffer.append_to_history()
+        return on_eof()
 
     def _ctrl_c(event):
-        quits = _armed("interrupt")
-        if on_interrupt():
+        hint.clear()
+        if event.app.layout.is_searching:
+            stop_search()
             return None
-        if event.current_buffer is ex_buffer:
+        stopped = on_interrupt()
+        if event.current_buffer is ex_buffer and not stopped:
             _ex_close(event.app)
             return None
-        if input_buffer.text and not turn_active():
-            input_buffer.reset(append_to_history=True)
-            quits = False
-        return _quit_or_arm(quits, "interrupt")
+        if stopped or windows.current != windows.main.number:
+            windows.switch(windows.main.number)
+            return None
+        if hint.due("quit"):
+            return _quit()
+        input_buffer.reset(append_to_history=True)
+        on_idle_interrupt()
+        _armed(msgs.EXIT_ARMED, "interrupt")
+        return None
 
     def _cancel_turn(event):
-        if input_buffer.complete_state is not None:
+        hint.clear()
+        if event.app.layout.is_searching:
+            stop_search()
+        elif input_buffer.complete_state is not None:
             input_buffer.cancel_completion()
-        elif turn_active():
-            on_escape()
         else:
-            _hint(msgs.NO_TURN_TO_CANCEL.body())
+            stopped = on_interrupt()
+            if windows.current == windows.main.number:
+                if stopped:
+                    return None
+            elif not stopped:
+                windows.switch(windows.main.number)
+                if input_buffer.text and not hint.waiting("clear"):
+                    return None
+            if not input_buffer.text:
+                if hint.due("rewind"):
+                    return on_rewind()
+            elif event.app.editing_mode is EditingMode.VI:
+                pass
+            elif hint.due("clear"):
+                input_buffer.reset(append_to_history=True)
+            else:
+                _armed(msgs.CLEAR_ARMED, "cancel_turn")
+        return None
 
     def _ctrl_d(event):
+        if event.app.layout.is_searching:
+            return None
         if event.current_buffer is ex_buffer:
             ex_buffer.delete()
-            return None
-        if not input_buffer.text:
-            return on_eof()
-        if input_buffer.document.is_cursor_at_the_end:
-            return _quit_or_arm(_armed("eof"), "eof")
-        input_buffer.delete()
+        elif input_buffer.text:
+            input_buffer.delete()
+        else:
+            hint.clear()
+            if hint.due("quit"):
+                return _quit()
+            _armed(msgs.EXIT_ARMED, "eof")
         return None
 
     def _act(act: Callable[..., object], *args) -> Callable:
@@ -1012,7 +1037,7 @@ def build_app(
         "interrupt": Handler(_ctrl_c),
         "cancel_turn": Handler(
             _cancel_turn,
-            has_focus(input_buffer) & ~is_searching & ~vi_insert_mode & (Condition(turn_active) | ~vi_mode),
+            is_searching | has_focus(input_buffer) & ~vi_insert_mode & (Condition(turn_active) | ~vi_mode | vi_navigation_mode),
             eager=_esc_alone,
         ),
         "eof": Handler(_ctrl_d),
@@ -1138,8 +1163,8 @@ def build_app(
                              # A long line wraps; the box grows to half the screen before it scrolls.
                              height=_input_height, dont_extend_height=True, wrap_lines=True,
                              get_line_prefix=_before_input),
-                ConditionalContainer(frames.Text(lambda: fset.tint("COLOR_WARN", hint.get("text", ""))),
-                                     Condition(lambda: bool(hint))),
+                ConditionalContainer(frames.Text(lambda: fset.tint("COLOR_WARN", hint.text)),
+                                     Condition(lambda: bool(hint.text))),
                 ConditionalContainer(
                     Window(BufferControl(buffer=ex_buffer, input_processors=[pastes.PartLabels()]),
                            height=1, get_line_prefix=lambda *_: ":"),
@@ -1148,7 +1173,9 @@ def build_app(
                 search_toolbar,
             ], style=_watched(status_bar.screen_style)),
             floats=[Float(xcursor=True, ycursor=True, transparent=True,
-                          content=MultiColumnCompletionsMenu())],
+                          content=MultiColumnCompletionsMenu(
+                              # prompt_toolkit divides by the width its arrows leave, 0 in 3 columns.
+                              extra_filter=has_completions & Condition(lambda: _screen_size().columns > 3)))],
         ),
         focused_element=input_buffer,
     )
@@ -1243,7 +1270,7 @@ def build_app(
     # The controls that ask for a frame are the same ones at every frame.
     subscribe = app._update_invalidate_events
     app._update_invalidate_events = lambda: None if app._invalidate_events else subscribe()
-    windows.invalidate, windows.grown, windows.refresh, windows.hint = _ask, _grown, _refresh, _hint
+    windows.invalidate, windows.grown, windows.refresh, windows.hint = _ask, _grown, _refresh, hint.say
     windows.mouse = mouse.Mouse(app, windows, {pane.window: pane.wheel for pane in panes})
 
     def _to_terminal(text: str) -> None:
@@ -1405,15 +1432,6 @@ def _agents_pane(agents, input_buffer: Buffer, handlers: dict[str, Handler], pan
 
     handlers["agents"] = Handler(_toggle)
     return ConditionalContainer(frames.Stack([frames.Text(_title, "bold"), pane], style=style), filter=Condition(lambda: agents.shown))
-
-
-def type_keys(app: Application, text: str) -> None:
-    """``text``, as a terminal sends keys, read by ``app`` as if typed."""
-    keys: list[KeyPress] = []
-    parser = Vt100Parser(keys.append)
-    parser.feed_and_flush(text)
-    app.key_processor.feed_multiple(keys)
-    app.key_processor.process_keys()
 
 
 def give_back(app: Application, text: str) -> None:

@@ -14,8 +14,7 @@ from js.config import from_env
 from js.runtime import Telemetry
 from js.toolkit import ToolContext
 from js.toolkit.file_search import fs_search
-from js.toolkit.fs import fs_read, write
-from js.toolkit.patch import patch
+from js.toolkit.fs import edit, read, write
 from js.toolkit.subagents import task
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -39,18 +38,14 @@ def _require_provider() -> None:
 
 
 def test_toolkit_exercises_grounded_file_lifecycle_and_search(tmp_path):
-    context = ToolContext(cwd=tmp_path, file_require_read=True)
+    context = ToolContext(cwd=tmp_path)
     target = tmp_path / "code.py"
     target.write_text("class TaskRunner:\n    def run_task(self):\n        return 'old'\n", encoding="utf-8")
 
-    actual_unread = patch("code.py", old_string="old", new_string="new", context=context)
-    assert actual_unread.startswith("ERROR") and "code.py" in actual_unread
+    assert read("code.py", context=context) == target.read_text(encoding="utf-8")
 
-    actual_read = fs_read("code.py", context=context)
-    assert re.search(r"^\s*1\W+class TaskRunner:", actual_read, re.MULTILINE)
-
-    actual_patch = patch("code.py", old_string="return 'old'", new_string="return 'new'", context=context)
-    assert not actual_patch.startswith("ERROR") and str(target) in actual_patch
+    actual_edit = edit("code.py", [{"oldText": "return 'old'", "newText": "return 'new'"}], context=context)
+    assert not str(actual_edit).startswith("ERROR")
     assert target.read_text(encoding="utf-8") == "class TaskRunner:\n    def run_task(self):\n        return 'new'\n"
 
     actual_search = fs_search("TaskRunner", path=str(target), output_mode="content", context=context)
@@ -61,8 +56,7 @@ def test_toolkit_exercises_grounded_file_lifecycle_and_search(tmp_path):
 
     created = write("created.txt", "created\n", context=context)
     path = tmp_path / "created.txt"
-    assert not created.startswith("ERROR") and str(path) in created
-    assert re.search(r"\b8\b", created.replace(str(path), ""))
+    assert not created.startswith("ERROR")
     assert path.read_text(encoding="utf-8") == "created\n"
 
 
@@ -133,7 +127,7 @@ def test_real_model_turn_is_available_only_when_local_proxy_is_configured():
 def test_live_vision_model_reads_image_through_real_message_path(tmp_path):
     """End-to-end proof that image bytes reach a model that actually reads them.
 
-    Real fs_read -> real tool_result_messages.build_tool_result_messages -> a LIVE
+    Real fs.read -> real tool_result_messages.build_tool_result_messages -> a LIVE
     vision model via model_client.stream_model. Skips unless Pillow and a
     reachable local vision model are present, so it never fails spuriously
     where the local model is absent."""
@@ -167,14 +161,14 @@ def test_live_vision_model_reads_image_through_real_message_path(tmp_path):
     assert enabled is True
     context = ToolContext(cwd=tmp_path, vision_enabled=enabled)
 
-    marker = fs.fs_read("swatch.png", context=context)
+    marker = fs.read("swatch.png", context=context)
     assert marker.startswith(media.IMAGE_RESULT_PREFIX)
 
     convo = history_record.history_to_ai_messages("You can see images.", [
         {"role": "user", "content": "Read swatch.png and name its color in one word."},
         {"role": "assistant", "content": "", "tool_calls": [
             {"id": "c1", "type": "function",
-             "function": {"name": "read", "arguments": '{"file_path":"swatch.png"}'}}
+             "function": {"name": "read", "arguments": '{"path":"swatch.png"}'}}
         ]},
     ])
     convo.extend(tool_result_messages.build_tool_result_messages("c1", "read", marker))

@@ -38,6 +38,7 @@ from js import (
     session_store,
     session_text,
     settings,
+    tool_binaries,
 )
 from js.session_catalog import first_metadata, record_session_start
 
@@ -131,7 +132,7 @@ def home(tmp_path):
 def _pick(*keys: bytes, query: str = "") -> dict:
     """Run the picker binary on a terminal, press `keys` once its list is
     drawn, and return the JSON line it printed."""
-    terminal = _Pty([str(session_binary.binary()), *session_picker.picker_args(Path.cwd(), query)],
+    terminal = _Pty([tool_binaries.built(session_binary.NAME), *session_picker.picker_args(Path.cwd(), query)],
                     stdout=subprocess.PIPE)
     terminal.wait_for(FRAME_END, raw=True)
     for key in keys[:-1]:
@@ -159,7 +160,7 @@ def test_b_lists_the_messages_and_enter_branches_at_the_highlighted_one(home):
     assert (found["action"], found["message"], found["message_id"]) == ("branch", first.number, first.id)
 
 
-@pytest.mark.parametrize("key", [b"q", b"\x1b", b"\x03"])
+@pytest.mark.parametrize("key", [b"q", b"\x1b", b"\x03\x03"])
 def test_q_esc_and_ctrl_c_close_with_no_choice(home, key):
     assert _pick(key) == {"action": "cancel"}
 
@@ -169,7 +170,7 @@ def test_a_search_typed_while_the_index_catches_up_finds_what_was_said_last(home
     M.append_message(path, {"role": "user", "content": "a quagga at last"})
     assert session_index.catch_up_but_grown() == [path.resolve()]
     caught_up, end = os.pipe()
-    terminal = _Pty([str(session_binary.binary()), *session_picker.picker_args(Path.cwd()), "--catching-up"],
+    terminal = _Pty([tool_binaries.built(session_binary.NAME), *session_picker.picker_args(Path.cwd()), "--catching-up"],
                     stdin=caught_up, stdout=subprocess.PIPE)
     os.close(caught_up)
     terminal.wait_for(FRAME_END, raw=True)
@@ -201,7 +202,7 @@ def test_js_session_resumes_the_session_picked_on_the_terminal(home, tmp_path):
         terminal.wait_for(FRAME_END, start=terminal.press(bytes([key])), raw=True)
     start = terminal.press(b"\r")
     terminal.wait_for(REPL_UP, start=start, raw=True)
-    terminal.press(b"\x04")
+    terminal.press(b"\x04\x04")
     assert terminal.finish() == 0
     resumed = _starts(home["zebra"])
     assert len(resumed) == 2 and resumed[1]["cwd"] == str((tmp_path / "proj" / "zebra").resolve())
@@ -217,7 +218,7 @@ def test_slash_session_in_the_repl_hands_over_the_terminal_and_switches(home, tm
     # js starts again in the chosen session, and its screen says so.
     said = max(msgs.RESUMED.text(messages="\0").split("\0"), key=len).strip()
     terminal.wait_for(said, start=start)
-    terminal.press(b"\x04")
+    terminal.press(b"\x04\x04")
     assert terminal.finish() == 0
     resumed = _starts(home["zebra"])
     assert len(resumed) == 2 and resumed[1]["agent"] == "defaultagent"
@@ -252,10 +253,10 @@ def test_the_picker_is_given_the_settings_and_the_theme(monkeypatch):
 
 
 def test_a_missing_binary_is_an_error_that_names_the_build_command(monkeypatch, tmp_path):
-    monkeypatch.setattr(session_binary, "path", lambda: tmp_path / "js-sessions")
-    with pytest.raises(session_binary.Missing) as missing:
+    monkeypatch.setattr(tool_binaries, "TOOLS_DIR", tmp_path)
+    monkeypatch.setenv("PATH", str(tmp_path))  # an installed js has its parts there
+    with pytest.raises(tool_binaries.NotBuilt, match="js-sessions .*just install"):
         session_picker.pick_session(tmp_path)
-    assert "just install" in str(missing.value) and str(tmp_path / "js-sessions") in str(missing.value)
 
 
 def test_slash_session_opens_the_picker_and_a_chosen_session_ends_the_repl_to_switch(tmp_path, monkeypatch):

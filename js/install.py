@@ -38,7 +38,7 @@ from . import (
 KEYS: tuple[tuple[str, str], ...] = (
     ("TYPESAFE_API_KEY", "jev"),
     ("SERPER_API_KEY", "serper_search"),
-    ("CONTEXT7_API_KEY", "docs_search, which also runs without one at a lower rate limit"),
+    ("CONTEXT7_API_KEY", "context7, which also runs without one at a lower rate limit"),
 )
 
 Ask = Callable[[str], "str | None"]
@@ -48,7 +48,7 @@ def missing_keys(environ: Mapping[str, str], env_file: Path) -> list[tuple[str, 
     """The `KEYS` entries set neither in ``environ`` nor in ``env_file``."""
     try:
         saved = dotenv.parse(env_file.read_text(encoding="utf-8", errors="replace"))
-    except OSError:
+    except FileNotFoundError:
         saved = {}
     return [(name, use) for name, use in KEYS
             if not environ.get(name, "").strip() and not saved.get(name, "").strip()]
@@ -79,8 +79,13 @@ def ask_keys(environ: Mapping[str, str], env_file: Path, ask: Ask) -> list[str]:
 def default_model(environ: Mapping[str, str]) -> tuple[str | None, bool]:
     """The model js starts with outside a project (`MODEL`, or the entry the
     role it names is on, by the home's config files under the environment;
-    None when nothing sets one), and whether it routes to a provider."""
-    settings = setting_layers.collect_settings(paths.home_config_files(), env=dict(environ))
+    None when nothing sets one), and whether it routes to a provider. Settings
+    that do not load are named, and leave nothing to ask."""
+    try:
+        settings = setting_layers.collect_settings(paths.home_config_files(), env=dict(environ))
+    except (ValueError, OSError) as exc:
+        msgs.say(msgs.FAILED_WARN, error=exc)
+        return None, True
     ask = config.configured_ask(settings, environ, config.InvocationSources())
     try:
         route = routing.resolve([ask], environ, fetch=True)
@@ -140,24 +145,26 @@ def main(argv: list[str] | None = None, environ: MutableMapping[str, str] | None
     paths.ensure_home()
     env_file = paths.global_env_file()
     yes = bool(env.get("JS_INSTALL_YES"))
-    if yes or not (sys.stdin.isatty() and sys.stdout.isatty()):
-        # install.sh --yes: a key handed in through the environment is saved,
-        # so `TYPESAFE_API_KEY=... install.sh --yes` keeps it for later runs.
-        for name, _use in missing_keys({}, env_file) if yes else ():
-            if env.get(name, "").strip():
-                dotenv.set_value(env_file, name, env[name].strip())
-        missing = missing_keys(env, env_file)
-        if missing:
-            msgs.say(msgs.INSTALL_KEYS_MISSING, names=", ".join(name for name, _use in missing), path=env_file)
-        model_id, routes = default_model(env)
-        if not routes:
-            _say_unrouted(model_id)
-        return 0
+    asks = not yes and sys.stdin.isatty() and sys.stdout.isatty()
     try:
-        ask_keys(env, env_file, _asker(getpass if paranoid.masks(paranoid.mode()) else input))
+        if asks:
+            ask_keys(env, env_file, _asker(getpass if paranoid.masks(paranoid.mode()) else input))
+        else:
+            # install.sh --yes: a key handed in through the environment is saved,
+            # so `TYPESAFE_API_KEY=... install.sh --yes` keeps it for later runs.
+            for name, _use in missing_keys({}, env_file) if yes else ():
+                if env.get(name, "").strip():
+                    dotenv.set_value(env_file, name, env[name].strip())
+            if missing := missing_keys(env, env_file):
+                msgs.say(msgs.INSTALL_KEYS_MISSING, names=", ".join(name for name, _use in missing), path=env_file)
     except Cancelled:
         return 130
-    ask_model(env, _asker(input), add_provider=auth_cli.open_screen)
+    except OSError as exc:  # js runs without the file, and `just release` gives up the new js when this fails
+        msgs.say(msgs.FAILED_WARN, error=exc)
+    if asks:
+        ask_model(env, _asker(input), add_provider=auth_cli.open_screen)
+    elif not (default := default_model(env))[1]:
+        _say_unrouted(default[0])
     return 0
 
 

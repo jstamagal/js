@@ -102,9 +102,13 @@ def test_the_vision_setting_and_a_refusal_beat_the_server(monkeypatch):
     assert calls == []
 
     monkeypatch.delenv("JS_VISION")
-    config.mark_text_only("qwen4-35b-unbound")
+    config.mark_text_only("qwen4-35b-unbound", **route)
     assert vision_enabled_for_model("qwen4-35b-unbound", {}, **route) is False
     assert calls == []
+    # Another server of the same model has not refused any.
+    config.mark_text_only("qwen4-35b-unbound", "openai-completions", "http://other.test/v1")
+    config._TEXT_ONLY_MODELS.discard(("qwen4-35b-unbound", *route.values()))
+    assert vision_enabled_for_model("qwen4-35b-unbound", {}, **route) is True
 
 
 def test_llamacpp_listing_reports_input_modalities(monkeypatch):

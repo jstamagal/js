@@ -35,6 +35,7 @@ from . import (
     messages as msgs,
     model_client,
     model_metadata,
+    network_display,
     output,
     owning_loop,
     provider_errors,
@@ -206,9 +207,6 @@ class ModelCaller:
         self._escalated = False
         self._on_first_specs = on_first_specs
         self._after_failure = after_failure
-        # What a refused request can be changed into, tried in this order.
-        # Each takes the error and returns whether the next request differs.
-        self._recoveries = (self._shed_history, self._drop_signed_reasoning, self._drop_images)
 
     async def call(self, *, phase: str) -> ModelReply:
         """One model call. ``phase`` names the budget check before it:
@@ -225,13 +223,12 @@ class ModelCaller:
         # rounds, one larger cap, one resend without signed reasoning, one
         # without images.
         for attempt in itertools.count():
-            t0 = time.time()
             self._sink.clear()
             try:
                 specs = await self._prepare(phase if attempt == 0 else None)
                 ai_tools = model_client.tool_specs_to_ai_tools(specs) if specs else None
                 result = await self._stream(specs, ai_tools, max_out)
-                reply = self._reply(result, specs, t0, usage_stale)
+                reply = self._reply(result, specs, usage_stale)
                 cut_by_cap = cut_off_by_cap(result.incomplete_reason,
                                             [call.arguments for call in result.tool_calls])
                 # Reply text already on the screen or stdout. Sending the
@@ -270,19 +267,13 @@ class ModelCaller:
                 # Finish any partially streamed text before we retry or abort,
                 # so the next attempt's output starts on its own line.
                 self._sink.close()
-                if cut is not None and not e.is_retryable:
-                    # The provider refused the larger cap, often as a
-                    # context-length error because prompt plus cap passes
-                    # the window. The reply it already gave stands, and
-                    # resume nudges take over from it.
-                    telemetry.event("max_output_escalation_rejected", model=model,
-                                    error=f"{type(e).__name__}: {e}", escalated_to=max_out)
-                    return cut
-                if await self._recovered(e):
+                if cut is None and await self._recovered(e):
                     continue
+                delay = retry.next_delay(e, transport_retries, limits.retry)
+                if delay is None and cut is not None:
+                    return self._cut_stands(cut, e, max_out)
                 telemetry.event("retriable_error" if e.is_retryable else "fatal_error", model=model,
                                 error=f"{type(e).__name__}: {e}", attempt=attempt)
-                delay = retry.next_delay(e, transport_retries, limits.retry)
                 if delay is None:
                     asked = retry.retry_after_seconds(e)
                     if e.is_retryable and limits.retry.too_long(asked):
@@ -300,9 +291,19 @@ class ModelCaller:
             except (ai.ConfigurationError, ai.InstallationError, ai.UnsupportedProviderError, ValueError) as e:
                 partial_shown = self._sink.shown
                 self._sink.close()
+                if cut is not None:
+                    return self._cut_stands(cut, e, max_out)
                 telemetry.event("fatal_error", model=model, error=f"{type(e).__name__}: {e}")
                 await self._fail(e, partial_shown)
                 raise
+
+    def _cut_stands(self, cut: ModelReply, error: Exception, max_out: int | None) -> ModelReply:
+        """``cut``, the reply the output cap cut off, once the request with the
+        larger cap ``max_out`` failed: refused, often because prompt plus cap
+        passes the window, or never answered. Resume nudges go on from it."""
+        self._telemetry.event("max_output_escalation_rejected", model=self._request.model,
+                              error=f"{type(error).__name__}: {error}", escalated_to=max_out)
+        return cut
 
     async def _prepare(self, phase: str | None) -> list[dict]:
         """The tool specs the next request sends, with the convo made ready
@@ -311,8 +312,9 @@ class ModelCaller:
         await owning_loop.one_per_pass()
         if self._mcp_host is not None:
             await self._mcp_host.refresh()
-        self._tell_definitions()
+        # The list first: a tool it is published again with needs no telling.
         specs = self._alias(self._request_specs())
+        self._tell_definitions()
         if self._on_first_specs is not None:
             on_first_specs, self._on_first_specs = self._on_first_specs, None
             on_first_specs(specs)
@@ -322,8 +324,8 @@ class ModelCaller:
         return specs
 
     async def _recovered(self, error: ai.ProviderAPIError) -> bool:
-        """Whether one of the recoveries changed the request ``error`` refused."""
-        for recovery in self._recoveries:
+        """Whether one of the recoveries, tried in this order, changed the request ``error`` refused."""
+        for recovery in (self._shed_history, self._drop_signed_reasoning, self._drop_images):
             if await recovery(error):
                 return True
         return False
@@ -374,7 +376,7 @@ class ModelCaller:
         if not self._convo.vision or not provider_errors.is_image_rejection(error):
             return False
         model = self._request.model
-        mark_text_only(model)
+        mark_text_only(model, self._request.provider_id, self._request.base_url)
         self._context.vision_enabled = False
         self._convo.drop_vision()
         compaction.history_rewritten(self._context)
@@ -393,6 +395,7 @@ class ModelCaller:
             tool_count=len(specs),
             tool_names=[spec["function"]["name"] for spec in specs],
         )
+        answered = self._context.cached_request
         cache_keepalive.remember(self._context, request, messages=convo.ai, tools=ai_tools,
                                  stream_limits=self._limits.stream, history=convo.messages,
                                  render=convo.render)
@@ -414,7 +417,12 @@ class ModelCaller:
         # Await the native async primitive; tolerate a sync override (a test
         # stub patched onto stream_model_async that returns a result directly)
         # so the seam accepts either shape.
-        result = await pending if inspect.isawaitable(pending) else pending
+        try:
+            result = await pending if inspect.isawaitable(pending) else pending
+        except Exception:
+            # What the provider holds in its cache is the request it answered.
+            self._context.cached_request = answered
+            raise
         try:
             await owning_loop.one_per_pass()
         except asyncio.CancelledError:
@@ -426,54 +434,51 @@ class ModelCaller:
         self._sink.close(getattr(result.usage, "reasoning_tokens", None))
         return result
 
-    def _reply(self, result: Any, specs: list[dict], t0: float, usage_stale: bool) -> ModelReply:
+    def _reply(self, result: Any, specs: list[dict], usage_stale: bool) -> ModelReply:
         """Read the reply, and charge and report the call."""
         model, provider_id, context = self._request.model, self._request.provider_id, self._context
         usage = result.usage
-        seconds = time.time() - t0
-        context.last_prompt_tokens = int(getattr(usage, "input_tokens", 0) or 0)
-        context.last_cached_tokens = int(getattr(usage, "cache_read_tokens", 0) or 0)
+        counted = context_budget.usage_from_provider(usage)
+        context.last_prompt_tokens = counted.prompt_tokens
+        context.last_cached_tokens = counted.cache_read_tokens
+        context.last_output_tokens = counted.output_tokens
         context.last_incomplete_reason = result.incomplete_reason
         cache_break = compaction.note_response(
             context, model_key=f"{provider_id}/{model}",
-            cache_read=context.last_cached_tokens if usage else None, now=time.time(),
+            cache_read=counted.cache_read_tokens if counted.prompt_tokens else None, now=time.time(),
         )
         if cache_break is not None:
             self._telemetry.event("prompt_cache_break", model=model, line=cache_break)
             stream_transport.say_for_caller(cache_break)
         n_calls = len(result.tool_calls)
         self._telemetry.event("turn_complete", model=model,
-                              latency_ms=int((time.time() - t0) * 1000),
+                              latency_ms=int(result.elapsed_s * 1000),
                               finish_reason=result.finish_reason, n_tool_calls=n_calls,
                               incomplete_reason=result.incomplete_reason,
                               prompt_tokens=context.last_prompt_tokens,
                               cached_tokens=context.last_cached_tokens)
-        out_tokens = int(getattr(usage, "output_tokens", 0) or 0)
-        context.last_output_tokens = out_tokens
-        self._status.settle(out_tokens)
-        generation_s = result.elapsed_s - (result.first_token_s or result.elapsed_s)
+        self._status.settle(counted.output_tokens)
+        tok_per_s = stats.rate([result.written])
         if self._call_stats is not None:
-            # Stream-isolated numbers (model_client clocks `ai.stream` itself,
-            # free of run_turn's setup/bookkeeping) for honest tok/s and TTFT.
             self._call_stats.append({
                 "ttft_s": result.first_token_s,
                 "stream_s": result.elapsed_s,
-                "generation_s": generation_s,
-                "output_tokens": out_tokens,
+                "written": result.written,
+                "output_tokens": counted.output_tokens,
                 "prompt_tokens": context.last_prompt_tokens,
                 "cached_tokens": context.last_cached_tokens,
-                "tok_per_s": stats.rate(out_tokens, generation_s),
+                "tok_per_s": tok_per_s,
                 "finish_reason": result.finish_reason,
                 "n_tool_calls": n_calls,
             })
         output.sink_of(self._telemetry).emit(output.event(
-            "call_stats", label=context.net_label, elapsed_s=time.time() - t0, finish=result.finish_reason, tool_calls=n_calls,
-            tokens=out_tokens, first_token_s=result.first_token_s, generation_s=generation_s,
+            "call_stats", label=context.net_label, elapsed_s=result.elapsed_s, finish=result.finish_reason, tool_calls=n_calls,
+            tokens=counted.output_tokens, first_token_s=result.first_token_s, tok_per_s=tok_per_s,
             prompt_tokens=context.last_prompt_tokens, cached_tokens=context.last_cached_tokens,
             debug=display.debugging(getattr(context.config, "settings", None)),
             suppressed=self._suppress or not self._trace))
         # Charged after its stats line, so a -p run's --cap meter follows it.
-        usage_mod.record(usage, model=model, provider_id=provider_id, seconds=seconds)
+        usage_mod.record(usage, model=model, provider_id=provider_id, seconds=result.elapsed_s)
         return ModelReply(result=result, specs=specs, usage_stale=usage_stale)
 
     def _escalation(self, usage: Any, max_out: int | None, window: int | None) -> int | None:
@@ -513,6 +518,6 @@ class ModelCaller:
             if partial_shown:
                 stream_transport.say_or_print_for_caller(msgs.RETRY_DROPS_PARTIAL_REPLY.said())
             raise ModelMovedError(cfg, self._events) from error
-        self._events.emit("error", error=f"{type(error).__name__}: {error}",
-                          retryable=getattr(error, "is_retryable", False))
-        self._events.end("error")
+        # First, as a `^` handler of it keeps back what js says of it.
+        await self._events.failed(error, to_sink=True)
+        await self._events.end_waiting("error", error=msgs.words_of(network_display.error_text(error)))

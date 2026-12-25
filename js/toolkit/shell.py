@@ -21,11 +21,12 @@ from ..capped_process import (
     CappedProcess,
     CappedProcessResult,
     Excerpt,
+    _StreamCapture,
     start_capped,
 )
-from ..control_sequences import SGR, StreamCleaner
+from ..control_sequences import SGR, clean
 from ..tool_binaries import TOOLS_DIR
-from .core import MESSAGE_CAME, MESSAGE_WAIT_S, Tool, ToolContext, ToolOutput, view as _view
+from .core import MESSAGE_WAIT_S, Stored, Tool, ToolContext, ToolOutput, changed, view as _view
 from .descriptions import load_description, load_parameter_description
 from .presentation import Presentation, command_counts
 from .reads import FOR_MODEL
@@ -104,6 +105,8 @@ class _ShellJob:
         # True once the model has been given the finished result (exit code
         # and the last of the output). Until then the job is never pruned.
         self.result_returned = False
+        # True once a call has returned with the command still running.
+        self.left = False
 
     def running(self) -> bool:
         return self.process.running()
@@ -135,6 +138,12 @@ def _find_job(handle: str | None, owner: str) -> _ShellJob | None:
         return ([job for job in mine if job.running()] or mine or [None])[-1]
 
 
+def left_running() -> list[str]:
+    """The commands of any agent whose call returned before they ended, oldest first."""
+    with _JOBS_LOCK:
+        return [job.command for job in _JOBS.values() if job.left and job.running()]
+
+
 def live_tail(context: ToolContext, command: Any, lines: int) -> tuple[list[str], float] | None:
     """The last ``lines`` lines a shell call on ``context`` has printed so far
     and how long it has run; None when no call running ``command`` is blocked
@@ -164,22 +173,25 @@ def _clean(raw: bytes, keep_ansi: bool) -> str:
     plain = SGR.sub("", text) if "\x1b" in text else text
     if plain.isascii() and "\x1b" not in plain:
         return plain
-    cleaner = StreamCleaner(controls=True)
-    return cleaner.feed(text) + cleaner.flush()
+    return clean(text, controls=True)
 
 
 # Bytes held back from the inline limit for the lines around the output.
 _FRAME_BYTES = 128
 
 
-def _output_room(context: Any, frame: str) -> int | None:
-    """Bytes the rendered output may take so the whole result fits
-    TOOL_RESULT_INLINE_MAX, or None without that limit. Past it the runtime
-    would spill the result again, and the preview would lose the tail."""
-    inline = int(getattr(context, "max_tool_result_inline_bytes", 0) or 0)
-    if inline <= 0:
+def _output_room(context: Any, frame: str) -> tuple[int, str] | None:
+    """The bytes the rendered output may take so the whole result fits
+    TOOL_RESULT_INLINE_MAX and TOOL_RESULT_MAX, and the one that decides, or
+    None without either. Past the first the runtime would spill the result
+    again and past the second clip it, and the tail would be lost."""
+    limits = [(size, name) for size, name in (
+        (int(getattr(context, "max_tool_result_inline_bytes", 0) or 0), "TOOL_RESULT_INLINE_MAX"),
+        (int(getattr(context, "max_tool_result_bytes", 0) or 0), "TOOL_RESULT_MAX")) if size > 0]
+    if not limits:
         return None
-    return max(0, inline - len(frame.encode("utf-8")) - _FRAME_BYTES)
+    size, name = min(limits)
+    return max(0, size - len(frame.encode("utf-8")) - _FRAME_BYTES), f"{name} ({size})"
 
 
 def _render_excerpt(excerpt: Excerpt, keep_ansi: bool, knob: str) -> str:
@@ -196,35 +208,44 @@ def _render_excerpt(excerpt: Excerpt, keep_ansi: bool, knob: str) -> str:
     return f"{head}{marker}\n{tail}" if tail else f"{head}{marker}"
 
 
-def _job_output(job: _ShellJob, context: Any, frame: str, *, since_last: bool) -> tuple[str, str | None]:
-    """The output (stderr merged in) to report to the model, from the last
-    reported byte when ``since_last``, else from the start. Past the budget it
-    shows its head and tail with a marker naming the bytes between them and
-    the file holding the whole output. With it, when it was cut, the whole
-    output, read back from memory or the spill file, for the operator; else
-    None."""
-    stream = job.process.stream("stdout")
-    total = stream.total
-    start = job.delivered if since_last else 0
-    job.delivered = total
-    budget, knob = job.cap, f"SHELL_OUTPUT_MAX ({job.cap})"
-    room = _output_room(context, frame)
+def stream_output(stream: _StreamCapture, start: int, end: int, context: Any, frame: str, *,
+                  shell_cap: int | None = None, keep_ansi: bool = False) -> tuple[str, str | None]:
+    """The output to report to the model: bytes ``start`` to ``end`` of
+    ``stream``, at most ``shell_cap`` (SHELL_OUTPUT_MAX) of them when given,
+    and no more than leave room for ``frame``, the lines around it. Past the
+    budget it shows its head and tail with a marker naming the bytes between
+    them and the file holding the whole output. With it, when it was cut, the
+    whole output, read back from memory or the spill file, for the operator
+    (`Stored` when a file in the chat has it); else None."""
+    budget, knob = end - start if shell_cap is None else shell_cap, f"SHELL_OUTPUT_MAX ({shell_cap})"
+    room, limit = _output_room(context, frame) or (None, "")
     if room is not None and room < budget:
-        budget = room
-        knob = f"TOOL_RESULT_INLINE_MAX ({context.max_tool_result_inline_bytes})"
+        budget, knob = room, limit
 
     # The budget counts raw bytes. Rendered text can be larger (each invalid
     # UTF-8 byte becomes a 3-byte U+FFFD, and the marker adds its own), so
     # the budget shrinks until the rendered text fits the room.
     while True:
-        excerpt = stream.excerpt(start, budget, end=total)
-        rendered = _render_excerpt(excerpt, job.keep_ansi, knob)
+        excerpt = stream.excerpt(start, budget, end=end)
+        rendered = _render_excerpt(excerpt, keep_ansi, knob)
         if room is None or budget <= 0 or (used := len(rendered.encode("utf-8"))) <= room:
             break
-        if knob.startswith("SHELL_OUTPUT_MAX"):
-            knob = f"TOOL_RESULT_INLINE_MAX ({context.max_tool_result_inline_bytes})"
+        knob = limit
         budget = max(0, min(budget - 1, budget * room // used - 64))
-    return rendered, _clean(stream.read(start, total), job.keep_ansi) if excerpt.omitted is not None else None
+    if excerpt.omitted is None:
+        return rendered, None
+    whole = _clean(stream.read(start, end), keep_ansi)
+    # The scratch directory of an unsaved chat is swept while its window is open.
+    if excerpt.path is not None and context.chat_dir in excerpt.path.parents:
+        whole = Stored(whole)
+        whole.again = functools.partial(_stored_output, excerpt.path, start, end, keep_ansi)
+    return rendered, whole
+
+
+def _stored_output(path: Path, start: int, end: int, keep_ansi: bool) -> str:
+    with open(path, "rb") as stream:
+        stream.seek(start)
+        return _clean(stream.read(end - start), keep_ansi)
 
 
 def _framed(lead: list[str], output: str, last: str) -> str:
@@ -242,7 +263,8 @@ def _report(job: _ShellJob, result: CappedProcessResult | None, context: Any, *,
     lead = [preface] if preface else []
     if result is None:
         code = None
-        last = (f'[still running after {job.process.elapsed():.0f}s: handle {job.id}, pid {job.process.pid}. '
+        pid = "" if jail.active() else f", pid {job.process.pid}"   # in the jail it has another
+        last = (f'[still running after {job.process.elapsed():.0f}s: handle {job.id}{pid}. '
                 f'action="poll" or "wait" with handle="{job.id}" gets more, action="kill" stops it]')
     else:
         job.result_returned = True
@@ -258,11 +280,14 @@ def _report(job: _ShellJob, result: CappedProcessResult | None, context: Any, *,
                 f"present={','.join(sorted(job.safe_env)) or '<none>'}; "
                 "names not allowed by SHELL_ENV_KEEP or the env parameter are unset"
             )
-    output, whole = _job_output(job, context, "\n".join([*lead, last]), since_last=since_last)
+    stream = job.process.stream("stdout")
+    start, job.delivered = job.delivered if since_last else 0, stream.total
+    output, whole = stream_output(stream, start, job.delivered, context, "\n".join([*lead, last]),
+                                  shell_cap=job.cap, keep_ansi=job.keep_ansi)
     _view(command=job.command, handle=job.id, running=result is None, exit_code=code,
           stdout=whole if whole is not None else output, stderr="")
     text = _framed(lead, output, last)
-    return text if whole is None else ToolOutput(text, _framed(lead, whole, last))
+    return text if whole is None else ToolOutput(text, changed(whole, lambda body: _framed(lead, body, last)))
 
 
 def _wait(job: _ShellJob, seconds: int, context: ToolContext, stop: Callable[[], None], *,
@@ -284,7 +309,8 @@ def _wait(job: _ShellJob, seconds: int, context: ToolContext, stop: Callable[[],
         result = job.process.kill()
     if told := result is None and early and listens and stops.message_waits():
         stops.cut.append(job.process.send_kill)
-    return _report(job, result, context, since_last=since_last, preface=MESSAGE_CAME if told else "")
+    job.left = result is None
+    return _report(job, result, context, since_last=since_last, preface=stops.message_came if told else "")
 
 
 def _managed_path(context: ToolContext, allowed: set[str] | None) -> bool:

@@ -72,7 +72,7 @@ persists each completed turn.
 | `js/repl_window_commands.py` | `/window`: ircII's op chain over `screen.Windows` and the subagent windows; `/agent`, a window's agent and the system prompt; `/demo`, the demo's window |
 | `js/demo.py`, `js/demo_cli.py` | the demo: one of everything js draws, through the console sink, the screen's surfaces and `screen.snapshot`, into a scrollback; its walks (every message, stock tool, colour, display setting and console event) recorded in `Stage.drawn`; the `/demo` window (`DemoWindow`), redrawn by a changed setting (`apply_settings_result`); `js demo`, the same printed |
 | `js/repl_model_commands.py` | `/model`: the picker, a switch by name, `list` and `refresh`; the model stamp a turn would write (`live_stamp`) |
-| `js/repl_session_commands.py` | `/new`, `/stats`, `/copy`, `/view`, `/session`, `/name`, `/compact`, `/quit`: the session file and the conversation in it |
+| `js/repl_session_commands.py` | `/new`, `/stats`, `/copy`, `/view`, `/session`, `/name`, `/rewind`, `/compact`, `/quit`: the session file and the conversation in it |
 | `js/repl_settings_commands.py` | `/set`, `/fset`, `/save`: the effective `/set` view, what `/save` compares against (`mark_saved`), and live state following a changed setting (`apply_settings_result`) |
 | `js/repl_workspace_commands.py` | `/cd`, `/jail add`, `/jail drop`: where the session works, and a resumed session put back there (`restore_workspace`) |
 | `js/repl_state.py` | the REPL's live state (`ReplState`), its assembly, and carrying live settings into the route and tool registry |
@@ -86,7 +86,8 @@ persists each completed turn.
 | `js/settings_save.py` | `/save`: the changed settings and /fset entries written into the layer's settings.json, `on` and `alias` lines into its jsrc (`save_settings`) |
 | `js/turn_settings.py` | the settings a turn reads: one row each, projected from the settings store onto `Config` and `ToolContext` |
 | `js/model_client.py` | the model I/O boundary: one streamed call over the Vercel AI Python SDK (`stream_model_async`), its client and wire protocol |
-| `js/provider_errors.py` | a provider's failures, named: which are retried (`retryable`), `FirstByteTimeoutError`, `StreamIdleError` |
+| `js/provider_errors.py` | a provider's failures, named: the status and words each carries, what js does about it (`judge`), `FirstByteTimeoutError`, `StreamIdleError` |
+| `js/failures.py` | retry, next model or stop, by the server's words (`decide`); which subscription login a model runs on (`subscription`) |
 | `js/stream_protocols.py` | the wire protocols a stream is read through: Anthropic thinking and redacted thinking, Responses |
 | `js/chat_completions.py` | chat completions, spoken by js itself over httpx2, `reasoning_content` included |
 | `js/request_params.py` | a request's parameters: sampling per wire, output and reasoning budgets, the prompt-cache key |
@@ -124,6 +125,7 @@ persists each completed turn.
 | `js/message_times.py` | when each message happened, noted as it happens and taken when its record is written |
 | `js/compaction.py` | the "history is too big" decision and the summary that replaces it (`compact_now`) |
 | `js/compaction_settings.py` | the compaction settings a run reads, each with its stock default when unset or out of range |
+| `js/allocator.py` | has the C library give back what js frees: one arena, large strings mapped, free pages returned when a turn ends, a chat is compacted or a subagent finishes |
 | `js/microcompact.py` | old tool results cleared in place, for overflow recovery (`recover_overflow`) or a turn's budget (`clear_for_budget`) |
 | `js/compaction_summary.py` | the summary request: the last request replayed with the instructions appended (`replay_messages`), else the conversation as a plain-text transcript; the prompt, the call |
 | `js/compaction_attempt.py` | one compaction attempt (`attempt`): its notices (`notice`) and its record in the chat's `session.jsonl` |
@@ -144,9 +146,10 @@ persists each completed turn.
 | `js/toolkit/core.py` | `Tool`, `ToolContext`, argument coercion, handler invocation |
 | `js/toolkit/registry.py` | default registry assembly, per-agent surfaces, lazy catalog |
 | `js/toolkit/policy.py` | the one tool-entry grammar (agent.yaml, `--tools`, `js init agent -t`, `/tools session`), `tools.yaml` tags and argument bans, `/tools` table |
-| `js/toolkit/fs_tools.py` | the fs suite's tool table, and the path-skill offer on read, write and patch results |
-| `js/toolkit/fs.py` | read, write and remove tools; the file byte and text helpers and the stale-read guard patch and the searches share |
-| `js/toolkit/patch.py` | patch tool: exact and fuzzy string replacement behind the read guard |
+| `js/toolkit/fs_tools.py` | the fs suite's tool table, and the path-skill offer on read, write and edit results |
+| `js/toolkit/fs.py` | read, write, edit and remove tools: files opened as the jail allows, checked against what the model has seen, saved; the unified diff |
+| `js/toolkit/pi_text.py` | the `js-files` library (`rust/files`): Pi's rules for the text of the file tools |
+| `js/toolkit/file_bytes.py` | opening and reading regular files, and their hash |
 | `js/toolkit/file_search.py` | fs_search (ripgrep), its child processes, and stopping them on cancel |
 | `js/toolkit/path_hints.py` | the hint for a path that does not exist: nearest directory, close names, same-tail paths |
 | `js/toolkit/shell.py` | shell tool: commands, their background jobs and the output it reports |
@@ -156,21 +159,29 @@ persists each completed turn.
 | `js/toolkit/results.py` | tool results: the adapters output sinks share, and the spill and cut that bound what a model gets |
 | `js/toolkit/outcome.py` | how a call came out (ok, an answer of no, an error), the rule for every tool, read by the row, the fold, `--json-stream` and toolstats |
 | `js/toolkit/presentation.py` | how the screen shows a tool (`Presentation`), and its result parsed for drawing |
-| `js/toolkit/reads.py` | the read ledger: what of each file the model has seen, so an edit of unread or changed lines is refused |
+| `js/toolkit/reads.py` | the read ledger: what each file held when the model last saw it, so one changed since is not overwritten unseen |
 
 ## Rust
 
-`rust/` is a Cargo workspace (`rust/Cargo.toml`, `Cargo.lock` committed); each
-crate is one program js runs, built by `just rust-build` (part of
-`just install`) into `rust/target/release/`, checked by `just rust-test` and
-`just rust-lint`. `scripts/rust-build.sh` compiles a committed source once per
-machine: the binaries stay in `~/.cache/js/rust/`, the five used last, named by
-a hash over what the crates are built from (not the READMEs), and every checkout
-and release copies them from there. js finds a binary at that path in its own checkout and
-nothing else; a missing one is an error naming the build command. The
-test suite gets it the same way (`tests/conftest.py`). A crate's README is its contract
+`rust/` is a Cargo workspace (`rust/Cargo.toml`, `Cargo.lock` committed) of the
+parts js uses: two programs and a library. `just rust-build` (part of
+`just install`, `just release` and a wheel's build) puts each in `tools/bin`
+beside the other tools under a name that ends in a hash over what the crates
+are built from (`js-term-1f0c…`; not the READMEs), and writes that hash to
+`js/rust-build`. `tool_binaries.built(NAME)` finds the part of js's own hash as
+`resolve_binary` finds any tool, so releases that share the folder each use
+their own; `just install` removes the ones no release or checkout names. A
+missing one is an error naming the build command. One source is compiled once
+per machine: the five used last stay in `~/.cache/js/rust/` as well, for every
+checkout. `just rust-test` and `just rust-lint` check them, and the test suite
+gets them the same way (`tests/conftest.py`). A program's README is its contract
 with js: arguments in, JSON or a JSON line out on stdout, `NAME: why` on stderr
 and exit 2 on failure.
+
+`rust/files` is the `js-files` library: what Pi's `read`, `write` and `edit` do
+with paths and text, as a copy of Pi 1.11.0's rules in its words
+(`LICENSE-PI`). `js/toolkit/pi_text.py` calls it through ctypes, loaded by the
+first file call. It opens nothing but a descriptor js hands it.
 
 `rust/term` is `js-term`, the terminal engine behind `terminal_session` and
 `terminal_snapshot` (`js/toolkit/terminal.py`). It is ptyd
@@ -439,7 +450,7 @@ terminal.py       terminal sessions
 browser.py        browser probe
 skill.py          skill
 subagents.py      task
-python_kernel.py  kernel
+kernel.py         kernel (kernel_process.py is the program it starts)
 toolbox.py        toolbox
 js/swarm.py       swarm tools
 generate.py       generate (js generate's pipeline, js/generate_cli.py)
@@ -460,7 +471,7 @@ subagent run directories, its workspace and log directories),
 - tool result and shell output caps
 - fetch timeout
 - vision enabled flag
-- the read ledger (`reads`) behind read-before-write checks
+- the read ledger (`reads`): what the files the model read held
 - search cache
 
 `run_turn_async()` hydrates the active context from `Config` each turn: the
@@ -511,7 +522,7 @@ reasoning, notices) is an `OutputEvent` with structured fields, sent to
 `Telemetry.sink`; `js/output.py` lists the events. Without a sink of its own a
 telemetry uses js's console (`js/console.py`).
 A program that sets `Telemetry(None, sink=...)` gets the events and js
-prints nothing. Beside the text the model gets, read, patch, write, remove and
+prints nothing. Beside the text the model gets, read, edit, write, remove and
 shell hand the screen their result as fields with `toolkit.core.view` (path,
 text before and after, line numbers, exit code, stdout and stderr); the
 tool_result event carries them as `view`.
@@ -562,17 +573,32 @@ compacts. The meter's callback adds the call to the turn's totals, which
 
 Provider request retry:
 
-- One rule decides what is retried: `provider_errors.retryable`, applied in
-  `model_client._stream_async` as a failure leaves the SDK, which sets the error's
-  `is_retryable` for every retrying caller. A status in `RETRY_STATUSES`
-  (429, 502, 503, 504, 529) is retried; 500 and every other 4xx fail at once. An
-  Anthropic `error` event inside a stream that answered 200 counts as the
-  status its type stands for (`error_status`), and an OpenAI Responses stream
-  error as the status its `code` stands for (`rate_limit_exceeded` 429;
-  `server_error`, `internal_error`, `model_error` 500). A network failure is
-  retried: refused, past `CONNECT_TIMEOUT`, or a connection dropped before
-  or during the reply. Any other answer with no status is not.
-- A failure the rule retries is retried up to
+- One place decides what js does about a failed request: `js/failures.py`,
+  asked by `provider_errors.judge`, which `model_client.stream_model_async`
+  calls on every error and `js generate` on a media endpoint's. The answer is
+  retry, switch (the next model of the role) or stop, and stays on the error
+  (`error.verdict`, and `is_retryable` for the retrying callers). The server's
+  words come before its status: out of money, a limit that lasts for hours, a
+  model that is not there or a parameter it does not take switch, on a 400 as on
+  a 429; overloaded, rate limited or a connection that broke behind the server
+  are retried; a request that is broken itself stops, since the next model would
+  be sent the same. With no words js knows, 429, 502, 503, 504 and 529 are
+  retried and every other status switches. An error event inside a stream that
+  answered 200 counts as the status its type or `code` stands for. A network
+  failure is retried: refused, past `CONNECT_TIMEOUT`, or a connection dropped
+  before or during the reply. The phrase lists are Hermes Agent's.
+- A limited subscription login (Codex, Antigravity, Claude) is sent nothing
+  more, by no role, until the user types the next message or asks for something
+  (`model_roles.limited`, `provider_errors.refuse_limited`): no retry,
+  and a role's other entries on that login are passed over.
+  Behind a proxy, or any server of the user's own, the model's name says which
+  login it is (`failures.subscription`); js cannot see whether such a server
+  has a login or a key. CLIProxyAPI itself sends a 429 again with its other
+  logins (its `request-retry`) before js sees one.
+- Whoever made the request says once what failed: the model, the server's words
+  and what js does (`network_display.error_text`; `ROLE_MOVED` for the next
+  model). The session keeps every try.
+- Such a failure is retried up to
   `RETRY_COUNT_MAX` times (default 3). Each retry waits what the
   response's `retry-after-ms` or `Retry-After` header asks (seconds or an HTTP
   date), else a flat 8s by default (no jitter). A wait longer than
@@ -623,9 +649,10 @@ run. Then:
    prompt. This happens only when that is larger than the cap the cut reply
    had, so a model already at its limit or a full window skips it. It is also skipped when reply text is already on the
    screen or stdout, since a resend would print it twice. The cut reply is
-   replaced by the new one. If the provider rejects the larger cap with a
-   non-retryable error, a context-length error included, the cut reply is
-   kept after all, without shedding history.
+   replaced by the new one. If the provider rejects the larger cap,
+   with a context-length error for one, the cut reply is
+   kept after all, without shedding history; so it is when the larger request
+   gets no reply until its retries are spent.
 2. A reply still cut off is recorded, with any truncated tool call dropped,
    followed by a user message marked `resume_nudge` telling the model to
    resume. This repeats up to `OUTPUT_RESUMES_MAX` times per turn
@@ -659,7 +686,7 @@ other calls from that turn run in model order under a readers-writer rule:
 read-only calls next to each other run together, up to
 `PARALLEL_TOOLS_MAX` at once (default 8; 1 runs every call in turn),
 and a call that writes runs alone, after every call before it. Read, read,
-patch, read runs as [read ∥ read] → patch → read. Result messages are restored
+edit, read runs as [read ∥ read] → edit → read. Result messages are restored
 to original tool-call order before being appended. See
 [Dispatch Semantics](tool-system.md#dispatch-semantics) for which calls count
 as read-only and how shared state is kept consistent.
@@ -775,8 +802,7 @@ and `compaction.compacted()` tells a compaction from a skip by the entry.
 The `/help` column (`CMD_*`), `js --help` (`SHORT_HELP`), every argparse help
 and description (`OPT_*`) and argparse's own headings and refusal go through
 entries too; `msgs.ArgumentParser` wires the last two. A setting's help stays
-in `defaults/settings.json` beside its key, and the kernel panel's field
-labels stay in the panel. The commit helper prints its entries with
+in `defaults/settings.json` beside its key. The commit helper prints its entries with
 `.text()`, because the commit agent reads its output: no colour, no slot.
 Tool results, tool descriptions and prompts are the model's text and stay
 where they are.
@@ -872,7 +898,8 @@ output-only usage falls back to estimation. Small windows share the same capped
 reserve and buffer calculation.
 
 When the summarizer reuses the cached request, it sends the original messages.
-The fallback builds a plain-text transcript with one `[User]`, `[Assistant]`,
+When that request is refused for its size or shape, or its answer is no
+summary, the fallback builds a plain-text transcript with one `[User]`, `[Assistant]`,
 `[Assistant tool calls]` or `[Tool result name]` paragraph per message inside
 `<conversation>`. In this transcript, tool results, tool-call arguments and reasoning longer than
 `COMPACTION_SUMMARY_RESULT_CHARS_MAX` (default 2000, 0 = whole) keep their head
@@ -902,13 +929,16 @@ SDK adapter. See [Compaction adversarial audit](compaction-adversarial-audit.md)
 `js/cache_keepalive.py`. Every model call of a turn records the request it
 sends on its ToolContext (`cached_request`): messages, tools, route, effort,
 sampling, headers, cache key and the usage meter, everything but the
-callbacks and the output cap. While the REPL waits for input, a loop beside
+callbacks and the output cap; one that fails puts back the request before it.
+While the REPL waits for input, a loop beside
 the input line looks every 5 seconds. At 90% of `COMPACTION_CACHE_TTL` after
 the cache was last read (at least 10 seconds before it runs out) it resends
 the main context's recorded request with `max_output_tokens=1`. The replay is
 the same prefix the provider cached, so it is a cache read that renews the
 entry; it bills that read plus one output token, charged to the sessions the
-request was charged to. It prints nothing (`output.Unattended`).
+request was charged to. It prints nothing (`output.Unattended`),
+but for one line when it fails with 401, 402, 403 or no login: what only the
+user can put right.
 A refresh sets `last_request_at`, so compaction ordering sees a warm cache.
 The status bar shows the next refresh as `STATUS_KEEPALIVE`.
 

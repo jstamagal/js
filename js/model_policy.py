@@ -20,6 +20,7 @@ object's order, that names a jail_root gives it.
 
 from __future__ import annotations
 
+import itertools
 import os
 import shlex
 from collections.abc import Mapping
@@ -30,9 +31,7 @@ from .commands import COMMANDS
 
 KEYS = ("ban", "jail_root")
 JAIL_ROOTS = ("full", "system")
-# The shell tools whose `command` argument runs a shell command line.
 _SHELL_TOOLS = ("shell", "pi_bash")
-_COMMAND_SEPARATORS = frozenset({";", "&", "&&", "|", "||", "(", ")", "\n"})
 
 
 @dataclass(frozen=True)
@@ -42,7 +41,6 @@ class Rules:
 
 
 def parse(value: Any) -> dict[str, dict]:
-    """MODEL_POLICY's value checked. Raises ValueError with one line."""
     if not isinstance(value, Mapping):
         raise ValueError('MODEL_POLICY is a JSON object: {"model id part": {"ban": [...], "jail_root": "system"}}')
     for key, rules in value.items():
@@ -61,41 +59,25 @@ def parse(value: Any) -> dict[str, dict]:
     return dict(value)
 
 
-def rules(model: str, policy: Any) -> Rules:
-    """The rules MODEL_POLICY ``policy`` gives model id ``model``. An invalid
-    policy gives none; `set` refuses one."""
-    try:
-        entries = parse(policy)
-    except ValueError:
-        return Rules()
+def rules(model: str, policy: Mapping[str, dict] | None) -> Rules:
     folded = str(model or "").casefold()
-    bans: set[str] = set()
-    jail_root = None
-    for key, entry in entries.items():
-        if folded and str(key).strip().casefold() in folded:
-            bans.update(name.strip().lower() for name in entry.get("ban", ()))
-            jail_root = jail_root or entry.get("jail_root")
-    return Rules(frozenset(bans), jail_root)
+    found = [entry for key, entry in (policy or {}).items() if folded and str(key).strip().casefold() in folded]
+    return Rules(frozenset(name.strip().lower() for entry in found for name in entry.get("ban", ())),
+                 next((entry["jail_root"] for entry in found if "jail_root" in entry), None))
 
 
-def jail_root(setting: str, model: str, policy: Any) -> str:
-    """The jail's root view: JAIL_ROOT ``setting`` when it names one, else
-    (`auto`) the model's MODEL_POLICY jail_root, else `full`."""
-    if setting in JAIL_ROOTS:
-        return setting
-    return rules(model, policy).jail_root or "full"
+def jail_root(setting: str, model: str, policy: Mapping[str, dict] | None) -> str:
+    return setting if setting in JAIL_ROOTS else rules(model, policy).jail_root or "full"
 
 
 def _commands(line: str) -> list[list[str]]:
-    """The simple commands of shell command line ``line``, as words, split
-    at `;`, `&`, `&&`, `|`, `||`, parentheses and newlines."""
     lexer = shlex.shlex(line, posix=True, punctuation_chars=True)
     lexer.whitespace = " \t\r"
     lexer.whitespace_split = True
     out: list[list[str]] = [[]]
     try:
         for token in lexer:
-            if token in _COMMAND_SEPARATORS or set(token) <= set(";&|()\n"):
+            if set(token) <= set(";&|()\n"):
                 out.append([])
             else:
                 out[-1].append(token)
@@ -105,10 +87,7 @@ def _commands(line: str) -> list[list[str]]:
 
 
 def _js_command(words: list[str]) -> str | None:
-    """The `js <command>` word that ``words`` runs, if any: `js` or a path to
-    it, after any VAR=value words, with only `--home DIR` before the command."""
-    while words and "=" in words[0] and not words[0].startswith("="):
-        words = words[1:]
+    words = list(itertools.dropwhile(lambda word: word.find("=") > 0, words))
     if not words or os.path.basename(words[0]) != "js":
         return None
     rest = words[1:]
@@ -120,8 +99,6 @@ def _js_command(words: list[str]) -> str | None:
 
 
 def command_refusal(tool_name: str, args: Any, bans: frozenset[str], model: str) -> str | None:
-    """The one-line ERROR for a shell call that runs `js <command>` where
-    the model's MODEL_POLICY bans the tool of that name, else None."""
     if tool_name.lower() not in _SHELL_TOOLS or not bans or not isinstance(args, Mapping):
         return None
     line = args.get("command")

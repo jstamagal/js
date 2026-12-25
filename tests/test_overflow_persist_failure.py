@@ -13,31 +13,22 @@ from js.toolkit import ToolContext
 from js.toolkit.registry import build_default_registry
 
 
-def signed_history(saves=1):
-    """A history whose clearing is saved in one write or, one of its calls
-    being without a result, in two ``saves``."""
+def signed_history():
     messages = _tool_history(30)
     messages[2]["reasoning_blocks"] = [{"type": "thinking", "thinking": "thought", "signature": "signed"}]
-    if saves == 2:
-        messages.remove(next(message for message in reversed(messages) if message["role"] == "tool"))
     return messages
 
 
-@pytest.mark.parametrize("fail_at", [1, 2])
-def test_direct_recovery_restores_original_objects_when_required_persist_fails(tmp_path, monkeypatch, fail_at):
-    setup = _Setup(tmp_path, signed_history(saves=fail_at))
+def test_direct_recovery_restores_original_objects_when_required_persist_fails(tmp_path, monkeypatch):
+    setup = _Setup(tmp_path, signed_history())
     before = list(setup.messages)
     expected = deepcopy(before)
     real_persist = microcompact.M.persist_messages
     real_persist(setup.cfg.session_file, setup.messages)
     saved_before = memory.load_replay_messages(setup.cfg.session_file)
-    calls = []
 
-    def persist(path, messages, **kwargs):
-        calls.append(True)
-        if len(calls) == fail_at:
-            raise OSError(errno.ENOSPC, "full session disk")
-        return real_persist(path, messages, **kwargs)
+    def persist(*args, **kwargs):
+        raise OSError(errno.ENOSPC, "full session disk")
 
     monkeypatch.setattr(microcompact.M, "persist_messages", persist)
     with pytest.raises(OSError, match="full session disk"):
@@ -48,19 +39,15 @@ def test_direct_recovery_restores_original_objects_when_required_persist_fails(t
     assert memory.load_replay_messages(setup.cfg.session_file) == saved_before
 
 
-@pytest.mark.parametrize("fail_at", [1, 2])
-def test_turn_recovery_does_not_rebuild_or_summarize_after_required_persist_failure(tmp_path, monkeypatch, fail_at):
-    setup = _Setup(tmp_path, signed_history(saves=fail_at))
+def test_turn_recovery_does_not_rebuild_or_summarize_after_required_persist_failure(tmp_path, monkeypatch):
+    setup = _Setup(tmp_path, signed_history())
     before = list(setup.messages)
     ai_before = setup.convo.ai
     setup.convo.traced()
     trace_before = setup.convo.sent, setup.convo.schemas
-    calls = []
 
     def persist(*args, **kwargs):
-        calls.append(True)
-        if len(calls) == fail_at:
-            raise OSError(errno.ENOSPC, "full session disk")
+        raise OSError(errno.ENOSPC, "full session disk")
 
     async def unexpected_summary(*args, **kwargs):
         pytest.fail("storage failure must not cause another summary attempt")

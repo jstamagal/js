@@ -20,11 +20,11 @@ js already writes:
   started).
 - Cache savings: per priced call, what its cache reads would have cost at
   the input rate less what they cost (`usage.cache_savings`).
-- API time: the ``seconds`` a `usage` record carries; a record written
-  before js recorded it counts as not timed.
+- API time: the ``seconds`` a `usage` record carries, two calls at once
+  counted once; a record without them counts as not timed.
 - Tool time: from each assistant message that called tools to the last of
-  its results; parallel calls count once. A subagent the model waited on
-  is in its `task` call's tool time.
+  its results; parallel calls count once, and a model call a tool made is
+  API time. A subagent the model waited on is in its `task` call's tool time.
 - Tool calls: each result the chat got back, failed when
   `toolkit.outcome` reads it as an error. A subagent's are counted apart.
   The older messages a clearing saves again (`js.microcompact`) are neither
@@ -106,7 +106,7 @@ class Summary:
 
     @property
     def total(self) -> usage_mod.Tally:
-        return usage_mod.Tally(**{f.name: sum(getattr(row.tally, f.name) for row in self.rows)
+        return usage_mod.Tally(**{f.name: sum(getattr(row.tally, f.name) or 0 for row in self.rows)
                                   for f in fields(usage_mod.Tally)})
 
     @property
@@ -176,7 +176,7 @@ def _call(raw: Any) -> usage_mod.CallUsage | None:
     if not isinstance(raw, dict) or not isinstance(raw.get("model"), str):
         return None
     provider = raw.get("provider")
-    tokens = {name: int(_number(raw.get(name)) or 0) for name in usage_mod._TOKEN_FIELDS}
+    tokens = {name: None if raw.get(name) is None else int(_number(raw[name]) or 0) for name in usage_mod._TOKEN_FIELDS}
     return usage_mod.CallUsage(raw["model"], provider if isinstance(provider, str) else None,
                                cost=_number(raw.get("cost")), **tokens)
 
@@ -199,9 +199,18 @@ def _arguments(raw: Any) -> Any:
     return raw
 
 
-def _tools(records: list[dict], since: float) -> tuple[ToolCount, float]:
-    """The tool calls of this run whose results came back, and their time:
-    each batch from the assistant message that asked for it to its last
+def _covered(spans: list[tuple[float, float]]) -> float:
+    """The seconds that lie in at least one of ``spans``."""
+    covered, reached = 0.0, 0.0
+    for start, end in sorted(spans):
+        covered += max(0.0, end - max(start, reached))
+        reached = max(reached, end)
+    return covered
+
+
+def _tools(records: list[dict], since: float) -> tuple[ToolCount, list[tuple[float, float]]]:
+    """The tool calls of this run whose results came back, and when each
+    batch ran: from the assistant message that asked for it to its last
     result."""
     count = ToolCount()
     pending: dict[str, tuple[str, Any, list]] = {}
@@ -236,8 +245,7 @@ def _tools(records: list[dict], since: float) -> tuple[ToolCount, float]:
             count.failed += failed
             if (ts := _ts(record)) is not None:
                 batch[1] = ts if batch[1] is None else max(batch[1], ts)
-    tool_s = sum(max(0.0, end - start) for start, end in batches if end is not None)
-    return count, tool_s
+    return count, [(start, end) for start, end in batches if end is not None]
 
 
 def _local(provider: str | None) -> bool:
@@ -268,7 +276,8 @@ def collect(session_file: Path, since: float, *, now: float | None = None,
     summary = Summary(chat=session_store.display_name(session_file), resume=resume,
                       wall_s=max(0.0, (time.time() if now is None else now) - since))
     summary.resumed, own = _records(session_file, since)
-    summary.tools, summary.tool_s = _tools(own, since)
+    summary.tools, tool_spans = _tools(own, since)
+    api_spans: list[tuple[float, float]] = []
     rows: dict[tuple[str, bool], ModelRow] = {}
     subagent_calls: Counter = Counter()
     agents_dir = chat / paths.AGENTS_DIR
@@ -294,9 +303,12 @@ def collect(session_file: Path, since: float, *, now: float | None = None,
         summary.api_calls += 1
         seconds = _number(record.get("seconds"))
         if seconds is not None:
-            summary.api_s += seconds
+            ended = _ts(record) or 0.0
+            api_spans.append((ended - seconds, ended))
         else:
             summary.api_untimed += 1
+    summary.api_s = _covered(api_spans)
+    summary.tool_s = _covered(api_spans + tool_spans) - summary.api_s
     summary.rows = sorted(rows.values(), key=lambda r: (r.subagent, -r.tally.cost, -r.tally.calls, r.model))
     return summary
 

@@ -75,16 +75,19 @@ class Command:
 COMMANDS: dict[str, Command] = {
     "alias": Command("alias [name [command]]", msgs.CMD_ALIAS, msgs.HELP_GROUP_SETTINGS, "repl_commands._cmd_alias"),
     "debug": Command("debug [on|off]", msgs.CMD_DEBUG, msgs.HELP_GROUP_SETTINGS, "repl_settings_commands._cmd_debug"),
+    "echo": Command("echo [TEXT]", msgs.CMD_ECHO, msgs.HELP_GROUP_SETTINGS, "repl_hook_commands._cmd_echo", stands_alone=True),
     "fset": Command("fset [NAME [value] | -NAME]", msgs.CMD_FSET, msgs.HELP_GROUP_SETTINGS,
                     "repl_settings_commands._cmd_fset", complete="fset"),
     "help": Command("help [set|fset NAME | on | window]", msgs.CMD_HELP, msgs.HELP_GROUP_SETTINGS,
                     "repl_commands._cmd_help"),
     "load": Command("load <file>", msgs.CMD_LOAD, msgs.HELP_GROUP_SETTINGS, "repl_commands._cmd_load", complete="path"),
-    "on": Command("on [[^]EVENT command]", msgs.CMD_ON, msgs.HELP_GROUP_SETTINGS,
+    "on": Command("on [[^]EVENT [\"PATTERN\"] command]", msgs.CMD_ON, msgs.HELP_GROUP_SETTINGS,
                   "repl_hook_commands._cmd_on", complete="events"),
     "save": Command("save [server]", msgs.CMD_SAVE, msgs.HELP_GROUP_SETTINGS, "repl_settings_commands._cmd_save"),
     "set": Command("set [NAME [value] | -NAME]", msgs.CMD_SET, msgs.HELP_GROUP_SETTINGS,
                    "repl_settings_commands.cmd_set", complete="set"),
+    "xecho": Command("xecho [-b] [-w WINDOW | -v | -a] [-e SECONDS] [--] [TEXT]", msgs.CMD_XECHO, msgs.HELP_GROUP_SETTINGS,
+                     "repl_hook_commands._cmd_xecho", stands_alone=True),
     "model": Command("model [[provider/]name | list [N] | refresh]", msgs.CMD_MODEL, msgs.HELP_GROUP_MODEL,
                      "repl_model_commands._cmd_model", complete="models", in_window=True),
     "compact": Command("compact [-m model] [focus] | auto on|off", msgs.CMD_COMPACT, msgs.HELP_GROUP_CHAT,
@@ -94,6 +97,9 @@ COMMANDS: dict[str, Command] = {
                     "repl_session_commands._cmd_name", stands_alone=True),
     "new": Command("new", msgs.CMD_NEW, msgs.HELP_GROUP_CHAT, "repl_session_commands._cmd_new", turn_state=True),
     "quit": Command("quit [note]", msgs.CMD_QUIT, msgs.HELP_GROUP_CHAT, "repl_session_commands._cmd_quit"),
+    "rewind": Command("rewind [N | tool]", msgs.CMD_REWIND, msgs.HELP_GROUP_CHAT,
+                      "repl_session_commands._cmd_rewind", turn_state=True, in_window=True),
+    "say": Command("say TEXT", msgs.CMD_SAY, msgs.HELP_GROUP_CHAT, "repl_session_commands.cmd_say", in_window=True),
     "session": Command("session [query]", msgs.CMD_SESSION, msgs.HELP_GROUP_CHAT,
                        "repl_session_commands._cmd_session", turn_state=True),
     "stats": Command("stats", msgs.CMD_STATS, msgs.HELP_GROUP_CHAT,
@@ -161,10 +167,10 @@ def _cmd_load(arg: str, state: ReplState, cfg: Config) -> Outcome:
     if error:
         return error
     try:
-        lines = path.read_text(encoding="utf-8-sig").splitlines()
+        text = path.read_text(encoding="utf-8-sig")
     except (OSError, UnicodeError) as e:
         return msgs.LOAD_UNREADABLE.said(path=path, error=f"{type(e).__name__}: {e}")
-    return _run_loaded((*stack, path), enumerate(lines, 1), state, cfg)
+    return _run_loaded((*stack, path), jsrc_line.commands_in(text), state, cfg)
 
 
 def _run_loaded(stack: tuple[Path, ...], lines: Iterator[tuple[int, str]], state: ReplState, cfg: Config) -> Outcome:
@@ -241,7 +247,8 @@ def _help_on() -> None:
     """`/help on`: the command's help text, and what `on ^EVENT` keeps back."""
     command, printed = COMMANDS["on"], msgs.ON_KEEPS_BACK
     _say_help(f"/{command.usage}", command.doc.words(), None, [
-        *textwrap.wrap(msgs.HELP_ON.words(), 72),
+        *(line for said in (msgs.HELP_ON_PATTERN, msgs.HELP_ON_BLOCK, msgs.HELP_ON)
+          for line in textwrap.wrap(said.words(), 72)),
         *(msgs.HELP_ON_EVENT.words(event=event, output=words) for event, words in printed.items()),
         *textwrap.wrap(msgs.HELP_ON_NOTHING.words(
             events=", ".join(event for event in events.CANONICAL_EVENT_NAMES if event not in printed)), 72)])
@@ -299,8 +306,13 @@ def standalone(line: str) -> Command | None:
 
 def waits_for_turn(command: Command, arg: str) -> bool:
     """Whether ``command`` with ``arg`` is refused while a turn runs: a
-    `turn_state` command, but for `/compact auto on|off`, which sets a setting."""
-    return command.turn_state and not (command is COMMANDS["compact"] and repl_session_commands.sets_auto(arg))
+    `turn_state` command, but for `/compact auto on|off`, which sets a setting,
+    and an `on` handler's /rewind, which waits."""
+    if command is COMMANDS["compact"]:
+        return not repl_session_commands.sets_auto(arg)
+    if command is COMMANDS["rewind"]:
+        return events.current_call() is None
+    return command.turn_state
 
 
 async def finished(outcome: Outcome) -> str | None:
@@ -330,6 +342,19 @@ async def _unless_a_turn_runs(verb: str, slow: Coroutine, state: ReplState) -> s
     return await slow
 
 
+async def _later(run: Callable[..., Outcome], arg: str, state: ReplState, cfg: Config) -> str | None:
+    return await finished(run(arg, state, state.config_now(cfg)))
+
+
+async def _after_the_turns(slow: Coroutine, state: ReplState) -> str | None:
+    """``slow``, of a handler's `turn_state` command, once no turn runs."""
+    try:
+        await state.turns.sup.ended("turn")
+        return await slow if state.running else None
+    finally:
+        slow.close()
+
+
 def run_command(line: str, state: ReplState, cfg: Config, depth: int = 0, *,
                 window=None) -> tuple[bool, Outcome]:
     """Dispatch one command line (leading `/` optional) through COMMANDS and
@@ -356,10 +381,18 @@ def run_command(line: str, state: ReplState, cfg: Config, depth: int = 0, *,
         return True, run(arg, state, cfg, window)
     if not waits_for_turn(command, arg):
         return True, run(arg, state, cfg)
-    if _turn_running(state):
+    running, handler = _turn_running(state), state.turns is not None and events.current_call() is not None
+    if running and not handler:
         return True, msgs.TURN_RUNNING.said(command=f"/{verb}")
-    outcome = run(arg, state, cfg)
-    return True, _unless_a_turn_runs(verb, outcome, state) if inspect.iscoroutine(outcome) else outcome
+    outcome = _later(run, arg, state, cfg) if running else run(arg, state, cfg)
+    if not inspect.iscoroutine(outcome):
+        return True, outcome
+    if not handler:
+        return True, _unless_a_turn_runs(verb, outcome, state)
+    # The turn whose event it answers and the lines sent before it have the chat
+    # first; what is sent after it waits for it.
+    state.turns.run_command(say_when_finished(_after_the_turns(outcome, state)), main=True)
+    return True, None
 
 
 def _run_script_line(line: str, state: ReplState, cfg: Config) -> Outcome:
@@ -456,14 +489,14 @@ def run_rc_commands(state: ReplState, cfg: Config, paths: list[Path]) -> list[st
                     settings_file.apply_file(path, layer, errors)
                 continue
             try:
-                lines = path.read_text(encoding="utf-8-sig").splitlines()
+                text = path.read_text(encoding="utf-8-sig")
             except (OSError, UnicodeError):
                 continue
             state.load_stack = (path.resolve(strict=False),)
             state.rc_baseline = copy.deepcopy(state.settings)
             try:
                 with setting_layers.one_layer(layer):
-                    for lineno, raw in enumerate(lines, 1):
+                    for lineno, raw in jsrc_line.commands_in(text):
                         with contextlib.redirect_stdout(io.StringIO()):
                             error = finished_here(_run_script_line(raw, state, cfg))
                         if error:

@@ -203,8 +203,21 @@ def test_a_line_that_sets_a_secret_is_not_kept(tmp_path):
     path = tmp_path / "history.jsonl"
     history = _history(path)
 
-    for line in ("/set API_KEY sk-typed", "/set apikey sk-typed", " /SET serper_api_key sk-typed", "/set MODEL some/model"):
+    for line in ("/set API_KEY sk-typed", "/set apikey sk-typed", " /SET serper_api_key sk-typed", "/set MODEL some/model",
+                 "/auth login box --base-url http://box/v1 --api-key sk-typed", "/auth login box --api-key=sk-typed",
+                 "/auth login box --header X-Key=sk-typed", "/set BASE_URL http://model:sk-typed@box/v1",
+                 "/auth login box sk-typed", "/auth login box 3f2504e04f8941d39a0c0305e82c3301",
+                 "/set API_KEY=sk-typed", "/set MCP_SERVERS.x.env.PIN 1234", "/set API_KYE 3f2504e04f8941d39a0c0305e82c3301",
+                 "/set BASE_URL http://me:hunter2@box/v1", "/auth login box --base-url http://me:hunter2@box/v1",
+                 "/exec curl -H 'X-Key: aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY'", "/exec curl -H 'Authorization: Bearer sk-typed1'"):
+        history.append_string(line)
+    kept = ["/auth login box --api-key-env BOX_KEY", "what does --api-key do?", "/home/me/app.py takes --api-key now",
+            "/exec curl --header 'Accept: text/html' https://me@example.com/a", "/exec pip install hf_transfer",
+            "/set MODEL_ROLES.deep Qwen/Qwen3-Coder-480B-A35B-Instruct-FP8", "/model anthropic-claude-3-5-sonnet-20241022",
+            "/auth login box --add-model Qwen/Qwen3-Coder-480B-A35B-Instruct-FP8",
+            "/cd /srv/backup-2026-12-24-of-the-old-machine-in-the-cellar", f"/exec docker pull busybox@sha256:{'1a' * 32}"]
+    for line in kept:
         history.append_string(line)
 
-    assert history.get_strings() == ["/set MODEL some/model"]
+    assert history.get_strings() == ["/set MODEL some/model", *kept]
     assert "sk-typed" not in path.read_text(encoding="utf-8")

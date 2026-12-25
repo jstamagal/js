@@ -683,7 +683,8 @@ class SettingsView(RowsView):
         parts: list[str] = [msgs.LOGIN_META_STOCK.text(value=stock_text)]
         source = self.app.collected.sources.get(entry.name)
         if source == "env":
-            parts.append(msgs.LOGIN_META_FROM_ENV.text(variable=key_variable(entry)))
+            variable = next(name for name in _s.env_names_for(entry.spec) if name in os.environ)
+            parts.append(msgs.LOGIN_META_FROM_ENV.text(variable=variable))
         elif source is not None:
             parts.append(msgs.LOGIN_META_SET_IN.text(path=settings_file.shown(source)))
         when = _WHEN.get(entry.when)

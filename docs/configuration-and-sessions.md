@@ -218,7 +218,7 @@ Under `js -C DIR`, `JAIL_HIDE` paths (by default `~/.js`, `~/.ssh`, `~/.gnupg`,
 `~/.netrc`, `~/.aws`, `~/.config/gh`) are empty in the jail. The `~/.js`
 entry also covers the selected profile; an explicit replacement or empty list
 controls the hide rules. These paths stay hidden whatever DIR and
-`JAIL_BIND` show, and `js -C` refuses a DIR inside one. A hidden path created on the host while a long-running jailed
+`JAIL_BIND` show and whatever a command renames around them, and `js -C` refuses a DIR inside one. A hidden path created on the host while a long-running jailed
 command (kernel or terminal session) is already running can be visible to that
 command until it ends; file tools refuse it by name throughout.
 
@@ -344,9 +344,9 @@ login, `PROVIDER` or `BASE_URL`: a model with none of them is refused.
 The agent of a new chat is the `DEFAULT_AGENT` setting (`JS_DEFAULT_AGENT`,
 default `defaultagent` in `defaults/settings.json`). `"DEFAULT_AGENT": "slim"`
 in a `settings.json` picks it for every run under that layer; `JS_DEFAULT_AGENT`
-beats the config files, and `--agent` or `js --commit` beats both. `--last` and
-`--session-key` look for a chat of the agent named the same way. A saved chat
-opened with `--session CHAT`, `JS_SESSION` or the picker runs the agent it had
+beats the config files, and `--agent` or `js --commit` beats both. `--session-key`
+looks for a chat of the agent named the same way. A saved chat
+opened with `--session CHAT`, `--last`, `JS_SESSION` or the picker runs the agent it had
 last, unless `--agent` names another, which then takes the chat over. When that
 agent is gone, the chat opens on the default one and one line names the missing
 agent. The setting is read once at startup: `/set DEFAULT_AGENT` in the REPL does
@@ -496,6 +496,7 @@ project.
       logins.toml
       .env
     themes/
+    web/                 # themes of `js web`
     keybindings          # key bindings (KEYBINDS_FILE), read at REPL start
     custom/              # the add-in layer the shipped agents include
     help/ fset ...       # a file here replaces the stock one of the same relative path
@@ -508,10 +509,9 @@ project.
         <chat>/          # one chat: repl-2026-11-28-15-35, or the name it was given
           session.jsonl  # the record, append-only
           session.txt    # its readable transcript
-          reads.json     # what the model has read, for read-before-write
+          reads.json     # what the files the model read held
           images/        # images the chat sent: hard links of var/cache/images
-          tool-results/  # results too large to inline
-          kernel/<run>/  # kernel.log and rich-output images
+          tool-results/  # results too large to inline, pictures kernel cells showed
           probes/browser/ probes/terminal/   # browser_probe runs, terminal_snapshot images
           agents/<name>-NN/   # each subagent run the chat started, the same shape
         swarm-<time>/    # a swarm run: one chat directory per member
@@ -524,7 +524,6 @@ project.
       models-cache.json  # the model lists the logins' servers reported
       sessions.sqlite    # the picker's catalog and search index
       images/<sha256>    # one copy of each image a chat sent
-      agents/<agent>/latest.json   # the agent's latest chat, for --last
       agents/<agent>/run.lock      # --lock
       jail/              # the jail's private directories
     lib/                 # state that belongs to no chat
@@ -567,7 +566,7 @@ ones that hold files are named in one warning and left as they are
 (`home.settle_strays`).
 
 A chat's whole footprint is its directory. The exceptions are the files
-that belong to no single chat: the agent's `latest.json`, the shared image
+that belong to no single chat: the shared image
 copies and the search index under `var/cache/`, the prompt history, and the
 chat's workspace under `home/`, which the chat records in its `workspace`
 file (the path under the home) so a resume gets the same one.
@@ -665,9 +664,12 @@ last stamp (see below) unless the run names them with `--model` or
 chat to another agent too, unless nothing was said in it yet. When the stamped provider is neither
 the configured one nor logged in, the session runs on the configured model
 and js prints one line naming the stamped model and the one it continues on.
-`--last` resumes the agent's most recently used session, wherever it is
-filed, with the agent that session has now; `--agent NAME --last` passes over
-the ones that went on with another agent.
+`--last` resumes the chat you typed in last, wherever it is filed, with the
+agent it has now; with `--agent NAME` the last one that is NAME's now. What you
+typed is a message in the REPL or in an ACP client, and the prompt of a `-p` run
+you started yourself, as the foreground command of a shell: `-lp` follows one up.
+A `-p` run of a script, a cron job, another program or a js tool does not count,
+nor does the chat of a subagent or a swarm agent, or one with no message in it.
 
 Three notes ride on the next user message as a `<js-reminder>`:
 
@@ -721,6 +723,10 @@ keeps you from `js --session` on that chat. Its records, spilled tool results, l
 subagents go there and are swept with the rest of `tmp/`. It prints no
 Continue line and no resume command, and reports no session id under
 `--json`. `--no-save` on a held chat reads it and writes nothing, as anywhere.
+
+Beside a `-p` run only the REPL does that. Another `-p` run on the chat, and
+`--compact` on one any js has open, say which pid holds it and exit 2 before a
+model is called; of several that start at once, one gets the chat.
 
 An absolute session path is accepted only when it names an existing chat
 under `~/.js/var/sessions`, its directory or its `session.jsonl`. Relative
@@ -783,6 +789,7 @@ built says so and names the command.
 | `i` | the file path, title, command, model stamps and branch parent |
 | `a` | also show the hidden kinds (below), marked in the last column |
 | Esc | clear the query, or close |
+| Ctrl-C, Ctrl-D | pressed twice, close |
 
 Hidden until `a`: **empty** sessions (nothing came back), **quick** ones (one
 operator message, at most two tool calls, a final reply under 1,000
@@ -937,7 +944,9 @@ without an fsync of their own: the next message's covers the whole file.
 
 `rollback_to:N` truncates the loaded message list to `N`. The REPL writes this
 when a turn is aborted or a runtime exception happens after the user message was
-already appended.
+already appended, and `/rewind` when it moves the chat back. `rollback_to:N:K`
+first undoes the last `K` compactions: `N` then counts in the messages the first
+of them summarized.
 
 `compaction:{...}` marks rebuild loaded context as one `<compaction-summary>` user message plus a safe tail.
 
@@ -980,26 +989,38 @@ other mark; they remain in JSONL as audit notes.
 ## Usage And Cost
 
 Every model call a session makes is charged to it (`js/usage.py`): the turn's
-own calls, the compaction summaries made for it, and the calls of the `task`
-workers it started, which are charged to their own session and to every
-session above them. A call adds its input, output, cache-read, cache-write and
+own calls, the compaction summaries made for it, what the `generate` tool
+made and its prompt writer's call, and the calls of the `task` workers it started, which are charged to
+their own session and to every session above them. A call adds its input, output, cache-read, cache-write and
 reasoning tokens. `input_tokens` counts every prompt token, cache reads and
-writes included, for every provider.
+writes included, for every provider, also one that reports them beside the
+rest. Tokens nobody reported are `null`, in the record and in totals that have
+none but those, and so is `cost` when no call has a price. A reply that was
+cancelled or broke off once it had begun is a call too and adds to
+`unpriced_calls`: Anthropic says the prompt's tokens as a reply begins, so
+the call has those and their price, `output_tokens` is `null`, and it counts
+in `partly_priced_calls` too; the others say nothing before the end.
 
 A call's cost comes from the models.dev catalog js caches. Price lookups
 check for updates and can start a background refresh when the catalog is
 stale and `MODEL_CATALOG_AUTO_REFRESH` is on. The cost counts fresh input,
 cache reads, cache writes and output each at
-their own rate per million tokens, cache rates falling back to the input rate,
-and the price tier whose `min_context` the prompt reaches. The price is the
-model's, not the route's: route prefixes are dropped (`cpa/exp/free/`), known
+their own rate per million tokens, cache rates falling back to the input rate.
+A cache write that is kept for an hour (Anthropic) costs 2 times the input
+rate and one kept for 12 hours (OpenAI) 2.5 times. The whole request is
+charged at the price tier its prompt, cached part included, is over
+(`min_context`); xAI's higher price starts at the edge itself. Media costs
+what its provider reports, and has no price when it reports none. The price is the
+model's, not the route's, so on a subscription login js shows what the calls
+would cost at the API price. Route prefixes are dropped (`cpa/exp/free/`), known
 other spellings of a model count as it (`deepseek-flash-latest` and
 `deepseek-v4.1-1214` are DeepSeek V4.1 Flash), and the maker's row prices it
 first (claude: anthropic, deepseek: deepseek, glm: zai), then the route's own
 row of that model (opencode-go's), then opencode's, then openrouter's, then
 any seller's. The user's own hardware, the `local`
 login and a local server provider (ollama, llama.cpp), costs $0. A model
-with no price counts tokens only and adds to `unpriced_calls`.
+with no price counts tokens only and adds to `unpriced_calls`, as does a call
+whose provider sent no usage.
 
 A call that went through opencode-go (an opencode-go login under any name, or
 cpa's `opencode-go/` and `go/` routes) costs what opencode-go deducts at the
@@ -1024,7 +1045,11 @@ token count instead. `js -p "task" --json` carries the same figures in its final
 object; `--json-stream` includes them in `end` ([Headless JSON](headless-json.md)).
 
 A record of a call js timed also carries `seconds`, from request to the end
-of its reply. When the REPL ends (exit, ^D, /quit) it prints the run's
+of its reply. Tokens per second are the output tokens, reasoning included,
+over the time from the first piece of the reply to the last, so neither
+reading the prompt nor waiting is in it. It is left out (null in the stats)
+for a reply of a few tokens, one that came in a burst and one whose provider
+reported no tokens. When the REPL ends (exit, ^D, /quit) it prints the run's
 summary box after the screen closes, so it stays in the scrollback, and
 `/stats` prints the same box mid-run, above the chat's totals (`js/session_summary.py`): the chat and
 the command that resumes it; wall time, active time and the API and tool
@@ -1046,6 +1071,14 @@ layout is an /fset format (`SUMMARY_*`, `RUN_*`) and every colour a
 `/new` leaves the chat exactly where it is, whole, and the REPL continues
 in a new chat of the same kind in the same project directory (`repl` for a
 named chat). Nothing is moved; the line it prints names both chats.
+
+## Rewind
+
+`/rewind [N]` moves the chat back to before the Nth-last message you wrote (the
+last one by default), and `/rewind tool` to before the last turn's last tool
+call, or all the calls of that step. It appends one `rollback_to:` mark: the
+session file keeps every message, and what stays in the chat is sent as it was,
+so the provider's cache of it still holds.
 
 ## Rotation
 

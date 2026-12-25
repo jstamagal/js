@@ -14,7 +14,7 @@ import ipaddress
 import json
 import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache, wraps
 from threading import RLock
 from typing import Any
@@ -24,6 +24,7 @@ import httpx2
 import modelsdotdev
 
 from . import (
+    chat_completions,
     messages as msgs,
     model_catalog,
     model_matching,
@@ -188,8 +189,7 @@ def _server_root_url(base_url: str) -> str:
 
 def _request_json(method: str, url: str, *, json_body: dict[str, Any] | None = None) -> Any:
     timeout = min(float(_settings.default_value("FETCH_TIMEOUT")), _LOCAL_PROBE_MAX_S)
-    # A TLS context costs more than the request, and a local server is plain http.
-    with httpx2.Client(timeout=timeout, verify=url.startswith("https:")) as client:
+    with httpx2.Client(timeout=timeout, verify=chat_completions.TLS) as client:
         response = client.request(method, url, json=json_body)
         response.raise_for_status()
         return response.json()
@@ -340,10 +340,7 @@ def _probe_target(
         return None
     # OpenAI's default endpoint has no context metadata; explicit custom bases
     # can report their own allocation through the same transport.
-    if provider.transport == "openai" and (
-        not base_url
-        or (provider.id == "openai" and not providers.is_custom_base_url(provider, base_url))
-    ):
+    if provider.transport == "openai" and not providers.is_custom_base_url(providers.get_provider("openai"), base_url):
         return None
     resolved_base_url = providers.provider_base_url(provider, base_url)
     if not resolved_base_url:
@@ -718,10 +715,12 @@ def model_prices(model_id: str, provider_id: str | None = None) -> tuple[Any, ..
 
 
 def own_hardware(provider_id: str | None) -> bool:
-    """Whether ``provider_id`` is the user's own hardware, priced at $0."""
+    """Whether ``provider_id`` is the user's own hardware, priced at $0:
+    not CLIProxyAPI, a local server that passes calls on."""
     name = providers.normalize_provider_id(provider_id)
     provider = providers.get_provider(name)
-    return name in OWN_HARDWARE_PROVIDERS or (provider is not None and provider.local)
+    return name in OWN_HARDWARE_PROVIDERS or (
+        provider is not None and provider.local and provider.transport != "cliproxyapi")
 
 
 def _routes(model_id: str, provider_id: str | None) -> tuple[str, ...]:
@@ -783,5 +782,8 @@ def _model_prices(model_id: str, provider_id: str | None) -> tuple[Any, ...] | N
         model = modelsdotdev.get_model_by_id(name)
         tiers = getattr(model, "cost", None) if model is not None else None
         if tiers:
+            if name.startswith("xai:"):
+                # Its higher price is for a prompt that reaches the edge, everybody else's for one over it.
+                tiers = [replace(tier, min_context=tier.min_context - 1) if tier.min_context else tier for tier in tiers]
             return tuple(sorted(tiers, key=lambda tier: tier.min_context or 0))
     return None

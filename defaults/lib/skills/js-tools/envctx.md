@@ -8,7 +8,7 @@
 - **The shell half:**
   1. Sets `JS_HOME` (default `~/.js`).
   2. Sets `JS_SECRET_PATTERNS` if it is unset: `$JS_HOME/etc/secret-patterns` when that exists, else `<dir of $0>/../defaults/etc/secret-patterns`.
-  3. Compiles the C half with `${CC:-cc} -O2 -x c "$0"` into `$JS_HOME/var/cache/envctx.<checksum of envctx.c>.bin`, or into `$ENVCTX_BIN` when that is set, atomically through a temp name and `mv`.
+  3. Compiles the C half with `${CC:-cc} -O0 -x c "$0"` into `$JS_HOME/var/cache/envctx.<checksum of envctx.c>.bin`, or into `$ENVCTX_BIN` when that is set, atomically through a temp name and `mv`.
   4. `exec`s the binary.
 - **Rebuilds happen only when** the binary is missing, or `envctx.c` is newer than it (`-nt`). A different `CC` does not trigger a rebuild.
   - Each version of `envctx.c` has its own binary, so an edit builds a new one and a checkout never runs another one's build. `ENVCTX_BIN` names one file for all of them.

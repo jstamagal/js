@@ -4,20 +4,27 @@ Under `-C`:
 
 - every command a tool starts (shell, kernel, terminal, a browser) runs
   under bubblewrap. The system is read-only: the host's whole / in the `full`
-  root view, only the `JAIL_SYSTEM_DIRS` entries of / (with a fresh /proc) in
+  root view, only the `JAIL_SYSTEM_DIRS` entries of / in
   the `system` view (`JAIL_ROOT`, by default the model's `MODEL_POLICY`
   jail_root, `root_view`). `/home` and the operator's home
-  are empty tmpfs mounts, and so is `/run/user`. A network filesystem
+  are empty tmpfs mounts, and so is `/run/user`; a file made in a home
+  outside `_PROGRAM_DIRS` is refused, for it would be gone with the command
+  (`_refuse_lost`). A network filesystem
   mount shows as an empty directory: its parent gets the tmpfs and the
   parent's other entries are bound back, so nothing is mounted on the
   network mount itself (a dead server would stall that). The jail's `/tmp` and `~/.js/tmp` are directories private
   to this js process. DIR is bound read-write at its real path. The PATH
-  directories, rustup's toolchains and the kernel's interpreter under a hidden
+  directories, rustup's toolchains and js's interpreter under a hidden
   tree or the host's `/tmp`, the `JAIL_BIND` entries and the `/jail add`
   binds are bound back.
   Each `JAIL_HIDE` path (~/.js, ~/.ssh and the like) those binds would show
   is mounted empty, so a jail rooted at $HOME still shows no keys. The
-  network is shared, so a TCP listener on the host is reachable.
+  writable directories above such a path are mounts too, so that no command
+  renames one and leaves the path open to the next. The
+  network is shared, so a TCP listener on the host is reachable. The commands
+  have one pid namespace (`Jail.hold`): they see and stop each other's
+  processes and none of the host's, and what is left of them ends with js. The
+  operator's session keyring is not theirs (`_SOCKET_GUARD`).
 - no jailed command reaches a host daemon that would act for it outside the
   jail: each runs in a Landlock domain (`_SOCKET_GUARD`) that refuses to
   connect it to the `DAEMON_SOCKETS` (docker, containerd, podman, libvirt,
@@ -34,6 +41,7 @@ Under `-C`:
   settings.json, jsrc,
   hooks, agents and tools.yaml) is bound read-only on top of DIR
   (`Jail.guarded`), unless a `JAIL_BIND` or `/jail add` entry opens it.
+- js starts no program of its own from a PATH directory in DIR (`distrust`).
 - what js reads by name for the model (a skill, an agent, AGENTS.md, an
   attachment) it does not read through a link in DIR that leads out (`named`).
 
@@ -49,11 +57,13 @@ import contextlib
 import contextvars
 import functools
 import itertools
+import json
 import os
 import pwd
 import re
 import shlex
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -63,7 +73,7 @@ import time
 from collections import deque
 from collections.abc import Callable, Collection, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import cache, cached_property
 from pathlib import Path
 from typing import NamedTuple
@@ -77,16 +87,15 @@ NETWORK_FS = frozenset({
     "9p", "afs", "ceph", "glusterfs", "fuse.glusterfs", "davfs", "fuse.s3fs",
 })
 
-# Runs the jailed command with SIGINT ignored in bwrap itself. The kernel tool
-# interrupts a cell by sending SIGINT to the kernel's process group, which
-# includes bwrap; bwrap would die of it and take the kernel with it. ipykernel
-# installs its own SIGINT handler around each cell, so the cell still gets it.
-_IGNORE_SIGINT = ["/bin/sh", "-c", 'trap "" INT; exec "$@"', "sh"]
 # A terminal's ^C and ^\ go to its whole foreground process group: bwrap's
 # monitor too, and its death takes the command with it (--die-with-parent).
 # The monitor ignores them; `_SOCKET_GUARD --tty` gives the command back the
 # default action before it starts, so they are the command's to handle.
-_TTY_SIGNALS_TO_COMMAND = ["/bin/sh", "-c", 'trap "" INT QUIT; exec "$@"', "sh"]
+_TTY_SIGNALS_TO_COMMAND = 'trap "" INT QUIT; '
+
+# The jail's user and pid namespace (`Jail.hold`), open at the numbers that
+# the shell before bwrap gives them, or `start` without a shell.
+_JOINED = ["--userns", "8", "--pidns", "9"]
 
 # Sockets of root daemons that run, for whoever connects, a container or a VM
 # outside the jail: root on the host. No jailed command may connect to one,
@@ -114,8 +123,11 @@ DAEMON_SOCKETS = (
 #   denies reparenting (a rename or link into another directory: EXDEV) by default.
 # Sockets a jailed process makes stay reachable inside its own domain.
 # Where the kernel lacks either, the command does not run.
+# First the guard joins an empty session keyring, for the one inherited holds the
+# operator's keys. Where keyctl is refused altogether (EPERM, EACCES, ENOSYS)
+# the command cannot read a key either.
 _SOCKET_GUARD = """\
-import ctypes, os, stat, struct, sys
+import ctypes, os, struct, sys
 args = sys.argv[1:]
 tty = args[:1] == ["--tty"]
 if tty:
@@ -130,6 +142,8 @@ def fail(call):
     sys.exit("js: the jail cannot keep commands from the host's unix sockets: " + call + ": "
              + os.strerror(ctypes.get_errno()) + " (it needs Landlock ABI 9 or later)")
 
+if c.syscall(L(KEYCTL), L(1), None) < 0 and ctypes.get_errno() not in (1, 13, 38):
+    sys.exit("js: the jail cannot keep commands from the operator's keys: " + os.strerror(ctypes.get_errno()))
 attr = struct.pack("=QQQ", RESOLVE_UNIX | REFER, 0, 1)
 ruleset = c.syscall(L(444), attr, L(len(attr)), L(0))
 if ruleset < 0:
@@ -140,11 +154,8 @@ def grant(path, access=RESOLVE_UNIX):
         fd = os.open(path, os.O_PATH | os.O_NOFOLLOW)
     except OSError:
         return
-    try:
-        if not stat.S_ISLNK(os.fstat(fd).st_mode):
-            c.syscall(L(445), L(ruleset), L(1), struct.pack("=Qi", access, fd), L(0))
-    finally:
-        os.close(fd)
+    c.syscall(L(445), L(ruleset), L(1), struct.pack("=Qi", access, fd), L(0))
+    os.close(fd)
 
 way = set()
 for path in deny:
@@ -153,12 +164,12 @@ for path in deny:
         way.add(path)
 for directory in way:
     try:
-        names = os.listdir(directory)
+        entries = os.scandir(directory)
     except OSError:
         continue
-    for name in names:
-        path = os.path.join(directory, name)
-        if path not in way and path not in deny:
+    for entry in entries:
+        path = entry.path
+        if path not in way and path not in deny and not entry.is_symlink():
             grant(path)
 for path in allow:
     if path not in way:
@@ -176,7 +187,7 @@ try:
 except OSError as exc:
     sys.stderr.write("js: " + argv[0] + ": " + exc.strerror + "\\n")
     os._exit(127)
-"""
+""".replace("KEYCTL", "250" if os.uname().machine == "x86_64" else "219")
 
 
 class JailError(Exception):
@@ -206,18 +217,14 @@ def spelled_out(text: str) -> str:
 def parse_bind(spec: str) -> Bind:
     """``path``, ``path:ro`` or ``path:rw``. The path is absolute or starts
     with ``~``. Raises ValueError."""
-    text = str(spec).strip()
-    rw = False
-    for suffix, writable in ((":rw", True), (":ro", False)):
-        if text.endswith(suffix):
-            text, rw = text[: -len(suffix)], writable
-            break
+    given = str(spec).strip()
+    text = given.removesuffix(":rw").removesuffix(":ro")
     if not text:
         raise ValueError(msgs.JAIL_SETTING_EMPTY_BIND.format(spec=spec))
     path = spelled_out(text)
     if not path:
         raise ValueError(msgs.JAIL_SETTING_BIND_PATH_MUST_BE_ABSOLUTE_OR_START.format(spec=spec))
-    return Bind(Path(path), rw)
+    return Bind(Path(path), given.endswith(":rw"))
 
 
 def parse_binds(specs) -> list[Bind]:
@@ -352,12 +359,15 @@ def _unescape(text: str) -> str:
 
 
 def _mounts() -> list[_Mount]:
-    try:
-        lines = Path("/proc/self/mountinfo").read_text().splitlines()
-    except OSError:
-        return []
+    with contextlib.suppress(OSError), open("/proc/self/mountinfo", encoding="utf-8", errors="surrogateescape") as file:
+        return _parsed_mounts(file.read())
+    return []
+
+
+@functools.lru_cache(maxsize=1)
+def _parsed_mounts(table: str) -> list[_Mount]:
     mounts: list[_Mount] = []
-    for line in lines:
+    for line in table.splitlines():
         left, _, right = line.partition(" - ")
         fields, tail = left.split(maxsplit=5), right.split(maxsplit=1)
         if len(fields) >= 5 and tail:
@@ -387,7 +397,7 @@ def _binds_whole_root(network: set[str]) -> bool:
 
 def system_dirs() -> list[str]:
     """The entries of / the system view shows (`JAIL_SYSTEM_DIRS`)."""
-    return [str(Path(value)) for value in _settings.live_value("JAIL_SYSTEM_DIRS") or ()]
+    return [os.path.normpath(value) for value in _settings.live_value("JAIL_SYSTEM_DIRS") or ()]
 
 
 def unshown_roots(view: str) -> list[str]:
@@ -419,13 +429,12 @@ def _root_rows(network: set[str], view: str = "full") -> list[_Row]:
 
     `full`: the host / bound read-only, or, with a network mount directly in
     /, each other entry of / bound one by one and the mount an empty
-    directory. `system`: only the `JAIL_SYSTEM_DIRS` entries and a fresh
-    /proc. Read from /'s own listing; no network mount is looked into."""
+    directory. `system`: only the `JAIL_SYSTEM_DIRS` entries. Read from /'s
+    own listing; no network mount is looked into."""
     if view != "system" and _binds_whole_root(network):
         return [("--ro-bind", "/", "/")]
     entries = system_dirs() if view == "system" else [entry.path for entry in os.scandir("/")]
-    rows = [("--dir", path) if path in network else _as_it_is(path, path, os.path.islink(path)) for path in entries]
-    return [*rows, ("--proc", "/proc")] if view == "system" else rows
+    return [("--dir", path) if path in network else _as_it_is(path, path, os.path.islink(path)) for path in entries]
 
 
 def _network_parents(network: set[str], other_hidden: list[str]) -> list[str]:
@@ -465,6 +474,57 @@ def _read_only_covers(rows: list[_Row], covers: list[str]) -> list[_Row]:
         return next((row for row in reversed(rows) if row[0] in _COVERS and _under(path, row[-1])), None)
 
     return [("--remount-ro", cover) for cover in dict.fromkeys(covers) if shows(cover) == ("--tmpfs", cover)]
+
+
+# Where programs keep caches and state of their own in a home. A command finds these
+# empty and writable, and what it writes there is gone with it; nothing else in
+# the jail's home takes a write (`_refuse_lost`).
+_PROGRAM_DIRS = (
+    ".android", ".ansible", ".arduino15", ".aspnet", ".azure", ".bun", ".bundle", ".cabal", ".cache", ".cargo", ".ccache",
+    ".claude", ".clojure", ".cmake", ".codex", ".composer", ".conan2", ".conda", ".config", ".cpan", ".cpanm", ".cursor",
+    ".dart-tool", ".dartServer", ".dbus", ".deno", ".docker", ".dotnet", ".elan", ".electron-gyp", ".emacs.d", ".expo",
+    ".fontconfig", ".foundry", ".gem", ".gemini", ".ghcup", ".gitlibs", ".gnupg", ".gradle", ".helm", ".hex", ".ipython",
+    ".ivy2", ".java", ".julia", ".jupyter", ".keras", ".konan", ".kube", ".lein", ".local", ".luarocks", ".m2", ".minikube",
+    ".mix", ".mozilla", ".nimble", ".node-gyp", ".npm", ".nuget", ".nv", ".nvm", ".ollama", ".opam", ".parallel", ".pki",
+    ".platformio", ".pm2", ".pnpm-store", ".pub-cache", ".pulumi", ".pyenv", ".rbenv", ".rustup", ".sbt", ".sdkman",
+    ".stack", ".swiftpm", ".templateengine", ".terraform.d", ".texlive", ".texlive2023", ".texlive2024", ".texlive2025",
+    ".texlive2026", ".thunderbird", ".vagrant.d", ".vim", ".volta", ".vscode", ".wine", ".yarn", "go",
+)
+
+
+@functools.cache
+def _program_dirs(home: str) -> tuple[list[_Row], tuple[str, ...]]:
+    """The rows that make `_PROGRAM_DIRS` in ``home``, and the trees of the jail
+    whose files need not outlive a command."""
+    made = [f"{home}/{name}" for name in _PROGRAM_DIRS]
+    # gpg warns of a home others can read.
+    return [("--perms", "0700", "--dir", path) for path in made], _trees([*made, "/run/user"])
+
+
+def _refuse_lost(rows: list[_Row], home: str) -> list[_Row]:
+    """``rows`` with each tmpfs, and each directory bwrap would make in one on
+    the way to a mount, closed to new files, but for the `_PROGRAM_DIRS` of
+    ``home``. A write there would say it went well and be gone with the command."""
+    mounted, (programs, writable) = {row[-1] for row in rows}, _program_dirs(home)
+    out: list[_Row] = []
+    for index, row in enumerate(rows):
+        out.append(row)
+        top = row[-1]
+        if row[0] != "--tmpfs" or _in(top, writable):
+            continue
+        out.append(("--chmod", "0555", top))
+        made: dict[str, None] = {}
+        for later in rows[index + 1:]:
+            way, at = [], later[-1]
+            if at.startswith(f"{top}/"):
+                while (at := at.rpartition("/")[0]) not in mounted and at not in made:
+                    way.append(at)
+                if at == top or at in made:
+                    made.update(dict.fromkeys(reversed(way)))
+        out += [("--perms", "0555", "--dir", at) for at in made if not _in(at, writable)]
+        if _under(home, top):
+            out += programs
+    return out
 
 
 def _rebuild(parent: str, at: str, network: set[str], hidden: Collection[str] = (), kept: tuple[str, ...] = (),
@@ -527,7 +587,7 @@ class _Layout:
         self.setting = setting
         self.hide = hide
         self.real, self.islink, self.lexists = cache(self._real), cache(os.path.islink), cache(os.path.lexists)
-        self.holder = cache(self._holder)
+        self.holder, self.reach = cache(self._holder), cache(self._reach)
         self.on_device = cache(lambda device: [mount for mount in self.mounts if mount.device == device])
 
     def _real(self, path: str) -> str:
@@ -538,7 +598,7 @@ class _Layout:
         at = os.path.join(self.real(directory), name)
         return os.path.realpath(at) if self.islink(at) else at
 
-    def reach(self, path: str) -> list[str]:
+    def _reach(self, path: str) -> list[str]:
         """The paths to bind so ``path`` resolves in the jail as it does on the
         host: each symlink met on the way, where it is met, and the path it
         finally resolves to."""
@@ -557,6 +617,16 @@ class _Layout:
                 out.append(current)
                 return out
         return out
+
+    def led_out(self, path: str) -> bool:
+        """Whether ``path`` goes through a link in DIR, which a jailed command
+        can have put there: what it names is not the operator's word."""
+        return any(_in(link, self.dir) for link in self.reach(path)[:-1])
+
+    @cached_property
+    def dir(self) -> tuple[str, ...]:
+        """DIR as a tree; none where the jail does not let a command write it."""
+        return _trees([str(self.jail.root)] if self.jail.writable else ())
 
     @cached_property
     def mounts(self) -> list[_Mount]:
@@ -637,10 +707,16 @@ class _Layout:
     def path_dirs(self) -> list[str]:
         """js's PATH directories that sit in a hidden tree or under the host
         /tmp (the ones `Jail.argv` binds back), resolved."""
-        found = dict.fromkeys(self.real(entry) for entry in os.environ.get("PATH", "").split(os.pathsep)
-                              if os.path.isabs(entry))
+        found = dict.fromkeys(self.real(entry) for entry in self.on_path(os.environ.get("PATH", "")))
         hidden = _trees(self.hidden_roots)
         return [real for real in found if (_in(real, hidden) or real.startswith("/tmp/")) and os.path.isdir(real)]
+
+    def on_path(self, path: str) -> list[str]:
+        """The entries of the PATH ``path`` the jail may show: not the
+        operator's home or one above it, whose files it is there to hide."""
+        above = {str(at) for home in self.homes for at in (home, *Path(home).parents)}
+        return [entry for entry in dict.fromkeys(path.split(os.pathsep))
+                if entry.startswith("/") and self.reach(entry)[-1] not in above]
 
     @cached_property
     def _hide_entries(self) -> list[str]:
@@ -661,7 +737,7 @@ class _Layout:
         """The `JAIL_HIDE` paths as the host resolves them."""
         # The same directory where another mount shows it (a home on a btrfs
         # subvolume, a bind mount elsewhere) is hidden there too.
-        out = self.every_view([self.real(path) for path in self._hide_entries])
+        out = self.every_view([*(self.real(path) for path in self._hide_entries), *self.jail.linked])
         # A path inside another hidden path goes with the outer one.
         trees = _trees(out)
         return [path for path in dict.fromkeys(out) if not _below(path, trees)]
@@ -725,12 +801,23 @@ class Jail:
     writable: bool = True
     results: bool = True
     unhidden: tuple[str, ...] = ()
+    # What a `JAIL_HIDE` entry named when it was a link in DIR (`_linked_hides`).
+    linked: tuple[str, ...] = ()
+    # What js's interpreter runs `_SOCKET_GUARD` from: `enter` puts it in a file, compiled once for all commands.
+    guard_program: tuple[str, ...] = ("-c", _SOCKET_GUARD)
+    # The first process of the jail's pid namespace, and that namespace with the
+    # user namespace it is in, open (`hold`). Without one each command has
+    # the host's processes around it.
+    init: int = 0
+    namespaces: tuple[int, ...] = ()
+    holder: subprocess.Popen | None = None
     tmp_covered: bool = False           # the last command's /tmp is a read-only bind
     # The setup layers inside DIR, read-only in the jail (`guard`), and the
     # working directories they were looked up for.
     guarded: list[Bind] = field(default_factory=list)
     _guarded_for: set[Path] = field(default_factory=set, repr=False)
     entered: float = field(default_factory=time.time)   # when the jail was made
+    drops: int = 0                      # how often a /jail add bind was taken back
 
     @property
     def tmp(self) -> Path:
@@ -792,8 +879,8 @@ class Jail:
             if not self.tmp_covered:
                 views[str(private / "tmp")] = "/tmp"
             views[str(private / "js-tmp")] = str(paths.tmp_root())
-        # A host path ends where a file name character does not follow.
-        pattern = "(" + "|".join(re.escape(p) for p in sorted(views, key=len, reverse=True)) + r")(?![\w.-])"
+        # A host path ends where a file name character does not follow; a full stop can end a sentence.
+        pattern = "(" + "|".join(re.escape(p) for p in sorted(views, key=len, reverse=True)) + r")(?![\w-]|\.+[\w-])"
         return re.sub(pattern, lambda m: views[m.group(1)], text)
 
     def confine(self, path: Path, *, write: bool = False, follow: bool = True,
@@ -857,29 +944,37 @@ class Jail:
         """Whether ``path`` lies in DIR, a `JAIL_BIND` entry or a /jail add bind."""
         return _in(os.path.realpath(path), _trees(_Layout(self, setting).explicit.values()))
 
-    def add(self, bind: Bind) -> None:
-        """Show ``bind`` from the next command on (/jail add). A path
-        added again takes the new access."""
-        self.added = [b for b in self.added if b.path != bind.path] + [bind]
+    def led_out(self, path: Path) -> bool:
+        """`_Layout.led_out` for one path."""
+        return _Layout(self).led_out(str(path))
+
+    def add(self, bind: Bind) -> Bind:
+        """Show ``bind`` from the next command on (/jail add); the bind as it is
+        kept. A path added again takes the new access. A link in DIR is kept as
+        what it names now: a jailed command can point it elsewhere."""
+        if self.led_out(bind.path):
+            bind = replace(bind, path=real_path(bind.path))
+        self.drop(bind.path)
+        self.added.append(bind)
+        return bind
 
     def drop(self, path: Path) -> bool:
         """Stop showing a /jail add bind. False when ``path`` was not added."""
         before, self.added = self.added, [b for b in self.added if b.path != path]
-        return len(self.added) != len(before)
+        self.drops += (dropped := len(self.added) != len(before))
+        return dropped
 
     # --- bwrap -------------------------------------------------------------
 
     def argv(self, argv: list[str], *, cwd: Path | str | None = None, env_path: str = "",
-             setting: object = (), extra_ro: tuple[Path, ...] = (),
-             extra_rw: tuple[Path, ...] = (), ignore_sigint: bool = False,
-             tty: bool = False, gpu: bool = False, hide: object = None, view: str = "full",
-             read_only: bool = False) -> list[str]:
+             setting: object = (), extra_ro: tuple[Path, ...] = (), tty: bool = False, gpu: bool = False,
+             hide: object = None, view: str = "full", read_only: bool = False) -> list[str]:
         """``argv`` wrapped to run in the jail, whose / is ``view``
         (`JAIL_ROOT`: `full` or `system`, `_root_rows`).
 
         ``env_path`` is the PATH the command runs with; its directories under a
-        hidden tree or the host /tmp are bound back read-only. ``extra_ro``/``extra_rw`` bind
-        more paths for this one command (the kernel's interpreter, its sockets).
+        hidden tree or the host /tmp are bound back read-only. ``extra_ro`` binds
+        more paths for this one command.
         Each ``hide`` path (`JAIL_HIDE`) a bind would show is mounted empty
         over it; what js binds inside one is bound again on top. The command
         runs under `_SOCKET_GUARD`, on js's own interpreter. With ``tty`` it
@@ -898,7 +993,7 @@ class Jail:
         # or in js's own files beside them, would be followed on the host.
         private = [("--bind", str(self.js_tmp), js_tmp), ("--ro-bind", str(self.private), str(self.private)),
                    *(("--bind", str(at), str(at)) for at in (self.tmp, self.js_tmp))]
-        rows = [*_root_rows(network, view), ("--dev", "/dev")]
+        rows = [*_root_rows(network, view), ("--proc", "/proc"), ("--dev", "/dev")]
         if gpu:
             rows += [("--dev-bind-try", "/dev/dri", "/dev/dri"), ("--ro-bind-try", "/sys", "/sys")]
         rows.append(("--bind", str(self.tmp), "/tmp"))
@@ -908,7 +1003,7 @@ class Jail:
         rows += _mask_network_mounts(network, masked)
         # A home on a network mount still gets its writable tmpfs: the mask
         # above already covers the mount, so the tmpfs lands on the cover.
-        # The homes get theirs in every view: programs write their dotfiles there.
+        # The homes get theirs in every view.
         homes = {"/home", *layout.homes, "/run/user"}
         gone = _trees(unshown)
         rows += [("--tmpfs", root) for root in hidden if (root in homes or not _in(root, gone))
@@ -916,12 +1011,10 @@ class Jail:
         rows += private
 
         # Each bind with the path it resolves to.
-        writable = {(str(path), True): layout.real(str(path)) for path in extra_rw}
-        explicit = {**layout.explicit, **writable}
+        explicit = layout.explicit
         given = [path for extra in dict.fromkeys((*map(str, extra_ro), sys.executable, sys.prefix, sys.base_prefix))
                  for path in layout.reach(extra)]
-        shown = [path for entry in dict.fromkeys(env_path.split(os.pathsep)) if os.path.isabs(entry) and os.path.isdir(entry)
-                 for path in layout.reach(entry)]
+        shown = [path for entry in layout.on_path(env_path) if os.path.isdir(entry) for path in layout.reach(entry)]
         # rustup's ``cargo`` and ``rustc`` in /usr/bin find their toolchains here.
         rustup = os.environ.get("RUSTUP_HOME") or f"{paths.user_home()}/.rustup"
         shown += [*layout.results, *([layout.real(rustup)] if os.path.isdir(rustup) else ()), *given]
@@ -937,14 +1030,14 @@ class Jail:
         # Outer paths first, so a bind inside another lands on top of it.
         binds = dict(sorted({**implicit, **explicit}.items(), key=lambda item: _depth(item[0][0])))
         # What a JAIL_HIDE path may not cover: js's own binds (spilled tool
-        # results, this command's kernel paths), never DIR, a JAIL_BIND or
+        # results, this command's own paths), never DIR, a JAIL_BIND or
         # /jail add entry, or a PATH directory.
         own = {**{(path, False): path for path in layout.results},
-               **{(path, False): layout.real(path) for path in given}, **writable}
+               **{(path, False): layout.real(path) for path in given}}
         plan, placeholders = self._mount_plan(layout, binds, own, replaced, unshown)
         # The selected profile's private tmp and the private directory go on
         # top of DIR, the binds and the blanks.
-        rows += [*plan, *private]
+        rows = _refuse_lost([*rows, *plan, *private], layout.real(str(paths.user_home())))
         rows += _read_only_covers(rows, [*_network_parents(network, masked), *placeholders])
         if read_only:
             # Mounted writable first: bwrap makes the mount points inside them.
@@ -965,26 +1058,30 @@ class Jail:
             out += _SEALED
         if cwd is not None:
             out += ["--chdir", str(cwd)]
-        prefix = _IGNORE_SIGINT if ignore_sigint else _TTY_SIGNALS_TO_COMMAND if tty else []
-        deny, allow = ([], []) if read_only else self._socket_paths(layout, extra_rw)
-        guard = [sys.executable, "-I", "-S", "-c", _SOCKET_GUARD, *(["--tty"] if tty else []),
+        script = _TTY_SIGNALS_TO_COMMAND if tty else ""
+        script += 'exec "$@"'
+        if self.init:
+            out[1:1] = _JOINED
+            script += f" 8</proc/{self.init}/ns/user 9</proc/{self.init}/ns/pid"
+        prefix = ["/bin/sh", "-c", script, "sh"] if script != 'exec "$@"' else []
+        deny, allow = ([], []) if read_only else self._socket_paths(layout)
+        guard = [sys.executable, "-I", "-S", *self.guard_program, *(["--tty"] if tty else []),
                  *deny, "--allow", *allow]
         return [*prefix, *out, "--", *guard, "--", *argv]
 
-    def _socket_paths(self, layout: _Layout, extra_rw: tuple[Path, ...]) -> tuple[list[str], list[str]]:
+    def _socket_paths(self, layout: _Layout) -> tuple[list[str], list[str]]:
         """The paths `_SOCKET_GUARD` denies and allows a jailed command to
         connect beneath. Denied: each `DAEMON_SOCKETS` path that exists, and
         each `JAIL_BIND` and /jail add bind but one that names a socket itself.
-        Allowed: DIR, the private /tmp and ~/.js/tmp where the jail shows
-        them, and ``extra_rw`` (the kernel's own sockets). Each is named as
-        the jail sees it: a rule holds an inode, so one on the private /tmp
-        would hold what is mounted under the jail's /tmp too."""
+        Allowed: DIR, and the private /tmp and ~/.js/tmp where the jail shows
+        them. Each is named as the jail sees it: a rule holds an inode, so one
+        on the private /tmp would hold what is mounted under the jail's /tmp too."""
         deny = [layout.real(name) for name in DAEMON_SOCKETS if os.path.lexists(name)]
         for (path, _), at in layout.binds.items():
             with contextlib.suppress(OSError):
                 if not stat.S_ISSOCK(os.stat(path).st_mode):
                     deny += [path, at]
-        allow = [str(self.root), str(self.tmp) if self.tmp_covered else "/tmp", layout.js_tmp, *map(str, extra_rw)]
+        allow = [str(self.root), str(self.tmp) if self.tmp_covered else "/tmp", layout.js_tmp]
         return list(dict.fromkeys(deny)), list(dict.fromkeys(allow))
 
     def _mount_plan(self, layout: _Layout, binds: dict[_Bound, str], own: dict[_Bound, str],
@@ -1067,6 +1164,16 @@ class Jail:
                 empty.touch(mode=0o444)
             return ("--ro-bind", str(empty), at)
 
+        held: dict[str, _Row] = {}
+        points = {row[-1] for row in shown}
+
+        def hold(real: str, at: str) -> None:
+            """Mount each writable directory above host path ``real``, shown at
+            ``at``, on itself: a command could rename one, and the next command
+            would find ``real`` there under a name that hides nothing."""
+            while (at := os.path.dirname(at)) not in points and at not in held and views(real := os.path.dirname(real)).get(at):
+                held[at] = ("--bind", real, at)
+
         placeholders: dict[str, str] = {}   # jail path of a covered parent -> host parent
         direct: list[str] = []              # jail paths blanked where they are
         for hidden in hides:
@@ -1088,12 +1195,17 @@ class Jail:
                     placeholders.setdefault(at, parent)
                 elif exists(hidden):
                     direct.append(_moved(hidden, parent, at))
+                    hold(hidden, direct[-1])
             # A bind of the hidden path itself, through a symlink, is blanked at the link.
             direct += [path for (path, _), at in linked.items() if _under(at, hidden) and exists(hidden)]
 
         def blank_inside(path: str, at: str) -> None:
             direct.extend(_moved(p, path, at) for p in hides if _under(p, path) and exists(p))
 
+        writable_trees = _trees([path for path, rw in binds if rw])
+        for (path, _), real in binds.items():
+            if _below(path, writable_trees) and layout.lexists(real):
+                hold(real, path)
         writable = [spot(path) for path, rw in binds if rw]
         rebuilt: list[_Row] = []
         covers: list[_Row] = []
@@ -1105,7 +1217,7 @@ class Jail:
             rebuilt += _rebuild(parent, at, network, hides, kept, blank, blank_inside)
         # Outer paths first; at one path a bind covers a rebuilt entry, and a
         # tmpfs both.
-        out = sorted([*rebuilt, *shown, *covers], key=lambda row: _depth(row[-1]))
+        out = sorted([*rebuilt, *held.values(), *shown, *covers], key=lambda row: _depth(row[-1]))
         for target in sorted(dict.fromkeys(direct), key=_depth):
             out.append(("--tmpfs", target) if os.path.isdir(layout.real(target)) else blank(target))
         blanked, covered = _trees([*direct, *hides]), _trees(placeholders.values())
@@ -1115,21 +1227,40 @@ class Jail:
                 out.append(("--bind-try" if rw else "--ro-bind-try", at, at))
         return out, list(placeholders)
 
-    def self_test(self, *, setting: object = (), hide: object = None) -> str | None:
-        """None when a command runs in the jail, else bwrap's first error line."""
+    def hold(self, *, setting: object = (), hide: object = None) -> str | None:
+        """Start the process that holds the jail's own pid namespace, itself in
+        the jail: commands see and signal each other's processes, no other
+        ones, and all of them end with it, as it does with js. None when it
+        runs, else bwrap's first error line."""
+        # An ignored SIGCHLD leaves no zombies: this is their init.
+        words = self.argv(["/bin/sh", "-c", "trap '' CHLD; echo >&2; read _"], cwd=self.root,
+                          setting=setting, hide=hide)
+        # For a /dev of its own bwrap makes a second user namespace, which does not own the pid one.
+        dev = words.index("--dev")
+        words[dev:dev + 2] = ["--dev-bind", "/dev/null", "/dev/null"]
+        words[1:1] = ["--unshare-user", "--unshare-pid", "--as-pid-1", "--info-fd", "1"]
         try:
-            proc = subprocess.run(
-                self.argv(["true"], cwd=self.root, setting=setting, hide=hide),
-                capture_output=True, text=True, timeout=30,
-            )
-        except (OSError, subprocess.SubprocessError) as exc:
+            self.holder = subprocess.Popen(words, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                           start_new_session=True, env={"PATH": os.environ.get("PATH", os.defpath)})
+            if failure := self.holder.stderr.readline().decode(errors="replace").strip():
+                return failure
+            self.init = json.loads(self.holder.stdout.read())["child-pid"]
+            self.namespaces = tuple(os.open(f"/proc/{self.init}/ns/{kind}", os.O_RDONLY) for kind in ("user", "pid"))
+        except (OSError, ValueError) as exc:
             return str(exc)
-        if proc.returncode == 0:
-            return None
-        detail = next((line.strip() for line in proc.stderr.splitlines() if line.strip()), "")
-        return detail or f"exit {proc.returncode}"
+        return None
 
     def cleanup(self) -> None:
+        """End what still runs in the jail, and remove its directory."""
+        if self.holder is not None:
+            # bwrap ends once the namespace's first process has, which is once all in it have.
+            if self.holder.poll() is None:
+                with contextlib.suppress(OSError):
+                    os.kill(self.init or self.holder.pid, signal.SIGKILL)
+            self.holder.communicate()
+        for fd in self.namespaces:
+            os.close(fd)
+        self.init, self.namespaces, self.holder = 0, (), None
         shutil.rmtree(self.private, ignore_errors=True)
 
 
@@ -1155,8 +1286,14 @@ _making_starter = threading.Lock()
 def start(launch: Callable, *args, **kwargs):
     """``launch(*args, **kwargs)``, which starts a process `wrap` made the
     command of: under a jail on the thread that lives as long as js."""
-    if active() is None:
+    jail = active()
+    if jail is None:
         return launch(*args, **kwargs)
+    if launch is subprocess.Popen and jail.namespaces and args[0][5:9] == _JOINED and args[0][2].startswith("exec"):
+        # The namespaces by js's own descriptors save the shell that opens them.
+        words, (user, pid) = args[0], jail.namespaces
+        args = ([words[4], "--userns", str(user), "--pidns", str(pid), *words[9:]], *args[1:])
+        kwargs["pass_fds"] = (*kwargs.get("pass_fds", ()), user, pid)
     with _making_starter:
         starter = _starter()
     return starter.submit(contextvars.copy_context().run, launch, *args, **kwargs).result()
@@ -1228,16 +1365,18 @@ def root_view(source: object) -> str:
 def shape(source: object) -> tuple:
     """The settings a long-running jailed process (a kernel, a terminal
     session) is built from, as its record or a tool context holds them:
-    JAIL_BIND, JAIL_HIDE, the kept environment (None for all of it, with
+    JAIL_BIND, how often a /jail add bind was taken back, JAIL_HIDE, the kept environment (None for all of it, with
     PARANOID_MODE off), JAIL_ENV and the root view. A process started under another shape
     than the context's now must not run anything more. Without a jail there
     is nothing they shape."""
-    if active() is None:
+    jail = active()
+    if jail is None:
         return ()
     hide = getattr(source, "jail_hide", None)
     kept = (tuple(getattr(source, "shell_env_allow", None) or getattr(source, "env_allow", ()) or ())
             if paranoid.filters_environment(source) else None)
     return (tuple(getattr(source, "jail_bind", ()) or ()),
+            jail.drops,
             tuple(hide) if hide is not None else None,
             kept,
             tuple(getattr(source, "jail_env", ()) or ()) if kept is None else (),
@@ -1326,7 +1465,6 @@ def _read_only(argv: list[str]) -> list[str]:
 
 def wrap(argv: list[str], context: object, *, cwd: Path | str | None = None,
          env: dict[str, str] | None = None, extra_ro: tuple[Path, ...] = (),
-         extra_rw: tuple[Path, ...] = (), ignore_sigint: bool = False,
          tty: bool = False, gpu: bool = False, map_env: bool = True, read_only: bool = False) -> list[str]:
     """``argv`` to run in the jail when there is one, else ``argv`` itself,
     or with ``read_only`` a command that can change nothing (`_read_only`).
@@ -1348,7 +1486,7 @@ def wrap(argv: list[str], context: object, *, cwd: Path | str | None = None,
     path_value = (env if env is not None else os.environ).get("PATH", "")
     return jail.argv(list(argv), cwd=cwd, env_path=path_value,
                      setting=getattr(context, "jail_bind", ()),
-                     extra_ro=extra_ro, extra_rw=extra_rw, ignore_sigint=ignore_sigint, tty=tty, gpu=gpu,
+                     extra_ro=extra_ro, tty=tty, gpu=gpu,
                      hide=getattr(context, "jail_hide", None), view=root_view(context), read_only=read_only)
 
 
@@ -1415,6 +1553,32 @@ def clear_stale_private_dirs(*, owner_pid: int | None = None) -> None:
             continue
 
 
+def _linked_hides(layout: _Layout) -> tuple[str, ...]:
+    """What the `JAIL_HIDE` entries that are links in DIR name, now or in an
+    earlier jail: a jailed command can move such a link, and what it named
+    would show. Remembered in the js home."""
+    known = paths.home() / "var" / "lib" / "jail-links"
+    seen = known.read_text(encoding="utf-8").splitlines() if known.is_file() else []
+    new = [real for entry in layout._hide_entries if layout.led_out(entry) and (real := layout.real(entry)) not in seen]
+    if new:
+        known.parent.mkdir(parents=True, exist_ok=True)
+        known.write_text("".join(f"{path}\n" for path in [*seen, *new]), encoding="utf-8")
+    return tuple(path for path in [*seen, *new] if _below(path, layout.dir))
+
+
+def distrust(directory: Path | str) -> None:
+    """Leave the directories in ``directory``, as DIR, out of js's own PATH: a
+    jailed command, of this run or an earlier one, can have put a `git` there."""
+    if paths.jail_dir == (root := real_path(Path(directory))):
+        return
+    paths.jail_dir = root
+    full = os.environ.get(paranoid.FULL_PATH) or os.environ.get("PATH", "")
+    own = os.pathsep.join(entry for entry in full.split(os.pathsep) if os.path.isabs(entry) and not paths.in_jail_dir(entry))
+    if own != full:
+        os.environ.setdefault(paranoid.FULL_PATH, full)
+        os.environ["PATH"] = own
+
+
 def enter(directory: Path | str, *, setting: object = (), hide: object = None,
           added: list[Bind] | None = None) -> Jail:
     """Put this process's tools in a jail at ``directory``. Raises JailError
@@ -1423,11 +1587,15 @@ def enter(directory: Path | str, *, setting: object = (), hide: object = None,
     `JAIL_HIDE` (``hide``; None is the stock list), and any
     ``added`` binds restored from a live workspace."""
     global ACTIVE
+    import marshal
+    from importlib.util import MAGIC_NUMBER
+
     root = real_path(Path(directory).expanduser())
     if not root.is_dir():
         raise JailError(msgs.JAIL_SETTING_C_TARGET_IS_NOT_A_DIRECTORY.format(directory=directory))
     if root == Path("/"):
         raise JailError(msgs.JAIL_SETTING_C_IS_NOT_A_JAIL_NAME_A.format())
+    distrust(root)
     bwrap = shutil.which("bwrap")
     if bwrap is None:
         raise JailError(msgs.JAIL_SETTING_C_RUNS_TOOLS_UNDER_BUBBLEWRAP_AND_BWRAP.format())
@@ -1436,18 +1604,23 @@ def enter(directory: Path | str, *, setting: object = (), hide: object = None,
     private_root.mkdir(parents=True, exist_ok=True)
     private = Path(tempfile.mkdtemp(prefix=f"{os.getpid()}-", dir=private_root))
     jail = Jail(root=root, bwrap=bwrap, private=private, added=list(added or ()))
+    jail.linked = _linked_hides(_Layout(jail, hide=hide))
     inside = next((h for h in _Layout(jail, hide=hide).hides if root.is_relative_to(h)), None)
     if inside is not None:
         jail.cleanup()
         raise JailError(msgs.JAIL_SETTING_C_IS_INSIDE_A_PATH_HIDDEN_IN.format(directory=directory, inside=inside))
     jail.tmp.mkdir()
     jail.js_tmp.mkdir()
+    guard = private / "guard.pyc"
+    guard.write_bytes(MAGIC_NUMBER + bytes(12) + marshal.dumps(compile(_SOCKET_GUARD, "guard", "exec")))
+    jail.guard_program = (str(guard),)
     jail.guard()
-    failure = jail.self_test(setting=setting, hide=hide)
+    failure = jail.hold(setting=setting, hide=hide)
     if failure is not None:
         jail.cleanup()
         raise JailError(msgs.JAIL_SETTING_C_BUBBLEWRAP_CANNOT_START_A_JAIL.format(failure=failure))
-    leave()
+    if ACTIVE is not None:
+        ACTIVE.cleanup()
     ACTIVE = jail
     os.environ["JS_JAIL"] = str(jail.root)
     atexit.register(jail.cleanup)
@@ -1461,3 +1634,6 @@ def leave() -> None:
         ACTIVE.cleanup()
     ACTIVE = None
     os.environ.pop("JS_JAIL", None)
+    paths.jail_dir = None
+    if (full := os.environ.pop(paranoid.FULL_PATH, None)) is not None:
+        os.environ["PATH"] = full

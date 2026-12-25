@@ -17,6 +17,7 @@ import time
 import weakref
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from . import (
@@ -24,20 +25,22 @@ from . import (
     display,
     events,
     fset,
+    memory,
     messages as msgs,
     network_display,
     output,
+    resume_view,
     screen_scrollback,
-    stats,
     text_layout,
     tool_display,
     toolkit as T,
+    usage_display,
 )
 from .capped_process import descendants
 from .reasoning_display import ReasoningDisplay, StderrReasoning, whole_thought
 from .screen import Windows, writing_to
-from .toolkit import shell, task_jobs
-from .toolkit.core import ToolContext
+from .toolkit import results, shell, task_jobs
+from .toolkit.core import Output, Page, Stored, ToolContext, ToolResult
 from .toolkit.reads import CALL_ID
 from .toolkit.tool_screen import ScreenResult, declared, tool_output
 
@@ -84,12 +87,19 @@ def end_within_limit(last: Callable[[], object] = lambda: None) -> None:
         time.sleep(STOP_LIMIT_S)
         with contextlib.suppress(Exception):
             last()
-        for pid, _group in descendants(os.getpid()):
-            with contextlib.suppress(OSError):
-                os.kill(pid, signal.SIGKILL)
+        signal_children(signal.SIGKILL)
         os._exit(1)
 
     _thread.start_new_thread(end, ())
+
+
+def signal_children(number: int, group: int | None = None) -> None:
+    """Send signal ``number`` to all this process started, or to those of it in
+    process ``group``."""
+    for pid, its_group in descendants(os.getpid()):
+        if group in (None, its_group):
+            with contextlib.suppress(OSError):
+                os.kill(pid, number)
 
 
 @contextlib.contextmanager
@@ -129,18 +139,60 @@ def _elapsed_text(seconds: float) -> str:
     return f"{whole}s" if whole < 60 else f"{whole // 60}m {whole % 60:02d}s"
 
 
+def _piece(kind: str, name: str, message: dict) -> Any:
+    """What `_Kept` keeps of ``message``."""
+    if kind == "result":
+        return resume_view.content_text(message.get("content"))
+    if kind == "thought":
+        return message.get("reasoning_content")
+    return next((resume_view.call_args(call)[1] for call in message.get("tool_calls") or () if call.get("id") == name), None)
+
+
+class _Kept:
+    """A piece of a message that the screen shows when it is unfolded: a
+    call's ``result`` or arguments (``call``), or a stretch of thinking
+    (``thought``). It is held until a file has it, the chat's (``file``) or
+    one of its own, and read from there from then on. ``value`` returns it;
+    OSError or LookupError when the file no longer has it."""
+
+    def __init__(self, file: Path | None, kind: str, name: str, value: Any) -> None:
+        self._file, self._name = file, (kind, name)
+        self.value: Callable[[], Any] = value.again if isinstance(value, Stored) else lambda: value
+        if name and file is not None and str(file) != os.devnull and not isinstance(value, Stored):
+            memory.await_saved(file, self._name, self)
+
+    def saved(self, message: dict, place: tuple[int, str]) -> None:
+        file, name, value = self._file, self._name, self.value()
+        if _piece(*name, message) == value:
+            self.value = lambda: _piece(*name, memory.saved_message(file, place))
+        elif name[0] == "result" and (path := results.spilled_to(message.get("content"), value)) is not None:
+            self.value = lambda: path.read_bytes().decode()
+
+
+def _drawn_from(draw: Callable[..., str], *kept: _Kept) -> screen_scrollback.Whole:
+    """What ``draw`` makes of the values of ``kept``, drawn when it is shown."""
+    def drawn() -> str:
+        try:
+            return draw(*[each.value() for each in kept])
+        except (OSError, LookupError) as error:
+            return msgs.FAILED.text(error=error) + "\n"
+
+    return screen_scrollback.Whole(drawn)
+
+
 class _Run:
     """The calls between two things the agent says, with the thinking before
     and between them: one block on the screen, one row on plain stdout."""
 
-    def __init__(self, exchange: Any, thought: str) -> None:
+    def __init__(self, exchange: Any) -> None:
         self.exchange = exchange
-        # Each call, and each stretch of thinking as text, in the order they came.
-        self.parts: list[tool_display.RunCall | str] = [thought] if thought else []
+        # Each call, and each stretch of thinking (as text while it may
+        # grow), in the order they came.
+        self.parts: list[tool_display.RunCall | _Kept | str] = []
 
     @property
     def calls(self) -> list[tool_display.RunCall]:
-        return [part for part in self.parts if not isinstance(part, str)]
+        return [part for part in self.parts if isinstance(part, tool_display.RunCall)]
 
     @property
     def running(self) -> bool:
@@ -148,9 +200,10 @@ class _Run:
 
     def draw(self, *, close: bool = False) -> None:
         """Show it as it is now; the calls that have returned unfold at once."""
-        wholes = [whole_thought(part) if isinstance(part, str) else part.whole for part in self.parts
-                  if isinstance(part, str) or part.whole is not None]
-        whole = screen_scrollback.Whole(lambda: "".join(map(str, wholes))) if wholes else None
+        wholes = [part.whole if isinstance(part, tool_display.RunCall) else _drawn_from(whole_thought, part)
+                  if isinstance(part, _Kept) else screen_scrollback.Whole(functools.partial(whole_thought, part))
+                  for part in self.parts if not isinstance(part, tool_display.RunCall) or part.whole is not None]
+        whole = screen_scrollback.Whole(lambda: "".join(map(str, wholes)), wholes) if wholes else None
         (self.exchange.close if close else self.exchange.update)(tool_display.render_run(self.calls), whole)
 
 
@@ -201,10 +254,13 @@ class ToolTrace:
         else:
             parts.append(text)
 
-    def take_thought(self) -> str:
-        """The thinking before an answer that no call came between."""
+    def take_thought(self) -> screen_scrollback.Whole | None:
+        """The thinking before an answer that no call came between, drawn when it is shown."""
         thought, self._thought = self._thought, ""
-        return thought
+        return _drawn_from(whole_thought, self._keep("thought", thought, thought)) if control_sequences.clean(thought).strip() else None
+
+    def _keep(self, kind: str, name: str, value: Any) -> _Kept:
+        return _Kept(getattr(self._telemetry, "session_file", None), kind, name, value)
 
     def settle(self) -> None:
         """End the run: the next call starts a new one. Caller holds its `output.lock_of`."""
@@ -221,9 +277,15 @@ class ToolTrace:
     def _join(self, name: str, args: dict | None) -> _OpenCall:
         """A call that is starting, in the current run. Caller holds its `output.lock_of`."""
         if self._run is None:
-            self._run = _Run(self._pane.exchange() if self._pane is not None else None, self.take_thought())
+            self._run = _Run(self._pane.exchange() if self._pane is not None else None)
+            if self._thought:
+                self._run.parts.append(self._thought)
+                self._thought = ""
         opened = _OpenCall(name, args, tool_display.RunCall(name, args), self._run)
-        self._run.parts.append(opened.joined)
+        parts = self._run.parts
+        if parts and isinstance(parts[-1], str):
+            parts[-1] = self._keep("thought", parts[-1], parts[-1])
+        parts.append(opened.joined)
         return opened
 
     def call(self, tool_context: ToolContext | None, name: str, args: dict | None, malformed: bool) -> _OpenCall:
@@ -279,14 +341,20 @@ class ToolTrace:
 
     def result(self, tool_context: ToolContext | None, name: str, result: Any, *,
                args: dict | None, malformed: bool, opened: _OpenCall | None,
-               screen: ScreenResult | None = None, view: dict | None = None) -> None:
+               screen: ScreenResult | None = None, view: dict | None = None, call_id: str = "") -> None:
         """Show a finished call: ``screen`` is ``result`` parsed for display
         (`tool_output`), ``view`` what its tool told the screen of it. What
-        stays on the screen to be unfolded keeps ``result``, whose text the
-        history holds too, never the parsed lines."""
+        stays on the screen to be unfolded holds neither the parsed lines
+        nor, once the chat's file has them, the call's result and arguments."""
         settings = _tool_settings(tool_context)
-        draw_whole = functools.partial(tool_display.render_exchange, name, args, result, malformed=malformed,
-                                       settings=settings, pictures=self._pane is not None)
+        text = results.result_text(result, screen=True)[0] if not isinstance(result, ScreenResult) else result
+        read_again = (functools.partial(ToolResult.text, is_error=result.is_error) if isinstance(result, ToolResult)
+                      else Output if isinstance(result, Output) else lambda text: text)
+
+        def draw_whole(args: Any, text: Any) -> str:
+            return tool_display.render_exchange(name, args, read_again(text), malformed=malformed,
+                                                settings=settings, pictures=self._pane is not None)
+
         with output.lock_of(self._telemetry):
             if opened is None:
                 # A call shown only once it returned.
@@ -296,16 +364,18 @@ class ToolTrace:
                 run, call = opened.run, opened.joined
                 call.error = (view or {}).get("error", "")
                 call.finish(screen if screen is not None else tool_output(name, result, args),
-                            screen_scrollback.Whole(draw_whole), pictures=self._pane is not None, settings=settings)
+                            _drawn_from(draw_whole, self._keep("call", call_id, args),
+                                        self._keep("result", "" if isinstance(result, ScreenResult) else call_id, text)),
+                            pictures=self._pane is not None, settings=settings)
                 if run is not self._run and not run.running:
                     self._close(run)  # it ended while this call ran
                 elif run.exchange is not None:
                     run.draw()
             elif opened.exchange is not None:
-                opened.exchange.close(draw_whole())
+                opened.exchange.close(draw_whole(args, text))
             else:
                 self.settle()
-                print(msgs.for_stream(draw_whole()), end="", flush=True)
+                print(msgs.for_stream(draw_whole(args, text)), end="", flush=True)
 
 
 _SUBAGENT_OUTCOMES = {"ok": msgs.SUBAGENT_OUTCOME_OK, "error": msgs.SUBAGENT_OUTCOME_ERROR,
@@ -344,10 +414,9 @@ def _window_words(window: int | None, reason: bool) -> str:
 
 def subagent_finished_fields(event: dict) -> dict:
     """SUBAGENT_FINISHED's holes from a subagent_end event's fields."""
-    tokens = ""
-    if event.get("calls"):
-        tokens = msgs.SUBAGENT_TOKENS.words(prompt_tokens=event["prompt_tokens"],
-                                            output_tokens=event["output_tokens"])
+    # A subagent that was stopped can have a prompt and no word of its output.
+    counts = {name: f"{event[name]:,}" if event.get(name) else "—" for name in ("prompt_tokens", "output_tokens")}
+    tokens = msgs.SUBAGENT_TOKENS.words(**counts) if set(counts.values()) != {"—"} else ""
     return {
         **_subagent_names(event),
         "outcome": _SUBAGENT_OUTCOMES[event["outcome"]].words(),
@@ -363,7 +432,7 @@ def run_line_rows(fields: list[str]) -> list[str]:
 
 
 def call_stats_fields(*, label: str, elapsed_s: float, finish: Any, tool_calls: int, tokens: int,
-                      first_token_s: float | None, generation_s: float, prompt_tokens: int, cached_tokens: int,
+                      first_token_s: float | None, tok_per_s: float | None, prompt_tokens: int, cached_tokens: int,
                       debug: bool = True, suppressed: bool = False) -> dict | None:
     """CALL_STATS's holes from a call_stats event's fields; None unless
     ``debug``, and for a turn nothing shows."""
@@ -371,11 +440,10 @@ def call_stats_fields(*, label: str, elapsed_s: float, finish: Any, tool_calls: 
         return None
     return {
         "label": f"{label}: " if label else "", "ms": int(elapsed_s * 1000), "finish": finish,
-        "tool_calls": tool_calls, "tokens": tokens,
-        "speed": f"  {tps:.0f} tok/s" if (tps := stats.rate(tokens, generation_s)) else "",
+        "tool_calls": tool_calls, "tokens": tokens or "—",
+        "speed": f"  {tok_per_s:.0f} tok/s" if tok_per_s is not None else "",
         "ttft": f"  ttft {int(first_token_s * 1000)}ms" if first_token_s is not None else "",
-        "cache": (f"  cache {100.0 * cached_tokens / prompt_tokens:.0f}%"
-                  if prompt_tokens > 0 and cached_tokens > 0 else ""),
+        "cache": f"  cache {cached}%" if (cached := usage_display.cache_percent(cached_tokens, prompt_tokens)) else "",
     }
 
 
@@ -396,6 +464,10 @@ def _printed_as(event: output.OutputEvent) -> str:
     return line.message.name if isinstance(line, msgs.Said) else event.name
 
 
+# The retry line this task drew last.
+_retry_said: contextvars.ContextVar[tuple[str, str] | None] = contextvars.ContextVar("console_retry_said", default=None)
+
+
 class ConsoleSink:
     """Draws the loop's output events as js shows them (see `js/output.py`
     for the events and their fields), less those an `on ^EVENT` handler keeps
@@ -406,7 +478,6 @@ class ConsoleSink:
         self._trace = ToolTrace(telemetry)
         self._open: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
         self._streams: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
-        self._retry_repeat = contextvars.ContextVar("console_retry_repeat", default=None)
         # The row of each subagent that runs, by its handle.
         self._subagents: dict[str, Any] = {}
         # The run line drawn last: it is drawn again only when it changes.
@@ -418,16 +489,17 @@ class ConsoleSink:
             return
         name = _printed_as(event)
         # A call's events ask for themselves: by its id, and a failure shows.
-        kept = event.name not in ("tool_call", "tool_result") and self._keeps_back(name)
-        if kept and name in events.PRINTED_FIRST:
+        before = events.PRINTED_FIRST.get(name, "")
+        kept = event.name not in ("tool_call", "tool_result") and self._keeps_back(name, before=before)
+        if kept and before:
             self._hold(name, functools.partial(handler, **event.fields))
         if not kept or name == "answer_end":
             handler(**event.fields)
 
-    def _keeps_back(self, name: str, key: str = "") -> bool:
+    def _keeps_back(self, name: str, key: str = "", before: str = "") -> bool:
         # A program's own table may only emit.
         keeps_back = getattr(getattr(self._telemetry, "hooks", None), "keeps_back", None)
-        return keeps_back is not None and keeps_back(name, key=key)
+        return keeps_back is not None and keeps_back(name, key=key, before=before)
 
     def _hold(self, name: str, show: Callable[[], None], key: str = "", drop: Callable[[], None] | None = None) -> None:
         self._telemetry.hooks.hold(events.PRINTED_FIRST[name], name, show, key=key, drop=drop)
@@ -448,11 +520,11 @@ class ConsoleSink:
             return
         opened = self._open.pop(call, None) if call is not None else None
         draw = functools.partial(self._trace.result, context, name, args=args, malformed=malformed, opened=opened,
-                                 view=view)
+                                 view=view, call_id=call_id)
         if not (tool_output(name, screen or result, args).failed or (view or {}).get("error")):
             if opened is None and self._keeps_back("tool_call", call_id):
                 return
-            if self._keeps_back("tool_result", call_id):
+            if self._keeps_back("tool_result", call_id, before="tool_result"):
                 kept = ScreenResult([], kept_back=True)
                 self._trace.returned(context, opened, kept)
                 self._hold("tool_result", functools.partial(draw, result, screen=screen), call_id,
@@ -478,15 +550,10 @@ class ConsoleSink:
     def _on_call_stats(self, **fields: Any) -> None:
         if getattr(self._telemetry, "pane", None) is None:
             self._on_tools_settle()  # the calls of the reply before
-        label = fields["label"]
-        repeated = self._retry_repeat.get()
-        if repeated is not None and repeated[0][0] == label:
-            self._retry_repeat.set(None)
-            if repeated[1] > 1:
-                self._say_retry(label, msgs.NET_RETRY_RECOVERED.said(count=repeated[1]))
         said = call_stats_fields(**fields)
         if said is not None:
-            msgs.say(msgs.CALL_STATS, flush=True, **said)
+            show = functools.partial(msgs.say, msgs.CALL_STATS, flush=True, **said)
+            display.between_answers(show) if fields.get("label") else show()
 
     def _on_notice(self, *, message: msgs.Message, fields: dict, stderr: bool, flush: bool) -> None:
         msgs.say(message, file=sys.stderr if stderr else None, flush=flush, **fields)
@@ -494,23 +561,18 @@ class ConsoleSink:
     def _on_network(self, *, line: Any, debug: bool, fallback: bool) -> None:
         network_display.draw(line, debug=debug, fallback=fallback)
 
-    def _say_retry(self, label: str, line: msgs.Said) -> None:
-        network_display.draw(network_display.LabelledLine(label, line) if label else line, fallback=True)
-
     def _on_retry_wait(self, *, n: int, attempts: int, delay: float,
                        error: BaseException, label: str) -> None:
         record = getattr(self._telemetry, "event", None)
         if callable(record):
             record("provider_retry", n=n, label=label, error=str(error))
-        failure = network_display.describe_failure(error)
-        key = (label, str(failure))
-        previous = self._retry_repeat.get() if n > 1 else None
-        duplicate = network_display.is_outage(failure) and previous is not None and previous[0] == key
-        count = previous[1] + 1 if duplicate else 1
-        self._retry_repeat.set((key, count))
-        template = msgs.NET_OUTAGE_RETRY if network_display.is_outage(failure) else msgs.RETRY_WAIT
-        if not duplicate:
-            self._say_retry(label, template.said(n=n, of=attempts, seconds=delay, failure=failure))
+        # Every try but the first waits on the status bar or the countdown;
+        # its line is news only when it failed otherwise than the last one.
+        failure = network_display.of_model(error, network_display.describe_failure(error))
+        if n == 1 or _retry_said.get() != (label, str(failure)):
+            line = msgs.RETRY_WAIT.said(n=n, of=attempts, seconds=delay, failure=failure)
+            network_display.draw(network_display.LabelledLine(label, line) if label else line, fallback=True)
+        _retry_said.set((label, str(failure)))
         if not label and delay >= 1:
             network_display.countdown_start(
                 lambda left: msgs.RETRY_COUNTDOWN.said(n=n, of=attempts, seconds=left), delay)
@@ -531,17 +593,10 @@ class ConsoleSink:
     _on_first_byte_done = _on_retry_done
 
     def _on_retry_gave_up(self, *, n: int, error: BaseException, label: str) -> None:
+        # The line that ends the request says it.
         record = getattr(self._telemetry, "event", None)
         if callable(record):
             record("provider_retry_stopped", n=n, label=label, error=str(error))
-        failure = network_display.describe_failure(error)
-        outage = network_display.is_outage(failure)
-        repeated = self._retry_repeat.get()
-        self._retry_repeat.set(None)
-        if outage and repeated is not None and repeated[0] == (label, str(failure)):
-            failure = msgs.NET_FAILURE_REPEATED.said(failure=failure, count=repeated[1] + 1)
-        template = msgs.NET_OUTAGE_STOP if outage else msgs.RETRY_GAVE_UP
-        self._say_retry(label, template.said(n=n, failure=failure))
 
     def _on_subagent_start(self, **fields: Any) -> None:
         self._subagent(msgs.SUBAGENT_STARTED, subagent_started_fields(fields), fields.get("handle", ""))
@@ -558,7 +613,7 @@ class ConsoleSink:
         until it ends as ``outcome``."""
         pane = getattr(self._telemetry, "pane", None)
         if pane is None:
-            msgs.say(message, file=sys.stderr, flush=True, **said)
+            display.between_answers(functools.partial(msgs.say, message, file=sys.stderr, flush=True, **said))
             return
         over = text_layout.cells(message.words(**said)) + 4 - text_layout.block_width()
         if over > 0:
@@ -605,7 +660,7 @@ class ConsoleSink:
         if shown.answer is None:
             self._on_tools_settle()
             pane = self._telemetry.pane
-            thought = whole_thought(self._trace.take_thought())
+            thought = self._trace.take_thought()
             shown.answer = (
                 pane.reply(markdown, thought) if pane is not None
                 else display.Display.for_stream(self._telemetry.answer_stream or sys.stdout, markdown=markdown)
@@ -660,6 +715,8 @@ def compaction_events(emit: Callable[..., Any] | None = None, *,
                 output.emit(notice)
             return None
         if event == "compaction_notice":
+            if payload["stage"] == "failure":
+                payload["detail"] = ""  # who asked for it says why: COMPACTION_FAILED
             (warn or output.notice)(msgs.COMPACTION_NOTICE, **payload)
             return None
         return None if emit is None else emit(event, **payload)
@@ -696,6 +753,9 @@ def trace_result(telemetry: Telemetry, tool_context: ToolContext | None, name: s
     """Show a finished call. `exchange` is what `trace_call` returned for it;
     without one the call is shown whole now. `view` is what the tool handed
     the screen beside its result (`toolkit.core.view`)."""
+    if isinstance(result, Page):
+        # The screen keeps what it shows, and a page holds the file it is of.
+        result = Output(result)
     screen = tool_output(name, result, args) if traced else None
     with output.lock_of(telemetry):
         if exchange is None:

@@ -24,16 +24,23 @@ from .reasoning import narrates
 # of a word with any letter outside ASCII, two characters.
 _TOKENISH_RE = re.compile(r"\w{1,6}|[^\w\s]")
 _WORD_RE = re.compile(r"\w+")
+_NOT_ASCII = re.compile(r"[^\x00-\x7f]")
+# Each ASCII character as `_lexical` counts it: in a word, white space, or a token of its own.
+_KINDS = "".join("a" if chr(c).isalnum() or c == 95 else " " if chr(c).isspace() else "." for c in range(128)).ljust(256).encode()
 
 
 @dataclass(frozen=True)
 class TokenUsage:
-    """Normalized counts; cache fields are breakdowns of total input_tokens."""
+    """Normalized counts; the cache fields are breakdowns of input_tokens, and
+    reasoning_tokens is one of output_tokens. ``long_writes`` are the cache
+    writes kept for hours, each as (tokens, times the input price)."""
 
     input_tokens: int = 0
     cache_read_tokens: int = 0
     cache_write_tokens: int = 0
     output_tokens: int = 0
+    reasoning_tokens: int = 0
+    long_writes: tuple[int, float] = (0, 0.0)
 
     @property
     def prompt_tokens(self) -> int:
@@ -68,20 +75,37 @@ def _as_nonnegative_int(value: Any) -> int:
     return max(0, parsed)
 
 
+def _part(raw: Any, *names: str) -> dict:
+    """The first of the objects ``names`` in ``raw``; {} for none."""
+    found = (raw.get(name) for name in names) if isinstance(raw, dict) else ()
+    return next((part for part in found if isinstance(part, dict)), {})
+
+
 def usage_from_provider(usage: Any) -> TokenUsage:
-    """The SDK's usage as js counts it."""
-    input_tokens = _as_nonnegative_int(getattr(usage, "input_tokens", None))
-    cache_write_tokens = _as_nonnegative_int(getattr(usage, "cache_write_tokens", None))
+    """The SDK's usage as js counts it, whichever provider sent it."""
+    prompt, read, write, output, reasoning = (_as_nonnegative_int(getattr(usage, name, None)) for name in (
+        "input_tokens", "cache_read_tokens", "cache_write_tokens", "output_tokens", "reasoning_tokens"))
+    long_writes = getattr(usage, "long_writes", TokenUsage.long_writes)
     raw = getattr(usage, "raw", None)
-    # Anthropic's SDK input includes cache reads but excludes cache writes.
-    if isinstance(raw, dict) and "cache_creation_input_tokens" in raw:
-        input_tokens += cache_write_tokens
-    return TokenUsage(
-        input_tokens=input_tokens,
-        cache_read_tokens=_as_nonnegative_int(getattr(usage, "cache_read_tokens", None)),
-        cache_write_tokens=cache_write_tokens,
-        output_tokens=_as_nonnegative_int(getattr(usage, "output_tokens", None)),
-    )
+    if isinstance(raw, dict):
+        if "cache_creation_input_tokens" in raw:
+            # Anthropic's SDK input includes cache reads but excludes cache writes.
+            prompt += write
+            # An hour's write costs twice the input (platform.claude.com, pricing).
+            long_writes = _as_nonnegative_int(_part(raw, "cache_creation").get("ephemeral_1h_input_tokens")), 2.0
+        else:
+            # The SDK leaves OpenAI's cache writes in its raw payload.
+            details = _part(raw, "input_tokens_details", "prompt_tokens_details")
+            write = write or _as_nonnegative_int(details.get("cache_write_tokens"))
+            # 12 hours cost 2.5 times the input (developers.openai.com, pricing).
+            long_writes = _as_nonnegative_int(_part(details, "cache_write_tokens_details").get("ttl_12h_tokens")), 2.5
+        # xAI's chat completions count the reasoning beside the output, and only the total has both.
+        if reasoning and (reasoning > output or raw.get("total_tokens") == prompt + output + reasoning):
+            output += reasoning
+    if read + write > prompt:
+        # A server that counts the cached part beside the rest.
+        prompt += read + write
+    return TokenUsage(prompt, read, write, output, reasoning, long_writes)
 
 
 def estimate_text_tokens(text: Any, *, chars_per_token: float = 4.0) -> int:
@@ -95,10 +119,11 @@ def estimate_text_tokens(text: Any, *, chars_per_token: float = 4.0) -> int:
 
 
 # Each model call estimates its whole history again, twice, and every agent
-# running does so for its own: what was counted is kept, by the text's hash
-# and length, so an entry holds no reference to the text. The oldest entry
-# goes first once `_ESTIMATED_MAX` are kept.
-_ESTIMATED: dict[tuple[int, int, float], int] = {}
+# running does so for its own: what was counted is kept, by a hash of the text
+# and the ratio, so an entry holds no reference to the text. The oldest entry
+# goes first once `_ESTIMATED_MAX` are kept; a history with more texts than
+# that is counted whole for every call.
+_ESTIMATED: dict[int, int] = {}
 _ESTIMATED_MAX = 65536
 _ESTIMATED_LOCK = threading.Lock()
 
@@ -108,7 +133,7 @@ def _tokens(text: Any, ratio: float) -> int:
         return 0
     if type(text) is not str:
         text = str(text)
-    key = hash(text), len(text), ratio
+    key = hash((text, ratio))
     found = _ESTIMATED.get(key)
     if found is None:
         found = _count_str(text, ratio) if text else 0
@@ -120,12 +145,22 @@ def _tokens(text: Any, ratio: float) -> int:
 
 
 def _count_str(s: str, ratio: float) -> int:
-    lexical = len(_TOKENISH_RE.findall(s))
-    if not s.isascii():
-        for word in _WORD_RE.findall(s):
-            if not word.isascii():
-                lexical += math.ceil(len(word) / 2) - math.ceil(len(word) / 6)
-    return max(1, math.ceil(len(s) / ratio), lexical)
+    return max(1, math.ceil(len(s) / ratio), _lexical(s))
+
+
+def _lexical(s: str) -> int:
+    """The words of ``s``, a token for each six characters (two in a word that
+    is not ASCII), and its punctuation."""
+    ascii_ = s
+    for strange in set(_NOT_ASCII.findall(s)):
+        if strange.isalnum():
+            return len(_TOKENISH_RE.findall(s)) + sum(
+                math.ceil(len(word) / 2) - math.ceil(len(word) / 6) for word in _WORD_RE.findall(s) if not word.isascii())
+        ascii_ = ascii_.replace(strange, " " if strange.isspace() else ".")
+    # The same count as below a thirtieth of the work of the regexes: six
+    # letters are one mark, and so is what is left of a word.
+    kinds = b" " + ascii_.encode().translate(_KINDS).replace(b"aaaaaa", b".")
+    return sum(map(kinds.count, (b".", b" a", b".a")))
 
 
 def _jsonish(value: Any) -> str:

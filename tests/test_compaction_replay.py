@@ -6,7 +6,7 @@ from dataclasses import replace
 import ai
 import pytest
 from test_compaction_breaker_and_cache import _config, _turn
-from turn_driver import reply
+from turn_driver import compact_now, reply
 
 from js import compaction, compaction_summary, context_window, model_client, model_metadata
 from js.toolkit import ToolContext
@@ -36,10 +36,10 @@ def _history() -> list[dict]:
 class _Provider:
     """Answers turns with "done" and summaries with "SUMMARY", keeping every request."""
 
-    def __init__(self, *, overflow_replay: bool = False, refuse_replay: str = "", replay_reply: str = SUMMARY):
+    def __init__(self, *, refuse_replay: Exception | None = None, replay_reply: str = SUMMARY):
         self.turns: list[dict] = []
         self.summaries: list[dict] = []
-        self.refuse_replay = "context_length_exceeded" if overflow_replay else refuse_replay
+        self.refuse_replay = refuse_replay
         self.replay_reply = replay_reply
 
     def is_summary(self, kwargs) -> bool:
@@ -56,7 +56,7 @@ class _Provider:
         if len(kwargs["messages"]) == 1:
             return reply(text=SUMMARY)
         if self.refuse_replay:
-            raise ai.ProviderAPIError(self.refuse_replay, provider="openai")
+            raise self.refuse_replay
         return reply(text=self.replay_reply)
 
 
@@ -71,7 +71,7 @@ def _dump(messages) -> list[dict]:
 
 
 def _compact(cfg, messages, context):
-    return compaction.compact_now_sync(cfg, "system", messages, forced=True, context=context)
+    return compact_now(cfg, "system", messages, forced=True, context=context)
 
 
 def _setup(monkeypatch, tmp_path, provider, **settings):
@@ -135,8 +135,10 @@ def test_another_summary_model_sends_the_transcript(monkeypatch, tmp_path):
     assert len(summary["messages"]) == 1
 
 
-def test_replay_too_long_falls_back_to_the_transcript(monkeypatch, tmp_path):
-    provider = _Provider(overflow_replay=True)
+@pytest.mark.parametrize("refusal", [
+    "context_length_exceeded", "Conversation roles must alternate user/assistant/user/assistant"])
+def test_a_replay_refused_for_its_size_or_shape_falls_back_to_the_transcript(monkeypatch, tmp_path, refusal):
+    provider = _Provider(refuse_replay=ai.ProviderAPIError(refusal, provider="openai"))
     cfg, context, messages = _setup(monkeypatch, tmp_path, provider)
     assert compaction.compacted(_compact(cfg, messages, context))
     replay, transcript = provider.summaries
@@ -144,13 +146,13 @@ def test_replay_too_long_falls_back_to_the_transcript(monkeypatch, tmp_path):
     assert len(transcript["messages"]) == 1
 
 
-def test_a_replay_the_endpoint_refuses_for_its_shape_falls_back_to_the_transcript(monkeypatch, tmp_path):
-    provider = _Provider(refuse_replay="Conversation roles must alternate user/assistant/user/assistant")
-    cfg, context, messages = _setup(monkeypatch, tmp_path, provider)
-    assert compaction.compacted(_compact(cfg, messages, context))
-    replay, transcript = provider.summaries
-    assert len(replay["messages"]) > 1
-    assert len(transcript["messages"]) == 1
+def test_a_limited_replay_is_not_followed_by_another_request(monkeypatch, tmp_path):
+    provider = _Provider(refuse_replay=ai.ProviderRateLimitError(
+        "slow down", http_context=ai.errors.HTTPErrorContext(status_code=429)))
+    cfg, context, messages = _setup(monkeypatch, tmp_path, provider, RETRY_COUNT_MAX=0)
+    with pytest.raises(ai.ProviderRateLimitError):
+        _compact(cfg, messages, context)
+    assert len(provider.summaries) == 1
 
 
 BLANK = compaction_summary._HEADING_LINES
@@ -168,6 +170,20 @@ def test_a_replay_that_fills_no_heading_is_not_the_summary(monkeypatch, tmp_path
     assert len(replay["messages"]) > 1 and len(transcript["messages"]) == 1
     assert messages[0]["content"].startswith("<compaction-summary>\nSUMMARY")
     assert not any(answer in str(m.get("content", "")) for m in messages)
+
+
+def test_blank_headings_never_replace_the_history(monkeypatch, tmp_path):
+    provider = _Provider()
+    cfg, context, messages = _setup(monkeypatch, tmp_path, provider)
+    before = list(messages)
+
+    async def blank(**_):
+        return reply(text=BLANK)
+
+    monkeypatch.setattr(model_client, "_stream_async", blank)
+    with pytest.raises(ValueError):
+        _compact(cfg, messages, context)
+    assert messages == before
 
 
 def test_replay_keeps_visible_inline_code(monkeypatch, tmp_path):

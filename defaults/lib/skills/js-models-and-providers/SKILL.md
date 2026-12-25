@@ -58,9 +58,10 @@ A provider's own API key in the environment alone does **not** make `anthropic/.
 Write these, not an exact version from memory.
 
 - Each is the newest plain model of its line in the logins' cached lists: the provider in use first,
-  then the other logins, a maker's own API last. Inside `MODEL_ROLES` a short name or a family goes to
-  a maker's own API (billed by the token) only when the chat runs there, or runs on nothing yet and no
-  other login has it.
+  then the other logins, a maker's own API last. js goes to a maker's own API (billed by the token)
+  only for `anthropic/…` written out, a name typed for this run (`-m`, `/model`, `/set`), a chat that runs
+  there already, or when it is the only login. Settings, `JS_MODEL`, an agent.yaml, a role and the task tool
+  are not typed.
 - At a server that was named (`-u`, `BASE_URL`, `PROVIDER`) the word goes out as typed.
 - `"MODEL_ROLES": {"opus": "cpa/claude-opus-5-6"}` pins one.
 - With no such model js refuses and names the short name. It never runs on `default` instead.
@@ -72,7 +73,7 @@ Write these, not an exact version from memory.
 js ships no model. Stock `MODEL` is `default`, a **role** (`js/model_roles.py`):
 a main model, fallbacks in order and an effort, in `MODEL_ROLES`, which is empty
 until the user fills it (`js --login`, Roles). A fresh home says
-`model: none is set; run js --login`.
+`model: none is set; run js --login`; with a login, `pick one with /model or -m`.
 
 ```json
 "MODEL_ROLES": {"tiny": {"model": "cpa/gpt-6-luna", "fallback": ["claude-haiku >= 5.5"], "effort": "low"},
@@ -149,6 +150,7 @@ js --list-logins --json          # [{provider_id, sdk_provider_id, shape_provide
 
 `--list-logins --json` prints **raw API keys** unless `PARANOID_MODE` is not
 `off` (the default is `off`); a login with a key link shows the link instead. Never paste that output into a file or chat.
+`js auth list`, with `--json` too, shows a key and a header's value by their ends.
 
 ## Effort (`-r`)
 
@@ -165,11 +167,11 @@ only where it knows the family:
 | `kimi` | minimal low medium high | same |
 | `glm` | none low medium high xhigh max | same |
 | `deepseek` | low medium high xhigh max | same |
-| `minimax-m3.1-flash` | low medium high xhigh max | same, and the minimax provider |
+| `minimax-m4`, `minimax-m3.1-flash` | low medium high xhigh max | same, and the minimax provider |
 
 Any other model gets the word **as typed**. A 400 for `max` on an unknown
-model is the endpoint's answer. Pick a level it serves. `off` on Claude ≥ 5.5,
-fable or mythos sends effort `low` (`ANTHROPIC_REQUIRED_EFFORT`), because
+model is the endpoint's answer. Pick a level it serves. `off` on Claude ≥ 5.5
+(not haiku), fable or mythos sends effort `low` (`ANTHROPIC_REQUIRED_EFFORT`), because
 `disabled` is a 400 there. The run banner shows what was sent (`effort=...`).
 
 ## Precedence of per-run values

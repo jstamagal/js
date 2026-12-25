@@ -4,20 +4,22 @@ Three triggers end in ``compact_now``: the between-turn check
 (``maybe_auto_compact_async``), the in-turn budget check, which measures the
 request itself (`turn_budget`), and the escalation of an overflow recovery
 that found no old tool results to clear (`microcompact.recover_overflow`).
-``compact_now_sync`` runs the same coroutine for callers off the event loop.
 """
 
 from __future__ import annotations
 
 import asyncio
 import functools
+import inspect
 import math
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from . import (
+    allocator,
     cache_keepalive,
     compaction_attempt,
     compaction_settings,
@@ -29,7 +31,7 @@ from . import (
     memory as M,
     messages as msgs,
     microcompact,
-    owning_loop,
+    network_display,
     snippets,
     toolkit as T,
 )
@@ -173,7 +175,8 @@ def _post_compact_rehydration(cfg: Config, context: Any, room: context_window.At
     for path in paths[:max_files]:
         try:
             data = file_bytes.read_regular_bytes(path, max(4096, byte_limit + 1))
-            if detect_visual_mime(path, data[:4096]) or b"\x00" in data[:4096]:
+            # By its bytes: a text file may be named .png.
+            if detect_visual_mime(Path(), data[:4096]) or b"\x00" in data[:4096]:
                 notice = 'compaction-file-nontext'
             elif len(data) > byte_limit:
                 notice = 'compaction-file-too-large'
@@ -309,8 +312,8 @@ async def compact_now(
         attempt.notice("start", msgs.COMPACTION_START.words(compact_model=compact_model, value=trigger or 'manual', original_len=original_len))
         phase = (trigger or {}).get("phase", "manual")
         if emit is not None:
-            emit("pre_compact", phase=phase, forced=forced, focus=focus, model=compact_model,
-                 messages=original_len, keep_from=keep_from)
+            await _told(emit, "pre_compact", phase=phase, forced=forced, focus=focus, model=compact_model,
+                        messages=original_len, keep_from=keep_from)
         # The hook is a blocking subprocess: off the event loop.
         guidance = await asyncio.to_thread(compaction_summary.run_pre_hook, cfg)
         attempt.note(model=compact_model, guidance=guidance)
@@ -344,17 +347,19 @@ async def compact_now(
         tokens.reset()
         context.summary_failures = 0
         history_rewritten(context)
+        allocator.trim()
         result = msgs.COMPACTED.said(keep_from=keep_from, total=original_len, model=compact_model)
         attempt.finish("success", result)
         if emit is not None:
-            emit("post_compact", phase=phase, forced=forced, model=compact_model,
-                 messages=len(messages), summarized=keep_from)
+            await _told(emit, "post_compact", phase=phase, forced=forced, model=compact_model,
+                        messages=len(messages), summarized=keep_from)
         return result
 
 
-def compact_now_sync(cfg: Config, system: str, messages: list[dict], **options: Any) -> msgs.Said:
-    """:func:`compact_now`, with its ``options``, for callers off the event loop."""
-    return owning_loop.run_owning_loop(compact_now(cfg, system, messages, **options))
+async def _told(emit: Callable[..., Any], event: str, **payload: Any) -> None:
+    told = emit(event, **payload)
+    if inspect.isawaitable(told):
+        await told
 
 
 # --------------------------------------------------------------------------
@@ -432,7 +437,7 @@ async def maybe_auto_compact_async(
     except snippets.SnippetError:
         raise
     except Exception as exc:  # noqa: BLE001 - a failed summary leaves the history as it was
-        out.notices.append(msgs.COMPACTION_FAILED.said(error=f"{type(exc).__name__}: {exc}"))
+        out.notices.append(msgs.COMPACTION_FAILED.said(error=network_display.error_text(exc)))
         if (paused := record_auto_failure(cfg, context)) is not None:
             out.notices.append(paused)
     else:
@@ -455,16 +460,4 @@ def compact_hooks(state: ReplState, cfg: Config) -> dict:
     """The ``emit`` keyword a compaction call takes: notices print, other
     events go to the state's `on` handler table when it has one."""
     hook_table = state.events
-    return {"emit": printing(None if hook_table is None else hook_table.emit)}
-
-
-def track_compact_skips(emit: Callable[..., Any]) -> tuple[Callable[..., Any], set[str]]:
-    skipped: set[str] = set()
-
-    def tracked(event: str, **payload: Any) -> Any:
-        result = emit(event, **payload)
-        if event == "compaction_notice" and payload.get("stage") == "skipped":
-            skipped.add(payload.get("detail", ""))
-        return result
-
-    return tracked, skipped
+    return {"emit": printing(None if hook_table is None else hook_table.emit_waiting)}

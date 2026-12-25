@@ -6,17 +6,24 @@
 - **A turn's model call** is retried by `turn_call.ModelCaller.call`.
 - **Other calls** (compaction summary, login test) go through `retry.call(request, budget)`.
 
-**Retried** (`provider_errors.retryable`):
-- HTTP status in `RETRY_STATUSES = {429, 502, 503, 504, 529}`.
-- In-stream error events mapped to those statuses: Anthropic `rate_limit_error` (429), `timeout_error` (504) and `overloaded_error` (529); Responses `rate_limit_exceeded` (429).
-- `ai.ProviderConnectionError`, which covers refused connections, `ProviderTimeoutError` and a stream cut mid-reply such as `httpx2.RemoteProtocolError: peer closed connection without sending complete message body (incomplete chunked read)`.
-- `StreamIdleError` (`STREAM_IDLE_TIMEOUT`) and `ConnectTimeoutError` (`CONNECT_TIMEOUT`).
+**One place decides**: `js/failures.py` `decide(status, words)`, asked by
+`provider_errors.judge` on every failed chat, subagent, swarm, title, commit,
+compaction and `js generate` request. Its answer is on the error as `verdict`.
+The server's words come before the status.
 
-**Not retried:**
-- `FirstByteTimeoutError`, because a resend starts the prefill over.
-- HTTP 500 and every other 4xx.
-- In-stream `api_error`, `server_error`, `internal_error` and `model_error`.
-- Configuration errors: `ProviderNotLoggedInError`, auth failures, `ValueError`.
+| Answer | When |
+| --- | --- |
+| retry | overloaded or rate limited by its words; 429, 502, 503, 504, 529 with no words js knows; a connection that broke behind the server (`connection reset by peer`, on a 5xx); `ai.ProviderConnectionError` (refused, `ProviderTimeoutError`, a stream cut mid-reply); `StreamIdleError`, `ConnectTimeoutError` |
+| switch: the role's next model, else the run ends | out of money (`credit balance`, `insufficient_quota`, on any status); a limit for hours or days; no such model, a parameter it does not take, a context overflow no compaction cured; `FirstByteTimeoutError` (a resend starts the prefill over); a 500 and every other status |
+| stop | the request itself is broken (`invalid tool call arguments`): the next model would be sent the same |
+
+A 429 or rate-limit text on a **subscription login** (Codex, Antigravity,
+Claude) is never sent again: retry becomes switch, and no role asks that login
+until the user's next message (`model_roles.limited`; to a swarm, what a person sends its bus,
+`swarm.Room.by_hand`). Behind a proxy or a server of your own the
+model's name says which login (`failures.subscription`). CLIProxyAPI retries a
+429 itself with its other logins (`request-retry`) before js sees it; all of
+them cooling down is `model_cooldown`, none left is `auth_unavailable`.
 
 **A retry is a full resend.** Partial text from a dropped stream is thrown
 away (`sink.clear()`); nothing resumes mid-reply. In the REPL, text already
@@ -26,7 +33,7 @@ streamed stays on screen and the fresh reply follows it.
 | --- | --- | --- |
 | `RETRY_COUNT_MAX` | 3 | retries after the first request |
 | `RETRY_BACKOFF_START` / `_MULTIPLIER` / `_MAX` / `_JITTER` | 8 / 1 / 8 / 0 | `min(min(start·mult^n, max) + U(0, jitter), max)`: a flat 8 s by default |
-| `RETRY_WAIT_MAX` | 120 | give up at once if `Retry-After` / `retry-after-ms` asks for longer (0 means honour any wait) |
+| `RETRY_WAIT_MAX` | 120 | stop at once if `Retry-After` / `retry-after-ms` asks for longer (0 means honour any wait) |
 | `CONNECT_TIMEOUT` | 15 | TCP + TLS handshake |
 | `FIRST_BYTE_TIMEOUT` | 0 (off) | request sent → first byte (prefill) |
 | `STREAM_IDLE_TIMEOUT` | 300 | silence between bytes after the first |
@@ -35,13 +42,12 @@ What a run prints (real output, dead endpoint, `--extra RETRY_COUNT_MAX=1`):
 
 ```
 *** openai+http://qwen@127.0.0.1:9/v1 · medium
-*** Retry 1/1 in 8.0s: Connection failed: 127.0.0.1 All connection attempts failed
-*** Gave up after 1 retries: Connection failed: 127.0.0.1 All connection attempts failed
-*** ProviderConnectionError: Connection error.
+*** openai/qwen: Connection failed: 127.0.0.1 All connection attempts failed; trying again in 8.0s (1 of 1)
+*** openai/qwen: Connection failed: 127.0.0.1 All connection attempts failed; stopped after 1 retries
 *** Continue: js -u openai+http://qwen@127.0.0.1:9/v1 -r medium --home ... --session prompt-...
 ```
 
-Outages are worded through `network_display.outage_failure` (`... is overloaded right now.`, `... closed the connection before sending a reply.`).
+Later tries that fail alike print nothing; the session has a `provider_retry` record of each. A role that goes on ends its line with `going on with MODEL` in place of `stopped`.
 
 ## 2. Rejections js works around (`turn_call.ModelCaller.call`)
 
@@ -52,9 +58,9 @@ Outages are worded through `network_display.outage_failure` (`... is overloaded 
 | Signed reasoning refused | "invalid `signature` in `thinking` block", "cannot be modified", `invalid_encrypted_content`, ... | `SIGNED_REASONING_RECOVERY on`: once per call, restart the thinking turn or drop signed reasoning, then resend |
 | Images refused | "does not support vision", "image_url is only supported", "accepts text only", ... | mark the model text-only for the run, drop images, resend |
 | Output cap cut the reply | finish `length` | escalate the cap once (up to `OUTPUT_TOKENS_RETRY_MAX` 64000) if nothing was shown, then up to `OUTPUT_RESUMES_MAX` (3) resume nudges |
-| Escalated cap refused | non-retryable error on the larger cap | keep the reply the configured cap cut; resume nudges go on from it |
-| Auth failure | `ai.ProviderAuthenticationError` | fatal: `Provider 'x' authentication failed: ... Run `js --login x` or `set API_KEY <value>`.` |
-| Content policy / safety refusal (e.g. an upstream `cyber_policy`) | no special handling | a 400 is fatal; `finish_reason content_filter` gives `Response incomplete: content_filter`. **There is no fallback model.** |
+| Escalated cap refused | any error on the larger cap that its retries do not cure | keep the reply the configured cap cut; resume nudges go on from it |
+| Auth failure | `ai.ProviderAuthenticationError` | the role's next model, else `x/m: 401 ...; run `js --login x` or `set API_KEY <value>`` |
+| Content policy / safety refusal (e.g. an upstream `cyber_policy`) | no special handling | a 400 goes on to the role's next model, or ends the run; `finish_reason content_filter` gives `Response incomplete: content_filter` and goes nowhere |
 
 ## 3. "The model returned no answer."
 
@@ -77,8 +83,9 @@ The model-output-limit nudge text is the snippet `output-limit-resume` ("Output 
 | --- | --- | --- |
 | `Provider 'x' is not logged in. Run `js --login x`.` | known prefix, no saved login, no pin (env key alone routes only `openrouter`) | `js --login x`; or `JS_PROVIDER=x` and a bare id |
 | `model: none is set; run js --login` | fresh home: js ships no model | `js --login`, Roles, Enter on DEFAULT |
+| `model: none is set; pick one with /model or -m` | there is a login, and the role `default` is empty | the same, or `js auth login NAME --default-model ID` |
 | `Model 'box/m' has no provider and no login.` | `MODEL` names a login that is not here | `js auth login box ...`, or name another model |
-| `NAME: no login lists a model of that name` | a short name (`opus`) none of the cached lists has a model for | `js --list-models names`; `js auth login`; or pin the name in `MODEL_ROLES` |
+| `NAME: no login lists a model of that name` | a short name (`opus`) none of the lists js read has a model for; a paid API it did not ask is named with the `anthropic/…` that goes there | `js --list-models names`; `js auth login`; or pin the name in `MODEL_ROLES` |
 | `NAME: you have no login yet.` | a short name with no saved login; a key in the environment is none | `js auth login` |
 | `Invalid provider name: '...'` | first slash segment has characters outside `[A-Za-z0-9_.-]` | quote or fix the model id |
 | `provider 'omp' has no base URL configured; refusing to fall back to the 'openai' SDK default endpoint and credentials.` | borrowed-SDK provider (`omp`, `cliproxyapi`, `openai-completions`, custom login) without a base URL | set its `*_BASE_URL`, `BASE_URL`, or the login URL |
@@ -98,10 +105,11 @@ The model-output-limit nudge text is the snippet `output-limit-resume` ("Output 
 | 400 `Extra inputs are not permitted` on replayed `reasoning` | backend rejects replayed reasoning (glm) | handled for `glm`; add the family to `reasoning.rejects_reasoning_replay` |
 | 400 `MissingSessionID` from opencode-go | header missing | js adds `x-opencode-session`; check `EXTRA_HEADERS` doesn't clobber it |
 | No chain of thought from a local / proxy model | endpoint streams no `reasoning_content`, or the template puts thinking in the text | check with `--debug`; `--template-kwargs`; through CPA keep `CLAUDE_PROXY_INCLUDE_REASONING on` |
-| `Retry n/3 in 8.0s ... RemoteProtocolError: peer closed connection` | the stream was cut (proxy restart, server OOM) | retried from scratch; fix the server, or raise `RETRY_COUNT_MAX` |
+| `...peer closed connection...; trying again in 8.0s (1 of 3)` | the stream was cut (proxy restart, server OOM) | retried from scratch; fix the server, or raise `RETRY_COUNT_MAX` |
 | Long silence, then `no response bytes for 300s after the first (STREAM_IDLE_TIMEOUT)` | stalled stream | raise `STREAM_IDLE_TIMEOUT` for slow local models |
 | `no response byte Ns after the request was sent (FIRST_BYTE_TIMEOUT)` | huge prefill on a slow box (only when set) | raise it or set `0` (it is not retried) |
-| `Gave up` immediately on 429 | `Retry-After` > `RETRY_WAIT_MAX` | raise `RETRY_WAIT_MAX` or set 0 |
+| `stopped: it asks for a wait of Ns` | `Retry-After` > `RETRY_WAIT_MAX` | raise `RETRY_WAIT_MAX` or set 0 |
+| `not sent again: Claude limits this login` (or Codex, Antigravity) | a rate limit on a subscription login | wait; give the role a model on another login |
 | `The model returned no answer.` | see § 3 | see § 3 |
 | `Reply hit its output cap of N; sending again with M.` | cap hit before anything showed | informational; set `--max-out` higher to avoid the resend |
 | Images not sent / model says it can't see | `vision=off` in the banner | `set VISION on` / `JS_VISION=1` |
@@ -110,5 +118,5 @@ The model-output-limit nudge text is the snippet `output-limit-resume` ("Output 
 | Wrong context window for a model | models.dev match picked another row | `lookup_limits(...)` to see the row; override with `CONTEXT_SIZE_PER_MODEL` |
 | Catalog seems old | refresh is background-only and throttled | `js --refresh-model-catalog` |
 | Model does fewer parallel tool calls than in another harness | js sends no `parallel_tool_calls`; the provider default applies | `EXTRA_PARAMS {"parallel_tool_calls": true}` if the endpoint honours it |
-| Upstream content-policy refusal ends the run | no special handling, no fallback model | switch model with `-m` |
+| Upstream content-policy refusal ends the run | no special handling | give the role a next model, or switch with `-m` |
 | Agent's `model:` ignored | the run pinned a model (`-m`, `JS_MODEL`, `--extra`, or jsrc `MODEL` for the main agent) | drop the pin, or pass `-a agent` without `-m` |
