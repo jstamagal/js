@@ -7,6 +7,7 @@ import gc
 import json
 import logging
 import socket
+import subprocess
 from contextlib import suppress
 
 import ai
@@ -330,6 +331,18 @@ def test_client_pool_tracks_effective_login_headers_and_excludes_request_default
             await model_client.close_shared_http_clients()
 
     asyncio.run(drive())
+
+
+def test_a_certificate_added_while_js_runs_is_trusted_by_the_next_client(tmp_path, monkeypatch):
+    for name in ("one", "two"):
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", tmp_path / "key",
+                        "-out", tmp_path / name, "-days", "1", "-subj", f"/CN={name}"], capture_output=True, check=True)
+    trusted = tmp_path / "ca.pem"
+    trusted.write_bytes((tmp_path / "one").read_bytes())
+    monkeypatch.setenv("SSL_CERT_FILE", str(trusted))
+    assert len(chat_completions.tls().get_ca_certs()) == 1
+    trusted.write_bytes((tmp_path / "one").read_bytes() + (tmp_path / "two").read_bytes())
+    assert len(chat_completions.tls().get_ca_certs()) == 2
 
 
 def test_concurrent_requests_on_one_client_see_only_their_own_hooks():

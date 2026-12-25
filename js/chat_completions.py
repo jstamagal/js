@@ -23,6 +23,7 @@ from typing import Any
 import ai
 import ai.errors
 import anyio
+import httpcore2._ssl
 import httpx2
 from ai.providers import history_utils
 from ai.providers.openai.protocol import (
@@ -32,7 +33,7 @@ from ai.providers.openai.protocol import (
     _tools_to_openai,
 )
 
-from . import history_record, lazy
+from . import history_record, lazy, paths
 from .history_record import JS_METADATA_KEY, valid_reasoning_blocks
 
 BASE_URL = "https://api.openai.com/v1"
@@ -93,10 +94,17 @@ reasoning_blocks_sink: contextvars.ContextVar[ReasoningBlocks | None] = contextv
 )
 
 
-@functools.cache
 def tls() -> ssl.SSLContext:
-    """httpx2's own TLS context, one for all clients: making it reads every CA
-    certificate, which costs more than a request."""
+    """httpx2's own TLS context, one for all clients until the CA certificates
+    change: making it reads them all, which costs more than a request."""
+    default = ssl.get_default_verify_paths()
+    places = (os.environ.get("SSL_CERT_FILE"), os.environ.get("SSL_CERT_DIR"), default.openssl_cafile, default.openssl_capath,
+              *httpcore2._ssl.CA_FILE_CANDIDATES)
+    return _tls(tuple((place, paths.file_stamp(place)) for place in places if place))
+
+
+@functools.lru_cache(maxsize=1)
+def _tls(_certificates: tuple[Any, ...]) -> ssl.SSLContext:
     return httpx2.create_ssl_context()
 
 
