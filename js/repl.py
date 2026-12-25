@@ -1351,10 +1351,16 @@ class Repl:
         turns = self.turns
         if turns.busy():
             return
-        typed = (await asyncio.to_thread(session_text.current, turns.cfg.session_file)).replayed()
+        if turns.cfg.session_file == Path(os.devnull):  # the history is all there is of the chat
+            wrote = [message for message in self.state.messages if M.user_wrote(message) is not None]
+            typed = list(range(-len(wrote), 0))
+            pick = functools.partial(session_picker.pick_unsaved, wrote)
+        else:
+            typed = (await asyncio.to_thread(session_text.current, turns.cfg.session_file)).replayed()
+            pick = functools.partial(session_picker.pick_message, turns.cfg.session_file, typed)
         if self.windows.on_screen() is not None or not typed:
             return
-        chosen = await asyncio.to_thread(session_picker.pick_message, turns.cfg.session_file, typed)
+        chosen = await asyncio.to_thread(pick)
         if chosen is None:
             return
         if turns.busy():

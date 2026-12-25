@@ -6,6 +6,8 @@ import asyncio
 import json
 import os
 import threading
+from dataclasses import replace
+from pathlib import Path
 
 import pytest
 from repl_driver import run_on_screen, thread_event, until
@@ -145,3 +147,23 @@ def test_quitting_does_not_end_what_another_window_runs_unasked(monkeypatch, tmp
     monkeypatch.setattr(picker, "ask", lambda title, about, answers: asked.append(about))
     monkeypatch.setattr(runtime.model_client, "stream_model_async", model)
     run_on_screen(monkeypatch, from_env(), script)
+
+
+def test_a_chat_that_is_not_saved_goes_back_to_the_message_picked(monkeypatch, tmp_path):
+    async def model(**kwargs):
+        return reply(text="done")
+
+    async def script(live):
+        for line in ("one", "two", "three"):
+            await live.enter(line)
+        await live.session._on_rewind()
+        await live.idle()
+        assert live.app.current_buffer.text == "two"
+        live.app.current_buffer.reset()
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(picker, "ask", lambda title, about, answers: answers.index("two"))
+    monkeypatch.setattr(runtime.model_client, "stream_model_async", model)
+    state = run_on_screen(monkeypatch, replace(from_env(), session_file=Path(os.devnull)), script)
+    assert [m["content"] for m in state.messages] == ["one", "done"]
