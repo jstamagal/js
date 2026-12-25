@@ -86,13 +86,19 @@ def test_a_makers_own_api_is_asked_only_when_the_chat_runs_on_it():
     assert _models("cpa/x", "sonnet") == ["cpa/x"]
     assert _models("sonnet", MODEL="anthropic/x") == ["anthropic/claude-sonnet-5-6"]
     assert _route("sonnet").provider_id == "anthropic"
-    # Nor does the main chat's role, once its first model has run elsewhere.
+    # Nor does the main chat's role, on nothing yet or once its first model has run elsewhere.
+    for choices in (["sonnet"], ["claude-sonnet >= 5"], ["cpa/x", "sonnet"], ["anthropic/x", "sonnet"]):
+        assert [at for at in _models(*choices, MODEL=None) if "sonnet" in at] == []
     for first, then in (("haiku", "sonnet"), (HAIKU, "claude-sonnet >= 5")):
         table = {"default": {"model": first, "fallback": [then]}}
         asks = [routing.Ask("config", model="default", roles=table)]
         route = routing.resolve(asks)
         assert route.provider_id == "cpa"
         assert routing.after_failure(asks, route.pick, RuntimeError("no")) is None
+    # The only login there is was meant.
+    for name in ("cpa", "mine"):
+        logins.remove_login(name)
+    assert _models("sonnet", MODEL=None) == _models("claude-sonnet >= 5", MODEL=None) == ["anthropic/claude-sonnet-5-6"]
 
 
 def test_a_title_that_keeps_failing_is_not_asked_for_every_turn(monkeypatch, tmp_path):

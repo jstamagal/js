@@ -340,8 +340,10 @@ def families(models: Sequence[str]) -> dict[str, tuple[str, str]]:
 _BILLED_HOSTS = {"anthropic": "api.anthropic.com", "openai": "api.openai.com"}
 
 
-def _billed() -> set[str]:
-    """The logins that go straight to a maker's own API."""
+def billed(login: str | None) -> set[str]:
+    """The logins that go straight to a maker's own API, where no role goes by
+    itself: but for ``login``, the one the chat runs on, and with none (None)
+    for a login that is the only one there is."""
     from urllib.parse import urlsplit
 
     from . import logins
@@ -349,20 +351,20 @@ def _billed() -> set[str]:
     saved = logins.load_logins()
     return {name for name in {*saved, *_BILLED_HOSTS}
             if (urlsplit(saved[name].provider_base_url or "").hostname if name in saved and saved[name].provider_base_url
-                else _BILLED_HOSTS.get(name)) in _BILLED_HOSTS.values()}
+                else _BILLED_HOSTS.get(name)) in _BILLED_HOSTS.values()
+            } - {login} - (saved.keys() if login is None and len(saved) == 1 else set())
 
 
 def _by_login(models: Sequence[str], login: str | None, *, typed: bool = False) -> list[list[str]]:
     """``models`` of ``login``, the one the chat runs on ("": a URL of its own),
     then of the other logins. A maker's own API, which bills by the token, comes
-    last, and only for a name somebody ``typed`` or a chat that runs on nothing
-    yet (None): no role goes there by itself."""
-    billed = _billed() - {login}
+    last, and only for a name somebody ``typed`` (`billed`)."""
+    paid = billed(login)
     groups: list[list[str]] = [[], [], []]
     for model in models:
         at = model.partition("/")[0]
-        groups[0 if at == login else 2 if at in billed else 1].append(model)
-    return groups if typed or login is None else groups[:2]
+        groups[0 if at == login else 2 if at in paid else 1].append(model)
+    return groups if typed else groups[:2]
 
 
 def model_of(entry: str, login: str | None = None) -> str | None:

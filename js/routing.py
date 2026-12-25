@@ -330,15 +330,14 @@ def _step(at: _Point, ask: Ask, lookup: _Lookup, sources: Mapping[str, str]) -> 
     ways += [(entry, changed(ask, model=entry, here=False)) for entry in models if entry != lead]
     effort, passed = written.effort if written is not None else None, []
     for entry, asked in ways:
-        to, why = _entry(at, asked, login, lookup, sources)
-        if (failed := model_roles.why_failed(role, entry)) is not None:
-            if to is not None and login is None:
-                login = to.provider_id  # the chat ran there: it is no longer on nothing
-        elif to is not None:
-            if lead and entry != lead and providers.qualified_model_id(to.provider_id, to.model) == lead:
-                continue
-            return changed(to, pick=model_roles.Pick(role, entry, effort, tuple(passed)))
-        passed.append((entry, failed or why))
+        why = model_roles.why_failed(role, entry)
+        if why is None:
+            to, why = _entry(at, asked, login, lookup, sources)
+            if to is not None:
+                if lead and entry != lead and providers.qualified_model_id(to.provider_id, to.model) == lead:
+                    continue
+                return changed(to, pick=model_roles.Pick(role, entry, effort, tuple(passed)))
+        passed.append((entry, why))
     at = _named(at, changed(ask, model=None), env, sources)
     if not passed and role == model_roles.DEFAULT and (provider := providers.get_provider(at.provider_id)) is not None:
         # PROVIDER with its own model variable (OLLAMA_MODEL) names a model too.
@@ -447,7 +446,8 @@ def _short_models(at: _Point, here: str | None, names: Sequence[str],
         return {name: model_roles.short_models(name, lists, here, typed=typed) for name in names}
 
     models = found()
-    missing = sorted({*_logins.load_logins(), *([] if here is None else [here])} - lists.keys())
+    missing = sorted({*_logins.load_logins(), *([] if here is None else [here])} - lists.keys()
+                     - (set() if typed else model_roles.billed(here)))
     if all(models.values()):
         missing = [provider_id for provider_id in missing if provider_id == here]
     if not fetch or not missing:
@@ -485,9 +485,12 @@ def _routed(provider_id: str | None, env: Mapping[str, str]) -> bool:
 
 
 def _first_login(models: Sequence[str], env: Mapping[str, str]) -> str | None:
-    """The first provider with a login that one of ``models`` names."""
+    """The first provider with a login that one of ``models`` names, but for
+    those where no role goes by itself (`model_roles.billed`)."""
+    paid = model_roles.billed(None)
     for model in models:
-        if not model_roles.family_from(model) and _routed(named := providers.parse_model_prefix(model)[0], env):
+        named = None if model_roles.family_from(model) else providers.parse_model_prefix(model)[0]
+        if named not in paid and _routed(named, env):
             return named
     return None
 

@@ -290,10 +290,11 @@ the model's name without its version and date: `gpt-6.1-terra` is `gpt-terra`,
 `claude-haiku-4-5-20251001` is `claude-haiku` 4.5. It stands for the newest one
 among the models `js --list-models` prints, read from the cached lists: nothing is
 fetched for it. The login your chat runs on comes first, then your other logins.
-A maker's own API (api.anthropic.com, api.openai.com) bills by the token: a
-family or a short name in a role goes there only when your chat runs on it, or
-when the chat is on nothing yet and no other login has the model. Of one version the fewest `/` in the name goes first,
-`free` routes last, then by name.
+A maker's own API (api.anthropic.com, api.openai.com) bills by the token: a role
+goes there only when its entry names that login (`anthropic/…`), when your chat runs
+on it, or when it is the only login you have, also while your other logins cannot be
+reached. Of one version the fewest `/` in the name goes first, `free` routes last,
+then by name.
 
 **The next entry is used** when the one before has no login here or is on no
 login's list, and when its request fails for good: at once for an error a retry
