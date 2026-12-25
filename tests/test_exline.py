@@ -84,11 +84,13 @@ def test_ex_file_operations_include_collapsed_paste_content(tmp_path, monkeypatc
     assert content.removesuffix("\n") == f"review {pasted}"
 
 
-def test_an_external_edit_leaves_labels_a_paste_quotes_as_text(monkeypatch):
+def test_an_external_edit_leaves_labels_that_are_typed_or_quoted_as_text(monkeypatch):
     monkeypatch.setattr(pastes, "_kept", [])
+    image = pastes.keep_image(b"png")
+    typed = f"{image} is not the typed {pastes.shown(image)}\n"
     other = pastes.shown(pastes.keep("other pasted content", 10))
     pasted = f"quoted label: {other}\n" + "row\n" * 12 + "last row"
-    editor = FakeEditor(pastes.keep(pasted, 10))
+    editor = FakeEditor(typed + pastes.keep(pasted, 10))
 
     async def unchanged(argv):
         return 0
@@ -96,7 +98,7 @@ def test_an_external_edit_leaves_labels_a_paste_quotes_as_text(monkeypatch):
     monkeypatch.setattr(editor, "run", unchanged)
     asyncio.run(exline.edit_buffer(editor, ["unused"]))
 
-    assert pastes.expand(editor.text) == pasted
+    assert pastes.expand(editor.text) == typed + pasted
 
 
 def test_x_sends_the_buffer():
@@ -266,9 +268,9 @@ def test_bare_n_opens_the_notes_file_in_the_editor(tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", os.environ["PATH"])
     _program(tmp_path, "fakeed", "p.write_text(p.read_text() + 'typed in the notes buffer\\n')")
     monkeypatch.setenv("VISUAL", "fakeed")
-    exline.append_note("first")
     editor = FakeEditor("the message")
 
+    _run("n first", editor)
     _run("n", editor)
 
     notes = (paths.notes_dir() / exline.NOTES_FILE).read_text(encoding="utf-8")
