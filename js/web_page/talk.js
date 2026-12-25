@@ -546,13 +546,13 @@ function hunks(d, key, cwd, named) {
   }
   return out;
 }
-export const lines = (part) =>
+export const lines = (part, whole) =>
   el(
     'ol',
     null,
     ...part.map(({ sign: s, text }) => {
       if (s === '@') return el('li', { className: 'at' }, el('span', null, text));
-      const t = text.length > 2000 ? text.slice(0, 2000) + ` … ${text.length - 2000} more characters` : text,
+      const t = text.length > 2000 && !whole ? text.slice(0, 2000) + ` … ${text.length - 2000} more characters` : text,
         pad = t.match(/^\s*/)[0];
       return el(
         'li',

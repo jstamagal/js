@@ -1019,9 +1019,33 @@ function drawAsks(list) {
     return;
   }
   const a = list[0], k = a.call, c = a.c, top = rootOf(c), since = performance.now();
-  fill(asks.lastChild, String(a.id) + list.length + titleOf(top), () => {
-    const what = k.input?.command || k.title || k.name || '',
-      path = k.diffs[0]?.path || k.input?.file_path || k.input?.path;
+  fill(asks.lastChild, [a.id, list.length, titleOf(top), a.whole].join(), () => {
+    const input = k.input ?? {}, made = k.diffs.length, gone = [], near = (p) => short(String(p), top.cwd);
+    const what = String(made ? near(k.diffs[0].path) : input.command || k.title || k.name || '');
+    const upTo = (max, all, unit) => {
+      if (a.whole || all.length <= max) return all;
+      gone.push(`${(all.length - max).toLocaleString('en')} more ${unit}`);
+      return all.slice(0, max);
+    };
+    const said = upTo(20000, plain(what), 'characters'),
+      diffs = upTo(20, k.diffs, 'changes').map((d) => upTo(400, change(d).lines, 'lines')),
+      other = k.kind === 'other' || !k.kind,
+      // what the call holds beside what stands above
+      rest = other
+        ? []
+        : Object.keys(input).filter((name) =>
+          made
+            ? !['file_path', 'path', 'content', 'old_string', 'new_string'].includes(name) &&
+              !(name === 'edits' && input.edits.length === made && input.edits.every((e) => !e.replace_all))
+            : name === 'command'
+            ? what !== input.command
+            : ![input[name], near(input[name]), home(String(input[name]))].some((v) => what.endsWith(' ' + v))
+        ),
+      raw = other || a.whole && rest.length ? upTo(20000, plain(JSON.stringify(input, null, 1)), 'characters') : '';
+    if (!a.whole) {
+      if (diffs.flat().some((l) => l.text.length > 2000)) gone.push('the end of long lines');
+      gone.push(...rest.map(plain));
+    }
     return [
       el('h3', null, QUESTION[k.kind] || `use ${k.name || 'this tool'}?`),
       el(
@@ -1036,18 +1060,23 @@ function drawAsks(list) {
       el(
         'div',
         { className: 'what roll', tabIndex: 0 },
-        el('pre', null, plain(k.diffs.length ? short(path, top.cwd) : what).slice(0, 20000)),
-        ...k.diffs.slice(0, 20).map((d) =>
-          el(
-            'div',
-            { className: 'diff' },
-            lines(change(d).lines.slice(0, 400).map((l) => ({ ...l, text: plain(l.text) }))),
-          )
+        el('pre', null, said),
+        ...diffs.map((d) =>
+          el('div', { className: 'diff' }, lines(d.map((l) => ({ ...l, text: plain(l.text) })), a.whole))
         ),
-        k.kind === 'other' || !k.kind
-          ? el('pre', null, plain(JSON.stringify(k.input ?? {}, null, 1)).slice(0, 20000))
-          : null,
+        raw ? el('pre', null, raw) : null,
       ),
+      gone.length
+        ? el(
+          'p',
+          { className: 'where' },
+          `not shown: ${gone.join(', ')} `,
+          b('show it all', () => {
+            a.whole = true;
+            paint();
+          }),
+        )
+        : null,
       el(
         'div',
         { className: 'acts' },

@@ -183,6 +183,36 @@ def test_words_js_did_not_take_stand_in_the_box_again(tmp_path, monkeypatch, bro
                 _release(other)
 
 
+def test_a_question_says_what_it_does_not_show(tmp_path, monkeypatch, browser):
+    calls = [
+        _call("shell", command="echo " + "a" * 30000 + " THE-END"), _call("shell", command="true", cwd="/THE-END"),
+        _call("patch", file_path="note", edits=[{"old_string": f"a{n}", "new_string": f"b{n}"} for n in range(30)]
+              + [{"old_string": "c", "new_string": "THE-END"}]),
+        _call("write", file_path="note", content="a\n" * 900 + "THE-END"),
+        _call("write", file_path="note", content="a" * 9000 + "THE-END"),
+        _call("write", file_path="note", content="a" * 3_000_000 + "THE-END"),
+    ]
+    with model_server(_script(*calls, ({"content": "Done."}, "stop"))) as (base_url, _requests):
+        workspace = _workspace(tmp_path, monkeypatch, base_url, "'*:eager'")
+        with _web(workspace, monkeypatch) as (_, page):
+            tab = browser.new_page()
+            tab.goto(page.base)
+            box = tab.locator("textarea[aria-label=Message]")
+            box.fill("hello")
+            box.press("Enter")
+            for _ in calls:
+                asks = tab.locator("section", has=tab.get_by_role("button", name="allow once"))
+                every = asks.get_by_role("button", name="show it all")
+                every.wait_for()
+                assert "THE-END" not in asks.inner_text()
+                every.click()
+                every.wait_for(state="detached")
+                assert "THE-END" in asks.inner_text()
+                tab.wait_for_timeout(400)  # a click right after the question came is not taken for an answer
+                asks.get_by_role("button", name="reject").click()
+            tab.get_by_text("Done.", exact=True).wait_for()
+
+
 def test_hostile_text_stays_text(tmp_path, monkeypatch, browser):
     replies = _script(({"content": f"# {HOSTILE}\n\n{HOSTILE}\n\n- {HOSTILE}\n\n|a|\n|-|\n|{HOSTILE}|\n\n```html\n{HOSTILE}\n```\n"}, "stop"))
     with model_server(replies) as (base_url, _requests):
