@@ -105,7 +105,7 @@ real JSON, so a list or an object is written across lines as it reads:
     "paths": {
       "JAIL_BIND": [
         "~/.gitconfig",
-        "~/.cache/uv:rw"
+        "~/.cache/uv:copy"
       ]
     }
   },
@@ -218,7 +218,7 @@ Under `js -C DIR`, `JAIL_HIDE` paths (by default `~/.js`, `~/.ssh`, `~/.gnupg`,
 `~/.netrc`, `~/.aws`, `~/.config/gh`) are empty in the jail. The `~/.js`
 entry also covers the selected profile; an explicit replacement or empty list
 controls the hide rules. These paths stay hidden whatever DIR and
-`JAIL_BIND` show, and `js -C` refuses a DIR inside one. A hidden path created on the host while a long-running jailed
+`JAIL_BIND` show and whatever a command renames around them, and `js -C` refuses a DIR inside one. A hidden path created on the host while a long-running jailed
 command (kernel or terminal session) is already running can be visible to that
 command until it ends; file tools refuse it by name throughout.
 

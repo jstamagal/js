@@ -820,9 +820,9 @@
     },
     "JAIL_BIND": {
       "label": "Extra Visible Paths",
-      "help": "Read-only unless you add :rw.",
+      "help": "Read-only unless you add :rw or :copy.",
       "example": "[\"~/.cache/pip:rw\", \"/srv/models\"]",
-      "details": "When js runs with -C DIR (tools locked inside DIR), more paths that commands may still see, at their real location. A JSON list of absolute or ~ paths, read-only unless you add :rw. Missing paths are skipped. Unix sockets inside a listed folder stay blocked unless the entry names that socket itself.",
+      "details": "When js runs with -C DIR (tools locked inside DIR), more paths that commands may still see, at their real location. A JSON list of absolute or ~ paths, read-only unless you add :rw. With :copy a command can write there, but only until it ends. Missing paths are skipped. Unix sockets inside a listed folder stay blocked unless the entry names that socket itself.",
       "when": "new_agents"
     },
     "JAIL_HIDE": {

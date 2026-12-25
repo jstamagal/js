@@ -51,7 +51,7 @@ blocked.
 | `/cancel [id \| queued]` | Cancel the turn, a job or a task by its handle; `queued` drops the queued and steering lines and leaves the turn running, also from an alias or an `on` handler. |
 | `/window …` | ircII window ops (`list new agent kill kill_finished closed reopen hide show swap goto next previous back up name size keys help …`), each its whole word. |
 | `/demo [group]...` | A window drawing one of everything js shows, in the theme in force; `/set` and `/fset` redraw it, `q` closes it. |
-| `/cd [dir]`, `/jail add PATH[:rw]`, `/jail drop PATH` | Working dir; jail binds (`-C` only). |
+| `/cd [dir]`, `/jail add PATH[:rw|:copy]`, `/jail drop PATH` | Working dir; jail binds (`-C` only). |
 | `/quit [note]` | Quit; the note joins the last user message. |
 
 Commands that run without the REPL (so they work as `on` handlers in `-p`,

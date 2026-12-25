@@ -278,7 +278,7 @@ REPL commands:
 /stats                         this run's summary box, the chat's tokens and cost by model, the messages in context
 /compact auto on|off           turn auto-compaction on or off
 /cd [dir]                      print or change the session's working directory
-/jail add <path>[:ro|:rw]      under -C, show a path in the jail (read-only, or :rw)
+/jail add <path>[:ro|:rw|:copy]  under -C, show a path in the jail (read-only by default)
 /jail drop <path>              under -C, stop showing a path added with /jail add
 /new                           leave this chat as it is and continue in a new one
 exit
@@ -1203,7 +1203,8 @@ see `<dir>`, and it puts the tools in a jail:
   are directories private to this js process, shared by its commands and
   removed when it exits. The network stays on. The command gets all of js's
   environment, provider keys included; with `PARANOID_MODE on` it gets only
-  the names in `SHELL_ENV_KEEP`. `JAIL_ENV` applies on top with
+  the names in `SHELL_ENV_KEEP`. What a command leaves running, `setsid` or
+  not, ends when js exits. `JAIL_ENV` applies on top with
   `PARANOID_MODE off`; with it on, `JAIL_ENV` adds nothing.
 - No jailed command reaches a host daemon that would act for it outside the
   jail. Each runs in a Landlock domain (Landlock ABI 9 or later; without it
@@ -1250,9 +1251,13 @@ see `<dir>`, and it puts the tools in a jail:
   from it. A `.env` above `<dir>` and `~/.js/etc/auth/.env` fill js's
   environment as before.
 - The `JAIL_BIND` setting shows more paths: a JSON list of `"path"`
-  (read-only) or `"path:rw"` entries. The default binds `~/.gitconfig`,
-  `~/.config/git`, `~/.local/share/uv` and `~/.cache/uv:rw`, so git and uv
-  work in the jail. Tools installed as symlinks into another tree (Homebrew,
+  (read-only), `"path:rw"` or `"path:copy"` entries. In a `:copy` one a
+  command can write, but what it writes is gone when it ends and your files
+  stay as they are. The default binds `~/.gitconfig`, `~/.config/git`,
+  `~/.local/share/uv` and `~/.cache/uv:copy`, so git and uv work in the jail
+  and nothing in it changes the packages other programs install. An entry
+  that goes through a link inside `<dir>` is skipped: name what the link
+  leads to. Tools installed as symlinks into another tree (Homebrew,
   `uv tool`) need that tree bound: `set JAIL_BIND [..., "/home/linuxbrew"]`.
 - The `JAIL_HIDE` setting lists paths that are always empty in the jail,
   whatever DIR and `JAIL_BIND` show, and that the file tools refuse. The

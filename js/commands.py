@@ -137,7 +137,7 @@ COMMANDS: dict[str, Command] = {
                       shell="commit_cli", starts_run=True, of_chat=True),
     "exec": Command("exec <command>", msgs.CMD_EXEC, msgs.HELP_GROUP_FILES,
                     repl="repl_hook_commands._cmd_exec", why=msgs.WHY_REPL, complete="path", stands_alone=True),
-    "jail": Command("jail add <path>[:ro|:rw] | drop <path>", msgs.CMD_JAIL, msgs.HELP_GROUP_FILES,
+    "jail": Command("jail add <path>[:ro|:rw|:copy] | drop <path>", msgs.CMD_JAIL, msgs.HELP_GROUP_FILES,
                     repl="repl_workspace_commands._cmd_jail", why=msgs.WHY_JAIL, complete="path"),
     "acp": Command("acp [options]", msgs.COMMAND_ACP, msgs.HELP_GROUP_UPKEEP,
                    shell="acp_cli", why=msgs.WHY_ACP, starts_run=True),

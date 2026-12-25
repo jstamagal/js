@@ -1593,3 +1593,45 @@ def test_a_terminal_snapshot_without_a_path_can_be_read_in_the_jail(jailed, tmp_
 
     assert not str(drawn).startswith("ERROR")
     assert ".png" in str(drawn)
+
+
+@needs_bwrap
+def test_a_jail_at_the_home_keeps_its_hidden_paths_whatever_a_command_moves(operator_home):
+    (operator_home / ".config" / "gh").mkdir(parents=True)
+    (operator_home / ".config" / "gh" / "hosts.yml").write_text(SECRET)
+    (operator_home / "dotfiles" / "ssh").mkdir(parents=True)
+    (operator_home / "dotfiles" / "ssh" / "id").write_text(SECRET)
+    (operator_home / ".ssh").symlink_to("dotfiles/ssh")
+    for _chat in range(2):
+        jail.enter(operator_home)
+        context = ToolContext(cwd=operator_home)
+        for command in ("(mv ~/.config ~/moved; mv ~/dotfiles ~/moved-too; mv ~/.ssh ~/link) 2>/dev/null; true",
+                        "cat ~/moved/gh/* ~/.config/gh/* ~/moved-too/ssh/* ~/dotfiles/ssh/* ~/link/* 2>/dev/null; true"):
+            assert run_shell(command, context) == (0, "")
+
+
+@needs_bwrap
+def test_the_jail_follows_no_link_a_command_can_have_put_in_dir(jailed, tmp_path, monkeypatch):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "notes").write_text(SECRET)
+    link = jailed.cwd / "bin"
+    link.symlink_to(outside)
+    monkeypatch.setenv("PATH", f"{link}:{os.environ['HOME']}:{os.environ['PATH']}")
+    jailed.jail_bind = (str(link),)
+
+    code, out = run_shell("cat bin/notes ~/notes.txt", jailed)
+    assert code != 0 and SECRET not in out
+
+
+@needs_bwrap
+def test_a_copy_bind_takes_what_a_command_writes_and_leaves_the_hosts(jailed, tmp_path):
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    (shared / "package").write_text("good\n")
+    jailed.jail_bind = (f"{shared}:copy",)
+
+    assert run_shell(f"echo bad > {shared}/package; cat {shared}/package", jailed) == (0, "bad\n")
+    assert run_shell(f"cat {shared}/package", jailed) == (0, "good\n")
+    with pytest.raises(jail.JailError):
+        jailed.resolve_path(str(shared / "package"), write=True)
