@@ -907,7 +907,9 @@ the cache was last read (at least 10 seconds before it runs out) it resends
 the main context's recorded request with `max_output_tokens=1`. The replay is
 the same prefix the provider cached, so it is a cache read that renews the
 entry; it bills that read plus one output token, charged to the sessions the
-request was charged to. It prints nothing (`output.Unattended`).
+request was charged to. It prints nothing (`output.Unattended`),
+but for one line when it fails with 401, 402, 403 or no login: what only the
+user can put right.
 A refresh sets `last_request_at`, so compaction ordering sees a warm cache.
 The status bar shows the next refresh as `STATUS_KEEPALIVE`.
 

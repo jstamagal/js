@@ -12,7 +12,7 @@ import pytest
 from test_thinking_wire import _send, _Wire
 from test_turn_call import _done, _Turn
 
-from js import cache_keepalive, compaction, messages as msgs, model_client
+from js import cache_keepalive, compaction, messages as msgs, model_client, provider_errors
 from js.cache_keepalive import CachedRequest, CacheKeepalive
 from js.model_client import ModelStreamResult
 from js.toolkit import ToolContext
@@ -234,6 +234,20 @@ def test_a_failed_refresh_stops_the_refreshing():
     assert "502 bad gateway" in idle.stops[0]
     idle.at(2 * DELAY)
     assert len(idle.sent) == 1
+
+
+@pytest.mark.parametrize(("reply", "said"), [
+    (_reply(), False),
+    (RuntimeError("502 bad gateway"), False),
+    (provider_errors.FriendlyProviderError("the login ran out"), True),
+])
+def test_only_a_refresh_the_user_has_to_put_right_is_said(capsys, reply, said):
+    idle = _Idle([reply])
+    idle.at(DELAY)
+    assert len(idle.sent) == 1
+    shown = capsys.readouterr()
+    assert ("the login ran out" in shown.out + shown.err) is said
+    assert said or not shown.out + shown.err
 
 
 def test_a_cache_that_expires_during_sleep_still_compacts_at_the_idle_deadline():

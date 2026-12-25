@@ -2836,6 +2836,8 @@ COMPACTING_ROLE = Message("Compacting", banner=False)
 # The idle cache keepalive (js/cache_keepalive.py): the role its refreshes
 # go out under and why it stops, for the trace.
 KEEPALIVE_ROLE = Message("Cache keepalive", banner=False)
+# Said in the chat: a refresh that failed until the user does something about it.
+KEEPALIVE_FAILED = Message("cache: refresh failed: {error}")
 KEEPALIVE_WHY_IDLE = Message("idle {idle} after {refreshes} refreshes", banner=False)
 KEEPALIVE_WHY_EXPIRED = Message("the cache ran out {seconds}s after its last read, before a refresh went out", banner=False)
 KEEPALIVE_WHY_MISSED = Message("a refresh read {read} of {prompt} prompt tokens from the cache", banner=False)
