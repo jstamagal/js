@@ -1,4 +1,4 @@
-"""The Settings tab of `js auth login` (`js.login_tui`), and the per-login
+"""The Settings tab of `js --login` (`js.login_tui`), and the per-login
 defaults editor that works the same way.
 
 Every setting `/set` changes (`js.settings.REGISTRY`) and the /fset entries

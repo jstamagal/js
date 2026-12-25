@@ -182,7 +182,7 @@ fn in_flight(chat: &Path) -> bool {
     taken != 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::EWOULDBLOCK)
 }
 
-/// `js sessions --json`: every chat, newest file first, with what its
+/// `js --list-sessions --json`: every chat, newest file first, with what its
 /// last start record says (from the index summary) and whether it is live.
 pub fn list(home: &Path, summaries: &HashMap<String, Value>, resolved: &str) -> Value {
     let (root, _) = roots(home);

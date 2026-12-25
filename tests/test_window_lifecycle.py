@@ -640,18 +640,18 @@ def test_agents_open_tracks_the_conversation_through_renumber_close_and_reuse(mo
         await on_line("/window new")
         replacement = windows.view(2)
         assert windows.view() is replacement
-        await on_line(f"/jobs open {handle}")
+        await on_line(f"/agents open {handle}")
         assert windows.view() is worker.view
         await on_line("/window kill")
         assert windows.view() is replacement
-        await on_line(f"/jobs open {handle}")
+        await on_line(f"/agents open {handle}")
         assert windows.view() is replacement
         await on_line(f"/window reopen {handle}")
         assert windows.view() is worker.view
         await on_line("/agent subagents/helper")
         await _until(lambda: worker.agent == "subagents/helper" and not worker.busy())
         await on_line("/window 1")
-        await on_line(f"/jobs open {handle}")
+        await on_line(f"/agents open {handle}")
         assert windows.view() is worker.view
 
     monkeypatch.setenv("JS_WINDOW_CLOSE", "never")

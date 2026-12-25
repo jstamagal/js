@@ -106,7 +106,7 @@ modifier is one of:
 A bare `NAME` is `NAME:eager`. This is js's one grammar for a list of tools,
 parsed in one place (`js/toolkit/policy.py`): agent.yaml, tools.yaml tags,
 `models:` and `TOOL_PROFILES`, and the one-line lists of `js --tools`,
-`js agents new -t` and `/tools session`, where entries are separated by commas,
+`js init agent -t` and `/tools session`, where entries are separated by commas,
 spaces or both. `js --tools "*:ban, jev"` replaces the agent's list with that
 one for the run.
 

@@ -164,10 +164,10 @@ def test_list_agents_shows_a_description_in_text_and_json(tmp_path, monkeypatch,
     (agent / "agent.yaml").write_text("description: Reviews a diff.\n", encoding="utf-8")
     (agent / "01-prompt.md").write_text("PROMPT\n", encoding="utf-8")
 
-    assert cli.main(["agents"]) == 0
+    assert cli.main(["--list-agents"]) == 0
     listed = capsys.readouterr().out
     assert "reviewer" in listed and "Reviews a diff." in listed
-    assert cli.main(["agents", "--json"]) == 0
+    assert cli.main(["--list-agents", "--json"]) == 0
     entry = next(e for e in json.loads(capsys.readouterr().out)["agents"] if e["name"] == "reviewer")
     assert entry["description"] == "Reviews a diff."
 

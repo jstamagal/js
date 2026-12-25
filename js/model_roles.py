@@ -11,7 +11,7 @@ MODEL_ROLES setting holds them; js ships it empty:
 
 An entry, main or fallback, is a model as `-m` takes it (`provider/model`), a
 family with its lowest version (`gpt-luna >= 6`): the newest one that
-`js models` prints from its cached lists (`model_of`), or a short name.
+`js --list-models` prints from its cached lists (`model_of`), or a short name.
 
 A short name (`opus`, `glm flash`) is the newest model of the families
 SHORT_NAMES gives it, wherever a model is written. It is no role: it borrows
@@ -77,7 +77,7 @@ ROLES: tuple[Role, ...] = (
     Role(DEFAULT, "the main model", (), wired=True),
     Role("tiny", "the smallest jobs: chat titles", ("smol",), wired=True),
     Role("smol", "small cheap jobs: summaries", ()),
-    Role("commit", "js commit", ("smol", DEFAULT), wired=True),
+    Role("commit", "js --commit", ("smol", DEFAULT), wired=True),
     Role("vision", "sees images when the main model cannot"),
     Role("fast", "quick answers where speed beats depth"),
     Role("slow", "the hardest thinking, when time is no object"),
@@ -299,7 +299,7 @@ def cached_lists(provider_id: str | None = None) -> dict[str, list[str]]:
 
 
 def listed(provider_id: str | None = None) -> list[str]:
-    """The `provider/model` lines `js models` prints for a run on
+    """The `provider/model` lines `js --list-models` prints for a run on
     ``provider_id``, from the cached lists alone."""
     return [f"{pid}/{model}" for pid, models in cached_lists(provider_id).items() for model in models]
 
