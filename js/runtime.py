@@ -41,6 +41,7 @@ from . import (
     result_caps,
     retry,
     routing,
+    run_cap,
     session_store,
     settings as _settings,
     skills,
@@ -56,6 +57,7 @@ from . import (
 )
 from .config import Config, vision_enabled_for_model
 from .sampling import Sampling
+from .text_bytes import byte_size
 from .toolkit import policy as tool_policy
 from .toolkit.core import ToolContext
 from .toolkit.registry import ToolRegistry, registry_for_roots, stock_registry
@@ -442,6 +444,11 @@ async def _record_tool_results(pending_calls: list[tool_calls.PendingToolCall], 
             getattr(cfg, "max_tool_results_per_turn_bytes", 0),
             context=context,
         )
+        if run_cap.leg is not None:
+            from . import prompt_limit
+
+            room = prompt_limit.results_bytes(run_cap.leg, map(tool_result_messages.provider_text, capped))
+            capped = result_caps.cap_batch_results(capped, room, context=context, limit_name="--leg")
         reconciled: list[tuple[tool_calls.PendingToolCall, dict, Any]] = []
         for (pc, args, _whole), new_result in zip(dispatch_records, capped, strict=True):
             name = tool_calls.canonical_tool_call_name(pc.name, registry)
@@ -459,6 +466,15 @@ async def _record_tool_results(pending_calls: list[tool_calls.PendingToolCall], 
             record = tool_result_messages.tool_result_record(pc.id, called_as.get(pc.id, name),
                                                              result_value)
             records.append(message_times.note_time(record, progress.finished.get(pc.id)))
+        cap = run_cap.active()
+        if records and cap is not None and cap.ran_out is None:
+            from .toolkit import subagents
+
+            # Its last call, and the results at a token for two bytes; the others running take as much each.
+            step = (context.last_prompt_tokens - context.last_cached_tokens + context.last_output_tokens
+                    + sum(byte_size(record["content"]) for record in records) // 2)
+            told = cap.told(context.task_owner, step * max(1, subagents.running_count()))
+            records[-1]["content"] = f"{records[-1]['content']}\n\n{told}"
         # One append for the batch: its media follow all of its tool messages.
         convo.append(*records)
         for pc, _args, result_value in dispatch_records:

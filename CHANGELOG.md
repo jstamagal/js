@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- **`--leg 100k` is the largest prompt a request may have**, those of subagents, compactions and titles included. Near it the chat is compacted and the work goes on, so a long job can run on a model that is cheap only up to a size.
+- **The agent sees its `--cap`.** It reads what is left after each step, and once that it should come to an end when the cap is nearly spent. The rest of `--cap` is as it was.
 - **A key for a server you set goes to no other.** With no `PROVIDER` and no `BASE_URL` set, an `API_KEY` or `JS_API_KEY` still goes along with whichever model you name.
   - A project whose settings or `.env` name another provider or address than your home gets that one, with its own key. Before, js could go on to the home's provider, or send one server's key to the other.
   - `-u URL`, `/set BASE_URL` and a changed address do not get a login's key, unless the address is on that login's own server, nor an `API_KEY` meant for another one. `JS_API_KEY=x js -u URL` still sends `x` there.

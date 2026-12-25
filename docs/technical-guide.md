@@ -130,7 +130,8 @@ persists each completed turn.
 | `js/compaction_summary.py` | the summary request: the last request replayed with the instructions appended (`replay_messages`), else the conversation as a plain-text transcript; the prompt, the call |
 | `js/compaction_attempt.py` | one compaction attempt (`attempt`): its notices (`notice`) and its record in the chat's `session.jsonl` |
 | `js/usage.py` | per-session token and cost totals, the `usage` records, the meter a turn charges its calls to |
-| `js/run_cap.py` | `--cap`: the run's time and token budget, what each call spends of it, the stop it takes at zero, exit 124 |
+| `js/run_cap.py` | `--cap`: the run's time and token budget, what each call spends of it, what the agent reads of it, the stop it takes at zero, exit 124; the run's `--leg` |
+| `js/prompt_limit.py` | `--leg`: each request counted before it goes out, and refused as one too long for the model when it can be over the limit |
 | `js/session_summary.py` | the run's summary from the chat's records, subagents' included: the box `/stats` and the REPL's exit print, the `-:-` lines of `js -p --debug` |
 | `js/headless.py` | `js -p --json-stream`: typed runtime events as JSON Lines (docs/headless-json.md); `json_run` wraps a run so stdout ends with its result |
 | `js/messages.py` | every string the operator reads, as named entries; the banner slot; each entry's default format |
