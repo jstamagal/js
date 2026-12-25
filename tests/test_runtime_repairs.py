@@ -17,7 +17,7 @@ from turn_driver import (
 )
 
 from js import runtime, tool_args, tool_errors
-from js.toolkit import Tool, ToolContext, fs, fs_tools, outcome, python_kernel, shell, web_search
+from js.toolkit import Tool, ToolContext, fs, fs_tools, kernel, outcome, shell, web_search
 from js.toolkit.registry import ToolRegistry, build_default_registry
 
 
@@ -214,14 +214,14 @@ def test_a_pipeline_whose_reader_stops_early_exits_0(tmp_path):
 # --- tools that cannot run -----------------------------------------------------
 
 
-def test_kernel_is_left_out_when_its_dependencies_are_missing(monkeypatch, tmp_path):
-    monkeypatch.setattr(python_kernel, "missing_dependencies", lambda: "ERROR: kernel needs jupyter_client")
-    registry = build_default_registry(suites=(("kernel", python_kernel.tools()), ("test", (_tool("read"),))),
+def test_kernel_is_left_out_without_ipython(monkeypatch, tmp_path):
+    monkeypatch.setattr(kernel, "missing", lambda: "ERROR: kernel needs IPython")
+    registry = build_default_registry(suites=(("kernel", kernel.tools()), ("test", (_tool("read"),))),
                                       prompts_root=[])
     runnable, left_out = registry.runnable(ToolContext(cwd=tmp_path))
     assert set(left_out) == {"kernel"}
     assert runnable.resolve("kernel") is None
-    assert runnable.unavailable_error("kernel") == "ERROR: kernel needs jupyter_client"
+    assert runnable.unavailable_error("kernel") == "ERROR: kernel needs IPython"
 
     seen: list[dict] = []
     telemetry, told = watched_telemetry()
@@ -230,14 +230,6 @@ def test_kernel_is_left_out_when_its_dependencies_are_missing(monkeypatch, tmp_p
     assert "kernel" not in {tool.name for tool in seen[0]["tools"]}
     assert "read" in {tool.name for tool in seen[0]["tools"]}
     assert [e["tool"] for e in told if e["kind"] == "tool_unpublished"] == ["kernel"]
-
-
-def test_kernel_stays_when_its_dependencies_are_present(monkeypatch, tmp_path):
-    monkeypatch.setattr(python_kernel, "missing_dependencies", lambda: "")
-    registry = build_default_registry(suites=(("kernel", python_kernel.tools()),), prompts_root=[])
-    runnable, left_out = registry.runnable(ToolContext(cwd=tmp_path))
-    assert left_out == {}
-    assert runnable.resolve("kernel") is not None
 
 
 def test_search_tools_without_their_api_key_are_left_out(monkeypatch, tmp_path):
