@@ -111,6 +111,11 @@ class Telemetry:
     # shares the terminal's (`output.lock_of`).
     lock: Any = field(default=None, repr=False)
 
+    @property
+    def watched(self) -> bool:
+        """Whether an event the chat does not record (`_RECORDED_EVENTS`) reaches anybody."""
+        return self.event_observer is not None or self.trace_sink is not None
+
     def event(self, kind: str, **fields: Any) -> None:
         if self.event_observer is not None:
             self.event_observer(kind, fields)

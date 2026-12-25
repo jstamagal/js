@@ -16,6 +16,7 @@ from js import (
     history_record,
     model_client,
     result_caps,
+    runtime,
     setcmd,
     settings,
     tool_args,
@@ -1011,12 +1012,8 @@ def test_run_turn_sends_image_once_and_persists_dehydrated_stub(tmp_path, monkey
 
     cfg = config(tmp_path, model="vision-test-gemma4", max_output_tokens=64, max_tool_result_bytes=256 * 1024)
 
-    class _Tel:
-        def event(self, *args, **kwargs):
-            pass
-
     messages: list[dict] = [{"role": "user", "content": "what's in pixel.png?"}]
-    one_turn(cfg, "system", messages, _Tel())
+    one_turn(cfg, "system", messages, runtime.Telemetry())
 
     # After discovery, image bytes appear only in the follow-up to the read.
     assert len(call_messages) == 2
@@ -1057,14 +1054,10 @@ def test_parallel_image_reads_keep_tool_results_contiguous(tmp_path, monkeypatch
 
     cfg = config(tmp_path, model="vision-test-gemma4", max_output_tokens=64, max_tool_result_bytes=256 * 1024)
 
-    class _Tel:
-        def event(self, *args, **kwargs):
-            pass
-
     messages: list[dict] = [{"role": "user", "content": "what is in these images?"}]
     # after_loading runs the SDK's history check before the follow-up request:
     # a user FilePart between two tool results orphans the later ones.
-    one_turn(cfg, "system", messages, _Tel())
+    one_turn(cfg, "system", messages, runtime.Telemetry())
 
     assert len(call_messages) == 2
     followup = call_messages[1]
