@@ -124,15 +124,18 @@ def test_key_link_survives_store_edits_and_reports_each_failure_once(tmp_logins_
     assert row["provider_api_key_link"] == link and "provider_api_key" not in row
 
 
-def test_save_login_writes_private_file_mode(tmp_logins_dir):
-    logins.save_login(logins.Login(provider_id="openai", provider_api_key="sk-test"))
-    mode = logins.login_path().stat().st_mode & 0o777
-    assert mode == 0o600
+def test_the_login_store_is_closed_to_others_and_stays_a_link(tmp_logins_dir):
+    logins.save_login(logins.Login(provider_id="box", provider_api_key="old"))
+    link = logins.login_path()
+    assert link.stat().st_mode & 0o777 == 0o600
+    kept = link.rename(tmp_logins_dir / "kept.toml")
+    kept.chmod(0o644)
+    link.symlink_to(kept)
 
-def test_save_login_updates_existing(tmp_logins_dir):
-    logins.save_login(logins.Login(provider_id="x", provider_api_key="old"))
-    logins.save_login(logins.Login(provider_id="x", provider_api_key="new"))
-    assert logins.load_logins()["x"].provider_api_key == "new"
+    logins.save_login(logins.Login(provider_id="box", provider_api_key="new"))
+
+    assert link.is_symlink() and tomllib.loads(kept.read_text())["box"]["provider_api_key"] == "new"
+    assert kept.stat().st_mode & 0o777 == 0o600
 
 
 def test_login_effective_provider_id_round_trip(tmp_logins_dir):

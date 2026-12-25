@@ -70,23 +70,19 @@ def for_model(text: str, typed: str, values: dict) -> tuple[str | None, str | No
     # `/compact auto off` would hold for this worker, so for nothing.
     if verb in OFFERED and not (verb == "compact" and rest.split()[:1] == ["auto"]):
         return None, None
-    catalog = _catalog(Path.cwd(), values)
-    name = verb.removeprefix("$")
-    if verb != "skill" and verb not in repl_commands.COMMANDS:
-        if (expanded := prompt_commands.expand(text, prompt_commands.discover(Path.cwd()))) is not None:
-            return expanded, None
-        if catalog.get(name) is not None:
-            line = f"/skill {name} {rest}"
+    if verb != "skill":
+        if verb in repl_commands.COMMANDS:
+            offered = ", ".join(f"/{each}" for each in OFFERED)
+            return None, msgs.ACP_REPL_COMMAND.words(command=f"/{verb}", offered=offered)
+        name = verb.removeprefix("$")
+        if verb not in prompt_commands.discover(Path.cwd()) and _catalog(Path.cwd(), values).get(name) is not None:
+            text = f"/skill {name} {rest}"
     try:
-        if (expanded := skills.expand_user_invocation(catalog, line)) is not None:
-            return expanded, None
+        said = skills.user_message(text, settings.knob(values, "SKILLS_DISABLED") or ())
+        # `/etc/hosts is broken, use $NAME` is no command, and names a skill all the same.
+        return (_with_skills(text, typed, _catalog(Path.cwd(), values)) if said is text else said), None
     except skills.SkillInvocationError as exc:
         return None, msgs.of_error(exc)
-    if verb in repl_commands.COMMANDS:
-        offered = ", ".join(f"/{each}" for each in OFFERED)
-        return None, msgs.ACP_REPL_COMMAND.words(command=f"/{verb}", offered=offered)
-    # `/usr/bin/python is broken`: the model reads what no command is.
-    return text, None
 
 
 def _with_skills(text: str, typed: str, catalog: skills.SkillCatalog) -> str:

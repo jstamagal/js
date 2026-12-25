@@ -42,7 +42,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import atomic, fset, jsrc_line, messages as msgs, oslock, settings as _s
+from . import atomic, fset, jail, jsrc_line, messages as msgs, oslock, settings as _s
 from .text_bytes import elide
 
 FILE_NAME = "settings.json"
@@ -446,9 +446,13 @@ def locked(path: Path) -> Iterator[None]:
 
 def write_text(path: Path | str, text: str, *, mode: int | None = 0o600) -> None:
     """Replace the file at ``path``, through any link, with ``text`` in one
-    step, its mode kept; ``mode`` is a new file's (`atomic.write`)."""
-    path = Path(path).resolve(strict=False)
-    atomic.write(path, text.encode("utf-8"), mode=path.stat().st_mode & 0o7777 if path.exists() else mode)
+    step, its mode kept; ``mode`` is a new file's (`atomic.write`). A path of
+    the jail (`jail.JailPath`) is reached through no link: a jailed program
+    may have made it."""
+    if not isinstance(path, jail.JailPath):
+        path = Path(path).resolve(strict=False)
+    with jail.pinned(path) as at:
+        atomic.write(at, text.encode("utf-8"), mode=at.stat().st_mode & 0o7777 if at.exists() else mode)
 
 
 def update(path: Path, values: Mapping[str, Any]) -> bool:

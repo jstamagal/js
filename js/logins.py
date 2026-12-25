@@ -32,6 +32,7 @@ from . import (
     paths,
     providers,
     served_limits,
+    settings_file,
 )
 
 _CONFIG_DIR_OVERRIDE: Path | None = None
@@ -243,15 +244,11 @@ def _ensure_config_dir() -> None:
 
 
 def _write_logins_toml(data: dict[str, dict[str, Any]]) -> None:
-    """Write logins.toml atomically: temp file in the same dir, then rename.
-
-    The old O_TRUNC-in-place write left a window where a crash/Ctrl-C mid-dump
-    truncated the real file; os.replace() is atomic on the same filesystem so
-    readers only ever see the old file or the fully-written new one.
-    """
-    _ensure_config_dir()
+    """Replace logins.toml. It holds keys: a file made by hand is closed to others."""
     path = _logins_path()
-    atomic.write(path, tomli_w.dumps(data).encode("utf-8"), mode=0o600)
+    if path.exists():
+        path.chmod(0o600)
+    settings_file.write_text(path, tomli_w.dumps(data))
 
 
 _STR_FIELDS = (
@@ -470,34 +467,6 @@ def _save_into(store: _Store, login: Login) -> None:
     _write_logins_toml(_with_login(store, login))
 
 
-# What CLIProxyAPI's root route answers (its internal/api/server_routes.go).
-CLIPROXYAPI_ROOT_MESSAGE = "CLI Proxy API Server"
-
-
-def cliproxyapi_problem(base_url: str | None) -> str:
-    """"" when ``base_url`` (server root, or its /v1) is a CLIProxyAPI server,
-    by what its root GET / answers; else one line saying it is not and why."""
-    import urllib.request
-
-    root = (base_url or "").strip().rstrip("/").removesuffix("/v1")
-    if not root:
-        return "the login has no base URL, so it is not a CLIProxyAPI endpoint"
-    try:
-        with urllib.request.urlopen(root + "/", timeout=10) as resp:
-            answer = json.loads(resp.read())
-    except Exception as exc:  # noqa: BLE001 - whatever failed, it was not shown to be CLIProxyAPI
-        return f"{root} is not a CLIProxyAPI endpoint (GET / failed: {type(exc).__name__}: {exc})"
-    if not isinstance(answer, dict) or answer.get("message") != CLIPROXYAPI_ROOT_MESSAGE:
-        return f"{root} is not a CLIProxyAPI endpoint (GET / does not answer {CLIPROXYAPI_ROOT_MESSAGE!r})"
-    return ""
-
-
-def cpa_problem(login: Login) -> str:
-    """Why a login named cpa is not CLIProxyAPI; "" when it is, and for
-    every other login. It is saved all the same, with a warning."""
-    return cliproxyapi_problem(login.provider_base_url) if login.provider_id == "cpa" else ""
-
-
 def update_login(provider_id: str, update: Callable[[Login], Login]) -> Login | None:
     """Apply a config edit to the current login under the store lock."""
     with hold_login_lock():
@@ -670,9 +639,7 @@ def _write_model_cache_records(records: dict[str, dict[str, Any]]) -> None:
 
 
 def _write_raw_model_cache(payload: dict[str, Any]) -> None:
-    _ensure_config_dir()
-    path = _cache_path()
-    atomic.write(path, json.dumps(payload, indent=2).encode("utf-8"), mode=0o600)
+    atomic.write(_cache_path(), json.dumps(payload, indent=2).encode("utf-8"), mode=0o600)
 
 
 def load_model_cache() -> dict[str, list[str]]:

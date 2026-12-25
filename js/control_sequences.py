@@ -96,8 +96,8 @@ class StreamCleaner:
         return held if self._controls else _UNPRINTED.sub("", held)
 
 
-def clean(text: str) -> str:
+def clean(text: str, *, controls: bool = False) -> str:
     """Model and tool output as text, never as terminal control sequences
     (`StreamCleaner` over the whole text)."""
-    cleaner = StreamCleaner()
+    cleaner = StreamCleaner(controls=controls)
     return cleaner.feed(text) + cleaner.flush()

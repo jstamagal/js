@@ -733,7 +733,7 @@ def _split(stage: Stage) -> tuple[Any, list[dict]]:
             window.task = SimpleNamespace(done=lambda: False)
             window.started, window.task_text = now - 74, _LABELS[0]
             window.context = SimpleNamespace(turn_status=TurnStatus(tool="shell", tool_started=now - 14))
-            window.inbox.append("and the paper theme")
+            window.inbox.append(("and the paper theme",) * 2)
         elif state in ("finished", "failed"):
             # Ended as `finished` leaves it, without the closing WINDOW_CLOSE
             # would do off screen, so the list shows it.
@@ -967,7 +967,7 @@ class DemoWindow:
     def cancel(self) -> bool:
         return False
 
-    def send(self, text: str) -> None:
+    def send(self, text: str, _sent: str) -> None:
         """A line typed in the window, on the loop: `q` closes it; group
         names show those groups, drawn off the loop."""
         words = text.split()

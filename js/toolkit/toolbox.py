@@ -61,7 +61,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .. import jail as _jail, paths as _paths
+from .. import jail as _jail, paths as _paths, settings_file
 from . import kernel
 from .core import Tool, ToolContext, ToolOutput
 from .descriptions import load_description
@@ -228,7 +228,7 @@ def seed_examples(cwd: Path) -> list[str]:
         try:
             global_dir.mkdir(parents=True, exist_ok=True)
             if not target.exists():
-                target.write_text(path.read_text(encoding="utf-8"), encoding="utf-8")
+                settings_file.write_text(target, path.read_text(encoding="utf-8"), mode=None)
                 seeded.append(path.stem)
             with record.open("a", encoding="utf-8") as names:
                 names.write(path.stem + "\n")
@@ -404,7 +404,7 @@ def write_revision(
                     "date": when, "note": note})
     meta = {"name": name, "revision": revision, "history": history}
     try:
-        target.write_text(_render_header(meta) + "\n\n" + body + "\n", encoding="utf-8")
+        settings_file.write_text(target, _render_header(meta) + "\n\n" + body + "\n", mode=None)
     except OSError as exc:
         return f"ERROR: could not write {target}: {exc}"
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import difflib
 import os
 import re
@@ -98,10 +99,17 @@ class ToolRegistry:
         }
         return found.pop() if len(found) == 1 else ""
 
+    def grok_lookup(self, source: Any, model: str) -> web_search.GrokLookup | None:
+        """The lookup `runnable` waits for with ``source``, a Config or a
+        ToolContext, begun if it was not; None without grok_search or a model for it."""
+        if "grok_search" not in self.by_name or "grok_search" in model_policy.rules(model, source.model_policy).bans:
+            return None
+        return web_search.grok_lookup(source)
+
     def runnable(self, context: Any, model: str = "") -> tuple[ToolRegistry, dict[str, str]]:
         """This registry without the tools that cannot run for ``context``,
         and the ERROR line a call to each of them gets: the kernel without
-        IPython, a keyed search tool without its API key, a tool the
+        IPython, a search tool without its API key or its model, a tool the
         context's MODEL_POLICY bans for ``model``."""
         bans = model_policy.rules(model, getattr(context, "model_policy", None)).bans
         left_out: dict[str, str] = {}
@@ -110,12 +118,9 @@ class ToolRegistry:
                 left_out[tool.name] = (f"ERROR: {tool.name} is banned for model {model} by MODEL_POLICY, "
                                        "so it is not on this agent's tools.")
                 continue
-            if tool.handler is kernel.kernel and kernel.missing():
-                left_out[tool.name] = kernel.missing()
-                continue
-            setting = web_search.missing_api_key(tool.name, context)
-            if setting is not None:
-                left_out[tool.name] = f"ERROR: {tool.name} needs {setting}, which is not set, so it is not on this agent's tools."
+            problem = kernel.missing() if tool.handler is kernel.kernel else web_search.unavailable(tool.name, context)
+            if problem:
+                left_out[tool.name] = problem
         if not left_out and not bans:
             return self, left_out
         return replace(
@@ -125,6 +130,10 @@ class ToolRegistry:
             model_bans=bans,
             model=model,
         ), left_out
+
+    def runnable_tool(self, name: str, context: Any, model: str) -> Tool | None:
+        """The tool ``name`` when it can run for ``context``; the others are not looked at."""
+        return self.within(frozenset({name})).runnable(context, model)[0].by_name.get(name)
 
     def unavailable_error(self, name: str) -> str:
         canonical = self.aliases.get(str(name).strip().lower(), str(name).strip())
@@ -257,12 +266,12 @@ class ToolRegistry:
 
     def lazy_surface(
         self, cwd: Path, mcp_host: object | None = None, disabled_skills: Iterable[str] = (),
-        *, skill_catalog: SkillCatalog | None = None, pool: Callable[[], ToolRegistry] | None = None,
+        *, skill_catalog: SkillCatalog | None = None, pool: Callable[[str], Tool | None] | None = None,
     ) -> TurnToolSurface:
         """Create a fresh view; the runtime restores session visibility within selection.
         ``skill_catalog`` supplies the discovery policy; otherwise discover with
         ``disabled_skills`` (SKILLS_DISABLED) left out of the catalog. ``pool``
-        gives every tool js has, the ones the operator's `/tools session` may add."""
+        gives any tool js has by its name, for the operator's `/tools session`."""
         return TurnToolSurface(self, cwd, mcp_host=mcp_host, disabled_skills=disabled_skills,
                                skill_catalog=skill_catalog, pool=pool)
 
@@ -329,14 +338,14 @@ class TurnToolSurface:
     def __init__(
         self, allowed: ToolRegistry, cwd: Path, mcp_host: object | None = None,
         disabled_skills: Iterable[str] = (),
-        *, skill_catalog: SkillCatalog | None = None, pool: Callable[[], ToolRegistry] | None = None,
+        *, skill_catalog: SkillCatalog | None = None, pool: Callable[[str], Tool | None] | None = None,
     ) -> None:
         self.allowed = allowed
         # The operator's `/tools session` change: names added from anywhere js
         # has a tool (`pool`), names made lazy (off the surface, in the
         # catalog), and names taken off this surface and its catalog.
         self._pool = pool
-        self._pool_tools: dict[str, Tool] | None = None
+        self._pool_tools: dict[str, Tool | None] = {}
         self.operator_add: tuple[str, ...] = ()
         self.operator_lazy: frozenset[str] = frozenset()
         self.operator_remove: frozenset[str] = frozenset()
@@ -449,9 +458,9 @@ class TurnToolSurface:
             found = self.host.tools({name})
             if found:
                 return found[0]
-        if self._pool is not None and self._pool_tools is None:
-            self._pool_tools = self._pool().by_name
-        return (self._pool_tools or {}).get(name)
+        if self._pool is not None and name not in self._pool_tools:
+            self._pool_tools[name] = self._pool(name)
+        return self._pool_tools.get(name)
 
     def set_operator(self, add: Iterable[str] = (), remove: Iterable[str] = (), lazy: Iterable[str] = ()) -> None:
         """Set the operator's change over this agent's surface: ``add`` joins
@@ -663,6 +672,9 @@ class TurnToolSurface:
             for source in sources:
                 if isinstance(source, str) and self.mcp_host.is_server_source(source, self._reach):
                     await self.mcp_host.discover(source=source, reach=self._reach)
+        operator = state.get("operator") or {}
+        if "grok_search" in (*operator.get("add", ()), *operator.get("lazy", ())):
+            await asyncio.to_thread(self.tool_for, "grok_search")  # it waits for the logins' model lists
         self.restore_known(state)
 
     def restore_known(self, state: dict) -> None:

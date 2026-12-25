@@ -352,20 +352,6 @@ def _steer_mode(state: ReplState) -> str:
     )
 
 
-def _expand_skill_line(prompt_text: str, state: ReplState) -> str:
-    """Expand a `/skill NAME` line, or a discovered markdown command."""
-    match = skills.match_user_invocation(prompt_text)
-    if match is None:
-        words = prompt_text.split(maxsplit=1)
-        if not words or not words[0].startswith("/"):
-            return prompt_text
-        expanded = prompt_commands.expand(prompt_text, prompt_commands.discover(Path.cwd()))
-        return prompt_text if expanded is None else expanded
-    catalog = skills.discover_skills(Path.cwd(), disabled=repl_state.disabled_skills(state))
-    expanded = skills.expand_user_invocation(catalog, prompt_text)
-    return prompt_text if expanded is None else expanded
-
-
 @dataclass(eq=False)
 class _Prompt:
     """A line typed for the main agent, or a message for it (a channel's push)."""
@@ -802,7 +788,7 @@ class Turns:
             if typed:
                 if not said:
                     model_roles.limited.clear()
-                text = _expand_skill_line(text, state)
+                text = skills.user_message(text, repl_state.disabled_skills(state))
             for job in self.sup.jobs("turn"):
                 job.label = text[:40]
             turn_cfg = state.config_for_turn(cfg)
@@ -864,7 +850,8 @@ class Turns:
         await repl_state.emit_repl_event(state, telemetry, "input", text=steer_text, attachments=attachments)
         try:
             built = await asyncio.to_thread(lambda: self._build(
-                text, _expand_skill_line(steer_text, state), attachments, turn_cfg, state.messages))
+                text, skills.user_message(steer_text, repl_state.disabled_skills(state)),
+                attachments, turn_cfg, state.messages))
         except snippets.SnippetError:
             raise
         except ValueError as e:
@@ -1181,7 +1168,7 @@ class Repl:
         self._print_startup()
         background = [status_bar.tick(windows.windows.refresh, lambda: _bar_turning(sup, windows)),
                       agents_view.tick(agents), self._board_looks(panel),
-                      self._settings_changes(), self._keepalive.run()]
+                      self._settings_changes(), self._keepalive.run(), self._grok_lookup()]
         if state.mcp_host is not None:
             state.mcp_eager_ready = threading.Event()
             background.append(repl_agent_commands.connect_eager_mcp(state, cfg))
@@ -1320,6 +1307,13 @@ class Repl:
                 if self.state.route(self.turns.cfg).unread:
                     await self.state.read_lists(self.turns.cfg)
 
+    async def _grok_lookup(self) -> None:
+        cfg = self.state.config_for_turn(self.cfg)
+        lookup = self.state.tool_registry.grok_lookup(cfg, cfg.model)
+        # With no model at all the first screen has its line already.
+        if lookup is not None and cfg.model and await asyncio.to_thread(lookup.heard.wait) and not lookup.places():
+            msgs.say(msgs.GROK_OFF, model=lookup.models[0])
+
     async def _board_looks(self, panel: board_panel.BoardPanel) -> None:
         # The panel shows a message that came, and the main agent wakes to one.
         while True:
@@ -1349,10 +1343,15 @@ class Repl:
                 if not self._command(text, None):
                     self.turns.send(line)
             else:
+                sent = None
                 with screen.writing(shown.pane):
-                    handled = self._command(text, shown)
-                if not handled:
-                    shown.send(text)
+                    try:
+                        if not self._command(text, shown):
+                            sent = skills.user_message(text, repl_state.disabled_skills(self.state))
+                    except skills.SkillInvocationError as error:
+                        msgs.say(msgs.FAILED, error=error)
+                if sent is not None:
+                    shown.send(text, sent)
         except snippets.SnippetError as error:
             self._fail(error)
         if not self.state.running and self._failure is None:
@@ -1660,12 +1659,14 @@ def start_repl(args: argparse.Namespace, sources: InvocationSources, agent: str 
     state.pending_notes += opened.reminders
     files = config_files(Path(getattr(cfg, "project_dir", None) or Path.cwd()), sources)
     rc_errors = repl_commands.run_rc_commands(state, cfg, files)
+    pick = state.route(cfg).pick
+    no_model = [pick.refusal()] if pick is not None and not pick.entry else []
     repl_settings_commands.mark_saved(state, cfg)
     state.settings_watch = settings_watch.SettingsWatch(files)
     # The settled config still names the session that a -n run reads.
     history = _repl_history(settled.config, lambda: state.config_now(cfg).agent_id)
     session = Repl(cfg, state, history,
-                   _startup_banner(cfg, state, [*notices, *state.to_show], [*rc_errors, *key_errors]),
+                   _startup_banner(cfg, state, [*notices, *state.to_show], [*rc_errors, *key_errors, *no_model]),
                    save_session=not args.no_save)
     state.mcp_host = _session_mcp_host(cfg, session.telemetry)
     # How long a busy worker thread may keep the loop from the interpreter. A
