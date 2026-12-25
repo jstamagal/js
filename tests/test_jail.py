@@ -346,7 +346,7 @@ def _outside(kind: str, root: Path, outside: Path) -> str:
         return str(generate_writer.attachments(a, vision=True))
     if kind == ".env":
         link(".env", ".env")
-        dotenv.load_jailed(root)
+        dotenv.load_jailed(root, frozenset())
         return str(paranoid.tool_environment(ToolContext(cwd=root), ()))
     assert kind == "saved tool"
     link(".js/bin/t.py", "t.py")

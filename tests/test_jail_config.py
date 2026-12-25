@@ -85,20 +85,19 @@ def test_a_setup_layer_made_during_the_run_stays_the_agents_own(jailed, project)
 
 
 def test_a_dotenv_in_the_jail_dir_never_reaches_js_own_environment(project, monkeypatch):
-    for name in ("JS_JAIL_BIND", "LD_PRELOAD", "PROJECT_VALUE", "PARENT_VALUE"):
-        monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(paranoid, "_JAILED", {})
-    (project / ".env").write_text('JS_JAIL_BIND=["/:rw"]\nLD_PRELOAD=/x.so\nPROJECT_VALUE=p\n')
-    (project.parent / ".env").write_text("PARENT_VALUE=above\n")
-    environ: dict[str, str] = {}
+    (project / ".env").write_text('JS_JAIL_BIND=["/:rw"]\nLD_PRELOAD=/x.so\nPROJECT_VALUE=p\nBOTH=near\nEXPORTED=no\n')
+    (project.parent / ".env").write_text("BOTH=above\n")
+    monkeypatch.setattr(os, "environ", {"EXPORTED": "yes"})
 
-    dotenv.load(project, environ, settings={"DOTENV_WALK_UP": True}, jailed=True)
-    dotenv.load_jailed(project)
+    dotenv.load(project, settings={"DOTENV_WALK_UP": True}, jailed=True)
+    dotenv.load_jailed(project, frozenset({"EXPORTED"}))
 
     # The file above DIR is the operator's; the one in DIR is the jail's.
-    assert environ == {"PARENT_VALUE": "above"}
+    assert os.environ == {"EXPORTED": "yes", "BOTH": "above"}
     context = ToolContext(cwd=project)
     given = paranoid.tool_environment(context, ())
+    assert (given["BOTH"], given["EXPORTED"]) == ("near", "yes")
     assert given["PROJECT_VALUE"] == "p" and "PROJECT_VALUE" not in os.environ
     context.paranoid_mode = "on"
     assert paranoid.tool_environment(context, ("PROJECT_VALUE",)) == {"PROJECT_VALUE": "p"}

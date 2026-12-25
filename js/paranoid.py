@@ -75,9 +75,9 @@ def give_jailed(values: dict[str, str]) -> None:
 def tool_environment(source: object, names: Iterable[str]) -> dict[str, str]:
     """The environment a process a tool starts begins from: all of js's with
     PARANOID_MODE off in ``source``, else only the ``names`` that are set.
-    Under `js -C DIR` the names DIR's `.env` sets and js's own environment
-    does not are there too (`give_jailed`), and PATH has DIR's directories."""
-    given = {**_JAILED, **os.environ}
+    Under `js -C DIR` the names DIR's `.env` sets and js was not started with
+    are there too (`give_jailed`), and PATH has DIR's directories."""
+    given = {**os.environ, **_JAILED}
     if (path := given.pop(FULL_PATH, None)) is not None:
         given["PATH"] = path
     if not filters_environment(source):

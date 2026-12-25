@@ -158,6 +158,7 @@ def enter_run_directory(cd: str | None) -> int | None:
     # `just run` already loads .env via the justfile's dotenv-load; this gives
     # a bare `js` on PATH the same keys. Every setting source is loaded before
     # the jail below is checked and built.
+    exported = frozenset(os.environ)
     dotenv.load(Path(cd).expanduser() if cd else None, jailed=bool(cd))
     loop_controller.clear_session_env()
     if not cd:
@@ -178,7 +179,7 @@ def enter_run_directory(cd: str | None) -> int | None:
         msgs.warn(msgs.JAIL_REFUSED, error=exc)
         return 2
     os.chdir(jailed.root)
-    dotenv.load_jailed(jailed.root)
+    dotenv.load_jailed(jailed.root, exported)
     # STOCK_CONTEXT is built at import (before this chdir), so its cwd is
     # stale; rebind it so -p/REPL turns (which fall back to it) run in DIR.
     runtime.T.STOCK_CONTEXT.cwd = Path.cwd()
