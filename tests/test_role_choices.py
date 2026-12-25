@@ -80,6 +80,30 @@ def test_a_makers_own_api_is_asked_only_when_the_chat_runs_on_it():
     assert _models(HAIKU) == ["cpa/claude-haiku-5-5"]
     assert _models(HAIKU, MODEL="anthropic/claude-opus-5-6") == ["anthropic/claude-haiku-6"]
     assert _models("anthropic/claude-haiku-5-5") == ["anthropic/claude-haiku-5-5"]  # written by hand
+    # A short name in a role goes by the same rule, as main or fallback.
+    logins.cache_models("anthropic", ["claude-sonnet-5-6"])
+    assert _models("sonnet") == []
+    assert _models("cpa/x", "sonnet") == ["cpa/x"]
+    assert _models("sonnet", MODEL="anthropic/x") == ["anthropic/claude-sonnet-5-6"]
+    # So does one that settings, an agent.yaml or a model's own call names; one that is typed may go there.
+    for source, there in ((routing.MODEL_FLAG, True), (routing.MODEL_COMMAND, True), (routing.SET, True),
+                          (routing.CONFIG, False), (routing.ENV, False), ("agent look", False), ("task", False)):
+        route = routing.resolve([routing.Ask(source, model="sonnet")])
+        assert route.provider_id == ("anthropic" if there else None)
+        assert there or "`anthropic/…`" in route.pick.refusal().words()
+    # Nor does the main chat's role, on nothing yet or once its first model has run elsewhere.
+    for choices in (["sonnet"], ["claude-sonnet >= 5"], ["cpa/x", "sonnet"], ["anthropic/x", "sonnet"]):
+        assert [at for at in _models(*choices, MODEL=None) if "sonnet" in at] == []
+    for first, then in (("haiku", "sonnet"), (HAIKU, "claude-sonnet >= 5")):
+        table = {"default": {"model": first, "fallback": [then]}}
+        asks = [routing.Ask("config", model="default", roles=table)]
+        route = routing.resolve(asks)
+        assert route.provider_id == "cpa"
+        assert routing.after_failure(asks, route.pick, RuntimeError("no")) is None
+    # The only login there is was meant.
+    for name in ("cpa", "mine"):
+        logins.remove_login(name)
+    assert _models("sonnet", MODEL=None) == _models("claude-sonnet >= 5", MODEL=None) == ["anthropic/claude-sonnet-5-6"]
 
 
 def test_a_title_that_keeps_failing_is_not_asked_for_every_turn(monkeypatch, tmp_path):
@@ -247,6 +271,10 @@ def test_a_short_name_runs_the_pin_or_its_own_model_and_never_the_default_one():
     for key, typed in itertools.product(("glm-flash", "glm flash", "GLM Flash"), repeat=2):
         table = model_roles.table({"MODEL_ROLES": {key: "cpa/main"}})
         assert routing.resolve([routing.Ask("config", roles=table), routing.Ask("flag", model=typed)]).model == "main"
+    # A server somebody named gets the word, whatever the logins list and with none here.
+    for named in ({"provider_id": "cpa"}, {"base_url": "http://127.0.0.1:9/v1"}):
+        route = routing.resolve([routing.Ask("config", **named), routing.Ask("flag", model="opus")])
+        assert (route.model, route.base_url) == ("opus", "http://127.0.0.1:9/v1")
     route = _route("sol", default="cpa/main")
     assert not route.model
     with pytest.raises(ValueError, match="sol"):

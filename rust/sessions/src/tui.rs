@@ -6,6 +6,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::fs::{File, OpenOptions};
 use std::io::Write;
+use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex};
@@ -111,6 +112,7 @@ impl Terminal {
         let tty =
             OpenOptions::new().read(true).write(true).open("/dev/tty").map_err(|e| format!("no terminal: {e}"))?;
         terminal::enable_raw_mode().map_err(|e| format!("cannot set raw mode: {e}"))?;
+        end_with(tty.try_clone().map_err(|e| format!("no terminal: {e}"))?);
         let mut term = Terminal { tty };
         term.write(b"\x1b[?1049h\x1b[?25l\x1b[2J");
         Ok(term)
@@ -120,6 +122,16 @@ impl Terminal {
         let _ = self.tty.write_all(bytes);
         let _ = self.tty.flush();
     }
+}
+
+/// Ends the program when `tty` closes: crossterm's read then finds the end of
+/// the input over and over and does not return.
+fn end_with(tty: File) {
+    std::thread::spawn(move || {
+        let mut closed = libc::pollfd { fd: tty.as_raw_fd(), events: 0, revents: 0 };
+        while unsafe { libc::poll(&mut closed, 1, -1) } < 1 {}
+        std::process::exit(1);
+    });
 }
 
 impl Drop for Terminal {

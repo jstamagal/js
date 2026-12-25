@@ -209,7 +209,7 @@ leave with the chat when it is rotated.
   same sha256, and only then unlinks the live file (if size, mtime and inode are
   unchanged and no process has it open).
 - Rotated chats still appear in listings and search (`"archived": true` in
-  `js sessions --json`). Resuming, appending to or opening one restores every file
+  `js session --json`). Resuming, appending to or opening one restores every file
   of the chat first ("Restored rotated session … from the archive."). `js rotate
   --restore [SESSION]` restores all, or one chat with its runs.
 - `--dry-run` prints each file and `Would rotate N files: … freeing about …`.

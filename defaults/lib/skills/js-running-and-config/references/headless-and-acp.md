@@ -64,8 +64,8 @@ piped they get `Prompt is empty.` and exit 2.
   tail; this project, the start dir's folder, then every folder (ambiguous →
   refused). A typo silently starts a new empty chat.
 - **Generated**: `<kind>-YYYY-MM-DD-HH-MM[-N]`, kind `prompt`, `pipe`,
-  `repl`, `task`, `swarm`, `bench`. When js generated the name, stderr gets
-  one machine line, even with `-q`:
+  `repl`, `task`, `swarm`, `bench`. When js generated the name and stderr is
+  not a terminal, stderr gets one machine line, even with `-q`:
   `{"js_session":{"agent":"defaultagent","session_id":"prompt-2026-11-29-11-53","path":"…/session.jsonl"}}`
 - `--session-key KEY` → `derived-<sha256(agent, cwd, KEY)>`: stable per
   caller without picking names.
@@ -80,10 +80,13 @@ piped they get `Prompt is empty.` and exit 2.
 - **stdout: only the final answer**, printed once at the end (Markdown
   rendered per `MARKDOWN`). With `--debug` the trace and the answer stream live
   to stdout instead.
-- **stderr**: the `*** run host=… model=…` header, per-call timing lines,
-  tool lines, warnings, `js_session`, and the Continue line:
+- **stderr**: `js_session`, the model the run starts on and its effort, as
+  `--model` or `-u` takes it (`*** cpa/claude-opus-5-6 · medium`; under
+  `--debug` the `*** run host=… model=…` line instead, with per-call timing
+  lines), tool lines, warnings, and the Continue line:
   `*** Continue: js -u openai+http://fake@127.0.0.1:18791/v1 -r medium --home /tmp/jsh-s --session prompt-2026-11-29-11-53`
-  It holds `--agent` (when not the default), `--model`/`-u`, `-r`, the
+  It holds `--agent` (when not the default), `--model`/`-u` (a role by its
+  name, `default` and a role gone on to a fallback by the model), `-r`, the
   prompt-shaping switches, `-C` (a jailed run), `--home` (custom home),
   `--isolate`/`--no-isolate` and `--session`.
 - `-q` removes the Continue line only. `-n` prints
@@ -212,8 +215,8 @@ settled run; `js/prompt_run.py` runs it), but it binds process-wide state
   each ACP session is its own chat. Any other chat's id is
   `<project of cwd>/<name>`, as a REPL name can be in two projects
   (`acp_sessions.id_of`). `cwd` must be an existing absolute dir.
-- **A chat another js has open**: the prompt fails with `CHAT_OPEN_ELSEWHERE`
-  and nothing runs; only `-p` and the REPL go on in a copy.
+- **A chat another js has open**: the prompt runs in a read-only copy, as `-p`
+  does, and `CHAT_READ_ONLY` comes first as text of the model's message.
 - **Each prompt is a fresh worker process**:
   `python -I -m js.acp_turn <options> --session=<name> --json-stream -p -` in
   the session's cwd. It ends itself when the server is gone. History carries over through the chat; in-memory shell

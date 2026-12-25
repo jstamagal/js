@@ -58,8 +58,12 @@ A provider's own API key in the environment alone does **not** make `anthropic/.
 Write these, not an exact version from memory.
 
 - Each is the newest plain model of its line in the logins' cached lists: the provider in use first,
-  then the other logins, a maker's own API last.
-- `"MODEL_ROLES": {"opus": "cpa/claude-opus-5-5"}` pins one.
+  then the other logins, a maker's own API last. js goes to a maker's own API (billed by the token)
+  only for `anthropic/…` written out, a name typed for this run (`-m`, `/model`, `/set`), a chat that runs
+  there already, or when it is the only login. Settings, `JS_MODEL`, an agent.yaml, a role and the task tool
+  are not typed.
+- At a server that was named (`-u`, `BASE_URL`, `PROVIDER`) the word goes out as typed.
+- `"MODEL_ROLES": {"opus": "cpa/claude-opus-5-6"}` pins one.
 - With no such model js refuses and names the short name. It never runs on `default` instead.
 - Looked up when asked for (chat start, `/model opus`, a changed setting); the chat then stays on that model.
 - "Newest" is the newest of the saved list: `js auth login <id> --all-models` fetches that again.
@@ -185,7 +189,7 @@ A sampling flag beats an `--extra` naming the same setting, because flags are
 appended after the `--extra` entries. Settings in general:
 `defaults/settings.json < ~/.js/settings.json < ~/.js/jsrc < .js/settings.json < .js/jsrc < .js/settings.local.json < .js/jsrc.local < presets < env < --extra`.
 
-## The run banner tells you the route
+## Under `--debug` the run banner tells you the route
 
 ```
 *** run  host=gpubox  model=qwen  key=none  wire=anthropic

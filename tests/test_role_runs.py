@@ -5,13 +5,14 @@ with nothing set."""
 from __future__ import annotations
 
 import asyncio
+import shlex
 from pathlib import Path
 
 import ai
 import httpx2
 import pytest
 import yaml
-from turn_driver import reply
+from turn_driver import js, reply
 
 from js import (
     chat_title,
@@ -107,6 +108,30 @@ def test_a_role_runs_by_its_name_at_its_effort(monkeypatch, tmp_path, where):
     assert (cfg.provider_id, cfg.model, cfg.reasoning_effort) == ("two", "quick", "low")
 
 
+@pytest.mark.parametrize(("argv", "ran"), [
+    ([], "one/main"),
+    (["-m", "fast"], "two/quick"),
+    (["-m", "slow"], "one/spare"),
+    (["-m", "two/other"], "two/other"),
+    (["-a", "seat"], "two/seat"),
+], ids=["default", "role", "fallback of a role", "-m", "agent.yaml"])
+def test_a_prompt_run_names_the_model_it_asks_and_its_continue_line_goes_back_there(
+        asked, monkeypatch, tmp_path, capsys, argv, ran):
+    _roles(default="one/main", fast="two/quick", slow={"model": "gone/x", "fallback": ["one/spare"]})
+    _agent(tmp_path, "model: two/seat\ntools: []\n")
+
+    assert js(monkeypatch, *argv, "-r", "high", "-p", "hi") == 0
+    err = capsys.readouterr().err.splitlines()
+    assert msgs.PROMPT_MODEL.line(colour=False, model=ran, effort=" · high") in err
+    [command] = [line.partition("js ")[2] for line in err if "--session" in line]
+    assert "--model" in command
+    # What the settings say by then does not matter.
+    _roles(default="two/changed", fast="two/quick")
+    assert js(monkeypatch, *shlex.split(command), "-p", "again") == 0
+
+    assert asked == [ran.partition("/")[2]] * 2
+
+
 def test_an_effort_given_with_the_role_wins(tmp_path):
     _roles(default="one/main", fast={"model": "two/quick", "effort": "low"})
     _agent(tmp_path, "model: fast\nreasoning: high\ntools: []\n")
@@ -190,7 +215,8 @@ def test_with_no_entry_left_the_error_ends_the_turn_and_the_next_starts_at_the_m
     assert model_roles.why_failed("default", "one/main") is None
 
 
-def test_a_resumed_chat_keeps_its_model_and_its_roles_fallbacks(asked):
+@pytest.mark.parametrize("named", [None, "two/quick"], ids=["by its name", "by its Continue line"])
+def test_a_resumed_chat_keeps_its_model_and_its_roles_fallbacks(asked, named):
     _roles(default="one/main", fast={"model": "two/quick", "fallback": ["one/spare"]})
     first = _chat("fast")
     asyncio.run(first.ask("hi"))
@@ -198,7 +224,7 @@ def test_a_resumed_chat_keeps_its_model_and_its_roles_fallbacks(asked):
     asked.answers = {"quick": _refused(400, CREDIT)}
 
     cfg = from_env(cwd=Path.cwd(), session=name)
-    settled = run_assembly.settle(cfg, resumed=run_assembly.resume(cfg, None, None))
+    settled = run_assembly.settle(cfg, resumed=run_assembly.resume(cfg, named, None))
     asyncio.run(Conversation(settled.config, "S", registry=stock_registry().select(()),
                              context=ToolContext(cwd=Path.cwd())).ask("again"))
 

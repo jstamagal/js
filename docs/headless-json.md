@@ -1,7 +1,7 @@
 # Headless JSON
 
 `--json` prints one final object on stdout. `--json-stream` prints JSON Lines
-while a run executes. They are mutually exclusive. Banners, warnings, traces
+while a run executes. They are mutually exclusive. The model line, warnings, traces
 and Continue commands go to stderr, keeping stdout machine readable.
 
 ```bash

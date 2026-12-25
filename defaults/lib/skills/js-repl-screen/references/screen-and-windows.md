@@ -197,7 +197,7 @@ window name means `refnum`.
 |---|---|---|
 | `list` | | a heading with the counts, then one row per window as the tree of who started whom: number, `*` current / `+` active mark, who, state (`idle`, `running 1m14s`, `new: ...`, `finished after ...`, `failed after ...`, `cancelled after ...`), on screen, what it is doing (its tool or its wait, the lines queued for it) and its task; then how many closed windows are kept |
 | `new` | | open a window on screen under the current one; its first typed line launches the current agent as a subagent there |
-| `agent` | agent | the chat in the current window goes on with that agent, refused while a turn runs in it; in an empty window the next line starts a conversation with it. Window 1: `repl_agent_commands.go_on_as`; a subagent's: `SubagentWindow.set_agent` |
+| `agent` | agent | the chat in the current window goes on with that agent, on the model and effort it has, refused while a turn runs in it; in an empty window the next line starts a conversation with it. Window 1: `repl_agent_commands.go_on_as`; a subagent's: `SubagentWindow.set_agent` |
 | `model` | optional model | show the current chat's model or switch it for its first or next turn; `/window N model MODEL` selects window N first |
 | `kill` | | stop what runs in the current window and close it (window 1 refuses) |
 | `kill_others` | | kill every window except 1 and the current |
@@ -292,7 +292,7 @@ not change existing workers.
 ## Pickers
 
 - **Bare `/model`, in any window:** `js/picker.py`, a prompt_toolkit picker over saved logins and their cached model lists; it applies its choice to the focused chat.
-- **`/session`, `js sessions search` and a bare `js --session`:** `js/session_picker.py`. It lists sessions, `/` searches, and `b` browses messages. The list data comes from `js/session_index.py`.
+- **`/session`, `js session search` and a bare `js --session`:** `js/session_picker.py`. It lists sessions, `/` searches, and `b` browses messages. The list data comes from `js/session_index.py`.
 - **Bare `/skill`:** `js/skill_picker.py`, which toggles skills and writes `SKILLS_DISABLED`.
 - **`js --login`** is its own full-screen prompt_toolkit app outside the REPL: `js/login_tui.py` (the screen, Keys and Roles), `js/login_tui_providers.py`, `js/login_tui_settings.py`, `js/login_tui_models.py`, drawn with `js/login_tui_kit.py`. The REPL does not use it.
 

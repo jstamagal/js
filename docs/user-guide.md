@@ -159,8 +159,8 @@ every `provider/model` of the profile's saved model list; beside it are the
 effort and the agent. Each shows what the next prompt runs with: what you
 chose there, else what the chat ran on last, in a terminal too. Choices
 survive a reconnect. An agent chosen after the first message takes over the
-chat, with its own prompt and tools, and with the model and effort its
-`agent.yaml` names unless you chose others there.
+chat with its own prompt and tools; the chat keeps its model and effort unless
+you choose others there.
 
 Each argument gets its own row. For example, to use the stock `slim` agent,
 enter `--acp`, `--agent` and `slim` in three rows. Add `--model` and your
@@ -173,7 +173,8 @@ session has its own saved js conversation, so T3 can resume it after a
 reconnect. A client can also list and open the project's saved chats, the ones
 of the REPL too: in T3, **Settings → Providers → js → Native sessions**.
 Deleting one there takes it off the client's list and keeps it in js. A prompt
-to a chat that is open in a terminal is refused until that js is closed.
+to a chat that is open in a terminal is answered in a read-only copy: a line
+says so, and nothing of it is saved to the chat.
 
 The `/` menu has `/compact`, `/stats`, `/name` and your command files, the `$`
 menu your skills. `$NAME` anywhere in what you type loads that skill. Any other
@@ -575,9 +576,9 @@ keymap binds it and every op.
 
 Use `/agent NAME` or `/window agent NAME` to change the agent of the window
 you are in. The chat goes on: from the next line it has NAME's system prompt,
-tools, settings and subagents, with everything said so far. A model you chose
-with `-m` or `/model` stays; otherwise an agent with a `model:` of its own
-brings it. The chat is NAME's from then on, also when you reopen it, and
+tools, settings and subagents, with everything said so far. It keeps the model
+and effort it has, until you name others. A chat with nothing in it yet, just
+opened or after `/new`, takes NAME's own. The chat is NAME's from then on, also when you reopen it, and
 `js --agent NAME --session CHAT` does the same to a saved chat. If NAME is gone
 when you reopen it, the chat opens on your default agent and a line says so. In
 an empty window the next line starts a conversation with NAME. An agent with
@@ -962,8 +963,8 @@ recorded progress can be discarded; completed tool work is preserved.
 js -p "write a short repo summary"
 ```
 
-One-shot mode appends the user prompt to a new unique session by default, runs
-one turn, prints the final assistant message, persists new messages, and prints
+One-shot mode names its model and effort on stderr (`*** cpa/claude-opus-5-6 · medium`),
+appends the user prompt to a new unique session by default, runs one turn, prints the final assistant message, persists new messages, and prints
 a `*** Continue:` command. A driven agent should keep that default across correction
 rounds so it can resume instead of paying to re-read the repository and prior
 context on every invocation.
@@ -1837,9 +1838,9 @@ Saved sessions are filed by the project js started in:
 `<project>` is the project root (the nearest `.git`), else the start
 directory, as an absolute path with `/` and `_` replaced by `-`. Use
 `--session NAME` to continue a saved session from any directory, and `/name
-<text>` to title one. `js sessions` lists your chats and says how many empty,
-very short, subagent and script ones it left out; `js sessions WORD...` looks
-at every chat. A bare `js --session`, `js sessions search`, or `/session` in the REPL, opens
+<text>` to title one. `js session` lists your chats and says how many empty,
+very short, subagent and script ones it left out; `js session WORD...` looks
+at every chat. A bare `js --session`, `js session search`, or `/session` in the REPL, opens
 the session picker: every session, the one last written to first, with search. See [configuration-and-sessions.md](configuration-and-sessions.md).
 
 The memory layer is append-only JSONL plus control marks:

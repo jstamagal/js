@@ -34,6 +34,7 @@ streamed stays on screen and the fresh reply follows it.
 What a run prints (real output, dead endpoint, `--extra RETRY_COUNT_MAX=1`):
 
 ```
+*** openai+http://qwen@127.0.0.1:9/v1 · medium
 *** Retry 1/1 in 8.0s: Connection failed: 127.0.0.1 All connection attempts failed
 *** Gave up after 1 retries: Connection failed: 127.0.0.1 All connection attempts failed
 *** ProviderConnectionError: Connection error.
@@ -78,7 +79,7 @@ The model-output-limit nudge text is the snippet `output-limit-resume` ("Output 
 | `model: none is set; run js --login` | fresh home: js ships no model | `js --login`, Roles, Enter on DEFAULT |
 | `model: none is set; pick one with /model or -m` | there is a login, and the role `default` is empty | the same, or `js auth login NAME --default-model ID` |
 | `Model 'box/m' has no provider and no login.` | `MODEL` names a login that is not here | `js auth login box ...`, or name another model |
-| `NAME: no login lists a model of that name` | a short name (`opus`) none of the cached lists has a model for | `js --list-models names`; `js auth login`; or pin the name in `MODEL_ROLES` |
+| `NAME: no login lists a model of that name` | a short name (`opus`) none of the lists js read has a model for; a paid API it did not ask is named with the `anthropic/…` that goes there | `js --list-models names`; `js auth login`; or pin the name in `MODEL_ROLES` |
 | `NAME: you have no login yet.` | a short name with no saved login; a key in the environment is none | `js auth login` |
 | `Invalid provider name: '...'` | first slash segment has characters outside `[A-Za-z0-9_.-]` | quote or fix the model id |
 | `provider 'omp' has no base URL configured; refusing to fall back to the 'openai' SDK default endpoint and credentials.` | borrowed-SDK provider (`omp`, `cliproxyapi`, `openai-completions`, custom login) without a base URL | set its `*_BASE_URL`, `BASE_URL`, or the login URL |
