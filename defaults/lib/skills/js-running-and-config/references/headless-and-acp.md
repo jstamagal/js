@@ -259,6 +259,20 @@ settled run; `js/prompt_run.py` runs it), but it binds process-wide state
   terminal changed it) sends `config_option_update` first. With `--model X` on
   the command line X is the only model; `-r`,
   `--agent` and `--bare` there take their option away. No modes.
+- **js's own `_meta`**: a client that advertises `_meta.js: true` (`js web`
+  does) gets and may send more; any other sees none of it.
+  `session/prompt` with `_meta.js.steer` steers the running turn with no
+  cancel before it, and a `session/cancel` stops at once. `session/list` takes
+  `_meta.js.query`, in the words of `js sessions WORD...`, and marks a chat a
+  js has open with `_meta.js.open`. An option `approval` (`ask`, `all`) holds
+  from the next question on, until the session is loaded again. A model has
+  `_meta.js.price`, dollars per million tokens in and out. Outputs come whole
+  (up to 1 MiB). A subagent's `subagent_update` has `_meta.js` `state`
+  (running, done, failed, stopped), `model` and `cost`, and its session gets
+  `usage_update`. `session/load` says when each thing happened (`_meta.js.at`,
+  epoch ms), tells the subagents too, and shows a saved `write` as what it
+  wrote, without the older text. A chat nothing was said in is removed when
+  `js acp` ends.
 - **Client setup** (T3 Code: Settings → Providers → Add provider → Local ACP
   command): executable = the absolute path of `command -v js`, then one
   argument per row: `acp`, optionally `--agent=slim`, `--model=prov/model`,

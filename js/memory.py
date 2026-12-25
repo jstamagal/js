@@ -209,6 +209,8 @@ def balance_orphaned_tool_calls(messages: list[dict]) -> list[dict]:
 
 # The key a walk that asks where a message came from tags it under.
 _TAG = "_tag"
+# The key `retained_messages` gives a message's time under.
+AT = "_at"
 
 
 def _compared(message: dict) -> dict:
@@ -398,12 +400,13 @@ def _replay(records: list[dict]) -> tuple[list[dict], list[dict]]:
     return balance_orphaned_tool_calls(messages), taken_out
 
 
-def retained_messages(memory_file: Path) -> list[dict]:
+def retained_messages(memory_file: Path, *, timed: bool = False) -> list[dict]:
     """Every message of the session in file order, as its transcript keeps
     it: rollbacks and the undoing of runs the old writer appended twice take
     messages out, as they do from replay, while compaction keeps the history
     it summarized. The compaction summary and reattached files replay sends
-    in its place are not among them."""
+    in its place are not among them. ``timed`` gives each the epoch second it
+    happened at, under `AT`."""
     chat = _chat_prefix(memory_file)
     messages, records = [], []
     with session_store.journal(memory_file) as stream:
@@ -417,6 +420,8 @@ def retained_messages(memory_file: Path) -> list[dict]:
             elif replays(record):
                 if record["kind"] == "message":
                     messages.append(_swap_paths(record["message"], paths.CHAT_TOKEN + "/", chat))
+                    if timed:
+                        messages[-1] = {**messages[-1], AT: record.get("ts")}
                     record["message"] = {**messages[-1], _TAG: len(messages) - 1}
                 records.append(record)
     gone = {message.get(_TAG) for message in _replay(records)[1]}

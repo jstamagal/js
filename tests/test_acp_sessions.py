@@ -40,6 +40,8 @@ def test_a_client_that_starts_anew_gets_the_whole_chat_back(tmp_path, monkeypatc
         acp.UserMessageChunk, acp.ToolCallStart, acp.ToolCallProgress, acp.AgentMessageChunk]
     assert (replayed[0].content.text, replayed[2].status, replayed[3].content.text) == (
         "what is in the note?", "completed", "It says note.")
+    # What js adds under `_meta` is for a client that asked for it.
+    assert [each.field_meta for each in (*listed, *replayed)] == [None] * 5
     assert left == []
     # Off the client's list, not off the disk.
     assert (session_store.project_folder(workspace) / session / "session.jsonl").exists()
@@ -188,3 +190,33 @@ def test_a_prompt_to_a_chat_another_js_has_open_is_refused(tmp_path, monkeypatch
 
         asyncio.run(run())
     assert len(requests) == 1
+
+
+def test_a_client_that_reads_js_meta_steers_with_a_prompt_and_leaves_no_empty_chat(tmp_path, monkeypatch):
+    replies = _script(_call("shell", command="sleep 1"), ({"content": "Both read."}, "stop"))
+    with model_server(replies) as (base_url, requests):
+        workspace = _workspace(tmp_path, monkeypatch, base_url, "shell:eager")
+
+        async def refuse():
+            raise AssertionError("asked, with everything allowed")
+
+        async def run():
+            agent, client = _agent()
+            client.on_permission = refuse
+            await agent.initialize(1, acp.ClientCapabilities.model_validate({"_meta": {"js": True}}))
+            session = (await agent.new_session(str(workspace))).session_id
+            await agent.new_session(str(workspace))
+            await agent.set_config_option("approval", session, "all")
+            first = asyncio.create_task(agent.prompt(session, _said("sleep")))
+            while not any(isinstance(each, acp.ToolCallProgress) for each in client.updates):
+                await asyncio.sleep(0.01)
+            with pytest.raises(RequestError):
+                await agent.prompt(session, _said("no steer"))
+            answers = await asyncio.gather(first, agent.prompt(session, _said("and this"), js={"steer": True}))
+            agent.drop_empty()
+            return session, [each.stop_reason for each in answers]
+
+        session, reasons = asyncio.run(run())
+    assert reasons == ["end_turn", "end_turn"]
+    assert "and this" in str(requests[1][1]["messages"][-1])
+    assert [each.name for each in session_store.project_folder(workspace).iterdir()] == [session]

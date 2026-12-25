@@ -30,6 +30,7 @@ from . import (
     dotenv,
     endpoint_uri,
     logins,
+    model_metadata,
     paths,
     reasoning,
     run_assembly,
@@ -39,7 +40,7 @@ from . import (
 )
 from .acp_library import Connection, RequestError, build_agent_router, schema as acp, stdio_streams
 from .acp_turn import BESIDE, TurnInput
-from .acp_updates import TurnUpdates, update
+from .acp_updates import EVERY_TOOL, TurnUpdates, update
 from .config import run_settings
 from .conversation import stamp_label
 from .mcp_config import MCPConfigError, parse_servers
@@ -52,6 +53,7 @@ HOLD_SECONDS = 5
 MODEL_CONFIG_ID = "model"
 EFFORT_CONFIG_ID = "effort"
 AGENT_CONFIG_ID = "agent"
+APPROVAL_CONFIG_ID = "approval"
 # The value of an option left as js itself would have it.
 MODEL_VALUE = "configured"
 # How long after its answer a new session is told its commands: the client
@@ -197,8 +199,9 @@ class Agent:
     def __init__(self, options: list[str]):
         self.options = options
         self.sessions: dict[str, Session] = {}
-        # What the client can show, from its `initialize`.
+        # What the client can show, from its `initialize` (`TurnUpdates.shows`).
         self.shows: frozenset[str] = frozenset()
+        self.prices: dict[str, list[float] | None] = {}
         self.args = args = command_line.parser().parse_args(options)
         self.run_options = cli.run_options(args)
         self.pinned = {key: value for key, value in (
@@ -298,7 +301,10 @@ class Agent:
             choices.setdefault(current, current)
             options.append(acp.SessionConfigOptionSelect(
                 id=key, name=name, category=category, current_value=current,
-                options=[acp.SessionConfigSelectOption(value=value, name=label) for value, label in choices.items()]))
+                options=[acp.SessionConfigSelectOption(
+                    value=value, name=label,
+                    field_meta=self._price(value if value != MODEL_VALUE else default[key]) if key == MODEL_CONFIG_ID else None,
+                ) for value, label in choices.items()]))
 
         options: list[acp.SessionConfigOptionSelect] = []
         if (pinned := self.pinned.get(MODEL_CONFIG_ID)) is not None:
@@ -314,10 +320,27 @@ class Agent:
         if AGENT_CONFIG_ID not in self.pinned and len(agents) > 1:
             select(AGENT_CONFIG_ID, "Agent", None, "default", {
                 name: name for name in agents if name != default[AGENT_CONFIG_ID]})
+        if "js" in self.shows:
+            options.append(acp.SessionConfigOptionSelect(
+                id=APPROVAL_CONFIG_ID, name="Permission", current_value="all" if EVERY_TOOL in session.allowed else "ask",
+                options=[acp.SessionConfigSelectOption(value=value, name=label) for value, label in (
+                    ("ask", "ask me"), ("all", "allow everything"))]))
         flags = {MODEL_CONFIG_ID: "--model", EFFORT_CONFIG_ID: "--reasoning", AGENT_CONFIG_ID: "--agent"}
         session.flags = [*self.options, *(f"{flag}={picks[key]}" for key, flag in flags.items() if key in picks)]
         session.options = options
         return options
+
+    def _price(self, model: str) -> dict | None:
+        """What ``model`` costs, for a client that asked for js's `_meta`: dollars
+        per million tokens in and out."""
+        if "js" not in self.shows:
+            return None
+        if model not in self.prices:
+            provider, _, name = model.partition("/")
+            tiers = model_metadata.model_prices(name, provider)
+            self.prices[model] = [tiers[0].input, tiers[0].output] if tiers else None
+        price = self.prices[model]
+        return None if price is None else {"js": {"price": price}}
 
     def _tell_commands(self, session_id: str, cwd: Path) -> None:
         """Tell the client, after the answer it waits for, what the session's commands are."""
@@ -355,8 +378,8 @@ class Agent:
         self.shows = frozenset(name for name, held in (
             ("subagents", client_capabilities), ("compaction", session), ("notices", session),
         ) if getattr(held, name, None) is not None)
-        if (getattr(client_capabilities, "field_meta", None) or {}).get("terminal_output") is True:
-            self.shows |= {"terminal_output"}
+        meta = getattr(client_capabilities, "field_meta", None) or {}
+        self.shows |= {name for name in ("terminal_output", "js") if meta.get(name) is True}
         return {
             "protocolVersion": 1,
             "agentCapabilities": {
@@ -420,7 +443,11 @@ class Agent:
 
     async def list_sessions(self, cwd: str | None = None, cursor: str | None = None,
                             **kwargs: Any) -> acp.ListSessionsResponse:
-        return await asyncio.to_thread(acp_sessions.listed, cwd, cursor)
+        """The saved chats. A client that asked for js's `_meta` is told which
+        are open in a js elsewhere, and can search them (`_meta.js.query`)."""
+        if "js" not in self.shows:
+            return await asyncio.to_thread(acp_sessions.listed, cwd, cursor)
+        return await asyncio.to_thread(acp_sessions.listed, cwd, cursor, (kwargs.get("js") or {}).get("query") or "", True)
 
     async def close_session(self, session_id: str, **kwargs: Any) -> acp.CloseSessionResponse:
         """Stop the session's turn and forget the session: it can be resumed."""
@@ -461,6 +488,12 @@ class Agent:
         if session is None or not isinstance(value, str):
             raise RequestError.invalid_params({"message": "Unknown session or value"})
         marker = _restored(acp_sessions.marker(session.cwd, session_id))
+        if config_id == APPROVAL_CONFIG_ID and "js" in self.shows:
+            # It holds from the next question on, in a running turn too.
+            session.allowed.clear()
+            if value == "all":
+                session.allowed.add(EVERY_TOOL)
+            return acp.SetSessionConfigOptionResponse(config_options=self._options(session, marker))
         with _session_lock(marker) as fd:
             options = self._options(session, marker)
             option = next((each for each in options if each.id == config_id), None)
@@ -479,6 +512,8 @@ class Agent:
         return acp.SetSessionConfigOptionResponse(config_options=options)
 
     async def prompt(self, session_id: str, prompt: list, **kwargs: Any) -> acp.PromptResponse:
+        """Run a prompt. One that comes after a cancel steers the turn the
+        cancel was for, and one with `_meta.js.steer` the turn that runs."""
         session = self.sessions.get(session_id)
         if session is None:
             raise RequestError.invalid_params({"message": "Unknown session"})
@@ -493,14 +528,16 @@ class Agent:
             # Too late to steer it: it is being stopped.
             await asyncio.wait({session.turn})
         running = session.turn is not None and not session.turn.done()
-        if running and session.stop is None:
+        steers = session.stop is not None or bool((kwargs.get("js") or {}).get("steer"))
+        if running and not steers:
             raise RequestError.invalid_request({"message": "A prompt is already running for this session"})
         if session.stop is not None:
             # The cancel's turn goes on, or has ended: its timer is not for the next one.
             session.stop.cancel()
             session.stop = None
+            if running:
+                await session.updates.resume()
         if running:
-            await session.updates.resume()
             await session.steers.steer(text, files, typed)
         else:
             held = ExitStack()
@@ -539,6 +576,7 @@ class Agent:
                     cwd=session.cwd, session_id=marker.name, text=text, options=session.flags,
                     mcp_servers=session.mcp_servers, emit=updates.emit, approve=updates.approve,
                     steers=steers, files=files, typed=typed, subagents="subagents" in self.shows,
+                    whole="js" in self.shows,
                 )
                 if not steers.waiting:
                     return
@@ -611,11 +649,20 @@ class Agent:
             session.cancels += 1
             await self._hold(session)
 
+    def drop_empty(self) -> None:
+        """Remove the chats made here that nothing was said in, for a client that asked for js's `_meta`."""
+        if "js" in self.shows:
+            for session_id, session in self.sessions.items():
+                chat = acp_sessions.marker(session.cwd, session_id)
+                if not session_store.session_file_of(chat).exists():
+                    acp_sessions.hide(chat)
+
     async def _hold(self, session: Session) -> None:
         """Let the session's turn start nothing more, and end it when no prompt comes."""
         if session.turn is None or session.turn.done() or session.cancelled or session.stop is not None:
             return
-        wait = int(settings.knob(run_settings(session.cwd), "ACP_STEER_TIMEOUT"))
+        # A client that asked for js's `_meta` steers with a prompt alone: its cancel is a stop.
+        wait = 0 if "js" in self.shows else int(settings.knob(run_settings(session.cwd), "ACP_STEER_TIMEOUT"))
         if wait <= 0:
             self._stop(session)
             return
@@ -673,6 +720,7 @@ async def _serve(options: list[str]) -> int:
         if not terminating:
             raise
     finally:
+        agent.drop_empty()
         loop.remove_signal_handler(signal.SIGTERM)
     return 128 + signal.SIGTERM if terminating else 0
 

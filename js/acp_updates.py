@@ -37,6 +37,8 @@ _TITLES = {
     "terminal_session": ("Terminal:", "command"), "generate": ("Generate", "operation"),
 }
 TITLE_CHARS = 200
+# Among the tools a session allows: all of them.
+EVERY_TOOL = "*"
 # The kinds whose results are text as it stands, not Markdown.
 _FENCED = frozenset({"execute", "read", "search"})
 
@@ -114,7 +116,8 @@ class TurnUpdates:
         self.allowed = allowed if allowed is not None else set()
         # What the client can show of `subagents` (as sessions of their own),
         # `compaction`, `notices` and `terminal_output` (a command's output in
-        # a terminal of its own, told in `_meta`).
+        # a terminal of its own, told in `_meta`). `js`: it reads what js adds
+        # under `_meta.js`, and takes outputs whole.
         self.shows = shows
         self.compacting: set[str] = set()
         self.children: dict[str, str] = {}
@@ -129,6 +132,9 @@ class TurnUpdates:
         self.quiet = asyncio.Event()
         # Updates kept back from a hold until `resume`, None outside one.
         self.held: list | None = None
+        # When what a replay tells happened, in epoch seconds; None while a turn runs.
+        self.at: float | None = None
+        self.context: dict = {}
 
     def _next_message(self) -> None:
         """What the model says from here on is a message of its own."""
@@ -137,10 +143,22 @@ class TurnUpdates:
     # -- sending -----------------------------------------------------------
 
     async def send(self, update, session_id: str | None = None) -> None:
+        if self.at is not None:
+            update = self._with_js(update, at=int(self.at * 1000))
         if self.held is not None:
             self.held.append((update, session_id))
             return
         await self.connection.session_update(session_id=session_id or self.session_id, update=update)
+
+    def _with_js(self, update: dict, **told: Any) -> dict:
+        """``update`` with ``told`` under `_meta.js`, for a client that asked for it."""
+        if "js" not in self.shows:
+            return update
+        meta = update.get("_meta") or {}
+        return {**update, "_meta": {**meta, "js": {**meta.get("js", {}), **told}}}
+
+    def _shown(self, text: str) -> str:
+        return shown(text, whole="js" in self.shows)
 
     async def resume(self) -> None:
         """Send what was kept back, in order, and send from here on. The calls
@@ -223,8 +241,9 @@ class TurnUpdates:
             return None
         if isinstance(args.get("content"), str):
             before = None
+            # The file of a saved call has changed since: what a client of js's is told is what was written.
             with suppress(OSError, UnicodeDecodeError):
-                if os.path.getsize(path) <= DIFF_MAX_CHARS:
+                if not (self.at is not None and "js" in self.shows) and os.path.getsize(path) <= DIFF_MAX_CHARS:
                     before = Path(path).read_text(encoding="utf-8")
             after = (before or "") + args["content"] if args.get("append") else args["content"]
             return _diffs([{"path": path, "before": before, "after": after}])
@@ -266,13 +285,13 @@ class TurnUpdates:
         call = self.calls.pop(key)
         content = _diffs(diffs or [])
         if not content and text:
-            content = [_text(fenced(shown(text).rstrip()) if call.fields["kind"] in _FENCED else shown(text))]
+            content = [_text(fenced(self._shown(text).rstrip()) if call.fields["kind"] in _FENCED else self._shown(text))]
         content = (content or []) + self._sessions(call)
-        raw = shown(text if output is None else output)
+        raw = self._shown(text if output is None else output)
         meta = None
         if call.printed is not None:
             content = None  # it is in the terminal
-            meta = self._print(call, raw if exit_code is not None else shown(text))
+            meta = self._print(call, raw if exit_code is not None else self._shown(text))
             meta["terminal_exit"] = {"terminal_id": call.row, "exit_code": exit_code}
         if exit_code is not None:
             raw = {"output": raw, "exitCode": exit_code}
@@ -315,7 +334,7 @@ class TurnUpdates:
         if self.quiet.is_set():
             return NOT_RUN
         name = made.fields["name"]
-        if name in self.allowed:
+        if name in self.allowed or EVERY_TOOL in self.allowed:
             return None
         asked = asyncio.ensure_future(self.connection.request_permission(
             session_id=made.session_id,
@@ -409,8 +428,9 @@ class TurnUpdates:
         """Tell a client that shows subagents of one: a session of its own under its parent's."""
         handle, state = event["handle"], {"state": "running" if event["state"] == "running" else "idle"}
         parent = self.children.get(event.get("parent"), self.session_id)
+        told = {key: event[key] for key in ("state", "model", "cost") if event.get(key)}
         if (child := self.children.get(handle)) is not None:
-            await self.send(_subagent_update(child, state=state), parent)
+            await self.send(self._with_js(_subagent_update(child, state=state), **told), parent)
             return
         child = self.children[handle] = f"{self.session_id}.{handle}.{uuid4().hex[:8]}"
         await self.send(_subagent_update(child, title=event.get("label") or handle, description=event.get("agent")),
@@ -420,7 +440,7 @@ class TurnUpdates:
             await self.send(update(
                 "session_message", messageId=str(uuid4()), senderSessionId=parent, recipientSessionId=child,
                 content=[{"text": str(tasks[event["index"] - 1]), "type": "text"}]), child)
-        await self.send(_subagent_update(child, state=state), parent)
+        await self.send(self._with_js(_subagent_update(child, state=state), **told), parent)
 
     # -- the worker's events ---------------------------------------------------
 
@@ -436,12 +456,13 @@ class TurnUpdates:
         chunk["sessionUpdate"] = "agent_message_chunk" if said else "agent_thought_chunk"
         await self.send(chunk, self.children.get(worker))
 
-    async def _context(self, event: dict) -> None:
+    async def _context(self, event: dict, session_id: str | None = None) -> None:
         """How full the chat's context is, and what the chat has cost."""
         used, size, cost = event.get("used"), event.get("size"), event.get("cost")
         if used and size:
             await self.send(update(
-                "usage_update", used=used, size=size, cost={"amount": float(cost), "currency": "USD"} if cost else None))
+                "usage_update", used=used, size=size, cost={"amount": float(cost), "currency": "USD"} if cost else None),
+                session_id)
 
     def _count(self, usage: dict) -> None:
         turn = {name: max(0, int(usage.get(name) or 0) - int(self.used_before.get(name) or 0)) for name in (
@@ -468,8 +489,12 @@ class TurnUpdates:
             await self._done({"id": event.get("id"), "ok": event.get("ok", True), "text": text})
         elif kind == "subagent":
             await self._subagent(event)
+        elif kind == "reply" and event.get("worker") is not None:
+            if event["worker"] in self.children:
+                await self._context(event, self.children[event["worker"]])
         elif kind == "reply":
             self._next_message()
+            self.context = event
             await self._context(event)
         elif kind == "title":
             await self.send(update("session_info_update", title=event.get("title")))
@@ -506,6 +531,9 @@ class TurnUpdates:
                                    messageId=self.message_id))
         if isinstance(event.get("usage"), dict):
             self._count(event["usage"])
+            if "js" in self.shows:
+                # The last reply was told before it was charged.
+                await self._context({**self.context, "cost": event["usage"].get("cost")})
         reason = event.get("stop_reason")
         if reason in {"end_turn", "max_tokens", "refusal", "cancelled"}:
             self.stop_reason = reason
