@@ -142,7 +142,7 @@ def _footer(model: str, stats: list[dict], problem: str) -> str:
     return "".join(f"\n--- {line} ---\n" for line in lines)
 
 
-def _audit(chat: Any, session_file: Path, messages: list[dict], context: Any, sampling: Any,
+def _audit(chat: Any, session_file: Path, messages: list[dict], context: Any,
            prompt: str) -> tuple[str, str, list[dict]]:
     """The observer's turn on a copy of the chat: its answer, the model it
     ran on, and the usage of each of its model calls (`usage.CallUsage`)."""
