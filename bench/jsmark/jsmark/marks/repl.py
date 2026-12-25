@@ -13,10 +13,8 @@ the js under test (`surface`); the completeness test fails for any key
 action, command, op, setting or entry no case fires.
 
 The conditions run side by side, idle in two halves (`_cells`), each a process
-with a js, a scripted model and files of its own. Every case runs idle; of each
-test the first FEW run hammered and deep too, which is enough to say what
-those do to it. A case is sampled CASE_SAMPLES times a run, a slow one until
-it has taken CASE_LONG_S, and the entries of a long list that all take the
+with a js, a scripted model and files of its own. A case is sampled
+CASE_SAMPLES times a run, and the entries of a long list that all take the
 same path through js (/help on each setting) once. A test
 that needs what this build of js does not have, or what a terminal here
 cannot give, has no cases and says why (`UNMEASURED`).
@@ -34,7 +32,6 @@ import subprocess
 import sys
 import textwrap
 import time
-from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -55,10 +52,8 @@ from ..terminal import BACKENDS, Screen
 from .agent import WORKER_AGENT, install_workers
 from .cli import MODELS_DEV
 
-CASE_SAMPLES = 2
-CASE_LONG_S = 1.5
+CASE_SAMPLES = 3
 ENTRY_SAMPLES = 1
-FEW = 4
 GAP_MS = 25            # an output burst ends after this long without a byte
 WAIT_S = 10.0
 HAMMER_WORKERS = 16
@@ -596,7 +591,7 @@ def edit_cases(sf: dict) -> list[ReplCase]:
     out += [
         K("typing-burst", "burst-60", "x" * 60, input_is("x" * 60)),
         K("typing-burst", "burst-500", "y" * 500, lambda s, b: input_text(s).count("y") >= 500),
-        ReplCase("typing-burst", "held-key", lambda s: _held(s), samples=1),
+        ReplCase("typing-burst", "held-key", lambda s: _held(s), samples=2),
     ]
     for name, data in (("left", "\x1b[D"), ("right", "\x1b[C"), ("char-back", "\x02"), ("char-forward", "\x06"),
                        ("word-back", "\x1bb"), ("word-forward", "\x1bf"), ("start", "\x01"), ("end", "\x05"),
@@ -880,7 +875,7 @@ def command_cases(sf: dict) -> list[ReplCase]:
                      covers={"fset": [key]}))
     # THEME and CODE_STYLE are /fset entries, not settings: set, js says `NAME: value`
     for theme in sf["themes"]:
-        out.append(L("fset-and-themes", f"theme-{slug(theme)}", f"/fset THEME {theme}", shows(f"THEME: {theme}"), samples=ENTRY_SAMPLES,
+        out.append(L("fset-and-themes", f"theme-{slug(theme)}", f"/fset THEME {theme}", shows(f"THEME: {theme}"),
                      covers={"theme": [theme]}))
     for style in sf["code_styles"]:
         out.append(L("fset-and-themes", f"code-style-{slug(style)}", f"/fset CODE_STYLE {style}",
@@ -1244,22 +1239,21 @@ def screen_cases(sf: dict) -> list[ReplCase]:
         out.append(ReplCase("resize", name, lambda s, size=size: _resize(s, size)))
     for rate in (20, 100):
         out.append(ReplCase("answer-text", f"plain-{rate}", lambda s, r=rate: s.stream(f"jsmark:answer n=60 rate={r}"),
-                            samples=1))
+                            samples=2))
     for kind, test in (("structure", "answer-structure"), ("table", "answer-tables"), ("wide-table", "answer-tables"),
                        ("code", "answer-code"), ("code-plain", "answer-code")):
         out.append(ReplCase(test, kind, lambda s, k=kind: s.stream(f"jsmark:answer n=40 rate=50 kind={k}"),
-                            samples=1))
+                            samples=2))
     for look, switch in looks("REASONING_DISPLAY"):
         out.append(ReplCase("reasoning", f"display-{look}", lambda s, on=switch: (
-            s.line(on, None), s.stream("jsmark:reason n=40 rate=50"))[1], samples=1, reset=_calm))
+            s.line(on, None), s.stream("jsmark:reason n=40 rate=50"))[1], samples=2, reset=_calm))
     for look, switch in looks("TOOLS_DISPLAY"):
         for tool, args in (("read", {"file_path": f"{files}/text-100k.txt", "start_line": 1, "end_line": 300}),
                            ("write", {"file_path": f"{files}/scratch-out.txt", "content": "x\n" * 50, "overwrite": True}),
                            ("patch", {"file_path": f"{files}/patch-me.py", "old_string": "alpha = 1", "new_string": "alpha = 1"}),
                            ("fs_search", {"pattern": "needle_marker", "path": f"{files}/tree", "output_mode": "content"})):
             out.append(ReplCase("file-tool-rows", f"{tool}-display-{look}", lambda s, t=tool, a=args, on=switch: (
-                s.line(on, None), _row(s, _call(t, **a)))[1], covers={"tool": [tool]}, reset=_calm,
-                conditions=score.CONDITIONS if look == (2 if jsapi.has_setting("TOOLS_DISPLAY") else 1) else ("idle",)))
+                s.line(on, None), _row(s, _call(t, **a)))[1], covers={"tool": [tool]}, reset=_calm))
     out += [
         ReplCase("shell-rows", "live-output", lambda s: _row(s, _call(
             "shell", command="for i in 1 2 3 4 5; do echo jsmark-live-$i; sleep 0.1; done"))),
@@ -1270,8 +1264,7 @@ def screen_cases(sf: dict) -> list[ReplCase]:
         for name, code in (("code", "x = 21 * 2\nx"), ("output", "for i in range(50): print('jsmark', i)"),
                            ("error", "1 / 0")):
             out.append(ReplCase("kernel-rows", f"{name}-{look}", lambda s, code=code, on=switch: (
-                s.line(on, None), _row(s, _call("kernel", code=code)))[1], reset=_calm,
-                conditions=score.CONDITIONS if look == "normal" else ("idle",)))
+                s.line(on, None), _row(s, _call("kernel", code=code)))[1], reset=_calm))
     out += [
         ReplCase("tool-row-states", "ok", lambda s: _row(s, _call("shell", command="echo ok"))),
         ReplCase("tool-row-states", "no", lambda s: _row(s, _call("shell", command=f"grep -q zz_nothing {files}/text-1k.txt"))),
@@ -1663,15 +1656,9 @@ def startup_cases(sf: dict) -> list[ReplCase]:
 def all_cases(sf: dict) -> list[ReplCase]:
     # /quit ends the session, so it is each condition's last case
     quit_ = ReplCase("session-commands", "quit", _quit, samples=1, covers={"command": ["quit"]})
-    cases = (edit_cases(sf) + completion_cases(sf) + history_cases(sf) + turn_cases(sf) + help_cases(sf)
-             + command_cases(sf) + window_cases(sf) + screen_cases(sf) + demo_cases(sf) + vi_cases(sf)
-             + [quit_] + startup_cases(sf))
-    repeated: Counter = Counter()
-    for case in cases:
-        repeated[case.test] += len(case.conditions) > 1
-        if repeated[case.test] > FEW:
-            case.conditions = ("idle",)
-    return cases
+    return (edit_cases(sf) + completion_cases(sf) + history_cases(sf) + turn_cases(sf) + help_cases(sf)
+            + command_cases(sf) + window_cases(sf) + screen_cases(sf) + demo_cases(sf) + vi_cases(sf)
+            + [quit_] + startup_cases(sf))
 
 
 # ------------------------------------------------------------------ running
@@ -1945,10 +1932,7 @@ def _cell(bench, setup: dict, run_index: int, name: str, condition: str, has: Ca
 def _samples(session: Session, case: ReplCase) -> tuple[list[float], str]:
     samples: list[float] = []
     session.term.mark(case.id)
-    started = time.monotonic()
     for _ in range(min(case.samples, case_mod.COUNTED_SAMPLES) if session.bench.counting else case.samples):
-        if samples and time.monotonic() - started > CASE_LONG_S:
-            break
         try:
             session.no_turn_on_screen()
             session.timed.clear()

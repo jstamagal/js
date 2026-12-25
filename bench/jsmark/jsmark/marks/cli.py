@@ -10,9 +10,7 @@ A case's time is its process's start to its exit, less the time the scripted
 model spent answering it (each case slot has a scripted model of its own, so
 its log holds only that case's requests). Cases run in parallel slots on the
 ``full`` profile (CLI_SLOTS) and one at a time under a profile that limits
-the cores. Each case runs CASE_SAMPLES times a run. The deep chat is resumed
-in one case only: by name, by key and by --last find it alike, as the
-standard chat's cases time.
+the cores. Each case runs CASE_SAMPLES times a run.
 """
 
 from __future__ import annotations
@@ -46,7 +44,7 @@ from .. import (
 from ..cases import matches, slug
 
 CLI_SLOTS = 8
-CASE_SAMPLES = 1
+CASE_SAMPLES = 3
 DEEP_TIMEOUT_S = 900.0     # 0d9fbf24 takes minutes to resume the deep chat
 TRACEBACK = "Traceback (most recent call last)"
 
@@ -308,7 +306,8 @@ def listing_cases() -> list[CliCase]:
         CliCase(T, "agents-help", P("agents", "--help")),
         CliCase(T, "agents-new-help", P("agents", "new", "--help")),
         CliCase(T, "agents-new", lambda s, slot, home: ["agents", "new", f"jsmark-listed-{slot.tag}",
-                                                        "--kind", "subagent", "--description", "a new agent"]),
+                                                        "--kind", "subagent", "--description", "a new agent"],
+                prepare=lambda s, slot, home, cwd: slot.fresh("noop")),
         CliCase(T, "agents-show", P("agents", "show", WORKER), contains=WORKER),
         CliCase(T, "agents-show-json", P("agents", "show", WORKER, "--json"), contains="01-"),
         CliCase(T, "agents-show-none", P("agents", "show", "zz-no-such-agent"), exits=(1,)),
@@ -614,13 +613,15 @@ def start_cases() -> list[CliCase]:
 def resume_cases() -> list[CliCase]:
     T = "resume"
 
-    def latest(s, slot, home, cwd):
-        # the standard chat becomes the default agent's most recent one, as js records it
-        script = ("import sys\nfrom pathlib import Path\nfrom js import paths, session_store\n"
-                  "paths.configure_home(sys.argv[1])\n"
-                  "session_store.write_latest(paths.agent_cache_dir('defaultagent'), Path(sys.argv[2]))\n")
-        subprocess.run([s.bench.python, "-c", script, str(home), str(_chat_path(s, home, "jsmark-standard"))],
-                       env=_env(s, slot, home), check=True, capture_output=True)
+    def latest(which: str):
+        def prepare(s, slot, home, cwd):
+            # the chat becomes the default agent's most recent one, as js records it
+            script = ("import sys\nfrom pathlib import Path\nfrom js import paths, session_store\n"
+                      "paths.configure_home(sys.argv[1])\n"
+                      "session_store.write_latest(paths.agent_cache_dir('defaultagent'), Path(sys.argv[2]))\n")
+            subprocess.run([s.bench.python, "-c", script, str(home), str(_chat_path(s, home, f"jsmark-{which}"))],
+                           env=_env(s, slot, home), check=True, capture_output=True)
+        return prepare
 
     standard = messages_between(200, 2000)
     # The deep chat is past the scripted model's context, so a resume compacts
@@ -629,11 +630,13 @@ def resume_cases() -> list[CliCase]:
 
     return [
         CliCase(T, "standard-by-name", P("-s", "jsmark-standard", "-p", "jsmark again"), check=standard, copy_home=True),
-        CliCase(T, "deep-by-name", P("-s", "jsmark-deep", "-p", "jsmark again"), check=deep, timeout=DEEP_TIMEOUT_S, copy_home=True),
+        CliCase(T, "deep-by-name", P("-s", "jsmark-deep", "-p", "jsmark again"), check=deep, timeout=DEEP_TIMEOUT_S, samples=1, copy_home=True),
         CliCase(T, "standard-by-name-long", P("--session", "jsmark-standard", "-p", "x"), check=standard, copy_home=True),
         CliCase(T, "standard-by-key", P("--session-key", "jsmark-key-standard", "-p", "x"), check=standard, copy_home=True),
-        CliCase(T, "standard-last", P("--last", "-p", "x"), check=standard, copy_home=True, prepare=latest),
-        CliCase(T, "standard-last-prompt", P("-lp", "x"), check=standard, copy_home=True, prepare=latest),
+        CliCase(T, "standard-last", P("--last", "-p", "x"), check=standard, copy_home=True, prepare=latest("standard")),
+        CliCase(T, "deep-by-key", P("--session-key", "jsmark-key-deep", "-p", "x"), check=deep, timeout=DEEP_TIMEOUT_S, samples=1, copy_home=True),
+        CliCase(T, "deep-last", P("--last", "-p", "x"), check=deep, timeout=DEEP_TIMEOUT_S, copy_home=True, samples=1, prepare=latest("deep")),
+        CliCase(T, "standard-last-prompt", P("-lp", "x"), check=standard, copy_home=True, prepare=latest("standard")),
         CliCase(T, "picker-without-terminal", P("-s"), exits=(0, 1, 2)),
     ]
 
@@ -647,7 +650,7 @@ def session_cases() -> list[CliCase]:
         CliCase(T, "list", P("session", "--json"), contains="jsmark-deep"),
         CliCase(T, "list-many", P("session", "--json"), contains="jsmark-many-49"),
         CliCase(T, "compact-standard", P("--compact", "jsmark-standard"), copy_home=True),
-        CliCase(T, "compact-deep", P("--compact", "jsmark-deep"), copy_home=True),
+        CliCase(T, "compact-deep", P("--compact", "jsmark-deep"), copy_home=True, samples=2),
     ]
 
 
@@ -742,15 +745,16 @@ def prepare(bench, root: Path) -> Setup:
         for file, text in files_.items():
             (agents / name).mkdir(parents=True, exist_ok=True)
             (agents / name / file).write_text(text)
-    # the session-key chat: made by js, then given the standard chat
+    # the session-key chats: made by js, then given the standard and deep chats
     slot = Slot(0, bench.services.get("model_port", 0), root / "prep.jsonl", root / "prep")
-    done = _js(setup, slot, full, ["--session-key", "jsmark-key-standard", "-p", "make"])
-    # the chat the key names, from the Continue line's --session NAME
-    words = done.stderr.split()
-    if done.returncode != 0 or "--session" not in words:
-        raise RuntimeError(f"could not make the --session-key chat: {done.stderr[-500:]}")
-    name = words[words.index("--session") + 1]
-    shutil.copyfile(_chat_path(setup, full, "jsmark-standard"), _chat_path(setup, full, name))
+    for which in ("standard", "deep"):
+        done = _js(setup, slot, full, ["--session-key", f"jsmark-key-{which}", "-p", "make"])
+        # the chat the key names, from the Continue line's --session NAME
+        words = done.stderr.split()
+        if done.returncode != 0 or "--session" not in words:
+            raise RuntimeError(f"could not make the --session-key chat: {done.stderr[-500:]}")
+        name = words[words.index("--session") + 1]
+        shutil.copyfile(_chat_path(setup, full, f"jsmark-{which}"), _chat_path(setup, full, name))
     for template in (full, empty):
         pristine = _pristine(template)
         if pristine.exists():
