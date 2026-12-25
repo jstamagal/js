@@ -21,7 +21,7 @@ from js.toolkit import web_search
 from js.toolkit.core import ToolContext
 from js.toolkit.registry import _registry_from_tools
 
-_LISTED = "grok-4.7-build-fast"
+_LISTED = "grok-4.7"
 _REPLY = {
     "status": "completed",
     "usage": {"num_server_side_tools_used": 3},
@@ -89,8 +89,9 @@ def _offered(context: ToolContext) -> bool:
 
 
 def test_a_search_goes_to_whichever_login_lists_the_model(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    searches = _servers(monkeypatch, {"plain": ["grok-4.7"], "box": [_LISTED]}, {"box": (200, _REPLY)})
+    searches = _servers(monkeypatch, {"plain": ["grok-4"], "box": [_LISTED]}, {"box": (200, _REPLY)})
     context = ToolContext(cwd=tmp_path, grok_search_model=_LISTED)
+    web_search.grok_lookup(context).heard.wait(5)
 
     assert _offered(context)
     result = web_search.grok_search("latest rich release?", excluded_domains=["reddit.com"], context=context)
@@ -110,6 +111,7 @@ def test_a_search_goes_to_whichever_login_lists_the_model(monkeypatch: pytest.Mo
 def test_the_tools_of_a_chat_stay_as_its_first_lookup_left_them(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     lists = {"box": ["gpt-6-luna"]}
     _servers(monkeypatch, lists, {})
+    web_search.grok_lookup(ToolContext(cwd=tmp_path, grok_search_model=_LISTED)).heard.wait(5)
     assert not _offered(ToolContext(cwd=tmp_path, grok_search_model=_LISTED))
     lists["box"] = [_LISTED]
     assert not _offered(ToolContext(cwd=tmp_path, grok_search_model=_LISTED))
