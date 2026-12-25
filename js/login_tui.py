@@ -1031,8 +1031,6 @@ def run(*, tab: str = "providers", provider: str | None = None, models: bool = F
     login's details, or the form that adds it when it is not saved;
     ``models`` opens its model list."""
     screen = LoginScreen(tab)
-    if provider:
-        screen.open_provider(provider, models)
     terminal_input, terminal_output = _terminal()
     # The screen owns the terminal: what anything else prints while it runs
     # (a library's warning, a request's notice) would tear it, so it goes
@@ -1041,6 +1039,9 @@ def run(*, tab: str = "providers", provider: str | None = None, models: bool = F
 
     async def main() -> None:
         screen.loop = asyncio.get_running_loop()
+        # Not before: a fetch it starts redraws the screen through the app and the loop.
+        if provider:
+            screen.open_provider(provider, models)
         await app.run_async()
 
     sink = io.StringIO()
