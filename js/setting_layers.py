@@ -43,6 +43,7 @@ from .settings import (
     SPEC_BY_FOLDED,
     SettingSpec,
     env_names_for,
+    knob,
     seed_defaults,
     set_dotted,
 )
@@ -316,6 +317,33 @@ class _Below(str):
 
 
 @contextlib.contextmanager
+def one_layer(settings: dict) -> Iterator[None]:
+    """The body lays one layer over ``settings``. A key belongs to the endpoint
+    it was set with, so a layer that names another provider than the layers
+    below it does not take their URL or key, and one that names another URL
+    gets ENDPOINT_DEFAULT_KEY in place of their key, as a -u URL without a key
+    does: no login's or environment's key follows it there. A key set with
+    neither is the general one and stays."""
+    provider, url = settings.get("PROVIDER"), settings.get("BASE_URL")
+    settings.update({key: _Below(settings[key]) for key in ("BASE_URL", "API_KEY") if settings.get(key)})
+    try:
+        yield
+    finally:
+        below = [key for key in ("BASE_URL", "API_KEY") if isinstance(settings.get(key), _Below)]
+        moved = bool(provider) and settings.get("PROVIDER") != provider
+        for key in below:
+            if moved:
+                del settings[key]
+            else:
+                settings[key] = str(settings[key])
+        if not moved and "API_KEY" in below and url and settings.get("BASE_URL") != url:
+            if settings.get("BASE_URL"):
+                settings["API_KEY"] = knob(settings, "ENDPOINT_DEFAULT_KEY")
+            else:
+                del settings["API_KEY"]
+
+
+@contextlib.contextmanager
 def asking(settings: dict, asks: list[routing.Ask] | None, source: str = "config", *,
            whole: bool = False, said: Iterable[dict[str, Any]] = ()) -> Iterator[None]:
     """The body lays one layer over ``settings``. What it sets of the route is
@@ -324,37 +352,39 @@ def asking(settings: dict, asks: list[routing.Ask] | None, source: str = "config
     of the asks before it. A layer that changes what the role in MODEL stands
     for names that role again, in place of the layers below. ``said`` is what
     the `.env` files up to this one say of the route, also what a nearer one or
-    the environment overrides: the layer's key is for the server they lead to."""
-    if asks is None:
-        yield
-        return
-    from . import routing  # a command that asks for no route starts without it
+    the environment overrides: the layer's key is for the server they lead to.
+    ``settings`` themselves keep a value from below as `one_layer` says."""
+    with one_layer(settings):
+        if asks is None:
+            yield
+            return
+        from . import routing  # a command that asks for no route starts without it
 
-    below, roles = {key: settings.get(key) for key in routing.FIELDS}, copy.deepcopy(settings.get("MODEL_ROLES"))
-    settings.update({key: _Below(value) for key, value in below.items() if value})
-    try:
-        yield
-    finally:
-        fields = {}
-        for key, name in routing.FIELDS.items():
-            value = settings.get(key)
-            if isinstance(value, _Below):
-                settings[key] = below[key]
-            elif value:
-                fields[name] = value
-            elif below[key]:
-                asks[:] = routing.without(asks, name)
-        model, now = settings.get("MODEL"), settings.get("MODEL_ROLES")
-        if "model" not in fields and model_roles.changed_role(model, roles, now):
-            fields["model"] = model
-            asks[:] = [routing.changed(ask, model=None) if ask.model == model else ask for ask in asks]
-        if fields:
-            asks.append(routing.Ask(source, whole=whole, **fields))
-            if "api_key" in fields:
-                *farther, here = [routing.Ask(source, **one) for one in said] or asks[-1:]
-                kept = routing.key_kept([*asks[:-1], *farther, routing.changed(here, api_key=fields["api_key"])],
-                                        model_roles.table(settings))
-                asks[-1] = routing.changed(asks[-1], key_at=kept.key_at)
+        below, roles = {key: settings.get(key) for key in routing.FIELDS}, copy.deepcopy(settings.get("MODEL_ROLES"))
+        settings.update({key: _Below(value) for key, value in below.items() if value})
+        try:
+            yield
+        finally:
+            fields = {}
+            for key, name in routing.FIELDS.items():
+                value = settings.get(key)
+                if isinstance(value, _Below):
+                    settings[key] = below[key]
+                elif value:
+                    fields[name] = value
+                elif below[key] or key in settings:
+                    asks[:] = routing.without(asks, name)
+            model, now = settings.get("MODEL"), settings.get("MODEL_ROLES")
+            if "model" not in fields and model_roles.changed_role(model, roles, now):
+                fields["model"] = model
+                asks[:] = [routing.changed(ask, model=None) if ask.model == model else ask for ask in asks]
+            if fields:
+                asks.append(routing.Ask(source, whole=whole, **fields))
+                if "api_key" in fields:
+                    *farther, here = [routing.Ask(source, **one) for one in said] or asks[-1:]
+                    kept = routing.key_kept([*asks[:-1], *farther, routing.changed(here, api_key=fields["api_key"])],
+                                            model_roles.table(settings))
+                    asks[-1] = routing.changed(asks[-1], key_at=kept.key_at)
 
 
 def jsrc_commands(paths: list[Path]) -> list[JsrcCommand]:
