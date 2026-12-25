@@ -64,7 +64,7 @@ and makes a fresh one (`-a` also tars it).
 | `images/<sha256>` | hard links of `var/cache/images/<sha256>` (a copy across filesystems). Linked **before** the record naming it is appended | `media.link_into` |
 | `tool-results/` | spilled tool results (below) | `toolkit/results`, shell, task jobs |
 | `workspace` | one line: the workspace path relative to the home, e.g. `home/defaultagent/repl-…` | `session_store.work_dir` |
-| `kernel/`, `probes/` | python kernel output and `kernel.log`; browser/terminal captures | the respective tools |
+| `probes/` | browser/terminal captures | the respective tools |
 | `agents/<name>-NN/` | each subagent run, the same shape | `session_store.claim_subagent` |
 
 `$JS_CHAT`: inside tool messages, an absolute path under the chat directory is

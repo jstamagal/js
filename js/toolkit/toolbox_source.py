@@ -1,19 +1,9 @@
-"""What js runs inside the kernel: the `tools` object a cell calls js tools
-through, and the answers js asks the kernel for (`names`, `export`, `load`).
+"""The toolbox's half inside the kernel process: the source of a live
+definition with the imports it needs (`export`), and the saved files run there
+(`load`). js itself reads `external_names` for the save-time lint.
 
-This file runs inside the kernel process. python_kernel.py sends its source to the
-kernel as a cell, which builds the `js_tools` module from it, registers
-the class source recorder, and binds `tools` in the cell namespace. It imports
-only the standard library: the kernel under `js -C` runs in the jail, where
+It imports only the standard library: under `js -C` it runs in the jail, where
 the js package is not importable.
-
-js asks with an expression sent beside a cell (python_kernel.KernelSession.submit);
-the kernel evaluates it once the cell has run and the cell's reply carries the
-answer, so asking lands neither in `In` nor in what the cell printed.
-
-Each `tools` call is one connection to the unix socket python_kernel_bridge.py serves in the
-js process: the request is one JSON document, the connection is half-closed,
-and the reply is one JSON document. js runs the tool and answers.
 """
 
 from __future__ import annotations
@@ -23,9 +13,7 @@ import builtins
 import dis
 import hashlib
 import inspect
-import json
 import linecache
-import socket
 import sys
 import textwrap
 import types
@@ -182,42 +170,13 @@ class ClassSources(ast.NodeTransformer):
 
 class_sources = ClassSources()
 
-# Names IPython and js put in the user namespace themselves (`tools` is the js
-# tool bridge). Reporting these as things the agent built would bury the two
-# functions it actually wrote under a dozen REPL artifacts.
-_NOT_THE_AGENTS = frozenset({"In", "Out", "get_ipython", "exit", "quit", "open", "tools"})
-
 _MISSING = object()
 
 
-class Answer:
-    """A value whose repr, the text a reply carries, is its JSON."""
-
-    def __init__(self, value):
-        self.value = value
-
-    def __repr__(self):
-        return json.dumps(self.value)
-
-
-def names(namespace):
-    """Every name the agent has bound, and the signature of each function and
-    class defined here."""
-    # A copy: a thread a cell started may bind names meanwhile.
-    visible = {name: value for name, value in list(namespace.items())
-               if not name.startswith("_") and name not in _NOT_THE_AGENTS}
-    callables = {}
-    for name, value in visible.items():
-        if not (inspect.isfunction(value) or inspect.isclass(value)):
-            continue
-        if getattr(value, "__module__", None) not in (None, "__main__"):
-            continue
-        try:
-            callables[name] = name + str(inspect.signature(value))
-        # From Python 3.14 on this runs the annotations, and any may raise.
-        except Exception:  # noqa: BLE001
-            callables[name] = name + "(...)"
-    return Answer({"callables": callables, "names": list(visible)})
+def install(shell):
+    """Have the kernel's IPython ``shell`` record where each class of a cell came from."""
+    shell.ast_transformers.append(class_sources)
+    setattr(builtins, CLASS_RECORDER, class_sources.record)
 
 
 def _live_source(value):
@@ -323,12 +282,12 @@ def export(name, namespace):
             and namespace[name] is not vars(builtins).get(name, _MISSING)]
     written = _written_imports(set(free), namespace) if free else {}
     imports = [written.get(name) or _derived_import(name, namespace[name]) for name in free]
-    return Answer({"source": source, "imports": [line for line in imports if line]})
+    return {"source": source, "imports": [line for line in imports if line]}
 
 
 def load(files, namespace):
-    """Exec each ``(name, path, source)`` into ``namespace``: what loaded,
-    what did not, and the `names` there are then (None when they raise).
+    """Exec each ``(name, path, source)`` into ``namespace``: what loaded and
+    what did not.
 
     A file whose module-level code raises costs exactly that tool. Every file
     execs into the same globals, so a tool may call a sibling. One whose module
@@ -353,79 +312,4 @@ def load(files, namespace):
             problems += [unnamed[name] for name, _, _ in waiting]
             break
         files = waiting
-    try:
-        listing = names(namespace).value
-    except Exception:
-        listing = None
-    return Answer({"loaded": loaded, "problems": problems, "names": listing})
-
-
-class ToolError(Exception):
-    """The js tool refused the call or reported a failure. The message is the
-    ERROR text the same call would have returned to the model."""
-
-
-class Tools:
-    """`tools.<name>(...)` calls the js tool `<name>` and returns its result.
-
-    Keyword arguments are the tool's parameters. Positional arguments fill the
-    tool's parameters in the order its schema lists them, so
-    `tools.read("setup.py")` is `tools.read(file_path="setup.py")`.
-    `tools.call(name, ...)` does the same for a name that is not an identifier.
-    """
-
-    ToolError = ToolError
-
-    def __init__(self, socket_path: str, token: str) -> None:
-        self._socket_path = socket_path
-        self._token = token
-
-    def call(self, name: str, /, *args, **kwargs):
-        reply = self._request({"op": "call", "tool": name, "args": list(args), "kwargs": kwargs})
-        if reply.get("error") is not None:
-            raise ToolError(reply["error"])
-        return reply.get("value")
-
-    def names(self) -> list[str]:
-        """The tools a cell can call now."""
-        reply = self._request({"op": "names"})
-        if reply.get("error") is not None:
-            raise ToolError(reply["error"])
-        return list(reply.get("value") or [])
-
-    def __getattr__(self, name: str):
-        if name.startswith("_"):
-            raise AttributeError(name)
-
-        def call(*args, **kwargs):
-            return self.call(name, *args, **kwargs)
-
-        call.__name__ = call.__qualname__ = name
-        return call
-
-    def __dir__(self) -> list[str]:
-        try:
-            names = self.names()
-        except (OSError, ToolError, ValueError):
-            names = []
-        return sorted({*names, "call", "names", "ToolError"})
-
-    def __repr__(self) -> str:
-        return "<js tools: tools.<name>(...) calls a js tool; tools.names() lists them>"
-
-    def _request(self, payload: dict) -> dict:
-        """js's reply. The callers raise the error it may hold: a frame of
-        this one would be one more the model reads."""
-        payload["token"] = self._token
-        data = json.dumps(payload, default=str).encode("utf-8")
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
-            conn.connect(self._socket_path)
-            conn.sendall(data)
-            conn.shutdown(socket.SHUT_WR)
-            answer = b"".join(iter(lambda: conn.recv(1 << 16), b""))
-        if not answer:
-            raise ToolError("ERROR: js closed the tool bridge without an answer")
-        reply = json.loads(answer.decode("utf-8"))
-        if not isinstance(reply, dict):
-            raise ToolError("ERROR: the js tool bridge sent a malformed reply")
-        return reply
+    return {"loaded": loaded, "problems": problems}

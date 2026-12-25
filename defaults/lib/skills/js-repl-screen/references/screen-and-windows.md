@@ -54,7 +54,7 @@ no redraw.
 | `reply(markdown)` | a `Reply` (with Markdown on), else appended text | the streamed answer, as a `display.Display`; `width()` = columns − 1, at least 20 |
 | `reasoning()` | a `ReasoningBlock`: `append` / `answer_started` / `finish` | reasoning |
 | `exchange()` | an `Exchange`: `update` / `close` | tool exchanges, redrawn in place |
-| `folded(folded, whole)` | an `Exchange` that is closed already | the kernel panel, unfolded with Ctrl-O |
+| `folded(folded, whole)` | an `Exchange` that is closed already | a call, unfolded with Ctrl-O |
 
 **An open reply is the last block.** Whatever else is drawn while it streams
 (a command's output, the echo of a line, a subagent's line) goes above it, so
