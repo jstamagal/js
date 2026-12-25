@@ -43,6 +43,7 @@ import sys
 import threading
 import time
 import zlib
+from array import array
 from collections import OrderedDict, deque
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -106,10 +107,9 @@ def _operator_lines(lines: list[str]) -> list[str]:
 _CACHED_FILES = 64
 
 # A chat of more bytes goes on from the `.txt` it has: with less, making the
-# rows is as quick as comparing. So many of its last messages are compared: more
-# than a compaction keeps, whose cleared results are written again and name their call.
+# rows is as quick as comparing. So many of its last messages are compared.
 _LONG = 1 << 20
-_COMPARED = 512
+_COMPARED = 64
 _ROW = re.compile(rb"\n#(\d+) ")
 _LAST = re.compile(rb"   last: \S+(?: \d\d:\d\d)?   ")
 
@@ -187,6 +187,11 @@ def _call_line(arguments: Any) -> str:
         elif isinstance(value, list) and value and isinstance(value[0], str):
             pairs.append(f"{key}={_first_line(value[0])}")
     return elide(" ".join(pairs), _ARG_WIDTH)
+
+
+def _calls(message: dict) -> list[dict]:
+    calls = message.get("tool_calls")
+    return [call for call in calls if isinstance(call, dict) and isinstance(call.get("function"), dict)] if isinstance(calls, list) else []
 
 
 def _arguments(arguments: Any) -> Any:
@@ -350,19 +355,26 @@ class _Transcript:
     entries: dict[int, Row] = field(default_factory=dict)
     # How many of them opened a turn.
     turns: int = 0
-    # The messages the conversation still holds that the user wrote: number ->
-    # where its line starts in the session file.
-    typed: dict[int, int] = field(default_factory=dict)
+    # The numbers of the messages the conversation still holds that the user wrote.
+    typed: set[int] = field(default_factory=set)
+    # When each message was written and where its line starts in the session
+    # file, by its number less one.
+    times: list[float | None] = field(default_factory=list)
+    starts: array[int] = field(default_factory=lambda: array("q"))
     # The last message the `.txt` shows (`_Parsed.show`), 0 when it shows some that are gone.
     shown_to: int = 0
     # Up to the message numbered `base` there are no rows, only their lines in
-    # the `.txt` (`go_on`); `lost` once a mark takes one of those out and
-    # leaves a later one of them, or a row needs the call of one. `recent`
-    # holds the last messages while a chat is read without rows, None for one
-    # read with them.
+    # the `.txt` (`go_on`); `lost` once a mark takes one of those out and leaves
+    # a later one of them, or a result comes for a call that is not found.
+    # `recent` holds the last messages while a chat is read without rows, None
+    # for one read with them.
     base: int = 0
+    # How many messages there were when one was last taken out.
+    cut_at: int = 0
     lost: bool = False
     recent: deque[tuple] | None = None
+    # The session file, while it is read.
+    file: IO[bytes] | None = None
     # The replayed history as `js.memory` rebuilds it, with one light dict per
     # message record replay reads: `_entry` is its message number, `_stamp` a
     # reply's stamp, `_agent` the agent that wrote it, `_turn` what its row
@@ -372,8 +384,7 @@ class _Transcript:
     replay: list[dict] = field(default_factory=list)
     # What each compaction summarized, oldest first (`memory.rewrite_history`).
     compacted: list[list[dict]] = field(default_factory=list)
-    # The calls no result has come for; of a chat read without rows, what `_row` takes.
-    calls: dict[str, Any] = field(default_factory=dict)
+    calls: dict[str, _Call] = field(default_factory=dict)
     # The records `toolkit.task_records` reads: the starts, what the `task`
     # calls and the reminders of their jobs say, and the events of subagents.
     tasks: list[dict] = field(default_factory=list)
@@ -394,26 +405,21 @@ class _Transcript:
             numbers = [light["_entry"] for light in dropped if "_entry" in light]
             for number in numbers:
                 self.entries.pop(number, None)
-                self.typed.pop(number, None)
+                self.typed.discard(number)
                 self.taken_out.add(number)
             for light in dropped:
                 self.turns -= light.get("_turn", False)
             if numbers:
-                self._cut(min(numbers))
+                self.cut_at, self.shown_to, first = self.count, 0, min(numbers)
+                if first <= self.base:
+                    self.lost = self.lost or not self.taken_out.issuperset(range(first, self.base + 1))
+                    self.base = first - 1
             if dropped or len(self.replay) != held:
                 self.call_ids = {call_id for light in self.replay for call_id in memory.tool_call_ids(light)}
         if (agent := memory.recorded_agent(marker)) is not None:
             self._agent(agent)
         if not marker.startswith((*memory.REWRITING_MARKS, memory.EVENT_MARK)):
             self.marks.append(marker)
-
-    def _cut(self, first: int) -> None:
-        """The lines of the messages from number ``first`` on, some of which
-        are gone, are not to stay in the `.txt`."""
-        if first <= self.base:
-            self.lost = self.lost or any(number not in self.taken_out for number in range(first, self.base + 1))
-            self.base = first - 1
-        self.shown_to = 0
 
     def reply_stamp(self) -> dict | None:
         """The stamp of the newest reply in the replayed history that has one."""
@@ -423,10 +429,10 @@ class _Transcript:
         """The agent that wrote the newest reply in the replayed history."""
         return next((light["_agent"] for light in reversed(self.replay) if "_agent" in light), None)
 
-    def read(self, stream: IO[bytes], found: list[dict] | None = None, unread: memory.Unread | None = None) -> None:
+    def read(self, stream: IO[bytes], found: list[dict] | None = None, lost: memory.Lost | None = None) -> None:
         """Take in the records of ``stream`` from `offset` on; ``found`` gets
-        each that replay reads, as the file holds it, ``unread`` the other lines."""
-        raw = None
+        each that replay reads, as the file holds it, ``lost`` the others."""
+        raw, self.file = None, stream
 
         def mend(record: dict) -> dict:
             # A lone surrogate (surrogateescape tool output, half an emoji
@@ -440,9 +446,10 @@ class _Transcript:
             if record is not None and self.feed(record):
                 if found is not None:
                     found.append(record if raw is None else raw)
-            elif unread is not None:
-                unread.take(end, line, record)
+            elif lost is not None:
+                lost.add(end, line, record)
             raw, self.offset = None, end
+        self.file = None
 
     def feed(self, record: dict[str, Any]) -> bool:
         """Take in ``record``. Whether replay reads it (`memory.replays`)."""
@@ -553,6 +560,8 @@ class _Transcript:
     def _message(self, message: dict, ts: float | None, record: dict, replayed: bool) -> None:
         """Take in ``message``, which ``record`` holds or is."""
         self.count = number = self.count + 1
+        self.times.append(ts)
+        self.starts.append(self.offset)
         record_id = record.get("id")
         if isinstance(record_id, str):
             self.numbers[record_id] = number
@@ -566,15 +575,15 @@ class _Transcript:
             light["tool_call_id"] = call_id = message.get("tool_call_id")
             if self.task_calls and call_id in self.task_calls:
                 self.tasks.append(record)
+            if self.base and str(call_id) not in self.calls:
+                self.lost = self.lost or not self._recall(call_id)
         elif role == "assistant":
             if "kind" in record and (stamp := self._stamp(record.get("stamp"), number)) is not None:
                 light["_stamp"] = stamp
                 model = stamp["model"]
             if self.last_agent is not None:
                 light["_agent"] = self.last_agent
-            if isinstance(raw_calls := message.get("tool_calls"), list):
-                calls = [call for call in raw_calls if isinstance(call, dict) and isinstance(call.get("function"), dict)]
-            if calls:
+            if calls := _calls(message):
                 light["tool_calls"] = asked = []
                 for call in calls:
                     call_id, name = call.get("id"), call["function"].get("name", "")
@@ -589,39 +598,47 @@ class _Transcript:
                         self.tasks.append(record)
         elif role == "user":
             text = _content_text(message.get("content"))
-            if memory.user_wrote(message) is not None:
-                light["_typed"] = True
             # Before js named an author, its own message was a reminder alone. A
             # prompt with no text (an image) is the user's.
             typed = history_record.author(message) is None and (
                 "<" not in text or not (lines := _lines(text)) or bool(_operator_lines(lines)))
             light["_turn"] = turn = typed and history_record.opens_turn(message)
+            if memory.user_wrote(message) is not None:
+                light["_typed"] = True
             if typed:
-                self.typed[number] = self.offset
+                self.typed.add(number)
+                if None not in (self.by_hand, ts) and ts >= self.by_hand:
+                    self.typed_ts = max(self.typed_ts, ts)
             self.user_records += turn
             self.turns += turn
-            if typed and None not in (self.by_hand, ts) and ts >= self.by_hand:
-                self.typed_ts = max(self.typed_ts, ts)
             if "Background task" in text:
                 self.tasks.append(record)
         if replayed:
             self.replay.append(light)
         if self.recent is None:
             self._row(light, message, ts, record_id, model, calls)
-            return
-        self.recent.append(made := (light, message, ts, record_id, model, calls))
-        if role == "tool":
-            self.calls.pop(str(call_id), None)
-        for call in calls:
-            self.calls[str(call.get("id"))] = made
+        else:
+            self.recent.append((light, message, ts, record_id, model, calls))
+
+    def _recall(self, call_id: Any) -> bool:
+        """Read the message again that made the call ``call_id``, one up to
+        `base`, for the row of another result; False when there is none."""
+        light = next((light for light in reversed(self.replay) if call_id in memory.tool_call_ids(light)), None)
+        if light is None:
+            return False
+        start, end = self.starts[light["_entry"] - 1:light["_entry"] + 1]
+        message = _well_formed(session_store.loads(os.pread(self.file.fileno(), end - start, start).partition(b"\n")[0]))["message"]
+        self._row(light, message, None, None, light.get("_stamp", {}).get("model"),
+                  _calls(message))
+        return True
 
     def _row(self, light: dict, message: dict, ts: float | None, record_id: str | None, model: str | None,
              calls: list[dict]) -> None:
         """Make the row of ``message``, or what the rows of its ``calls`` will say."""
         number, role = light["_entry"], light["role"]
         if role == "user":
-            self.entries[number] = Row(number, role, ts, USER, "\n".join(_lines(_content_text(message.get("content")))),
-                                       id=record_id, typed=number in self.typed, turn=light["_turn"])
+            text = "\n".join(_lines(_content_text(message.get("content"))))
+            self.entries[number] = Row(number, role, ts, USER, text, id=record_id, typed=number in self.typed, turn=light["_turn"])
         elif role == "assistant":
             lines = _lines(_content_text(history_record.said(message)))
             if not calls:
@@ -645,7 +662,6 @@ class _Transcript:
         elif role == "tool":
             # It stays: a result rolled back and written again (`microcompact`) answers it too.
             call = self.calls.get(str(message.get("tool_call_id")))
-            self.lost = self.lost or call is None and self.base > 0
             name = call.name if call else str(message.get("name") or "?")
             self.entries[number] = Row(
                 number, role, ts, sys.intern(f"tool:{name}"), "\n".join(call.rest) if call else "",
@@ -662,22 +678,19 @@ class _Transcript:
         time of the last record, or the lines of the last messages, which bear
         their numbers, differ, or it has one the conversation no longer holds."""
         recent, self.recent = self.recent, None
-        open_calls, self.calls = self.calls, {}
-        head, _, shown = text.partition(b"\n\n")
-        if _LAST.sub(b"", head) != _LAST.sub(b"", "\n".join(self.header()[:-1]).encode()):
+        head, blank, shown = text.partition(b"\n\n")
+        if _LAST.sub(b"", head + blank) != _LAST.sub(b"", self.head()):
             return False
         # A result whose call is not among them cannot be made here.
         for made in itertools.dropwhile(lambda made: made[0]["role"] == "tool", recent):
             self._row(*made)
         for number in self.taken_out.intersection(self.entries):
             del self.entries[number]
-        ends = "".join([row.txt() for row in self.entries.values()]).encode()
+        ends = self.body()
         if not ends or not shown.endswith(b"\n" + ends) or (
                 self.taken_out and not self.taken_out.isdisjoint(map(int, _ROW.findall(text)))):
             return False
-        for made in {id(made): made for made in open_calls.values()}.values():
-            self._row(*made)
-        self.base, self.shown_to = next(iter(self.entries)) - 1, self.count
+        self.shown_to, self.base = self.count, next(iter(self.entries)) - 1
         return True
 
     def _stamp(self, stamp: Any, number: int) -> dict | None:
@@ -837,26 +850,13 @@ def _well_formed(value: Any) -> Any:
 _TXT_FORMAT = 1
 
 
-def _txt_of(session_file: Path) -> tuple[bytes, tuple[int, int, int, int]] | None:
-    """The `.txt` of ``session_file`` and what `_Parsed.text` holds of it, when
-    it is as js wrote it: the nanoseconds of its time are the checksum of its
-    rows then. None when something else changed it or an older js wrote it."""
-    with contextlib.suppress(OSError), open(session_store.text_path(session_file), "rb") as stream:
-        text = stream.read()
-        head = text.find(b"\n\n") + 2
-        seal, info = zlib.crc32(memoryview(text)[head:], _TXT_FORMAT), os.fstat(stream.fileno())
-        if info.st_mtime_ns % 10**9 == seal % 10**9:
-            return text, (info.st_ino, info.st_size, head, seal)
-    return None
-
-
-def _rows_to(rows: bytes, last: int) -> bytes:
-    """The lines in ``rows``, some of a `.txt`, of the messages numbered up to
-    ``last``: they are in order, each starting with its number."""
+def _up_to(rows: bytes, number: int) -> bytes:
+    """The lines of the messages up to ``number`` in ``rows``, which are in
+    order and each start with their number."""
     end = len(rows)
     while end:
         row = rows.rfind(b"\n#", 0, end - 1) + 1
-        if int(rows[row + 1:rows.index(b" ", row)]) <= last:
+        if int(rows[row + 1:rows.index(b" ", row)]) <= number:
             break
         end = row
     return rows[:end]
@@ -872,8 +872,9 @@ class _Parsed:
     mtime_ns: int = 0
     written: int | None = None
     indexed: int | None = None
-    # The `.txt` as `show` left it: its inode, its size, that of its head and the
-    # checksum of its rows.
+    # The `.txt` as `show` left it: its inode, its size, that of its head, and
+    # the checksum of its rows. The nanoseconds of its time are that checksum,
+    # by which one that something else changed, or an older js wrote, is known.
     text: tuple[int, int, int, int] | None = None
     transcript: _Transcript = field(default_factory=_Transcript)
     lock: threading.RLock = field(default_factory=threading.RLock)
@@ -883,7 +884,7 @@ class _Parsed:
         line. ``opening`` keeps the records of a first reading for the chat's
         history (`handed_over`)."""
         global _handed
-        there = None
+        text = None
         info = os.stat(session_file)
         if self.file != (info.st_dev, info.st_ino) or info.st_size < self.transcript.offset:
             self.file = info.st_dev, info.st_ino
@@ -891,22 +892,32 @@ class _Parsed:
             self.transcript = _Transcript()
         self.mtime_ns = info.st_mtime_ns
         if info.st_size != self.transcript.offset:
-            found = [] if opening and not self.transcript.offset else None
-            unread = memory.Unread()
-            if not self.transcript.offset and info.st_size > _LONG and (there := _txt_of(session_file)) is not None:
-                self.transcript.recent = deque(maxlen=_COMPARED)
+            found, lost = [] if opening and not self.transcript.offset else None, memory.Lost()
+            if not self.transcript.offset and info.st_size > _LONG:
+                if (text := self.shown_before(session_file)) is not None:
+                    self.transcript.recent = deque(maxlen=_COMPARED)
             with open(session_file, "rb") as stream, loading.growing():
-                self.transcript.read(stream, found, unread)
+                self.transcript.read(stream, found, lost)
                 if found is not None and self.transcript.offset:
                     session_store.know_ids(session_file, stream, self.transcript.offset, self.transcript.numbers, self.transcript.leaf)
             offset = self.transcript.offset
-            if there is not None:
-                self.text = there[1]
-            if there is not None and (unread.lines or not self.transcript.go_on(there[0])) or self.transcript.lost:
+            # The `.txt` can be from before a line was damaged.
+            if text is not None and (lost or not self.transcript.go_on(text)) or self.transcript.lost:
                 self.make_rows(session_file)
             if found is not None:
-                _handed = self.transcript, found, unread, offset
+                _handed = self.transcript, found, lost, offset
         self.size = max(info.st_size, self.transcript.offset)
+
+    def shown_before(self, session_file: Path) -> bytes | None:
+        """The chat's `.txt` when it is as js left it, else None."""
+        with contextlib.suppress(OSError), open(session_store.text_path(session_file), "rb") as stream:
+            text, info = stream.read(), os.fstat(stream.fileno())
+            head = text.find(b"\n\n") + 2
+            seal = zlib.crc32(memoryview(text)[head:], _TXT_FORMAT)
+            if info.st_mtime_ns % 10**9 == seal % 10**9:
+                self.text = info.st_ino, info.st_size, head, seal
+                return text
+        return None
 
     def make_rows(self, session_file: Path) -> None:
         """Read the file again, for the rows of all its messages."""
@@ -918,39 +929,37 @@ class _Parsed:
     def show(self, session_file: Path) -> None:
         """Bring the `.txt` in step: the new rows go to its end and its head
         over the old one. It is written whole when it is not as this process
-        left it, or when its head's size or an earlier row changed: the rows
-        up to `base` out of itself."""
-        path, head, kept = session_store.text_path(session_file), self.transcript.head(), None
+        left it, or when its head's size or an earlier row changed."""
+        path, kept = session_store.text_path(session_file), b""
+        head, base = self.transcript.head(), self.transcript.base
         with contextlib.suppress(FileNotFoundError), open(path, "r+b") as stream:
             info = os.fstat(stream.fileno())
             if self.text is not None and self.text[:2] == (info.st_ino, info.st_size):
-                _, _, start, seal = self.text
-                if self.transcript.shown_to and start == len(head):
-                    added = self.transcript.body(self.transcript.shown_to)
+                _, _, old, seal = self.text
+                if self.transcript.shown_to and old == len(head):
                     stream.write(head)
                     stream.seek(0, os.SEEK_END)
-                    stream.write(added)
+                    stream.write(added := self.transcript.body(self.transcript.shown_to))
                     stream.flush()
-                    self._shown(stream.fileno(), start, zlib.crc32(added, seal))
+                    self._shown(stream.fileno(), len(head), zlib.crc32(added, seal))
                     return
-                if self.transcript.base:
-                    stream.seek(start)
-                    if zlib.crc32(kept := stream.read(), _TXT_FORMAT) != seal:
-                        kept = None
-        if self.transcript.base and kept is None:
+                if base:
+                    stream.seek(old)
+                    rows = stream.read()
+                    kept = _up_to(rows, base) if zlib.crc32(rows, _TXT_FORMAT) == seal else b""
+        if base and not kept:
             self.make_rows(session_file)
             head = self.transcript.head()
-        body = _rows_to(kept or b"", self.transcript.base) + self.transcript.body()
+        body = kept + self.transcript.body()
         atomic.write(path, head + body)
         self._shown(path, len(head), zlib.crc32(body, _TXT_FORMAT))
 
-    def _shown(self, file: Path | int, head: int, seal: int) -> None:
-        """The `.txt` shows every row now. `_txt_of` knows it by its time."""
+    def _shown(self, text: Path | int, head: int, seal: int) -> None:
         second = time.time_ns() // 10**9 * 10**9
-        os.utime(file, ns=(second, second + seal % 10**9))
-        info = os.stat(file)
+        os.utime(text, ns=(second, second + seal % 10**9))
+        info = os.stat(text)
         self.text = info.st_ino, info.st_size, head, seal
-        self.transcript.shown_to = self.transcript.count
+        self.transcript.shown_to = next(reversed(self.transcript.entries), 0)
 
 
 # Guards the table only: a chat's own lock covers its parse, so one chat's
@@ -973,28 +982,28 @@ def _entry(session_file: Path) -> _Parsed:
 
 # The records of the chat `current` read last from its start, up to an offset,
 # until its history takes them: opening a chat asks for its marks first.
-_handed: tuple[_Transcript, list[dict], memory.Unread, int] | None = None
+_handed: tuple[_Transcript, list[dict], memory.Lost, int] | None = None
 
 
-def handed_over(session_file: Path) -> tuple[list[dict], memory.Unread, int]:
+def handed_over(session_file: Path) -> tuple[list[dict], memory.Lost, int]:
     """The records replay reads that `current` has just found in
-    ``session_file``, once, the lines it does not read, and the offset they
-    end at; none and 0 when it has not."""
+    ``session_file``, once, those it cannot read, and the offset they end at;
+    none and 0 when it has not."""
     global _handed
     handed, _handed = _handed, None
     if handed is not None:
-        transcript, found, unread, offset = handed
+        transcript, found, lost, offset = handed
         parsed = _entry(session_file)
         with parsed.lock, contextlib.suppress(OSError):
             info = os.stat(session_file)
             if parsed.transcript is transcript and parsed.file == (info.st_dev, info.st_ino) and info.st_size >= offset:
-                return found, unread, offset
-    return [], memory.Unread(), 0
+                return found, lost, offset
+    return [], memory.Lost(), 0
 
 
 def forget(session_file: Path, *, text: bool = False) -> None:
     """Let go of the kept parse: the next look at the file reads all of it,
-    with ``text`` whatever its `.txt` says (`_txt_of`)."""
+    with ``text`` whatever its `.txt` says (`_Parsed.shown_before`)."""
     if text:
         with contextlib.suppress(OSError):
             os.utime(session_store.text_path(session_file), ns=(0, 0))
@@ -1021,12 +1030,12 @@ def last_prose(session_file: Path, exchanges: int) -> list[tuple[str, str]]:
     """The `prose` of ``session_file`` from the message on that the user wrote
     ``exchanges`` messages ago, or from an earlier one."""
     chat = current(session_file)
-    first = next(iter(list(chat.typed)[-exchanges:]), 0)
+    first = next(iter(sorted(chat.typed)[-exchanges:]), 0)
     if not 0 < first <= chat.base:
         return chat.prose()
     tail = _Transcript(count=first - 1, taken_out=chat.taken_out)
     with open(session_file, "rb") as stream:
-        for _, _, record in session_store.records(stream, chat.typed[first], _well_formed):
+        for _, _, record in session_store.records(stream, chat.starts[first - 1], _well_formed):
             if record is not None and record.get("kind") == "message":
                 tail.feed(record)
     for number in tail.taken_out.intersection(tail.entries):

@@ -115,40 +115,37 @@ def replays(record: dict) -> bool:
     return isinstance(message, dict) and type(role := message.get("role")) is str and role in _ROLES
 
 
-class Unread:
-    """The `lines` of a session file that hold history replay cannot read, or
-    nothing at all, each with the offset it ends at and its record: all but
-    one left unfinished that the next run's start follows (js was killed) or
-    this run's start once more (`_on_disk` wrote it back)."""
+class Lost(list[tuple[int, bytes, dict | None]]):
+    """The lines of a session file that hold history replay cannot read, or
+    nothing at all, each with the offset it ends at: all but one left
+    unfinished that the next run's start follows (js was killed) or this run's
+    start once more (`_on_disk` wrote it back)."""
 
-    def __init__(self) -> None:
-        self.lines: list[tuple[int, bytes, dict | None]] = []
-        self._started: float | None = None
+    started: Any = None
 
-    def take(self, end: int, line: bytes, record: dict | None) -> None:
-        """Look at a ``line`` replay does not read."""
-        lost = self.lines
+    def add(self, end: int, line: bytes, record: dict | None) -> None:
+        """Look at a line replay does not read."""
         if record is None:
             if line.strip():
-                lost.append((end, line, None))
+                self.append((end, line, None))
         elif record.get("kind") == session_store.START_KIND:
-            if lost and lost[-1][1][:1] == b"{" and lost[-1][1][-2:] != b"}\n" and (
-                    lost[-1][0] == end - len(line) or record.get("ts") == self._started):
-                lost.pop()
-            self._started = record.get("ts")
+            if self and self[-1][1][:1] == b"{" and self[-1][1][-2:] != b"}\n" and (
+                    self[-1][0] == end - len(line) or record.get("ts") == self.started):
+                self.pop()
+            self.started = record.get("ts")
         elif record.get("kind") in ("message", "mark") or "message" in record:
-            lost.append((end, line, record))
+            self.append((end, line, record))
 
 
-def _history_records(stream: IO[bytes], start: int, chat: str, unread: Unread | None = None) -> Iterator[dict]:
+def _history_records(stream: IO[bytes], start: int, chat: str, lost: Lost | None = None) -> Iterator[dict]:
     """Each record of the session file open as ``stream`` that `replays`, from
-    the byte ``start`` on, as the history holds it (`_placed`). ``unread``
+    the byte ``start`` on, as the history holds it (`_placed`). ``lost``
     gets the other lines."""
     for end, line, record in session_store.records(stream, start):
         if record is not None and replays(record):
             yield _placed(record, chat)
-        elif unread is not None:
-            unread.take(end, line, record)
+        elif lost is not None:
+            lost.add(end, line, record)
 
 
 def _placed(record: dict, chat: str) -> dict:
@@ -357,11 +354,10 @@ def load_replay_messages(memory_file: Path) -> list[dict]:
             return _Snapshot([], key, None, [])
         chat = _chat_prefix(memory_file)
         with loading.growing():
-            handed, unread, start = session_text.handed_over(memory_file)
+            handed, lost, start = session_text.handed_over(memory_file)
             records = [_placed(record, chat) for record in handed]
-            records += _history_records(stream, start, chat, unread)
+            records += _history_records(stream, start, chat, lost)
         revision = _revision(memory_file)
-    lost = unread.lines
     skipped = sum((record or {}).get("kind") in ("message", "mark") and not is_current(record) for _, _, record in lost)
     if damaged := len(lost) - skipped:
         output.notice(msgs.SESSION_RECORDS_UNREADABLE, path=memory_file, records=msgs.plural(damaged, "record"))
@@ -768,8 +764,7 @@ def persist_messages(memory_file: Path, messages: list[dict], stamp: dict | None
             again: list[float | None] = []
             if common < len(saved):
                 if times is None and common < len(history):
-                    times = [message.get(_TAG) for message in _tagged(memory_file, "ts")] + [
-                        record["ts"] for record in records]
+                    times = _times(memory_file) + [record["ts"] for record in records]
                 records.append(_mark_record(_rollback_marker(common)))
                 again = [ts if type(ts) is float and old["role"] == new["role"]
                          and (new["role"] != "user" or old.get("content") == new.get("content")) else None
@@ -1032,6 +1027,14 @@ def _tagged(memory_file: Path, key: str) -> list[dict]:
             {**record, "message": {**record["message"], _TAG: record.get(key)}} if record["kind"] == "message" else record
             for _, _, record in session_store.records(stream) if record is not None and replays(record)]
     return _replay(records)[0]
+
+
+def _times(memory_file: Path) -> list[float | None]:
+    """When each message of the history ``memory_file`` replays to was written."""
+    transcript = session_text.current(memory_file)
+    if transcript.repeats:
+        return [message.get(_TAG) for message in _tagged(memory_file, "ts")]
+    return [transcript.times[light["_entry"] - 1] if "_entry" in light else None for light in balance_orphaned_tool_calls(transcript.replay)]
 
 
 def last_reply_stamp(memory_file: Path) -> dict | None:

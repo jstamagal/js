@@ -220,7 +220,7 @@ def _known(transcript: session_text._Transcript, before: _Entry) -> tuple[dict, 
     # A record's id is in its row: the entry is of this file, and goes as far as `base`.
     if not rows or rows[-1][0] < base or transcript.numbers.get(rows[-1][4]) != rows[-1][0]:
         return None
-    if gone and not gone.isdisjoint([row[0] for row in rows]):
+    if transcript.cut_at >= rows[-1][0]:
         mark = settings.live_value("SESSION_STATUS_MARK")
         if mark and summary["preview"][1].startswith(mark):
             return None    # from a message that may be gone
