@@ -308,7 +308,6 @@ def test_missing_agent_fails_without_worker_or_session_changes(monkeypatch, tmp_
     agent_dir = cfg.agent_dir.parent / "misspelled-worker"
     agent_dir.mkdir(parents=True)
     (agent_dir / "existing.jsonl").write_text("existing session\n")
-    (agent_dir / "latest.json").write_text('{"session_file":"existing.jsonl"}')
     before = {p: p.read_bytes() for p in agent_dir.iterdir()}
     calls = []
 

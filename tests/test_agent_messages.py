@@ -802,27 +802,6 @@ def test_counted_control_loop_repeats_saved_startup_in_a_fresh_session(tmp_path,
         ]
 
 
-@pytest.mark.parametrize("selector", [("--last", "-p", "-"), ("-lp",), ("-lp=literal prompt",)])
-def test_control_loop_leaves_the_last_session_and_replays_the_prompt(tmp_path, monkeypatch, selector):
-    sessions = tmp_path / "sessions"
-    agent = _agent(tmp_path, monkeypatch, {"1-user.md": "%%HALT%%"})
-    _repeat_cli("--session", "previous")
-    (agent / "1-user.md").write_text("setup %%PROMPT%%")
-    (agent / "1-agent.md").write_text("seeded answer")
-    (agent / "2-user.md").write_text(
-        f"!{{sh echo '%%CURRENT_SESSION_FULLPATH%%' >> '{sessions}'; "
-        "[ '%%CURRENT_SESSION%%' = previous ] && echo '%%LOOP%%' || echo '%%HALT%%'}"
-    )
-    monkeypatch.setenv("PYTHONIOENCODING", "latin-1")
-    _repeat_cli(*selector, stdin=b"caf\xe9")
-    first, second = map(Path, sessions.read_text().splitlines())
-    assert first.parent.name == "previous"
-    assert second != first
-    prompt = ["literal", "prompt", "café"] if selector[0].startswith("-lp=") else ["café"]
-    for journal in (first, second):
-        assert memory.load_replay_messages(journal)[0]["content"].split() == ["setup", *prompt]
-
-
 def test_control_loop_keeps_the_agent_lock_through_its_repeat(tmp_path, monkeypatch):
     probes = tmp_path / "lock-probes"
     lock = tmp_path / "home" / ".js" / "var" / "cache" / "agents" / "voice" / "run.lock"

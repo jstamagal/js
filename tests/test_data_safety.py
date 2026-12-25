@@ -330,6 +330,5 @@ def test_an_old_home_is_left_byte_identical_by_listing_indexing_rotate_and_clean
     assert rotate_cli.main(["0h"]) == 1
     # The old work/ is no workspace of the layout: nothing is there to clean.
     assert cleanup_cli.main(["--no-model"]) == 0
-    session_store.write_latest(paths.agent_cache_dir("agent"), _chat())
 
     assert {home / rel: (home / rel).read_bytes() for rel in old} == {home / rel: data for rel, data in old.items()}

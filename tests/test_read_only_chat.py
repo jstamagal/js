@@ -192,8 +192,9 @@ def test_a_change_of_agent_in_a_read_only_chat_stays_in_its_copy(monkeypatch, tm
     (coder / "01-prompt.md").write_text("CODER\n", encoding="utf-8")
     session = _started_chat(monkeypatch, tmp_path)
     _scripted(monkeypatch, reply(text="ok"))
+    monkeypatch.setattr(session_catalog, "run_from_a_shell", lambda: True)
     assert js(monkeypatch, "--agent", "coder", "--session", "coders", "-p", "hello") == 0
-    latest = session_store.read_latest(paths.agent_cache_dir("coder"))
+    latest = session_catalog.last_typed("coder")
     assert latest is not None
     record_turns(monkeypatch)
     other = _hold(session.parent)
@@ -206,7 +207,7 @@ def test_a_change_of_agent_in_a_read_only_chat_stays_in_its_copy(monkeypatch, tm
     [copy] = _copies()
     assert session_catalog.last_agent(copy) == "coder"
     # What `--agent coder --last` opens: the copy is thrown away.
-    assert session_store.read_latest(paths.agent_cache_dir("coder")) == latest
+    assert session_catalog.last_typed("coder") == latest
 
 
 def test_a_chat_no_other_process_holds_resumes_in_place(monkeypatch, tmp_path, capsys):

@@ -233,7 +233,6 @@ def test_a_chat_keeps_its_whole_footprint_in_its_directory(tmp_path, monkeypatch
     elsewhere = [path for path in set(_files(home)) - before
                  if not path.is_relative_to(chat)
                  and not path.is_relative_to(paths.cache_root())
-                 and path != paths.agent_cache_dir(agent) / "latest.json"
                  and not path.is_relative_to(work)]
     assert elsewhere == []
     assert not list(paths.logs_root().rglob("*.log"))

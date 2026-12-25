@@ -853,7 +853,7 @@ def cache_root() -> Path:
 
 
 def agent_cache_dir(agent_id: str) -> Path:
-    """Agent ``agent_id``'s `latest.json` (for --last) and `run.lock`."""
+    """The directory of agent ``agent_id``'s `run.lock`."""
     return cache_root() / "agents" / agent_slug(agent_id)
 
 

@@ -236,7 +236,6 @@ def _cmd_new(arg: str, state: ReplState, cfg: Config) -> str | None:
         msgs.say(msgs.WIPE_NOTHING)
         return None
     left, fresh = start_new_chat(state, cfg)
-    session_store.write_latest(cfg.agent_dir, fresh)
     msgs.say(msgs.WIPE_DONE, left=session_store.display_name(left), fresh=session_store.display_name(fresh))
     return None
 

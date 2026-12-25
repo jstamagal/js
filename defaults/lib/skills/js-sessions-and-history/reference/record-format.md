@@ -26,7 +26,7 @@ last line from a crashed writer is closed with `\n` before the next record.
 
 ### `session_metadata`: one per launch or resume
 
-`{"id","parent","kind":"session_metadata","version":3,"ts","cwd","home","caller_key","job_id","agent","model", "provider"?, "mode"?, "command"?, "chat"?, "parent_session"?, "branched_from"?}`
+`{"id","parent","kind":"session_metadata","version":3,"ts","cwd","home","caller_key","job_id","agent","model", "provider"?, "mode"?, "command"?, "chat"?, "by_hand"?, "parent_session"?, "branched_from"?}`
 
 - `cwd`: resolved start directory. The **first** start record is the chat's
   origin; `js sessions --json` reports the **last** one's fields.
@@ -36,6 +36,8 @@ last line from a crashed writer is closed with `\n` before the next record.
 - `mode`: `repl`, `-p`, `pipe`, `commit`, `subagent`, `swarm`, `bench`; absent
   when no mode was set.
 - `command`: `["js", *argv]`.
+- `by_hand`: whether a person started the run (`--last` goes by it); absent for
+  modes nobody types in, and in older files, where a `repl` start counts as one.
 - `caller_key`: the `--session-key` value.
 - `parent_session`: subagent runs; the parent's path under `var/sessions`.
 - `branched_from`: `{"session": <parent link name>, "message": <record id>}`.
@@ -192,7 +194,7 @@ twice); js repairs those epochs (`memory._Reappends`).
   `OSError(ESTALE, "session changed; reload before saving")`.
 - If the file is gone, or lost its end, and holds no message the live list has
   not, what is missing is written again and `SESSION_WRITTEN_BACK` says so. The
-  start record, title and usage of a file that was gone do not come back.
+  title and usage records of a file that was gone do not come back.
 
 | operation | what lands in the file |
 |---|---|

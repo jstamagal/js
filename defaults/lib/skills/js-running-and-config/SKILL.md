@@ -146,8 +146,8 @@ the older `JS_CONTEXT_WINDOW` is still read), and per model
 
 ### Resume what you ran
 
-`js --session NAME` (create or resume) · `js --last` / `js -lp "…"` (this
-agent's latest) · bare `js --session` (picker, needs a TTY, re-applies `-C`)
+`js --session NAME` (create or resume) · `js --last` / `js -lp "…"` (the
+chat you typed in last) · bare `js --session` (picker, needs a TTY, re-applies `-C`)
 · `js sessions [WORD...] [--json]` · `--session-key KEY` (stable
 `derived-<hash>` per agent+cwd+key). A typo in NAME starts an empty chat.
 

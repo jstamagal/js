@@ -646,6 +646,11 @@ def _on_disk(memory_file: Path, stream: IO[bytes] | None, messages: list[dict]) 
         ours = {_message_key(message) for message in messages}
         if any(_message_key(message) not in ours for message in _apply(records, [])[0]):
             raise OSError(errno.ESTALE, "session changed; reload before saving", str(memory_file))
+        start = session_store.starts.get(_file_key(memory_file))
+        if start is not None and (stream is None or not any(
+                record is not None and record.get("kind") == session_store.START_KIND
+                for _, _, record in session_store.records(stream, 0))):
+            _append(memory_file, [start])
         found = _replay(records)[0]
         if lost := len(live.saved) - _shared(found, live.saved):
             output.notice(msgs.SESSION_WRITTEN_BACK, path=memory_file, messages=msgs.plural(lost, "message"))

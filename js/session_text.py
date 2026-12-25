@@ -238,6 +238,8 @@ class Row:
     # The user wrote it, not js or another agent, and it opened a turn.
     typed: bool = False
     turn: bool = False
+    # A person started the run it came in (`session_catalog.record_session_start`).
+    by_hand: bool = False
 
     def first(self) -> str:
         """The row's first line in the `.txt`."""
@@ -306,6 +308,9 @@ class _Transcript:
     # how many turns the file holds, rolled back or not.
     start: dict | None = None
     user_records: int = 0
+    # Whether a person started the run the next records are from. Before js
+    # recorded it, a REPL was such a run and another is not known to be one.
+    by_hand: bool = False
     # The numbers of the messages the conversation no longer holds.
     taken_out: set[int] = field(default_factory=set)
     first_ts: float | None = None
@@ -411,6 +416,7 @@ class _Transcript:
 
     def _metadata(self, record: dict) -> None:
         self.start = {key: record.get(key) for key in _START_FIELDS}
+        self.by_hand = record.get("by_hand", record.get("mode") == "repl") is True
         if self.first_start is None:
             self.first_start = record
         if self.started_ts is None:
@@ -495,7 +501,8 @@ class _Transcript:
             turn = typed and history_record.opens_turn(message)
             self.user_records += turn
             self.turns += turn
-            self.entries[number] = Row(number, role, ts, USER, lines or [""], id=record_id, typed=typed, turn=turn)
+            self.entries[number] = Row(number, role, ts, USER, lines or [""], id=record_id, typed=typed, turn=turn,
+                                       by_hand=self.by_hand)
         elif role == "assistant":
             lines = _lines(_content_text(history_record.said(message)))
             if not calls:
@@ -545,6 +552,11 @@ class _Transcript:
     def written(self) -> int:
         """How many messages the user has written, steered ones included."""
         return sum(row.typed for row in self.rows())
+
+    def typed_at(self) -> float | None:
+        """When a person last wrote in the chat; None when what is in it is all
+        from programs."""
+        return next((row.ts or 0.0 for row in reversed(self.entries.values()) if row.typed and row.by_hand), None)
 
     def prose(self) -> list[tuple[str, str]]:
         """What the user and the model wrote, as (role, text) in order: no

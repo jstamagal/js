@@ -192,7 +192,7 @@ def record_session_start(
     branched_from: dict[str, Any] | None = None,
     chat: bool = False,
     subagent: dict[str, Any] | None = None,
-    terminal: bool | None = None,
+    by_hand: bool | None = None,
     handover: Sequence[dict[str, Any]] = (),
 ) -> None:
     """Append non-message session start metadata to a conversation JSONL file.
@@ -203,8 +203,8 @@ def record_session_start(
     is the session file a subagent run belongs to, recorded as `parent_session`
     by its path under the sessions directory (`session_store.link_name`);
     *branched_from* is `{"session": <parent link name>, "message": <message id>}`.
-    *chat* records `"chat": true` for a --chat run. *terminal* records
-    whether stdin was a terminal when js started: a person typing at a console. *subagent* is a subagent
+    *chat* records `"chat": true` for a --chat run. *by_hand* records
+    whether a person started the run, whose messages are then typed (`last_typed`). *subagent* is a subagent
     run's place and why it runs as it does: its depth, the agent that started
     it, its effort, where its model and effort came from (`model_from`,
     `effort_from`) and its tree's starts so far and cap. *handover* are the
@@ -222,12 +222,13 @@ def record_session_start(
         "model": model,
     }
     optional = {
-        "provider": provider, "mode": mode, "command": command, "chat": chat or None, "terminal": terminal,
+        "provider": provider, "mode": mode, "command": command, "chat": chat or None, "by_hand": by_hand,
         "parent_session": None if parent is None else session_store.link_name(Path(parent)),
         "branched_from": branched_from, "subagent": subagent,
     }
     record |= {key: value for key, value in optional.items() if value is not None}
     session_store.append_all(session_file, [record, *handover], sync=False)
+    session_store.starts[session_store.file_key(str(session_file))] = record
     session_text.refresh(session_file, index=None)
 
 
@@ -283,6 +284,43 @@ def agent_left(session_file: Path, agent: str) -> str | None:
     goes on with it."""
     last = last_agent(session_file)
     return last if last != agent else None
+
+
+def run_from_a_shell() -> bool:
+    """Whether js is the foreground command of a shell somebody types in: such
+    a shell gives each command a process group of its own, a script or another
+    program leaves js in its own group, or off the terminal."""
+    try:
+        terminal = os.open("/dev/tty", os.O_RDONLY | os.O_NOCTTY)
+        try:
+            return os.tcgetpgrp(terminal) == os.getpgrp() != os.getpgid(os.getppid())
+        finally:
+            os.close(terminal)
+    except OSError:
+        return False
+
+
+def last_typed(agent: str | None = None) -> Path | None:
+    """The chat a person typed in last, in any project: a message of a REPL,
+    of an ACP client, or of a `-p` run from a shell. With ``agent`` only one
+    that is with it now. A subagent's or a swarm agent's chat is in the
+    directory of the chat or run it belongs to, and is not looked at."""
+    best, at = None, 0.0
+    for changed, file in session_store.latest_changed():
+        # A chat is written to after it was typed in, so none from here on was
+        # typed in later.
+        if best is not None and changed < at:
+            break
+        chat = session_text.current(file)
+        typed = chat.typed_at() if agent is None or chat.last_agent == agent else None
+        if typed is not None and (best is None or typed > at):
+            best, at = file, typed
+    return best
+
+
+def _inside_no_js(by_hand: bool | None) -> bool | None:
+    """``by_hand``, False in what a js tool runs."""
+    return by_hand and "JS_WORK" not in os.environ
 
 
 def last_stamp(session_file: Path) -> dict[str, Any] | None:
@@ -419,7 +457,7 @@ def activate_saved_session(
         mode=start.get("mode"),
         command=start.get("command"),
         chat=options.chat,
-        terminal=start.get("terminal"),
+        by_hand=_inside_no_js(start.get("by_hand")),
         handover=handover,
     )
 

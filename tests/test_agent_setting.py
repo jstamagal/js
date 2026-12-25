@@ -2,7 +2,7 @@
 
 Precedence: --agent and js commit beat env JS_DEFAULT_AGENT, which beats the jsrc layers,
 which beat js/jsrc. The paths that need the agent before the Config exists
-(--last, --session-key) resolve it the same way.
+(--session-key) resolve it the same way.
 """
 
 from __future__ import annotations
@@ -95,7 +95,7 @@ def test_unsafe_agent_in_jsrc_is_rejected(monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize(("js_agent", "argv", "expected"), LAYERS)
-def test_last_resumes_the_session_of_the_resolved_agent(monkeypatch, tmp_path, js_agent, argv, expected):
+def test_last_goes_on_with_the_agent_of_the_chat(monkeypatch, tmp_path, js_agent, argv, expected):
     _home(monkeypatch, tmp_path, js_agent)
     monkeypatch.setattr(cli.sys.stdin, "isatty", lambda: True)
     monkeypatch.setattr(cli.runtime, "run_turn_async", turn_stub(

@@ -674,10 +674,9 @@ def from_env(
     mcp = None if options.skips_mcp else mcp_config.resolve(js_root_settings)
 
     # Sessions are filed by the project js started in; what belongs to the
-    # agent across directories (its latest session) is in its cache directory,
-    # made when something is written there. The REPL's prompt history is one
-    # file for every agent.
-    own_chat = sessions_dir is None
+    # agent across directories (its --lock) is in its cache directory, made
+    # when something is written there. The REPL's prompt history is one file
+    # for every agent.
     sessions_dir = _session_store.project_folder(project_dir) if sessions_dir is None else Path(sessions_dir)
     state_dir = _paths.agent_cache_dir(agent_id)
     history_setting = _settings.knob(js_root_settings, "HISTORY_FILE")
@@ -688,16 +687,12 @@ def from_env(
         session_name = env.get("JS_SESSION")
     if session_name is not None:
         session_file = resolve_session_file(sessions_dir, session_name, create=save_session, start=project_dir)
-        # A swarm agent's chat is filed with its swarm, and --last does not open it.
-        if save_session and own_chat:
-            _session_store.write_latest(state_dir, session_file)
     elif save_session:
         if chat_kind is None:
             from .session_catalog import session_leases
 
             chat_kind = chat_kind_for((getattr(session_leases, "start", None) or {}).get("mode"))
         session_file = _session_store.claim(sessions_dir, chat_kind)
-        _session_store.write_latest(state_dir, session_file)
     else:
         session_file = Path(os.devnull)
 

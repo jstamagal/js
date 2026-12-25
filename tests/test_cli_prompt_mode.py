@@ -108,7 +108,6 @@ def test_config_default_sessions_are_unique_and_latest_is_recorded(monkeypatch, 
         assert session_file.parent.parent == session_store.folder_for(Path.cwd())
         assert session_store.is_generated(session_file.parent.name)
         assert session_file.exists()
-    assert session_store.read_latest(tmp_path / ".js" / "var" / "cache" / "agents" / "defaultagent") == session_files[-1]
 
 
 def test_config_rejects_unsafe_agent_id_from_env(monkeypatch, tmp_path):
@@ -597,7 +596,6 @@ def test_js_prompt_mode_generated_session_prints_usable_continue_hint(monkeypatc
         {"role": "user", "content": "Reply with GENERATED_OK"},
         {"role": "assistant", "content": "GENERATED_OK"},
     ]
-    assert session_store.read_latest(tmp_path / ".js" / "var" / "cache" / "agents" / "defaultagent") == session_file
 
 
 def test_the_continue_hint_goes_to_stderr_and_stdout_keeps_only_the_answer(monkeypatch, tmp_path, capsys):
@@ -672,7 +670,6 @@ def test_js_prompt_mode_no_save_writes_no_session_or_latest(monkeypatch, tmp_pat
     captured = capsys.readouterr()
     assert actual == 0
     assert captured.out == "NO_SAVE_OK\n"
-    assert not (tmp_path / ".js" / "state" / "defaultagent" / "latest.json").exists()
     assert not list((tmp_path / ".js" / "var" / "sessions").rglob("session.jsonl"))
 
 

@@ -185,10 +185,10 @@ def _resume(jails, monkeypatch, naming):
         monkeypatch.setattr(session_picker, "pick_session", lambda cwd: choice)
         monkeypatch.setattr(cli.sys.stdout, "isatty", lambda: True, raising=False)
         return ["--session"]
-    return {"--session": ["--session", "jc"], "--last": ["--last"]}.get(naming, [])
+    return ["--session", "jc"] if naming == "--session" else []
 
 
-NAMINGS = ["--session", "--last", "--session-key", "JS_SESSION", ".env", "picker"]
+NAMINGS = ["--session", "--session-key", "JS_SESSION", ".env", "picker"]
 
 
 @pytest.mark.parametrize("naming", NAMINGS)
@@ -267,9 +267,10 @@ def test_a_mode_that_opens_no_chat_does_not_enter_the_jail_of_js_session(jails, 
     assert jails.now == []
 
 
-def test_last_keeps_its_agent_where_the_jails_own_settings_name_another(jails, monkeypatch):
-    _resume(jails, monkeypatch, "--last")
-    _repeats(monkeypatch)
+def test_last_enters_the_chats_jail_and_keeps_its_agent_where_settings_there_name_another(jails, monkeypatch):
+    monkeypatch.setattr(session_catalog, "run_from_a_shell", lambda: True)
+    memory.append_message(_jailed_chat(jails, monkeypatch), {"role": "user", "content": "typed"})
+    _model(monkeypatch, ["ok"])
     monkeypatch.delenv("JS_DEFAULT_AGENT")
     for directory, agent in ((Path.cwd(), "voice"), (jails.root, "other")):
         (directory / ".js").mkdir()
@@ -278,7 +279,7 @@ def test_last_keeps_its_agent_where_the_jails_own_settings_name_another(jails, m
     record = session_catalog.record_session_start
     monkeypatch.setattr(session_catalog, "record_session_start",
                         lambda *a, **kw: ran.append(kw["agent"]) or record(*a, **kw))
-    assert js(monkeypatch, "--last") == 0
+    assert js(monkeypatch, "-lp", "more") == 0
     assert ran == ["voice"] and [each.root for each in jails.now] == [jails.root]
 
 
@@ -300,5 +301,5 @@ def test_every_run_of_a_loop_over_a_jailed_chat_is_jailed(tmp_path, monkeypatch)
     (directory / "01-user.md").write_text(
         f"!{{sh test -e '{outside}' && echo host >> '{log}' || echo jailed >> '{log}'; "
         f"[ $(wc -l < '{log}') -lt 3 ] && echo '%%LOOP%%' || echo '%%HALT%%'}}")
-    _repeat_cli("--last", "--loop", "5")
+    _repeat_cli("--session", "jc", "--loop", "5")
     assert log.read_text() == "jailed\n" * 3

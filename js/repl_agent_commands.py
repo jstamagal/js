@@ -7,7 +7,6 @@ import asyncio
 import copy
 import fnmatch
 import json
-import os
 import shutil
 from dataclasses import replace
 from pathlib import Path
@@ -30,8 +29,6 @@ from . import (
     run_assembly,
     runtime,
     screen,
-    session_catalog,
-    session_store,
     skill_picker,
     snippets,
     supervisor,
@@ -158,8 +155,6 @@ async def go_on_as(state: ReplState, agent: str) -> str | None:
     file = Path(now.session_file)
     M.hand_over(file, state.messages, cfg.agent_id,
                 M.agent_marks(agent, M.config_stamp(live), settled.system, spec.source))
-    if file != Path(os.devnull) and session_catalog.read_only(file) is None:
-        session_store.write_latest(now.agent_dir, file)
     compaction.history_rewritten(main)
     if main.seat is not None:
         board.write_seat(main.seat, main, agent)

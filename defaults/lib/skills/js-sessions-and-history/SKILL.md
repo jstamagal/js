@@ -121,9 +121,9 @@ lines: `reference/record-format.md`.
   `js sessions rename NAME TITLE` titles it.
 - `js sessions search [WORD...]`, bare `js --session`, or `/sessions search` in the REPL opens the picker:
   search, browse messages, branch, resume.
-- `js --last` / `-lp "…"`: the default agent's most recently used session, whichever
-  agent it is with now; with `--agent NAME`, the last one that is NAME's now. The
-  chats js opens for subagents and swarm agents do not count.
+- `js --last` / `-lp "…"`: the chat a person typed in last, whichever agent it is
+  with; with `--agent NAME`, the last one that is NAME's now. A `-p` run counts
+  only when typed in a shell: not from a script, a program or a js tool.
   `--session-key KEY`: a stable `derived-<sha256>` name per agent + cwd + key.
 - No `--continue`, `--resume`, `--new` or `--fork` flags exist. No lookup by hash.
 - `-p` prints `Continue: js … --session NAME` on stderr at exit (it carries
@@ -233,7 +233,7 @@ automatically when opened. Details: `reference/disk-layout.md`.
 | file | holds |
 |---|---|
 | `js/paths.py` | home layout, `project_namespace`, `project_slug`, `chat_name`, `subagent_dir`, file-name constants |
-| `js/session_store.py` | chat directories: claim, named, `find`, display names, `latest.json`, append with flock, fsync on a thread of its own, `$JS_WORK` |
+| `js/session_store.py` | chat directories: claim, named, `find`, display names, append with flock, fsync on a thread of its own, `$JS_WORK` |
 | `js/session_catalog.py` | start records, titles, model switches, `last_stamp`, branches, leases / in-flight |
 | `js/memory.py` | the journal: message and mark records, `load_replay_messages`, `retained_messages`, `persist_messages`, marks, `HARNESS_USER_TAGS` |
 | `js/history_record.py` | message shape: assistant records, reasoning, media parts, how records become SDK messages |

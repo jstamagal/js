@@ -228,7 +228,8 @@ fset SURVEY_FAILED %C04%G%C Commit survey failed for $0: $1-
 fset BAD_URL_SPEC %C04%G%C -u: $0-
 fset JAIL_REFUSED %C04%G%C $0-
 fset LAST_WITH_SESSION %C04%G%C --last and $0- are mutually exclusive.
-fset NO_PREVIOUS_SESSION %C04%G%C --last: agent $0- has no session to resume yet. Run without --last to start one.
+fset NO_PREVIOUS_SESSION %C04%G%C --last: there is no chat you typed in yet. Run without --last to start one.
+fset NO_PREVIOUS_SESSION_OF %C04%G%C --last: no chat you typed in is with agent $0-. Run without --last to start one.
 fset DEBUG_FLAGS_EXCLUSIVE %C04%G%C --debug and --debug-file are mutually exclusive.
 fset FILE_NEEDS_PROMPT_MODE %C04%G%C -f/--file works only with a prompt or a pipe. Use @path in the REPL.
 fset STDIN_TWICE %C04%G%C stdin cannot be both the prompt and an attachment.

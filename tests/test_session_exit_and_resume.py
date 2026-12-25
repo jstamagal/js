@@ -106,14 +106,17 @@ def test_last_resumes_the_previous_session(monkeypatch, tmp_path):
     assert resumed == [["first run", "ok", "second run"]]
 
 
-def test_last_passes_over_a_chat_left_empty(monkeypatch, tmp_path):
+def test_last_passes_over_a_chat_left_empty_and_goes_on_with_any_agent(monkeypatch, tmp_path):
     _repl(monkeypatch, tmp_path, [], lines=["first run"], run_turn=_reply)
-    said = _only_session(tmp_path)
+    first = _only_session(tmp_path)
     _repl(monkeypatch, tmp_path, ["-a", "slim"], lines=["another agent's"], run_turn=_reply)
+    [theirs] = {*first.parents[1].glob("*/session.jsonl")} - {first}
     _repl(monkeypatch, tmp_path, [])
     _repl(monkeypatch, tmp_path, ["--last"], lines=["second run"], run_turn=_reply)
+    assert [m["content"] for m in load_replay_messages(theirs)] == ["another agent's", "ok", "second run", "ok"]
 
-    assert [m["content"] for m in load_replay_messages(said)] == ["first run", "ok", "second run", "ok"]
+    _repl(monkeypatch, tmp_path, ["-a", "defaultagent", "--last"], lines=["third run"], run_turn=_reply)
+    assert [m["content"] for m in load_replay_messages(first)] == ["first run", "ok", "third run", "ok"]
 
 
 def test_last_reports_when_there_is_nothing_to_resume(monkeypatch, tmp_path):

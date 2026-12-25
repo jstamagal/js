@@ -620,10 +620,14 @@ def resume_cases() -> list[CliCase]:
     T = "resume"
 
     def latest(s, slot, home, cwd):
-        # the standard chat becomes the default agent's most recent one, as js records it
-        script = ("import sys\nfrom pathlib import Path\nfrom js import paths, session_store\n"
-                  "paths.configure_home(sys.argv[1])\n"
-                  "session_store.write_latest(paths.agent_cache_dir('defaultagent'), Path(sys.argv[2]))\n")
+        # The standard chat becomes the one --last opens. Up to 32d4e45a js kept its path in a file.
+        script = ("import sys\nfrom pathlib import Path\nfrom js import memory, paths, session_catalog, session_store\n"
+                  "paths.configure_home(sys.argv[1])\nchat = Path(sys.argv[2])\n"
+                  "if hasattr(session_store, 'write_latest'):\n"
+                  "    session_store.write_latest(paths.agent_cache_dir('defaultagent'), chat)\n"
+                  "else:\n"
+                  "    session_catalog.record_session_start(chat, cwd=Path.cwd(), agent='defaultagent', mode='repl', by_hand=True)\n"
+                  "    memory.append_message(chat, {'role': 'user', 'content': 'jsmark typed'})\n")
         subprocess.run([s.bench.python, "-c", script, str(home), str(_chat_path(s, home, "jsmark-standard"))],
                        env=_env(s, slot, home), check=True, capture_output=True)
 

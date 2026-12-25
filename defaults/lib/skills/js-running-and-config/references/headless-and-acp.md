@@ -67,7 +67,8 @@ piped they get `Prompt is empty.` and exit 2.
   `{"js_session":{"agent":"defaultagent","session_id":"prompt-2026-11-29-11-53","path":"…/session.jsonl"}}`
 - `--session-key KEY` → `derived-<sha256(agent, cwd, KEY)>`: stable per
   caller without picking names.
-- `--last` / `-lp` are per agent (`var/cache/agents/<agent>/latest.json`).
+- `--last` / `-lp` open the chat a person typed in last, never one a script ran:
+  a script that goes on with its own chat names it (`--session`, `--session-key`).
 - A resumed session keeps the model and effort it last ran with unless the
   run names `-m`/`-r`: env, `--extra` and `-u` do not move it. It keeps its
   agent too; `--agent OTHER` hands it to OTHER, with OTHER's prompt and model.

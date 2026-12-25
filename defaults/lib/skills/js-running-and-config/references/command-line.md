@@ -68,7 +68,7 @@ Short forms that exist: `-h -p -lp -f -a -m -u -C -d -s -n -q -r -i`.
 | Option | Meaning |
 |---|---|
 | `-p`, `--prompt [TEXT]` | One headless run. No value or `-` reads stdin. With TEXT and a pipe, stdin is appended as `TEXT\n\nSTDIN`. |
-| `-lp [TEXT]` | `--last -p TEXT`: one prompt in this agent's latest session. |
+| `-lp [TEXT]` | `--last -p TEXT`: one prompt in the chat you typed in last. |
 | `-f`, `--file PATH` | Attach a file or image (repeatable). Without `-p` the files are the prompt. `-f -` attaches stdin bytes and needs `-p TEXT`. |
 
 ### WHAT THE MODEL GETS
@@ -105,7 +105,7 @@ name for this run).
 | `-s` (bare) | Session picker. Needs a terminal; a script gets exit 2. |
 | `--session-key KEY` | Stable chat `derived-<sha256(agent, cwd, KEY)>`. |
 | `-n`, `--no-save` | No chat is saved, so it cannot be resumed. stderr says `-n: not saved, so this run cannot be resumed.` |
-| `--last` | This agent's most recently used session. |
+| `--last` | The chat you typed in last; with `--agent NAME`, the last that is NAME's. A script's `-p` runs do not count. |
 
 ### CONFIG
 | Option | Meaning |

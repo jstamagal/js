@@ -1458,7 +1458,7 @@ def start_repl(args: argparse.Namespace, sources: InvocationSources, agent: str 
     system prompt, seed the live settings from the flags, run the jsrc, then
     the loop. Its exit code."""
     os.environ["JS_MODE"] = "repl"
-    session_catalog.session_leases.start["mode"] = "repl"
+    session_catalog.session_leases.start |= {"mode": "repl", "by_hand": True}
     try:
         opened = run_opening.open_run(args.session, sources, run_assembly.REPL, save=not args.no_save, agent_id=agent,
                                       model=args.model, reasoning=args.reasoning, caller_key=args.session_key)

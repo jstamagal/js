@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from js import memory, paths, session_store, settings
+from js import memory, paths, settings
 from js.config import derive_session_name, from_env, resolve_session_file
 
 
@@ -175,8 +175,7 @@ def test_from_env_respects_provider_runtime_caps_agent_and_no_save(monkeypatch, 
     assert actual.fetch_timeout_s == 42
     assert actual.inline_code_timeout_s == 77
     assert actual.vision_enabled is False
-    # save_session=False means no session file, no latest.json.
-    assert not (expected_state_dir / "latest.json").exists()
+    # save_session=False means no session file.
     assert not (tmp_path / ".js" / "var" / "sessions").exists()
 
 
@@ -192,7 +191,7 @@ def test_resolve_session_file_creates_and_resumes_a_named_session(tmp_path):
     assert resumed.read_text(encoding="utf-8") == "keep me\n"
 
 
-def test_named_session_creation_respects_save_flag_and_updates_latest(monkeypatch, tmp_path):
+def test_named_session_creation_respects_the_save_flag(monkeypatch, tmp_path):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.delenv("JS_SESSION", raising=False)
 
@@ -200,12 +199,9 @@ def test_named_session_creation_respects_save_flag_and_updates_latest(monkeypatc
         from_env(session="batch-slice01", save_session=False)
 
     actual = from_env(session="batch-slice01", save_session=True)
-    latest = json.loads((actual.agent_dir / "latest.json").read_text(encoding="utf-8"))
 
     assert actual.session_file == actual.sessions_dir / "batch-slice01" / "session.jsonl"
     assert actual.session_file.is_file()
-    assert latest["session_name"] == "batch-slice01"
-    assert session_store.read_latest(actual.agent_dir) == actual.session_file
 
 
 @pytest.mark.parametrize(
@@ -239,7 +235,7 @@ def test_resolve_session_file_rejects_unsafe_names_without_creating_files(tmp_pa
 
 
 def test_resolve_session_file_resumes_pasted_relative_path_of_existing_session(tmp_path):
-    # A path pasted back out of `--list`/`latest.json` names the session it points
+    # A path pasted back out of a list names the session it points
     # at. Taken literally the leading components are mkdir'd under the agent dir
     # and the resume silently lands in a new empty session.
     sessions_dir = tmp_path / "sessions" / "-project"
@@ -307,19 +303,16 @@ def test_resolve_session_file_only_resumes_existing_absolute_path_inside_the_ses
     assert not missing.exists()
 
 
-def test_generated_sessions_remain_unique_and_latest_tracks_each(monkeypatch, tmp_path):
+def test_generated_sessions_remain_unique(monkeypatch, tmp_path):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.delenv("JS_SESSION", raising=False)
 
     first = from_env()
     second = from_env()
-    latest = json.loads((second.agent_dir / "latest.json").read_text(encoding="utf-8"))
 
     assert first.session_file != second.session_file
     assert first.session_file.is_file()
     assert second.session_file.is_file()
-    assert session_store.read_latest(second.agent_dir) == second.session_file
-    assert latest["session_name"] == session_store.display_name(second.session_file)
 
 
 def test_derived_session_names_are_stable_safe_and_isolated(tmp_path):
