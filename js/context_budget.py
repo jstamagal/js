@@ -116,10 +116,11 @@ def estimate_text_tokens(text: Any, *, chars_per_token: float = 4.0) -> int:
 
 
 # Each model call estimates its whole history again, twice, and every agent
-# running does so for its own: what was counted is kept, by the text's hash
-# and length, so an entry holds no reference to the text. The oldest entry
-# goes first once `_ESTIMATED_MAX` are kept.
-_ESTIMATED: dict[tuple[int, int, float], int] = {}
+# running does so for its own: what was counted is kept, by a hash of the text
+# and the ratio, so an entry holds no reference to the text. The oldest entry
+# goes first once `_ESTIMATED_MAX` are kept; a history with more texts than
+# that is counted whole for every call.
+_ESTIMATED: dict[int, int] = {}
 _ESTIMATED_MAX = 65536
 _ESTIMATED_LOCK = threading.Lock()
 
@@ -129,7 +130,7 @@ def _tokens(text: Any, ratio: float) -> int:
         return 0
     if type(text) is not str:
         text = str(text)
-    key = hash(text), len(text), ratio
+    key = hash((text, ratio))
     found = _ESTIMATED.get(key)
     if found is None:
         found = _count_str(text, ratio) if text else 0

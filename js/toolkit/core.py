@@ -134,6 +134,22 @@ class Output(str):
     Output as a value even when the content itself starts with ERROR."""
 
 
+class Stored(str):
+    """A text that a file holds too: ``again`` reads it from there, so what
+    shows it later need not keep it."""
+
+    again: Callable[[], str]
+
+
+def changed(text: str, change: Callable[[str], str]) -> str:
+    """``change`` made to ``text``, and to what a `Stored` one reads again."""
+    if not isinstance(text, Stored):
+        return change(text)
+    again, new = text.again, Stored(change(text))
+    new.again = lambda: change(again())
+    return new
+
+
 @dataclass(frozen=True)
 class ToolOutput:
     """A tool's result in two parts: ``model``, what the model receives, cut
@@ -611,6 +627,12 @@ class ToolContext(_turn_settings.ContextSettings):
             return _jail.scratch_dir() / _paths.TOOL_RESULTS_DIR
         return _paths.tool_results_dir(self.chat_dir)
 
+    def rest(self) -> None:
+        """Its chat may have no further turn: what only the next one would use is let go."""
+        self.cached_request = self.context_budget_state = None
+        self.search_cache.clear()
+        self.reads.rest()
+
     def invalidate_search_cache(self) -> None:
         """Drop memoized fs_search results after anything may have changed the tree.
 
@@ -687,7 +709,7 @@ def _as_jail_shows(result: Any) -> Any:
         prefix, host, rest = (result.split("\t", 2) + ["", ""])[:3]
         shown = f"{prefix}\t{host}\t{_jail.shown(rest)}"
     else:
-        shown = _jail.shown(result)
+        shown = changed(result, _jail.shown)
     if shown == result:
         return result
     return Output(shown) if isinstance(result, Output) else shown

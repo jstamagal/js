@@ -125,6 +125,7 @@ persists each completed turn.
 | `js/message_times.py` | when each message happened, noted as it happens and taken when its record is written |
 | `js/compaction.py` | the "history is too big" decision and the summary that replaces it (`compact_now`) |
 | `js/compaction_settings.py` | the compaction settings a run reads, each with its stock default when unset or out of range |
+| `js/allocator.py` | has the C library give back what js frees: one arena, large strings mapped, free pages returned when a turn ends, a chat is compacted or a subagent finishes |
 | `js/microcompact.py` | old tool results cleared in place, for overflow recovery (`recover_overflow`) or a turn's budget (`clear_for_budget`) |
 | `js/compaction_summary.py` | the summary request: the last request replayed with the instructions appended (`replay_messages`), else the conversation as a plain-text transcript; the prompt, the call |
 | `js/compaction_attempt.py` | one compaction attempt (`attempt`): its notices (`notice`) and its record in the chat's `session.jsonl` |

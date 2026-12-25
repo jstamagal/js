@@ -51,7 +51,6 @@ from . import (
     compaction,
     console,
     fset,
-    memory,
     messages as msgs,
     model_roles,
     network_display,
@@ -233,16 +232,20 @@ class SubagentWindow(_Launched):
         return self.task is not None and not self.task.done()
 
     @property
+    def _conversation(self) -> Conversation | None:
+        return self._chat or getattr(getattr(self.context, "task_worker", None), "chat", None)
+
+    @property
     def messages(self) -> list[dict]:
         """The conversation here so far, also while its first turn runs."""
-        held = self._chat or getattr(self.context, "task_worker", None)
-        return held.messages or [] if held is not None else []
+        chat = self._conversation
+        return chat.messages if chat is not None else []
 
     @property
     def system(self) -> str:
         """The system prompt of the conversation here; "" before there is one."""
-        held = self._chat or getattr(self.context, "task_worker", None)
-        return held.system if held is not None else ""
+        chat = self._conversation
+        return chat.system if chat is not None else ""
 
     @property
     def config(self) -> Config | None:
@@ -291,8 +294,10 @@ class SubagentWindow(_Launched):
             try:
                 with subagents.worker_session(chat.cfg.session_file):
                     chat.catch_up()
-                    worker.messages = chat.messages
-                    await subagents.go_on_as(chat, starter, agent)
+                    try:
+                        await subagents.go_on_as(chat, starter, agent)
+                    finally:
+                        worker.rest()
                 self.agent = agent
                 msgs.say(msgs.CHAT_AGENT_SET, number=self.number, agent=agent, model=worker.model)
             except Exception as exc:  # noqa: BLE001 - shown in this window, like errors from its turns
@@ -311,12 +316,12 @@ class SubagentWindow(_Launched):
         try:
             with subagents.worker_session(chat.cfg.session_file):
                 chat.catch_up()
-                removed, line = rewind(chat.cfg, chat.messages, chat.context, back)
+                try:
+                    removed, line = rewind(chat.cfg, chat.messages, chat.context, back)
+                finally:
+                    chat.context.task_worker.rest()
         except (OSError, ValueError) as exc:
             return msgs.of_error(exc)
-        finally:
-            if (worker := chat.context.task_worker) is not None:
-                worker.messages = chat.messages
         say_rewound(back, removed, line)
         self._owner.rewound(line, self)
         return None
@@ -338,13 +343,13 @@ class SubagentWindow(_Launched):
         with self.writing():
             try:
                 with subagents.worker_session(cfg.session_file):
-                    # The journal may have advanced since this window's last turn.
-                    chat.messages = memory.load_replay_messages(cfg.session_file)
-                    if (worker := chat.context.task_worker) is not None:
-                        worker.messages = chat.messages
-                    await compact_and_say(
-                        cfg, chat.system, chat.messages, model=model, focus=focus, forced=forced,
-                        context=chat.context, emit=compaction.printing())
+                    chat.catch_up()
+                    try:
+                        await compact_and_say(
+                            cfg, chat.system, chat.messages, model=model, focus=focus, forced=forced,
+                            context=chat.context, emit=compaction.printing())
+                    finally:
+                        chat.context.task_worker.rest()
             except Exception as exc:  # noqa: BLE001 - shown in this window, like errors from its turns
                 msgs.say(msgs.COMPACTION_FAILED, error=network_display.error_text(exc))
             finally:

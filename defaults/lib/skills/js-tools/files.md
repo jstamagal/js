@@ -77,7 +77,7 @@ Do not read again; the earlier result is current. Any write or patch of the file
 | `patch` | the hash still matching, and every line an edit touches already shown. **Except:** an exact `old_string` of at least `EDIT_READ_BYPASS_CHARACTERS` (24) characters needs no read at all |
 | `pi_write`, `pi_edit` | nothing; the Pi tools have no gate |
 
-**Persistence.** The ledger is saved to `<chat>/reads.json` as `{path: {hash, ranges, total, whole}}`, so it survives a restart and a resume. The cached file *content* (up to 64 MiB) is kept in memory only.
+**Persistence.** The ledger is saved to `<chat>/reads.json` as `{path: {hash, ranges, total, whole}}`, so it survives a restart and a resume. The cached file *content* (up to 8 MiB) is kept in memory only, and a finished subagent's not at all.
 
 **Messages, exactly**
 - Never read: `ERROR: You must read the file with the read tool before attempting to overwrite it.` For patch the action reads `edit it`.

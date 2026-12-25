@@ -25,7 +25,16 @@ from ..capped_process import (
 )
 from ..control_sequences import SGR, StreamCleaner
 from ..tool_binaries import TOOLS_DIR
-from .core import MESSAGE_CAME, MESSAGE_WAIT_S, Tool, ToolContext, ToolOutput, view as _view
+from .core import (
+    MESSAGE_CAME,
+    MESSAGE_WAIT_S,
+    Stored,
+    Tool,
+    ToolContext,
+    ToolOutput,
+    changed,
+    view as _view,
+)
 from .descriptions import load_description, load_parameter_description
 from .presentation import Presentation, command_counts
 from .reads import FOR_MODEL
@@ -201,8 +210,8 @@ def _job_output(job: _ShellJob, context: Any, frame: str, *, since_last: bool) -
     reported byte when ``since_last``, else from the start. Past the budget it
     shows its head and tail with a marker naming the bytes between them and
     the file holding the whole output. With it, when it was cut, the whole
-    output, read back from memory or the spill file, for the operator; else
-    None."""
+    output, read back from memory or the spill file, for the operator
+    (`Stored` when a file in the chat has it); else None."""
     stream = job.process.stream("stdout")
     total = stream.total
     start = job.delivered if since_last else 0
@@ -224,7 +233,20 @@ def _job_output(job: _ShellJob, context: Any, frame: str, *, since_last: bool) -
         if knob.startswith("SHELL_OUTPUT_MAX"):
             knob = f"TOOL_RESULT_INLINE_MAX ({context.max_tool_result_inline_bytes})"
         budget = max(0, min(budget - 1, budget * room // used - 64))
-    return rendered, _clean(stream.read(start, total), job.keep_ansi) if excerpt.omitted is not None else None
+    if excerpt.omitted is None:
+        return rendered, None
+    whole = _clean(stream.read(start, total), job.keep_ansi)
+    # The scratch directory of an unsaved chat is swept while its window is open.
+    if excerpt.path is not None and context.chat_dir in excerpt.path.parents:
+        whole = Stored(whole)
+        whole.again = functools.partial(_stored_output, excerpt.path, start, total, job.keep_ansi)
+    return rendered, whole
+
+
+def _stored_output(path: Path, start: int, end: int, keep_ansi: bool) -> str:
+    with open(path, "rb") as stream:
+        stream.seek(start)
+        return _clean(stream.read(end - start), keep_ansi)
 
 
 def _framed(lead: list[str], output: str, last: str) -> str:
@@ -262,7 +284,7 @@ def _report(job: _ShellJob, result: CappedProcessResult | None, context: Any, *,
     _view(command=job.command, handle=job.id, running=result is None, exit_code=code,
           stdout=whole if whole is not None else output, stderr="")
     text = _framed(lead, output, last)
-    return text if whole is None else ToolOutput(text, _framed(lead, whole, last))
+    return text if whole is None else ToolOutput(text, changed(whole, lambda body: _framed(lead, body, last)))
 
 
 def _wait(job: _ShellJob, seconds: int, context: ToolContext, stop: Callable[[], None], *,

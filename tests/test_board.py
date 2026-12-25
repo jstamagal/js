@@ -16,6 +16,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 from js import board, board_cli, board_watch, messages as msgs
 from js.toolkit import ToolContext
@@ -277,8 +278,6 @@ def _worker_runs(worker, context, script: str) -> None:
 
 
 def _chat_context(cwd: Path, session: Path, seat) -> ToolContext:
-    from types import SimpleNamespace
-
     context = ToolContext(cwd=cwd)
     context.config = SimpleNamespace(session_file=str(session), agent_id="subagents/do")
     context.seat = seat
@@ -400,7 +399,7 @@ def test_js_board_prints_one_board_or_all_of_them(tmp_path):
 def test_a_tool_a_worker_loads_that_it_did_not_start_with_is_posted_once(tmp_path):
     main, worker = _tree(tmp_path)
     messages: list[dict] = []
-    pickups = board.Pickups(worker, messages, "tool_discovery")
+    pickups = board.Pickups(worker, SimpleNamespace(messages=messages), "tool_discovery")
 
     def loads(call_id: str, load: str, result: str) -> None:
         messages.append({"role": "assistant", "tool_calls": [

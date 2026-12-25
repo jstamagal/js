@@ -51,7 +51,9 @@ def first_turn(provider_id: str | None, provider_base_url: str | None) -> None:
     and types: Enter would otherwise hold the screen for all of it."""
 
     def run() -> None:
-        from . import routing, tool_display
+        from . import allocator, routing, tool_display
+
+        allocator.set_up()
 
         # A route that does not resolve and a module that does not load are
         # reported by the call that needs them.

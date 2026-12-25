@@ -6,8 +6,9 @@ from pathlib import Path
 
 import ai
 import ai.models
+import pytest
 
-from js import model_client
+from js import model_client, session_store
 from js.config import Config
 from js.conversation import Conversation
 
@@ -85,6 +86,24 @@ def test_a_failed_turn_is_still_saved(tmp_path):
 
     replayed = Conversation(_cfg(tmp_path), "system").messages
     assert any(message.get("content") == "remember this" for message in replayed)
+
+
+def test_a_chat_that_could_not_be_saved_rests_only_once_it_is(tmp_path, monkeypatch):
+    chat = Conversation(_cfg(tmp_path), "system")
+    _ask(chat, "one")
+
+    def full(_stream, _data):
+        raise OSError(28, "No space left on device")
+
+    with monkeypatch.context() as disk:
+        disk.setattr(session_store, "_write", full)
+        with pytest.raises(OSError):
+            _ask(chat, "typed on a full disk")
+        chat.rest()
+    chat.catch_up()
+    assert "typed on a full disk" in _ask(chat, "two")
+    chat.rest()
+    assert chat.resting and "typed on a full disk" in str(Conversation(_cfg(tmp_path), "system").messages)
 
 
 def test_a_conversation_given_messages_continues_them_and_saves_them_to_its_session(tmp_path):
