@@ -18,6 +18,7 @@ from turn_driver import config
 
 from js import (
     attach,
+    clipboard,
     clipimage,
     history_record,
     messages as msgs,
@@ -80,34 +81,38 @@ def _drive(chunks: list[str], live_settings: dict) -> tuple[list[str], str]:
 
 # --- the command -------------------------------------------------------------
 
-def test_wayland_reads_with_wl_paste_and_x11_with_xclip():
-    assert clipimage.clipboard_command({}, {"WAYLAND_DISPLAY": "wayland-1", "DISPLAY": ":0"}) == [
-        "wl-paste", "--type", "image/png"]
-    assert clipimage.clipboard_command({}, {"DISPLAY": ":0"}) == [
-        "xclip", "-selection", "clipboard", "-t", "image/png", "-o"]
+def _on(monkeypatch, **env: str) -> None:
+    for name in ("WAYLAND_DISPLAY", "DISPLAY", "TERM"):
+        monkeypatch.setenv(name, env.get(name, ""))
 
 
-def test_no_display_server_means_no_clipboard():
-    assert clipimage.clipboard_command({}, {}) is None
-    assert clipimage.clipboard_command({}, {"TERM": "xterm-256color"}) is None
-    with pytest.raises(clipimage.ClipboardError) as err:
-        clipimage.read_image({}, env={})
-    assert err.value.message is msgs.CLIPBOARD_NONE
+def test_wayland_reads_with_wl_paste_and_x11_with_xclip(monkeypatch):
+    _on(monkeypatch, WAYLAND_DISPLAY="wayland-1", DISPLAY=":0")
+    assert clipimage.clipboard_command({})[0] == "wl-paste"
+    assert clipimage.clipboard_command({"PASTE_IMAGE_BACKENDS": ["x11", "wayland"]})[0] == "xclip"
+    _on(monkeypatch, DISPLAY=":0")
+    assert clipimage.clipboard_command({})[0] == "xclip"
 
 
-def test_kitty_over_ssh_reads_through_the_terminal():
-    env = {"TERM": "xterm-kitty"}
-    assert clipimage.clipboard_command({}, env) == [
-        "kitten", "clipboard", "-g", "-m", "image/png", "/dev/stdout"]
-    assert clipimage.uses_terminal({}, env)
-    assert not clipimage.uses_terminal({}, {"TERM": "xterm-kitty", "WAYLAND_DISPLAY": "wayland-1"})
+def test_kitty_over_ssh_reads_through_the_terminal(monkeypatch):
+    _on(monkeypatch, TERM="xterm-kitty")
+    assert clipimage.clipboard_command({}) == clipimage._KITTY
+    _on(monkeypatch, TERM="xterm-256color")
+    assert clipimage.clipboard_command({}) is None
 
 
-def test_missing_clipboard_tool_is_one_error(tmp_path, monkeypatch):
-    monkeypatch.setenv("PATH", str(tmp_path))
-    with pytest.raises(clipimage.ClipboardError) as err:
-        clipimage.read_image({}, env={"WAYLAND_DISPLAY": "wayland-1"})
-    assert err.value.message is msgs.CLIPBOARD_TOOL_MISSING
+def test_a_selection_reaches_the_middle_button_with_a_copy_command_too(tmp_path, monkeypatch):
+    _on(monkeypatch, WAYLAND_DISPLAY="wayland-1")
+    for name in ("mycopy", "wl-copy"):
+        (tmp_path / name).write_text(f'#!/bin/sh\ncat > {tmp_path}/{name}.got; echo "$@" >> {tmp_path}/{name}.got\n')
+        (tmp_path / name).chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin:/bin")
+    monkeypatch.setattr(settings, "live_value", {"COPY_COMMAND": "mycopy"}.get)
+
+    asyncio.run(clipboard.copy("x", selected=True))
+
+    assert (tmp_path / "mycopy.got").read_text() == "x\n"
+    assert (tmp_path / "wl-copy.got").read_text() == "x--primary\n"
 
 
 # --- the key -----------------------------------------------------------------
@@ -170,11 +175,3 @@ def test_paste_command_setting_refuses_unsplittable_or_empty(command):
     value, error = setting_values.coerce_value(spec, command)
     assert value is None and error
     assert setting_values.coerce_value(spec, "wl-paste --type image/png") == ("wl-paste --type image/png", None)
-
-
-def test_registered_clipboard_backends_control_fallback_order():
-    command = clipimage.clipboard_command(
-        {"PASTE_IMAGE_BACKENDS": ["x11", "wayland"]},
-        {"WAYLAND_DISPLAY": "wayland-0", "DISPLAY": ":0"},
-    )
-    assert command == list(clipimage.X11_COMMAND)

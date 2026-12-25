@@ -1,11 +1,5 @@
-"""Clipboard images in the input line.
-
-The `PASTE_IMAGE_KEY` key reads the image on the clipboard and inserts it at
-the cursor as a part of the line (`js.pastes`), drawn `[image #N]`. When the
-line is submitted, `attach.split_repl_attachments` makes each image an
-attachment, and `attach.build_user_message` sends its bytes the way it sends
-an `@path` image.
-"""
+"""Clipboard images in the input line: the `PASTE_IMAGE_KEY` key inserts the
+image on the clipboard at the cursor (`js.pastes`), drawn `[image #N]`."""
 
 from __future__ import annotations
 
@@ -25,122 +19,60 @@ from prompt_toolkit.key_binding import DynamicKeyBindings, KeyBindings, KeyBindi
 from . import messages as msgs, output, pastes, setting_values, settings as _settings
 from .toolkit.fs import detect_visual_mime
 
-WAYLAND_COMMAND = ("wl-paste", "--type", "image/png")
-X11_COMMAND = ("xclip", "-selection", "clipboard", "-t", "image/png", "-o")
-# Over ssh there is no display; kitty forwards its clipboard through the tty.
-KITTY_COMMAND = ("kitten", "clipboard", "-g", "-m", "image/png", "/dev/stdout")
-# A name without a suffix, so the paste check takes the mime type from the bytes.
-_DETECT_NAME = Path("clipboard")
+# kitten reads the clipboard through the tty, so it works over ssh without a display.
+_KITTY = ["kitten", "clipboard", "-g", "-m", "image/png", "/dev/stdout"]
+_BACKENDS = {
+    "wayland": (lambda: os.environ.get("WAYLAND_DISPLAY"), ["wl-paste", "--type", "image/png"]),
+    "x11": (lambda: os.environ.get("DISPLAY"), ["xclip", "-selection", "clipboard", "-t", "image/png", "-o"]),
+    "kitty": (lambda: os.environ.get("TERM") == "xterm-kitty", _KITTY),
+}
 
 
-class ClipboardError(Exception):
-    """The clipboard gave no image. ``message`` and ``fields`` are the one line
-    the operator sees."""
-
-    def __init__(self, message: msgs.Message, **fields: object) -> None:
-        super().__init__(message.said(**fields))
-        self.message = message
-        self.fields = fields
-
-
-def clipboard_command(settings: Mapping | None, env: Mapping[str, str] | None = None) -> list[str] | None:
-    """The command that writes the clipboard image to stdout:
-    `PASTE_IMAGE_COMMAND` when set, else wl-paste under Wayland, else xclip
-    under X11, else kitten inside a kitty terminal (ssh). None when there is
-    no clipboard."""
-    configured = _settings.knob(settings, "PASTE_IMAGE_COMMAND")
-    if configured:
-        # Raises ValueError on an unbalanced quote; read_image reports it.
+def clipboard_command(settings: Mapping | None) -> list[str] | None:
+    """The command that writes the clipboard image to stdout; None when there is no clipboard."""
+    if configured := _settings.knob(settings, "PASTE_IMAGE_COMMAND"):
         return shlex.split(str(configured))
-    env = os.environ if env is None else env
-    backends = {
-        "wayland": (bool(env.get("WAYLAND_DISPLAY")), WAYLAND_COMMAND),
-        "x11": (bool(env.get("DISPLAY")), X11_COMMAND),
-        "kitty": (env.get("TERM") == "xterm-kitty", KITTY_COMMAND),
-    }
-    for name in _settings.knob(settings, "PASTE_IMAGE_BACKENDS"):
-        available, command = backends.get(name, (False, ()))
-        if available:
-            return list(command)
-    return None
+    return next((_BACKENDS[name][1] for name in _settings.knob(settings, "PASTE_IMAGE_BACKENDS")
+                 if name in _BACKENDS and _BACKENDS[name][0]()), None)
 
 
-def uses_terminal(settings: Mapping | None, env: Mapping[str, str] | None = None) -> bool:
-    """True when the clipboard command talks through the tty, so the input
-    app must release it first."""
+def read_image(command: list[str] | None, timeout: float) -> bytes:
+    """The image ``command`` prints. Raises ValueError with what to tell the user."""
+    if command is None:
+        raise ValueError(msgs.CLIPBOARD_NONE.said())
+    if shutil.which(command[0]) is None:
+        raise ValueError(msgs.CLIPBOARD_TOOL_MISSING.said(tool=command[0]))
     try:
-        return clipboard_command(settings, env) == list(KITTY_COMMAND)
-    except ValueError:
-        return False
-
-
-def read_image(
-    settings: Mapping | None,
-    *,
-    env: Mapping[str, str] | None = None,
-    run: Callable[..., subprocess.CompletedProcess] = subprocess.run,
-) -> bytes:
-    """The image bytes on the clipboard. Raises ClipboardError when there is no
-    clipboard, no tool to read it, or no image on it. A large image is fitted
-    when it is attached (`js.imagefit`)."""
-    try:
-        argv = clipboard_command(settings, env)
-    except ValueError as exc:
-        raise ClipboardError(msgs.CLIPBOARD_READ_FAILED, tool="PASTE_IMAGE_COMMAND", error=exc) from exc
-    if argv is None:
-        raise ClipboardError(msgs.CLIPBOARD_NONE)
-    if not argv:
-        raise ClipboardError(msgs.CLIPBOARD_READ_FAILED, tool="PASTE_IMAGE_COMMAND", error="empty command")
-    if shutil.which(argv[0]) is None:
-        raise ClipboardError(msgs.CLIPBOARD_TOOL_MISSING, tool=argv[0])
-    try:
-        done = run(argv, capture_output=True, timeout=float(_settings.knob(settings, "PASTE_IMAGE_TIMEOUT")), check=False)
+        done = subprocess.run(command, capture_output=True, timeout=timeout)
     except (OSError, subprocess.TimeoutExpired) as exc:
-        raise ClipboardError(msgs.CLIPBOARD_READ_FAILED, tool=argv[0], error=exc) from exc
-    data = done.stdout or b""
-    mime = detect_visual_mime(_DETECT_NAME, data[:16])
-    if done.returncode != 0 or not mime or not mime.startswith("image/"):
-        raise ClipboardError(msgs.CLIPBOARD_NO_IMAGE)
-    return data
+        raise ValueError(msgs.CLIPBOARD_READ_FAILED.said(tool=command[0], error=exc)) from exc
+    # A name without a suffix: the type comes from the bytes.
+    if done.returncode or not (detect_visual_mime(Path("clipboard"), done.stdout[:16]) or "").startswith("image/"):
+        raise ValueError(msgs.CLIPBOARD_NO_IMAGE.said())
+    return done.stdout
 
 
 def key_bindings(get_settings: Callable[[], Mapping | None]) -> KeyBindingsBase:
     """Bindings for the paste key, read from `PASTE_IMAGE_KEY` on every key
     press so a `/set` takes effect at once. Unset binds nothing."""
+    async def paste(event) -> None:
+        buffer, settings = event.current_buffer, get_settings()
+        command = clipboard_command(settings)
+        read = functools.partial(read_image, command, float(_settings.knob(settings, "PASTE_IMAGE_TIMEOUT")))
+        try:
+            data = await (run_in_terminal(read, in_executor=True) if command == _KITTY else asyncio.to_thread(read))
+        except ValueError as exc:
+            said = exc.args[0]
+            output.notice(said.message, stderr=False, flush=False, **said.fields)
+        else:
+            buffer.insert_text(pastes.keep_image(data))
+
     @functools.lru_cache(maxsize=1)
     def bindings(key: object) -> KeyBindings | None:
-        return _bindings_for(key, get_settings) if setting_values.is_key_name(key) else None
+        if not setting_values.is_key_name(key):
+            return None
+        kb = KeyBindings()
+        kb.add(*key.split(), filter=emacs_insert_mode | vi_insert_mode)(paste)
+        return kb
 
     return DynamicKeyBindings(lambda: bindings(_settings.knob(get_settings(), "PASTE_IMAGE_KEY")))
-
-
-def _bindings_for(key: str, get_settings: Callable[[], Mapping | None]) -> KeyBindings:
-    kb = KeyBindings()
-
-    @kb.add(*key.split(), filter=emacs_insert_mode | vi_insert_mode)
-    async def _paste(event) -> None:
-        buffer = event.current_buffer
-        settings = get_settings()
-        try:
-            if uses_terminal(settings):
-                data = await run_in_terminal(lambda: read_image(settings), in_executor=True)
-            else:
-                data = await asyncio.get_running_loop().run_in_executor(None, read_image, settings)
-        except ClipboardError as exc:
-            await _say(event.app, exc)
-            return
-        buffer.insert_text(pastes.keep_image(data))
-
-    return kb
-
-
-async def _say(app, error: ClipboardError) -> None:
-    """One line to the operator. The full-screen app routes stdout into its
-    scrollback; a prompt session prints above its input line."""
-    def show() -> None:
-        output.notice(error.message, stderr=False, flush=False, **error.fields)
-
-    if app.full_screen:
-        show()
-    else:
-        await run_in_terminal(show)

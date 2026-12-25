@@ -130,15 +130,15 @@ def test_clipboard_failure_is_an_event(capsys, monkeypatch, tmp_path):
     # A display whose clipboard tool is not on PATH.
     monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-1")
     monkeypatch.setenv("PATH", str(tmp_path))
-    with pytest.raises(clipimage.ClipboardError) as error:
-        clipimage.read_image({})
-    assert error.value.fields
+    with pytest.raises(ValueError) as error:
+        clipimage.read_image(clipimage.clipboard_command({}), 5)
+    assert (fields := error.value.args[0].fields)
     capsys.readouterr()
     events = []
     with output.using_sink(SimpleNamespace(emit=events.append)):
         _drive([CTRL_V], {})
     assert len(events) == 1
-    assert dict(events[0].fields)["fields"] == error.value.fields
+    assert dict(events[0].fields)["fields"] == fields
     assert capsys.readouterr() == ("", "")
 
 
