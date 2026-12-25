@@ -225,7 +225,10 @@ mode. A message sent while a turn runs steers it: T3 sends a cancel and then
 the prompt. After a cancel js starts no model call and no tool, a subagent
 neither. A tool that is running goes on, a subagent waits at its next step,
 and the prompt joins the turn when the tool is done and lets the subagents go
-on; with no prompt within `ACP_STEER_TIMEOUT` seconds (2) all of it is stopped.
+on. A shell command or a kernel cell is not waited for: the prompt joins at once
+and it runs on, until the turn ends; the model is told so and can wait for it
+again. A command such as `/stats` leaves the wait alone and is answered after it.
+With no prompt within `ACP_STEER_TIMEOUT` seconds (2) all of it is stopped.
 When nothing is running the cancel ends the turn, what the model had said so
 far stays in the conversation, and the prompt starts the next one.
 Each turn runs in a fresh
@@ -502,7 +505,10 @@ argument N or `text`; `${@:-text}` all of them or `text`; `${@:N}` and
 `${@:N:L}` the arguments from the Nth on, or L of them. Text an argument
 brings in is not substituted again. YAML frontmatter may give a
 `description`, which `/help` shows; without one the first line is shown. Tab
-completes the names. A built-in command or an alias of the same name wins.
+completes the names. In the REPL a built-in command or an alias of the same
+name wins. `js -p "/NAME args"` and `js -p "/skill NAME request"` send the same
+message the REPL sends for that line; a prompt whose first word names neither
+goes as it is.
 
 ```text
 $ cat ~/.js/etc/commands/review.md
@@ -1055,7 +1061,9 @@ current directory first, newest first, then the rest. **Ctrl-R** opens an
 incremental search over all of them: type to narrow, Ctrl-R again for the next
 older match, Enter to take it into the input line, Esc or Ctrl-C to give up.
 The newest `HISTORY_SIZE` prompts are loaded. A collapsed paste is
-written out whole.
+written out whole. A command with a secret in it is not kept: `/set` of a key,
+`/auth login` with `--api-key` or `--header`, a URL with `name:password@`, or a
+word that looks like a key.
 
 The mouse wheel scrolls the window it is over, three rows a notch, also while
 a reply streams; over the agents pane it moves the row, and it never touches

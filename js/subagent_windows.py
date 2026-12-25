@@ -121,11 +121,11 @@ class SubagentWindow(_Launched):
         # The agent the next line is for, and starts when none ran here yet.
         self.agent = launch["agent"] if launch is not None else agent
         super().__init__("", parent)
-        # Lines typed while a turn runs, delivered at its next tool boundary.
-        self.inbox: list[str] = []
+        # Lines typed while a turn runs, delivered at its next tool boundary: each as typed and as sent.
+        self.inbox: list[tuple[str, str]] = []
         # Those that waited when the owner stopped it: they go with the next line.
-        self.held: list[str] = []
-        # The line a run was started for that has not got to it yet.
+        self.held: list[tuple[str, str]] = []
+        # The line a run was started for that has not got to it yet, as typed.
         self.starting = ""
         # Lines that will not run, for the input line once this window is the current one.
         self.unsent = ""
@@ -230,19 +230,19 @@ class SubagentWindow(_Launched):
 
     def running(self, context: Any, task: str = "") -> None:
         """The run has its chat and starts on ``task``."""
+        self.task_text = self.task_text or self.starting or task
         self.context, self.starting = context, ""
-        self.task_text = self.task_text or task
 
     def steer(self) -> dict | None:
         """The lines typed since the last model call, as one user message in the turn that runs."""
-        text = self._typed()
+        text = self._waited()[1]
         return {"role": "user", "content": text, "steered": True} if text else None
 
-    def _typed(self) -> str:
-        """The lines that waited, as one text; none waits any more."""
-        text = "\n".join(self.inbox)
+    def _waited(self) -> tuple[str, str]:
+        """The lines that waited, as one text, as typed and as sent; none waits any more."""
+        typed, sent = ("\n".join(lines) for lines in zip(*self.inbox)) if self.inbox else ("", "")
         self.inbox.clear()
-        return text
+        return typed, sent
 
     def finished(self, outcome: str = OK) -> None:
         """What ran here has ended as ``outcome``."""
@@ -253,7 +253,7 @@ class SubagentWindow(_Launched):
         """Lines still queued run now, or go to the run that waits to go on here."""
         self.task = None
         if self.inbox and not self.busy():
-            self._start(self._typed())
+            self._start(*self._waited())
         else:
             self._owner.settle(self)
 
@@ -392,22 +392,23 @@ class SubagentWindow(_Launched):
             finally:
                 self._go_on_or_settle()
 
-    def send(self, text: str) -> None:
-        """A line typed in the window: queued while a turn runs, else a new
-        turn, or the subagent it launches when none ran here yet."""
+    def send(self, typed: str, sent: str) -> None:
+        """A line typed in the window, which its agent gets as ``sent``
+        (`skills.user_message`): queued while a turn runs, else a new turn, or
+        the subagent it launches when none ran here yet."""
         if self.benchmark:
             with self.writing():
                 msgs.say(msgs.WINDOW_BENCH_INPUT, agent=self.agent)
             return
         model_roles.limited.clear()
         if self.busy():
-            self.inbox.append(text)
+            self.inbox.append((typed, sent))
             if self.context is not None:
                 self.context.stops.wake()
             with self.writing():
                 msgs.say(msgs.WINDOW_QUEUED, agent=self.agent)
             return
-        self._start(text)
+        self._start(typed, sent)
 
     def _starter(self) -> Any:
         """The context the next run here starts from: the main conversation's,
@@ -417,14 +418,15 @@ class SubagentWindow(_Launched):
             context.task_depth = self.worker.job.depth
         return context
 
-    def _start(self, text: str) -> None:
-        """Run ``text`` here: the chat goes on, or this window's agent gets its
+    def _start(self, typed: str, sent: str) -> None:
+        """Run a line here: the chat goes on, or this window's agent gets its
         first task. The subagents it launches open windows of their own."""
-        self.starting = text = "\n".join([*self.held, text])
+        typed, sent = ("\n".join(lines) for lines in zip(*self.held, (typed, sent)))
         self.held.clear()
+        self.starting = typed
         with self.writing():
             try:
-                self.follow(subagents.start_typed(text, self._starter(), ran=self.worker, agent=self.agent,
+                self.follow(subagents.start_typed(sent, self._starter(), typed=typed, ran=self.worker, agent=self.agent,
                                                   model_route=self.picked_route))
             except Exception as exc:  # noqa: BLE001 - shown in its window like a REPL turn's
                 msgs.warn(msgs.FAILED, error=msgs.of_error(exc).removeprefix("ERROR "))
@@ -450,10 +452,10 @@ class SubagentWindow(_Launched):
     def _give_back(self) -> None:
         """The lines that will not run go back to the input line, or wait here
         while it is another window's: there they would go to another agent."""
-        self.unsent = "\n".join(filter(None, [self.unsent, self.starting, *self.held, *self.inbox]))
-        self.starting = ""
+        self.inbox[:0] = self.held
         self.held.clear()
-        self.inbox.clear()
+        self.unsent = "\n".join(filter(None, [self.unsent, self.starting, self._waited()[0]]))
+        self.starting = ""
         if self._owner.on_screen() is self:
             self.entered()
         elif self.unsent:

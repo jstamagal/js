@@ -25,7 +25,7 @@ from typing import Any
 
 from .. import board, jail, paranoid, paths
 from . import fs
-from .core import MESSAGE_CAME, MESSAGE_WAIT_S, Tool, ToolContext
+from .core import MESSAGE_WAIT_S, Tool, ToolContext
 from .descriptions import load_description
 from .presentation import Presentation
 from .reads import FOR_MODEL
@@ -238,7 +238,7 @@ def _answer(reply: dict[str, Any], context: ToolContext) -> str:
 
 def _left(session: str, context: ToolContext) -> str:
     """What a call that left its wait says."""
-    came = f"{MESSAGE_CAME}\n" if context.stops.message_waits() else ""
+    came = f"{context.stops.message_came}\n" if context.stops.message_waits() else ""
     return f'{came}[{session}] the wait ended early and the program goes on; action="look" shows its screen'
 
 

@@ -84,8 +84,7 @@ A linked worktree whose `rust/` is the main checkout's copies the Rust binaries
 built there instead of compiling its own. `--dist worksteal` lets
 an idle worker take queued tests from a busy one; without it, xdist hands each
 worker a run of neighbouring tests up front, and one worker ends up alone with
-all of `test_kernel_toolbox.py`'s real Jupyter kernels long after the others
-are done. Pass `-n0` when a failure needs readable interleaved output.
+the slowest file long after the others are done. Pass `-n0` when a failure needs readable interleaved output.
 
 ## Focused Suites
 

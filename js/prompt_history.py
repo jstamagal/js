@@ -20,6 +20,7 @@ import fcntl
 import json
 import math
 import os
+import re
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass
@@ -27,7 +28,7 @@ from pathlib import Path
 
 from prompt_toolkit.history import History
 
-from . import jsrc_line, pastes, settings
+from . import endpoint_uri, jsrc_line, pastes, secret_patterns, settings
 
 
 @dataclass(frozen=True)
@@ -126,18 +127,50 @@ def append_entry(path: Path, entry: Entry) -> None:
         os.close(fd)
 
 
-def _sets_secret(line: str) -> bool:
-    """Whether ``line`` is a `/set` of a setting whose value is a secret."""
+# The parts of a path, a URL, a NAME=VALUE or a quoted text are words of their own.
+_WORD = re.compile(r"[\w.~+-]+")
+
+
+def _looks_like_key(word: str) -> bool:
+    """`endpoint_uri.is_key` for a word that may as well be a name or a digest:
+    `sk-learn`, `anthropic-claude-3-5-sonnet-20241022`, a dashed model or folder, a sha256."""
+    known = secret_patterns.load()
+    return any(map(str.isdigit, word)) and (
+        known.prefix(word) not in (None, "anthropic-")
+        or word.isalnum() and not re.fullmatch("[0-9A-Fa-f]+", word) and known.high_entropy(word))
+
+
+def _holds_secret(line: str) -> bool:
+    """Whether ``line`` is a command with a secret in it: the value of a
+    setting that is one, a login's key or header, a password in a URL, or a
+    word that is a key. With a secret-patterns file that does not read, every
+    command may hold one."""
     line = line.strip()
     verb, arg = (line.startswith("/") and jsrc_line.split_command(line)) or ("", "")
-    spec = settings.spec_for(jsrc_line.first_word(arg)[0]) if verb == "set" else None
-    return spec is not None and spec.secret
+    if not verb:
+        return False
+    name = jsrc_line.first_word(arg)[0].partition("=")[0] if verb == "set" else verb
+    spec = settings.spec_for(name) or settings.parent_spec(name)
+    if spec is not None and spec.secret:
+        return True
+    if verb == "auth" and any(word.partition("=")[0] in ("--api-key", "--header") for word in arg.split()):
+        return True
+    urls = re.sub(r"://[^\s/:@]*@", "://", arg)  # a name alone is no secret
+    if endpoint_uri.mask_credentials(urls) != urls:
+        return True
+    # A login's arguments and the value of a mistyped setting are where a key stands bare.
+    bare = verb == "auth" or verb == "set" and spec is None
+    words = _WORD.findall(re.sub(r"-model[\s=]+\S+", "", arg) if bare else arg)
+    try:
+        return any(map(endpoint_uri.is_key if bare else _looks_like_key, words))
+    except secret_patterns.SecretPatternsError:
+        return True
 
 
 class PromptHistory(History):
     """The prompt history file as the input line's history. ``origin()`` is
-    read when an entry is stored and when the history loads. A line that sets
-    a secret, an API key say, is not kept."""
+    read when an entry is stored and when the history loads. A command with a
+    secret in it is not kept (`_holds_secret`)."""
 
     def __init__(self, path: Path, origin: Callable[[], Origin], *,
                  cwd_first: bool = True, limit: int | None = None) -> None:
@@ -152,7 +185,7 @@ class PromptHistory(History):
         return browse_order(entries, self._origin().cwd, cwd_first=self._cwd_first)
 
     def append_string(self, string: str) -> None:
-        if not _sets_secret(string):
+        if not _holds_secret(string):
             super().append_string(string)
 
     def store_string(self, string: str) -> None:

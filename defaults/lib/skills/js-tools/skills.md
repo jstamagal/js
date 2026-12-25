@@ -38,11 +38,11 @@ Other keys are **ignored silently**, with no unknown-key check: `argument-hint`,
 
 **By the model, with `tool_discovery`**: `{"load": "skill:NAME"}`. Skills appear in the catalog when `skill` is on the surface.
 
-**By the user, in the REPL**: `/skill <name> [request]`.
+**By the user**, in the REPL, in `js -p` and over ACP: `/skill <name> [request]`.
 - This is the **only** way into a `disable-model-invocation: true` skill.
 - It does not activate the skill's `tools`. It appends `Tools this skill declares (load them with tool_discovery): …`.
-- Bare `/skill` lists skills and marks the user-only ones.
-- There is no `$name` syntax, and `-p` does not expand `/skill`. In a one-shot run, paste the instructions, or use a model-invocable skill.
+- In the REPL, bare `/skill` lists skills and marks the user-only ones.
+- `js -p "/skill nosuch"` exits 2 before any request. `$name` is ACP's alone.
 
 **Refusals**
 - `ERROR: skill 'x' is user-only; the user loads it with /skill x`.

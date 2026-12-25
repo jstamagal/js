@@ -448,9 +448,10 @@ def run_on_screen(monkeypatch, cfg, script, *, columns: int = 200, rows: int = 5
     """Run the REPL on its real screen, on a terminal ``columns`` by ``rows``
     that nothing reads, and ``await script(ReplScreen)`` once it is up; then
     it is closed. Returns the session's state."""
+    # Quitting sets it for the whole process, which goes on with the next test.
+    monkeypatch.setattr(turn_dispatch, "_ABANDON", Future())
     state, prompt_spec = repl_state(cfg, **state_kwargs)
     session = repl.Repl(cfg, state, history=history)
-    monkeypatch.setattr(turn_dispatch, "_ABANDON", Future())  # a session that quits sets it for good
 
     async def main():
         with create_pipe_input() as pipe, create_app_session(input=pipe, output=_SizedOutput(columns, rows)):
