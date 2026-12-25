@@ -487,7 +487,7 @@ async def _reply_events(chunks: AsyncIterator[dict[str, Any]],
                 yield events.TextStart(message=unset, block_id="text")
             yield events.TextDelta(message=unset, chunk=text, block_id="text")
         for sent in delta.get("tool_calls") or ():
-            call = calls.setdefault(sent.get("index"), {"id": None, "name": "", "open": False})
+            call = calls.setdefault(sent.get("index"), {"id": None, "name": "", "open": None})
             call["id"] = sent.get("id") or call["id"]
             function = sent.get("function") or {}
             call["name"] = function.get("name") or call["name"]
@@ -505,6 +505,11 @@ async def _reply_events(chunks: AsyncIterator[dict[str, Any]],
                 text_open = False
                 yield events.TextEnd(message=unset, block_id="text")
             for call in calls.values():
+                if call["open"] is None and call["id"] and finish != "length":
+                    # A tool that takes nothing: some servers send "" for its arguments.
+                    call["open"] = True
+                    yield events.ToolStart(tool_call_id=call["id"], tool_name=call["name"])
+                    yield events.ToolDelta(chunk="{}", tool_call_id=call["id"])
                 if call["open"]:
                     call["open"] = False
                     yield events.ToolEnd(message=unset, tool_call_id=call["id"], tool_call=ai.types.messages.DUMMY_TOOL_CALL)

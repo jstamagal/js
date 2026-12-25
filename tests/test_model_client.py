@@ -736,6 +736,15 @@ def _answering(monkeypatch, chunks) -> list[dict]:
     return sent
 
 
+def test_a_call_sent_with_no_arguments_is_a_call(monkeypatch):
+    _answering(monkeypatch, [_cpa_chunk({"tool_calls": [{"index": 0, "id": "t1", "function": {"name": "ping", "arguments": ""}}]}),
+                             _cpa_chunk({}, "tool_calls")])
+    result = model_client.stream_model(
+        model_id="m", provider_id="cliproxyapi", provider_base_url="http://cpa.test/v1", provider_api_key="k",
+        messages=[ai.user_message("go")], tools=None, max_output_tokens=100, reasoning_effort=None, on_text=lambda _: None)
+    assert [(call.name, call.arguments) for call in result.tool_calls] == [("ping", "{}")]
+
+
 def test_streamed_reasoning_block_fragments_join_by_index():
     collected = chat_completions.ReasoningBlocks()
     for delta in (
