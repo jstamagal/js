@@ -69,7 +69,7 @@ Write these, not an exact version from memory.
 js ships no model. Stock `MODEL` is `default`, a **role** (`js/model_roles.py`):
 a main model, fallbacks in order and an effort, in `MODEL_ROLES`, which is empty
 until the user fills it (`js auth login`, Roles). A fresh home says
-`model: none is set; run js auth login`.
+`model: none is set; run js auth login`; with a login, `pick one with /model or -m`.
 
 ```json
 "MODEL_ROLES": {"tiny": {"model": "cpa/gpt-6-luna", "fallback": ["claude-haiku >= 5.5"], "effort": "low"},

@@ -780,6 +780,7 @@ ROLE_NO_LOGIN = Message("{role}: no model to run on: {passed}. You have no login
 ROLE_NOT_SET = Message("{role}: no model is set; run js auth login")
 NO_MODEL = Message("no model", banner=False)
 MODEL_NOT_SET = Message("model: none is set; run js auth login")
+MODEL_NOT_PICKED = Message("model: none is set; pick one with /model or -m (js models lists them)")
 SHORT_NAME_MODEL = Message("{name} → {model}", banner=False)
 SHORT_NAME_NOWHERE = Message(
     "{name}: no login lists a model of that name ({families}). `js auth login` adds a login; "
@@ -1687,7 +1688,7 @@ AUTH_OPT_ADD_MODEL = Message("keep this model too; repeatable", banner=False)
 AUTH_OPT_REMOVE_MODEL = Message("drop this model; repeatable", banner=False)
 AUTH_OPT_DEFAULT_MODEL = Message("make it js's default model; a bare id is NAME/ID", banner=False)
 AUTH_OPT_OFFLINE = Message("save without contacting the server", banner=False)
-AUTH_OPT_NON_INTERACTIVE = Message("never ask; pick a default model if none is given", banner=False)
+AUTH_OPT_NON_INTERACTIVE = Message("never ask", banner=False)
 AUTH_OPT_TEST = Message("send one short request", banner=False)
 AUTH_OPT_JSON = Message("print one JSON object; never asks", banner=False)
 AUTH_OPT_LOGOUT_NAME = Message("the saved login to remove", banner=False)

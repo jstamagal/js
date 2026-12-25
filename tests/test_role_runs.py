@@ -229,7 +229,7 @@ def test_a_subagent_goes_on_to_its_roles_next_entry_and_the_next_one_starts_ther
 def test_with_nothing_set_a_prompt_says_so_and_nothing_is_asked(asked, capsys):
     assert cli.main(["-p", "hi"]) == 2
     out, err = capsys.readouterr()
-    assert out == "" and err.count(msgs.MODEL_NOT_SET.words()) == 1
+    assert out == "" and err.count(msgs.MODEL_NOT_PICKED.words()) == 1
 
     # A chat on a model gets no title while tiny and smol are both unset.
     _roles(default="one/main")

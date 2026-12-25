@@ -1501,12 +1501,14 @@ def start_repl(args: argparse.Namespace, sources: InvocationSources, agent: str 
     state.pending_notes += opened.reminders
     files = config_files(Path(getattr(cfg, "project_dir", None) or Path.cwd()), sources)
     rc_errors = repl_commands.run_rc_commands(state, cfg, files)
+    pick = state.route(cfg).pick
+    no_model = [pick.refusal()] if pick is not None and not pick.entry else []
     repl_settings_commands.mark_saved(state, cfg)
     state.settings_watch = settings_watch.SettingsWatch(files)
     # The settled config still names the session that a -n run reads.
     history = _repl_history(settled.config, lambda: state.config_now(cfg).agent_id)
     session = Repl(cfg, state, history,
-                   _startup_banner(cfg, state, notices, [*rc_errors, *key_errors]),
+                   _startup_banner(cfg, state, notices, [*rc_errors, *key_errors, *no_model]),
                    save_session=not args.no_save)
     state.mcp_host = _session_mcp_host(cfg, session.telemetry)
     # How long a busy worker thread may keep the loop from the interpreter. A
