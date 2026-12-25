@@ -162,7 +162,7 @@ def _dns_failure() -> Exception:
             request = httpx2.Request("POST", "https://nowhere.invalid/v1/chat/completions")
             raise httpx2.ConnectError(str(exc), request=request) from exc
     except httpx2.ConnectError as exc:
-        err = ai.ProviderAPIError("Connection error.", is_retryable=True)
+        err = ai.ProviderConnectionError("Connection error.")
         err.__cause__ = exc
         return err
 
@@ -188,15 +188,6 @@ def _fail_stream(monkeypatch, exc: Exception) -> None:
             provider_api_key="k", messages=[ai.user_message("hi")], tools=None,
             max_output_tokens=16, reasoning_effort=None, on_text=lambda _c: None,
         )
-
-
-def test_dns_failure_prints_one_line(monkeypatch, sink):
-    lines = sink
-
-    _fail_stream(monkeypatch, _dns_failure())
-
-    assert len(lines) == 1
-    assert "nowhere.invalid" in _plain(lines[0])
 
 
 def test_no_sink_no_channel(monkeypatch):
@@ -279,7 +270,7 @@ def _retrying(tmp_path, attempts: int):
     return dataclasses.replace(_cfg(tmp_path), settings={"RETRY_COUNT_MAX": attempts})
 
 
-def test_turn_that_gives_up_on_dns_prints_every_attempt(monkeypatch, sink, tmp_path):
+def test_a_turn_that_gives_up_on_dns_prints_the_failure_once(monkeypatch, sink, tmp_path):
     lines = sink
     calls = _flaky_model(monkeypatch, [_dns_failure() for _ in range(5)])
 
@@ -287,13 +278,10 @@ def test_turn_that_gives_up_on_dns_prints_every_attempt(monkeypatch, sink, tmp_p
         _turn(tmp_path, ToolContext(cwd=tmp_path), cfg=_retrying(tmp_path, 2))
 
     assert len(calls) > 1                       # the runtime retried
-    # One line per retry, then the give-up line naming the last failure.
-    assert len(_naming(lines, "nowhere.invalid")) == len(calls)
-    gave_up = msgs.RETRY_GAVE_UP.words(n=2, failure=stream_transport.describe_failure(_dns_failure()))
-    assert any(gave_up in _plain(line) for line in lines)
+    assert len(_naming(lines, "nowhere.invalid")) == 1
 
 
-def test_turn_retries_show_while_debugging_and_end_with_the_failure(monkeypatch, sink, tmp_path):
+def test_turn_retries_show_while_debugging(monkeypatch, sink, tmp_path):
     lines = sink
     settings.bind_screen_settings({"DEBUG": True})
     calls = _flaky_model(monkeypatch, [_dns_failure() for _ in range(5)])
@@ -301,14 +289,13 @@ def test_turn_retries_show_while_debugging_and_end_with_the_failure(monkeypatch,
     with pytest.raises(ai.ProviderAPIError):
         _turn(tmp_path, ToolContext(cwd=tmp_path), cfg=_retrying(tmp_path, 2))
 
-    # Each call says it connects; each failure after it names the host too: one
-    # per retry, then the give-up line naming the last.
+    # Each call says it connects; the failure they share is told once.
     about_host = _naming(lines, "nowhere.invalid")
     said = msgs.NET_CONNECTING.words(url="https://nowhere.invalid/v1")
     connecting = [line for line in about_host if said in line]
     failures = [line for line in about_host if line not in connecting]
     assert len(connecting) == len(calls)
-    assert len(failures) == len(calls)
+    assert len(failures) == 1
 
 
 @pytest.mark.parametrize("debug", [True, False])

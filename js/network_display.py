@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import contextlib
-import re
 import socket
 import sys
 from collections.abc import Callable
@@ -14,17 +13,6 @@ import httpx2
 
 from . import display, fset, messages as msgs, provider_errors, routing
 from .text_bytes import elide
-
-
-@dataclass(frozen=True)
-class Failure:
-    error: BaseException
-
-    def said(self) -> msgs.Said:
-        return describe_failure(self.error)
-
-    def __str__(self) -> str:
-        return str(self.said())
 
 
 @dataclass(frozen=True)
@@ -82,30 +70,25 @@ def countdown_end() -> None:
 def _net_line(line: str) -> str:
     """A network line on the screen: its entry's runs."""
     if isinstance(line, LabelledLine):
-        inner = line.line.said() if isinstance(line.line, Failure) else line.line
-        line = msgs.NET_LABELLED.said(label=line.label, text=inner if isinstance(inner, msgs.Said) else str(inner))
-    elif isinstance(line, Failure):
-        line = line.said()
+        line = msgs.NET_LABELLED.said(label=line.label,
+                                      text=line.line if isinstance(line.line, msgs.Said) else str(line.line))
     said = line if isinstance(line, msgs.Said) else msgs.NET_LINE.said(text=line)
     return fset.to_ansi(said.message.runs(**said.fields))
 
 
-def describe_failure(exc: BaseException) -> msgs.Said:
-    """One line naming a failed model request: status, js's own timeout,
-    DNS, timeout or connect. A `said()` entry: NET_STATUS_FAILURE or
-    NET_FAILURE."""
+def describe_failure(exc: BaseException, *, whole: bool = False) -> msgs.Said:
+    """One line naming a failed model request: status and the server's own
+    words, js's own timeout, DNS, timeout or connect; cut to a line unless
+    ``whole``. A `said()` entry: NET_STATUS_FAILURE or NET_FAILURE."""
     chain = provider_errors.error_chain(exc)
-
-    outage = outage_failure(chain)
-    if outage is not None:
-        return outage
     for err in chain:
         status = provider_errors.error_status(err)
         if status is None:
             status = getattr(err, "status_code", None)
         if isinstance(status, int):
+            said = provider_errors.error_message(err)
             return msgs.NET_STATUS_FAILURE.said(status=msgs.NET_FAILURE_STATUS.said(status=status),
-                                                reason=_capped(provider_errors.error_message(err)))
+                                                reason=said if whole else _capped(said))
     for err in chain:
         if isinstance(err, provider_errors.RequestTimeoutError):
             return _failure(msgs.NET_TIMEOUT, _one_line(err))
@@ -121,55 +104,15 @@ def describe_failure(exc: BaseException) -> msgs.Said:
         if isinstance(err, (httpx2.TimeoutException, TimeoutError)):
             return _failure(msgs.NET_TIMEOUT, host)
     for err in chain:
-        if isinstance(err, (httpx2.ConnectError, ConnectionError)):
+        if isinstance(err, (httpx2.TransportError, ConnectionError)):
             return _failure(msgs.NET_CONNECT_FAILED, f"{host} {_one_line(err)}".strip())
     return msgs.NET_FAILURE.said(kind=msgs.NET_FAILURE_TYPE.said(name=type(exc).__name__), detail=_one_line(exc))
 
 
-def is_outage(failure: msgs.Said) -> bool:
-    return failure.message in (
-        msgs.NET_OUTAGE_OVERLOADED, msgs.NET_OUTAGE_UNAVAILABLE, msgs.NET_OUTAGE_EMPTY,
-        msgs.NET_OUTAGE_ACCOUNT, msgs.NET_OUTAGE_ACCOUNT_OVERLOAD,
-    )
-
-
-def outage_failure(chain: list[BaseException]) -> msgs.Said | None:
-    """A diagnosis based on provider metadata, never on a gateway status alone."""
-
-    details = []
-    statuses = []
-    identities = []
-    for err in chain:
-        details.extend((str(err), str(getattr(err, "code", "")),
-                        str(getattr(err, "body", ""))))
-        statuses.append(provider_errors.error_status(err) or getattr(err, "status_code", None))
-        identities.extend((str(getattr(err, "provider", "")), _request_host(err)))
-    text = " ".join(details).lower()
-    identity = " ".join(identities).lower()
-    # The proxy's explicit upstream account pool outranks SDK transport metadata.
-    upstream = re.search(r"providers=(codex|openai|anthropic)\b", text)
-    if upstream:
-        identity = upstream.group(1)
-    if "openai" in identity or "codex" in identity or "chatgpt.com" in identity:
-        service = "OpenAI"
-    elif "anthropic" in identity:
-        service = "Anthropic"
-    else:
-        service = "The upstream service"
-    overloaded = any(code in text for code in (
-        "server_is_overloaded", "overloaded_error", "servers are currently overloaded",
-    )) or 529 in statuses
-    if "auth_unavailable" in text:
-        if overloaded:
-            return msgs.NET_OUTAGE_ACCOUNT_OVERLOAD.said(service=service if service != "The upstream service" else "the upstream service")
-        return msgs.NET_OUTAGE_ACCOUNT.said()
-    if "empty_stream" in text or "upstream stream closed before first payload" in text:
-        return msgs.NET_OUTAGE_EMPTY.said(service=service)
-    if overloaded:
-        return msgs.NET_OUTAGE_OVERLOADED.said(service=service)
-    if 503 in statuses or "service_unavailable" in text:
-        return msgs.NET_OUTAGE_UNAVAILABLE.said(service=service, status=" (HTTP 503)" if 503 in statuses else "")
-    return None
+def of_model(exc: BaseException, failure: msgs.Said) -> msgs.Said:
+    """``failure`` after the model whose request failed with ``exc``."""
+    verdict = provider_errors.verdict(exc)
+    return failure if verdict is None else msgs.FAILURE_OF_MODEL.said(model=verdict.model, failure=failure)
 
 
 _DETAIL_WIDTH = 160
@@ -179,7 +122,7 @@ def _one_line(err: BaseException) -> str:
     """``err`` as one capped line: a provider error often carries a
     multi-line JSON body, and the failure is one banner line. Whitespace runs,
     newlines included, become one space, so a JSON body still reads."""
-    return _capped(str(err))
+    return _capped(str(err)).rstrip(".")
 
 
 def _capped(text: str) -> str:
@@ -199,24 +142,36 @@ def _request_host(err: BaseException) -> str:
     return getattr(getattr(request, "url", None), "host", "") or ""
 
 
-def error_text(e: BaseException) -> str:
-    """``e`` for a failure line: a provider's own one-line message as it is,
-    a provider's status failure as its status and message, any other error
-    after its kind; a `said()` entry inside either keeps its format
-    (`msgs.of_error`)."""
-
-    failure = describe_failure(e)
-    if is_outage(failure):
-        return msgs.NET_OUTAGE_ACTION.said(failure=failure)
+def failure_text(e: BaseException) -> str:
+    """What ``e`` says for itself: a provider's own one-line message as it is,
+    a failed model request as `describe_failure` has it, any other error
+    after its kind; a `said()` entry inside keeps its format (`msgs.of_error`)."""
     said = msgs.of_error(e)
     if isinstance(e, routing.ProviderNotLoggedInError):
         return said
-    if isinstance(e, ai.ProviderStatusError) and (status := provider_errors.error_status(e)) is not None:
-        said = provider_errors.error_message(e)
-        if added := getattr(e, "added", ""):
-            said = f"{said.rstrip('.')}. {added}"
-        return msgs.ERROR_OF_STATUS.said(status=status, error=said)
+    judged = provider_errors.verdict(e) is not None
+    if isinstance(e, ai.ProviderStatusError) or judged and (
+            isinstance(e, (ai.ProviderAPIError, httpx2.TransportError)) or provider_errors.error_status(e) is not None):
+        failure = describe_failure(e, whole=True)
+        added = getattr(e, "added", "")
+        return failure if not added else msgs.NET_LINE.said(text=f"{str(failure).rstrip('.')}. {added}")
+    if judged and isinstance(e, ValueError):
+        return said
     return msgs.ERROR_OF_KIND.said(kind=type(e).__name__, error=said)
+
+
+def error_text(e: BaseException) -> str:
+    """``e`` for the line that ends a run or a turn: `failure_text`, and for a
+    failed model request the model before it and what js does after it."""
+    from . import failures
+
+    verdict, text = provider_errors.verdict(e), failure_text(e)
+    if verdict is None:
+        return text
+    limited = verdict.login is not None and verdict.answer == failures.SWITCH
+    return msgs.FAILURE_ENDS.said(
+        failure=of_model(e, text),
+        ends=msgs.FAILURE_LOGIN_LIMITED.said(login=verdict.login[0]) if limited else verdict.stopped or msgs.FAILURE_STOPPED.said())
 
 
 # Where network lines go: the REPL's scrollback; None is stderr.

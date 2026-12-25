@@ -136,7 +136,7 @@ class _Server:
 
 def _status(code: int, headers: dict[str, str]):
     async def step(reader, writer):
-        body = json.dumps({"error": {"message": f"HTTP {code}", "type": "rate_limit"}}).encode()
+        body = json.dumps({"error": {"message": f"HTTP {code}", "type": "rate_limit" if code == 429 else "error"}}).encode()
         extra = "".join(f"{k}: {v}\r\n" for k, v in headers.items())
         writer.write(f"HTTP/1.1 {code} X\r\nContent-Type: application/json\r\n{extra}"
                      f"Content-Length: {len(body)}\r\n\r\n".encode() + body)

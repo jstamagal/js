@@ -27,6 +27,7 @@ from .. import (
     login_defaults,
     memory,
     model_roles,
+    network_display,
     observer,
     oslock,
     output,
@@ -37,6 +38,7 @@ from .. import (
     session_store,
     settings as _settings,
     snippets,
+    stream_transport,
     supervisor,
     swarm,
     turn_settings as _turn_settings,
@@ -273,6 +275,7 @@ def _child_context(parent: ToolContext, registry: Any, agent: str) -> ToolContex
     child.tool_registry = registry
     child.tool_ceiling = parent.tool_ceiling
     child.agent_id = agent
+    child.passed_told = parent.passed_told
     child.task_depth = parent.task_depth + 1
     if child.tool_ceiling is not None:
         # A surface held to a list still has its board.
@@ -667,7 +670,9 @@ async def _run_one_task_async(
         except snippets.SnippetError:
             raise
         except Exception as exc:  # noqa: BLE001
-            error = f"ERROR {type(exc).__name__}: {exc}"
+            said = network_display.error_text(exc)
+            error = f"ERROR {said}"
+            stream_transport.say_or_print(network_display.LabelledLine(context.net_label, said))
         except BaseException:
             outcome = "cancelled"
             raise

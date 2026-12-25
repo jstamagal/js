@@ -88,7 +88,8 @@ persists each completed turn.
 | `js/settings_save.py` | `/save`: the changed settings and /fset entries written into the layer's settings.json, `on` and `alias` lines into its jsrc (`save_settings`) |
 | `js/turn_settings.py` | the settings a turn reads: one row each, projected from the settings store onto `Config` and `ToolContext` |
 | `js/model_client.py` | the model I/O boundary: one streamed call over the Vercel AI Python SDK (`stream_model_async`), its client and wire protocol |
-| `js/provider_errors.py` | a provider's failures, named: which are retried (`retryable`), `FirstByteTimeoutError`, `StreamIdleError` |
+| `js/provider_errors.py` | a provider's failures, named: the status and words each carries, what js does about it (`judge`), `FirstByteTimeoutError`, `StreamIdleError` |
+| `js/failures.py` | retry, next model or stop, by the server's words (`decide`); which subscription login a model runs on (`subscription`) |
 | `js/stream_protocols.py` | the wire protocols a stream is read through: Anthropic thinking and redacted thinking, Responses |
 | `js/chat_completions.py` | chat completions, spoken by js itself over httpx2, `reasoning_content` included |
 | `js/request_params.py` | a request's parameters: sampling per wire, output and reasoning budgets, the prompt-cache key |
@@ -561,17 +562,30 @@ compacts. The meter's callback adds the call to the turn's totals, which
 
 Provider request retry:
 
-- One rule decides what is retried: `provider_errors.retryable`, applied in
-  `model_client._stream_async` as a failure leaves the SDK, which sets the error's
-  `is_retryable` for every retrying caller. A status in `RETRY_STATUSES`
-  (429, 502, 503, 504, 529) is retried; 500 and every other 4xx fail at once. An
-  Anthropic `error` event inside a stream that answered 200 counts as the
-  status its type stands for (`error_status`), and an OpenAI Responses stream
-  error as the status its `code` stands for (`rate_limit_exceeded` 429;
-  `server_error`, `internal_error`, `model_error` 500). A network failure is
-  retried: refused, past `CONNECT_TIMEOUT`, or a connection dropped before
-  or during the reply. Any other answer with no status is not.
-- A failure the rule retries is retried up to
+- One place decides what js does about a failed request: `js/failures.py`,
+  asked by `provider_errors.judge`, which `model_client.stream_model_async`
+  calls on every error and `js generate` on a media endpoint's. The answer is
+  retry, switch (the next model of the role) or stop, and stays on the error
+  (`error.verdict`, and `is_retryable` for the retrying callers). The server's
+  words come before its status: out of money, a limit that lasts for hours, a
+  model that is not there or a parameter it does not take switch, on a 400 as on
+  a 429; overloaded, rate limited or a connection that broke behind the server
+  are retried; a request that is broken itself stops, since the next model would
+  be sent the same. With no words js knows, 429, 502, 503, 504 and 529 are
+  retried and every other status switches. An error event inside a stream that
+  answered 200 counts as the status its type or `code` stands for. A network
+  failure is retried: refused, past `CONNECT_TIMEOUT`, or a connection dropped
+  before or during the reply. The phrase lists are Hermes Agent's.
+- A limited subscription login (Codex, Antigravity, Claude) is sent nothing
+  more: no retry, and the role's other entries on that login are passed over.
+  Behind a proxy, or any server of the user's own, the model's name says which
+  login it is (`failures.subscription`); js cannot see whether such a server
+  has a login or a key. CLIProxyAPI itself sends a 429 again with its other
+  logins (its `request-retry`) before js sees one.
+- Whoever made the request says once what failed: the model, the server's words
+  and what js does (`network_display.error_text`; `ROLE_MOVED` for the next
+  model). The session keeps every try.
+- Such a failure is retried up to
   `RETRY_COUNT_MAX` times (default 3). Each retry waits what the
   response's `retry-after-ms` or `Retry-After` header asks (seconds or an HTTP
   date), else a flat 8s by default (no jitter). A wait longer than
@@ -622,9 +636,10 @@ run. Then:
    prompt. This happens only when that is larger than the cap the cut reply
    had, so a model already at its limit or a full window skips it. It is also skipped when reply text is already on the
    screen or stdout, since a resend would print it twice. The cut reply is
-   replaced by the new one. If the provider rejects the larger cap with a
-   non-retryable error, a context-length error included, the cut reply is
-   kept after all, without shedding history.
+   replaced by the new one. If the provider rejects the larger cap,
+   with a context-length error for one, the cut reply is
+   kept after all, without shedding history; so it is when the larger request
+   gets no reply until its retries are spent.
 2. A reply still cut off is recorded, with any truncated tool call dropped,
    followed by a user message marked `resume_nudge` telling the model to
    resume. This repeats up to `OUTPUT_RESUMES_MAX` times per turn

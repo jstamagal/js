@@ -671,22 +671,34 @@ Ctrl-C in a subagent's window cancels what runs there and puts the lines
 queued for it back in the input line; it leaves the original conversation's turn alone. The bar in a subagent's
 window shows that subagent's model, agent, session and turn.
 
-Every retry prints a line: it names the failure it follows and its wait,
-the wait counts down (on its own line under `-p`, on the status bar in the
-screen), and `*** Gave up after N retries: <last failure>` prints when js
-stops. js retries a 429, 502, 503, 504 or 529, a network failure (refused,
-no connection in `CONNECT_TIMEOUT`, a connection dropped before or during
-the reply), and a stream quiet for `STREAM_IDLE_TIMEOUT` after its first
-byte; a 500 and any other 4xx fail at once. While a
-request waits for its first byte (the prefill) the bar, or a stderr row
+A failed model request prints one line: the model, the status and the server's
+own words, and what js does now.
+
+```text
+*** cpa/gpt-6.1-terra: 529 Overloaded; trying again in 8.0s (1 of 3)
+*** cpa/gpt-6.1-terra: 529 Overloaded; stopped after 3 retries
+*** cpa/claude-opus-5-6: 400 Your credit balance is too low; going on with cpa/gpt-6.1-terra
+*** cpa/claude-opus-5-6: 429 This request would exceed your account's rate limit; not sent again: Claude limits this login
+```
+
+js reads the words before the status. It tries again when the server is
+overloaded or limits the rate, on a 502, 503, 504 or 529, on a network failure
+(refused, no connection in `CONNECT_TIMEOUT`, a connection dropped before or
+during the reply) and on a stream quiet for `STREAM_IDLE_TIMEOUT` after its
+first byte. Later tries that fail alike print nothing; the wait counts down, on
+its own line under `-p`, on the status bar in the screen. Out of money, a limit
+that lasts for hours, a bad key, no such model and any other answer go on to the
+role's next model at once ([model roles](models-and-providers.md)), or stop when
+there is none. A Codex, Antigravity or Claude login that is rate limited is not
+asked again, for no other model either: going on asking gets an account banned.
+
+While a request waits for its first byte (the prefill) the bar, or a stderr row
 under `-p`, counts `waiting for first byte 4m12s`; ^C cancels it, and
-`FIRST_BYTE_TIMEOUT` (default 0, no limit) fails it once, unretried. A
-failure js does not retry prints too (`*** DNS failure: host`,
-`*** 500 ...`, timeouts), and so does what changes the session: each
-compaction request (`*** Compacting: model via url`), a reply sent again
-with a larger output cap, replayed reasoning the provider refused and js
-dropped. In the screen a response that read more
-than 5% (and at least 2000 tokens) less from the prompt cache than the one
+`FIRST_BYTE_TIMEOUT` (default 0, no limit) fails it once, unretried. What
+changes the session prints too: each compaction request
+(`*** Compacting: model via url`), a reply sent again with a larger output cap,
+replayed reasoning the provider refused and js dropped. In the screen a response
+that read more than 5% (and at least 2000 tokens) less from the prompt cache than the one
 before it prints one `*** Prompt cache break` line with both counts and the
 seconds since that request. `/debug` and `--debug` add every model request,
 subagents included: `*** Connecting`, `*** Connected ... Nms`, and a line of its

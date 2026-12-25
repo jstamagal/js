@@ -293,11 +293,14 @@ chat is on nothing yet. Of one version the fewest `/` in the name goes first,
 **The next entry is used** when the one before has no login here or is on no
 login's list, and when its request fails for good: at once for an error a retry
 cannot cure (no credit, a bad key, no such model), else after the usual retries.
+After a rate limit on a Codex, Antigravity or Claude login the role's entries on
+that login are passed over too. A request that is broken itself goes to no other
+model.
 The turn goes on from where it stood and says so in one line, and the role stays
 on that entry for the rest of the run:
 
 ```text
-*** default: cpa/claude-opus-5-6 failed (Your credit balance is too low); running on cpa/gpt-6.1-terra
+*** cpa/claude-opus-5-6: 400 Your credit balance is too low; going on with cpa/gpt-6.1-terra
 ```
 
 When the last entry fails its error ends the turn, and the next message starts at

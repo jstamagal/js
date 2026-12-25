@@ -175,7 +175,7 @@ class Pick:
 
 def reasons(passed: Iterable[tuple[str, str]]) -> str:
     """Each of ``passed`` with why, on one line."""
-    return "; ".join(f"{name} {why}" for name, why in passed)
+    return "; ".join(f"{name}: {why}" for name, why in passed)
 
 
 def table(settings: Mapping | None) -> dict[str, Any]:
@@ -447,6 +447,11 @@ def fetch_lists(asked: Iterable[Login]) -> tuple[dict[str, list[str]], list[tupl
 # Why each (role, entry) is passed over for the rest of the run. Every chat of
 # the process reads it, so the next subagent of a role starts where the last ended.
 _failed: dict[tuple[str, str], str] = {}
+# How often each role started at its main model again: an entry passed over
+# after that is news to a chat that heard of it before.
+_starts: dict[str, int] = {}
+# The subscription logins (`failures.subscription`) that limited a role since.
+limited: dict[str, set[tuple[str, str]]] = {}
 
 
 def why_failed(role: str, entry: str) -> str | None:
@@ -455,22 +460,41 @@ def why_failed(role: str, entry: str) -> str | None:
 
 def _why(error: BaseException) -> str:
     """``error`` as the few words a line about it has room for."""
-    from . import network_display, provider_errors
+    from . import network_display
 
-    if isinstance(error, NothingSaidError):
-        return str(error)
-    status = provider_errors.error_status(error)
-    text = provider_errors.error_message(error) if status else msgs.words_of(network_display.error_text(error))
+    text = str(error) if isinstance(error, NothingSaidError) else msgs.words_of(network_display.failure_text(error))
     return elide(" ".join(text.split()).rstrip("."), 160)
 
 
 def fail(pick: Pick, error: BaseException) -> None:
     """``pick``'s entry failed for good: its role goes on without it."""
-    _failed[pick.role, pick.entry] = msgs.ROLE_ENTRY_FAILED.format(error=_why(error))
+    from . import provider_errors
+
+    error = provider_errors.judged(error)
+    verdict = provider_errors.verdict(error)
+    asked = verdict.model if verdict is not None else ""
+    # What a family or a short name meant is said with it.
+    pass_over(pick, f"{asked}: {_why(error)}" if asked and asked != pick.entry else _why(error))
+
+
+def pass_over(pick: Pick, why: str) -> None:
+    """``pick``'s role goes on without its entry, for ``why``."""
+    _failed[pick.role, pick.entry] = why
+
+
+def news(pick: Pick | None, told: set[tuple]) -> bool:
+    """Whether ``pick`` passed over an entry that a chat has not heard of, by
+    ``told``, what it has; from now on it has heard of them all."""
+    passed = {(pick.role, _starts.get(pick.role, 0), entry) for entry, _why in pick.passed} if pick is not None else set()
+    fresh = bool(passed - told)
+    told |= passed
+    return fresh
 
 
 def forget(role: str) -> None:
     """``role`` starts at its main model again."""
+    _starts[role] = _starts.get(role, 0) + 1
+    limited.pop(role, None)
     for key in [key for key in _failed if key[0] == role]:
         del _failed[key]
 
@@ -515,16 +539,20 @@ async def run[T](asks: Iterable[Ask], request: Callable[[ModelRoute], Awaitable[
     """What ``request`` gives on the route ``asks`` lead to. When that is a
     role's, one that fails for good goes to the role's next entry, and the
     last one's error is raised."""
-    from . import routing
+    from . import routing, stream_transport
 
     asks = tuple(asks)
+    route = routing.require(await asyncio.to_thread(routing.resolve, asks, fetch=True))
     while True:
-        route = routing.require(await asyncio.to_thread(routing.resolve, asks, fetch=True))
         try:
             return await request(route)
         except Exception as exc:
-            if await asyncio.to_thread(routing.after_failure, asks, route.pick, exc) is None:
+            following = await asyncio.to_thread(routing.after_failure, asks, route.pick, exc)
+            if following is None:
                 raise
+            route = following
+            stream_transport.say_or_print_for_caller(msgs.ROLE_MOVED.said(
+                passed=route.pick.passed_over(), model=f"{route.provider_id}/{route.model}"))
 
 
 async def ask(role: str, prompt: str, cfg: Any, *, system: str | None = None,
@@ -559,7 +587,7 @@ async def ask(role: str, prompt: str, cfg: Any, *, system: str | None = None,
         raise NoAnswerError(pick.refusal().words(), msgs.ROLE_NOTHING_HERE_BRIEF.format(role=role))
     # The hold and the sink keep a failure and its retries off the screen:
     # another model may still answer.
-    token = stream_transport.set_role(role, retries=True)
+    token = stream_transport.set_role(role)
     try:
         with output.using_sink(output.Unattended()):
             return await run(asks, request)

@@ -52,6 +52,7 @@ from . import (
     fset,
     memory,
     messages as msgs,
+    network_display,
     output,
     providers,
     run_assembly,
@@ -325,7 +326,7 @@ class SubagentWindow(_Launched):
                         cfg, chat.system, chat.messages, model=model, focus=focus, forced=forced,
                         context=chat.context, emit=compaction.printing())
             except Exception as exc:  # noqa: BLE001 - shown in this window, like errors from its turns
-                msgs.say(msgs.COMPACTION_FAILED, error=f"{type(exc).__name__}: {exc}")
+                msgs.say(msgs.COMPACTION_FAILED, error=network_display.error_text(exc))
             finally:
                 self.task = None
                 self._resume_or_settle()

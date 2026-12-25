@@ -329,6 +329,12 @@ js auth logout cpa-openai
 chat while it is idle (a worker window needs a saved chat). `js --compact <session>`
 selects a chat offline. Compaction appends a mark to JSONL instead of rewriting history.
 
+## Credits
+
+What js reads in a provider's error message, to try again, take the next model or
+stop, comes from [Hermes Agent](https://github.com/NousResearch/hermes-agent) by
+Nous Research (MIT); the license text is in `js/failures.py`.
+
 ## Verification
 
 ```bash

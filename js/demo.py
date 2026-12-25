@@ -546,9 +546,9 @@ def draw_notices(stage: Stage) -> None:
     stage.emit("first_byte_tick", waited=3.0)
     stage.emit("first_byte_done")
     _call_stats(stage, "")
-    stage.emit("retry_gave_up", n=5, error=_Overloaded(), label="")
-    stage.notice(msgs.RETRY_GAVE_UP, n=5, failure=msgs.NET_FAILURE.said(
+    refused = msgs.FAILURE_OF_MODEL.said(model="anthropic/claude-haiku-4-5", failure=msgs.NET_FAILURE.said(
         kind=msgs.NET_CONNECT_FAILED.said(), detail="api.anthropic.com [Errno 111] Connection refused"))
+    stage.notice(msgs.FAILED, error=msgs.FAILURE_ENDS.said(failure=refused, ends=msgs.FAILURE_RETRIED.said(n=5)))
     stage.section(msgs.DEMO_USAGE)
     _call_stats(stage, "")
     _call_stats(stage, "summary")

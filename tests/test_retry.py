@@ -3,8 +3,9 @@ import asyncio
 import ai
 import httpx2
 import pytest
+from turn_driver import recorded_events
 
-from js import messages as msgs, network_display, output, provider_errors, retry
+from js import memory, network_display, output, provider_errors, retry
 
 
 def test_backoff_uses_the_registered_curve():
@@ -45,6 +46,11 @@ def test_a_failure_is_raised_once_its_retries_are_spent(monkeypatch):
     assert waits == [8, 8, 8]
 
 
+def _sent_again(exc: Exception) -> bool:
+    provider_errors.judge(exc, provider_id="openai", base_url=None, model_id="m")
+    return exc.is_retryable
+
+
 def _status(code: int, error_type: str | None = None) -> ai.ProviderStatusError:
     body = {"type": "error", "error": {"type": error_type, "message": "m"}} if error_type else None
     return ai.ProviderStatusError("failed", body=body, http_context=ai.errors.HTTPErrorContext(status_code=code))
@@ -55,14 +61,14 @@ def _status(code: int, error_type: str | None = None) -> ai.ProviderStatusError:
     (500, False), (400, False), (401, False), (404, False), (408, False), (409, False),
 ])
 def test_only_429_gateway_and_overloaded_statuses_are_retried(code, retried):
-    assert provider_errors.retryable(_status(code)) is retried
+    assert _sent_again(_status(code)) is retried
 
 
 @pytest.mark.parametrize(("error_type", "retried"), [
     ("rate_limit_error", True), ("timeout_error", True), ("overloaded_error", True), ("api_error", False),
 ])
 def test_an_error_event_in_a_200_stream_is_retried_as_its_type_status(error_type, retried):
-    assert provider_errors.retryable(_status(200, error_type)) is retried
+    assert _sent_again(_status(200, error_type)) is retried
 
 
 @pytest.mark.parametrize(("code", "retried"), [
@@ -70,22 +76,22 @@ def test_an_error_event_in_a_200_stream_is_retried_as_its_type_status(error_type
     ("context_length_exceeded", False),
 ])
 def test_a_responses_stream_code_is_retried_as_the_status_it_stands_for(code, retried):
-    assert provider_errors.retryable(ai.ProviderAPIError("failed", code=code)) is retried
+    assert _sent_again(ai.ProviderAPIError("failed", code=code)) is retried
 
 
 def test_a_connection_lost_is_retried():
-    assert provider_errors.retryable(ai.ProviderConnectionError("Connection error."))
-    assert provider_errors.retryable(ai.ProviderTimeoutError("Request timed out."))
+    assert _sent_again(ai.ProviderConnectionError("Connection error."))
+    assert _sent_again(ai.ProviderTimeoutError("Request timed out."))
 
 
 def test_an_answer_with_no_status_is_not_retried():
-    assert not provider_errors.retryable(ai.ProviderResponseError("tool arguments do not match their deltas"))
+    assert not _sent_again(ai.ProviderResponseError("tool arguments do not match their deltas"))
 
 
 def test_js_clocks_say_for_themselves():
-    assert provider_errors.retryable(provider_errors.StreamIdleError(300))
-    assert not provider_errors.retryable(provider_errors.FirstByteTimeoutError(60))
-    assert provider_errors.retryable(provider_errors.ConnectTimeoutError(15))
+    assert _sent_again(provider_errors.StreamIdleError(300))
+    assert not _sent_again(provider_errors.FirstByteTimeoutError(60))
+    assert _sent_again(provider_errors.ConnectTimeoutError(15))
 
 
 def test_a_handshake_past_connect_timeout_names_the_setting():
@@ -98,7 +104,7 @@ def test_a_handshake_past_connect_timeout_names_the_setting():
         failure = provider_errors.request_failure(
             exc, provider="openai", limits=retry.StreamLimits(connect=15.0))
 
-    assert isinstance(failure, provider_errors.ConnectTimeoutError) and failure.is_retryable
+    assert isinstance(failure, provider_errors.ConnectTimeoutError) and _sent_again(failure)
     assert "CONNECT_TIMEOUT" in str(failure)
 
 
@@ -108,21 +114,20 @@ def test_stream_limits_read_the_settings_and_zero_is_no_limit():
     assert limits == retry.StreamLimits(connect=30.0, first_byte=None, idle=120.0)
 
 
-def test_giving_up_names_the_last_failure():
-    events = []
+def test_tries_that_fail_alike_are_one_line_and_the_session_keeps_each(monkeypatch, tmp_path):
+    from js.console import ConsoleSink
+    from js.runtime import Telemetry
 
-    class _Sink:
-        def emit(self, event):
-            events.append(event)
-
-    async def request():
-        raise _status(503)
-
-    with output.using_sink(_Sink()):
-        with pytest.raises(ai.ProviderStatusError):
-            asyncio.run(retry.call(request, retry.Budget(attempts=0, max_wait=0)))
-
-    gave_up = next(event for event in events if event.name == "retry_gave_up")
-    error = dict(gave_up.fields)["error"]
-    line = msgs.RETRY_GAVE_UP.words(n=0, failure=network_display.describe_failure(error))
-    assert "503" in line and "\x1b" not in line
+    lines = []
+    monkeypatch.setattr(network_display, "draw", lambda line, **_: lines.append(line))
+    session = tmp_path / "session.jsonl"
+    memory.append_message(session, {"role": "user", "content": "hi"})
+    sink = ConsoleSink(Telemetry(session_file=session))
+    raw = '{"error":{"code":"server_is_overloaded","message":"busy"}}'
+    other = '{"error":{"message":"gone"}}'
+    for n, said in enumerate((raw, raw, other), 1):
+        error = ai.ProviderStatusError(said, http_context=ai.errors.HTTPErrorContext(status_code=502))
+        sink.emit(output.event("retry_wait", n=n, attempts=3, delay=0, error=error, label=""))
+    assert [record["error"] for record in recorded_events(session)] == [raw, raw, other]
+    assert len(lines) == 2
+    assert "busy" in lines[0] and "gone" in lines[1]

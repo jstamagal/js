@@ -122,7 +122,7 @@ def enhance(a, target, values):
                 raise
             ready = setup(a, values, target)
             now = ready[2]
-            msgs.warn(msgs.ROLE_MOVED, role=now.pick.role, passed=now.pick.passed_over(), model=now.model)
+            msgs.warn(msgs.ROLE_MOVED, passed=now.pick.passed_over(), model=now.model)
 
 
 def _enhance(a, target, values, name, spec, route):

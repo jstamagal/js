@@ -619,15 +619,26 @@ def require(route: ModelRoute) -> ModelRoute:
 
 def after_failure(asks: Iterable[Ask], pick: model_roles.Pick | None, error: BaseException) -> ModelRoute | None:
     """The route ``asks`` lead to once the entry ``pick`` runs on failed for
-    good with ``error``. None when the model was named itself, or its role has
-    no entry left; the role then starts at its main model again. The next
-    entry can wait for a login's model list, so this runs off the REPL's loop."""
-    if pick is None or not pick.entry:
+    good with ``error``. None when the model was named itself, when no other
+    model could answer the request (`failures.STOP`), or when its role has no
+    entry left; the role then starts at its main model again. An entry on a
+    subscription login that this failure or one before it says is limited is
+    passed over: asking it for another model is asking again. The next entry can wait for a
+    login's model list, so this runs off the REPL's loop."""
+    from . import failures, provider_errors
+
+    verdict = provider_errors.verdict(provider_errors.judged(error))
+    if pick is None or not pick.entry or verdict is not None and verdict.answer == failures.STOP:
         return None
     model_roles.fail(pick, error)
-    route = resolve(asks, fetch=True)
-    if route.pick is not None and route.pick.entry:
-        return route
+    limited = model_roles.limited.setdefault(pick.role, set())
+    if verdict is not None and verdict.login is not None:
+        limited.add(verdict.login)
+    while (route := resolve(asks, fetch=True)).pick is not None and route.pick.entry:
+        login = failures.subscription(route.provider_id, route.base_url, route.model) if limited else None
+        if login not in limited:
+            return route
+        model_roles.pass_over(route.pick, msgs.ROLE_ENTRY_SAME_LOGIN.format(login=login[0]))
     model_roles.forget(pick.role)
     return None
 

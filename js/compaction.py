@@ -29,6 +29,7 @@ from . import (
     memory as M,
     messages as msgs,
     microcompact,
+    network_display,
     owning_loop,
     snippets,
     toolkit as T,
@@ -432,7 +433,7 @@ async def maybe_auto_compact_async(
     except snippets.SnippetError:
         raise
     except Exception as exc:  # noqa: BLE001 - a failed summary leaves the history as it was
-        out.notices.append(msgs.COMPACTION_FAILED.said(error=f"{type(exc).__name__}: {exc}"))
+        out.notices.append(msgs.COMPACTION_FAILED.said(error=network_display.error_text(exc)))
         if (paused := record_auto_failure(cfg, context)) is not None:
             out.notices.append(paused)
     else:

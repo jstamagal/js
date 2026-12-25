@@ -630,8 +630,7 @@ async def stream_model_async(
         except routing.ProviderNotLoggedInError:
             raise
         except Exception as exc:
-            if net_call is not None:
-                net_call.failed(exc)
+            provider_errors.judge(exc, provider_id=provider_id, base_url=provider_base_url, model_id=model_id)
             friendly = provider_errors.friendly_provider_error(exc, provider_id=provider_id)
             if friendly is not None:
                 raise friendly from exc
@@ -646,7 +645,8 @@ def stream_model(*, retry_budget: retry.Budget | None = None, **kwargs: Any) -> 
     ``stream_model_async`` directly on its shared loop. Kept for callers
     off the loop.
 
-    With ``retry_budget`` a provider_errors.retryable failure sends the request again under it;
+    With ``retry_budget`` a failure that `provider_errors.judge` calls
+    retryable sends the request again under it;
     without one the first failure raises.
     """
     if retry_budget is None:

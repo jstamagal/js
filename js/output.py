@@ -22,7 +22,7 @@ The loop's events, and their fields:
     reasoning      stream, text, debug (DEBUG is on), suppressed
     reasoning_end  stream, tokens
     notice         message, fields, stderr, flush
-    network        line (text, Said, Failure or LabelledLine), debug (for
+    network        line (text, Said or LabelledLine), debug (for
                    DEBUG alone), fallback
     retry_wait     n, attempts, delay, error, label
     retry_tick     left: seconds of the retry's wait still to go

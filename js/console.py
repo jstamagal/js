@@ -396,6 +396,10 @@ def _printed_as(event: output.OutputEvent) -> str:
     return line.message.name if isinstance(line, msgs.Said) else event.name
 
 
+# The retry line this task drew last.
+_retry_said: contextvars.ContextVar[tuple[str, str] | None] = contextvars.ContextVar("console_retry_said", default=None)
+
+
 class ConsoleSink:
     """Draws the loop's output events as js shows them (see `js/output.py`
     for the events and their fields), less those an `on ^EVENT` handler keeps
@@ -406,7 +410,6 @@ class ConsoleSink:
         self._trace = ToolTrace(telemetry)
         self._open: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
         self._streams: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
-        self._retry_repeat = contextvars.ContextVar("console_retry_repeat", default=None)
         # The row of each subagent that runs, by its handle.
         self._subagents: dict[str, Any] = {}
         # The run line drawn last: it is drawn again only when it changes.
@@ -478,12 +481,6 @@ class ConsoleSink:
     def _on_call_stats(self, **fields: Any) -> None:
         if getattr(self._telemetry, "pane", None) is None:
             self._on_tools_settle()  # the calls of the reply before
-        label = fields["label"]
-        repeated = self._retry_repeat.get()
-        if repeated is not None and repeated[0][0] == label:
-            self._retry_repeat.set(None)
-            if repeated[1] > 1:
-                self._say_retry(label, msgs.NET_RETRY_RECOVERED.said(count=repeated[1]))
         said = call_stats_fields(**fields)
         if said is not None:
             msgs.say(msgs.CALL_STATS, flush=True, **said)
@@ -494,23 +491,18 @@ class ConsoleSink:
     def _on_network(self, *, line: Any, debug: bool, fallback: bool) -> None:
         network_display.draw(line, debug=debug, fallback=fallback)
 
-    def _say_retry(self, label: str, line: msgs.Said) -> None:
-        network_display.draw(network_display.LabelledLine(label, line) if label else line, fallback=True)
-
     def _on_retry_wait(self, *, n: int, attempts: int, delay: float,
                        error: BaseException, label: str) -> None:
         record = getattr(self._telemetry, "event", None)
         if callable(record):
             record("provider_retry", n=n, label=label, error=str(error))
-        failure = network_display.describe_failure(error)
-        key = (label, str(failure))
-        previous = self._retry_repeat.get() if n > 1 else None
-        duplicate = network_display.is_outage(failure) and previous is not None and previous[0] == key
-        count = previous[1] + 1 if duplicate else 1
-        self._retry_repeat.set((key, count))
-        template = msgs.NET_OUTAGE_RETRY if network_display.is_outage(failure) else msgs.RETRY_WAIT
-        if not duplicate:
-            self._say_retry(label, template.said(n=n, of=attempts, seconds=delay, failure=failure))
+        # Every try but the first waits on the status bar or the countdown;
+        # its line is news only when it failed otherwise than the last one.
+        failure = network_display.of_model(error, network_display.describe_failure(error))
+        if n == 1 or _retry_said.get() != (label, str(failure)):
+            line = msgs.RETRY_WAIT.said(n=n, of=attempts, seconds=delay, failure=failure)
+            network_display.draw(network_display.LabelledLine(label, line) if label else line, fallback=True)
+        _retry_said.set((label, str(failure)))
         if not label and delay >= 1:
             network_display.countdown_start(
                 lambda left: msgs.RETRY_COUNTDOWN.said(n=n, of=attempts, seconds=left), delay)
@@ -531,17 +523,10 @@ class ConsoleSink:
     _on_first_byte_done = _on_retry_done
 
     def _on_retry_gave_up(self, *, n: int, error: BaseException, label: str) -> None:
+        # The line that ends the request says it.
         record = getattr(self._telemetry, "event", None)
         if callable(record):
             record("provider_retry_stopped", n=n, label=label, error=str(error))
-        failure = network_display.describe_failure(error)
-        outage = network_display.is_outage(failure)
-        repeated = self._retry_repeat.get()
-        self._retry_repeat.set(None)
-        if outage and repeated is not None and repeated[0] == (label, str(failure)):
-            failure = msgs.NET_FAILURE_REPEATED.said(failure=failure, count=repeated[1] + 1)
-        template = msgs.NET_OUTAGE_STOP if outage else msgs.RETRY_GAVE_UP
-        self._say_retry(label, template.said(n=n, failure=failure))
 
     def _on_subagent_start(self, **fields: Any) -> None:
         self._subagent(msgs.SUBAGENT_STARTED, subagent_started_fields(fields), fields.get("handle", ""))
@@ -660,6 +645,8 @@ def compaction_events(emit: Callable[..., Any] | None = None, *,
                 output.emit(notice)
             return None
         if event == "compaction_notice":
+            if payload["stage"] == "failure":
+                return None  # who asked for it says it: COMPACTION_FAILED
             (warn or output.notice)(msgs.COMPACTION_NOTICE, **payload)
             return None
         return None if emit is None else emit(event, **payload)

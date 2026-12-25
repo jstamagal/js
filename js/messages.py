@@ -368,7 +368,6 @@ FAILED = Message("{error}")
 # An error that is not js's own, named by its kind.
 ERROR_OF_KIND = Message("{kind}: {error}", banner=False)
 # A provider's failure: the HTTP status it stands for and the provider's message.
-ERROR_OF_STATUS = Message("{status} {error}", banner=False)
 FAILED_WARN = Message("{error}")
 # A command's refusal that is not an entry of its own: a settings verb's
 # complaint, or a script line's.
@@ -774,7 +773,7 @@ ROLE_CHOICE_BAD = Message("{role}: {choice!r} is neither provider/model nor a fa
 ROLE_SHAPE_BAD = Message('{role}: write one model, or {{"model": MAIN, "fallback": [NEXT, ...], "effort": WORD}}')
 # A chat's model role (js/model_roles.py): the turn's move past an entry, and
 # why a role runs nothing.
-ROLE_MOVED = Message("{role}: {passed}; running on {model}")
+ROLE_MOVED = Message("{passed}; going on with {model}")
 ROLE_NOTHING_HERE = Message("{role}: no model to run on: {passed}")
 ROLE_NO_LOGIN = Message("{role}: no model to run on: {passed}. You have no login yet: run `js auth login`.")
 ROLE_NOT_SET = Message("{role}: no model is set; run js auth login")
@@ -1563,8 +1562,14 @@ IMAGES_REFUSED = Message(
 THINKING_TURN_RESTARTED = Message(
     "The provider refused this turn's thinking; restarted the turn from {messages} messages and sending again.")
 MAX_OUTPUT_RESUMING = Message("Reply hit its output cap; asking the model to resume, {n} of {limit}.")
-RETRY_WAIT = Message("Retry {n}/{of} in {seconds:.1f}s: {failure}")
-RETRY_GAVE_UP = Message("Gave up after {n} retries: {failure}")
+# A failed model request: the model and the server's own words, then what js does.
+FAILURE_OF_MODEL = Message("{model}: {failure}", banner=False)
+RETRY_WAIT = Message("{failure}; trying again in {seconds:.1f}s ({n} of {of})")
+FAILURE_ENDS = Message("{failure}; {ends}", banner=False)
+FAILURE_STOPPED = Message("stopped", banner=False)
+FAILURE_RETRIED = Message("stopped after {n} retries", banner=False)
+FAILURE_WAIT_TOO_LONG = Message("stopped: it asks for a wait of {seconds:.0f}s, RETRY_WAIT_MAX is {limit:.0f}s", banner=False)
+FAILURE_LOGIN_LIMITED = Message("not sent again: {login} limits this login", banner=False)
 RETRY_DROPS_PARTIAL_REPLY = Message("The reply above was cut off mid-stream and is dropped; the retry's reply follows.")
 RETRY_COUNTDOWN = Message("Retry {n}/{of} in {seconds:.0f}s")
 FIRST_BYTE_COUNTER = Message("Waiting for first byte {waited}")
@@ -1610,16 +1615,6 @@ NET_FAILURE_TYPE = Message("{name}", banner=False)
 NET_DNS_FAILURE = Message("DNS failure", banner=False)
 NET_TIMEOUT = Message("Timeout", banner=False)
 NET_CONNECT_FAILED = Message("Connection failed", banner=False)
-NET_OUTAGE_OVERLOADED = Message("{service} is overloaded right now.", banner=False)
-NET_OUTAGE_UNAVAILABLE = Message("{service} is unavailable right now{status}.", banner=False)
-NET_OUTAGE_EMPTY = Message("{service} closed the connection before sending a reply.", banner=False)
-NET_OUTAGE_ACCOUNT = Message("The proxy has no usable account right now.", banner=False)
-NET_OUTAGE_ACCOUNT_OVERLOAD = Message("The proxy has no usable account after {service} reported overload.", banner=False)
-NET_OUTAGE_RETRY = Message("{failure} Retrying in {seconds:.1f}s (attempt {n}/{of}).")
-NET_OUTAGE_STOP = Message("{failure} Stopped after {n} retries; try again later or choose another provider.")
-NET_OUTAGE_ACTION = Message("{failure} Try again later or choose another provider.")
-NET_FAILURE_REPEATED = Message("{failure} (repeated {count} times)", banner=False)
-NET_RETRY_RECOVERED = Message("Recovered after {count} repeated failures.")
 
 # --- Login -------------------------------------------------------------------
 
@@ -2486,8 +2481,7 @@ PROVIDER_NO_AUTH_METHOD = Message(
 PROVIDER_UNKNOWN = Message(
     "Unknown provider {provider!r}. Run `js auth login {provider}`. `js models` lists what is runnable.")
 PROVIDER_AUTH_FAILED = Message(
-    "Provider {provider!r} authentication failed: {detail}. "
-    "Run `js auth login {provider}` or `set API_KEY <value>`.")
+    "{model}: {status} {detail}; run `js auth login {provider}` or `set API_KEY <value>`")
 PROVIDER_NOT_CONFIGURED = Message(
     "Provider {provider!r} is not configured: {detail}. "
     "Run `js auth login {provider}` or `set API_KEY <value>`.")
@@ -2722,7 +2716,7 @@ DEMO_SUBAGENT_ENDS = Message("their ends: ok, error, cancelled, one that made no
 DEMO_COMPACTION = Message("compaction", banner=False)
 DEMO_NETWORK = Message("retries and the network", banner=False)
 DEMO_NET_DEBUG = Message("what DEBUG adds", banner=False)
-DEMO_RETRIES = Message("retries, a repeated outage folded into one line, a recovery", banner=False)
+DEMO_RETRIES = Message("retries: one line for tries that fail alike, one for the end", banner=False)
 DEMO_USAGE = Message("usage", banner=False)
 DEMO_CONTINUE = Message("the Continue and Resume lines", banner=False)
 DEMO_BACKGROUND = Message("a background task's result arriving", banner=False)
@@ -3206,7 +3200,7 @@ CATALOG_MODEL_UNCHECKED = "model {model} not checked: no model list of {provider
 
 ROLE_EMPTY_ANSWER = "it answered nothing"
 
-ROLE_ENTRY_FAILED = "failed ({error})"
+ROLE_ENTRY_SAME_LOGIN = "not asked, it is on the same {login} login"
 
 ROLE_ENTRY_NO_LOGIN = "has no login"
 

@@ -34,6 +34,7 @@ from . import (
     message_times,
     messages as msgs,
     model_client,
+    model_roles,
     output,
     providers,
     request_params,
@@ -593,13 +594,12 @@ async def run_turn_async(cfg: Config, system: str, messages: list[dict],
 
 
 def _tell_passed(cfg: Config, context: ToolContext) -> None:
-    """Say which entries of its role ``cfg`` was moved past, and why, once a chat."""
+    """Say which entries of its role ``cfg`` was moved past, and why, once a
+    chat, its subagents included."""
     pick = getattr(cfg, "pick", None)
-    passed = set(pick.passed) if pick is not None else set()
-    if passed - context.passed_told:
+    if model_roles.news(pick, context.passed_told):
         stream_transport.say_or_print_for_caller(msgs.ROLE_MOVED.said(
-            role=pick.role, passed=pick.passed_over(), model=providers.qualified_model_id(cfg.provider_id, cfg.model)))
-    context.passed_told = passed
+            passed=pick.passed_over(), model=providers.qualified_model_id(cfg.provider_id, cfg.model)))
 
 
 async def _run_turn(cfg: Config, system: str, messages: list[dict], telemetry: Telemetry, *, trace: bool,
@@ -705,7 +705,7 @@ async def _run_turn(cfg: Config, system: str, messages: list[dict], telemetry: T
 
         output_token = output.set_sink(output.sink_of(telemetry))
         net_role_token = stream_transport.set_role(
-            active_context.net_label, agent=cfg.agent_id, status=turn_status, retries=True,
+            active_context.net_label, agent=cfg.agent_id, status=turn_status,
         )
 
         def say_network(line: Any, debug: bool, fallback: bool) -> None:

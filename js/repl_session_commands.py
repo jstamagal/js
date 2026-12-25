@@ -21,6 +21,7 @@ from . import (
     jsrc_line,
     memory as M,
     messages as msgs,
+    network_display,
     output,
     paths,
     repl_settings_commands,
@@ -306,7 +307,7 @@ async def _compact(state: ReplState, cfg: Config, model: str | None, focus: str,
     except snippets.SnippetError:
         raise
     except Exception as e:  # noqa: BLE001
-        return msgs.COMPACTION_FAILED.said(error=f"{type(e).__name__}: {e}")
+        return msgs.COMPACTION_FAILED.said(error=network_display.error_text(e))
     return None
 
 

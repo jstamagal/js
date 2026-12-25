@@ -21,7 +21,7 @@ from typing import Any
 
 import ai
 
-from . import output, provider_errors, settings as _settings, stream_transport
+from . import messages as msgs, output, provider_errors, settings as _settings, stream_transport
 
 
 @dataclass(frozen=True)
@@ -125,9 +125,12 @@ def announce(n: int, budget: Budget, delay: float, exc: BaseException) -> None:
                              error=exc, label=stream_transport._role.get().label))
 
 
-def gave_up(retries: int, exc: BaseException) -> None:
-    """Tell the sink the caller stopped retrying a retryable failure, and
-    which failure was the last."""
+def gave_up(retries: int, exc: BaseException, budget: Budget, asked: float | None) -> None:
+    """Note on the failure's verdict why it is not sent again though it could
+    be, for the line that ends the request, and tell the sink."""
+    if (verdict := provider_errors.verdict(exc)) is not None:
+        verdict.stopped = (msgs.FAILURE_WAIT_TOO_LONG.said(seconds=asked, limit=budget.max_wait) if budget.too_long(asked)
+                           else msgs.FAILURE_RETRIED.said(n=retries) if retries else None)
     output.emit(output.event("retry_gave_up", n=retries, error=exc, label=stream_transport._role.get().label))
 
 
@@ -164,7 +167,7 @@ def next_delay(exc: ai.ProviderAPIError, retries: int, budget: Budget) -> float 
         return None
     asked = retry_after_seconds(exc)
     if retries >= budget.attempts or budget.too_long(asked):
-        gave_up(retries, exc)
+        gave_up(retries, exc, budget, asked)
         return None
     return asked if asked is not None else backoff(retries, budget)
 

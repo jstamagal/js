@@ -169,8 +169,11 @@ INTERRUPTED = msgs.TURN_INTERRUPTED.words()
 DROPPED_MESSAGE = "read tcp 10.0.0.2:41446->203.0.113.10:443: read: connection timed out"
 
 
+FAILURE = msgs.FAILURE_OF_MODEL.words(model="anthropic/claude-sonnet-5-5", failure=f"504 {DROPPED_MESSAGE}")
+
+
 def _retry_line(n: int, of: int, seconds: float) -> str:
-    return msgs.RETRY_WAIT.words(n=n, of=of, seconds=seconds, failure=f"504 {DROPPED_MESSAGE}")
+    return msgs.RETRY_WAIT.words(n=n, of=of, seconds=seconds, failure=FAILURE)
 
 
 @pytest.mark.skipif(sys.version_info < (3, 15), reason="js's imports wait for a use from Python 3.15 on")
@@ -294,12 +297,12 @@ def test_a_call_that_keeps_failing_gives_up_in_one_plain_line_and_says_continue(
     code, drawn = _on_terminal(_argv(), _env(tmp_path, url, RETRY_COUNT_MAX="2", RETRY_BACKOFF_START="0",
                                              RETRY_BACKOFF_JITTER="0"), tmp_path)
     screen = _screen(drawn)
-    # The give-up line names the failure: its status and the provider's
+    # The last line names the failure: its status and the provider's
     # message, not the error's dict.
-    gave_up = msgs.RETRY_GAVE_UP.words(n=2, failure=f"504 {DROPPED_MESSAGE}")
+    gave_up = msgs.FAILURE_ENDS.words(failure=FAILURE, ends=msgs.FAILURE_RETRIED.words(n=2))
 
     assert code == 1
-    assert _retry_line(1, 2, 0) in screen and _retry_line(2, 2, 0) in screen
+    assert _retry_line(1, 2, 0) in screen and _retry_line(2, 2, 0) not in screen
     assert gave_up in screen
     assert "{'type'" not in screen
     assert CONTINUE in screen

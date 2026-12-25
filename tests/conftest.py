@@ -270,6 +270,7 @@ def main_model(monkeypatch):
     from js import model_roles, settings
 
     model_roles._failed.clear()
+    model_roles.limited.clear()
     monkeypatch.setitem(settings.package_settings(), "MODEL", "cpa/claude-opus-5-6")
 
 

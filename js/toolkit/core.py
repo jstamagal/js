@@ -477,8 +477,9 @@ class ToolContext(_turn_settings.ContextSettings):
     # The Config the chat goes on with after its turn moved to the next entry
     # of its role; None while it is on the one it started with.
     moved_to: Config | None = field(default=None, repr=False)
-    # The (role, entry) pairs this chat has been told were passed over.
-    passed_told: set[tuple[str, str]] = field(default_factory=set, repr=False)
+    # The entries of roles this chat and its subagents, which share the set,
+    # have been told were passed over (`model_roles.news`).
+    passed_told: set[tuple] = field(default_factory=set, repr=False)
     # The registry the turn dispatches through; None until a turn sets it.
     tool_registry: ToolRegistry | None = field(default=None, repr=False)
     # The names of the only tools a turn on this context, or on a subagent's

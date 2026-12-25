@@ -682,7 +682,7 @@
     },
     "retries": {
       "_comment": "Retrying a failed model call.",
-      "_RETRY_COUNT_MAX": "Retries of one model request after a retryable failure: a 429, 502, 503, 504 or 529; a network failure: refused, no connection in CONNECT_TIMEOUT, or a connection dropped before or during the reply; a stream idle past STREAM_IDLE_TIMEOUT. A 500 and every other 4xx fail at once. Each waits what the provider's Retry-After or retry-after-ms header asks, else 8s each time by default. Defaults to 3 retries. 0 fails on the first error.",
+      "_RETRY_COUNT_MAX": "Retries of one model request after a failure that can pass: an overloaded server or a rate limit by the server's own words, a 429, 502, 503, 504 or 529 with none; a network failure: refused, no connection in CONNECT_TIMEOUT, or a connection dropped before or during the reply; a stream idle past STREAM_IDLE_TIMEOUT. Any other failure goes on to the role's next model at once, or ends the run. A rate limit on a Codex, Antigravity or Claude login is never retried. Each waits what the provider's Retry-After or retry-after-ms header asks, else 8s each time by default. Defaults to 3 retries. 0 fails on the first error.",
       "RETRY_COUNT_MAX": 3,
       "_RETRY_WAIT_MAX": "Longest Retry-After wait honoured. A provider asking for longer fails the request at once. 0 honours any wait.",
       "RETRY_WAIT_MAX": 120.0,
