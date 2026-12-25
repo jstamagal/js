@@ -201,7 +201,6 @@ def test_quitting_mid_turn_interrupts_it_and_writes_nothing_after_the_screen_clo
     assert hint and session_file.parent.name in hint[1]
     shown = SGR.sub("", screens[0].scrollback.text)
     assert "The answer so far" in shown
-    assert msgs.TURN_INTERRUPTED_KEPT.words() in shown
 
     assert "turn_interrupted" in _marks(session_file)
     saved = load_replay_messages(session_file)

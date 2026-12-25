@@ -501,6 +501,8 @@ class _Transcript:
                     self.call_ids.add(call_id)
             if role == "tool":
                 light["tool_call_id"] = message.get("tool_call_id")
+            if memory.user_wrote(message) is not None:
+                light["_typed"] = True
             self.replay.append(light)
         if role == "user":
             lines = _lines(_content_text(message.get("content")))
@@ -566,6 +568,11 @@ class _Transcript:
     def written(self) -> int:
         """How many messages the user has written, steered ones included."""
         return sum(row.typed for row in self.rows())
+
+    def replayed(self) -> list[int]:
+        """The numbers of the messages the user wrote that are in the history
+        now: before a reset, a rollback or a compaction there are more."""
+        return [light["_entry"] for light in self.replay if "_typed" in light]
 
     def prose(self) -> list[tuple[str, str]]:
         """What the user and the model wrote, as (role, text) in order: no

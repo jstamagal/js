@@ -1,1 +1,1 @@
-<js-reminder>The user stopped this tool call. It may have run in part, or not at all. The turn goes on: carry on without it, and do not make the same call again unless asked to.</js-reminder>
+ERROR: the user stopped this tool call. It may have run in part, in full or not at all, and its changes may have been written. Work it started elsewhere may still be running, so check before you start the same work again. STOP what you are doing and wait for the user to tell you how to proceed.

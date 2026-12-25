@@ -27,6 +27,6 @@ def test_exit_arm_uses_registered_timeout(monkeypatch):
     loop = SimpleNamespace(time=lambda: 0, call_at=lambda at, *args: scheduled.append(at))
     monkeypatch.setattr(screen.asyncio, "get_running_loop", lambda: loop)
     handler = app.key_bindings.get_bindings_for_keys((Keys.ControlC,))[-1].handler
-    handler(SimpleNamespace(current_buffer=buffer))
+    handler(SimpleNamespace(current_buffer=buffer, app=app))
     assert buffer.text == ""
     assert scheduled == [17.0]
