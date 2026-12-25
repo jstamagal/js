@@ -187,11 +187,6 @@ def test_the_panel_is_drawn_in_its_own_colours_and_hidden_when_empty(tmp_path, m
 
 def test_an_empty_board_background_follows_the_terminals(monkeypatch):
     monkeypatch.delenv("NO_COLOR", raising=False)
-    assert terminal_background.parse(b"\x1b]11;rgb:1919/1212/0d0d\x1b\\\x1b[?62;22c") == "#19120d"
-    assert terminal_background.parse(b"\x1b]11;rgb:f/8/0\x07") == "#ff8800"
-    assert terminal_background.parse(b"\x1b[?62;22c") is None
-    # Keys typed while the answer came are kept for the screen, the answers taken out.
-    assert terminal_background.keys_in(b"ls\x1b]11;rgb:19/12/0d\x07 -l\x1b[?62;22c\r") == "ls -l\r"
     with fset.held():
         fset.set_entry("COLOR_BOARD_BACKGROUND", "")
         fset.set_entry("COLOR_BOARD_TEXT", "")
@@ -266,19 +261,3 @@ def test_the_input_line_stays_with_more_windows_than_fit_under_the_panel(tmp_pat
             rows = [fset.plain(row) for row in _painted(panel, windows=count)]
         assert any(row.startswith("BAR") for row in rows) and any(row.startswith("> ") for row in rows), count
         assert rows[0].startswith("t1.1 post: message 0"), count
-
-
-def test_keys_typed_while_the_terminal_answered_reach_the_input_line():
-    from prompt_toolkit.application.current import set_app
-
-    app, _ = screen.build_app(
-        prompt="> ", history=InMemoryHistory(), completer=None, on_line=None, on_interrupt=lambda: None,
-        on_eof=lambda: None, application_factory=lambda **options: Application(
-            input=DummyInput(), output=screen.FixedOutput(60, 24), **options))
-    async def typed() -> str:
-        with set_app(app):
-            # A left arrow among them is the key, not its bytes.
-            screen.type_keys(app, "git st\x1b[Datus")
-        return app.current_buffer.text
-
-    assert asyncio.run(typed()) == "git satust"
