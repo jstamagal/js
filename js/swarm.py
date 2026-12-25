@@ -189,7 +189,7 @@ class Room:
     def present(self, name: str) -> bool:
         """Whether an agent has <name>'s seat."""
         try:
-            os.close(oslock.take(self.root / name, oslock.SHARED, wait=False))
+            os.close(oslock.take(f"{self.root}/{name}", oslock.SHARED, wait=False))
         except oslock.Busy:
             return True
         except OSError:

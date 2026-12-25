@@ -30,7 +30,7 @@ class Busy(OSError):
     """Another process holds the lock."""
 
 
-def take(path: Path, mode: int, *, wait: bool = True) -> int:
+def take(path: str | Path, mode: int, *, wait: bool = True) -> int:
     """An open descriptor of ``path`` holding a ``mode`` lock; closing it
     releases the lock. Without ``wait``, `Busy` when another holds it."""
     fd = os.open(path, os.O_RDONLY)
