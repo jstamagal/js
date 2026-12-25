@@ -184,8 +184,7 @@ none.
   `[truncated: TOOL_RESULT_MAX (N) reached]`. `SHELL_OUTPUT_MAX` (262144) is the
   shell's own head+tail cap.
 - Names: `result-<sha256[:16]>.txt` (content-addressed),
-  `shell-<job>-<hex8>-stdout.log` / `-stderr.log`, `task-<job>-<hex8>.txt`,
-  `pi-bash-…`.
+  `shell-<job>-<hex8>-stdout.log` / `-stderr.log`, `task-<job>-<hex8>.txt`.
 - No chat (`-n`): `<home>/tmp/tool-results/`, or the jail's private
   `~/.js/tmp/tool-results` under `-C`. Under `-C` a chat's `tool-results/` is
   bound read-only into the jail so the agent can read its spills.

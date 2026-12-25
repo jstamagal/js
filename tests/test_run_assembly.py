@@ -6,12 +6,9 @@ from __future__ import annotations
 import pytest
 
 from js import logins, memory as M, run_assembly, tool_calls
-from js.cli_options import RunOptions, invocation
 from js.config import asked, from_env
 from js.logins import Login
 from js.routing import Ask
-from js.toolkit import policy
-from js.toolkit.registry import stock_registry
 
 BASE_URL = "http://localhost:8050/v1"
 
@@ -139,66 +136,6 @@ def test_a_resumed_session_comes_back_on_its_stamp_not_agent_yaml(tmp_path, conf
     settled = run_assembly.settle(cfg, resumed=run_assembly.resume(cfg, None, None), config_pins=config_pins)
 
     assert (settled.config.provider_id, settled.config.model) == (cfg.provider_id, cfg.model)
-
-
-@pytest.mark.parametrize(("options", "eager", "lazy"), [
-    (RunOptions(), {"read", "shell", "write", "edit", "fs_search"}, {"jev"}),
-    (RunOptions(pi=True), {"read", "bash", "write", "edit", "fs_search"}, {"jev"}),
-    (RunOptions(pi=True, tools="fs_search"), {"read", "bash", "write", "edit", "fs_search"}, set()),
-    (RunOptions(pi_strict=True), {"read", "bash", "write", "edit"}, set()),
-    (RunOptions(pi=True, no_tools=True), set(), set()),
-    (RunOptions(pi_strict=True, chat=True), set(), set()),
-])
-def test_pi_tool_modes_select_the_model_surface(tmp_path, options, eager, lazy):
-    _agent(tmp_path, "seat", 'tools: [read:eager, shell:eager, write:eager, edit:eager, '
-                           'fs_search:eager, jev:lazy]\n')
-    with invocation(options):
-        settled = run_assembly.settle(_cfg(tmp_path, save_session=False))
-        surface = settled.registry.lazy_surface(tmp_path)
-        if lazy:
-            eager = eager | {"tool_discovery"}
-        specs = tool_calls.aliased_tool_specs(surface.openai_specs(), settled.registry.public_aliases)
-        assert {spec["function"]["name"] for spec in specs} == eager
-        assert settled.registry.lazy == lazy
-        if options.pi_strict:
-            assert options.skips_mcp
-
-
-def test_stock_surface_keeps_native_tools_and_wildcard_selects_pi(tmp_path):
-    assert "pi_bash" not in stock_registry().by_name
-
-    _agent(tmp_path, "seat", 'tools: ["*:eager"]\n')
-    settled = run_assembly.settle(_cfg(tmp_path, save_session=False))
-    assert "pi_bash" in settled.registry.by_name
-
-
-def test_mixed_pi_keeps_aliases_for_unreplaced_tools(tmp_path):
-    _agent(tmp_path, "seat", "tools: [fs_search:eager, shell:eager]\n"
-                           "aliases: {fs_search: locate, shell: run}\n")
-    with invocation(RunOptions(pi=True)):
-        registry = run_assembly.settle(_cfg(tmp_path, save_session=False)).registry
-        assert registry.resolve("locate").name == "fs_search"
-        assert registry.resolve("bash").name == "pi_bash"
-        assert registry.resolve("run") is None
-
-
-@pytest.mark.parametrize(("tools", "seen"), [
-    ("[pi_bash:eager, edit:eager, fs_search:eager]", {"bash", "edit", "fs_search"}),
-    ("[pi_bash:eager, shell:eager]", {"pi_bash", "shell"}),
-])
-def test_selected_pi_tools_take_pi_names_unless_taken(tmp_path, tools, seen):
-    _agent(tmp_path, "seat", f"tools: {tools}\n")
-    settled = run_assembly.settle(_cfg(tmp_path, save_session=False))
-    specs = tool_calls.aliased_tool_specs(settled.registry.lazy_surface(tmp_path).openai_specs(),
-                                          settled.registry.public_aliases)
-    assert {spec["function"]["name"] for spec in specs} == seen
-    if "bash" in seen:
-        assert settled.registry.resolve("bash").name == "pi_bash"
-
-
-def test_pi_bash_inherits_native_shell_argument_bans():
-    error = policy.argument_refusal("pi_bash", {"command": "rm -rf /"}, {"shell": ["rm -rf"]})
-    assert error
 
 
 def test_manifest_aliases_follow_lazy_tools_into_dispatch(tmp_path):

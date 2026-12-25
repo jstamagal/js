@@ -366,10 +366,6 @@ def shell_cases(env: Env) -> list[ToolCase]:
         ToolCase(sh, "action-run", lambda e: [(sh, {"action": "run", "command": "echo run"})]),
         ToolCase(sh, "poll-unknown-handle", lambda e: [(sh, {"action": "poll", "handle": "999"})], expect="error"),
         ToolCase(sh, "command-not-found", lambda e: [(sh, {"command": "jsmark-no-such-program"})], expect="error"),
-        # pi's bash
-        ToolCase("pi_bash", "echo", lambda e: [("pi_bash", {"command": "echo pi-bash"})], contains="pi-bash"),
-        ToolCase("pi_bash", "timeout", lambda e: [("pi_bash", {"command": "echo t", "timeout": 5})]),
-        ToolCase("pi_bash", "exit-error", lambda e: [("pi_bash", {"command": "exit 2"})], expect="error"),
     ]
 
 

@@ -37,7 +37,7 @@ guide; `js --help-full` prints this list with the parser's own wording.
   `unrecognized arguments: the bug`. Quote prompts.
 - `--` ends options; every later word is positional.
 - Mutually exclusive pairs (exit 2): `-s`/`--session-key`, `--json`/
-  `--json-stream`, `--tools`/`--no-tools`, `--pi`/`--pi-strict`,
+  `--json-stream`, `--tools`/`--no-tools`,
   `--isolate`/`--no-isolate`, `--system-prompt-file`/`--system-prompt`/
   `--you-are`. Also refused together: `--debug` + `--debug-file`, `--last` +
   `-s`, `-lp` + `-p`, `--bare` + `--agent`, `-f` + `--compact`.
@@ -86,7 +86,6 @@ Short forms that exist: `-h -p -lp -f -a -m -u -C -d -s -n -q -r -i`.
 | `--chat` | No tools, env, instruction files, skills, MCP. With `--agent`, its `*-prompt.md` is the persona. |
 | `--tools LIST` | Replaces the agent's tools with LIST, in agent.yaml's grammar: `NAME` (eager), `NAME:lazy`, `NAME:ban`, globs, `tag:NAME`, separated by commas or spaces. Every MCP server's tools stay loadable through `tool_discovery` unless LIST bans them: `--tools jev` is jev plus MCP, `--tools "jev, mcp:ban"` and `--tools "*:ban, jev"` are jev alone, `ptyd:ban` drops one server. |
 | `--no-tools` | Zero tools. |
-| `--pi` / `--pi-strict` | Pi's read/bash/edit/write beside js tools / only those. |
 | `--no-agents-md` | Skip `JS.md`/`AGENTS.md` instruction files. |
 | `--no-skills`, `--no-mcp` | Skills off / MCP servers off (the run and its subagents). |
 | `--bare` | Agent `slim` without envctx, skills, MCP. |
@@ -163,7 +162,7 @@ Each has its own parser and `--help`. Modules are imported only when run.
 |---|---|---|
 | `js generate` | Images, video, speech, STT, music, SFX on a saved login, `-u` endpoint or HF Space. No agent loop. | `js generate --t2i -p "a pelican" -o pelican.png`; op flags `--t2i --i2i --t2v --i2v --r2v --v2v --tts --stt --music --sfx --extend-video`; model from `-m` or `IMAGE_MODEL`/`VIDEO_MODEL`/`TTS_MODEL`/`STT_MODEL`/`MUSIC_MODEL`/`SFX_MODEL`; `--enhance` rewrites the prompt with a writer under `media/` first (the `generate` tool does the same for the model); `--dry-run` previews. |
 | `js auth` | Logins: `login [NAME]` (flags: no screen; none: the login screen, needs a TTY), `logout NAME`, `list`, `models NAME`. | `js auth login deepseek --api-key-env VAR --test`; `js auth list --json`. |
-| `js agents` | The agent catalog: each agent's kind, layer, description and problems, grouped by namespace; FILTER takes kinds and health words, `NS/` and globs. `show NAME` prints one: files, model, tools, problems, notes. `new NAME` makes `<home>/etc/agents/NAME/` with an empty `01-prompt.md`; `-t "*:ban, tool glob*, tool:lazy"` (agent.yaml's entries, commas or spaces, bare = `:eager`), `-m`, `-r`, `--max-tokens`, `--secondary-model`, `--kind`, `--description` set agent.yaml keys, `-p` the prompt, `-j JSON` all of it as one object. | `js agents subagent,healthy`; `js agents --json` gives `{"agents": [...]}`; `js agents show defaultagent [--json]`. |
+| `js agents` | The agent catalog: each agent's kind, layer, description and problems, grouped by namespace; FILTER takes kinds and health words, `NS/` and globs. `show NAME` prints one: files, model, tools, problems, notes. `new NAME` makes `<home>/etc/agents/NAME/` with an empty `01-prompt.md`; `-t "*:ban, tool glob*, tool:lazy"` (agent.yaml's entries, commas or spaces, bare = `:eager`), `-m`, `-r`, `--max-tokens`, `--fallback`, `--kind`, `--description` set agent.yaml keys, `-p` the prompt, `-j JSON` all of it as one object. | `js agents subagent,healthy`; `js agents --json` gives `{"agents": [...]}`; `js agents show defaultagent [--json]`. |
 | `js session` | The saved chats. Without words the ones the picker shows, and a last line that counts the kinds left out; `WORD...` searches every chat (the picker's query language: words, `today`, `'>10'`, `agent:NAME`, `dir:PATH`, `mode:MODE`), `show NAME`, `rename NAME TITLE`, `search [WORD...]` the picker (needs a TTY). | `js session week compaction`; `js session --json` is every chat. |
 | `js web` | js in the browser (`js/web.py`, `js/web_page/`): every chat of every folder. Alone for this user on this machine; `--lan` for the home network, with no login. Runs until ^C on `WEB_PORT` (7457). | `js web [--lan]`. No run options: the settings, or `JS_*`, choose model and agent. |
 | `js init` | In a project: `git init` if needed, then `.js/` skeleton (`settings.json`, `jsrc`, `etc/agents`, `etc/commands`, `lib/skills`, `bin`, links); `--full` adds README, MIT LICENSE, .gitignore. In the home: missing dirs, a `settings.json` and an empty `jsrc`; `-b` moves the home aside, `-a [DIR]` also tars and verifies it. | `js init agent NAME [-t -m -r -p …]` makes an agent in the home, the same as `js agents new NAME`. Never overwrites. `js --home X init` always means the home; for a project with a test home use `JS_HOME=X js init`. Refused in `$HOME` itself. |

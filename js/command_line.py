@@ -136,9 +136,6 @@ def parser() -> argparse.ArgumentParser:
     tools_group = groups["WHAT THE MODEL GETS"].add_mutually_exclusive_group()
     tools_group.add_argument('--tools', metavar='LIST', help=msgs.OPT_TOOLS.words())
     tools_group.add_argument('--no-tools', action='store_true', help=msgs.OPT_NO_TOOLS.words())
-    pi_group = groups["WHAT THE MODEL GETS"].add_mutually_exclusive_group()
-    pi_group.add_argument('--pi', action='store_true', help=msgs.OPT_PI.words())
-    pi_group.add_argument('--pi-strict', action='store_true', help=msgs.OPT_PI_STRICT.words())
     groups['WHAT THE MODEL GETS'].add_argument('--no-agents-md', action='store_true', help=msgs.OPT_NO_AGENTS_MD.words())
     groups['WHAT THE MODEL GETS'].add_argument('--no-skills', action='store_true', help=msgs.OPT_NO_SKILLS.words())
     groups['WHAT THE MODEL GETS'].add_argument('--no-mcp', action='store_true', help=msgs.OPT_NO_MCP.words())
@@ -340,7 +337,7 @@ INVOKED: list[str] = []
 RUN_OPTION_DESTS = frozenset({
     "model", "url", "reasoning", "max_out", "template_kwargs", *sampling_mod.SAMPLING_FIELDS,
     "system_prompt_file", "system_prompt", "you_are", "append_system_prompt", "no_env", "chat", "tools",
-    "no_tools", "pi", "pi_strict", "no_agents_md", "no_skills", "no_mcp", "debug", "debug_file", "quiet", "lock",
+    "no_tools", "no_agents_md", "no_skills", "no_mcp", "debug", "debug_file", "quiet", "lock",
     "extras", "presets", "no_local_config", "no_global_config", "im_a_pussy", "no_shell_history",
 })
 

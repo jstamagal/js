@@ -311,12 +311,11 @@ def role_of(agent: str, parent_cfg: Any) -> ModelRoute | None:
     return route if route.pick is not None and route.pick.entry else None
 
 
-def _stamped_role(parent_cfg: Any, session_id: str | None) -> str | None:
+def _stamp(parent_cfg: Any, session_id: str | None) -> dict:
     if not session_id or str(parent_cfg.session_file) == os.devnull:
-        return None
+        return {}
     chat = session_store.chat_of(Path(parent_cfg.session_file)) / paths.AGENTS_DIR / Path(session_id)
-    role = (last_stamp(session_store.session_file_of(chat)) or {}).get("role")
-    return role if isinstance(role, str) else None
+    return last_stamp(session_store.session_file_of(chat)) or {}
 
 
 def _settle(parent_context: ToolContext, parent_cfg: Any, full_registry: Any, agent: str, model: str,
@@ -324,7 +323,7 @@ def _settle(parent_context: ToolContext, parent_cfg: Any, full_registry: Any, ag
     """Settle the subagents of one task call: the agent, the model it routes
     to, its effort and its tools, selected from ``full_registry``. An agent
     that does not load, or a model that does not route, is `_NotSettled`."""
-    from .. import run_assembly
+    from .. import persona, run_assembly
 
     prompt_cfg = agent_prompt_config(parent_cfg, agent)
     try:
@@ -337,13 +336,14 @@ def _settle(parent_context: ToolContext, parent_cfg: Any, full_registry: Any, ag
     resumed = bool(model) and _CALL.get().resumed
     if resumed:
         model_from = "resumed"
-    routed = parent_cfg
+    routed, behind = parent_cfg, persona.fallback_ask(prompt_spec, agent)
     if model_route is not None:
         routed = config.apply_route(parent_cfg, model_route, asks=model_route.asks)
         model_from = "window"
     elif role is not None:
-        routed = config.apply_route(parent_cfg, role, asks=role.asks)
-    elif model_from != "parent":
+        routed = (config.apply_route(parent_cfg, role, asks=role.asks) if behind is None
+                  else config.asked(parent_cfg, role.asks[-1], behind))
+    elif model_from != "parent" or behind is not None:
         ran = task_jobs.CURRENT_WORKER.get().resumes if resumed else None
         try:
             if ran is not None and ran.chat is not None:
@@ -351,13 +351,18 @@ def _settle(parent_context: ToolContext, parent_cfg: Any, full_registry: Any, ag
                 reasoning = ran.chat.cfg.reasoning_effort or ""
                 route = config.route_of(ran.chat.cfg)
                 routed = config.apply_route(parent_cfg, route, asks=route.asks)
-            elif resumed and (stamped := _stamped_role(parent_cfg, session_id)):
+            elif resumed and ((stamp := _stamp(parent_cfg, session_id)).get("role") or behind is not None):
                 provider, bare = providers.parse_model_prefix(chosen)
-                routed = config.asked(parent_cfg, routing.Ask(routing.RESUME, model=bare, provider_id=provider,
-                                                              whole=True, pins=False, role=stamped))
+                ask = run_assembly.stamped_ask({"model": bare, "provider": provider, "role": stamp.get("role")})
+                routed = config.asked(parent_cfg, *run_assembly.with_fallback(
+                    ask, stamp, choose_model(parent_cfg, prompt_spec)[0], behind))
+            elif model_from == "parent":
+                routed = config.asked(parent_cfg, behind)
+            elif model_from == "agent.yaml":
+                routed = run_assembly.route(parent_cfg, chosen, f"{routing.AGENT} {agent}", *filter(None, [behind]))
             else:
-                routed = run_assembly.route(parent_cfg, chosen,
-                                            f"{routing.AGENT} {agent}" if model_from == "agent.yaml" else "task")
+                before = parent_cfg if behind is None else replace(parent_cfg, asks=(*routing.asks_of(parent_cfg), behind))
+                routed = run_assembly.route(before, chosen, "task")
         except Exception as exc:  # noqa: BLE001 - a model that does not route is the call's error
             raise _NotSettled(f"ERROR could not run agent {agent!r} on {chosen!r} (model from {model_from}): {exc}") from exc
     # A subagent run is filed in its parent chat's `agents/`. MCP

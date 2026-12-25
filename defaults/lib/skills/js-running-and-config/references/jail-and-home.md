@@ -22,8 +22,7 @@ jail).
 ### What is jailed
 
 - **Under bubblewrap**: every tool that starts a process — `shell`, the
-  Python kernel (and the toolbox on it), `terminal`, `pi_bash`, the `rg` of
-  `fs_search`,
+  Python kernel (and the toolbox on it), `terminal`, the `rg` of `fs_search`,
   the browsers of `browse` and `browser_probe` (the latter with the GPU:
   `/dev/dri`, and `/sys` read-only),
   MCP stdio servers (one that cannot start in the jail is off
@@ -285,5 +284,5 @@ all · `--isolate` → a/b.
 - **Home mode** when cwd is the home, or holds it as `.js`, **or `--home`
   is on the command line**: missing layout dirs, a `settings.json` and an
   empty `jsrc`; copies no stock files. `-b` / `-a [DIR]` as above (refused while a chat is held).
-- `js init agent NAME` → `<home>/etc/agents/NAME/{agent.yaml,01-prompt.md}` (prompt empty unless `-p`; `-t/-m/-r/--max-tokens/--secondary-model` or `-j JSON` set agent.yaml keys)
+- `js init agent NAME` → `<home>/etc/agents/NAME/{agent.yaml,01-prompt.md}` (prompt empty unless `-p`; `-t/-m/-r/--max-tokens/--fallback` or `-j JSON` set agent.yaml keys)
   (`a/b` nests). Always the home.

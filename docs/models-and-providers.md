@@ -332,7 +332,19 @@ When the last entry fails its error ends the turn, and the next message starts a
 the main model again, as does `/model ROLE`. A resumed chat comes back on the
 model it last ran on, with its role's other entries behind it. A title goes on
 without a line; when none answers, the top bar says so. A plain model has no
-fallback.
+fallback of its own.
+
+**An agent's own fallback** is `fallback:` in its agent.yaml, one model or a list:
+what the agent goes on with when its model fails, by the rules above.
+
+```yaml
+model: cpa/claude-opus-5-6
+fallback: cpa/gpt-6.1-terra
+```
+
+An entry is what `model:` takes, a role's name too. When `model:` names a role, the
+role's entries come first. Without `model:` it is behind whatever model the agent
+gets. A model you name for the run (`-m`, `/model`, `JS_MODEL`) goes without it.
 
 `js --login`'s Roles tab edits the roles in `~/.js/settings.json`: Enter sets a
 role's main model, `f` opens its fallbacks, `e` its effort. Setting `default`

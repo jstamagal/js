@@ -55,7 +55,7 @@ def new_parser(command: str = "js agents new") -> argparse.ArgumentParser:
     p.add_argument("name", metavar="NAME", nargs="?", help=msgs.AGENTS_NEW_OPT_NAME.words())
     p.add_argument("-t", "--tools", metavar="LIST", help=msgs.AGENTS_NEW_OPT_TOOLS.words())
     p.add_argument("-m", "--model", help=msgs.AGENTS_NEW_OPT_MODEL.words())
-    p.add_argument("--secondary-model", metavar="MODEL", help=msgs.AGENTS_NEW_OPT_SECONDARY_MODEL.words())
+    p.add_argument("--fallback", metavar="MODEL", action="append", help=msgs.AGENTS_NEW_OPT_FALLBACK.words())
     p.add_argument("-r", "--reasoning", metavar="EFFORT", help=msgs.AGENTS_NEW_OPT_REASONING.words())
     p.add_argument("--max-tokens", metavar="N", type=int, help=msgs.AGENTS_NEW_OPT_MAX_TOKENS.words())
     p.add_argument("-p", "--prompt", help=msgs.AGENTS_NEW_OPT_PROMPT.words())
@@ -66,7 +66,7 @@ def new_parser(command: str = "js agents new") -> argparse.ArgumentParser:
 
 
 # `js init agent` flags that set the agent.yaml key of the same name.
-_MANIFEST_FLAGS = ("tools", "model", "secondary_model", "reasoning", "max_tokens")
+_MANIFEST_FLAGS = ("tools", "model", "fallback", "reasoning", "max_tokens")
 
 
 def _order(args: argparse.Namespace, p: argparse.ArgumentParser) -> tuple[str, dict, str]:

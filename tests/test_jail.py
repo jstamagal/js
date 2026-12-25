@@ -1052,7 +1052,7 @@ def test_dash_C_refuses_a_bad_setting_without_a_traceback(monkeypatch, tmp_path)
 
 
 @needs_bwrap
-def test_file_tools_and_pi_bash_respect_the_same_jail(jailed, operator_home):
+def test_file_tools_respect_the_jail(jailed, operator_home):
     outside = operator_home / "notes.txt"
     for name, args in (
         ("read", {}),
@@ -1060,8 +1060,6 @@ def test_file_tools_and_pi_bash_respect_the_same_jail(jailed, operator_home):
         ("write", {"content": "changed"}),
     ):
         assert isinstance(tool(name, jailed, path=str(outside), **args), jail.Refusal)
-    result = tool("pi_bash", jailed, command='test ! -e "$HOME/notes.txt" && cat inside.txt')
-    assert not result.is_error and result.dehydrated() == "inside\n"
     assert outside.read_text() == SECRET
 
 
@@ -1369,15 +1367,14 @@ def test_a_listener_whose_socket_file_is_gone_leaves_the_bind_alone(jailed, tmp_
 
 
 @needs_bwrap
-@pytest.mark.parametrize("name", ["shell", "pi_bash"])
-def test_a_preloaded_library_the_jail_hides_is_not_preloaded(jailed, operator_home, monkeypatch, name):
+def test_a_preloaded_library_the_jail_hides_is_not_preloaded(jailed, operator_home, monkeypatch):
     """A js started under a board worker inherits its LD_PRELOAD (the board
     shim in ~/.js): inside a jail that hides it, ld.so would print an error
     for every program the command starts."""
     hidden = operator_home / "libhidden.so"
     hidden.write_bytes(b"")
     monkeypatch.setenv("LD_PRELOAD", str(hidden))
-    result = tool(name, jailed, command="cat inside.txt")
+    result = tool("shell", jailed, command="cat inside.txt")
     text = result.dehydrated() if hasattr(result, "dehydrated") else str(result)
     assert "ld.so" not in text and "inside" in text
 

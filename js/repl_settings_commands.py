@@ -46,7 +46,7 @@ def _route_overlay(store: dict, route: routing.ModelRoute, live: Callable) -> di
         if key == "MODEL":
             if providers.parse_model_prefix(stored or "") == (route.provider_id, value):
                 continue
-            source = (msgs.SETTING_SOURCE_ROLE.words(role=route.pick.role) if route.pick is not None
+            source = (msgs.SETTING_SOURCE_ROLE.words(role=route.pick.role) if route.pick is not None and route.pick.role
                       else route.sources.get(key, session))
         elif login is not None and value == getattr(login, name if key == "PROVIDER" else f"provider_{name}"):
             source = msgs.SETTING_SOURCE_LOGIN.words(provider_id=route.provider_id)
@@ -114,7 +114,7 @@ def _rc_lines(state: ReplState) -> list[str]:
 
 
 def _model_said(route: routing.ModelRoute | Config) -> str:
-    if route.pick is not None:
+    if route.pick is not None and route.pick.role:
         return route.pick.role
     return route.short or providers.qualified_model_id(route.provider_id, route.model)
 

@@ -55,7 +55,7 @@ def test_yaml_tools_manifest_is_parsed_and_not_prompt_body(tmp_path):
             "tools:\n"
             "  - fs_*:lazy\n"
             "model: primary-model\n"
-            "secondary_model: backup-model\n"
+            "fallback: backup-model\n"
             "sampling:\n"
             "  temperature: 0.2\n"
         ),
@@ -67,7 +67,7 @@ def test_yaml_tools_manifest_is_parsed_and_not_prompt_body(tmp_path):
 
     assert spec.tool_selectors == ("fs_*:lazy",)
     assert spec.model == "primary-model"
-    assert spec.secondary_model == "backup-model"
+    assert spec.fallback == ("backup-model",)
     assert spec.sampling == {"temperature": 0.2}
     assert spec.system.split() == ["FIRST", "SECOND"]
 

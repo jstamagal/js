@@ -210,8 +210,6 @@ def print_cases(setup_values: dict) -> list[CliCase]:
         CliCase(T, "chat", run_prompt("--chat"), contains="jsmark-answer"),
         CliCase(T, "tools", run_prompt("--tools", "read,shell"), contains="jsmark-answer"),
         CliCase(T, "no-tools", run_prompt("--no-tools"), contains="jsmark-answer"),
-        CliCase(T, "pi", run_prompt("--pi"), contains="jsmark-answer"),
-        CliCase(T, "pi-strict", run_prompt("--pi-strict"), contains="jsmark-answer"),
         CliCase(T, "no-agents-md", run_prompt("--no-agents-md"), contains="jsmark-answer"),
         CliCase(T, "no-skills", run_prompt("--no-skills"), contains="jsmark-answer"),
         CliCase(T, "no-mcp", run_prompt("--no-mcp"), contains="jsmark-answer"),
@@ -501,7 +499,7 @@ def command_cases() -> list[CliCase]:
 
 def new_agent_cases() -> list[CliCase]:
     prompt = "Review the benchmark output."
-    expected = {"tools": ["shell:eager", "read:lazy"], "model": "fake", "secondary_model": "fake-small",
+    expected = {"tools": ["shell:eager", "read:lazy"], "model": "fake", "fallback": ["fake-small"],
                 "reasoning": "low", "max_tokens": 512}
     # -t writes its entries as typed: a bare name is `:eager` in the grammar.
     typed = {**expected, "tools": ["shell", "read:lazy"]}
@@ -527,9 +525,9 @@ def new_agent_cases() -> list[CliCase]:
     commands = ["init agent", *(["agents new"] if jsapi.has_command("agents") else [])]
     return [case for command in commands for case in (
         make(command, "short-flags", "-t", "shell,read:lazy", "-m", "fake", "-r", "low", "-p", prompt,
-             "--secondary-model", "fake-small", "--max-tokens", "512"),
+             "--fallback", "fake-small", "--max-tokens", "512"),
         make(command, "long-flags", "--tools", "shell,read:lazy", "--model", "fake", "--reasoning", "low", "--prompt", prompt,
-             "--secondary-model", "fake-small", "--max-tokens", "512"),
+             "--fallback", "fake-small", "--max-tokens", "512"),
         make(command, "short-json", "-j", order),
         make(command, "long-json", "--json", order),
     )]

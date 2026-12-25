@@ -3,7 +3,7 @@
 The surface is the set of tools whose schemas go to the model. js builds it from three things:
 - the agent's `agent.yaml` `tools:` chain
 - the nearest `tools.yaml`, which supplies tags and bans
-- run flags such as `--tools`, `--pi`, `--no-skills` and `--no-mcp`
+- run flags such as `--tools`, `--no-skills` and `--no-mcp`
 
 Code: `js/toolkit/policy.py` (grammar, tags, bans), `js/toolkit/registry.py` (`ToolRegistry.select`, `runnable`, `TurnToolSurface`), `js/persona.py` (agent.yaml validation) and `js/run_assembly.py` (`settle`).
 
@@ -11,7 +11,7 @@ Code: `js/toolkit/policy.py` (grammar, tags, bans), `js/toolkit/registry.py` (`T
 
 agent.yaml sits beside the agent's prompt files: `defaults/etc/agents/<name>/`, `~/.js/etc/agents/<name>/` or `<project>/.js/etc/agents/<name>/`. The nearest layer's directory of a name replaces the lower ones **whole**. A project copy without an `agent.yaml` therefore has no tools and no model, and nothing is merged.
 
-The allowed keys are `description`, `kind`, `model`, `secondary_model`, `reasoning`, `max_tokens`, `sampling`, `tools`, `models`, `aliases`, `subagents`, `snippets` and `read_only`. Any other key is a hard error.
+The allowed keys are `description`, `kind`, `model`, `fallback`, `reasoning`, `max_tokens`, `sampling`, `tools`, `models`, `aliases`, `subagents`, `snippets` and `read_only`. Any other key is a hard error.
 
 ```yaml
 model: cpa/claude-opus-5-6
@@ -49,7 +49,7 @@ This is js's one grammar for a list of tools. agent.yaml `tools:`, tools.yaml ta
 - A glob containing `*`, `?` or `[`, matched with `fnmatchcase`. Quote it in YAML when it starts with `*`.
 - `tag:NAME`. NAME is either a tag defined in tools.yaml, which expands in place, or the intrinsic `read_only` (tools with `read_only=True`: read, fs_search, the search tools, jev, skill, who, tasks). Only an intrinsic tag takes a modifier, and a bare `tag:core` expands to that tag's own entries.
 - MCP tools need no entry: every configured server's tools are loadable through `tool_discovery` for any agent with a tool list. An entry bans them: `mcp:ban` (every server and the `mcp_*` controls), `github:ban` (one server, by its normalized name), `github__create_issue:ban` (one tool), `github__*:ban` (a glob), and `"*:ban"` too. A name that is `eager` or `lazy` lets a server or tool past a broader ban (`[mcp:ban, github:lazy]`). Whether a tool let through is eager or lazy is its server's `MCP_SERVERS` `load` (`lazy` by default; `off` servers exist nowhere), unless the tool's own entry, its server's or a glob over that server's tools says otherwise for this agent (`notebooklm:eager`, `github__create_issue:eager`, `github:lazy`); `mcp` and broader globs leave the load alone. There is no `mcp:NAME` noun; write the server or tool name itself. See [mcp.md](mcp.md).
-- There is **no `pi:` noun** either. Pi's read, write and edit are js's own; name `pi_bash` directly, or use `--pi`.
+- There is **no `pi:` noun** either. Pi's read, write and edit are js's own.
 
 **Resolution**
 1. Named entries and intrinsic tags are checked in order. The first match decides.
@@ -75,11 +75,10 @@ When you see "matched no tool":
 - An entry for an MCP server `MCP_SERVERS` does not hold, or for a tool of one, names nothing.
 - An entry naming an agent matches nothing: agents are reached with `task` (the ones under `subagents/`), not as tools.
 
-### `--tools`, `--no-tools`, `--pi`, `--no-skills`, `--no-mcp`
+### `--tools`, `--no-tools`, `--no-skills`, `--no-mcp`
 
 - `--tools LIST` replaces the agent's chain for the run with LIST, read in the grammar above and resolved the same way: `--tools "*:ban, jev"` is jev alone, `--tools "read shell fetch:lazy web*"`, `--tools tag:web`. A bad entry fails the run before any request (`--tools: tool entry 'shell:weird': modifier must be eager, lazy or ban.`), and so does an exact name that matches no tool (`--tools: 'x' matches no tool`). MCP stays on under `--tools` unless LIST bans it: `--tools "jev, mcp:ban"` and `--tools "*:ban, jev"` are jev alone.
 - `--no-tools` (also implied by `--chat` and `--you-are`) gives zero tools, with no skills and no MCP.
-- `--pi` gives Pi's four tools: `read`, `write`, `edit`, and `pi_bash` as `bash`, with shell banned. `--pi-strict` gives exactly those four, with no skills and no MCP.
 - `--no-skills` prepends `skill:ban` and skips skill discovery. `--no-mcp` drops MCP servers. `--bare` is the slim agent with no envctx, skills or MCP.
 
 ### Per-model surfaces: `models:` and `TOOL_PROFILES`
@@ -88,7 +87,7 @@ When you see "matched no tool":
 
 ### Per-model bans: `MODEL_POLICY`
 
-`MODEL_POLICY` (JSON, stock `{}`, e.g. `{"qwen": {"ban": ["generate"], "jail_root": "system"}}`) maps a part of the model id, matched ignoring case, to `ban` (tools) and `jail_root` (`full`|`system`, the `-C` root view while `JAIL_ROOT` is `auto`). Every matching key applies. A banned tool is dropped each turn for the model the turn runs (`ToolRegistry.runnable`): it is not offered, not in `tool_discovery`, whatever agent.yaml, a profile or `--tools` says, and a call gets `ERROR: generate is banned for model … by MODEL_POLICY …`. A banned tool that is a `js <command>` (`generate`) is also refused as a shell or pi_bash command: `js generate`, `/path/to/js --home X generate`, after `;`, `&&`, `|`. It is a tripwire, not a wall: `bash -c "js generate"` or `python -m js generate` are not parsed. Subagents and kernel `tools.*` calls follow the model they run on. Code: `js/model_policy.py`.
+`MODEL_POLICY` (JSON, stock `{}`, e.g. `{"qwen": {"ban": ["generate"], "jail_root": "system"}}`) maps a part of the model id, matched ignoring case, to `ban` (tools) and `jail_root` (`full`|`system`, the `-C` root view while `JAIL_ROOT` is `auto`). Every matching key applies. A banned tool is dropped each turn for the model the turn runs (`ToolRegistry.runnable`): it is not offered, not in `tool_discovery`, whatever agent.yaml, a profile or `--tools` says, and a call gets `ERROR: generate is banned for model … by MODEL_POLICY …`. A banned tool that is a `js <command>` (`generate`) is also refused as a shell command: `js generate`, `/path/to/js --home X generate`, after `;`, `&&`, `|`. It is a tripwire, not a wall: `bash -c "js generate"` or `python -m js generate` are not parsed. Subagents and kernel `tools.*` calls follow the model they run on. Code: `js/model_policy.py`.
 
 ### Aliases
 
@@ -117,7 +116,6 @@ ban:
 **Bans** are checked before dispatch against every string value in the arguments, recursively and ignoring case.
 - A pattern containing glob characters must match a whole string, so `git push*` matches `"git push origin"` but not `"echo git push"`.
 - A plain pattern matches as a substring.
-- `pi_bash` inherits `shell`'s bans.
 - Bans also apply to kernel `tools.*` calls and to arguments a hook rewrote.
 - Refusal: `ERROR: shell call refused before running: an argument matches ban pattern 'rm -rf' in tools.yaml.`
 

@@ -1132,7 +1132,7 @@ class Repl:
             echo=lambda line: self._takes(line) and _echoes(line, state) and not (
                 windows.on_screen() is None and self.turns.holds_echo(line)),
             on_ex=self._on_ex,
-            key_bindings=merge_key_bindings([clipimage.key_bindings(lambda: state.settings),
+            key_bindings=merge_key_bindings([clipimage.key_bindings(lambda: state.settings, state.keymap),
                                              pastes.key_bindings(lambda: state.settings)]),
             keymap=state.keymap,
             windows=windows.windows,

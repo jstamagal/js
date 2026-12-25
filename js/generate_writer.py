@@ -87,6 +87,7 @@ def setup(a, values, target):
     spec = persona.load_agent_prompt_spec(name, paths.agent_roots(), env=False)
     route = generate_route.resolve(asks=a.asks, url=a.enhance_url, explicit_model=a.enhance_model,
                                    default_model=spec.model or values.get("MODEL"), values=values,
+                                   fallback=spec.fallback,
                                    missing="supply --enhance-model or a model in --enhance-url", source=a.source)
     return name, spec, route
 

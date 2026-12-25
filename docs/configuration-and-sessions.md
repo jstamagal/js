@@ -194,16 +194,16 @@ settings, and `<unset>` for settings that explicitly defer to provider defaults.
 `EXTRA_PARAMS`, `MCP_SERVERS`, and the tool keys such as `SERPER_API_KEY`) shows as `<set>`; with the default `off` it shows in full.
 
 `PARANOID_MODE` also decides what the processes js's tools start get of its
-environment. With the default `off`, the shell and `pi_bash` commands, terminal
+environment. With the default `off`, shell commands, terminal
 sessions and the Python kernel get all of it,
 provider keys and tokens included; the shell's `env` parameter changes
-nothing. With `on`, a shell or `pi_bash` command gets only the names in
+nothing. With `on`, a shell command gets only the names in
 `SHELL_ENV_KEEP` (and the shell's `env` parameter), the `pdftotext` that
 `read` runs on a PDF only `PATH HOME USER LANG LC_ALL TERM PWD SHELL`, and under `js -C` the kernel and
 terminal sessions only the `SHELL_ENV_KEEP` names. Outside the jail the kernel
 always gets all of it, and terminal sessions do unless
 `TERMINAL_ENVIRONMENT_INHERIT` is off, which keeps them to `SHELL_ENV_KEEP` in
-either mode. Shell and `pi_bash` commands get `JS_HOME`, `JS_WORK`,
+either mode. Shell commands get `JS_HOME`, `JS_WORK`,
 `RUSTUP_HOME`/`CARGO_HOME` and the managed tools directory leading PATH in
 both modes, and under `js -C` `JAIL_ENV` applies on top of every one of them.
 A turn reads the mode as it starts, so `/set PARANOID_MODE on`
@@ -610,7 +610,7 @@ The assembled system prompt is run through inline-directive expansion
 Agent manifests are an `agent.yaml` beside the prompt files: `tools:`
 entries (`NAME` or `NAME:modifier`), and optional `description:` (one line on
 what job the agent suits, listed by `--list-agents` and the `task` tool),
-`kind:`, `model:`, `secondary_model:`,
+`kind:`, `model:`, `fallback:` (what the agent goes on with when its model fails),
 `models:`, `reasoning:`, `sampling:`, `max_tokens:` and `aliases:`. Tags used by `tools:` live in
 `~/.js/tools.yaml`. See [tool-system.md](tool-system.md).
 
