@@ -3345,6 +3345,8 @@ JAIL_SETTING_C_RUNS_TOOLS_UNDER_BUBBLEWRAP_AND_BWRAP = "-C runs tools under bubb
 
 JAIL_SETTING_C_IS_INSIDE_A_PATH_HIDDEN_IN = "-C {directory} is inside {inside}, a path hidden in the jail (JAIL_HIDE)"
 
+JAIL_SETTING_BWRAP_IS_SETUID = "{bwrap} is setuid root, and only one without that bit can keep the host's processes out"
+
 JAIL_SETTING_C_BUBBLEWRAP_CANNOT_START_A_JAIL = "-C: bubblewrap cannot start a jail: {failure}"
 
 MCP_CONFIG_DUPLICATE_OBJECT_KEY = "duplicate object key: {key!r}"

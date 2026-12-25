@@ -71,8 +71,7 @@ presets, and the files a jsrc there loads):
 - `full`: the host's `/`, read-only, with the rows below on top.
 - `system` (stock, every model): only the `JAIL_SYSTEM_DIRS` entries of `/` (stock `/usr`, `/bin`,
   `/sbin`, `/lib`, `/lib32`, `/lib64`, `/libx32`, `/etc`, `/opt`, `/nix`;
-  missing ones skipped, symlinks kept as symlinks), read-only, a fresh
-  `/proc`, bwrap's minimal `/dev`, the private `/tmp`, `/home` and
+  missing ones skipped, symlinks kept as symlinks), read-only, bwrap's minimal `/dev`, the private `/tmp`, `/home` and
   `/run/user` as empty tmpfs, and the file `/etc/resolv.conf` points to
   (`/run/systemd/resolve/stub-resolv.conf` with systemd-resolved). DIR, PATH
   directories, `JAIL_BIND` and `/jail add` binds appear at their paths, with only
@@ -101,7 +100,9 @@ presets, and the files a jsrc there loads):
 | abstract unix sockets made outside the jail (`@/tmp/.X11-unix/X0`, ICE) | connect() refused (EPERM) |
 | sockets in DIR, the jail's `/tmp`, the kernel's socket dir, ones a jailed command makes, other system sockets (system bus, nix, tailscale, journald) | reachable |
 | setuid programs (`sudo`, `pkexec`) | refused: bwrap sets `no_new_privs` |
-| network | **shared with the host** (no net unshare), so TCP listeners on the host are reachable; no pid unshare either, so background servers outlive the command and end when js exits |
+| network | **shared with the host** (no net unshare), so TCP listeners on the host are reachable |
+| processes | one pid namespace for all commands of this js, with its own `/proc` in both views: a background server outlives its command, a later command can see and `kill` it, no host process is visible, and all of it ends with js, also when js is killed |
+| kernel keyring | an empty session keyring per command; the operator's keys are not readable |
 
 The socket rules are one Landlock domain per command (`js/jail.py`
 `_SOCKET_GUARD`, run on js's own interpreter inside bwrap after its mounts):

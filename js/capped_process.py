@@ -330,12 +330,8 @@ def _log_kill(proc: subprocess.Popen, members: list[int]) -> None:
     path = Path(_settings.live_value("KILL_LOG_FILE") or paths.kill_log_file()).expanduser()
     args = [str(a) for a in (proc.args if isinstance(proc.args, (list, tuple)) else [proc.args])]
 
-    ignoring = jail._IGNORE_SIGINT
-    wrapped = args[len(ignoring):] if args[:len(ignoring)] == ignoring else args
-    if (wrapped and Path(wrapped[0]).name == "bwrap"
-            and wrapped[1:5] == ["--die-with-parent", "--unshare-ipc", "--unshare-uts", "--unshare-cgroup-try"]
-            and "--" in wrapped):
-        args = wrapped[wrapped.index("--") + 1:]
+    if jail._SOCKET_GUARD in args:
+        args = args[args.index("--", args.index(jail._SOCKET_GUARD)) + 1:]
     command = shlex.join(args)
     frames = traceback.extract_stack()[:-2][-10:]
     via = " < ".join(f"{Path(f.filename).stem}.{f.name}" for f in reversed(frames))

@@ -242,7 +242,9 @@ def _report(job: _ShellJob, result: CappedProcessResult | None, context: Any, *,
     lead = [preface] if preface else []
     if result is None:
         code = None
-        last = (f'[still running after {job.process.elapsed():.0f}s: handle {job.id}, pid {job.process.pid}. '
+        # The pid outside the jail means nothing to a command inside it.
+        pid = "" if jail.active() else f", pid {job.process.pid}"
+        last = (f'[still running after {job.process.elapsed():.0f}s: handle {job.id}{pid}. '
                 f'action="poll" or "wait" with handle="{job.id}" gets more, action="kill" stops it]')
     else:
         job.result_returned = True

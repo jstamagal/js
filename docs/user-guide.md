@@ -1204,7 +1204,9 @@ see `<dir>`, and it puts the tools in a jail:
   removed when it exits. The network stays on. The command gets all of js's
   environment, provider keys included; with `PARANOID_MODE on` it gets only
   the names in `SHELL_ENV_KEEP`. What a command leaves running, `setsid` or
-  not, ends when js exits. `JAIL_ENV` applies on top with
+  not, ends when js exits, however js ends. A command sees and stops the
+  processes other commands of this js left in the jail and none outside it,
+  and the keys in your kernel keyring are not there. `JAIL_ENV` applies on top with
   `PARANOID_MODE off`; with it on, `JAIL_ENV` adds nothing.
 - No jailed command reaches a host daemon that would act for it outside the
   jail. Each runs in a Landlock domain (Landlock ABI 9 or later; without it
@@ -1275,6 +1277,8 @@ see `<dir>`, and it puts the tools in a jail:
   `--home` or `JS_HOME`, so a jail rooted at your home still shows no keys.
   Replacing `JAIL_HIDE` keeps the operator's explicit choice; an empty list
   clears these entries. The selected profile's private `tmp` stays available.
+  `<dir>` itself is the agent's to write: under `js -C ~` that is your
+  `~/.bashrc` too, which your next login shell runs outside the jail.
 - The `JAIL_ENV` setting gives commands in the jail a variable from another
   variable of js's environment: a JSON object, name in the jail to name on
   the host. With `{"HF_TOKEN": "HF_READ_ONLY_TOKEN"}`, a read-only Hub token

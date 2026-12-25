@@ -9,6 +9,7 @@ import http.server
 import importlib.util
 import json
 import os
+import shlex
 import shutil
 import socket
 import subprocess
@@ -953,6 +954,32 @@ def test_a_kernel_and_a_background_command_outlive_the_call_that_started_them(ja
     assert outcome.shell_exit(started) is None
     code, ticks = outcome.shell_exit(waited)
     assert code == 0 and "tick 4" in ticks
+
+
+@needs_bwrap
+def test_a_command_sees_the_jails_processes_and_none_of_the_hosts(jailed):
+    outside = subprocess.Popen(["sleep", "60"])
+    try:
+        left = shell.shell("setsid -f sleep 61; pgrep -x sleep -a", context=jailed)
+        killed = shell.shell(f"kill -9 {outside.pid}; pkill -9 -x sleep; pgrep -x sleep -a; echo done", context=jailed)
+        assert "sleep 61" in left and "sleep 60" not in left
+        assert "No such process" in killed and "sleep 61" not in killed
+        assert outside.poll() is None
+    finally:
+        outside.kill()
+        outside.wait()
+
+
+@needs_bwrap
+@pytest.mark.skipif(shutil.which("keyctl") is None, reason="keyctl not installed")
+def test_a_key_of_the_operators_session_is_not_in_the_jail(jailed, tmp_path):
+    look = shlex.join(jail.active().argv(["sh", "-c", "keyctl print $0; keyctl search @s user js-bait", "KEY"]))
+    script = f'k=$(keyctl add user js-bait {SECRET} @s) || exit 77; keyctl print $k; {look.replace("KEY", "$k")}'
+    seen = subprocess.run(["keyctl", "session", "-", "sh", "-c", script], capture_output=True, text=True, timeout=30)
+    if seen.returncode == 77:
+        pytest.skip("no kernel keyring here")
+    assert seen.stdout.count(SECRET) == 1, seen.stderr
+    assert "Permission denied" in seen.stderr and "Required key not available" in seen.stderr
 
 
 @needs_bwrap

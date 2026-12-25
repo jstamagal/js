@@ -4,7 +4,7 @@ Under `-C`:
 
 - every command a tool starts (shell, kernel, terminal, a browser) runs
   under bubblewrap. The system is read-only: the host's whole / in the `full`
-  root view, only the `JAIL_SYSTEM_DIRS` entries of / (with a fresh /proc) in
+  root view, only the `JAIL_SYSTEM_DIRS` entries of / in
   the `system` view (`JAIL_ROOT`, by default the model's `MODEL_POLICY`
   jail_root, `root_view`). `/home` and the operator's home
   are empty tmpfs mounts, and so is `/run/user`. A network filesystem
@@ -20,7 +20,10 @@ Under `-C`:
   is mounted empty, so a jail rooted at $HOME still shows no keys. The
   writable directories above such a path are mounts too, so that no command
   renames one and leaves the path open to the next. The
-  network is shared, so a TCP listener on the host is reachable.
+  network is shared, so a TCP listener on the host is reachable. The commands
+  have one pid namespace (`Jail.hold`): they see and stop each other's
+  processes and none of the host's, and what is left of them ends with js. The
+  operator's session keyring is not theirs (`_SOCKET_GUARD`).
 - no jailed command reaches a host daemon that would act for it outside the
   jail: each runs in a Landlock domain (`_SOCKET_GUARD`) that refuses to
   connect it to the `DAEMON_SOCKETS` (docker, containerd, podman, libvirt,
@@ -55,9 +58,11 @@ import contextlib
 import contextvars
 import functools
 import itertools
+import json
 import os
 import pwd
 import re
+import select
 import shlex
 import shutil
 import signal
@@ -88,12 +93,16 @@ NETWORK_FS = frozenset({
 # interrupts a cell by sending SIGINT to the kernel's process group, which
 # includes bwrap; bwrap would die of it and take the kernel with it. ipykernel
 # installs its own SIGINT handler around each cell, so the cell still gets it.
-_IGNORE_SIGINT = ["/bin/sh", "-c", 'trap "" INT; exec "$@"', "sh"]
+_IGNORE_SIGINT = 'trap "" INT; '
 # A terminal's ^C and ^\ go to its whole foreground process group: bwrap's
 # monitor too, and its death takes the command with it (--die-with-parent).
 # The monitor ignores them; `_SOCKET_GUARD --tty` gives the command back the
 # default action before it starts, so they are the command's to handle.
-_TTY_SIGNALS_TO_COMMAND = ["/bin/sh", "-c", 'trap "" INT QUIT; exec "$@"', "sh"]
+_TTY_SIGNALS_TO_COMMAND = 'trap "" INT QUIT; '
+
+# The jail's user and pid namespace (`Jail.hold`), open at the numbers that
+# the shell before bwrap gives them, or `start` without a shell.
+_JOINED = ["--userns", "8", "--pidns", "9"]
 
 # Sockets of root daemons that run, for whoever connects, a container or a VM
 # outside the jail: root on the host. No jailed command may connect to one,
@@ -121,8 +130,11 @@ DAEMON_SOCKETS = (
 #   denies reparenting (a rename or link into another directory: EXDEV) by default.
 # Sockets a jailed process makes stay reachable inside its own domain.
 # Where the kernel lacks either, the command does not run.
+# First the guard joins an empty session keyring, for the one inherited holds the
+# operator's keys. Where keyctl is refused altogether (EPERM, EACCES, ENOSYS)
+# the command cannot read a key either.
 _SOCKET_GUARD = """\
-import ctypes, os, stat, struct, sys
+import ctypes, os, struct, sys
 args = sys.argv[1:]
 tty = args[:1] == ["--tty"]
 if tty:
@@ -132,26 +144,25 @@ deny, allow, argv = set(args[:cut]), args[cut + 1:end], args[end + 1:]
 c = ctypes.CDLL(None, use_errno=True)
 L = ctypes.c_long
 RESOLVE_UNIX, REFER = 1 << 16, 1 << 13
+LANDLOCK = " (it needs Landlock ABI 9 or later)"
 
-def fail(call):
-    sys.exit("js: the jail cannot keep commands from the host's unix sockets: " + call + ": "
-             + os.strerror(ctypes.get_errno()) + " (it needs Landlock ABI 9 or later)")
+def fail(what, needs=""):
+    sys.exit("js: the jail cannot keep commands from the " + what + ": " + os.strerror(ctypes.get_errno()) + needs)
 
+if c.syscall(L(KEYCTL), L(1), None) < 0 and ctypes.get_errno() not in (1, 13, 38):
+    fail("operator's keys")
 attr = struct.pack("=QQQ", RESOLVE_UNIX | REFER, 0, 1)
 ruleset = c.syscall(L(444), attr, L(len(attr)), L(0))
 if ruleset < 0:
-    fail("landlock_create_ruleset")
+    fail("host's unix sockets: landlock_create_ruleset", LANDLOCK)
 
 def grant(path, access=RESOLVE_UNIX):
     try:
         fd = os.open(path, os.O_PATH | os.O_NOFOLLOW)
     except OSError:
         return
-    try:
-        if not stat.S_ISLNK(os.fstat(fd).st_mode):
-            c.syscall(L(445), L(ruleset), L(1), struct.pack("=Qi", access, fd), L(0))
-    finally:
-        os.close(fd)
+    c.syscall(L(445), L(ruleset), L(1), struct.pack("=Qi", access, fd), L(0))
+    os.close(fd)
 
 way = set()
 for path in deny:
@@ -160,19 +171,19 @@ for path in deny:
         way.add(path)
 for directory in way:
     try:
-        names = os.listdir(directory)
+        entries = os.scandir(directory)
     except OSError:
         continue
-    for name in names:
-        path = os.path.join(directory, name)
-        if path not in way and path not in deny:
+    for entry in entries:
+        path = entry.path
+        if path not in way and path not in deny and not entry.is_symlink():
             grant(path)
 for path in allow:
     if path not in way:
         grant(path)
 grant("/", REFER)
 if c.prctl(38, L(1), L(0), L(0), L(0)) or c.syscall(L(446), L(ruleset), L(0)):
-    fail("landlock_restrict_self")
+    fail("host's unix sockets: landlock_restrict_self", LANDLOCK)
 os.close(ruleset)
 if tty:
     import signal
@@ -183,7 +194,7 @@ try:
 except OSError as exc:
     sys.stderr.write("js: " + argv[0] + ": " + exc.strerror + "\\n")
     os._exit(127)
-"""
+""".replace("KEYCTL", "250" if os.uname().machine == "x86_64" else "219")
 
 
 class JailError(Exception):
@@ -428,13 +439,12 @@ def _root_rows(network: set[str], view: str = "full") -> list[_Row]:
 
     `full`: the host / bound read-only, or, with a network mount directly in
     /, each other entry of / bound one by one and the mount an empty
-    directory. `system`: only the `JAIL_SYSTEM_DIRS` entries and a fresh
-    /proc. Read from /'s own listing; no network mount is looked into."""
+    directory. `system`: only the `JAIL_SYSTEM_DIRS` entries. Read from /'s own listing; no network mount is looked into."""
     if view != "system" and _binds_whole_root(network):
         return [("--ro-bind", "/", "/")]
     entries = system_dirs() if view == "system" else [entry.path for entry in os.scandir("/")]
     rows = [("--dir", path) if path in network else _as_it_is(path, path, os.path.islink(path)) for path in entries]
-    return [*rows, ("--proc", "/proc")] if view == "system" else rows
+    return rows
 
 
 def _network_parents(network: set[str], other_hidden: list[str]) -> list[str]:
@@ -761,6 +771,12 @@ class Jail:
     unhidden: tuple[str, ...] = ()
     # What a `JAIL_HIDE` entry named when it was a link in DIR (`_linked_hides`).
     linked: tuple[str, ...] = ()
+    # The first process of the jail's pid namespace, and that namespace with the
+    # user namespace it is in, open (`hold`). Without one each command has
+    # the host's processes around it.
+    init: int = 0
+    namespaces: tuple[int, ...] = ()
+    holder: subprocess.Popen | None = None
     tmp_covered: bool = False           # the last command's /tmp is a read-only bind
     # The setup layers inside DIR, read-only in the jail (`guard`), and the
     # working directories they were looked up for.
@@ -942,7 +958,7 @@ class Jail:
         # or in js's own files beside them, would be followed on the host.
         private = [("--bind", str(self.js_tmp), js_tmp), ("--ro-bind", str(self.private), str(self.private)),
                    *(("--bind", str(at), str(at)) for at in (self.tmp, self.js_tmp))]
-        rows = [*_root_rows(network, view), ("--dev", "/dev")]
+        rows = [*_root_rows(network, view), ("--proc", "/proc"), ("--dev", "/dev")]
         if gpu:
             rows += [("--dev-bind-try", "/dev/dri", "/dev/dri"), ("--ro-bind-try", "/sys", "/sys")]
         rows.append(("--bind", str(self.tmp), "/tmp"))
@@ -1011,7 +1027,12 @@ class Jail:
             out += _SEALED
         if cwd is not None:
             out += ["--chdir", str(cwd)]
-        prefix = _IGNORE_SIGINT if ignore_sigint else _TTY_SIGNALS_TO_COMMAND if tty else []
+        script = _IGNORE_SIGINT if ignore_sigint else _TTY_SIGNALS_TO_COMMAND if tty else ""
+        script += 'exec "$@"'
+        if self.init:
+            out[1:1] = _JOINED
+            script += f" 8</proc/{self.init}/ns/user 9</proc/{self.init}/ns/pid"
+        prefix = ["/bin/sh", "-c", script, "sh"] if script != 'exec "$@"' else []
         deny, allow = ([], []) if read_only else self._socket_paths(layout, extra_rw)
         guard = [sys.executable, "-I", "-S", "-c", _SOCKET_GUARD, *(["--tty"] if tty else []),
                  *deny, "--allow", *allow]
@@ -1179,41 +1200,55 @@ class Jail:
                 out.append(("--bind-try" if rw else "--ro-bind-try", at, at))
         return out, list(placeholders)
 
-    def self_test(self, *, setting: object = (), hide: object = None) -> str | None:
-        """None when a command runs in the jail, else bwrap's first error line."""
+    def hold(self, *, setting: object = (), hide: object = None) -> str | None:
+        """Start the process that holds the jail's own pid namespace, itself in
+        the jail: commands see and signal each other's processes, no other
+        ones, and all of them end with it, as it does with js. None when it
+        runs, else bwrap's first error line."""
+        if os.stat(shutil.which(self.bwrap) or self.bwrap).st_mode & stat.S_ISUID:
+            return msgs.JAIL_SETTING_BWRAP_IS_SETUID.format(bwrap=self.bwrap)
+        # Its first process is no reaper: an ignored SIGCHLD leaves no zombies.
+        holder = ["/bin/sh", "-c", "trap '' CHLD; echo; exec cat >/dev/null"]
+        told, tell = os.pipe()
         try:
-            proc = subprocess.run(
-                self.argv(["true"], cwd=self.root, setting=setting, hide=hide),
-                capture_output=True, text=True, timeout=30,
-            )
-        except (OSError, subprocess.SubprocessError) as exc:
+            words = self.argv(holder, cwd=self.root, setting=setting, hide=hide)
+            # For a /dev of its own bwrap makes a second user namespace, which does not own the pid one.
+            dev = words.index("--dev")
+            words[dev:dev + 2] = ["--dev-bind", "/dev/null", "/dev/null"]
+            words[1:1] = ["--unshare-user", "--unshare-pid", "--as-pid-1", "--info-fd", str(tell)]
+            with _making_starter:
+                starter = _starter()
+            process = self.holder = starter.submit(
+                subprocess.Popen, words, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                pass_fds=(tell,), start_new_session=True, env={"PATH": os.environ.get("PATH", os.defpath)}).result()
+            os.close(tell)
+            tell = -1
+            if select.select([process.stdout], [], [], 30)[0] and process.stdout.readline():
+                self.init = json.loads(os.read(told, 4096))["child-pid"]
+                self.namespaces = tuple(os.open(f"/proc/{self.init}/ns/{kind}", os.O_RDONLY) for kind in ("user", "pid"))
+                return None
+            process.kill()
+            detail = next((line.strip() for line in process.communicate()[1].decode(errors="replace").splitlines()
+                           if line.strip()), "")
+            return detail or f"exit {process.returncode}"
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
             return str(exc)
-        if proc.returncode == 0:
-            return None
-        detail = next((line.strip() for line in proc.stderr.splitlines() if line.strip()), "")
-        return detail or f"exit {proc.returncode}"
-
-    def _inhabitants(self) -> list[int]:
-        """The processes that see this jail's private directory as js's tmp."""
-        inside, seen = [], str(paths.tmp_root())
-        with contextlib.suppress(OSError):
-            ours = os.stat(self.js_tmp)
-            for name in os.listdir("/proc"):
-                if name.isdecimal():
-                    with contextlib.suppress(OSError):
-                        if os.path.samestat(os.stat(f"/proc/{name}/root{seen}"), ours):
-                            inside.append(int(name))
-        return inside
+        finally:
+            os.close(told)
+            if tell >= 0:
+                os.close(tell)
 
     def cleanup(self) -> None:
         """End what still runs in the jail, and remove its directory."""
-        for _ in range(100):
-            if not (left := self._inhabitants()):
-                break
-            for pid in left:
+        if self.holder is not None:
+            # bwrap ends once the namespace's first process has, which is once all in it have.
+            if self.holder.poll() is None:
                 with contextlib.suppress(OSError):
-                    os.kill(pid, signal.SIGKILL)
-            time.sleep(0.01)
+                    os.kill(self.init or self.holder.pid, signal.SIGKILL)
+            self.holder.communicate()
+        for fd in self.namespaces:
+            os.close(fd)
+        self.init, self.namespaces, self.holder = 0, (), None
         shutil.rmtree(self.private, ignore_errors=True)
 
 
@@ -1239,8 +1274,14 @@ _making_starter = threading.Lock()
 def start(launch: Callable, *args, **kwargs):
     """``launch(*args, **kwargs)``, which starts a process `wrap` made the
     command of: under a jail on the thread that lives as long as js."""
-    if active() is None:
+    jail = active()
+    if jail is None:
         return launch(*args, **kwargs)
+    if launch is subprocess.Popen and jail.namespaces and args[0][2].startswith("exec") and args[0][5:9] == _JOINED:
+        # The namespaces by js's own descriptors save the shell that opens them.
+        words, (user, pid) = args[0], jail.namespaces
+        args = ([words[4], "--userns", str(user), "--pidns", str(pid), *words[9:]], *args[1:])
+        kwargs["pass_fds"] = (*kwargs.get("pass_fds", ()), user, pid)
     with _making_starter:
         starter = _starter()
     return starter.submit(contextvars.copy_context().run, launch, *args, **kwargs).result()
@@ -1536,7 +1577,7 @@ def enter(directory: Path | str, *, setting: object = (), hide: object = None,
     jail.tmp.mkdir()
     jail.js_tmp.mkdir()
     jail.guard()
-    failure = jail.self_test(setting=setting, hide=hide)
+    failure = jail.hold(setting=setting, hide=hide)
     if failure is not None:
         jail.cleanup()
         raise JailError(msgs.JAIL_SETTING_C_BUBBLEWRAP_CANNOT_START_A_JAIL.format(failure=failure))
