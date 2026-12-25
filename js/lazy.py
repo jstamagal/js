@@ -232,20 +232,27 @@ def _init(cls):
     takes = {field.name for field in fields if field.init}
     needs = {field.name for field in fields if field.init and field.default is field.default_factory}
     params, then = cls.__dataclass_params__, hasattr(cls, "__post_init__")
+    factories = {field.name: field.default_factory for field in fields if field.default_factory is not MISSING}
+    # What is set, in the order of the fields.
+    stock = {field.name: field.default for field in fields
+             if field.init or field.name in factories or params.slots and field.default is not MISSING}
     put = object.__setattr__ if params.frozen else setattr
+    plain = (not params.slots and (params.frozen or cls.__setattr__ is object.__setattr__)
+             and not any(hasattr(type(getattr(cls, name, None)), "__set__") for name in stock))
 
     def init(self, args, named) -> bool:
-        given = dict(zip(places, args)) | named
-        if len(given) != len(args) + len(named) or not needs <= given.keys() <= takes:
+        given = dict(zip(places, args)) | named if args else named
+        if len(given) != len(args) + len(named) or not (needs.issubset(given) and takes.issuperset(given)):
             return False
-        for field in fields:
-            name = field.name
-            if name in given:
-                put(self, name, given[name])
-            elif field.default_factory is not MISSING:
-                put(self, name, field.default_factory())
-            elif field.init or params.slots and field.default is not MISSING:
-                put(self, name, field.default)
+        values = stock | given
+        for name in factories:
+            if name not in given:
+                values[name] = factories[name]()
+        if plain and type(self) is cls:
+            self.__dict__.update(values)
+        else:
+            for name in values:
+                put(self, name, values[name])
         if then:
             self.__post_init__()
         return True
