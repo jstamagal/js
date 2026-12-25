@@ -130,7 +130,7 @@ BAD_SECRET_VALUES = {
 
 
 def test_an_invalid_value_for_a_secret_setting_is_never_echoed(monkeypatch, capsys):
-    from js import setcmd, settings
+    from js import output, setcmd, settings
 
     secret_keys = {spec.key for spec in settings.REGISTRY if spec.secret}
     assert {name.split()[0] for name in BAD_SECRET_VALUES} == secret_keys  # a new secret setting needs one here
@@ -147,6 +147,7 @@ def test_an_invalid_value_for_a_secret_setting_is_never_echoed(monkeypatch, caps
             setting_layers.parse_extra_arg(f"{key}={bad}")
         assert SENTINEL not in str(caught.value), key
         capsys.readouterr()
+        output._noticed.clear()
         setting_layers.apply_env_overrides({}, {f"JS_{key}": bad})
         warned = capsys.readouterr().err
         assert warned and SENTINEL not in warned, key

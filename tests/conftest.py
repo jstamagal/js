@@ -25,6 +25,7 @@ from js import (
     model_metadata,
     observer,
     opencode_go_prices,
+    output,
     paths,
     supervisor,
 )
@@ -127,6 +128,7 @@ def isolated_user_profile(monkeypatch, tmp_path):
     # override behind for the next test on its worker; each test starts on
     # the store under this HOME.
     monkeypatch.setattr(logins, "_CONFIG_DIR_OVERRIDE", None)
+    monkeypatch.setattr(output, "_noticed", set())
     monkeypatch.setattr(paths, "_HOME", None)
     monkeypatch.setattr(paths, "_ISOLATE", None)
     # A command line one test ran must not shape the next test's settings.

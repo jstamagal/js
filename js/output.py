@@ -162,18 +162,23 @@ def notice(message: Any, /, *, stderr: bool = True, flush: bool = True, **fields
     emit(event("notice", message=message, fields=fields, stderr=stderr, flush=flush))
 
 
-_failed_places: set[str] = set()
-_failed_places_lock = threading.Lock()
+_noticed: set[str] = set()
+_noticed_lock = threading.Lock()
+
+
+def notice_once(what: str, message: Any, /, **fields: Any) -> None:
+    """`notice` the first time this process has ``what`` to tell; later times
+    stay quiet."""
+    with _noticed_lock:
+        if what in _noticed:
+            return
+        _noticed.add(what)
+    notice(message, **fields)
 
 
 def failed_once(where: str, exc: BaseException) -> None:
-    """Report ``exc`` the first time ``where`` fails in this process; later
-    failures there stay quiet."""
-    with _failed_places_lock:
-        if where in _failed_places:
-            return
-        _failed_places.add(where)
-    notice(msgs.FAILED_WARN, error=f"{where}: {type(exc).__name__}: {exc}")
+    """Report ``exc`` the first time ``where`` fails in this process."""
+    notice_once(where, msgs.FAILED_WARN, error=f"{where}: {type(exc).__name__}: {exc}")
 
 
 class _Unbroken:

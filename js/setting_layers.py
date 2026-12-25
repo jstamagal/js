@@ -98,7 +98,7 @@ def apply_env_overrides(settings: dict, env: Mapping[str, str] | None = None) ->
             endpoint = endpoint_uri.from_env(source, settings={**settings, **{
                 key: value for key, value in values.items() if key == "ENDPOINT_DEFAULT_KEY"}})
         except endpoint_uri.EndpointSpecError as exc:
-            output.notice(msgs.ENV_SETTING_IGNORED, name="JS_BASE_URL", error=exc)
+            output.notice_once(f"JS_BASE_URL: {exc}", msgs.ENV_SETTING_IGNORED, name="JS_BASE_URL", error=exc)
         else:
             values |= {"MODEL": endpoint.model, "PROVIDER": endpoint.provider_id,
                        "BASE_URL": endpoint.base_url, "API_KEY": endpoint.api_key}
@@ -141,7 +141,7 @@ def env_value(spec: SettingSpec, env: Mapping[str, str], missing: Any = None, *,
             # garbage in the env: skip rather than clobber a working value,
             # but say so — a silently dropped JS_BASE_URL costs an evening
             if warn:
-                output.notice(msgs.ENV_SETTING_IGNORED, name=name, error=error)
+                output.notice_once(f"{name}: {error}", msgs.ENV_SETTING_IGNORED, name=name, error=error)
             continue
         return value
     return missing
