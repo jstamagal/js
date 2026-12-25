@@ -570,7 +570,8 @@ class _Follower:
         from .toolkit.task_jobs import CURRENT_WORKER
 
         if not label and CURRENT_WORKER.get() is None:
-            self.server._replied(prompt_tokens + tokens)
+            # The call is charged right after this event, and the reply tells what the chat cost with it.
+            asyncio.get_running_loop().call_soon(self.server._replied, prompt_tokens + tokens)
 
     def _on_notice(self, *, message, fields, **_) -> None:
         """A compaction of the chat, a subagent's aside, begins, ends or is skipped."""
