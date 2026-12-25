@@ -933,6 +933,7 @@ class Turns:
         except asyncio.CancelledError:
             await repl_state.emit_repl_event(state, telemetry, "cancel", reason="cancelled")
             if answered:  # it was compacting
+                console.emit_event(telemetry, "turn_rule")
                 raise
             # With js ending there is no input line to give it back to: it stays in the chat.
             if (state.running and (self._goes_back or not typed)
