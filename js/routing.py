@@ -210,12 +210,7 @@ def unconfigured_model_message(model: str) -> str:
 
 
 def _saved_login(provider_id: str | None):
-    """Return the saved Login for ``provider_id`` (normalized), or None.
-
-    A missing, unreadable or malformed login store reads as no logins
-    (``logins.load_logins``), so it means no login-driven override or
-    credential fill.
-    """
+    """The saved login ``provider_id`` names, with the key its link reads, or None."""
     return _logins.load_logins().get(providers.normalize_provider_id(provider_id)) if provider_id else None
 
 

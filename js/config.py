@@ -627,16 +627,6 @@ def from_env(
     ``sessions_dir`` (default: the project's directory), where a session name
     is also looked for first. ``inherit_session`` uses ``JS_SESSION`` when no
     session argument is supplied.
-
-    Provider/model resolution is centralized here:
-
-    - `JS_MODEL=known-provider/model` selects that provider and strips only the
-      known provider prefix when no explicit provider is configured, or when the
-      prefix names the same configured provider.
-    - Unknown slashy model ids pass through unchanged.
-    - `JS_PROVIDER`, `JS_BASE_URL`, and `JS_API_KEY` are the override knobs.
-    - Provider-specific env vars are scanned so a fresh shell with
-      `DEEPSEEK_API_KEY` works without `js auth login`.
     """
     env = os.environ
     project_dir = (cwd or Path.cwd()).resolve(strict=False)
