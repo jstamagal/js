@@ -238,28 +238,17 @@ def no_main_model(main_model, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def no_unsaved_surface():
-    """Each test starts as a new process does: no unsaved (-n) session's tool
-    surface or tool list held from an earlier test."""
-    from js import turn_surface
-
-    turn_surface.forget_unsaved()
-    yield
-    turn_surface.forget_unsaved()
-
-
-@pytest.fixture(autouse=True)
 def stock_context_as_it_was():
     """Each test ends with the main agent's stock context as it found it: a
     turn run with no context of its own (`runtime.run_turn_async`) leaves its
     config, tool surface and counts on it, which the next test's REPL, on the
-    same context, would take as its own. The read ledger is filled in place,
-    so each test gets one of its own."""
+    same context, would take as its own. The read ledger and the unsaved
+    surfaces are filled in place, so each test gets its own."""
     from js import toolkit
 
     context = toolkit.STOCK_CONTEXT
     saved = dict(vars(context))
-    context.reads = type(context.reads)()
+    context.reads, context.unsaved_surfaces = type(context.reads)(), {}
     yield
     vars(context).clear()
     vars(context).update(saved)

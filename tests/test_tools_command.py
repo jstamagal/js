@@ -515,7 +515,7 @@ def test_an_mcp_tool_added_for_the_session_comes_back_on_resume(mcp_chat):
     fresh = host()
     resumed = build_default_registry().select(AGENT_TOOLS, warn=False).lazy_surface(
         runtime.T.STOCK_CONTEXT.cwd, mcp_host=fresh)
-    journal = SurfaceJournal(mcp_chat.cfg.session_file, agent_id=mcp_chat.cfg.agent_id, registry=resumed)
+    journal = SurfaceJournal(mcp_chat.cfg.session_file, {}, agent_id=mcp_chat.cfg.agent_id, registry=resumed)
     asyncio.run(journal.restore())
     assert "ptyd__term_start" in {tool.name for tool in resumed.tools}
     asyncio.run(fresh.close())

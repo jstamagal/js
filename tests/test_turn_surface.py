@@ -72,9 +72,12 @@ class _Registry:
     def snapshot(self):
         return self.state
 
+    def adopt_published(self, specs):
+        pass
 
-def _journal(path, registry, tmp_path, agent="agent"):
-    return SurfaceJournal(path, agent_id=agent, registry=registry)
+
+def _journal(path, registry, tmp_path, agent="agent", unsaved=None):
+    return SurfaceJournal(path, {} if unsaved is None else unsaved, agent_id=agent, registry=registry)
 
 
 def _scope(tmp_path):
@@ -136,6 +139,7 @@ def test_a_devnull_session_is_never_read_or_written(tmp_path, monkeypatch):
     touched = []
     monkeypatch.setattr(memory, "load_tool_surface", lambda path: touched.append(("load", path)))
     monkeypatch.setattr(memory, "append_tool_surface", lambda path, state: touched.append(("append", path)))
+    monkeypatch.setattr(memory, "load_tool_list", lambda path, scope: touched.append(("load", path)))
     registry = _Registry({"ids": [], "mcp_sources": []})
     journal = _journal(Path(os.devnull), registry, tmp_path)
     asyncio.run(journal.restore())
@@ -144,28 +148,22 @@ def test_a_devnull_session_is_never_read_or_written(tmp_path, monkeypatch):
     assert registry.restored == []
 
 
-def test_an_unsaved_session_keeps_its_surface_in_the_process_until_a_reset(tmp_path):
-    """`js -n`: the `/tools` change and the loads last from turn to turn."""
-    from js import turn_surface
-
-    turn_surface.forget_unsaved()
+def test_an_unsaved_session_keeps_its_surface_from_turn_to_turn(tmp_path):
+    """`js -n`: the `/tools` change and the loads are the session's own, on its context."""
+    context = ToolContext(cwd=tmp_path)
     first = _Registry({"ids": [], "mcp_sources": []})
-    journal = _journal(Path(os.devnull), first, tmp_path)
+    journal = _journal(Path(os.devnull), first, tmp_path, unsaved=context.unsaved_surfaces)
     asyncio.run(journal.restore())
     journal.on_change({"ids": ["native:shell"], "mcp_sources": []})
     journal.record_operator({"add": [], "lazy": ["ptyd__term_start"], "remove": []})
 
     later = _Registry({"ids": [], "mcp_sources": []})
-    asyncio.run(_journal(Path(os.devnull), later, tmp_path).restore())
+    asyncio.run(_journal(Path(os.devnull), later, tmp_path, unsaved=context.unsaved_surfaces).restore())
     [restored] = later.restored
     assert restored["ids"] == ["native:shell"]
     assert restored["operator"] == {"add": [], "lazy": ["ptyd__term_start"], "remove": []}
-    # Another agent's surface is its own.
-    elsewhere = _Registry({"ids": [], "mcp_sources": []})
-    asyncio.run(_journal(Path(os.devnull), elsewhere, tmp_path, agent="other").restore())
-    assert elsewhere.restored == []
-
-    turn_surface.forget_unsaved()
-    after_reset = _Registry({"ids": [], "mcp_sources": []})
-    asyncio.run(_journal(Path(os.devnull), after_reset, tmp_path).restore())
-    assert after_reset.restored == []
+    # Another agent's surface is its own, and so is another session's of the same agent (two subagents of one task call).
+    for agent, unsaved in (("other", context.unsaved_surfaces), ("agent", ToolContext(cwd=tmp_path).unsaved_surfaces)):
+        elsewhere = _Registry({"ids": [], "mcp_sources": []})
+        asyncio.run(_journal(Path(os.devnull), elsewhere, tmp_path, agent=agent, unsaved=unsaved).restore())
+        assert elsewhere.restored == []

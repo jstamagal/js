@@ -528,6 +528,8 @@ class ToolContext(_turn_settings.ContextSettings):
     # Names this context as the owner of the background tasks it starts; only
     # the owner can poll, wait on or kill them.
     task_owner: str = field(default_factory=lambda: secrets.token_hex(8), repr=False)
+    # By agent, the tools an unsaved (-n) session loaded and the list it sends (js.turn_surface).
+    unsaved_surfaces: dict[str, dict] = field(default_factory=dict, repr=False)
     tasks: OwnedTasks = field(default_factory=OwnedTasks, repr=False, compare=False, kw_only=True)
     # The subagent (`task_jobs.Worker`) whose turns run on this context; the
     # tasks they start hang under it in the tree. None on the main agent.
