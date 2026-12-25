@@ -131,7 +131,8 @@ class Entry:
 
 @dataclass(frozen=True)
 class Pick:
-    """Where a role led: the ``entry`` a route runs on as written ("": none),
+    """Where a role led ("": a model that is none, with an agent.yaml's
+    `fallback:` behind it): the ``entry`` a route runs on as written ("": none),
     the role's effort, and each entry before it with why it was passed over.
     With ``short``, a short name no login has a model for: ``role`` is the
     name, and ``passed`` the logins whose list js could not read."""
@@ -151,7 +152,8 @@ class Pick:
                     else msgs.SHORT_NAME_NO_LOGIN)
             return said.said(name=self.role, families=" or ".join(SHORT_NAMES[self.role]), unread=self.passed_over())
         if self.passed:
-            return (msgs.ROLE_NOTHING_HERE if here else msgs.ROLE_NO_LOGIN).said(role=self.role, passed=self.passed_over())
+            return (msgs.ROLE_NOTHING_HERE if here else msgs.ROLE_NO_LOGIN).said(
+                role=self.role or self.passed[0][0], passed=self.passed_over())
         if self.role != DEFAULT:
             return msgs.ROLE_NOT_SET.said(role=self.role)
         return (msgs.MODEL_NOT_PICKED if here else msgs.MODEL_NOT_SET).said()

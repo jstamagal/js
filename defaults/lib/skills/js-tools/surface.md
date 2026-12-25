@@ -11,7 +11,7 @@ Code: `js/toolkit/policy.py` (grammar, tags, bans), `js/toolkit/registry.py` (`T
 
 agent.yaml sits beside the agent's prompt files: `defaults/etc/agents/<name>/`, `~/.js/etc/agents/<name>/` or `<project>/.js/etc/agents/<name>/`. The nearest layer's directory of a name replaces the lower ones **whole**. A project copy without an `agent.yaml` therefore has no tools and no model, and nothing is merged.
 
-The allowed keys are `description`, `kind`, `model`, `secondary_model`, `reasoning`, `max_tokens`, `sampling`, `tools`, `models`, `aliases`, `subagents`, `snippets` and `read_only`. Any other key is a hard error.
+The allowed keys are `description`, `kind`, `model`, `fallback`, `reasoning`, `max_tokens`, `sampling`, `tools`, `models`, `aliases`, `subagents`, `snippets` and `read_only`. Any other key is a hard error.
 
 ```yaml
 model: cpa/claude-opus-5-6

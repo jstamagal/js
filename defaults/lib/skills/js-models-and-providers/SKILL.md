@@ -86,7 +86,8 @@ until the user fills it (`js --login`, Roles). A fresh home says
 - An entry is `provider/model` or a family from a version up: the newest one the cached lists have.
 - The next entry is used when the one before has no login, and when its request fails for good: at
   once for an error no retry cures, else after `RETRY_COUNT_MAX`. One line says so, and the role
-  stays there for the rest of the run. A plain `provider/model` has no fallback.
+  stays there for the rest of the run. A plain `provider/model` has
+  no fallback but the `fallback:` of the agent.yaml it runs for.
 - js asks for `default`, `tiny` (titles; else `smol`; else no title), `commit`, and `look`, `do`,
   `check`, `custom` (subagents; unset: the parent's model). A list as a role's value is refused.
 - `js --verify` names each entry nothing here can run.

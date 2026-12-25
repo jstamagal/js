@@ -610,7 +610,7 @@ The assembled system prompt is run through inline-directive expansion
 Agent manifests are an `agent.yaml` beside the prompt files: `tools:`
 entries (`NAME` or `NAME:modifier`), and optional `description:` (one line on
 what job the agent suits, listed by `--list-agents` and the `task` tool),
-`kind:`, `model:`, `secondary_model:`,
+`kind:`, `model:`, `fallback:` (what the agent goes on with when its model fails),
 `models:`, `reasoning:`, `sampling:`, `max_tokens:` and `aliases:`. Tags used by `tools:` live in
 `~/.js/tools.yaml`. See [tool-system.md](tool-system.md).
 

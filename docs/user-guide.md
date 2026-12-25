@@ -1726,8 +1726,8 @@ apply) with the scaffold `agent.yaml` and an empty `01-prompt.md`, so `js -a NAM
 right away runs with the scaffold's tools and no prompt. Flags set agent.yaml
 keys over the scaffold's: `-t` the tools, replacing the scaffold's list, in
 agent.yaml's grammar on one line, entries separated by commas or spaces
-(`-t "*:ban, shell, edit:lazy, tag:web"`; a bare name is `:eager`), `-m` the model, `--secondary-model`,
-`-r` the reasoning effort, and `--max-tokens` the output cap. `--kind KIND`
+(`-t "*:ban, shell, edit:lazy, tag:web"`; a bare name is `:eager`), `-m` the model, `--fallback`
+what the agent goes on with when that fails (again for the next one), `-r` the reasoning effort, and `--max-tokens` the output cap. `--kind KIND`
 and `--description TEXT` set the kind and description. `-p TEXT` supplies the
 prompt. `-j JSON` takes the
 whole order as one object instead of the flags: `agent` the name (or give NAME),

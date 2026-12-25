@@ -1284,12 +1284,13 @@ AGENTS_NEW_OPT_TOOLS = Message("The agent.yaml tools, replacing the scaffold's, 
                                "NAME:eager, NAME:lazy, NAME:ban, a bare NAME meaning NAME:eager, globs and "
                                "tag:NAME, separated by commas or spaces, e.g. -t \"*:ban, shell, edit:lazy\".")
 AGENTS_NEW_OPT_MODEL = Message("The agent.yaml model.")
-AGENTS_NEW_OPT_SECONDARY_MODEL = Message("The agent.yaml secondary_model.")
+AGENTS_NEW_OPT_FALLBACK = Message("The agent.yaml fallback: the model the agent goes on with when its model fails for "
+                                  "good. Given again, the next one after it.")
 AGENTS_NEW_OPT_REASONING = Message("The agent.yaml reasoning effort.")
 AGENTS_NEW_OPT_MAX_TOKENS = Message("The agent.yaml max_tokens, the per-call output cap.")
 AGENTS_NEW_OPT_PROMPT = Message("The text of 01-prompt.md; without it the file is empty.")
 AGENTS_NEW_OPT_JSON = Message("The whole order as one JSON object: agent (the name), prompt, and any agent.yaml "
-                              "key (tools, model, secondary_model, reasoning, max_tokens, sampling, models, "
+                              "key (tools, model, fallback, reasoning, max_tokens, sampling, models, "
                               "aliases). tools is a list of entries as in agent.yaml, e.g. [\"*:ban\", \"shell\", "
                               "\"fetch:lazy\"]. Goes alone, without the other flags.")
 AGENTS_NEW_NAME_MISSING = Message("the agent needs a NAME, or an agent key in the -j object")
@@ -3063,6 +3064,8 @@ AGENT_MANIFEST_FRONTMATTER_IN_MUST_BE_A_MAPPING = "frontmatter in {path} must be
 AGENT_MANIFEST_REASONING_IN_MUST_BE_A_STRING = "reasoning in {path} must be a string"
 
 AGENT_MANIFEST_REASONING_IN = "reasoning in {path}: {error}"
+
+AGENT_MANIFEST_FALLBACK_MUST_BE_MODELS = "fallback in {path} must be a model or a list of models"
 
 AGENT_MANIFEST_MAX_TOKENS_IN_MUST_BE_AN_INTEGER = "max_tokens in {path} must be an integer"
 

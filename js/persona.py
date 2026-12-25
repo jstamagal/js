@@ -44,7 +44,7 @@ class PromptSpec:
     tool_selectors: tuple[str, ...]
     sampling: dict[str, Any] = field(default_factory=dict)
     model: str = ""
-    secondary_model: str = ""  # Parsed from agent.yaml; nothing in js reads it.
+    fallback: tuple[str, ...] = ()  # what takes over from the agent's model, in order
     reasoning_effort: str | None = None  # child thinking default; None inherits parent/provider default
     max_output_tokens: int | None = None  # agent-default per-call cap from agent.yaml; None = provider/metadata default
     # `system` is sent to the model; `source` is the same text before directives expand.
@@ -132,7 +132,7 @@ def _load_exchanges(md_files: list[Path]) -> tuple[AgentExchange, ...]:
     return tuple(AgentExchange(number, **numbered[number]) for number in sorted(numbered))
 
 
-_MANIFEST_KEYS = ("description", "kind", "model", "secondary_model", "reasoning", "max_tokens", "sampling", "tools",
+_MANIFEST_KEYS = ("description", "kind", "model", "fallback", "reasoning", "max_tokens", "sampling", "tools",
                   "models", "aliases", "subagents", "snippets", "read_only")
 _MIGRATE_HINT = msgs.AGENT_MANIFEST_MIGRATION_HINT.format()
 
@@ -238,6 +238,13 @@ def _coerce_model(raw: Any) -> str:
     return "" if model.lower() == model_profiles.INHERIT else model
 
 
+def _coerce_fallback(path: Path, raw: Any) -> tuple[str, ...]:
+    models = [raw] if isinstance(raw, str) and raw else raw or []
+    if not isinstance(models, list) or any(not isinstance(model, str) or not model.strip() for model in models):
+        raise ValueError(msgs.AGENT_MANIFEST_FALLBACK_MUST_BE_MODELS.format(path=path))
+    return tuple(model.strip() for model in models)
+
+
 def _coerce_max_tokens(path: Path, raw: Any) -> int | None:
     """Per-call output cap from a manifest/frontmatter. <= 0 (e.g. -1) means
     uncapped — fall back to the provider/metadata default (None)."""
@@ -322,7 +329,7 @@ def manifest_spec(manifest: dict[str, Any], manifest_path: Path) -> PromptSpec:
         tool_aliases=_coerce_tool_aliases(manifest_path, manifest.get("aliases")),
         sampling=model_profiles.coerce_sampling(manifest_path, manifest.get("sampling")),
         model=_coerce_model(manifest.get("model")),
-        secondary_model=str(manifest.get("secondary_model") or "").strip(),
+        fallback=_coerce_fallback(manifest_path, manifest.get("fallback")),
         reasoning_effort=model_profiles.coerce_reasoning_effort(manifest_path, manifest.get("reasoning")),
         max_output_tokens=_coerce_max_tokens(manifest_path, manifest.get("max_tokens")),
         models=model_profiles.parse_profiles(manifest.get("models"), f"{manifest_path} models"),
@@ -380,6 +387,11 @@ def agent_ask(cfg, prompt_spec, model: str | None, *, config_pins: bool = True) 
     if model is not None or not prompt_spec.model or pinned:
         return None
     return routing.Ask(f"{routing.AGENT} {cfg.agent_id}", model=prompt_spec.model)
+
+
+def fallback_ask(prompt_spec, agent: str) -> routing.Ask | None:
+    """agent.yaml's `fallback:`, behind whatever model was asked for before it."""
+    return routing.Ask(f"{routing.AGENT} {agent}", fallback=prompt_spec.fallback) if prompt_spec.fallback else None
 
 
 def load_configured_prompt_spec(cfg, *, expand: bool = True) -> PromptSpec:

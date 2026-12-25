@@ -306,9 +306,10 @@ layers: above jsrc, below agent.yaml, env and flags.
 
 ## 6. Agents and subagents choosing models
 
-- **agent.yaml keys** (`persona._MANIFEST_KEYS`): `model`, `secondary_model`, `reasoning`, `max_tokens`, `sampling`, `tools`, `models`, `aliases`, `subagents`, `snippets`, `read_only`.
+- **agent.yaml keys** (`persona._MANIFEST_KEYS`): `model`, `fallback`, `reasoning`, `max_tokens`, `sampling`, `tools`, `models`, `aliases`, `subagents`, `snippets`, `read_only`.
   - `model: cpa/claude-opus-5-6` routes with `prefix_overrides_provider` (unless a provider was pinned explicitly).
   - It applies only when no model was given for this run and the operator pinned none: `-m`, a `JS_*` env var and `--extra` always pin; a jsrc `MODEL` pins for the main agent.
+  - `fallback:`, one model or a list, takes over when the agent's model fails for good, as a role's does (`Ask.fallback`): after the entries of the role `model:` names, and without `model:` behind whatever model the agent gets, but not behind one named for the run.
   - `model: inherit` or `reasoning: inherit` is the same as leaving the key out.
   - An unquoted `reasoning: off` (YAML false) is read as `off`.
   - Any word valid for `EFFORT` works, so **yes, an agent can set reasoning**.

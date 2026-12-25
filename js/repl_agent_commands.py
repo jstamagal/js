@@ -106,9 +106,10 @@ async def connect_eager_mcp(state: ReplState, cfg: Config) -> None:
 
 def _settled_as(state: ReplState, cfg: Config, agent: str) -> run_assembly.SettledRun:
     """The main chat settled as ``agent``'s, as `run_assembly.settle_for` does
-    for one reopened with --agent: it stays on its model (`Resume.stamp`) and
-    effort. With nothing in it yet, on the model the run or the user named,
-    else on ``agent``'s own, as a fresh one."""
+    for one reopened with --agent: it stays on its effort and its model
+    (`Resume.stamp`), with ``agent``'s fallback behind that. With nothing in it
+    yet, on the model the run or the user named, else on ``agent``'s own, as a
+    fresh one."""
     if cli_options.current().chat:
         cli_options.restore_chat(agent)
     now = state.config_for_turn(cfg)
@@ -119,9 +120,13 @@ def _settled_as(state: ReplState, cfg: Config, agent: str) -> run_assembly.Settl
                 or any(ask.model or ask.provider_id or ask.base_url for ask in state.typed)):
             given = (replace(given[0], roles=now.asks[0].roles), *given[1:])
             stamp, now = None, config.apply_route(now, routing.resolve(given), asks=given)
+    ask = None
+    if stamp is not None and (stamp.get("fallback") or "fallback" not in stamp and run_assembly.load_spec(
+            run_assembly.as_agent(now, agent)).fallback):
+        ask, now = run_assembly.stamped_ask(stamp), replace(now, asks=state.loaded(cfg))
     now = login_defaults.for_turn(run_assembly.as_agent(replace(now, layer_agent={}, layer_agent_default={}), agent))
     return run_assembly.settle_for(run_assembly.REPL, now, resumed=run_assembly.Resume(
-        stamp=stamp, layer={"EFFORT": effort} if effort else {}, left=cfg.agent_id))
+        stamp=stamp, ask=ask, layer={"EFFORT": effort} if effort else {}, left=cfg.agent_id))
 
 
 async def go_on_as(state: ReplState, agent: str) -> str | None:
@@ -143,7 +148,7 @@ async def go_on_as(state: ReplState, agent: str) -> str | None:
             break
     spec, resumed = settled.prompt_spec, settled.resume
     now = run_assembly.as_agent(cfg, agent)
-    if resumed.stamp is None:
+    if resumed.stamp is None or resumed.ask is not None:
         asks = settled.config.asks
         now, state.asked = config.apply_route(now, routing.resolve(asks), asks=asks), None
     was = state.settings.get("EFFORT")
