@@ -24,7 +24,9 @@ def main(argv: list[str] | None = None) -> int:
         from . import command_line
 
         command_line.parser().parse_args(given)
-    from . import cli, loading
+    from . import loading
 
     loading.start()
+    from . import cli
+
     return cli.main(argv)

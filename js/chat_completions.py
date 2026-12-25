@@ -18,7 +18,6 @@ import ssl
 import sys
 from collections.abc import AsyncGenerator, AsyncIterator, Sequence
 from contextlib import suppress
-from importlib.metadata import version
 from typing import Any
 
 import ai
@@ -33,7 +32,7 @@ from ai.providers.openai.protocol import (
     _tools_to_openai,
 )
 
-from . import history_record
+from . import history_record, lazy
 from .history_record import JS_METADATA_KEY, valid_reasoning_blocks
 
 BASE_URL = "https://api.openai.com/v1"
@@ -127,7 +126,7 @@ def _sdk_headers() -> tuple[dict[str, str], dict[str, str], dict[str, str]]:
         system = next((name for name in ("FreeBSD", "OpenBSD") if sys.platform.startswith(name.lower())), "Unknown")
     machine = os.uname().machine.lower() if hasattr(os, "uname") else os.environ.get("PROCESSOR_ARCHITECTURE", "").lower()
     arch = {"arm64": "arm64", "aarch64": "arm64", "arm": "arm", "x86_64": "x64", "amd64": "other:amd64"}.get(machine)
-    sdk = version("openai")
+    sdk = lazy.version("openai")
     return {
         "Accept": "application/json",
         "Content-Type": "application/json",
