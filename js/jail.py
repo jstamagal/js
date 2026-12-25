@@ -824,7 +824,8 @@ class Jail:
     unhidden: tuple[str, ...] = ()
     # What a `JAIL_HIDE` entry named when it was a link in DIR (`_linked_hides`).
     linked: tuple[str, ...] = ()
-    guard_file: str = ""                # `_SOCKET_GUARD` compiled; `js.jailed_git` runs none
+    # What js's interpreter runs `_SOCKET_GUARD` from: `enter` puts it in a file, compiled once for all commands.
+    guard_program: tuple[str, ...] = ("-c", _SOCKET_GUARD)
     # The first process of the jail's pid namespace, and that namespace with the
     # user namespace it is in, open (`hold`). Without one each command has
     # the host's processes around it.
@@ -1088,7 +1089,7 @@ class Jail:
             script += f" 8</proc/{self.init}/ns/user 9</proc/{self.init}/ns/pid"
         prefix = ["/bin/sh", "-c", script, "sh"] if script != 'exec "$@"' else []
         deny, allow = ([], []) if read_only else self._socket_paths(layout, extra_rw)
-        guard = [sys.executable, "-I", "-S", self.guard_file, *(["--tty"] if tty else []),
+        guard = [sys.executable, "-I", "-S", *self.guard_program, *(["--tty"] if tty else []),
                  *deny, "--allow", *allow]
         return [*prefix, *out, "--", *guard, "--", *argv]
 
@@ -1650,7 +1651,7 @@ def enter(directory: Path | str, *, setting: object = (), hide: object = None,
     jail.js_tmp.mkdir()
     guard = private / "guard.pyc"
     guard.write_bytes(MAGIC_NUMBER + bytes(12) + marshal.dumps(compile(_SOCKET_GUARD, "guard", "exec")))
-    jail.guard_file = str(guard)
+    jail.guard_program = (str(guard),)
     jail.guard()
     failure = jail.hold(setting=setting, hide=hide)
     if failure is not None:

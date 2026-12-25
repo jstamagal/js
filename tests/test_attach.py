@@ -5,6 +5,7 @@ import base64
 import io
 import json
 import queue
+import shutil
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import AsyncMock
@@ -763,7 +764,7 @@ def test_view_opens_the_answer_n_back_in_the_editor_with_the_screen_suspended(mo
                 await enter(line)
                 argv, file, text, current, suspended = await asyncio.to_thread(calls.get, timeout=WAIT_TIMEOUT)
                 assert current and suspended
-                assert argv == ["sh", "two words"]
+                assert argv == [shutil.which("sh"), "two words"]
                 assert file.parent == paths.tmp_dir() and file.suffix == ".md"
                 assert text == expected
                 await until(lambda: not file.exists() and not app._running_in_terminal,

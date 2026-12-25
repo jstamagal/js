@@ -1344,7 +1344,7 @@ def test_every_daemon_socket_of_this_host_is_denied_to_the_jail(jailed):
         pytest.skip("no daemon socket on this host")
 
     argv = jail.wrap(["true"], jailed, cwd=jailed.cwd, env=dict(os.environ))
-    guard = argv.index(jail.active().guard_file)
+    guard = argv.index(*jail.active().guard_program)
     denied = set(argv[guard + 1:argv.index("--allow", guard)])
 
     assert present <= denied
