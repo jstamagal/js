@@ -102,14 +102,11 @@ def key_bytes(name: str) -> str:
 def surface() -> dict:
     """What the REPL can do, read from the js the runner imported (the js
     under test: run.py puts its checkout first on sys.path)."""
-    from js import fset, keys, repl_window_commands, setting_choices, settings
+    from js import fset, keys, repl_commands, repl_window_commands, setting_choices, settings
 
-    commands = jsapi.repl_commands()
+    commands = repl_commands.COMMANDS
     out = {"actions": [{"name": a.name, "context": a.context, "keys": [list(k) for k in a.keys]} for a in keys.ACTIONS],
            "commands": {verb: c.usage for verb, c in commands.items()},
-           # What /NAME --help and most of /NAME hand to `js NAME`.
-           "shell_commands": [verb for verb, c in commands.items() if getattr(c, "in_shell", False)],
-           "help_ends": {} if jsapi.commands_were_flags() else {verb: jsapi.help_page(verb).split()[-1] for verb in commands},
            "completions": {verb: c.complete for verb, c in commands.items() if c.complete},
            "window_ops": {op: (o.arg or "") for op, o in repl_window_commands.OPS.items()},
            "themes": fset.themes(), "fset": {}, "settings": {}}
@@ -502,20 +499,6 @@ def shows_to(end: str, needle: str) -> Callable:
     return holds
 
 
-def help_page(sf: dict, verb: str) -> Callable:
-    """The page of ``verb`` is drawn to its last word: below the line's marker,
-    or on a screen it has filled, the marker scrolled away."""
-    usage = f"js {verb}" if verb in sf["shell_commands"] else f"/{verb}"
-
-    def holds(screen: Screen, before: Snapshot) -> bool:
-        rows = transcript(screen.lines)
-        marker = max((n for n, row in enumerate(rows) if "zz-jsmark-" in row), default=-1)
-        below = [row for row in rows[marker + 1:] if row.strip(" ─")]
-        return bool(below) and below[-1].split()[-1] == sf["help_ends"][verb] and (
-            marker < 0 or any(usage in row for row in below))
-    return holds
-
-
 def input_is(text: str) -> Callable:
     return lambda screen, before: input_text(screen) == text
 
@@ -854,12 +837,11 @@ def _interrupted(s: Session) -> None:
 def help_cases(sf: dict) -> list[ReplCase]:
     out = [L("help", "commands", "/help", shows("/" + list(sf["commands"].values())[-1].split()[0])),
            L("help", "window", "/help window", output_changed(), covers={"command": ["help"]})]
-    # /help VERB prints the command's page; up to 9d9fe389 the whole command list, with the verb's line in it.
+    # /help VERB prints the command list (help has no page per command): the verb's line is in it.
     # /help set and /help fset are topics that take a NAME: bare, they say so. /help window lists the window keys.
     for verb, usage in sf["commands"].items():
-        listed = help_page(sf, verb) if sf["help_ends"] else shows_to("@path/to/file", "/" + usage.split()[0])
-        drawn = {"set": shows("/help set NAME"), "fset": shows("/help fset NAME"), "window": shows("/window"),
-                 "on": shows("/on") if sf["help_ends"] else listed}.get(verb, listed)
+        listed = shows_to("@path/to/file", "/" + usage.split()[0])
+        drawn = {"set": shows("/help set NAME"), "fset": shows("/help fset NAME"), "window": shows("/window")}.get(verb, listed)
         out.append(L("help", f"command-{slug(verb)}", f"/help {verb}", drawn,
                      samples=ENTRY_SAMPLES, covers={"help_command": [verb]}))
     for key, info in sf["settings"].items():
@@ -903,7 +885,7 @@ def command_cases(sf: dict) -> list[ReplCase]:
         out.append(L("fset-and-themes", f"code-style-{slug(style)}", f"/fset CODE_STYLE {style}",
                      shows(f"CODE_STYLE: {style}")))
     out += [
-        L("session-commands", "session", "/sessions search" if "sessions" in sf["commands"] else "/session", c,
+        L("session-commands", "session", "/session", c,
           covers={"command": ["session"]}, reset=_escape),
         L("session-commands", "name", "/name jsmark-named-chat", c, covers={"command": ["name"]}),
         L("session-commands", "stats", "/stats", c, covers={"command": ["stats"]}),
@@ -911,8 +893,6 @@ def command_cases(sf: dict) -> list[ReplCase]:
         *([ReplCase("session-commands", "view", lambda s: _viewed(s, viewed), covers={"command": ["view"]},
                     reset=lambda s: viewed.unlink(missing_ok=True))] if "view" in sf["commands"] else []),
         L("session-commands", "new-chat", "/new", c, covers={"command": ["new"]}, conditions=("idle", "hammered")),
-        *([L("session-commands", "sessions", "/sessions", c, covers={"command": ["sessions"]}, reset=_escape)]
-          if "sessions" in sf["commands"] else []),
         ReplCase("compaction", "compact", lambda s: (_chatted(s), s.line("/compact", c))[1],
                  covers={"command": ["compact"]}, samples=2),
         ReplCase("compaction", "compact-focus", lambda s: (_chatted(s), s.line("/compact keep the decisions", c))[1],
@@ -929,11 +909,9 @@ def command_cases(sf: dict) -> list[ReplCase]:
           reset=_escape),
         L("job-commands", "jobs", "/jobs", c, covers={"command": ["jobs"]}),
         L("job-commands", "cancel", "/cancel", c, covers={"command": ["cancel"]}),
-        L("job-commands", "agents", "/agents" if "TOOLS_DISPLAY" in sf["settings"] else "/jobs open",
+        L("job-commands", "agents", "/agents",
           lambda sc, b: agents_open(sc), covers={"command": ["agents"]},
           reset=_close_agents),
-        *(L("job-commands", f"shell-{verb}", f"/{verb} --help", help_page(sf, verb), covers={"command": [verb]})
-          for verb in sf["shell_commands"]),
         L("shell-commands", "cd", f"/cd {sf['files']}", c, covers={"command": ["cd"]}),
         L("shell-commands", "jail-add", f"/jail add {sf['files']}/text-1k.txt", c, covers={"command": ["jail"]}),
         L("shell-commands", "jail-drop", f"/jail drop {sf['files']}/text-1k.txt", c),
@@ -1225,7 +1203,6 @@ def looks(setting: str) -> list[tuple[int | str, str]]:
 def screen_cases(sf: dict) -> list[ReplCase]:
     c = output_changed()
     files = sf["files"]
-    sessions = "/sessions search" if "sessions" in sf["commands"] else "/session"      # the picker
     calm, full = looks("TOOLS_DISPLAY")[jsapi.has_setting("TOOLS_DISPLAY")][1], looks("TOOLS_DISPLAY")[-1][1]
     actions = {action["name"] for action in sf["actions"]}
     out = fold_cases(sf) if "fold_toggle" in actions else [
@@ -1325,9 +1302,9 @@ def screen_cases(sf: dict) -> list[ReplCase]:
         ReplCase("status-bar", "idle-again", _idle_again),
         # a picker is timed to its first frame (c); a key for it waits until it has the screen
         # (`_picker`): under the hammer js opens it late, and a key sent before goes to the input line
-        ReplCase("pickers", "session-open", lambda s: s.line(sessions, c), reset=_escape),
-        ReplCase("pickers", "session-move", lambda s: (_picker(s, sessions), s.key("\x1b[B", c))[1], reset=_escape),
-        ReplCase("pickers", "session-close", lambda s: (_picker(s, sessions),
+        ReplCase("pickers", "session-open", lambda s: s.line("/session", c), reset=_escape),
+        ReplCase("pickers", "session-move", lambda s: (_picker(s, "/session"), s.key("\x1b[B", c))[1], reset=_escape),
+        ReplCase("pickers", "session-close", lambda s: (_picker(s, "/session"),
                                                         s.key("\x1b", lambda sc, b: at_prompt(sc)))[1]),
         ReplCase("pickers", "model-open", lambda s: s.line("/model", c), reset=_escape),
         ReplCase("pickers", "skill-open", lambda s: s.line("/skill", c), reset=_escape),

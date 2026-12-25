@@ -78,7 +78,7 @@ def main(argv: list[str]) -> int:
     args = p.parse_args(argv)
     if args.bare and args.agent is not None:
         p.error(msgs.BARE_WITH_AGENT.text())
-    cli.configure_isolate(args)
+    paths.configure_isolate(True if args.isolate else False if args.no_isolate else None)
     stdin_text = _stdin(args)
     # FILE names the file it does where js started, as -C DIR is entered after.
     args.files = [name if name == "-" else str(Path(name).expanduser().absolute()) for name in args.files]

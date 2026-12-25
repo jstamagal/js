@@ -312,7 +312,7 @@ class _Transcript:
     # (`js.memory` reads them): all but the rollbacks, compactions and events.
     first_start: dict | None = None
     marks: list[str] = field(default_factory=list)
-    # What the last start record says, as `js sessions --json` reports it, and
+    # What the last start record says, as `js session --json` reports it, and
     # how many turns the file holds, rolled back or not.
     start: dict | None = None
     user_records: int = 0

@@ -28,12 +28,12 @@ exact. Line numbers are left out on purpose because they drift.
 | REPL | `repl.Turns.advance` → supervisor job `Turns._start` → `Turns.run_turn` → `Conversation.turn` |
 | Subagent (`task`) | `toolkit/subagents.py` → `agent_messages.initialize` + `Conversation.turn`, awaited on the parent's loop |
 | Swarm member | `swarm_run` → `Conversation.turn` with `settled.turn_kwargs(...)` |
-| `js bench` | `bench.py` → `run_turn_async` / `agent_messages.initialize` |
+| `js --bench` | `bench.py` → `run_turn_async` / `agent_messages.initialize` |
 | ACP | `acp_agent` → `acp_turn.run_turn` (runs a js child process) |
 | Your Python | `Conversation(cfg, system, registry=...).ask(text)` or `run_turn_async` directly |
 
 `run_assembly.settle(cfg, ...)` produces the `SettledRun` that `-p`, the REPL,
-`js bench` and swarm start from. `SettledRun.turn_kwargs()` gives the
+`js --bench` and swarm start from. `SettledRun.turn_kwargs()` gives the
 `run_turn_async` keyword arguments: `tool_registry`, `sampling`, and
 `reasoning_effort_override` when an effort is named. The model and its route
 are the ones in `cfg`; to run a turn on another model, route the config first
@@ -68,7 +68,7 @@ async def run_turn_async(cfg, system, messages, telemetry,
 - `checkpoint`: `() -> None`, run with `asyncio.to_thread` after each batch.
 - `call_stats`: a list that gets one dict per model call (`ttft_s`, `stream_s`, `generation_s`,
   `output_tokens`, `prompt_tokens`, `cached_tokens`, `tok_per_s`,
-  `finish_reason`, `n_tool_calls`). `js bench` and `--stats-json` read it.
+  `finish_reason`, `n_tool_calls`). `js --bench` and `--stats-json` read it.
 - `_UNSET` vs `None` for effort / max output: `_UNSET` means "use cfg", and
   `None` means "send none".
 
@@ -283,6 +283,7 @@ the batch is drained before the cancellation goes up.
 REPL `Turns.run_turn` on CancelledError:
 - emits the `cancel` event
 - a turn that added nothing or only reasoning, and that nothing was typed after: the user message is discarded, its line goes back to the input (`Turns.take_back`), queued notes are re-queued, `turn_aborted` mark
+- the session is ending (`state.running` is false): the message stays, `turn_interrupted` mark, `memory.balance_orphaned_tool_calls`
 - else `conversation.note_interrupted`: `tool-stopped` as the result of each call without one, the `turn-interrupted` snippet as a user message; then "Interrupted · What should js do instead?" and a `turn_interrupted` mark
 
 The REPL's ^C and Esc handler (`Turns.interrupt`) cancels the running turn, or
@@ -307,7 +308,7 @@ leftover lines run as the next message.
 ## Threads and loops
 
 - One event loop per front end. `-p` holds one `owning_loop.owned_loop()` for all its turns and the
-  subagents they start; `js bench` uses `owning_loop.run_owning_loop(coro)` per run. Either
+  subagents they start; `js --bench` uses `owning_loop.run_owning_loop(coro)` per run. Either
   is `asyncio.Runner`, then `model_client.close_shared_http_clients()` on that
   loop, then a filter for the SDK's asyncgen-shutdown noise.
 - The REPL sets a 32-thread default executor (`js-dispatch`) for commands and

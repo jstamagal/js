@@ -1396,7 +1396,7 @@ def _agents_pane(agents, input_buffer: Buffer, handlers: dict[str, Handler], pan
         (msgs.AGENTS_KEY_MESSAGE, (((("m",),), lambda: to_input(agents.message_line())),)),
         (msgs.AGENTS_KEY_PAUSE, (((("p",),), agents.pause),)),
         (msgs.AGENTS_KEY_STOP, (((("x",),), agents.stop),)),
-        (msgs.AGENTS_KEY_NEW, (((("n",),), lambda: to_input("/jobs new ")),)),
+        (msgs.AGENTS_KEY_NEW, (((("n",),), lambda: to_input("/agents new ")),)),
         (msgs.AGENTS_KEY_INPUT, (((("escape",),), focus_input),)),
         (msgs.AGENTS_KEY_CLOSE, (((("q",),), close),)),
         (msgs.AGENTS_KEY_HELP, (((("?",),), agents.toggle_help),)),

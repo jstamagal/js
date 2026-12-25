@@ -519,7 +519,10 @@ def agent_dirs(agent_id: str, roots: tuple[Path, ...] | None = None) -> tuple[Pa
     A top-level directory is an agent unless it only groups nested agents
     (`is_namespace_only`); a nested one needs agent files.
     A directory that cannot be listed is a ValueError, so a lower layer never
-    stands in for it."""
+    stands in for it; one that is, or holds, a link out of the jail is left out
+    (`jail.follows`)."""
+    from . import jail
+
     relative = agent_path(agent_id)
     candidates = tuple(dict.fromkeys(root / relative for root in (agent_roots() if roots is None else roots)))
     selected = None
@@ -528,7 +531,10 @@ def agent_dirs(agent_id: str, roots: tuple[Path, ...] | None = None) -> tuple[Pa
         try:
             if candidate.is_dir():
                 entries = tuple(candidate.iterdir())
-                if agent_files.has_agent_source(entries) or (
+                if not jail.follows(candidate, *(entry for entry in entries
+                                                 if entry.suffix in (".md", ".yaml") and entry.is_symlink())):
+                    found_non_agent = True
+                elif agent_files.has_agent_source(entries) or (
                         AGENT_SEP not in agent_id and not is_namespace_only(candidate, entries)):
                     selected = candidate
                 else:
@@ -953,7 +959,7 @@ WORKSPACE_FILE = "workspace"
 OWN_FOLDERS_FILE = "own-folders"
 
 # The kinds a chat's name starts with: `js -p`, the REPL, piped stdin, a
-# subagent run with no parent chat, a swarm run, and a `js bench` run (a
+# subagent run with no parent chat, a swarm run, and a `js --bench` run (a
 # directory holding a chat per setup exchange and per benchmark).
 CHAT_KINDS = ("prompt", "repl", "pipe", "task", "swarm", "bench")
 

@@ -552,7 +552,8 @@ async def run_turn_async(cfg: Config, system: str, messages: list[dict],
 
     ``checkpoint`` is called, off the loop, after each batch of tool results is
     recorded: `messages` then holds every assistant message with all its
-    results, so the caller can save it and a killed process keeps the turn.
+    results, so the caller can save it and a killed process keeps the turn. A
+    turn that fails or is cancelled calls it once more, before `turn_end`.
 
     ``reasoning_effort_override`` and ``max_output_override`` win over what
     ``cfg`` and the model's saved login defaults give; the model and its route
@@ -774,15 +775,19 @@ async def _run_turn(cfg: Config, system: str, messages: list[dict], telemetry: T
         # Either way the answer streamed so far is finished where it stands:
         # left open, the next reply would take over its place on the screen.
         sink.close()
+        reason, detail = "error", {"error": f"{type(_turn_exc).__name__}: {_turn_exc}"}
         if not isinstance(_turn_exc, Exception):
+            reason, detail = "cancelled", {}
             sink.commit_partial(messages)
             for stop in active_context.stops.cut:
                 stop()
+        try:
+            # First: a js told to end is killed while a turn_end handler that takes too long runs.
+            if checkpoint is not None:
+                checkpoint()
+        finally:
             if not events.ended:
-                events.end("cancelled")
-        else:
-            if not events.ended:
-                events.end("error", error=f"{type(_turn_exc).__name__}: {_turn_exc}")
+                events.end(reason, **detail)
         raise
     finally:
         sink.close_reasoning()

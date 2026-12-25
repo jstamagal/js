@@ -1,4 +1,4 @@
-"""The Providers tab of `js auth login` (`js.login_tui`).
+"""The Providers tab of `js --login` (`js.login_tui`).
 
 The saved logins, each with a dot (green: a key and cached models; gold:
 saved but no models cached yet; red: no key where one is needed), its model

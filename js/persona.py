@@ -276,7 +276,7 @@ def _coerce_max_tokens(path: Path, raw: Any) -> int | None:
 
 def _existing_text_parts(paths: list[Path]) -> list[PromptPart]:
     return [PromptPart(str(path), text) for path in paths
-            if path.is_file() and (text := system_file_text(path))]
+            if path.is_file() and jail.follows(path) and (text := system_file_text(path))]
 
 
 def _prompt_files(sources: Path | tuple[Path, ...] | list[Path]) -> list[Path]:

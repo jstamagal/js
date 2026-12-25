@@ -120,7 +120,7 @@ Deep dive, including caps, error streaks and read coverage: [references/tool-dis
   calls that never ran that snippet as their result and tell the model of the
   stop in a user message (`conversation.note_interrupted`); the REPL marks
   `turn_interrupted`. A main turn that showed nothing is discarded and marked
-  `turn_aborted`.
+  `turn_aborted`, unless the session is ending: then its message stays.
 - `-p`: SIGTERM and SIGHUP are raised as KeyboardInterrupt
   (`console.stopped_like_ctrl_c`), the run exits 130, and
   `Conversation.turn`'s `finally` saves; a run still there 10 s later is
@@ -205,7 +205,7 @@ parent through `inherit()` (`subagents._child_context`). How to add one:
 - **Writing `%LOOP%` / `%HALT%`.** The control words are `%%PASS%%`,
   `%%LOOP%%`, `%%HALT%%`, as the **last line of a user file's expanded text**
   (`N-user.md`), so `!{sh ...}` can print them. Only `-p` turns them into exit
-  codes (75 / 76). The REPL, subagents, swarm and `js bench` stop the exchanges
+  codes (75 / 76). The REPL, subagents, swarm and `js --bench` stop the exchanges
   there and carry on.
 - **Looking for a sync `run_turn`.** There is none: use
   `owning_loop.run_owning_loop(runtime.run_turn_async(...))` from sync code.
@@ -225,7 +225,7 @@ parent through `inherit()` (`subagents._child_context`). How to add one:
   `dataclasses.replace`). The context gets `context.config`, this turn's, which
   is what subagents inherit.
 - **Editing `messages` from another task mid-turn.** The turn owns the list
-  until it returns. The REPL refuses `turn_state` commands (`/new`, `/sessions search`,
+  until it returns. The REPL refuses `turn_state` commands (`/new`, `/session`,
   `/cd`) and `/jail drop` while a main turn runs. `/compact` checks the chat
   it targets: the main chat or the worker in the focused window.
 - **Expecting a per-turn `TOOL_ARGUMENT_STRICT`.** It has no TurnSetting row:

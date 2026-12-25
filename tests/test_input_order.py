@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import signal
 import threading
 from dataclasses import replace
@@ -20,6 +21,7 @@ from js import (
     console,
     conversation,
     fset,
+    memory,
     model_roles,
     output,
     repl,
@@ -27,6 +29,7 @@ from js import (
     runtime,
     session_catalog,
     session_index,
+    session_text,
     settings_watch,
     subagent_windows,
     turn_dispatch,
@@ -402,6 +405,31 @@ def test_what_the_stopped_turn_prints_lands_before_the_screen_closes(monkeypatch
     assert "the last words" in text
 
 
+@pytest.mark.parametrize("end", ["exit", "terminated"])
+def test_a_message_the_model_has_not_answered_stays_in_the_chat_js_ends_in(monkeypatch, cfg, end):
+    started = asyncio.Event()
+
+    async def turn(cfg, system, messages, *args, **kwargs):
+        started.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(runtime, "run_turn_async", turn)
+    monkeypatch.setattr(console, "end_within_limit", lambda _last: None)
+
+    async def script(live):
+        live._pipe.send_text("go\r")
+        await within(started.wait(), "the turn to start")
+        if end == "exit":
+            live._pipe.send_text("exit\r")
+        else:
+            signal.raise_signal(signal.SIGTERM)
+        await until(lambda: not live.app.is_running, "the screen to close")
+
+    run_on_screen(monkeypatch, cfg, script)
+
+    assert [message["content"] for message in memory.load_replay_messages(cfg.session_file)] == ["go"]
+
+
 def test_a_second_exit_gets_past_a_tool_call_nothing_interrupts(monkeypatch, cfg):
     started, stuck, abandoned = asyncio.Event(), asyncio.Event(), []
 
@@ -492,6 +520,8 @@ def test_the_screen_goes_on_while_a_new_title_is_indexed(monkeypatch, cfg):
     async def script(live):
         await live.enter("hello")
         monkeypatch.setattr(session_index, "store", slow_store)
+        # A title alone does not make a chat grow enough to be indexed at once.
+        monkeypatch.setattr(session_text, "refresh_soon", functools.partial(session_text.refresh_soon, index=0))
         live._pipe.send_text("/name Red kites\r")
         await thread_event(started, "the index to be written")
         await until(lambda: "Red kites" in live.scrollback.text, "the title to be said")

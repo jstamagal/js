@@ -344,7 +344,7 @@ login, `PROVIDER` or `BASE_URL`: a model with none of them is refused.
 The agent of a new chat is the `DEFAULT_AGENT` setting (`JS_DEFAULT_AGENT`,
 default `defaultagent` in `defaults/settings.json`). `"DEFAULT_AGENT": "slim"`
 in a `settings.json` picks it for every run under that layer; `JS_DEFAULT_AGENT`
-beats the config files, and `--agent` or `js commit` beats both. `--last` and
+beats the config files, and `--agent` or `js --commit` beats both. `--last` and
 `--session-key` look for a chat of the agent named the same way. A saved chat
 opened with `--session CHAT`, `JS_SESSION` or the picker runs the agent it had
 last, unless `--agent` names another, which then takes the chat over. When that
@@ -607,7 +607,7 @@ The assembled system prompt is run through inline-directive expansion
 ([inline-directives.md](inline-directives.md)) before it reaches the model.
 Agent manifests are an `agent.yaml` beside the prompt files: `tools:`
 entries (`NAME` or `NAME:modifier`), and optional `description:` (one line on
-what job the agent suits, listed by `js agents` and the `task` tool),
+what job the agent suits, listed by `--list-agents` and the `task` tool),
 `kind:`, `model:`, `secondary_model:`,
 `models:`, `reasoning:`, `sampling:`, `max_tokens:` and `aliases:`. Tags used by `tools:` live in
 `~/.js/tools.yaml`. See [tool-system.md](tool-system.md).
@@ -656,7 +656,7 @@ js --session parser-fix -p "apply the review corrections"
 js --session repl-2026-11-28-15-35/agents/explore-01 -p "go on"
 ```
 
-`--session` with no name, and `js sessions search`, open the session picker
+`--session` with no name, `js session search`, and `/session` in the REPL open the session picker
 (below).
 
 A resumed session continues on the model, provider and reasoning level of its
@@ -737,7 +737,7 @@ kind `swarm` in the project's directory, names it in the bus's
 member's chat is a directory in it named by the spec's `session`, as given,
 else by the member's name.
 
-An ACP session (`js acp`) is a chat named by the session id the client holds,
+An ACP session (`js --acp`) is a chat named by the session id the client holds,
 in the project's directory of its `cwd`. The id of a chat the client did not
 start is that directory's name, a `/` and the chat's name. Beside its record sit `model` (the
 model, effort and agent the client chose), `attachments/`, and `acp-deleted`
@@ -745,7 +745,7 @@ once the client deleted it, which only takes it off the client's list.
 
 ## The Session Picker
 
-`js sessions search [WORD...]` (`/sessions search` in the REPL) or `js --session`
+`js session search [WORD...]` (`/session [query]` in the REPL) or `js --session`
 with no name lists every session across every directory and agent, in the order `SESSION_SORT` names (`last`,
 the default: the one last written to first, so a resumed session moves to the
 top). The time column shows what the list is ordered by: when the session was
@@ -758,14 +758,14 @@ reminders left out) and the agent's last status line, the one that begins
 with `SESSION_STATUS_MARK` (📌), else the last line of its last text; both are
 taken when the session is written.
 
-`js sessions` prints the same list without a screen: the newest first, and
+`js session` prints the same list without a screen: the newest first, and
 with words the chats that match them, in the picker's query language and order
-(`js sessions agent:reviewer week`). `--json` prints one array, each chat with
+(`js session agent:reviewer week`). `--json` prints one array, each chat with
 `agent`, `name`, `folder`, `path`, `mtime`, `size`, `user_turns`, `in_flight`,
 `archived`, `cwd`, `caller_key`, `job_id`, `model`, `mode` and `title`; with no
 words it holds every chat, subagent runs and those the picker hides included.
-`js sessions show NAME` prints one chat and where its files are, and
-`js sessions rename NAME TITLE` gives it a title, as `/name` does for the open
+`js session show NAME` prints one chat and where its files are, and
+`js session rename NAME TITLE` gives it a title, as `/name` does for the open
 one.
 
 The picker is the `js-sessions` binary, built from `rust/` by `just install`
@@ -786,7 +786,7 @@ built says so and names the command.
 
 Hidden until `a`: **empty** sessions (nothing came back), **quick** ones (one
 operator message, at most two tool calls, a final reply under 1,000
-characters), **subagent** runs and **script**-started runs (`js commit`). A
+characters), **subagent** runs and **script**-started runs (`js --commit`). A
 query naming the kind (`mode:quick`, `mode:subagent`, `mode:commit`) shows
 them without `a`. In the message list a tool row is labelled with the text the
 model wrote alongside the call, or else the call's first line.
@@ -824,7 +824,7 @@ summary, its message rows, and an FTS5 table of its text with prefix indexes.
 A session's entry is brought up to date when a turn, `/name` or `/model` leaves
 the file more than an eighth longer than the entry covers, and when the REPL
 ends. For the picker (and before
-`js sessions` lists), `js-sessions stale` names each file whose size or mtime
+`js session` lists), `js-sessions stale` names each file whose size or mtime
 differs from its entry and each entry whose file is gone; js reads those files
 and drops those entries, the files that only grew while the picker is on the
 screen already. A missing, unreadable, or older-layout index is
@@ -914,7 +914,7 @@ left out) loses all of these; a compaction mark drops
 them from its kept tail on load.
 
 `/name <text>` appends a `title` record; `/name` alone prints the title. The
-newest title is the session's `title` in `js sessions`. A title js wrote
+newest title is the session's `title` in `js session`. A title js wrote
 (`AUTO_TITLE`, `/name auto`) carries `"auto": true`: a check
 (`AUTO_TITLE_CHECK`) replaces only those.
 
@@ -1012,7 +1012,7 @@ is found there by its `id` or `canonical_id`. js caches that list in
 on the models.dev catalog's schedule, only when an opencode-go login exists or
 a call went through opencode-go; offline the cached list is used. A rule
 with a condition js does not know (only `utc_days.in`, `utc_hours`
-`gte`/`gt`/`lt`/`lte`, `all` and `any`) does not apply. `js models`
+`gte`/`gt`/`lt`/`lte`, `all` and `any`) does not apply. `js --list-models`
 price filters use the base, off-peak price.
 
 Each call appends a `usage` record holding the call and the session's totals
@@ -1036,7 +1036,7 @@ output; the total, how many rows have no price, and what the cache reads
 saved in dollars against the input price. A run is the records from when
 it started, so a resumed chat is summed from there; a subagent's calls are
 the records of the chats under `agents/`. A plain `js -p --debug` ends with the same
-figures on stderr (not `js commit` or `js bench`), one `-:-` line of totals and one per model; without --debug,
+figures on stderr (not `js --commit` or `js --bench`), one `-:-` line of totals and one per model; without --debug,
 under `--json`, headless and ACP nothing is printed. Every glyph, word and
 layout is an /fset format (`SUMMARY_*`, `RUN_*`) and every colour a
 `COLOR_SUMMARY_*` role. A session that is not saved has no records to sum.
@@ -1101,7 +1101,7 @@ the bytes after (each of the largest files compressed from its first 8 MiB),
 and changes nothing. A real run prints one line: files, bytes before, bytes
 after, how many it skipped.
 
-A rotated session stays in the picker, in `js sessions --json` (with
+A rotated session stays in the picker, in `--list-sessions --json` (with
 `"archived": true`; `size` is then the archive's) and in search, and its
 transcript reads from the archive. Resuming it (`--session`, `--last`, the
 picker) puts every file of the chat back at its live path

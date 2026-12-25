@@ -1207,7 +1207,7 @@ async def _act(action: str, handle: Any, message: Any, timeout: Any, model: str,
 
 
 def task(*args: Any, **call: Any) -> str:
-    """`task_async` for a caller off any loop (`/jobs` on its worker
+    """`task_async` for a caller off any loop (`/agents` on its worker
     thread): run on the REPL's loop when there is one, else on its own."""
     sup = supervisor.get_current()
     if sup is not None:
@@ -1240,7 +1240,7 @@ async def task_async(
     """The task tool. Child turns are awaited on the caller's loop, which
     holds no dispatch thread (see ``turn_dispatch.dispatch_batch``).
     ``sender`` names who a message is from on the board when it is not the
-    caller (the owner's `/jobs send`). ``any_agent`` is
+    caller (the owner's `/agents send`). ``any_agent`` is
     `_prepare_fan_out`'s, for the operator's own launches."""
     assert context is not None
     action = _job_action(action)

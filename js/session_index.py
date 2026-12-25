@@ -30,7 +30,7 @@ from pathlib import Path
 from . import archive, messages as msgs, oslock, paths, session_binary, session_store, session_text
 
 # 3: prefix indexes for one- to three-letter searches, message rows, and the
-# preview and `js sessions --json` fields in the summary.
+# preview and `js session --json` fields in the summary.
 _SCHEMA = 3
 _TOKENIZER = "porter unicode61 remove_diacritics 2"
 # A catch-up of at least this many files says so on stderr first.
