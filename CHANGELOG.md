@@ -53,7 +53,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - A file keeps its line endings and its BOM. A text file named `.png` or `.db` reads as text.
   - Gone: `FILE_REQUIRE_READ`, `READ_BYTES_MAX`, `READ_DEDUPLICATE`, `WRITE_REQUIRE_OVERWRITE`, `HELD_WRITE_MIN` and `HELD_TTL`, with byte ranges, `append`, `replace_all`, `expected_hash` and held content.
 - **js's Rust parts are in `tools/bin` with its other tools**, each under the name of its source, so installs beside each other run their own. When one is missing, js says what to run. A wheel carries them.
-- **`grok_search` works through any login that lists `GROK_SEARCH_MODEL`** (stock `grok-4.7-build-fast`), not only one named `cpa`; when none does, js says so once as it starts. Empty turns it off. Its errors name what broke: the proxy, the Grok login or the model.
+- **`grok_search` works through any login that lists `GROK_SEARCH_MODEL`**, not only one named `cpa`; when none does, js says so once as it starts. The setting is unset in stock, and the tool is off then. xAI's own paid API is asked only for a model you write as `xai/MODEL`. Its errors name what broke: the proxy, the Grok login or the model.
 - **`docs_search` is now `context7`**: change it in your agent.yaml files. It finds a library by its whole id too, like `vercel/next.js`.
 - With no model set, js says so as it starts, and how to pick one.
 - The login screen keeps a finished model list that came while another tab was open.
@@ -141,7 +141,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **No key is lost while `/demo` draws.** One typed then could land in one of the demo's sample screens instead of the input line.
 
-- **JS Mark has a baseline for each CPU, and `just jsmark` runs on the freer of your machines.** 100 is js at 0d9fbf24 on the CPU the run is on. A run says how much of the machine other programs took and is marked noisy over 10%; a run of every mark adds its line to `bench/jsmark/scores.md`. The other machines go in `~/.config/jsmark/machines.toml`. `--record-reference` is now `--record-baseline`, and `--save-baseline` and `--baseline` are `--save` and `--compare`. `--counts FILE` writes the instructions each case took, which other programs hardly change, and `bench/jsmark/counts.py A B` compares two such files.
+- **JS Mark has a baseline for each CPU, and `just jsmark` runs on the freer of your machines.** 100 is js at 0d9fbf24 on the CPU the run is on. A run says how much of the machine other programs took and is marked noisy over 10%; a run of every mark adds its line to `bench/jsmark/scores.md`. The other machines go in `~/.config/jsmark/machines.toml`. `--counts FILE` writes the instructions each case took, which other programs hardly change, and `bench/jsmark/counts.py A B` compares two such files.
 
 - **`/agent NAME` changes the agent in the middle of a chat.** The conversation goes on in its window with NAME's system prompt and tools, in window 1 and in a subagent's window. It used to start a new one and move the old one to another slot; for a new chat, type `/new` first. The chat keeps the model and effort it has, until you name others. A chat with nothing in it yet takes NAME's own. `js --agent NAME --session CHAT` and the agent picker of an editor do the same. An agent with benchmark files still gets a window of its own.
 

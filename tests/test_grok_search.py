@@ -90,7 +90,7 @@ def _offered(context: ToolContext) -> bool:
 
 def test_a_search_goes_to_whichever_login_lists_the_model(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     searches = _servers(monkeypatch, {"plain": ["grok-4.7"], "box": [_LISTED]}, {"box": (200, _REPLY)})
-    context = ToolContext(cwd=tmp_path)
+    context = ToolContext(cwd=tmp_path, grok_search_model=_LISTED)
 
     assert _offered(context)
     result = web_search.grok_search("latest rich release?", excluded_domains=["reddit.com"], context=context)
@@ -110,9 +110,9 @@ def test_a_search_goes_to_whichever_login_lists_the_model(monkeypatch: pytest.Mo
 def test_the_tools_of_a_chat_stay_as_its_first_lookup_left_them(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     lists = {"box": ["gpt-6-luna"]}
     _servers(monkeypatch, lists, {})
-    assert not _offered(ToolContext(cwd=tmp_path))
+    assert not _offered(ToolContext(cwd=tmp_path, grok_search_model=_LISTED))
     lists["box"] = [_LISTED]
-    assert not _offered(ToolContext(cwd=tmp_path))
+    assert not _offered(ToolContext(cwd=tmp_path, grok_search_model=_LISTED))
 
 
 def test_only_a_login_known_for_its_grok_is_waited_for(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -122,7 +122,7 @@ def test_only_a_login_known_for_its_grok_is_waited_for(monkeypatch: pytest.Monke
     monkeypatch.setattr(web_search, "urlopen", lambda *given: wakes.wait(5) and answer(*given))
 
     monkeypatch.setattr(model_roles, "cached_lists", lambda: {"asleep": ["gpt-6-luna"]})
-    first = ToolContext(cwd=tmp_path)
+    first = ToolContext(cwd=tmp_path, grok_search_model=_LISTED)
     assert not _offered(first) and not wakes.is_set()
     wakes.set()
     # Its late list changes nothing in this chat, and the next one knows whom to wait for.
@@ -130,13 +130,13 @@ def test_only_a_login_known_for_its_grok_is_waited_for(monkeypatch: pytest.Monke
     assert not _offered(first)
     wakes.clear()
     threading.Timer(0.6, wakes.set).start()
-    assert _offered(ToolContext(cwd=tmp_path, user_agent="another chat"))
+    assert _offered(ToolContext(cwd=tmp_path, grok_search_model=_LISTED, user_agent="another chat"))
 
 
 def test_a_search_the_reply_lists_counts_without_a_count_or_a_link(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     found = {"type": "message", "content": [{"type": "output_text", "text": "Nothing was published on it."}]}
     _servers(monkeypatch, {"box": [_LISTED]}, {"box": (200, {"output": [{"type": "web_search_call"}, found]})})
-    assert web_search.grok_search("anything", context=ToolContext(cwd=tmp_path)) == "Nothing was published on it."
+    assert web_search.grok_search("anything", context=ToolContext(cwd=tmp_path, grok_search_model=_LISTED)) == "Nothing was published on it."
 
 
 _FROM_MEMORY = {"output": [{"type": "web_search_call", "status": "failed"}, {"type": "message", "content": [{"type": "output_text", "text": "From memory."}]}],
@@ -162,6 +162,36 @@ def test_a_failed_search_names_what_broke_and_the_fallback_answers(
     assert "v14.2.0" in web_search.grok_search("anything", context=context)
 
 
+@pytest.mark.parametrize("setting", ["grok-4.7", "grok", "xai/grok-4.7"])
+@pytest.mark.parametrize("paid", ["saved", "in the environment"])
+def test_xais_own_paid_api_is_asked_only_by_its_name(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path, setting: str, paid: str) -> None:
+    logins = {"box": "http://box.test"} | ({"xai": "https://api.x.ai/v1"} if paid == "saved" else {})
+    asked: list[str] = []
+
+    def fake_urlopen(request: Any, timeout: float, _opened: Any) -> _Response:
+        asked.append(request.host)
+        if request.full_url.endswith("/v1/models"):
+            return _Response(json.dumps({"data": [{"id": "grok-4.7"}]}).encode())
+        if request.host == "box.test":
+            raise urllib.error.HTTPError(request.full_url, 502, "", {}, io.BytesIO(b"bad gateway"))
+        return _Response(json.dumps(_REPLY).encode())
+
+    _logins(monkeypatch, **logins)
+    if paid != "saved":
+        monkeypatch.setenv("XAI_API_KEY", "made-up")
+    monkeypatch.setattr(model_roles, "cached_lists", lambda *login: {name: ["grok-4.7"] for name in logins})
+    monkeypatch.setattr(web_search, "urlopen", fake_urlopen)
+    context = ToolContext(cwd=tmp_path, grok_search_model=setting)
+
+    assert _offered(context)
+    result = web_search.grok_search("anything", context=context)
+    if setting.startswith("xai/"):
+        assert "v14.2.0" in result
+    else:
+        assert "502" in result and set(asked) == {"box.test"}
+
+
 def test_cancelling_the_turn_aborts_a_grok_search_waiting_on_its_answer(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     asked, release = threading.Event(), threading.Event()
 
@@ -185,7 +215,7 @@ def test_cancelling_the_turn_aborts_a_grok_search_waiting_on_its_answer(monkeypa
     threading.Thread(target=server.serve_forever, daemon=True).start()
     port = server.server_address[1]
     _logins(monkeypatch, box=f"http://127.0.0.1:{port}")
-    context = ToolContext(cwd=tmp_path)
+    context = ToolContext(cwd=tmp_path, grok_search_model=_LISTED)
     progress = turn_dispatch.DispatchProgress()
 
     async def drive() -> float:

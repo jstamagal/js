@@ -330,7 +330,7 @@ snippets. Requires `SERPER_API_KEY`.
 Hands a question to Grok with xAI's server-side web search and returns Grok's
 answer, its cited URLs, and how many searches it ran. Grok is only the search
 engine; the agent's own model is unchanged. It posts to `<base>/v1/responses`
-of a login that lists the model: a proxy logged in to xAI, or xAI itself.
+of a login that lists the model, such as a proxy logged in to xAI.
 
 Parameters:
 
@@ -339,9 +339,12 @@ Parameters:
   `web_search` tool's `filters`.
 - `x_search`: also search X, default `true`.
 
-The model is `GROK_SEARCH_MODEL`, `grok-4.7-build-fast` in stock, on any login
-that lists it; `XAI_API_KEY` counts as an `xai` login. The setting can also name
-a role, whose models are tried in order. Empty, it turns the tool off. As a chat
+The model is `GROK_SEARCH_MODEL`, unset in stock, on any login that lists it.
+Unset, it leaves the tool off, and js says nothing of it. The setting can also
+name a role, whose models are tried in order. xAI's own API costs money by the
+call, so js asks it only for a model that names its login, `xai/grok-4.7`, there
+or in the role; then `XAI_API_KEY` will do for a login. It is never tried because
+another login failed or because the key is set. As a chat
 starts js asks the logins which models they list, once, for at most 2 seconds,
 while the rest of js starts. A first request that goes out before that waits for
 them until 0.3 seconds after the start, and the whole 2 when a silent login is
@@ -350,7 +353,7 @@ answered. The chat keeps or lacks the tool from then on. With the model on no
 list the agent does not get it, and the first screen says so:
 
 ```text
-*** grok_search disabled: no login lists grok-4.7-build-fast
+*** grok_search disabled: no login lists grok-4.7
 ```
 
 An answer given without a search is an error. A failed request is one that names
