@@ -219,7 +219,7 @@ A short name works wherever a model's name does: `-m`, `/model opus`,
 an entry in `MODEL_ROLES`: `"default": "opus"`.
 
 **Which model it takes.** js compares the versions in the names of the plain chat
-model, so `claude-opus-5-6` goes before `claude-opus-5.5` and neither
+model, so `gpt-6.2-sol` goes before `gpt-6-sol` and neither
 `-fast` nor a dated twin is taken while the plain one is there. `SHORT_NAMES` in
 `js/model_roles.py` says what each name covers. The provider your chat runs on
 comes first, then your other logins, and a maker's own API, which bills by the
@@ -238,7 +238,7 @@ model, whatever a list gains or your default becomes meanwhile, and so do the
 subagents it starts; only when you log out of its provider does js look again. A
 family in `MODEL_ROLES` (`gpt-luna >= 6`) works the same.
 
-**To pin one**, give a role its name: `"MODEL_ROLES": {"opus": "cpa/claude-opus-5-5"}`.
+**To pin one**, give a role its name: `"MODEL_ROLES": {"opus": "cpa/claude-opus-5-6"}`.
 A role always wins over a short name, and `glm flash`, `glm-flash` and `GLM Flash`
 are one name there too.
 
