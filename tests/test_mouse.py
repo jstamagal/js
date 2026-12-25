@@ -42,9 +42,7 @@ def _drag(start: tuple[int, int], end: tuple[int, int], modifier: int = 0) -> st
 
 
 def _type(live, text: str) -> None:
-    keys: list = []
-    Vt100Parser(keys.append).feed_and_flush(text)
-    live.app.key_processor.feed_multiple(keys)
+    Vt100Parser(lambda key: live.app.key_processor.feed_multiple([key])).feed_and_flush(text)
     live.app.key_processor.process_keys()
     live.paint()
 
@@ -123,17 +121,14 @@ def test_what_comes_in_two_pieces_is_not_read_as_escape_and_text(monkeypatch):
 
             await in_two(wheel, range(3, len(wheel)))
             assert live.shown()[1] == bottom - mouse.WHEEL_ROWS * (len(wheel) - 3)
-            await in_two(paste, range(1, len(paste)))
-            assert live.app.current_buffer.text == "a\x03" * (len(paste) - 1)
-
             # The terminal says its background, late and in pieces too: no text, but in a paste.
-            live.app.current_buffer.reset()
             answer = "\x1b]11;rgb:fafa/1212/0d0d\x1b\\"
             await in_two(answer, range(1, len(answer)))
             assert (live.app.current_buffer.text, terminal_background.colour()) == ("", "#fa120d")
             live.app.input.send_text(f"ls\x1b]11;rgb:f/8/0\x07 -l\x1b[200~{answer}\x1b[201~")
-            await until(lambda: live.app.current_buffer.text, "the keys around an answer")
-            assert (live.app.current_buffer.text, terminal_background.colour()) == (f"ls -l{answer}", "#ff8800")
+            await in_two(paste, range(1, len(paste)))
+            assert live.app.current_buffer.text == f"ls -l{answer}" + "a\x03" * (len(paste) - 1)
+            assert terminal_background.colour() == "#ff8800"
 
     asyncio.run(test())
 

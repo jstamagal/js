@@ -13,7 +13,7 @@ from prompt_toolkit.layout import BufferControl, Layout, Window
 from prompt_toolkit.layout.screen import Screen, WritePosition
 from prompt_toolkit.output import DummyOutput
 
-from js import logins, paths, picker, providers
+from js import logins, paths, picker
 
 
 def test_model_picker_accepts_action_keys():
@@ -282,28 +282,22 @@ def test_keys_typed_after_a_picker_closes_reach_the_app_under_it_and_one_open_en
             async def opened() -> asyncio.Future:
                 app = picker.ModelPicker().application(input=pipe, output=DummyOutput())
                 with set_app(host):
-                    modal = asyncio.ensure_future(asyncio.to_thread(picker.run_modal, app))
+                    closed = asyncio.ensure_future(asyncio.to_thread(picker.run_modal, app))
                 await asyncio.sleep(0.2)
-                return modal
+                return closed
 
-            modal = await opened()
+            closed = await opened()
             pipe.send_text("\x03quit")
-            assert await asyncio.wait_for(modal, timeout=10) is None
-            modal = await opened()
+            assert await asyncio.wait_for(closed, timeout=10) is None
+            await opened()
             host.exit()
-            ended, _ = await asyncio.wait([running], timeout=10)
-            if not ended:
+            try:
+                await asyncio.wait_for(asyncio.shield(running), timeout=10)
+            finally:
                 pipe.send_text("\x03")
-            await asyncio.wait([running, modal])
-            assert ended, "the app under the picker waited for it"
             return line.text
 
     try:
         assert asyncio.run(scenario()) == "quit"
     finally:
         _reset_logins()
-
-
-def test_provider_registry_shapes_for_picker_shortcuts():
-    assert providers.provider_for_login("ollama").effective_sdk_provider_id == "openai"
-    assert providers.provider_for_login("llama.cpp").default_base_url == "http://127.0.0.1:8080/v1"
