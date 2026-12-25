@@ -55,7 +55,7 @@ def command_dirs(project_dir: Path) -> tuple[Path, ...]:
     return (*homes, *(directory / paths.COMMANDS_REL for directory in paths.project_dirs(project_dir)))
 
 
-@functools.lru_cache(256)
+@functools.cache
 def _load(path: Path, stamp: tuple[int, int] | None) -> PromptCommand | None:
     """The command in the file at ``path``, read again only when its ``stamp`` is another."""
     try:
