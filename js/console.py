@@ -174,7 +174,7 @@ def _drawn_from(draw: Callable[..., str], *kept: _Kept) -> screen_scrollback.Who
         try:
             return draw(*[each.value() for each in kept])
         except (OSError, LookupError) as error:
-            return msgs.UNFOLD_GONE.text(error=error) + "\n"
+            return msgs.FAILED.text(error=error) + "\n"
 
     return screen_scrollback.Whole(drawn)
 

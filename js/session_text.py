@@ -39,7 +39,6 @@ import sys
 import threading
 import time
 from collections import OrderedDict
-from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -847,27 +846,19 @@ def refresh(session_file: Path, *, index: float | None = 0) -> None:
 _GROWN = 1 / 8
 
 
-def _soon(work: Callable[[], None]) -> None:
-    """Run ``work``; on a running loop a thread does it, so a long chat holds
-    up neither typing nor drawing. The end of the loop waits for it."""
+def refresh_soon(session_file: Path, *, index: float | None = _GROWN, keep: bool = True) -> None:
+    """`refresh` after a write; without ``keep`` the parse is let go after it.
+    On a running loop a thread does it, so a long chat holds up neither
+    typing nor drawing; the end of the loop waits for it."""
+    def work() -> None:
+        refresh(session_file, index=index)
+        if not keep:
+            with _lock:
+                _parsed.pop(session_store.file_key(str(session_file)), None)
+
     try:
         loop = asyncio.get_running_loop()
     except RuntimeError:
         work()
     else:
         loop.run_in_executor(None, work)
-
-
-def refresh_soon(session_file: Path, *, index: float | None = _GROWN) -> None:
-    """`refresh` after a write."""
-    _soon(functools.partial(refresh, session_file, index=index))
-
-
-def let_go(session_file: Path) -> None:
-    """Keep the parse of ``session_file`` no longer, once its `.txt` is up to date."""
-    def last() -> None:
-        refresh(session_file, index=_GROWN)
-        with _lock:
-            _parsed.pop(session_store.file_key(str(session_file)), None)
-
-    _soon(last)

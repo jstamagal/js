@@ -106,7 +106,7 @@ class Conversation:
         if str(self.cfg.session_file) != os.devnull:
             self._messages = None
             self.context.rest()
-            session_text.let_go(self.cfg.session_file)
+            session_text.refresh_soon(self.cfg.session_file, keep=False)
             allocator.trim()
 
     def catch_up(self) -> None:

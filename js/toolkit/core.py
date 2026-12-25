@@ -612,11 +612,9 @@ class ToolContext(_turn_settings.ContextSettings):
 
     def rest(self) -> None:
         """Its chat may have no further turn: what only the next one would use is let go."""
-        self.cached_request = None
+        self.cached_request = self.context_budget_state = None
         self.search_cache.clear()
         self.reads.rest()
-        if self.context_budget_state is not None:
-            self.context_budget_state.rest()
 
     def invalidate_search_cache(self) -> None:
         """Drop memoized fs_search results after anything may have changed the tree.

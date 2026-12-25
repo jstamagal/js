@@ -862,10 +862,10 @@ class Scrollback:
             if reply.thought and index is not None:
                 answer = Exchange(self)
                 answer.unfolds = msgs.FOLD_HINT_REASONING
-                answer.seq, answer.lines = reply.seq, reply.lines
-                answer.show_lines(reply.lines)
-                answer.expanded = Whole(functools.partial(answer.under, reply.thought), [reply.thought])
-                answer.closed = True
+                thought, lines = reply.thought, reply.lines
+                answer.seq, answer.lines, answer.closed = reply.seq, lines, True
+                answer.show_lines(lines)
+                answer.expanded = Whole(lambda: str(thought) + "\n".join(lines), [thought])
                 self._blocks[index] = answer
                 self._spans[answer] = None
                 reply.became = answer
@@ -1016,7 +1016,7 @@ class _Span(_Block):
         self._forms.pop(False, None)
 
     def _folded_size(self, width: int) -> int:
-        """The lines of its folded form, asked for when its whole form has been drawn."""
+        """The lines of its folded form."""
         return len(self._form(True, width))
 
     def _source(self) -> object:
@@ -1067,10 +1067,6 @@ class Exchange(_Span):
     @property
     def foldable(self) -> bool:
         return self.expanded is not None and not self._blank
-
-    def under(self, thought: Whole) -> str:
-        """An answer unfolded: its text below its ``thought``."""
-        return str(thought) + "\n".join(self.folded)
 
     def _source(self) -> object:
         return self.folded, self.expanded

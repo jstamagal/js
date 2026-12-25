@@ -10,13 +10,12 @@ summary's savings and an attachment's room all count with it.
 from __future__ import annotations
 
 import contextlib
-import hashlib
 import json
 import math
 import re
 import threading
 from collections.abc import Iterator
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from typing import Any
 
 from .reasoning import narrates
@@ -59,29 +58,6 @@ class _UsageAnchor:
         """Whether ``messages`` still starts with the messages this usage
         measured."""
         return messages[: len(self.messages)] == self.messages
-
-
-@dataclass(frozen=True)
-class _RestingAnchor:
-    """A `_UsageAnchor` whose messages are not held: how many they were, and
-    their digest."""
-
-    anchor: _UsageAnchor
-    count: int
-    digest: bytes
-
-    @classmethod
-    def of(cls, anchor: _UsageAnchor) -> _RestingAnchor:
-        return cls(replace(anchor, messages=[]), len(anchor.messages), _digest(anchor.messages))
-
-    def woken(self, messages: list[dict]) -> _UsageAnchor | None:
-        """The anchor, on the ``messages`` read again; None when they are others."""
-        measured = messages[:self.count]
-        return replace(self.anchor, messages=measured) if _digest(measured) == self.digest else None
-
-
-def _digest(messages: list[dict]) -> bytes:
-    return hashlib.blake2b(json.dumps(messages, sort_keys=True, default=str).encode(), digest_size=16).digest()
 
 
 def _as_nonnegative_int(value: Any) -> int:
@@ -253,7 +229,6 @@ class TokenState:
     def __init__(self, *, chars_per_token: float = 4.0) -> None:
         self.chars_per_token = chars_per_token if chars_per_token > 0 else 4.0
         self._anchor: _UsageAnchor | None = None
-        self._resting: _RestingAnchor | None = None
         # What `counting` keeps: a message and its tokens, by the message's id.
         self._counted: dict[int, tuple[dict, int]] | None = None
         # The tool list a chat sends call after call, the ratio, and its tokens.
@@ -287,7 +262,6 @@ class TokenState:
         provider gave none."""
         normalized = usage_from_provider(usage)
         overhead = self._overhead(system, tools)
-        self._resting = None
         if normalized.prompt_tokens <= 0:
             self._anchor = None
             return overhead + self.estimate(messages)
@@ -301,13 +275,7 @@ class TokenState:
         return self._anchor
 
     def reset(self) -> None:
-        self._anchor = self._resting = None
-
-    def rest(self) -> None:
-        """Hold none of the messages until the next count."""
-        if self._anchor is not None:
-            self._anchor, self._resting = None, _RestingAnchor.of(self._anchor)
-        self._listed = None, 0.0, 0
+        self._anchor = None
 
     def estimate(self, messages: list[dict]) -> int:
         """What ``messages`` cost, without the provider's count."""
@@ -327,8 +295,6 @@ class TokenState:
         from the provider's own figure for the last one; the whole history is
         estimated only when it is not."""
         overhead = self._overhead(system, tools)
-        if self._resting is not None:
-            self._anchor, self._resting = self._resting.woken(messages), None
         anchor = self._anchor
         if anchor is None or not anchor.measured(messages):
             return overhead + self.estimate(messages), False
