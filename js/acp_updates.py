@@ -127,6 +127,8 @@ class TurnUpdates:
         self._next_message()
         # What the chat had used before the turn, and what the turn has.
         self.used_before: dict = {}
+        # Whether the turn's worker has the chat and the prompt.
+        self.began = False
         self.usage: acp.Usage | None = None
         # Set while the turn is on hold: it asks the client nothing.
         self.quiet = asyncio.Event()
@@ -507,8 +509,9 @@ class TurnUpdates:
                 description=event.get("message") or None))
         elif kind == "held":
             self.held = []
-        elif kind == "start" and not self.used_before:
-            self.used_before = event.get("usage") or {}
+        elif kind == "start":
+            self.began = bool(event.get("file"))  # a run that opened no chat says `start` too
+            self.used_before = self.used_before or event.get("usage") or {}
         elif kind == "end":
             await self._end(event)
 

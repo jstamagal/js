@@ -263,8 +263,10 @@ settled run; `js/prompt_run.py` runs it), but it binds process-wide state
   `--agent` and `--bare` there take their option away. No modes.
 - **js's own `_meta`**: a client that advertises `_meta.js: true` (`js web`
   does) gets and may send more; any other sees none of it.
-  `session/prompt` with `_meta.js.steer` steers the running turn with no
-  cancel before it, and a `session/cancel` stops at once. `session/list` takes
+  A `session/prompt` while a turn runs steers it with no cancel before it, and
+  a `session/cancel` stops at once. A prompt that never got into the chat is
+  answered with `refused`: in the error's `data.js`, or in the `_meta.js` of a
+  `cancelled` answer. `session/list` takes
   `_meta.js.query`, in the words of `js sessions WORD...`, and marks a chat a
   js has open with `_meta.js.open`. An option `approval` (`ask`, `all`) holds
   from the next question on, until the session is loaded again. A model has

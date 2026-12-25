@@ -73,15 +73,17 @@ class TurnInput:
         self._stdin = None
         self._hold_line = b""
 
-    async def steer(self, text: str, files: list[str] | None = None, typed: str | None = None) -> None:
+    async def steer(self, text: str, files: list[str] | None = None, typed: str | None = None) -> dict:
         """Say ``text`` to the turn, with ``files`` attached, and let it go on.
-        ``typed`` is what of it the user typed, None for all of it."""
+        ``typed`` is what of it the user typed, None for all of it. Returns
+        what stands in ``waiting`` until it is taken."""
         steer = {"steer": text, "files": list(files or []), "typed": text if typed is None else typed}
         self.waiting.append(steer)
         self.holding, self._hold_line = False, b""
         self.held.clear()
         if self._stdin is not None:
             await _write_input(self._stdin, _json_line(steer))
+        return steer
 
     async def hold(self, tools: int) -> None:
         """Start nothing more: ``tools`` tool calls are running now."""

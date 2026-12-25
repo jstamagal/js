@@ -205,9 +205,14 @@ def test_a_prompt_to_a_chat_another_js_has_open_is_refused(tmp_path, monkeypatch
             try:
                 with pytest.raises(RequestError) as refused:
                     await agent.prompt(session, _said("second"))
+                agent.shows = frozenset({"js"})
+                with pytest.raises(RequestError) as told:
+                    await agent.prompt(session, _said("third"))
             finally:
                 _release(other)
-            assert str(refused.value) == msgs.CHAT_OPEN_ELSEWHERE.text(pid=other.pid, path=chat)
+            assert refused.value.to_error_obj() == {
+                "code": -32603, "message": msgs.CHAT_OPEN_ELSEWHERE.text(pid=other.pid, path=chat)}
+            assert told.value.to_error_obj()["data"] == {"js": {"refused": True}}
             assert (chat / "session.jsonl").read_bytes() == before
 
         asyncio.run(run())
@@ -232,9 +237,7 @@ def test_a_client_that_reads_js_meta_steers_with_a_prompt_and_leaves_no_empty_ch
             first = asyncio.create_task(agent.prompt(session, _said("sleep")))
             while not any(isinstance(each, acp.ToolCallProgress) for each in client.updates):
                 await asyncio.sleep(0.01)
-            with pytest.raises(RequestError):
-                await agent.prompt(session, _said("no steer"))
-            answers = await asyncio.gather(first, agent.prompt(session, _said("and this"), js={"steer": True}))
+            answers = await asyncio.gather(first, agent.prompt(session, _said("and this")))
             agent.drop_empty()
             return session, [each.stop_reason for each in answers]
 

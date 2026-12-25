@@ -133,6 +133,8 @@ const str = (v) => typeof v === 'string' ? v : '';
 const list = (v) => Array.isArray(v) ? v : [];
 // what js adds to the protocol for a client that asks for it
 export const more = (x) => x?._meta?.js || {};
+// whether a prompt never got into its chat. Only a turn that had begun fails with -32603 and no mark
+export const refused = (r, bad) => bad ? bad.code !== -32603 || !!bad.data?.js?.refused : !!more(r).refused;
 export const rootOf = (c) => {
   while (c?.of) c = c.of;
   return c;
@@ -291,7 +293,7 @@ export class Chats {
       if (!c.turns.size) c.since = t;
       c.turns.set(m.id, t);
       c.stopping = false;
-      this.user(c, list(p.prompt), how);
+      this.user(c, list(p.prompt), how).key = m.id;
     }
     if (m.method === 'session/cancel') {
       const c = this.get(p.sessionId);
@@ -300,7 +302,7 @@ export class Chats {
     }
   }
   user(c, blocks, how = '') {
-    this.add(c, {
+    return this.add(c, {
       k: 'user',
       text: blocks.map(textOf).filter(Boolean).join('\n\n'),
       pics: blocks.map(picOf).filter(Boolean),
@@ -378,6 +380,7 @@ export class Chats {
     if (q.method === 'session/prompt') {
       c.turns.delete(m.id);
       c.when = t;
+      if (refused(r, bad)) c.items = c.items.filter((i) => i.key !== m.id);
       const u = r?.usage;
       if (u?.inputTokens) c.cache = Math.round(100 * (u.cachedReadTokens || 0) / u.inputTokens);
       if (!c.turns.size) {

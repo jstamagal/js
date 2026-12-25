@@ -192,7 +192,7 @@ class TurnFailed(RequestError):
     `"data": null`, which Zed shows as ": null" behind the message."""
 
     def to_error_obj(self) -> dict[str, Any]:
-        return {"code": self.code, "message": str(self)}
+        return {"code": self.code, "message": str(self)} | ({} if self.data is None else {"data": self.data})
 
 
 class Agent:
@@ -513,7 +513,8 @@ class Agent:
 
     async def prompt(self, session_id: str, prompt: list, **kwargs: Any) -> acp.PromptResponse:
         """Run a prompt. One that comes after a cancel steers the turn the
-        cancel was for, and one with `_meta.js.steer` the turn that runs."""
+        cancel was for, and for a client that asked for js's `_meta` each one
+        that comes while a turn runs."""
         session = self.sessions.get(session_id)
         if session is None:
             raise RequestError.invalid_params({"message": "Unknown session"})
@@ -528,8 +529,7 @@ class Agent:
             # Too late to steer it: it is being stopped.
             await asyncio.wait({session.turn})
         running = session.turn is not None and not session.turn.done()
-        steers = session.stop is not None or bool((kwargs.get("js") or {}).get("steer"))
-        if running and not steers:
+        if running and session.stop is None and "js" not in self.shows:
             raise RequestError.invalid_request({"message": "A prompt is already running for this session"})
         if session.stop is not None:
             # The cancel's turn goes on, or has ended: its timer is not for the next one.
@@ -538,8 +538,9 @@ class Agent:
             if running:
                 await session.updates.resume()
         if running:
-            await session.steers.steer(text, files, typed)
+            steer = await session.steers.steer(text, files, typed)
         else:
+            steer = None
             held = ExitStack()
             held.enter_context(_session_lock(marker))
             session.cancelled = False
@@ -555,7 +556,7 @@ class Agent:
             session.turn.add_done_callback(ended)
         if session.cancels != cancels:
             self._beside(self._hold(session))
-        return await self._follow(session)
+        return await self._follow(session, steer)
 
     async def _turns(self, session: Session, session_id: str, text: str, files: list[str],
                      typed: str, marker: Path) -> None:
@@ -587,9 +588,16 @@ class Agent:
                 await updates.finish_pending("Cancelled")
             raise
 
-    async def _follow(self, session: Session) -> acp.PromptResponse:
-        """The response of a prompt request to the session's running turn."""
+    async def _follow(self, session: Session, steer: dict | None) -> acp.PromptResponse:
+        """The response of a prompt request to the session's running turn, which
+        it began or, with ``steer``, steers."""
         turn, updates, steers = session.turn, session.updates, session.steers
+
+        def refused() -> dict | None:
+            """What tells a client that asked for js's `_meta` that the chat has not got the prompt."""
+            missed = not updates.began if steer is None else any(each is steer for each in steers.waiting)
+            return {"js": {"refused": True}} if missed and "js" in self.shows else None
+
         held = asyncio.create_task(steers.held.wait())
         try:
             await asyncio.wait({turn, held}, return_when=asyncio.FIRST_COMPLETED)
@@ -608,12 +616,12 @@ class Agent:
                 raise
             if not session.cancelled:
                 raise
-            return acp.PromptResponse(stop_reason="cancelled")
+            return acp.PromptResponse(stop_reason="cancelled", field_meta=refused())
         except Exception as exc:
             await updates.finish_pending("Turn failed")
             if steers.holding:
                 return acp.PromptResponse(stop_reason="cancelled")
-            raise TurnFailed(-32603, str(exc)[:ERROR_CHARS] or "js turn failed") from exc
+            raise TurnFailed(-32603, str(exc)[:ERROR_CHARS] or "js turn failed", refused()) from exc
         finally:
             held.cancel()
             if session.turn is turn and turn.done():

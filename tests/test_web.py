@@ -16,8 +16,9 @@ from pathlib import Path
 import pytest
 from test_acp_stdio import model_server
 from test_acp_turn import _call, _script, _workspace
+from test_read_only_chat import _hold, _release
 
-from js import web
+from js import session_store, web
 
 HOSTILE = ('<img src=x onerror=alert(1)> <script>alert(1)</script> [a](javascript:alert(1)) [b](JaVa\tScript:alert(1)) '
            '[c](data:text/html,x) [d](https://example.com/"onclick=alert(1)) <svg onload=alert(1)>')
@@ -74,8 +75,8 @@ class _Page:
 
 
 @contextlib.contextmanager
-def _web(folder, monkeypatch):
-    monkeypatch.setenv("JS_WEB_PORT", "0")
+def _web(folder, monkeypatch, port="0"):
+    monkeypatch.setenv("JS_WEB_PORT", port)
     js = subprocess.Popen([sys.executable, "-I", "-m", "js", "web"], cwd=folder, stdout=subprocess.PIPE, text=True)
     try:
         yield js, _Page(re.search(r"http://[^/]+", js.stdout.readline())[0])
@@ -83,6 +84,18 @@ def _web(folder, monkeypatch):
         js.terminate()
         js.wait(10)
         js.stdout.close()
+
+
+@pytest.fixture
+def browser(chromium_cache):
+    sync_api = pytest.importorskip("playwright.sync_api")
+    with sync_api.sync_playwright() as pw:
+        try:
+            found = pw.chromium.launch()
+        except sync_api.Error:
+            pytest.skip("needs Playwright's Chromium")
+        with found:
+            yield found
 
 
 def test_only_its_own_page_is_answered(tmp_path, monkeypatch):
@@ -144,16 +157,37 @@ def test_every_page_is_told_the_same_and_js_ends_with_the_server(tmp_path, monke
     assert not Path(f"/proc/{js}").exists()
 
 
-def test_hostile_text_stays_text(tmp_path, monkeypatch, chromium_cache):
-    sync_api = pytest.importorskip("playwright.sync_api")
-    replies = _script(({"content": f"# {HOSTILE}\n\n{HOSTILE}\n\n- {HOSTILE}\n\n|a|\n|-|\n|{HOSTILE}|\n\n```html\n{HOSTILE}\n```\n"}, "stop"))
-    with model_server(replies) as (base_url, _requests), sync_api.sync_playwright() as pw:
-        try:
-            browser = pw.chromium.launch()
-        except sync_api.Error:
-            pytest.skip("needs Playwright's Chromium")
+def test_words_js_did_not_take_stand_in_the_box_again(tmp_path, monkeypatch, browser):
+    with model_server(_script(({"content": "Hello."}, "stop"))) as (base_url, _requests):
         workspace = _workspace(tmp_path, monkeypatch, base_url)
-        with browser, _web(workspace, monkeypatch) as (_, page):
+        tab = browser.new_page()
+        box = tab.locator("textarea[aria-label=Message]")
+        holds = "text => document.querySelector('textarea[aria-label=Message]').value === text"
+        with _web(workspace, monkeypatch) as (_, page):
+            tab.goto(page.base)
+            box.fill("hello")
+            box.press("Enter")
+            tab.get_by_text("Hello.", exact=True).wait_for()
+        box.fill("said while the server was away")
+        box.press("Enter")
+        with _web(workspace, monkeypatch, page.base.rpartition(":")[2]):
+            tab.wait_for_function(holds, arg="said while the server was away")
+            [chat] = (each for each in session_store.project_folder(workspace).iterdir() if each.is_dir())
+            other = _hold(chat)
+            try:
+                box.press("Enter")
+                tab.get_by_text("on its way").wait_for(state="detached")
+                box.type("and more")
+                tab.wait_for_function(holds, arg="said while the server was away\nand more")
+            finally:
+                _release(other)
+
+
+def test_hostile_text_stays_text(tmp_path, monkeypatch, browser):
+    replies = _script(({"content": f"# {HOSTILE}\n\n{HOSTILE}\n\n- {HOSTILE}\n\n|a|\n|-|\n|{HOSTILE}|\n\n```html\n{HOSTILE}\n```\n"}, "stop"))
+    with model_server(replies) as (base_url, _requests):
+        workspace = _workspace(tmp_path, monkeypatch, base_url)
+        with _web(workspace, monkeypatch) as (_, page):
             tab = browser.new_page(viewport={"width": 1400, "height": 2500})
             tab.goto(page.base)
             box = tab.locator("textarea[placeholder]:not([placeholder=''])")

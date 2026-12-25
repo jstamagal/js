@@ -1,4 +1,4 @@
-import { asksOf, busy, Chats, more, rootOf, why, Wire } from './acp.js';
+import { asksOf, busy, Chats, more, refused, rootOf, why, Wire } from './acp.js';
 import { Stage } from './engine.js';
 import { el } from './md.js';
 import { change, clock, lines, short, Talk } from './talk.js';
@@ -521,7 +521,7 @@ async function speak(command) {
   paint();
   try {
     await opened(c);
-    await wire.call('session/prompt', {
+    const r = await wire.call('session/prompt', {
       sessionId: c.id,
       prompt: [
         ...(text ? [{ type: 'text', text }] : []),
@@ -532,9 +532,10 @@ async function speak(command) {
         })),
       ],
     }, w.id);
+    if (refused(r)) giveBack(w);
   } catch (e) {
     if (e instanceof Error) S.trouble = why(e); // it did not get as far as js
-    if (waiting.includes(w)) giveBack(w);
+    if (e instanceof Error || waiting.includes(w) || refused(null, e)) giveBack(w);
   }
   await list();
   watch();
