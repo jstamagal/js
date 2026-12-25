@@ -2,6 +2,7 @@
 
 import contextlib
 import json
+import os
 import re
 import signal
 import socket
@@ -9,6 +10,7 @@ import struct
 import subprocess
 import sys
 import time
+import types
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -103,6 +105,7 @@ def test_only_its_own_page_is_answered(tmp_path, monkeypatch):
     with _web(workspace, monkeypatch) as (_, page):
         assert [page.ask(path) for path in ("/", "/main.js", "/themes")] == [200] * 3
         assert page.ask("/say", []) == 204
+        assert [page.ask(path, [], **{"JS-Run": "another server's"}) for path in ("/say", "/start")] == [409] * 2
         for origin in "http://evil.example", "null", page.base + ".evil.example", page.base.replace("http", "https"):
             assert [page.ask(path, [], Origin=origin) for path in ("/say", "/start", "/events")] == [403] * 3, origin
             assert page.ask("/themes", Origin=origin) == 403, origin
@@ -124,10 +127,26 @@ def test_a_connection_that_is_reset_at_once_leaves_the_server_up(tmp_path, monke
         assert page.ask("/themes") == 200
 
 
-def test_the_network_is_the_private_one():
-    private = {number: web._private(number) for number in (
-        "127.0.0.1", "192.168.1.20", "10.0.0.7", "172.31.0.1", "172.32.0.1", "8.8.8.8", "100.64.0.1", "0.0.0.0")}
-    assert [number for number, yes in private.items() if yes] == ["127.0.0.1", "192.168.1.20", "10.0.0.7", "172.31.0.1"]
+def test_who_is_answered(monkeypatch):
+    def answered(lan, connection):
+        return bool(web.Server.verify_request(types.SimpleNamespace(lan=lan), connection, connection.getpeername()))
+
+    def far(number):
+        return types.SimpleNamespace(getpeername=lambda: (number, 40000), getsockname=lambda: ("192.168.1.2", 7457))
+
+    numbers = "192.168.1.20", "10.0.0.7", "172.31.0.1", "172.32.0.1", "8.8.8.8", "100.64.0.1", "0.0.0.0"
+    assert [number for number in numbers if answered(True, far(number))] == ["192.168.1.20", "10.0.0.7", "172.31.0.1"]
+    assert not any(answered(False, far(number)) for number in numbers)
+    with socket.create_server(("127.0.0.1", 0)) as door:
+        port = door.getsockname()[1]
+        with socket.socket(socket.AF_INET6) as mapped, socket.create_connection(("127.0.0.1", port)):
+            mapped.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+            with door.accept()[0] as first:
+                mapped.connect(("::ffff:127.0.0.1", port))
+                with door.accept()[0] as second:
+                    assert all(answered(lan, each) for lan in (False, True) for each in (first, second))
+                    monkeypatch.setattr(web.os, "getuid", lambda uid=os.getuid(): uid + 1)  # they are another user's
+                    assert not any(answered(lan, each) for lan in (False, True) for each in (first, second))
 
 
 def test_every_page_is_told_the_same_and_js_ends_with_the_server(tmp_path, monkeypatch):
@@ -238,18 +257,63 @@ def test_back_closes_the_sheet_then_goes_to_the_chat_before(tmp_path, monkeypatc
 
 
 def test_hostile_text_stays_text(tmp_path, monkeypatch, browser):
-    replies = _script(({"content": f"# {HOSTILE}\n\n{HOSTILE}\n\n- {HOSTILE}\n\n|a|\n|-|\n|{HOSTILE}|\n\n```html\n{HOSTILE}\n```\n"}, "stop"))
+    text = f"# {HOSTILE}\n\n{HOSTILE}\n\n- {HOSTILE}\n\n|a|\n|-|\n|{HOSTILE}|\n\n```html\n{HOSTILE}\n```\n"
+    replies = _script(_call("read", file_path=HOSTILE), _call("shell", command=f"cat <<'E'\n{HOSTILE}\nE"),
+                      _call("write", file_path="<b onclick=alert(1)>", content=HOSTILE), ({"content": text}, "stop"))
     with model_server(replies) as (base_url, _requests):
-        workspace = _workspace(tmp_path, monkeypatch, base_url)
+        workspace = _workspace(tmp_path, monkeypatch, base_url, "'*:eager'")
+        workspace = workspace.rename(workspace.with_name("<i onclick=alert(1)>"))
+        monkeypatch.chdir(workspace)
         with _web(workspace, monkeypatch) as (_, page):
             tab = browser.new_page(viewport={"width": 1400, "height": 2500})
             tab.goto(page.base)
-            box = tab.locator("textarea[placeholder]:not([placeholder=''])")
+            box = tab.locator("textarea[aria-label=Message]")
             box.fill(HOSTILE)
             box.press("Enter")
-            tab.locator(".row pre", has_text="onload").wait_for()
-            text, bad = tab.evaluate("""() => [document.body.innerText, [...document.body.querySelectorAll('*')].filter((e) =>
+            read = """() => [document.body.innerText, [...document.body.querySelectorAll('*')].filter((e) =>
                 e.matches('script,svg,iframe') || [...e.attributes].some((a) => a.name.startsWith('on'))
-                || /^(?!https?:|mailto:|data:image)/i.test(e.href || e.src || 'http:')).map((e) => e.outerHTML)]""")
-    assert text.count("<script>alert(1)") > 5  # it is there, to be read
-    assert bad == []
+                || /^(?!https?:|mailto:|data:image)/i.test(e.href || e.src || 'http:')).map((e) => e.outerHTML)]"""
+            seen = []
+            for question in "read this?", "run this?", "change this file?":
+                tab.get_by_text(question).wait_for()
+                seen.append(tab.evaluate(read))
+                tab.wait_for_timeout(400)  # a click right after the question came is not taken for an answer
+                tab.get_by_role("button", name="allow once").click()
+            tab.locator("td", has_text="onload").wait_for()
+            seen.append(tab.evaluate(read))
+    assert [bad for _, bad in seen] == [[]] * 4
+    assert all("<script>alert(1)" in text for text, _ in seen)  # it is there, to be read
+    assert "<i onclick" in seen[-1][0] and "<b onclick" in seen[-1][0]
+
+
+def test_the_browser_runs_and_loads_only_what_is_the_page_s_own(tmp_path, monkeypatch, browser):
+    workspace = _workspace(tmp_path, monkeypatch, "http://127.0.0.1:9/v1")
+    with _web(workspace, monkeypatch) as (_, page), model_server(lambda *_: None) as (elsewhere, _requests):
+        tab = browser.new_page()
+        tab.goto(page.base)
+        refused = tab.evaluate("""async (elsewhere) => {
+            const refused = [], add = (tag, more) => document.body.append(Object.assign(document.createElement(tag), more));
+            document.addEventListener('securitypolicyviolation', (e) => refused.push(e.effectiveDirective));
+            for (const markup of ['<img src=x onerror=1>', '<script>1</script>'])
+                try { document.body.innerHTML = markup } catch { refused.push('markup') }
+            add('img', {src: elsewhere}), add('iframe', {src: elsewhere}), add('button', {}), add('link', {rel: 'stylesheet', href: elsewhere});
+            document.body.querySelector('button').setAttribute('style', 'color: red');
+            await fetch(elsewhere).catch(() => 0);
+            await new Promise((done) => setTimeout(done, 300));
+            return [...new Set(refused)].sort()
+        }""", elsewhere)
+        assert refused == ["connect-src", "frame-src", "img-src", "markup", "require-trusted-types-for", "style-src-attr",
+                           "style-src-elem"]
+        tab.goto(elsewhere)
+        tab.evaluate("page => { document.body.innerHTML = `<iframe src=${page}></iframe>` }", page.base)
+        tab.wait_for_timeout(500)
+        assert tab.frames[1].locator("textarea").count() == 0  # nor is it shown inside another page
+
+        def slip_in(route):
+            answer = route.fetch()
+            route.fulfill(response=answer, body=answer.text() + "<script>window.mine = 1</script>")
+
+        tab.route(page.base + "/", slip_in)
+        tab.goto(page.base)
+        tab.locator("textarea").first.wait_for()
+        assert not tab.evaluate("window.mine")

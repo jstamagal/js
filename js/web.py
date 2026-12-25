@@ -7,6 +7,7 @@ reads the same chats."""
 
 from __future__ import annotations
 
+import contextlib
 import gzip
 import ipaddress
 import json
@@ -236,19 +237,18 @@ def _private(number: str) -> bool:
     return any(ipaddress.ip_address(number) in each for each in _PRIVATE)
 
 
-def _same_user(connection: socket.socket) -> bool:
-    """Whether the other end of a connection inside this machine is this user's.
-    Both ends are looked up: two users' connections may share one port.
-    Android does not say whose it is."""
-    try:
-        ends = connection.getpeername(), connection.getsockname()
-        want = [*(f"{socket.inet_aton(host)[::-1].hex().upper()}:{port:04X}" for host, port in ends), str(os.getuid())]
-        with open("/proc/net/tcp", encoding="ascii") as rows:
-            return any([row[1], row[2], row[7]] == want for row in map(str.split, rows))
-    except PermissionError:
-        return True
-    except OSError:  # it hung up. Raised from here, it would end the server
-        return False
+def _whose(connection: socket.socket) -> int | None:
+    """The user whose program the other end of a connection is, None when it is
+    on another machine. Both ends are looked up: two users' connections may
+    share one port."""
+    ends = connection.getpeername(), connection.getsockname()
+    want = [f"{socket.inet_aton(host)[::-1].hex().upper()}:{port:04X}" for host, port in ends]
+    for table in "tcp", "tcp6":  # the second has these addresses too, behind a prefix
+        with contextlib.suppress(FileNotFoundError), open("/proc/net/" + table, encoding="ascii") as rows:
+            for row in map(str.split, rows):
+                if [row[1][-13:], row[2][-13:]] == want:
+                    return int(row[7])
+    return None
 
 
 class Server(ThreadingHTTPServer):
@@ -262,9 +262,15 @@ class Server(ThreadingHTTPServer):
         super().__init__(("0.0.0.0" if lan else "127.0.0.1", port), Handler)
 
     def verify_request(self, request, client_address) -> bool:
-        """Whether this connection is answered at all: on the network only a
-        private address, else only this user."""
-        return _private(client_address[0]) if self.lan else _same_user(request)
+        """Whether this connection is answered at all: on this machine only this
+        user's, and with --lan one from a private address of the network."""
+        try:
+            whose = _whose(request)
+        except PermissionError:  # Android does not say whose it is
+            return not self.lan or _private(client_address[0])
+        except OSError:  # it hung up. Raised from here, it would end the server
+            return False
+        return whose == os.getuid() or self.lan and whose is None and _private(client_address[0])
 
     def handle_error(self, request, client_address) -> None:
         pass  # the other side went away
