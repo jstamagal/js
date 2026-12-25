@@ -35,7 +35,8 @@ linked to the checkout's; Chromium, optional); write the launcher; link
 `<home>/etc/auth/.env`, mode 600) and, when the default `MODEL` does not route,
 offers to add a provider through the login flow. With `JS_INSTALL_YES`
 (`install.sh --yes`) it asks nothing and saves the keys set in the
-environment.
+environment. The old release stays current until the new one is whole; an
+install that stops before that says which js runs and how to go on.
 `just uninstall` removes the launcher, any uv-tool js and the jswarm link.
 
 ## Running js from a checkout
