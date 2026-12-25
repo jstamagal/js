@@ -738,8 +738,7 @@ pickers (e.g. the Go picker), all printing a single line to stdout:
   key. With `PARANOID_MODE on`, other API keys are nulled and
   provider headers are empty. With it off, other providers'
   credentials remain available for a picker to reconnect.
-  `js auth list --json` shows each key and header by its ends, as the plain
-  list does.
+  `js auth list --json` prints the same logins the same way.
 - `python -m js --list-models [WORD...] --json` — `{"models": [...]}`, one
   `provider/model` id per model (the exact `--model` value) of every saved
   login and the active provider, cached models when available, else the live

@@ -95,7 +95,7 @@ The model-output-limit nudge text is the snippet `output-limit-resume` ("Output 
 | `The login screen needs a terminal` | `js --login` with no flags and no TTY | log in with flags: `js auth login --help` |
 | `--base-url is needed: ...` / `--api-key or --api-key-env is needed: ...` | `js auth login` could not ask: no TTY, `--non-interactive` or `--json` | give that flag |
 | `--list-logins requires --json` | text mode not supported | add `--json` |
-| Key visible in `--list-logins --json` / while typing | `PARANOID_MODE off` (default) | `set PARANOID_MODE on` |
+| Key visible in `--list-logins --json`, `js auth list --json` / while typing | `PARANOID_MODE off` (default) | `set PARANOID_MODE on` |
 | `LoginsCorruptError` on save | `logins.toml` is not valid TOML | fix the file by hand; js will not overwrite it |
 | `HOME_PREVIOUS_LAYOUT` and "Not starting" | home still in the layout before `etc/` and `var/` (`~/.js/auth/logins.toml`); the code reads only `~/.js/etc/auth/` | js does not read that home; `js init -b` starts a new one, whose logins go in `etc/auth/` |
 | 400 on the effort word | endpoint does not serve it; the word went out as typed (unknown family, or no provider) | `-r` with a served level; add the family to `reasoning._FAMILY_EFFORTS` |

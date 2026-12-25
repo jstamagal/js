@@ -933,6 +933,7 @@ class Turns:
         except asyncio.CancelledError:
             await repl_state.emit_repl_event(state, telemetry, "cancel", reason="cancelled")
             if answered:  # it was compacting
+                console.emit_event(telemetry, "turn_rule")
                 raise
             # With js ending there is no input line to give it back to: it stays in the chat.
             if (state.running and (self._goes_back or not typed)
@@ -1680,7 +1681,7 @@ def start_repl(args: argparse.Namespace, sources: InvocationSources, agent: str 
     system prompt, seed the live settings from the flags, run the jsrc, then
     the loop. Its exit code."""
     os.environ["JS_MODE"] = "repl"
-    session_catalog.session_leases.start |= {"mode": "repl", "by_hand": True}
+    session_catalog.session_leases.start["mode"] = "repl"
     try:
         opened = run_opening.open_run(args.session, sources, run_assembly.REPL, save=not args.no_save, agent_id=agent,
                                       model=args.model, reasoning=args.reasoning, caller_key=args.session_key)

@@ -1252,8 +1252,8 @@ OPT_ISOLATE = Message("Use the nearest project .js/ as an isolation border if it
 OPT_NO_ISOLATE = Message("Ignore every .isolate marker for this run.")
 ISOLATE_TRACKED = Message("{marker} is tracked by git, so it is ignored. A .isolate belongs in your "
                           "global gitignore, not in a commit.")
-OPT_LAST = Message("Resume the last chat you typed in; with --agent, the last that is that agent's.")
-OPT_LAST_PROMPT = Message("--last -p: run one prompt in the last chat you typed in.")
+OPT_LAST = Message("Resume the most recently used session for this agent.")
+OPT_LAST_PROMPT = Message("--last -p: run one prompt in the most recently used session for this agent.")
 LAST_PROMPT_WITH_PROMPT = Message("-lp already takes the prompt; drop -p")
 PIECE_NEEDS_FILE = Message("{option} needs a file after it")
 PIECES_MIXED = Message("number every -p and -f (-p1 TEXT, -f0 FILE), or none of them")
@@ -1556,7 +1556,7 @@ LIST_EXCLUSIVE = Message(
     "--list-sessions only lists: run it without -p, --session, --session-key, --agent, --commit, --compact, "
     "--bench or --target.")
 LAST_WITH_SESSION = Message("--last and {option} are mutually exclusive.")
-NO_PREVIOUS_SESSION = Message("--last: found no chat you typed in. Run without --last to start one.")
+NO_PREVIOUS_SESSION = Message("--last: agent {agent} has no session to resume yet. Run without --last to start one.")
 DEBUG_FLAGS_EXCLUSIVE = Message("--debug and --debug-file are mutually exclusive.")
 FILE_NEEDS_PROMPT_MODE = Message("-f/--file works only with a prompt or a pipe. Use @path in the REPL.")
 MODES_EXCLUSIVE = Message("--commit and --compact are mutually exclusive.")
@@ -1741,7 +1741,7 @@ AUTH_OPT_NON_INTERACTIVE = Message("never ask; pick a default model if none is g
 AUTH_OPT_TEST = Message("send one short request", banner=False)
 AUTH_OPT_JSON = Message("print one JSON object; never asks", banner=False)
 AUTH_OPT_LOGOUT_NAME = Message("the saved login to remove", banner=False)
-AUTH_OPT_LIST_JSON = Message("print the logins as one JSON array, keys by their ends", banner=False)
+AUTH_OPT_LIST_JSON = Message("print the logins, keys included, as one JSON array", banner=False)
 AUTH_LOGOUT_DESCRIPTION = Message(
     "remove a saved login and its cached models\n"
     "\n"

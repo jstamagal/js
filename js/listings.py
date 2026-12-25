@@ -246,27 +246,34 @@ def print_model_list(term: str | None, cfg: Config | None) -> int:
         return _no_match(term, found, skipped)
     if not _listed_provider_ids(None, cfg):
         msgs.warn(msgs.NO_LOGINS)
-    for line in _every_model(cfg):
+    for line in _every_model(cfg, []):
         print(line)
     return 0
 
 
-def _every_model(cfg: Config | None) -> Iterator[str]:
+def _every_model(cfg: Config | None, failed: list[Exception]) -> Iterator[str]:
     """Every line of the whole listing. A provider whose models cannot be
-    listed gets a line on stderr and the rest still come."""
+    listed gets a line on stderr, its error is added to ``failed``, and the
+    rest still come."""
     for pid in _listed_provider_ids(None, cfg):
         try:
             model_ids = _models_cached_or_live(pid, cfg)
         except Exception as e:  # noqa: BLE001
             msgs.warn(msgs.MODEL_LIST_FAILED, provider=pid, error=f"{type(e).__name__}: {e}")
+            failed.append(e)
             continue
         for model_id in model_ids:
             yield f"{pid}/{model_id}" if pid else model_id
 
 
 def models_json(cfg: Config | None = None) -> dict:
-    """`{"models": [...]}`: the lines `print_model_list` prints."""
-    return {"models": list(_every_model(cfg))}
+    """`{"models": [...]}`: the lines `print_model_list` prints. Raises when
+    no provider can be listed."""
+    failed: list[Exception] = []
+    lines = list(_every_model(cfg, failed))
+    if failed and len(failed) == len(_listed_provider_ids(None, cfg)):
+        raise failed[0]
+    return {"models": lines}
 
 
 def print_json(value: object) -> int:

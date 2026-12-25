@@ -1457,7 +1457,7 @@
       "label": "Grok Search Model",
       "help": "Needs a login that lists it. Empty turns grok_search off.",
       "example": "grok-4.7",
-      "details": "Which xAI Grok model the grok_search tool asks, or a role that names one. Grok searches the web and X itself, then answers with its sources. Requests go through any login whose model list has the model: a proxy signed in to xAI, or xAI itself. With no such login, or with no model here, the tool is hidden.",
+      "details": "Which xAI Grok model the grok_search tool asks, or a role that names one. Grok searches the web and X itself, then answers with its sources. Requests go through any login whose model list has the model, such as a proxy signed in to xAI. xAI's own API, which costs money by the call, is asked only when you name it: xai/grok-4.7. With no such login, or with no model here, the tool is hidden.",
       "when": "new_agents"
     },
     "GROK_SEARCH_TIMEOUT": {

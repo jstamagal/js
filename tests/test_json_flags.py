@@ -80,7 +80,7 @@ def test_logins_json_empty_store(tmp_logins_dir):
 
 def test_logins_json_hides_credentials_when_paranoid_mode_is_on(tmp_logins_dir, capsys):
     logins.save_login(logins.Login(
-        provider_id="private-proxy", provider_api_key="sk-proxy-key-secret-0123",
+        provider_id="private-proxy", provider_api_key="key-secret",
         provider_headers={"Authorization": "Bearer header-secret"},
     ))
 
@@ -94,17 +94,25 @@ def test_logins_json_hides_credentials_when_paranoid_mode_is_on(tmp_logins_dir, 
     ))
 
 
-def test_auth_list_json_never_prints_a_whole_key_or_header(tmp_logins_dir, capsys):
+def test_auth_list_json_hides_credentials_only_when_paranoid_mode_is_on(tmp_logins_dir, monkeypatch, capsys):
     logins.save_login(logins.Login(
-        provider_id="private-proxy", provider_api_key="sk-proxy-key-secret-0123",
+        provider_id="private-proxy", provider_api_key="key-secret",
         provider_headers={"Authorization": "Bearer header-secret"},
     ))
 
     assert cli.main(["auth", "list", "--json"]) == 0
-    [row] = _stdout_json(capsys)
+    [row] = _stdout_json(capsys)  # a program logs in with it
+    assert (row["provider_api_key"], row["provider_headers"]) == ("key-secret", {"Authorization": "Bearer header-secret"})
 
-    assert row["provider_id"] == "private-proxy" and row["has_api_key"] is True
-    assert "key-secret" not in json.dumps(row) and "header-secret" not in json.dumps(row)
+    monkeypatch.setenv("JS_PARANOID_MODE", "on")
+    assert cli.main(["auth", "list", "--json"]) == 0
+    rows = _stdout_json(capsys)
+
+    assert rows[0]["provider_id"] == "private-proxy"
+    assert rows[0]["has_api_key"] is True
+    assert all(secret not in json.dumps(rows) for secret in (
+        "key-secret", "header-secret",
+    ))
 
 
 def test_logins_json_shows_a_key_link_not_the_key_it_reads(tmp_logins_dir):
@@ -133,6 +141,34 @@ def test_json_flags_print_their_payload_as_one_json_line(monkeypatch, capsys):
 # --------------------------------------------------------------------------
 # js --list-models --json
 # --------------------------------------------------------------------------
+
+def test_models_json_shape_with_stubbed_provider(monkeypatch, tmp_logins_dir):
+    # Stub the network boundary (logins.test_login_with_metadata) the way prompt-mode tests
+    # stub stream_model, then assert the {"models": [...]} envelope.
+    logins.save_login(logins.Login(provider_id="deepseek", provider_api_key="sk-test"))
+    monkeypatch.setattr(logins, "test_login_with_metadata", lambda login: (["m-alpha", "m-beta"], {}))
+
+    assert sorted(listings.models_json()["models"]) == ["deepseek/m-alpha", "deepseek/m-beta"]
+
+
+def test_models_json_error_path_is_json_and_returns_one(tmp_logins_dir, capsys, monkeypatch):
+    # The full listing of a provider whose models cannot be fetched is an
+    # error; cli wraps it as {"error": ...}, rc=1.
+    logins.save_login(logins.Login(provider_id="deepseek", provider_api_key="sk-test"))
+
+    def unreachable(login):
+        raise ConnectionError("down")
+
+    monkeypatch.setattr(logins, "test_login_with_metadata", unreachable)
+    rc = cli.main(["--list-models", "--json"])
+    payload = _stdout_json(capsys)
+
+    assert rc == 1
+    assert isinstance(payload, dict)
+    assert set(payload) == {"error"}
+    assert isinstance(payload["error"], str)
+    assert payload["error"]
+
 
 def test_models_json_lists_the_rest_when_one_provider_is_down(tmp_logins_dir, capsys, monkeypatch):
     logins.save_login(logins.Login(provider_id="deepseek", provider_api_key="sk-test"))
@@ -373,6 +409,18 @@ def test_verify_json(monkeypatch, capsys):
     monkeypatch.setattr(verify, "verify", lambda agent: ["missing agent"])
     assert cli.main(["--verify", "bad", "--json"]) == 1
     assert _stdout_json(capsys) == {"ok": False, "errors": ["missing agent"]}
+
+
+def test_text_and_json_model_listings_cover_the_same_cached_routes(monkeypatch, tmp_logins_dir, capsys):
+    logins.save_login(logins.Login(provider_id="deepseek", provider_api_key="sk"))
+    logins.save_login(logins.Login(provider_id="opencode-go", provider_api_key="sk"))
+    logins.cache_models("deepseek", ["a"])
+    logins.cache_models("opencode-go", ["b"])
+    monkeypatch.setattr(logins, "test_login_with_metadata", lambda login: pytest.fail("cached listing went online"))
+    cfg = SimpleNamespace(provider_id=None)
+    assert listings.print_model_list(None, cfg) == 0
+    text = [word for word in capsys.readouterr().out.split() if word.startswith(("deepseek/", "opencode-go/"))]
+    assert sorted(text) == sorted(listings.models_json(cfg)["models"]) == ["deepseek/a", "opencode-go/b"]
 
 
 # --------------------------------------------------------------------------

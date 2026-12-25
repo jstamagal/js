@@ -345,9 +345,9 @@ login, `PROVIDER` or `BASE_URL`: a model with none of them is refused.
 The agent of a new chat is the `DEFAULT_AGENT` setting (`JS_DEFAULT_AGENT`,
 default `defaultagent` in `defaults/settings.json`). `"DEFAULT_AGENT": "slim"`
 in a `settings.json` picks it for every run under that layer; `JS_DEFAULT_AGENT`
-beats the config files, and `--agent` or `js --commit` beats both. `--session-key`
-looks for a chat of the agent named the same way. A saved chat
-opened with `--session CHAT`, `--last`, `JS_SESSION` or the picker runs the agent it had
+beats the config files, and `--agent` or `js --commit` beats both. `--last` and
+`--session-key` look for a chat of the agent named the same way. A saved chat
+opened with `--session CHAT`, `JS_SESSION` or the picker runs the agent it had
 last, unless `--agent` names another, which then takes the chat over. When that
 agent is gone, the chat opens on the default one and one line names the missing
 agent. The setting is read once at startup: `/set DEFAULT_AGENT` in the REPL does
@@ -527,6 +527,7 @@ project.
       models-cache.json  # the model lists the logins' servers reported
       sessions.sqlite    # the picker's catalog and search index
       images/<sha256>    # one copy of each image a chat sent
+      agents/<agent>/latest.json   # the agent's latest chat, for --last
       agents/<agent>/run.lock      # --lock
       jail/              # the jail's private directories
     lib/                 # state that belongs to no chat
@@ -569,7 +570,7 @@ ones that hold files are named in one warning and left as they are
 (`home.settle_strays`).
 
 A chat's whole footprint is its directory. The exceptions are the files
-that belong to no single chat: the shared image
+that belong to no single chat: the agent's `latest.json`, the shared image
 copies and the search index under `var/cache/`, the prompt history, and the
 chat's workspace under `home/`, which the chat records in its `workspace`
 file (the path under the home) so a resume gets the same one.
@@ -667,12 +668,9 @@ last stamp (see below) unless the run names them with `--model` or
 chat to another agent too, unless nothing was said in it yet. When the stamped provider is neither
 the configured one nor logged in, the session runs on the configured model
 and js prints one line naming the stamped model and the one it continues on.
-`--last` resumes the chat you typed in last, wherever it is filed, with the
-agent it has now; with `--agent NAME` the last one that is NAME's now. What you
-typed is a message in the REPL or in an ACP client, and the prompt of a `-p` run
-you started yourself, as the foreground command of a shell: `-lp` follows one up.
-A `-p` run of a script, a cron job, another program or a js tool does not count,
-nor does the chat of a subagent or a swarm agent, or one with no message in it.
+`--last` resumes the agent's most recently used session, wherever it is
+filed, with the agent that session has now; `--agent NAME --last` passes over
+the ones that went on with another agent.
 
 Three notes ride on the next user message as a `<js-reminder>`:
 
@@ -727,9 +725,8 @@ subagents go there and are swept with the rest of `tmp/`. It prints no
 Continue line and no resume command, and reports no session id under
 `--json`. `--no-save` on a held chat reads it and writes nothing, as anywhere.
 
-Beside a `-p` run only the REPL does that. Another `-p` run on the chat, and
-`--compact` on one any js has open, say which pid holds it and exit 2 before a
-model is called; of several that start at once, one gets the chat.
+`--compact` on a chat another js has open says which pid holds it and exits 2
+before a model is called; of several runs that start at once, one gets the chat.
 
 An absolute session path is accepted only when it names an existing chat
 under `~/.js/var/sessions`, its directory or its `session.jsonl`. Relative

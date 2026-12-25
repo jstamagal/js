@@ -1,7 +1,6 @@
-"""A chat a REPL has open is resumed read-only: the run loads its history as a
-resume does and works in a copy in the scratch directory. One that another run
-holds is opened so by the REPL alone, and refused to any other run that would
-save to it. Nothing either does reaches the held chat's directory."""
+"""A chat another live process holds is resumed read-only: the run loads its
+history as a resume does and works in a copy in the scratch directory, and
+nothing it does reaches the held chat's directory."""
 
 from __future__ import annotations
 
@@ -110,7 +109,6 @@ def _copies() -> list[Path]:
 
 def test_a_held_chat_resumes_read_only_in_prompt_mode_and_writes_nothing_to_it(monkeypatch, tmp_path, capsys):
     session = _started_chat(monkeypatch, tmp_path)
-    session_catalog.record_session_start(session, cwd=tmp_path, mode="repl")
     chat = session.parent
     capsys.readouterr()
     shell = ("c1", "shell", json.dumps({"command": "seq 1 300000"}))
@@ -150,7 +148,6 @@ def test_a_held_chat_resumes_read_only_in_prompt_mode_and_writes_nothing_to_it(m
 @pytest.mark.parametrize("flag", ["--json", "--json-stream"])
 def test_a_held_chat_resumes_read_only_under_json_and_writes_nothing_to_it(monkeypatch, tmp_path, capsys, flag):
     session = _started_chat(monkeypatch, tmp_path)
-    session_catalog.record_session_start(session, cwd=tmp_path, mode="repl")
     chat = session.parent
     capsys.readouterr()
     other = _hold(chat)
@@ -173,19 +170,18 @@ def test_a_held_chat_resumes_read_only_under_json_and_writes_nothing_to_it(monke
     assert [m["content"] for m in memory.load_replay_messages(session)] == ["Remember PELICAN.", "ok"]
 
 
-@pytest.mark.parametrize("argv", [["--session", "held", "-p", "Which word?"], ["--compact", "held"]])
-def test_a_chat_a_run_holds_is_refused_before_a_model_is_called(monkeypatch, tmp_path, capsys, argv):
+@pytest.mark.parametrize("mode", ["repl", "prompt"])
+def test_a_held_chat_is_not_compacted(monkeypatch, tmp_path, capsys, mode):
     session = _started_chat(monkeypatch, tmp_path)
+    session_catalog.record_session_start(session, cwd=tmp_path, mode=mode)
     chat = session.parent
     calls = _scripted(monkeypatch)
     other = _hold(chat)
     try:
         before = _tree(chat)
-        try:
-            code = js(monkeypatch, *argv)
-        except SystemExit as refused:
-            code = refused.code
-        assert code == 2 and _tree(chat) == before
+        with pytest.raises(SystemExit) as refused:
+            js(monkeypatch, "--compact", "held")
+        assert refused.value.code == 2 and _tree(chat) == before
     finally:
         _release(other)
     assert msgs.CHAT_OPEN_ELSEWHERE.text(pid=other.pid, path=chat) in capsys.readouterr().err
@@ -243,9 +239,8 @@ def test_a_change_of_agent_in_a_read_only_chat_stays_in_its_copy(monkeypatch, tm
     (coder / "01-prompt.md").write_text("CODER\n", encoding="utf-8")
     session = _started_chat(monkeypatch, tmp_path)
     _scripted(monkeypatch, reply(text="ok"))
-    monkeypatch.setattr(session_catalog, "run_from_a_shell", lambda: True)
     assert js(monkeypatch, "--agent", "coder", "--session", "coders", "-p", "hello") == 0
-    latest = session_catalog.last_typed("coder")
+    latest = session_store.read_latest(paths.agent_cache_dir("coder"))
     assert latest is not None
     record_turns(monkeypatch)
     other = _hold(session.parent)
@@ -258,7 +253,7 @@ def test_a_change_of_agent_in_a_read_only_chat_stays_in_its_copy(monkeypatch, tm
     [copy] = _copies()
     assert session_catalog.last_agent(copy) == "coder"
     # What `--agent coder --last` opens: the copy is thrown away.
-    assert session_catalog.last_typed("coder") == latest
+    assert session_store.read_latest(paths.agent_cache_dir("coder")) == latest
 
 
 def test_a_chat_no_other_process_holds_resumes_in_place(monkeypatch, tmp_path, capsys):
