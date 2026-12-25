@@ -92,7 +92,7 @@ def build_request_params(
     `wire_fields` reads back from it what went out."""
     extra_body = effective_extra_body(provider_extra)
     if wire is None:
-        wire = routing.resolve_wire(provider_id, base_url=provider_base_url, model_id=model_id)
+        wire = routing.resolve_wire(provider_id, base_url=provider_base_url)
     model_name = model_id.lower()
     sampling = sampling or Sampling()
 

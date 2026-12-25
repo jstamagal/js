@@ -25,6 +25,7 @@ import os
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
+from urllib.parse import urlsplit
 
 from . import endpoint_uri, logins as _logins, messages as msgs, model_roles, providers
 
@@ -160,10 +161,9 @@ class Wire:
     minimax: bool
 
 
-def resolve_wire(provider_id: str | None, *, base_url: str | None = None, model_id: str = "") -> Wire:
-    """The `Wire` requests to ``model_id`` on ``provider_id`` at ``base_url``
-    go out on. Only ``reasoning_content`` reads ``base_url``, and only
-    ``deepseek`` reads ``model_id``."""
+def resolve_wire(provider_id: str | None, *, base_url: str | None = None) -> Wire:
+    """The `Wire` requests on ``provider_id`` at ``base_url`` go out on. Only
+    ``reasoning_content`` and ``deepseek`` read ``base_url``."""
     provider = providers.get_provider(provider_id)
     canonical_id = None if provider_id is None else providers.normalize_provider_id(provider_id) or provider_id
     transport = provider.transport if provider is not None else None
@@ -186,8 +186,7 @@ def resolve_wire(provider_id: str | None, *, base_url: str | None = None, model_
         # Whether the ENDPOINT takes DeepSeek's extras, which is not whether the
         # model is a DeepSeek model: `nvidia/deepseek-ai/deepseek-v4-pro-0813`
         # is one hosted elsewhere, and DeepSeek's private extras there are a 400.
-        # With no provider the model id is the only signal there is.
-        deepseek="deepseek" in kinds or (provider_id is None and "deepseek" in model_id.lower()),
+        deepseek="deepseek" in kinds or (provider_id is None and urlsplit(base_url or "").hostname == "api.deepseek.com"),
         minimax=kinds[1] == "minimax",
     )
 

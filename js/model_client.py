@@ -657,7 +657,7 @@ async def stream_model_async(
     async with _opened_model(model_id, provider_id=provider_id, provider_base_url=provider_base_url,
                              provider_api_key=provider_api_key, provider_headers=provider_headers,
                              cache_key=cache_key) as model:
-        wire = routing.resolve_wire(provider_id, base_url=provider_base_url, model_id=model_id)
+        wire = routing.resolve_wire(provider_id, base_url=provider_base_url)
         if wire.anthropic:
             messages = tool_result_messages.without_empty_text_parts(messages)
             systems = [message for message in messages if message.role == "system"]

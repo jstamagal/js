@@ -347,7 +347,7 @@
   },
   "wire_name": "openai"
  },
- "no provider, base URL, deepseek model": {
+ "no provider, DeepSeek's address": {
   "decoder_keeps_reasoning": true,
   "resolve_model": {
    "protocol": "ChatProvider",

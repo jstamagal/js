@@ -45,7 +45,7 @@ ROWS: list[tuple[str, str | None, str | None, str]] = [
     ("xai, custom base URL", "xai", "http://127.0.0.1:9/v1", "test-model"),
     ("openai-completions, hosted deepseek model", "openai-completions", BASE, "nvidia/deepseek-ai/deepseek-v4-pro"),
     ("no provider, base URL", None, BASE, "test-model"),
-    ("no provider, base URL, deepseek model", None, BASE, "deepseek-v4-flash"),
+    ("no provider, DeepSeek's address", None, "https://api.deepseek.com/v1", "test-model"),
     ("no provider, no base URL", None, None, "test-model"),
     ("unknown id", "nosuch", BASE, "test-model"),
     ("unknown id, mixed case", "NoSuch", BASE, "test-model"),
@@ -113,9 +113,9 @@ def _resolved(provider_id: str | None, base_url: str | None, model_id: str) -> d
     return out
 
 
-def _route(provider_id: str | None, base_url: str | None, model_id: str) -> dict:
+def _route(provider_id: str | None, base_url: str | None) -> dict:
     """What a request's parameters and messages are built on."""
-    wire = routing.resolve_wire(provider_id, base_url=base_url, model_id=model_id)
+    wire = routing.resolve_wire(provider_id, base_url=base_url)
     return {"sdk": wire.sdk, "transport": wire.transport,
             "anthropic_wire": wire.anthropic, "responses_wire": wire.responses,
             "chat_completions_wire": wire.chat_completions,
@@ -132,7 +132,7 @@ def _observe(provider_id: str | None, base_url: str | None, model_id: str) -> di
     return {
         "wire_name": _wire_name(provider_id),
         "resolve_model": _resolved(provider_id, base_url, model_id),
-        "route": _route(provider_id, base_url, model_id),
+        "route": _route(provider_id, base_url),
         "decoder_keeps_reasoning": _keeps_reasoning(provider_id, model_id),
     }
 
