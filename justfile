@@ -139,6 +139,18 @@ release:
             # Chromium is browser_probe's alone; a box it cannot run on
             # (no libatomic, no nss) still gets js.
             just install-browser || echo "!! Chromium did not install, so browser_probe does not work. To try again: just install-browser" >&2
+            # Python, js and all packages to bytecode, on every core: what is left
+            # out, the first window compiles on one, which takes a Raspberry Pi 3 ten
+            # seconds. The release before has most of it: a .pyc counts only with its
+            # source's time and size. Only for folders that are here: a package this js
+            # dropped would come back as an empty one that still imports. Not those beside
+            # __editable___js_*.py, which says where js is, at the same size in each release.
+            packages="$(echo "$PWD"/.venv/lib/python3*/site-packages)"
+            (cd "$root/current"/.venv/lib/python3*/site-packages &&
+                (cd "$packages" && find . -mindepth 1 -type d -exec printf '%s/__pycache__\0' {} +) |
+                    xargs -0 cp -al --parents -t "$packages") 2>/dev/null || true
+            stdlib="$(.venv/bin/python -c 'import sysconfig; print(sysconfig.get_path("stdlib"))')"
+            .venv/bin/python -m compileall -q -j 0 "$stdlib" "$PWD/js" "$packages" || true
             .venv/bin/js --help >/dev/null
             .venv/bin/python -m js.install
             touch .complete
