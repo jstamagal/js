@@ -483,9 +483,9 @@ def _known_id(name: str) -> str | None:
 
 def _saved_login_provider_def(provider_id: str) -> ProviderDef | None:
     """Synthesize a ProviderDef for a provider that exists only as a saved
-    login — a custom ``js auth login`` endpoint like a local llama.cpp box.
+    login — a custom ``js --login`` endpoint like a local llama.cpp box.
 
-    Without this, a custom login is visible to ``/model`` and ``js models``
+    Without this, a custom login is visible to ``/model`` and ``js --list-models``
     but invisible to routing: its ``provider/model`` prefix never splits and
     model_client hands the raw js id to the SDK, which rejects it. The stored
     SDK shape picks the transport; the stored base URL and key are defaults, so

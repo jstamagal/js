@@ -1,9 +1,9 @@
 # JS Mark: the js benchmark
 
 The scores so far are in [bench/jsmark/scores.md](../bench/jsmark/scores.md).
-When to run it comes first here, then the owner's definition: its names,
-structure and formulas are fixed, and a problem with one is reported rather
-than changed. The implementation is `bench/jsmark` (`just jsmark`); how it is
+When to run it comes first here. The spec after it is the owner's definition,
+copied in whole: its names, structure and formulas are fixed, and a problem
+with one is reported rather than changed. The implementation is `bench/jsmark` (`just jsmark`); how it is
 built, what it writes and what it could not build as written come after the
 spec.
 
@@ -13,7 +13,7 @@ After every change made for speed, once it is committed:
 
     just jsmark
 
-That is every mark, REPL Mark twice and the others three times, against the
+That is every mark five times, against the
 stored baseline, on whichever of the owner's machines is freer: 11 minutes for
 9d9fe389 on a Ryzen 9600X, 30 for the slower 0d9fbf24. At
 the end it adds the commit's line to `bench/jsmark/scores.md`; commit that line
@@ -54,7 +54,7 @@ here unless `--on` says otherwise.
 
 ### A CPU with no baseline
 
-    just jsmark --on NAME --record-baseline
+    just jsmark --on NAME --record-reference
 
 measures 0d9fbf24 there, every mark, and writes
 `bench/jsmark/baselines/<cpu>.json`. With `--mark` it records one mark again,
@@ -87,15 +87,15 @@ REPL mode:
 - every key binding in the keymap, and typing;
 - every slash command, with every op and every kind of argument it takes
   (`/window` and each of its ops, `/set` and `/fset` showing, setting,
-  clearing and listing, `/jobs`, `/help` on everything, and the rest);
+  clearing and listing, `/agents`, `/help` on everything, and the rest);
 - everything the screen draws: an answer in every markdown element,
   reasoning, each tool's exchange at each display level and in each state,
   every kind of notice, the status bar's states, pickers;
 - folding, paging, scrolling, resizing, switching and splitting windows.
-The blast runs with js idle, with js hammered (16 scripted subagents
-streaming and running tools), and deep in a chat 100 times the standard
-length: every case idle, and of each test the first four hammered and deep.
-Time for a case: key in to frame out, taken as (p50 + p95) / 2.
+The whole blast runs three times: with js idle, with js hammered (16
+scripted subagents streaming and running tools), and deep in a chat 100
+times the standard length. Time for a case: key in to frame out, taken as
+(p50 + p95) / 2.
 
 #### Tool Mark
 The tools themselves, called directly with no model, blasted with every way
@@ -180,7 +180,7 @@ the three, and the scorecard shows the three beside it.
 | Help | /help on its own and on every command, setting and fset entry |
 | Settings | /set, /save: showing one, setting, clearing, wildcard listing |
 | Fset and themes | /fset on every kind of entry, switching THEME and CODE_STYLE |
-| Session commands | /sessions, /name, /new, /stats, /copy, /view |
+| Session commands | /session, /name, /new, /stats, /copy, /view |
 | Compaction | /compact in each form, and automatic compaction arriving |
 | Model commands | /model, /model list, /model refresh |
 | Agent commands | /agent, /agent prompt, /tools, /skill |
@@ -248,7 +248,7 @@ covering every way that tool can be used as described above. Plus:
 | Listings | every `--list-*` in text and JSON, with every filter |
 | Commands | every `js` command with every option |
 | Start | the REPL to its first prompt, on an empty and on a full home |
-| Resume | resuming a standard chat by name, by key and by `--last`, and a deep chat |
+| Resume | resuming a standard chat and a deep chat, by name, by key and by `--last` |
 | Sessions | saving, listing, searching, renaming, compacting a chat |
 
 #### Prompt Mark tests
@@ -264,15 +264,14 @@ covering every way that tool can be used as described above. Plus:
 
 ### Scoring
 
-Each case has a reference time: what that case took at the baseline commit
-(0d9fbf24) on the CPU the run is on, recorded once in that CPU's file in the
-repo.
+Each case has a reference time: what that case took at the reference commit
+on the reference machine, recorded once in a file in the repo.
 
     case score = 100 * reference time / measured time
 
 A test is the geometric mean of its cases' scores and a mark is the geometric
 mean of its tests' scores, so no single fast case can hide a slow one. 100
-means "as fast as the baseline". 400 means four times as fast.
+means "as fast as the reference". 400 means four times as fast.
 
 A case that produces the wrong result (the tool's output, the screen's
 content, the command's exit and output are checked against what is expected)
@@ -296,26 +295,25 @@ The condition dials (cores, CPU quota, disk throughput, GPU or software
 rendering, terminal size) are not marks. A named profile sets them for a
 whole run and every mark is taken under it; the scorecard states the
 profile. Two profiles ship: `full` (the machine as it is) and `lowend` (one
-core at 50% quota, disk at 5 MB/s, software rendering). Baselines are
+core at 50% quota, disk at 5 MB/s, software rendering). Reference times are
 recorded under `full`.
 
 ### Running and reporting
 
 - One mark alone (`--mark tool`) or one test alone (`--test tool.read`,
   `--test repl.folding`), with a target (`--test tool.read --target 400`
-  exits 0 only when met), a profile (`--profile lowend`), a saved scorecard
+  exits 0 only when met), a profile (`--profile lowend`), a saved baseline
   and a comparison against it that shows each mark's change.
 - Tool Mark and Prompt Mark finish in seconds; any single mark in about two
   minutes.
-- A mark prints as `Tool Mark 143 ±2`: the mean of its runs (REPL Mark 2,
-  the others 3) and their standard deviation; a change within twice the spread
-  is labelled noise.
+- A mark prints as `Tool Mark 143 ±2`: the mean of 5 runs and their
+  standard deviation; a change within twice the spread is labelled noise.
 - Under each mark: every test with its score and spread (REPL tests with
   their idle, hammered and deep scores), and under each test its lowest-
   scoring cases with their time and reference time, since those are what to
   work on.
-- The scorecard states the commit, the CPU, the profile, the baseline it was
-  scored against and how much of the machine other programs took.
+- The scorecard states the commit, the machine, the profile and the
+  reference it was scored against.
 
 ## The implementation
 
@@ -328,9 +326,9 @@ recorded under `full`.
     just jsmark --test repl.folding               # both folding tests (a spec name for a group)
     just jsmark --profile lowend                  # one core at 50%, disk at 5 MB/s, software rendering
     just jsmark --commit B --against A            # measure A, then B, and compare them
-    just jsmark --save before                     # keep this run's scorecard under a name
-    just jsmark --compare before                  # compare this run against it
-    just jsmark --record-baseline                 # time 0d9fbf24, which is 100, on this CPU
+    just jsmark --save-baseline before            # keep this run's scorecard as a baseline
+    just jsmark --baseline before                 # compare this run against it
+    just jsmark --record-reference                # time 0d9fbf24, which is 100, on this CPU
     just jsmark --list                            # each mark's tests and case counts
     just jsmark --gaps                            # what js can do that no case fires
     just jsmark --probe                           # which profile dials work on this box
@@ -468,12 +466,13 @@ got dearer.
 ### Scoring and the baselines
 
 `bench/jsmark/baselines/<cpu>.json` holds each case's reference time on that
-CPU (a REPL case's key is `id@condition`), and the commit, hardware, Python,
-profile, run counts and load it was recorded with. The file is named for the CPU
+CPU (a REPL case's key is `id@condition`): the spec's reference, and one for each
+CPU because times of two do not compare. It has the commit, hardware, Python,
+profile, number of runs and load it was recorded with too. The file is named for the CPU
 as its model name says it (`ryzen-9950x`), and a run finds the one of the CPU
 it is on. Without one its cases are timed, not scored, and the scorecard says how to
 record one. The commit is always 0d9fbf24 (`results.BASELINE_COMMIT`).
-`--record-baseline` refuses to run off profile `full`, with fewer than 3 runs,
+`--record-reference` refuses to run off profile `full`, with fewer than 5 runs,
 without all three REPL conditions, or when `bench/jsmark` has uncommitted
 changes; a void mark is not recorded. REPL Mark is scored only on the backend
 its times were taken on (the eval terminal waits for a frame, the pty for
@@ -499,15 +498,13 @@ they say noisy. A noisy run is taken again, up to as many times as the mark
 has runs, and the quietest are kept. Which machine to run on is decided by the load average before
 the run, when the benchmark is not in it.
 
-JS Mark's spread is the marks' own spreads, each by its mark's weight.
-
 ### Conditions (REPL Mark)
 
 The conditions run side by side, each a js, a scripted model and a reader in a
 process of its own, and the idle cases in two such sessions, since they take
 as long as two of the others. Under a profile that limits the cores, and on the
-eval terminal, they run one after another. A case is sampled twice a run and a
-slow one once; each entry of a long list (`/help` on every setting) once.
+eval terminal, they run one after another. A case is sampled three times a
+run, a slow one twice, each entry of a long list (`/help` on every setting) once.
 
 - idle: js at its prompt.
 - hammered: 16 scripted workers started with the task tool before the first

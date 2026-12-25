@@ -75,6 +75,18 @@ def keep_image(data: bytes) -> str:
     return _keep(Image, lambda n: msgs.IMAGE_PLACEHOLDER.format(n=n), data)
 
 
+def kept_image(label: str, size: int, data: bytes | None) -> str | None:
+    """The character of the image kept as ``label``, with ``size`` bytes, or
+    holding ``data`` when that is known."""
+    return next((part.char for part in _kept if isinstance(part, Image) and part == label
+                 and (len(part.content) == size if data is None else part.content == data)), None)
+
+
+def image_labels(text: str) -> list[str]:
+    """What reads like the label of a pasted image in ``text``."""
+    return re.findall(re.escape(msgs.IMAGE_PLACEHOLDER.format(n=0)).replace("0", r"\d+"), text)
+
+
 def parts(line: str) -> list[str]:
     """``line`` cut into its runs of text and its `Part`s, in order."""
     return [_kept[at] if _PART.match(piece) and (at := ord(piece[0]) - _FIRST) < len(_kept) else piece

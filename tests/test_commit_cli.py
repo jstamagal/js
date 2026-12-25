@@ -29,7 +29,7 @@ def test_cli_commit_arg_dispatches_target_and_operator_context(tmp_path, monkeyp
     monkeypatch.setattr(commit_cli, "run_commit", run_commit_stub)
     monkeypatch.setattr(cli.sys, "stdin", TtyStdin())
 
-    actual = cli.main(["commit", str(tmp_path), "--no-save", "-p", "operator note"])
+    actual = cli.main(["--commit", str(tmp_path), "--no-save", "-p", "operator note"])
 
     assert actual == 0
     assert calls == [

@@ -185,7 +185,7 @@ def test_a_time_cap_stops_a_p_run_waiting_on_the_model(tmp_path, monkeypatch, ca
     assert any(msgs.CAP_RAN_OUT_TIME.text(cap="0.5s", elapsed=msgs.duration(s)) in err for s in range(10))
 
 
-@pytest.mark.parametrize("mode", [["--loop", "3"], ["--compact", "x"]])
+@pytest.mark.parametrize("mode", [["--loop", "3"], ["--commit"], ["--bench", "x"]])
 def test_a_cap_with_a_mode_that_is_not_the_repl_or_p_is_refused(tmp_path, monkeypatch, mode):
     _agent(tmp_path, monkeypatch, {})
     with pytest.raises(SystemExit) as exit_:

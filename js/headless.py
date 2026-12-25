@@ -144,7 +144,8 @@ class OutputEvents:
             self.events.emit("reasoning", delta=fields.get("text", ""))
         elif event.name == "retry_wait":
             self.events.emit("retry", attempt=fields.get("n"), attempts=fields.get("attempts"),
-                             delay=fields.get("delay"), message=str(fields.get("error", "")))
+                             delay=fields.get("delay"), message=msgs.words_of(network_display.of_model(
+                                 fields["error"], network_display.describe_failure(fields["error"]))))
 
 
 _ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")

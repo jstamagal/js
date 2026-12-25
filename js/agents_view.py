@@ -19,7 +19,7 @@ asked is in the needs-you section. o shows its
 window, m puts a message to it on the input line, p pauses or resumes it
 and everything beneath it, x twice stops it and everything beneath it, n
 starts a new task from the input line. Every action is also a command
-(`/jobs`), by handle.
+(`/agents`), by handle.
 """
 
 from __future__ import annotations
@@ -326,7 +326,7 @@ class AgentsView:
             self._defaults = (moment, self.defaults())
         return msgs.AGENTS_HEADER.words(
             counts=" · ".join(counts) or msgs.AGENTS_NONE.words(),
-            tokens=task_tree.tokens(usage) if usage.calls else "",
+            tokens=task_tree.tokens(usage),
             defaults=self._defaults[1])
 
     def _row_text(self, row: Row, width: int, drawn: dict[tuple, str]) -> str:
@@ -346,7 +346,7 @@ class AgentsView:
         last = _one_line(says)
         folded = msgs.AGENTS_FOLDED.words(n=row.folded) if row.folded else ""
         model = worker.model or worker.agent
-        tokens = task_tree.tokens(usage) if usage.calls else ""
+        tokens = task_tree.tokens(usage)
         left = "  " * row.depth + f"{mark} {worker.label}"
         # The right side gives up its tokens, then its model, before the
         # label is cut below `LABEL_CELLS`: a row must say what it is.
@@ -504,7 +504,7 @@ class AgentsView:
     def message_line(self) -> str:
         """The input line that sends the selected row a message."""
         row = self.current()
-        return f"/jobs send {row.worker.handle} " if row is not None else ""
+        return f"/agents send {row.worker.handle} " if row is not None else ""
 
     def disarm(self) -> None:
         """Forget a stop asked for once: any key but x between the two

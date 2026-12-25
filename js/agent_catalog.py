@@ -13,7 +13,7 @@ not run as written, with the code that names the check.
     unreadable  the directory cannot be listed
     load        the prompt files or agent.yaml do not load
     kind        `kind: benchmark` with no benchmark to run
-    model       the pinned `model:` is no role and not one `js models` lists
+    model       the pinned `model:` is no role and not one `js --list-models` lists
     tool        a `tools:` entry selects no tool, or names an unknown tag
 
 An agent with no `kind:` and benchmark files is a benchmark by its files
@@ -24,7 +24,7 @@ read through: its entry carries a note and no checks.
 
 `entries()` builds the catalog, `about()` reads one directory's description and
 kind cheaply (the task tool's list of subagents uses it), and `matches()`
-is the `js agents FILTER` grammar: `matches(entry, parse_filter(
+is the `--list-agents FILTER` grammar: `matches(entry, parse_filter(
 "subagent,healthy"))` keeps the agents written to be delegated to that work.
 """
 
@@ -41,7 +41,7 @@ from .toolkit import policy
 from .toolkit.registry import registry_for_roots
 
 STOCK, HOME, PROJECT = "stock", "home", "project"
-# `js agents` filter words besides the kinds: the health words, and the
+# `--list-agents` filter words besides the kinds: the health words, and the
 # word for an agent whose kind is neither declared nor shown by its files.
 HEALTHY, UNHEALTHY, NO_KIND = "healthy", "unhealthy", "none"
 
@@ -134,23 +134,22 @@ def _found(roots: Sequence[Path]) -> dict[str, list[tuple[Path, Path]]]:
 
 
 class _Models:
-    """What `js models` would list, from the saved logins and the
+    """What `js --list-models` would list, from the saved logins and the
     cached model lists, for the provider the run is configured with."""
 
     def __init__(self, provider: str | None, settings: dict | None = None) -> None:
-        self.provider = provider
+        # Without PROVIDER it is where the run's own model leads, not a server somebody named.
+        self.here = routing.Ask(routing.CONFIG if (settings or {}).get("PROVIDER") else routing.RESUME, provider_id=provider)
         self.roles = model_roles.table(settings)
         self.cache = logins.load_model_cache()
 
     def check(self, model: str) -> tuple[Problem | None, str | None]:
         if model_roles.is_role(model, self.roles):
             # `js --verify` names the role's own entries that nothing runs.
-            pick = routing.resolve([routing.Ask(routing.CONFIG, provider_id=self.provider, roles=self.roles),
-                                    routing.Ask("agent", model=model)]).pick
+            pick = routing.resolve([self.here, routing.Ask("agent", model=model, roles=self.roles)]).pick
             return None, None if pick is None or pick.entry else pick.refusal().words()
         try:
-            route = routing.resolve(
-                [routing.Ask(routing.CONFIG, provider_id=self.provider), routing.Ask("agent", model=model, strict=True)])
+            route = routing.resolve([self.here, routing.Ask("agent", model=model, strict=True)])
             if route.unread and not route.model:
                 return None, route.pick.refusal().words()
             routing.require(route)
@@ -295,7 +294,7 @@ def entries(roots: Sequence[Path] | None = None, *, names: Iterable[str] | None 
 
 
 def matches(entry: Entry, terms: Sequence[str]) -> bool:
-    """Whether ``entry`` passes a `js agents` filter: comma-separated
+    """Whether ``entry`` passes a `--list-agents` filter: comma-separated
     terms, each a kind (or `none`), `healthy` or `unhealthy`, a namespace
     written `NS/` (it and every namespace below it), or a glob over the
     name. Terms of one sort are alternatives; an entry passes each sort the

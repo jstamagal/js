@@ -1,6 +1,6 @@
 """The session picker: the js-sessions binary on a real terminal, and how js
 opens it and acts on its choice, from a bare `js --session` and from
-`/sessions search` in the REPL. Every test runs in the tmp HOME the conftest
+`/session` in the REPL. Every test runs in the tmp HOME the conftest
 installs; the terminal tests run the binary and js on a pty."""
 
 from __future__ import annotations
@@ -211,7 +211,7 @@ def test_js_session_resumes_the_session_picked_on_the_terminal(home, tmp_path):
 def test_slash_session_in_the_repl_hands_over_the_terminal_and_switches(home, tmp_path):
     terminal = _Pty([sys.executable, "-m", "js", "-m", "claude-sonnet-5-5"], env=_js_env(tmp_path), cwd=tmp_path)
     terminal.wait_for(REPL_UP, raw=True)
-    start = terminal.press(b"/sessions search zebra\r")
+    start = terminal.press(b"/session zebra\r")
     terminal.wait_for(FRAME_END, start=start, raw=True)
     start = terminal.press(b"\r")
     # js starts again in the chosen session, and its screen says so.
@@ -271,7 +271,7 @@ def test_slash_session_opens_the_picker_and_a_chosen_session_ends_the_repl_to_sw
     cfg = _repl_cfg(tmp_path, monkeypatch)
     turns = record_turns(monkeypatch)
 
-    state = run_async(monkeypatch, cfg, ["/sessions search niri", "typed after"], wait=True)
+    state = run_async(monkeypatch, cfg, ["/session niri", "typed after"], wait=True)
 
     assert opened["query"] == "niri"
     assert turns == []  # the REPL closed: the line after it never ran
@@ -287,7 +287,7 @@ def test_slash_session_on_the_current_session_or_closed_keeps_the_repl(tmp_path,
     monkeypatch.setattr(session_picker, "pick_session", lambda cwd, query="": next(picks))
     turns = record_turns(monkeypatch)
 
-    state = run_async(monkeypatch, cfg, ["/sessions search", "/sessions search", "typed after"], wait=True)
+    state = run_async(monkeypatch, cfg, ["/session", "/session", "typed after"], wait=True)
 
     assert len(turns) == 1 and state.switch_session is None
 
@@ -401,7 +401,7 @@ def test_session_stays_when_the_jail_of_the_chosen_chat_is_gone(tmp_path, monkey
     monkeypatch.chdir(tmp_path)
     turns = record_turns(monkeypatch)
 
-    state = run_async(monkeypatch, _repl_cfg(tmp_path, monkeypatch), ["/sessions search", "still here"])
+    state = run_async(monkeypatch, _repl_cfg(tmp_path, monkeypatch), ["/session", "still here"])
 
     assert state.switch_session is None
     assert msgs.SESSIONS_JAIL_GONE.words(dir=session_dir) in capsys.readouterr().out

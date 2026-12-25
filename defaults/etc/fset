@@ -212,7 +212,7 @@ fset FAILED %C04%G%C $0-
 fset MODELS_NOT_LISTED %C04%G%C Models not listed: $0-
 fset CATALOG_REFRESH_FAILED %C04%G%C Model catalog not refreshed: $0-
 fset SAVE_FAILED %C04%G%C Not saved: $0-
-fset SAVE_NO_SERVER %C04%G%C Not saved: no saved login for $0-. js auth login adds one.
+fset SAVE_NO_SERVER %C04%G%C Not saved: no saved login for $0-. js --login adds one.
 fset LOAD_UNREADABLE %C04%G%C load: $0 not read: $1-
 fset ARGUMENTS_REFUSED %C04%G%C $0-
 fset UNKNOWN_OPTION %C04%G%C unknown option $0-
@@ -227,10 +227,14 @@ fset GIT_INIT_FAILED %C04%G%C git init failed in $0: $1-
 fset SURVEY_FAILED %C04%G%C Commit survey failed for $0: $1-
 fset BAD_URL_SPEC %C04%G%C -u: $0-
 fset JAIL_REFUSED %C04%G%C $0-
+fset LIST_EXCLUSIVE %C04%G%C --list-sessions only lists: run it without -p, --session, --session-key, --agent, --commit, --compact, --bench or --target.
 fset LAST_WITH_SESSION %C04%G%C --last and $0- are mutually exclusive.
 fset NO_PREVIOUS_SESSION %C04%G%C --last: agent $0- has no session to resume yet. Run without --last to start one.
 fset DEBUG_FLAGS_EXCLUSIVE %C04%G%C --debug and --debug-file are mutually exclusive.
+fset MODES_EXCLUSIVE %C04%G%C --commit and --compact are mutually exclusive.
 fset FILE_NEEDS_PROMPT_MODE %C04%G%C -f/--file works only with a prompt or a pipe. Use @path in the REPL.
+fset BENCH_EXCLUSIVE %C04%G%C --bench is its own mode. Name the agents as --bench SELECTOR, without --agent or a built-in mode.
+fset COMMIT_WITH_AGENT %C04%G%C --commit always uses the built-in commit agent. Omit --agent.
 fset STDIN_TWICE %C04%G%C stdin cannot be both the prompt and an attachment.
 fset STDIN_ATTACHMENT_NOT_PIPED %C04%G%C -f - requires piped stdin bytes.
 fset NO_SUCH_AGENT %C04%G%C No such agent: $0. Looked in project .js/etc/agents, $1, and repo prompts. Create $2-/ with NN-*.md prompt files and an optional agent.yaml manifest.
@@ -313,5 +317,5 @@ fset DESCRIPTION_PROBLEM %C07%G%C $0-
 fset ENV_SETTING_IGNORED %C07%G%C $0: $1-. Ignored.
 fset DIRECTIVE_NOT_EXPANDED %C07%G%C Directive not expanded: $0-
 fset DIRECTIVE_EXITED_OUTPUT_USED %C07%G%C $0: exited $1-. Its output was used
-fset SESSIONS_NEEDS_TERMINAL %C07%G%C The session picker needs a terminal. js sessions lists the chats; --session NAME continues one.
+fset SESSIONS_NEEDS_TERMINAL %C07%G%C The session picker needs a terminal. Name a session: --session NAME.
 fset SESSIONS_DIR_GONE %C07%G%C The session's directory is gone: $0 Resuming in: $1-

@@ -45,6 +45,8 @@ from typing import Any
 from . import (
     board,
     login_defaults,
+    messages as msgs,
+    network_display,
     output,
     owning_loop,
     session_catalog,
@@ -145,7 +147,7 @@ def _run(seat: Any, owner: str, chat: Any, session_file: Path, messages: list[di
             report, model, stats = _audit(chat, session_file, messages, context, kept, prompt)
             problem = "" if flag_line(report) else "its report has no flag: line"
         except Exception as exc:  # noqa: BLE001 - a failed audit is said on the board
-            report, stats, problem = "", [], f"{type(exc).__name__}: {exc}"
+            report, stats, problem = "", [], msgs.words_of(network_display.error_text(exc))
         path = report_file(session_file.parent, model)
         path.write_text(report + _footer(model, stats, problem), encoding="utf-8")
         flag = flag_line(report)
@@ -175,10 +177,10 @@ def _footer(model: str, stats: list[dict], problem: str) -> str:
     if problem:
         lines.append(f"the observer's turn failed: {problem}")
     if stats:
-        first = stats[0]
-        lines.append(f"{model}, {len(stats)} model call(s); the first sent {first.get('input_tokens', 0)} "
-                     f"prompt tokens: {first.get('cache_read_tokens', 0)} read from the cache, "
-                     f"{first.get('cache_write_tokens', 0)} written to it")
+        sent, read, written = ("—" if stats[0][name] is None else stats[0][name]
+                               for name in ("input_tokens", "cache_read_tokens", "cache_write_tokens"))
+        lines.append(f"{model}, {len(stats)} model call(s); the first sent {sent} prompt tokens: "
+                     f"{read} read from the cache, {written} written to it")
     return "".join(f"\n--- {line} ---\n" for line in lines)
 
 
@@ -196,7 +198,7 @@ def _audit(chat: Any, session_file: Path, messages: list[dict], context: Any, ke
     try:
         cfg = replace(chat.cfg, session_file=held)
         if model:
-            cfg = run_assembly.route(cfg, model)
+            cfg = run_assembly.route(cfg, model, "OBSERVER_MODEL")
             if cfg.layer_asked:
                 cfg = login_defaults.with_own_effort(cfg)
                 kept = {key: value for key, value in kept.items() if key != "reasoning_effort_override"}

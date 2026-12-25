@@ -68,7 +68,7 @@ What send says to the worker.
 
 ### model
 
-Model for these workers and everything they start, as --model takes it: a short name like opus or sol, provider/model, or a role of MODEL_ROLES. `js models names` prints the short names, `js models WORD` the models.
+Model for these workers and everything they start, as --model takes it: provider/model, or a role of MODEL_ROLES. `js --list-models WORD` prints the names.
 
 ### reasoning
 

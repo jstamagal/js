@@ -319,7 +319,7 @@ class _Transcript:
     # (`js.memory` reads them): all but the rollbacks, compactions and events.
     first_start: dict | None = None
     marks: list[str] = field(default_factory=list)
-    # What the last start record says, as `js sessions --json` reports it, and
+    # What the last start record says, as `js session --json` reports it, and
     # how many turns the file holds, rolled back or not.
     start: dict | None = None
     user_records: int = 0
@@ -358,6 +358,8 @@ class _Transcript:
     # twice stay in it: replay undoes those (`memory._Reappends`) over the
     # whole file.
     replay: list[dict] = field(default_factory=list)
+    # What each compaction summarized, oldest first (`memory.rewrite_history`).
+    compacted: list[list[dict]] = field(default_factory=list)
     # The calls no result has come for; of a chat read without rows, what `_row` takes.
     calls: dict[str, Any] = field(default_factory=dict)
     # The records `toolkit.task_records` reads: the starts, and what the
@@ -375,7 +377,7 @@ class _Transcript:
 
     def _mark(self, marker: str) -> None:
         held = len(self.replay)
-        dropped = memory.rewrite_history(self.replay, marker)
+        dropped = memory.rewrite_history(self.replay, marker, self.compacted)
         if dropped is not None:
             numbers = [light["_entry"] for light in dropped if "_entry" in light]
             for number in numbers:

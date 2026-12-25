@@ -1,4 +1,4 @@
-"""The model picker and the effort row of `js auth login` (`js.login_tui`).
+"""The model picker and the effort row of `js --login` (`js.login_tui`).
 
 `ModelPicker` lists every model the saved logins cached, as
 `provider/model`, with its context window and price where the model catalog

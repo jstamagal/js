@@ -27,6 +27,7 @@ from .. import (
     login_defaults,
     memory,
     model_roles,
+    network_display,
     observer,
     oslock,
     output,
@@ -37,6 +38,7 @@ from .. import (
     session_store,
     settings as _settings,
     snippets,
+    stream_transport,
     supervisor,
     swarm,
     turn_settings as _turn_settings,
@@ -79,11 +81,13 @@ class _Call:
     """What the subagents of one task call share: its ``kind``, "task" (the
     task tool) or "background" (task with background=true); ``resumed``, a
     finished subagent run again (`task` send), whose model and effort are the
-    ones it ran on, whoever runs it again; whether one of them has said that
-    no window was free for it; and what the first to run settled for all."""
+    ones it ran on, whoever runs it again; its ``sender``, `board.OWNER` when
+    the user wrote its tasks; whether one of them has said that no window was
+    free for it; and what the first to run settled for all."""
 
     kind: str = "task"
     resumed: bool = False
+    sender: str = ""
     told_no_window: bool = False
     settled: _Settled | None = None
     # The place note by what the tree held when it was written.
@@ -273,6 +277,7 @@ def _child_context(parent: ToolContext, registry: Any, agent: str) -> ToolContex
     child.tool_registry = registry
     child.tool_ceiling = parent.tool_ceiling
     child.agent_id = agent
+    child.passed_told = parent.passed_told
     child.task_depth = parent.task_depth + 1
     if child.tool_ceiling is not None:
         # A surface held to a list still has its board.
@@ -448,20 +453,24 @@ def _settle(parent_context: ToolContext, parent_cfg: Any, full_registry: Any, ag
                     "resumed" if resumed and reasoning else _effort_from(cfg, prompt_spec, reasoning))
 
 
-async def go_on_as(chat: Any, parent: ToolContext, agent: str, model_route: ModelRoute | None) -> None:
+async def go_on_as(chat: Any, parent: ToolContext, agent: str) -> None:
     """The conversation ``chat`` of a finished subagent is ``agent``'s from its
     next turn on, settled as a run of ``agent`` that ``parent`` starts now, on
-    ``model_route`` when the owner picked a model for it. Called with the
-    chat held; raises ValueError, and changes nothing, when it does not settle."""
+    the model and effort the chat has. Called with the chat held; raises
+    ValueError, and changes nothing, when it does not settle."""
     from .. import compaction, run_assembly
 
     full_registry = _full_registry(parent.config)
     try:
         # Off the loop: a short name can wait for a login's model list.
-        settled = await asyncio.to_thread(_settle, parent, parent.config, full_registry, agent, "", "", model_route)
+        settled = await asyncio.to_thread(_settle, parent, parent.config, full_registry, agent, "", "",
+                                          config.route_of(chat.cfg))
     except _NotSettled as exc:
         raise ValueError(str(exc).removeprefix("ERROR ")) from exc
-    cfg = settled.cfg.changed(session_file=chat.cfg.session_file, sessions_dir=chat.cfg.sessions_dir)
+    effort = chat.cfg.reasoning_effort
+    cfg = login_defaults.for_turn(login_defaults.with_own_effort(settled.cfg).changed(
+        session_file=chat.cfg.session_file, sessions_dir=chat.cfg.sessions_dir,
+        reasoning_effort=effort, layer_resume={"EFFORT": effort}))
     prompt_spec = await asyncio.to_thread(run_assembly.expand, settled.prompt_spec, cfg)
     context, registry = chat.context, settled.registry
     worker = context.task_worker
@@ -622,7 +631,6 @@ async def _run_one_task_async(
             telemetry.sink = output.Unattended()
         telemetry.sink = output.followed(output.sink_of(telemetry))
         started = time.monotonic()
-        call_stats: list[dict] = []
         # Its answers to the turns before the one it ended on.
         answered: list[str] = []
         outcome = "error"
@@ -657,25 +665,29 @@ async def _run_one_task_async(
                 await worker.hold()
                 await agent_messages.initialize(cfg, prompt_spec, chat.messages, telemetry, tool_registry=registry,
                                                 tool_context=context, checkpoint=chat.save, **turn_kwargs)
-                await chat.turn(_noted(chat, prompt), call_stats=call_stats, **turn_kwargs)
+                message = _noted(chat, prompt)
+                if call.sender != board.OWNER:
+                    message["typed"] = None  # nothing the user wrote (`memory.user_wrote`)
+                await chat.turn(message, **turn_kwargs)
                 # What was sent to it after its last tool call is its next
                 # turn; the answer it had given stays in its result.
                 while (came := await _next_message(worker, context)) is not None:
                     answered.append(chat.answer().strip())
-                    await chat.turn(came, call_stats=call_stats, **turn_kwargs)
+                    await chat.turn(came, **turn_kwargs)
             outcome = "ok"
         except snippets.SnippetError:
             raise
         except Exception as exc:  # noqa: BLE001
-            error = f"ERROR {type(exc).__name__}: {exc}"
+            said = network_display.error_text(exc)
+            error = f"ERROR {said}"
+            stream_transport.say_or_print(network_display.LabelledLine(context.net_label, said))
         except BaseException:
             outcome = "cancelled"
             raise
         finally:
+            used = worker.own_usage()
             end = output.event("subagent_end", **launch, outcome=outcome, elapsed_s=time.monotonic() - started,
-                               prompt_tokens=sum(int(stat.get("prompt_tokens") or 0) for stat in call_stats),
-                               output_tokens=sum(int(stat.get("output_tokens") or 0) for stat in call_stats),
-                               calls=len(call_stats))
+                               prompt_tokens=used.input_tokens, output_tokens=used.output_tokens)
             output.emit(end)
             close_child_tools(context)
             if window is not None:
@@ -684,9 +696,6 @@ async def _run_one_task_async(
                 async def resume(text: str) -> None:
                     """One turn typed in its window, on its own session."""
                     kwargs = {**turn_kwargs, "sampling": login_defaults.sampling(chat.cfg)}
-                    if worker.agent != agent_id:
-                        # The task call chose its effort for the agent it named.
-                        kwargs.pop("reasoning_effort_override", None)
                     with worker_session(session_file), window.writing(), _running_turn():
                         chat.catch_up()
                         worker.messages = chat.messages
@@ -833,6 +842,7 @@ def _prepare_fan_out(
     *,
     model_route: ModelRoute | None = None,
     resumed: bool = False,
+    sender: str = "",
 ) -> _Run:
     """Validate a task call; `task_jobs.Refused` says why it does not run.
     ``labels`` says what each task is for, in task order; a task without one
@@ -891,7 +901,7 @@ def _prepare_fan_out(
             raise task_jobs.Refused(refused)
     full_registry = _full_registry(parent_cfg)
     limit = _subagent_worker_cap(context)
-    call = _Call(kind, resumed)
+    call = _Call(kind, resumed, sender)
     more = {**({"reasoning": reasoning} if reasoning else {}),
             **({"model_route": model_route} if model_route is not None else {})}
 
@@ -1120,17 +1130,18 @@ def _send(job: task_jobs.TaskJob, worker: task_jobs.Worker | None, handle: str, 
         return f"ERROR: {worker.handle} is ending; send again once it has"
     if worker.session_file is None:
         return f"ERROR: {worker.handle} has no saved session to continue"
-    return _resumed(worker, handle, text, model, reasoning, context)
+    return _resumed(worker, handle, text, sender, model, reasoning, context)
 
 
-def _resumed(worker: task_jobs.Worker, handle: str, text: str, model: str, reasoning: str, context: ToolContext) -> str:
+def _resumed(worker: task_jobs.Worker, handle: str, text: str, sender: str, model: str, reasoning: str,
+             context: ToolContext) -> str:
     """Run the finished ``worker`` again on its session: on the model and
     effort it ran on, unless the call names others. ``handle`` is what the call
     named it by."""
     kept = not (model or reasoning)
     run = _prepare_fan_out([text], worker.agent, str(session_store.chat_of(worker.session_file)),
                            model or worker.model, context, reasoning or worker.effort, "background",
-                           any_agent=True, resumed=kept)
+                           any_agent=True, resumed=kept, sender=sender)
     started = _start_background(run, context, resuming=handle)
     # Said before its handle line, which stays the last.
     lead, _, last = started.rpartition("\n")
@@ -1195,7 +1206,7 @@ async def _act(action: str, handle: Any, message: Any, timeout: Any, model: str,
 
 
 def task(*args: Any, **call: Any) -> str:
-    """`task_async` for a caller off any loop (`/jobs` on its worker
+    """`task_async` for a caller off any loop (`/agents` on its worker
     thread): run on the REPL's loop when there is one, else on its own."""
     sup = supervisor.get_current()
     if sup is not None:
@@ -1227,8 +1238,8 @@ async def task_async(
 ) -> str:
     """The task tool. Child turns are awaited on the caller's loop, which
     holds no dispatch thread (see ``turn_dispatch.dispatch_batch``).
-    ``sender`` names who a message is from on the board when it is not the
-    caller (the owner's `/jobs send`). ``any_agent`` is
+    ``sender`` names who a message or the tasks are from when it is not the
+    caller (`board.OWNER`: the user typed them). ``any_agent`` is
     `_prepare_fan_out`'s, for the operator's own launches."""
     assert context is not None
     action = _job_action(action)
@@ -1241,7 +1252,7 @@ async def task_async(
         in_background = _in_background(background, context)
         run = _prepare_fan_out(tasks, str(agent_id or "").strip(), session_id, model, context, reasoning,
                                "background" if in_background else "task", labels, any_agent=any_agent,
-                               model_route=model_route)
+                               model_route=model_route, sender=sender)
         if in_background:
             return _start_background(run, context)
         job = _start(run, context, background=False)

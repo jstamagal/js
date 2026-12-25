@@ -141,7 +141,7 @@ def test_missing_commit_snippet_exits_two_before_model_request(monkeypatch, tmp_
     target = tmp_path / "repo"
     target.mkdir()
 
-    assert cli.main(["commit", str(target), "--no-save"]) == 2
+    assert cli.main(["--commit", str(target), "--no-save"]) == 2
     error = capsys.readouterr().err
     assert "commit-task" in error
     assert str(paths.stock_etc_dir() / "snippets/commit-task.md") in error

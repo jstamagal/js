@@ -10,8 +10,6 @@ import pytest
 
 from js import command_line, commands, entry, paths
 
-_SHELL = sorted(name for name, command in commands.COMMANDS.items() if command.in_shell)
-
 
 @pytest.fixture
 def project(tmp_path, monkeypatch):
@@ -27,7 +25,7 @@ def _tree(root: Path) -> set[str]:
     return {str(path.relative_to(root)) for path in root.rglob("*")} if root.exists() else set()
 
 
-@pytest.mark.parametrize("name", _SHELL)
+@pytest.mark.parametrize("name", sorted(commands.COMMANDS))
 def test_each_command_has_its_own_help(name, capsys):
     with pytest.raises(SystemExit) as done:
         entry.main([name, "--help"])
@@ -61,16 +59,29 @@ def test_a_word_that_names_no_command_is_refused_as_before(project):
 
 @pytest.mark.parametrize("word", sorted(commands.COMMANDS))
 def test_a_command_word_after_an_option_is_the_js_command_line(word):
-    assert command_line.parser().parse_args(["-p", word]).prompt == word
+    args = command_line.parser().parse_args(["--commit", word])
+    assert args.commit and args.target == word
+
+
+def test_init_full_with_an_agent_is_refused(project):
     with pytest.raises(SystemExit) as refused:
-        entry.main(["--quiet", word])
+        entry.main(["init", "--full", "agent", "dan"])
     assert refused.value.code == 2
+    assert _tree(project) == set()
+    assert not (paths.global_agents_dir() / "dan").exists()
+
+
+def test_init_agent_refuses_full(project):
+    with pytest.raises(SystemExit) as refused:
+        entry.main(["init", "agent", "dan", "--full"])
+    assert refused.value.code == 2
+    assert not (paths.global_agents_dir() / "dan").exists()
 
 
 @pytest.mark.parametrize("before", [True, False])
 def test_home_works_before_and_after_the_command(project, tmp_path, before):
     other = tmp_path / "other-home"
-    argv = ["agents", "new", "dan"]
+    argv = ["init", "agent", "dan"]
     argv = ["--home", str(other), *argv] if before else [*argv, "--home", str(other)]
     assert entry.main(argv) == 0
     assert (other / "agents/dan/agent.yaml").is_file()
@@ -89,7 +100,7 @@ def test_the_help_lists_every_command_and_no_removed_flag(flag, capsys):
         entry.main([flag])
     assert done.value.code == 0
     out = capsys.readouterr().out
-    for name in _SHELL:
+    for name in commands.COMMANDS:
         assert f"js {name}" in out
     for gone in ("--init", "--rotate", "--unrotate", "--dry-run"):
         assert gone not in out

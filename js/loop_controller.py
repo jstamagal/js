@@ -1,8 +1,10 @@
 """Repeat complete CLI invocations as fresh, isolated processes."""
 from __future__ import annotations
 
+import atexit
 import codecs
 import contextlib
+import json
 import os
 import re
 import signal
@@ -15,11 +17,8 @@ from pathlib import Path
 
 from . import (
     command_line,
-    commands,
-    config,
     jail,
     messages as msgs,
-    repl_child,
     settings as _settings,
     snippets,
 )
@@ -39,17 +38,30 @@ CONTROL_EXITS = (LOOP_EXIT, HALT_EXIT)
 _CHILD_ENV = "JS_LOOP_CHILD"
 _FRESH_CHILD = "fresh"
 _child_mode: str | None = None
-
-
-def is_child() -> bool:
-    """Whether a loop controller started this process, before `claim_child`."""
-    return _CHILD_ENV in os.environ
+# Names the file in which the runs of a loop hand on the logins their providers
+# limited (`model_roles.limited`): no later run asks them either.
+_LIMITED_ENV = "JS_LOOP_LIMITED"
 
 
 def claim_child() -> None:
     """Note whether a loop controller started this process."""
     global _child_mode
     _child_mode = os.environ.pop(_CHILD_ENV, None)
+    if path := os.environ.pop(_LIMITED_ENV, None):
+        from . import model_roles
+
+        with open(path, encoding="utf-8") as file:
+            model_roles.limited.update((tuple(login), said) for login, said in json.load(file))
+        atexit.register(_write_limited, path)
+
+
+def _write_limited(path: str) -> None:
+    from . import model_roles
+
+    # Not made anew: a loop that was killed took it along.
+    with contextlib.suppress(FileNotFoundError), open(path, "r+", encoding="utf-8") as file:
+        file.write(json.dumps(list(model_roles.limited.items())))
+        file.truncate()
 
 
 def clear_session_env() -> None:
@@ -62,10 +74,8 @@ def _fresh_argv(argv: list[str], jail_root: str, *, lock_held: bool = False) -> 
     """``argv`` for a repeat in a chat of its own, in the jail at ``jail_root``
     that the run before it was in ("" for none). A resumed chat has its jail
     from its own record, and a relative -C DIR was read somewhere else."""
-    # A command's name stays the first word.
-    first = 0 if commands.named(argv) is None else 1
-    fresh = [*argv[:first], *(["-C", jail_root] if jail_root else [])]
-    for arg in command_line.read(argv[first:]):
+    fresh = ["-C", jail_root] if jail_root else []
+    for arg in command_line.read(argv):
         if (arg.dest in ("session", "session_key", "last") or (jail_root and arg.dest == "cd")
                 or (lock_held and arg.dest == "lock")):
             continue
@@ -89,9 +99,6 @@ def after_run(code: int, argv: list[str], *, prompt: str | None,
         return code
     active = jail.active()
     jail_root = "" if active is None else str(active.root)
-    if (chat := config.invocation().chat) is not None and chat.jail is not None and chat.jail[0] == jail_root:
-        # Every repeat is handed the chat, and its jail with it.
-        jail_root = ""
     if _child_mode is not None:
         if code == LOOP_EXIT and _child_mode != _FRESH_CHILD and jail_root:
             Path(_child_mode).write_text(jail_root, encoding="utf-8", errors="surrogateescape")
@@ -147,7 +154,7 @@ def run(argv: list[str], limit: str, **options) -> int:
         return _repeat(argv, limit, **options)
 
 
-def _repeat(argv: list[str], limit: str, *, prompt: str | None,
+def _repeat(argv: list[str], limit: str, *, prompt: str | None, bench: list[str] | None = None,
             child_command: list[str] | None = None, settings: dict | None = None,
             while_looping: bool = False, stdin_data: bytes | None = None,
             relay: Callable[[Iterable[str]], None] | None = None) -> int:
@@ -161,15 +168,14 @@ def _repeat(argv: list[str], limit: str, *, prompt: str | None,
     count, seconds = parse_limit(limit)
     command = list(child_command or [sys.executable, "-P", "-m", "js"])
     args = child_argv(argv)
-    if repl_child.handed is not None:
-        # Typed in the REPL: every run starts from the chat this one did.
-        command, stdin_data = repl_child.command([]), repl_child.handed
-    elif not while_looping:
+    if not while_looping:
         stdin_data = sys.stdin.buffer.read() if not sys.stdin.isatty() else None
-    if prompt is None and not stdin_data and not while_looping and commands.named(args) is None:
+    if prompt is None and bench is None and not stdin_data and not while_looping and "--commit" not in args:
         args += ["-p", snippets.render("fresh-session")]
     told = tempfile.NamedTemporaryFile(prefix="js-loop-", encoding="utf-8", errors="surrogateescape", mode="r")
-    env = {**os.environ, _CHILD_ENV: told.name}
+    limited = tempfile.NamedTemporaryFile(prefix="js-loop-")
+    _write_limited(limited.name)
+    env = {**os.environ, _CHILD_ENV: told.name, _LIMITED_ENV: limited.name}
     if while_looping:
         env.pop("JS_SESSION", None)
         env[_CHILD_ENV] = _FRESH_CHILD

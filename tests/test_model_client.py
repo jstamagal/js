@@ -366,6 +366,31 @@ def test_the_first_token_of_any_kind_starts_the_clock(monkeypatch, first):
     assert result.first_token_s is not None and result.first_token_s <= result.elapsed_s
 
 
+def _written(monkeypatch, usage, *came):
+    """`_Pieces.written` of a reply whose events came ``came``: each the
+    seconds js waited for its bytes, then the event."""
+    now = 0.0
+    monkeypatch.setattr(model_client, "time", SimpleNamespace(perf_counter=lambda: now))
+    pieces = model_client._Pieces()
+    for waited, event in came:
+        now += waited
+        pieces.read(waited)
+        pieces.came(event)
+    return pieces.written(usage)
+
+
+def test_the_speed_leaves_out_waiting_and_a_reply_that_was_held_back(monkeypatch):
+    events, usage = ai.types.events, ai.types.usage.Usage(output_tokens=100, reasoning_tokens=60)
+    text = [(0.5, events.TextDelta(chunk="four", block_id="t")) for _ in range(10)]
+    thought = [(3.0, events.ReasoningStart(block_id="r")), (3.0, events.ReasoningEnd(block_id="r"))]
+    # A thought nobody saw a piece of was written while js waited; one whose block was seen is in the time.
+    assert _written(monkeypatch, usage, *text) == pytest.approx((36.0, 4.5))
+    assert _written(monkeypatch, usage, *thought, *text) == pytest.approx((100.0, 8.0))
+    # The bytes were there before js asked for them.
+    assert _written(monkeypatch, usage, *((0.0, event) for _, event in text)) is None
+    assert _written(monkeypatch, None, *text) is None
+
+
 def test_stream_model_passes_reasoning_effort(monkeypatch):
     factory = _use_fake_stream(monkeypatch, _text_events("ok"))
     model_client.stream_model(
