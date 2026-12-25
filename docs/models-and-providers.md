@@ -89,8 +89,8 @@ Provider env overrides (always win over the config files):
   the base URL.
 - Model and key: everything between `://` and the last `@`. The text after the
   last colon is the key when `secret-patterns` (`defaults/etc/secret-patterns`, or
-  `~/.js/etc/secret-patterns`) calls it a secret or it is a UUID; otherwise it
-  stays in the model,
+  `~/.js/etc/secret-patterns`) calls it a secret or it is 32 hex
+  digits, dashed as a UUID or not; otherwise it stays in the model,
   so `:free`, `:27b` and `:Q4_K_M` survive. A key it misses goes in
   `--extra API_KEY=x` beside `-u`, or in `JS_API_KEY` beside `JS_BASE_URL`.
   No key: `ENDPOINT_DEFAULT_KEY`. `JS_API_KEY` goes to a `-u` address only when
@@ -314,11 +314,14 @@ the fewest `/` in the name goes first, `free` routes last, then by name.
 **The next entry is used** when the one before has no login here or is on no
 login's list, and when its request fails for good: at once for an error a retry
 cannot cure (no credit, a bad key, no such model), else after the usual retries.
+After a rate limit on a Codex, Antigravity or Claude login the role's entries on
+that login are passed over too. A request that is broken itself goes to no other
+model.
 The turn goes on from where it stood and says so in one line, and the role stays
 on that entry for the rest of the run:
 
 ```text
-*** default: cpa/claude-opus-5-6 failed (Your credit balance is too low); running on cpa/gpt-6.1-terra
+*** cpa/claude-opus-5-6: 400 Your credit balance is too low; going on with cpa/gpt-6.1-terra
 ```
 
 When the last entry fails its error ends the turn, and the next message starts at
@@ -733,6 +736,8 @@ pickers (e.g. the Go picker), all printing a single line to stdout:
   key. With `PARANOID_MODE on`, other API keys are nulled and
   provider headers are empty. With it off, other providers'
   credentials remain available for a picker to reconnect.
+  `js auth list --json` shows each key and header by its ends, as the plain
+  list does.
 - `python -m js --list-models [WORD...] --json` — `{"models": [...]}`, one
   `provider/model` id per model (the exact `--model` value) of every saved
   login and the active provider, cached models when available, else the live

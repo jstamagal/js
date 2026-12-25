@@ -19,7 +19,8 @@ The home is laid out like a Unix filesystem:
         agents/              agent definitions
         commands/            slash commands: each NAME.md is /NAME
         auth/                logins.toml and .env
-        themes/  keybindings
+        themes/  web/        colours of the terminal and of `js web`
+        keybindings
         custom/              the stock agents' add-in files
         ...                  a file here replaces the stock file of the same
                              relative path in `defaults/etc/` (help/, fset, ...)
@@ -56,7 +57,7 @@ One chat is one directory, `var/sessions/<project>/<chat>/` (`chat_dir`):
     tool-results/  results too large to inline
     agents/<name>-NN/   each subagent the chat started, the same shape
 
-and, when the chat made them, `kernel/` and `probes/`.
+and, when the chat made them, `probes/`.
 """
 
 from __future__ import annotations
@@ -897,13 +898,6 @@ def tmp_dir() -> Path:
     return path
 
 
-def kernel_dir(chat: Path | None = None) -> Path:
-    """Where the Python kernels of chat ``chat`` keep their rich output and
-    kernel.log, one directory per kernel; for a run that saves no chat, under
-    the scratch directory."""
-    return Path(chat) / KERNEL_DIR if chat is not None else tmp_root() / KERNEL_DIR
-
-
 def layout_dirs() -> tuple[Path, ...]:
     """The directories `ensure_home()` creates: the skeleton of the layout."""
     return (
@@ -946,7 +940,6 @@ READS_FILE = "reads.json"
 IMAGES_DIR = "images"
 TOOL_RESULTS_DIR = "tool-results"
 COMPACTIONS_DIR = "compactions"
-KERNEL_DIR = "kernel"
 PROBES_DIR = "probes"
 # How a session record names a path inside its own chat (a spilled tool
 # result): `$JS_CHAT/tool-results/...`, the chat's directory when it is read.

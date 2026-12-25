@@ -7,9 +7,9 @@
     just jsmark --profile lowend                  # one core at 50%, disk at 5 MB/s, software rendering
     just jsmark --commit c7af0c28                 # the js of another commit
     just jsmark --commit B --against A            # run A, then B on one machine, and compare them
-    just jsmark --save before                     # keep this run's scorecard under a name
-    just jsmark --compare before                  # compare this run against a saved one, or a run
-    just jsmark --record-baseline                 # time the js 100 stands for on this CPU
+    just jsmark --save-baseline before            # keep this run's scorecard as a baseline
+    just jsmark --baseline before                 # compare this run against a saved one, or a run
+    just jsmark --record-reference                # time the js 100 stands for on this CPU
     just jsmark --list                            # what each mark has: tests and case counts
     just jsmark --probe                           # which profile dials work on this box
     just jsmark --mark tool --counts FILE         # instructions, not time (counts.py compares two)
@@ -100,11 +100,11 @@ class Bench:
 # ------------------------------------------------------------------ js under test
 
 def make_ready(root: Path) -> None:
-    """What a new worktree lacks and an installed js has: js-term, which the
-    terminal tools run, and js and its packages compiled (the js under test writes no .pyc)."""
+    """What a new worktree lacks and an installed js has: the Rust parts, and
+    js and its packages compiled (the js under test writes no .pyc)."""
     for path in (root / "js", HERE / "jsmark", sysconfig.get_path("purelib")):
         compileall.compile_dir(path, quiet=2, workers=0)
-    if (root / "rust/term/Cargo.toml").is_file() and not (root / "rust/target/release/js-term").is_file():
+    if (root / "rust").is_dir():
         subprocess.run(["just", "rust-build"], cwd=root, stdout=sys.stderr, check=True)
 
 
@@ -201,13 +201,13 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     ap.add_argument("--target", type=float, help="exit 0 only when the mark, or the one test, scores at least this")
     ap.add_argument("--on", metavar="MACHINE", help="run on this machine, not the freer one: here, or one of machines.toml")
     ap.add_argument("--profile", default="full", choices=list(profiles.PROFILES))
-    ap.add_argument("--runs", type=int, help=f"runs of each mark ({', '.join(f'{k} {n}' for k, n in score.RUNS.items())})")
+    ap.add_argument("--runs", type=int, default=score.RUNS, help="runs of each mark (%(default)s)")
     ap.add_argument("--commit", help="measure the js of this commit")
     ap.add_argument("--js-root", help="measure the js in this checkout")
     ap.add_argument("--against", help="first run this commit, then compare the run against it")
-    ap.add_argument("--save", metavar="NAME", help="keep this run's scorecard under a name")
-    ap.add_argument("--compare", metavar="NAME|RUN", help="compare this run against a saved scorecard or a run")
-    ap.add_argument("--record-baseline", action="store_true",
+    ap.add_argument("--save-baseline", metavar="NAME", help="keep this run's scorecard under a name")
+    ap.add_argument("--baseline", metavar="NAME|RUN", help="compare this run against a saved scorecard or a run")
+    ap.add_argument("--record-reference", action="store_true",
                     help=f"measure {results.BASELINE_COMMIT[:8]}, which is 100, and write the CPU's baselines/ file")
     ap.add_argument("--backend", choices=("pty", "evalterm"),
                     help="REPL Mark's terminal (the baseline's, or pty without one)")
@@ -237,7 +237,6 @@ def selected_marks(args: argparse.Namespace) -> list[str]:
 def measure(args: argparse.Namespace, root: Path) -> dict:
     """The js in ``root`` measured on this machine: its scorecard, left in results/<run_id>/."""
     marks = selected_marks(args)
-    times = {mark: args.runs or score.RUNS[mark] for mark in marks}
     profile = profiles.PROFILES[args.profile]
     commit = results.commit_of(root)
     baseline = results.load_baseline()
@@ -256,7 +255,7 @@ def measure(args: argparse.Namespace, root: Path) -> dict:
     scored_against = results.baseline_cases(baseline, backend)
     meta = {"commit": commit, "machine": results.machine(), "bench": results.commit_of(HERE),
             "profile": {**profile.as_dict(), "description": profile.describe()},
-            "baseline": results.described(baseline), "runs": times, "backend": backend, "tests": args.test,
+            "baseline": results.described(baseline), "runs": args.runs, "backend": backend, "tests": args.test,
             "started": _dt.datetime.now().isoformat(timespec="seconds"), "run_id": run_dir.name}
     log.event("run", run=run_dir.name, **meta, marks=marks)
     procs = start_services(bench, marks)
@@ -269,18 +268,18 @@ def measure(args: argparse.Namespace, root: Path) -> dict:
             started = time.monotonic()
             log.event("cell_start", cell=mark, conditions={"profile": profile.name})
             runs, shares = [], []
-            tries = times[mark] if counting else 2 * times[mark]       # a count does not mind the load
-            while sum(share <= load.NOISY for share in shares) < times[mark] and len(runs) < tries:
+            tries = args.runs if counting else 2 * args.runs       # a count does not mind the load
+            while sum(share <= load.NOISY for share in shares) < args.runs and len(runs) < tries:
                 cases = one_run(bench, mark, len(runs))
                 shares.append(meter.share())
                 runs.append(score.mark_run(mark, cases, scored_against))
                 log.event("load", cell=mark, run=len(runs) - 1, others=shares[-1])
                 shown = "VOID" if runs[-1].void else "-" if math.isnan(runs[-1].score) else f"{runs[-1].score:.0f}"
-                print(f"  {score.MARKS[mark][0]} run {len(runs)}/{times[mark]}: {shown}  ({len(cases)} cases, "
+                print(f"  {score.MARKS[mark][0]} run {len(runs)}/{args.runs}: {shown}  ({len(cases)} cases, "
                       f"{time.monotonic() - started:.0f}s, others took {shares[-1]:.0%}"
                       + (", noisy: one more" if shares[-1] > load.NOISY and len(runs) < tries else "") + ")",
                       file=sys.stderr, flush=True)
-            kept = load.quietest(shares, times[mark])
+            kept = load.quietest(shares, args.runs)
             loads[mark] = [shares[n] for n in kept]
             out[mark] = score.MarkResult(mark, [runs[n] for n in kept])
             timings[mark] = round(time.monotonic() - started, 1)
@@ -378,7 +377,7 @@ def list_marks(args: argparse.Namespace, root: Path) -> int:
 
 def passed_on(args: argparse.Namespace) -> list[str]:
     """The options that say what is measured, for run.py on the machine that measures it."""
-    argv = ["--profile", args.profile, *(["--runs", str(args.runs)] if args.runs else [])]
+    argv = ["--profile", args.profile, "--runs", str(args.runs)]
     argv += [f"--mark={m}" for m in args.mark] + [f"--test={t}" for t in args.test]
     argv += [f"--condition={c}" for c in args.condition] + (["--counts", COUNTS] if args.counts else [])
     return argv + (["--backend", args.backend] if args.backend else [])
@@ -413,7 +412,7 @@ def js_under_test(root: Path):
 def whole(args: argparse.Namespace) -> bool:
     """Every mark, as the scores table and a baseline have them."""
     return (set(selected_marks(args)) == set(score.MARKS) and not args.test
-            and (args.runs or max(score.RUNS.values())) >= max(score.RUNS.values()))
+            and args.runs >= score.RUNS)
 
 
 def refusal(args: argparse.Namespace) -> str:
@@ -422,8 +421,8 @@ def refusal(args: argparse.Namespace) -> str:
         return f"it is always the js of {results.BASELINE_COMMIT[:8]}"
     if args.profile != "full":
         return f"it is taken under profile full, not {args.profile}"
-    if args.runs and args.runs < max(score.RUNS.values()):
-        return f"it is a mean of {max(score.RUNS.values())} runs, not {args.runs}"
+    if args.runs < score.RUNS:
+        return f"it is a mean of {score.RUNS} runs, not {args.runs}"
     if args.condition and set(args.condition) != set(score.CONDITIONS):
         return "it has REPL Mark under all three conditions"
     if results.commit_of(HERE)["dirty"]:
@@ -462,15 +461,15 @@ def main(argv: list[str] | None = None) -> int:
         with js_under_test(root):
             measure(args, root)
         return 0
-    if args.record_baseline and (why := refusal(args)):
+    if args.record_reference and (why := refusal(args)):
         print(f"jsmark: no baseline recorded: {why}", file=sys.stderr)
         return 2
     # a profile's limits and the eval terminal are set up on this machine
     machine = machines.pick(args.on or (
         machines.HERE if args.counts or args.profile != "full" or args.backend == "evalterm" else None))
     before = taken(args, machine, args.against) if args.against else None
-    card = taken(args, machine, results.BASELINE_COMMIT if args.record_baseline else args.commit)
-    if args.record_baseline:
+    card = taken(args, machine, results.BASELINE_COMMIT if args.record_reference else args.commit)
+    if args.record_reference:
         path = results.write_baseline(card)
         machines.say(f"baseline written: {path.relative_to(REPO)}")
         card = results.rescored(card, results.load_baseline(card["machine"]["name"]))
@@ -491,10 +490,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.counts and (counted := results.RESULTS / card["run_id"] / COUNTS).is_file():
         shutil.copyfile(counted, args.counts)
         machines.say(f"counts: {args.counts}")
-    if args.save:
-        machines.say(f"saved: {results.save(args.save, card)}")
-    if args.compare:
-        before = results.saved(args.compare)
+    if args.save_baseline:
+        machines.say(f"saved: {results.save(args.save_baseline, card)}")
+    if args.baseline:
+        before = results.saved(args.baseline)
     if before is not None:
         print()
         print(report.comparison(before, card))

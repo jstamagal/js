@@ -17,12 +17,10 @@ from typing import TYPE_CHECKING, Any
 
 from . import (
     console,
-    held,
     jail as _jail,
     output,
     result_caps,
     snippets,
-    tool_calls,
     tool_errors,
 )
 from .tool_calls import PendingToolCall
@@ -30,6 +28,7 @@ from .toolkit import subagents
 from .toolkit.core import (
     CancelledWithResult,
     ToolContext,
+    ToolOutput,
     as_output,
     call_is_read_only,
     call_tool,
@@ -43,29 +42,6 @@ from .toolkit.tool_screen import outcome_of
 
 if TYPE_CHECKING:
     from .runtime import Telemetry
-
-
-def reconcile_read_delivery(
-    tool_name: str, args: dict, raw: Any, delivered: Any, context: ToolContext, call_id: str,
-) -> None:
-    """Match read coverage to what the model actually received.
-
-    A clipping cap (inline spill, per-result cap, or the per-turn batch cap) runs
-    after the read handler returned the full text and recorded coverage for all
-    of it. Without this, patch is authorized to edit lines the model never saw.
-    ``call_id`` names the read call whose coverage is narrowed."""
-    if tool_name != "read" or not isinstance(raw, str) or not isinstance(delivered, str):
-        return
-    if delivered == raw:
-        return
-    raw_path = args.get("file_path") or args.get("path")
-    if not isinstance(raw_path, str):
-        return
-    # A byte-range read has no line-number prefixes to recover what was
-    # delivered, so a clipped one keeps none of its own coverage.
-    bounds = args.get("range") if isinstance(args.get("range"), dict) else args
-    byte_read = bounds.get("start_byte") is not None or bounds.get("end_byte") is not None
-    context.reads.narrow_to_delivered(context.resolve_path(raw_path), raw, "" if byte_read else delivered, call_id)
 
 
 def cell_call_observer(telemetry: Telemetry, trace: bool,
@@ -94,11 +70,8 @@ class _CallWay:
     """How one way of running a tool call differs from the others."""
     # Runs the handler: (tool, args, context) -> awaitable of its result.
     invoke: Callable[[Any, dict, ToolContext], Awaitable[Any]]
-    # The handler runs under the turn's output sink, `call_scope` and `registry_scope`,
-    # and a read's coverage is narrowed to what the cap let through.
+    # The handler runs under the turn's output sink, `call_scope` and `registry_scope`.
     scoped: bool = True
-    # A call of an unknown `write` holds its content.
-    hold_unknown_write: bool = False
 
 
 async def _call_on_this_thread(tool: Any, args: dict, context: ToolContext) -> Any:
@@ -110,7 +83,7 @@ async def _call_fan_out(tool: Any, args: dict, context: ToolContext) -> Any:
 
 
 # A sync handler on a dispatch worker thread.
-_ON_THREAD = _CallWay(_call_on_this_thread, hold_unknown_write=True)
+_ON_THREAD = _CallWay(_call_on_this_thread)
 
 
 # An async handler awaited on the loop.
@@ -138,7 +111,7 @@ async def _run_call(way: _CallWay, pc: PendingToolCall, *, call_id: str, telemet
                     context: ToolContext) -> tuple[dict, Any]:
     """One tool call from the model's raw arguments to the result the model
     gets: parse, resolve, trace, log, run the handler ``way`` says, cap,
-    count errors, narrow read coverage. Returns (parsed_args, result)."""
+    count errors. Returns (parsed_args, result)."""
     name = pc.name
     logged_name = pc.called_name or name
     try:
@@ -159,8 +132,6 @@ async def _run_call(way: _CallWay, pc: PendingToolCall, *, call_id: str, telemet
     if tool is None:
         telemetry.event("tool_unknown", tool=logged_name, call_id=call_id, args=args)
         result = registry.unavailable_error(name)
-        if way.hold_unknown_write and tool_calls.canonical_tool_call_name(name, registry) == "write":
-            result += held.hold_failed_call(context, pc.arguments(), args)
         result = result_caps.cap_result(result, cap_bytes, context=context)
         console.trace_result(telemetry, context, name, result, args=args, exchange=opened, traced=trace)
         return args, result
@@ -171,6 +142,8 @@ async def _run_call(way: _CallWay, pc: PendingToolCall, *, call_id: str, telemet
         with (_call_scopes(telemetry, trace, call_id, registry, context) if way.scoped
               else contextlib.nullcontext()):
             result = await way.invoke(tool, args, context)
+            if isinstance(result, ToolOutput) and result.told:
+                pc.told = result.whole
             if way.scoped:
                 view = call_view()
         telemetry.event("tool_ok", tool=logged_name, call_id=call_id,
@@ -182,7 +155,7 @@ async def _run_call(way: _CallWay, pc: PendingToolCall, *, call_id: str, telemet
                         latency_ms=int((time.time() - started) * 1000),
                         outcome=outcome_of(tool.name, stopped.result, args).state)
         stopped.record = _finish_call(tool, args, stopped.result, view=None, opened=opened, telemetry=telemetry,
-                                      cap_bytes=cap_bytes, trace=trace, way=way, error_tracker=error_tracker,
+                                      cap_bytes=cap_bytes, trace=trace, error_tracker=error_tracker,
                                       context=context, call_id=call_id)
         raise
     except asyncio.CancelledError:
@@ -196,15 +169,14 @@ async def _run_call(way: _CallWay, pc: PendingToolCall, *, call_id: str, telemet
                         latency_ms=int((time.time() - started) * 1000))
         result = _jail.shown(f'ERROR running {tool.name}: {type(exc).__name__}: {exc}')
     return _finish_call(tool, args, result, view=view, opened=opened, telemetry=telemetry, cap_bytes=cap_bytes,
-                        trace=trace, way=way, error_tracker=error_tracker, context=context, call_id=call_id)
+                        trace=trace, error_tracker=error_tracker, context=context, call_id=call_id)
 
 
 def _finish_call(tool: Any, args: dict, result: Any, *, view: dict | None, opened: Any, telemetry: Telemetry,
-                 cap_bytes: int, trace: bool, way: _CallWay, error_tracker: tool_errors.ToolErrorTracker | None,
+                 cap_bytes: int, trace: bool, error_tracker: tool_errors.ToolErrorTracker | None,
                  context: ToolContext, call_id: str) -> tuple[dict, Any]:
     """A handler's ``result`` made what the model gets, and shown: errors
-    counted, capped, read coverage narrowed, the exchange finished. Returns
-    (args, the capped result)."""
+    counted, capped, the exchange finished. Returns (args, the capped result)."""
     produced = as_output(result)
     result = produced.model
     # The tracker counts the whole error, and the cap is the last cut: an
@@ -212,8 +184,6 @@ def _finish_call(tool: Any, args: dict, result: Any, *, view: dict | None, opene
     if error_tracker is not None:
         result = error_tracker.record(tool.name, result)
     capped = result_caps.cap_result(result, cap_bytes, context=context)
-    if way.scoped:
-        reconcile_read_delivery(tool.name, args, result, capped, context, call_id)
     # The operator sees everything the call produced; when the tool cut nothing
     # itself, that is the result before the cap and the spill cut it.
     shown = result if produced.whole is None else produced.whole
@@ -251,8 +221,8 @@ def _read_write_groups(indices: list[int], read_only: Callable[[int], bool]) -> 
 
     Consecutive read-only calls share a group and run together. Every other
     call is a group of its own: it starts after every call before it has
-    finished, and the calls after it wait for it. read, read, patch, read
-    gives [read, read], [patch], [read]."""
+    finished, and the calls after it wait for it. read, read, edit, read
+    gives [read, read], [edit], [read]."""
     groups: list[list[int]] = []
     for reads, run in itertools.groupby(indices, read_only):
         groups += [list(run)] if reads else [[idx] for idx in run]

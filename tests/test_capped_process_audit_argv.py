@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from js import capped_process, jail, settings
+from js import capped_process, settings
 
 _WRAPPER = ["/usr/bin/bwrap", "--die-with-parent", "--unshare-ipc", "--unshare-uts",
             "--unshare-cgroup-try", "--ro-bind", "/", "/", "--"]
@@ -14,7 +14,6 @@ _WRAPPER = ["/usr/bin/bwrap", "--die-with-parent", "--unshare-ipc", "--unshare-u
     (["rg", "--", "pat"], ["rg", "--", "pat"]),
     (["echo", "ordinary"], ["echo", "ordinary"]),
     (_WRAPPER + ["git", "diff", "--", "a file"], ["git", "diff", "--", "a file"]),
-    (jail._IGNORE_SIGINT + _WRAPPER + ["rg", "--", "pat"], ["rg", "--", "pat"]),
     (["bwrap", "--not-our-wrapper", "--", "value"], ["bwrap", "--not-our-wrapper", "--", "value"]),
     (["echo", "bwrap", "--", "value"], ["echo", "bwrap", "--", "value"]),
     ("echo -- plain", ["echo -- plain"]),

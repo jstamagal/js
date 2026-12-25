@@ -27,6 +27,8 @@ CLOSED = "Tool approval connection closed"
 # says how it went at the end, more of its end.
 OUTPUT_HEAD_CHARS = 2_048
 OUTPUT_TAIL_CHARS = 6_144
+# The same for a client that takes outputs whole.
+WHOLE_CHARS = 512 * 1024
 # A file whose two texts together are longer is shown as changed, with no diff.
 DIFF_MAX_CHARS = 1024 * 1024
 # How often the client is shown what a running command has printed.
@@ -36,12 +38,13 @@ Emit = Callable[[dict], Awaitable[None]]
 Approve = Callable[[dict], Awaitable[str | None]]
 
 
-def shown(text: str) -> str:
-    """``text`` cut in the middle when it is long."""
-    left_out = len(text) - OUTPUT_HEAD_CHARS - OUTPUT_TAIL_CHARS
+def shown(text: str, whole: bool = False) -> str:
+    """``text`` cut in the middle when it is long, or with ``whole`` when it is huge."""
+    head, tail = (WHOLE_CHARS, WHOLE_CHARS) if whole else (OUTPUT_HEAD_CHARS, OUTPUT_TAIL_CHARS)
+    left_out = len(text) - head - tail
     if left_out <= 0:
         return text
-    return f"{text[:OUTPUT_HEAD_CHARS]}\n[{left_out} characters not shown]\n{text[-OUTPUT_TAIL_CHARS:]}"
+    return f"{text[:head]}\n[{left_out} characters not shown]\n{text[-tail:]}"
 
 
 # Between a command and what the client put beside it in one prompt.
@@ -70,15 +73,17 @@ class TurnInput:
         self._stdin = None
         self._hold_line = b""
 
-    async def steer(self, text: str, files: list[str] | None = None, typed: str | None = None) -> None:
+    async def steer(self, text: str, files: list[str] | None = None, typed: str | None = None) -> dict:
         """Say ``text`` to the turn, with ``files`` attached, and let it go on.
-        ``typed`` is what of it the user typed, None for all of it."""
+        ``typed`` is what of it the user typed, None for all of it. Returns
+        what stands in ``waiting`` until it is taken."""
         steer = {"steer": text, "files": list(files or []), "typed": text if typed is None else typed}
         self.waiting.append(steer)
         self.holding, self._hold_line = False, b""
         self.held.clear()
         if self._stdin is not None:
             await _write_input(self._stdin, _json_line(steer))
+        return steer
 
     async def hold(self, tools: int) -> None:
         """Start nothing more: ``tools`` tool calls are running now."""
@@ -182,13 +187,16 @@ async def run_turn(
     files: list[str] | None = None,
     typed: str | None = None,
     subagents: bool = False,
+    whole: bool = False,
 ) -> None:
     """Emit js JSON-stream records for a saved session. Cancel the task to stop.
     ``files`` are attached to the prompt, and ``typed`` is what of ``text`` the
     user typed, None for all of it. ``steers`` reaches the worker for as long
-    as it runs. With ``subagents`` the words of each subagent are emitted too."""
+    as it runs. With ``subagents`` the words of each subagent are emitted too,
+    and with ``whole`` its use of tokens and each output uncut."""
     payload = _json_line({"prompt": text, "typed": text if typed is None else typed, "mcp_servers": mcp_servers,
-                          "approval": approve is not None, "subagents": subagents, "server": os.getpid()})
+                          "approval": approve is not None, "subagents": subagents, "whole": whole,
+                          "server": os.getpid()})
     launch = asyncio.create_task(asyncio.create_subprocess_exec(
         sys.executable, "-I", "-m", "js.acp_turn",
         *options, *(f"--file={path}" for path in files or ()),
@@ -284,9 +292,9 @@ class _Client:
     are a steer or a hold at any time and an answer to each approval asked
     for, by the number it was asked with."""
 
-    def __init__(self, subagents: bool = False) -> None:
-        # Whether the client is told what each subagent says.
-        self.subagents = subagents
+    def __init__(self, subagents: bool = False, whole: bool = False) -> None:
+        # Whether the client is told what each subagent says, and gets outputs whole.
+        self.subagents, self.whole = subagents, whole
         self._answers: dict[int, queue.SimpleQueue[dict]] = {}
         self._asked = 0
         self._closed = False
@@ -365,6 +373,15 @@ class _Client:
         while self._paused:
             self._paused.pop().pause(False)
         self._go_on.set()
+        if self._message_waits():
+            self._context.stops.wake()
+
+    def _message_waits(self) -> bool:
+        """Whether something the user said is for the model: js answers a command itself."""
+        from . import acp_commands
+
+        return any(steer.get("files") or acp_commands.for_model(
+            steer["steer"].partition(BESIDE)[0], steer["typed"], self._state.settings)[0] for steer in self.steers)
 
     def subagent_began(self, worker) -> None:
         """One that starts while the turn is held waits with the others."""
@@ -375,10 +392,14 @@ class _Client:
     async def run_turn(self, turn, context) -> None:
         """Run ``turn`` on ``context``. One a hold cut returns when a subagent is
         still running, so the run waits for the steer with it, and else ends the run."""
-        from .toolkit import task_jobs
+        from .toolkit import core, task_jobs
 
         self._loop = asyncio.get_running_loop()
         self._context = context
+        context.stops.message_waits = self._message_waits
+        # The next turn has a worker of its own.
+        context.stops.message_came = (f"{core.MESSAGE_CAME} What you waited on is killed when your turn "
+                                      "ends: if it has to finish, wait for it again first.")
         self._cut = False
         self._turn = asyncio.ensure_future(turn)
         # Its message is in the chat from its first step on: a hold keeps that.
@@ -392,17 +413,20 @@ class _Client:
                 raise
             self._emit("held")
 
-    def _replied(self, used: int) -> None:
-        """The model's reply is over, and the chat fills ``used`` tokens of its context."""
+    def _replied(self, used: int, worker: Any = None) -> None:
+        """The model's reply is over, and the chat, or subagent ``worker``'s,
+        fills ``used`` tokens of its context."""
         from . import context_window, usage
 
-        cfg, size = getattr(self._context, "config", None), 0
+        cfg, size = getattr(self._context if worker is None else worker.context, "config", None), 0
         if cfg is None:
             return
         with suppress(Exception):  # a reply is a reply without the size of its model's window
             size = context_window.configured_context_window(
                 cfg, lambda: context_window.resolve_context_window(cfg.model, cfg.provider_id, cfg.provider_base_url))
-        self._emit("reply", used=used, size=size, cost=usage.totals(cfg.session_file).cost)
+        session_file = cfg.session_file if worker is None else worker.session_file
+        self._emit("reply", used=used, size=size, cost=usage.totals(session_file).cost,
+                   **({} if worker is None else {"worker": worker.handle}))
 
     async def approve(self, call: dict) -> str | None:
         return await asyncio.to_thread(self._ask, call)
@@ -529,10 +553,12 @@ class _Follower:
             diffs = None
         self.server._emit(
             "call_done", id=call_id, worker=worker, ok=headless.tool_result_summary(result, name, args)["ok"],
-            text=shown(text), output=shown(view["stdout"]) if isinstance(view.get("stdout"), str) else None,
+            text=shown(text, self.server.whole),
+            output=shown(view["stdout"], self.server.whole) if isinstance(view.get("stdout"), str) else None,
             exit_code=view.get("exit_code"), diffs=diffs)
 
     def _subagent(self, state: str, launch: dict) -> None:
+        from . import usage
         from .toolkit.task_jobs import CURRENT_WORKER
 
         worker = CURRENT_WORKER.get()
@@ -550,7 +576,8 @@ class _Follower:
                     self._tasks.remove(task)
                     break
         self.server._emit("subagent", handle=worker.handle, call=self._jobs.get(worker.job.id), state=state,
-                          parent=parent, label=launch["label"], agent=launch["agent"], index=launch["index"])
+                          parent=parent, label=launch["label"], agent=launch["agent"], index=launch["index"],
+                          model=worker.model, cost=usage.totals(worker.session_file).cost)
 
     def _says(self, kind: str, text: str) -> None:
         """What a subagent says: the public stream has the main agent's words."""
@@ -569,8 +596,17 @@ class _Follower:
         """A reply of the model is over: what it had read and said is the context."""
         from .toolkit.task_jobs import CURRENT_WORKER
 
-        if not label and CURRENT_WORKER.get() is None:
-            self.server._replied(prompt_tokens + tokens)
+        worker = CURRENT_WORKER.get()
+        if not label if worker is None else self.server.whole:
+            # The call is charged right after this event, and the reply tells what the chat cost with it.
+            asyncio.get_running_loop().call_soon(self.server._replied, prompt_tokens + tokens, worker)
+
+    def _on_network(self, *, line, debug, fallback) -> None:
+        """What `js -p` says too, like a move to the role's next model."""
+        from . import messages as msgs, network_display
+
+        if fallback and not debug:
+            self.server._emit("notice", text=msgs.words_of(network_display.said_line(line)))
 
     def _on_notice(self, *, message, fields, **_) -> None:
         """A compaction of the chat, a subagent's aside, begins, ends or is skipped."""
@@ -601,7 +637,7 @@ def _worker() -> int:
         request = json.loads(next(lines))
         sys.stdin = io.TextIOWrapper(io.BytesIO(request["prompt"].encode("utf-8", "replace")), encoding="utf-8")
         # A server still running from before an update does not say.
-        server = _Client(request.get("subagents", False))
+        server = _Client(request.get("subagents", False), request.get("whole", False))
 
         def serve() -> None:
             server.read(lines)

@@ -213,6 +213,7 @@ REPL re-execs js on it (`Switching to session NAME in DIR`).
 | `/session [query]` | the picker (refused while a turn runs) |
 | `/name [title]` | append a `title` record; bare prints it |
 | `/new` | leave this chat whole, claim a new chat of the same kind, re-exec into it |
+| `/rewind [N \| tool]` | move this chat back to before the user's Nth-last message, or before the last step's tool calls; one `rollback_to:` mark |
 | `/compact [-m model] [focus]` | compact now (see `compaction-and-context.md`) |
 | `/stats` | this run's summary box (also printed when the REPL ends); usage totals by kind and model; message count |
 | `/copy [N]` | Nth last answer to the clipboard (`COPY_COMMAND`, `wl-copy`, `xclip`, OSC 52) |
@@ -223,8 +224,8 @@ REPL re-execs js on it (`Switching to session NAME in DIR`).
 ## Prompt history
 
 `HISTORY_FILE` (unset → `var/sessions/history.jsonl`), one line per REPL prompt:
-`{"ts","cwd","session","agent","text"}`, pastes expanded. `-p` prompts are not
-stored. `HISTORY_SIZE` (10000) entries are loaded; `HISTORY_ORDER` `last` (newest
+`{"ts","cwd","session","agent","text"}`, pastes expanded. `-p` prompts and
+commands with a secret in them are not stored. `HISTORY_SIZE` (10000) entries are loaded; `HISTORY_ORDER` `last` (newest
 first) or `cwd` (this directory first). Ctrl-R searches them.
 
 ## Branches, and "diverged"

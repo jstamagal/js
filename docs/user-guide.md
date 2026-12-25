@@ -147,6 +147,42 @@ Use another prompt-directory agent:
 js --agent slim -p "inspect the runtime and report risks"
 ```
 
+## In the browser
+
+```bash
+js web
+```
+
+It prints an address, `http://localhost:7457/`, and runs until ^C. The page
+has every chat of every folder, newest first, with a search box over them, and
+`new` starts a chat in a folder you pick or type. The windows of a chat's
+subagents, the files it changed, its questions, model, effort, cost and the
+stop button are around the talk. A message sent while js works steers it. "Allow
+everything" at a question ends the questions in that chat, until it is opened
+anew. A chat that is open in a terminal says so: you can read along, and write
+when that js is closed. Every tab and phone sees the same chats.
+
+Alone, `js web` answers this machine and your user only. For the other
+computers and phones of your home:
+
+```bash
+js web --lan
+```
+
+prints the address by name and by number. There is no login: anybody on that
+network can run commands on this machine as you while it runs, so use it at
+home and not on a network of others. Only private IPv4 addresses are answered
+(`10.*`, `172.16.*` to `172.31.*`, `192.168.*`, `169.254.*`), and no other web
+page can reach it. The traffic is not encrypted.
+
+The port is `WEB_PORT`, 7457. When the machine sleeps, or the server starts
+again, the page finds its chat by itself.
+
+The page has four themes, `exit`, `dusk`, `fog` and `3am`, and js's terminal
+themes. One of your own is a file `~/.js/etc/web/NAME` with the `fset` lines
+you want to differ from `exit`: `COLOR_BACKGROUND #101418` and the other names
+in `defaults/etc/web/exit`. It is there when the page is loaded again.
+
 ## Agent Client Protocol
 
 `js --acp` speaks ACP v1 over stdin and stdout. T3 Code launches it on the
@@ -176,8 +212,8 @@ Deleting one there takes it off the client's list and keeps it in js. A prompt
 to a chat that is open in a terminal is answered in a read-only copy: a line
 says so, and nothing of it is saved to the chat.
 
-The `/` menu has `/compact`, `/stats`, `/name` and your command files, the `$`
-menu your skills. `$NAME` anywhere in what you type loads that skill. Any other
+The `/` menu has `/compact`, `/rewind`, `/stats`, `/name` and your command
+files, the `$` menu your skills. `$NAME` anywhere in what you type loads that skill. Any other
 REPL command answers that it works in the REPL.
 
 Text, reasoning and tool activity stream into the thread: the diff of an edit,
@@ -189,7 +225,10 @@ mode. A message sent while a turn runs steers it: T3 sends a cancel and then
 the prompt. After a cancel js starts no model call and no tool, a subagent
 neither. A tool that is running goes on, a subagent waits at its next step,
 and the prompt joins the turn when the tool is done and lets the subagents go
-on; with no prompt within `ACP_STEER_TIMEOUT` seconds (2) all of it is stopped.
+on. A shell command or a kernel cell is not waited for: the prompt joins at once
+and it runs on, until the turn ends; the model is told so and can wait for it
+again. A command such as `/stats` leaves the wait alone and is answered after it.
+With no prompt within `ACP_STEER_TIMEOUT` seconds (2) all of it is stopped.
 When nothing is running the cancel ends the turn, what the model had said so
 far stays in the conversation, and the prompt starts the next one.
 Each turn runs in a fresh
@@ -318,6 +357,45 @@ Handler text runs through the same table when the event fires. Handler errors
 are captured as event results and debug telemetry instead of aborting the
 turn. Nested event dispatch is skipped while a handler is already running.
 
+A quoted pattern before the command holds it back to the events whose text fits
+it, and a `{ }` block runs several commands, in a jsrc over several lines:
+
+```text
+on turn_end "error*" xecho -b that did not work
+on tool_result "shell*no space left*" {
+    # one command a line; a `;` is only needed between two on one line
+    xecho -b the disk is full
+    say Stop here. I will make room first.
+}
+```
+
+In a pattern `*` is any text and `?` one character, in any case. It is held
+against the line you sent (`input`), the text (`stream`, `response`), the tool's
+name and its arguments or result (`tool_call`, `tool_result`), the reason a turn
+ended and its error (`turn_end`), the error (`error`), the model (`turn_start`,
+`prompt`), the agent, model and directory (`session_start`, `session_end`), the
+server and what it sent (`mcp_*`). When several patterns fit, only the handler
+whose pattern has the most characters that are no wildcard runs, and of equals the
+first in the alphabet, as in EPIC. A handler without a pattern runs every time.
+The same pattern again replaces the handler it had.
+
+In a block `\;`, `\{` and `\}` are the plain characters, a line that starts with
+`#` is a comment, and a block may hold an `on` with a block of its own. A command
+that fails is reported and the next one runs. One that changes the chat itself
+(`rewind`, `compact`, `new`) waits until the turn the event came from has ended, and what
+is said after it waits for that.
+
+A handler that used `/say` does not run again until a turn has ended without an
+error and nothing a handler said still waits, so one that says something about an
+error cannot go round for ever: the second time the error shows.
+
+`/echo TEXT` prints a line the model never sees. `/xecho` is `/echo` with ircII's
+flags: `-b` puts js's banner before the text, `-w WINDOW` prints in that window
+(number or name), `-v` in the one on screen, `-a` in all of them, `-e SECONDS`
+takes the line away after that time, `--` ends the flags. Any other flag is text
+(`xecho -> hi`). `/say TEXT` sends TEXT as your message: typed, from a handler, or
+in a jsrc, which sends it once js is up.
+
 `on ^EVENT command` runs the command and keeps back what js prints for that
 event itself, as `^` does in ircII. `/on` lists the handler with its `^`, and
 `/help on` prints this table:
@@ -330,6 +408,7 @@ event itself, as `^` does in ircII. `/on` lists the handler with its `^`, and
 | `^tool_call` | the row of the call, or the kernel's panel, its result with it |
 | `^tool_result` | the result; the row of the call stays |
 | `^turn_end` | the rule under the turn |
+| `^error` | the lines that say what failed |
 | `^cancel` | the line that says the turn was interrupted |
 | `^session_start` | the opening lines of the REPL; notices and errors stay |
 | `^session_end` | the summary box, the Resume line and the Continue line |
@@ -337,12 +416,26 @@ event itself, as `^` does in ircII. `/on` lists the handler with its `^`, and
 | `^post_compact` | the lines that say what it did |
 
 When a `^` handler fails (an unknown command, an `exec` that exits non-zero), its
-error is printed, `*** on ^response echo hi failed: …`, and what js prints for
+error is printed, `*** on ^response exec false failed: …`, and what js prints for
 that event shows as if the handler were not there. A reply kept back for
 `^response` then comes whole, once it is complete.
 
-`^` changes nothing for `turn_start`, the `mcp_*` events and `error`. An error
-always shows, as do a refused or failed tool call and the reason a compaction
+`error` comes when a request fails for good, for any other failure that ends a
+turn, and when the provider stops a reply itself, as a content filter does: `body`
+then has all the provider sent. This one says something of your own and goes on:
+
+```text
+on ^error "*content*filter*" {
+    xecho -b the provider refused that
+    rewind 1
+    say Stop here and tell me what you were about to do.
+}
+```
+
+An error while js waits to try again is no `error` event yet, and its line shows.
+
+`^` changes nothing for `turn_start` and the `mcp_*` events. A refused or
+failed tool call always shows, and so does the reason a compaction
 was skipped. `^` is about what is printed, not what is done: the line is still
 sent, the tool still runs (exit 2 below refuses it), the history is still
 compacted, and the answer of a `-p` run is still its output. The `--json` and
@@ -376,7 +469,10 @@ tool calls and a kernel cell's `tools.<name>(...)` calls go through the same
 `tool_call` handlers; a subagent's turn fires no other event. Any other status, or running past `EXEC_TIMEOUT`
 seconds (30, 0 for no limit; it is killed with all it runs), prints one `exec:`
 line and queues nothing. A handler's command holds up the event that ran it
-until the shell exits; what it starts in the background (`cmd &`) keeps
+until the shell exits, and typing goes on meanwhile. Ctrl-C ends the command with
+the turn; for one that runs because the turn was stopped, press it again. A
+handler of `session_start` or `error` loses its command alone: your waiting line
+goes out, and js's own error line shows. What it starts in the background (`cmd &`) keeps
 running, and its output is read for a moment after the shell exits and then
 dropped. `EXEC_OUTPUT_MAX` caps what is kept of each stream. What a
 handler queues during a turn reaches the model with the next user message.
@@ -387,7 +483,7 @@ the host, outside the jail, with js's own environment.
 files they `load`) too, on the same events in the same order: `session_start`,
 `input`, the turn's events, `pre_compact`/`post_compact`, `session_end`. They
 replay nothing else of the jsrc, so only a handler whose command stands alone
-runs there: `exec`, `name` and `stats`
+runs there: `echo`, `xecho`, `exec`, `name` and `stats`
 (`stands_alone` on the command's row in `COMMANDS`). A handler whose command
 needs the REPL (`set`, `model`, `fset`, `alias`, `cd`, an alias name, ...) is
 reported once on stderr when it registers and never runs. A handler's output
@@ -409,7 +505,10 @@ argument N or `text`; `${@:-text}` all of them or `text`; `${@:N}` and
 `${@:N:L}` the arguments from the Nth on, or L of them. Text an argument
 brings in is not substituted again. YAML frontmatter may give a
 `description`, which `/help` shows; without one the first line is shown. Tab
-completes the names. A built-in command or an alias of the same name wins.
+completes the names. In the REPL a built-in command or an alias of the same
+name wins. `js -p "/NAME args"` and `js -p "/skill NAME request"` send the same
+message the REPL sends for that line; a prompt whose first word names neither
+goes as it is.
 
 ```text
 $ cat ~/.js/etc/commands/review.md
@@ -453,6 +552,17 @@ working directory back, and under the same `-C` it puts the `/jail add` paths ba
 `/new` leaves the chat as it is, whole, and continues in a new chat in the
 same project; the old one resumes like any chat. A session that is not saved
 (`js -n`) is only cleared.
+
+`/rewind` takes the chat back to before your last message, `/rewind 3` to before
+the third-last one, also where a compaction has summarized it since. The message
+goes back in the input line, with its pastes and pictures, to edit and send
+again. A line you sent into a running turn counts as a message; what js or a
+subagent wrote does not. `/rewind tool` drops only the last turn's last tool call
+(all of them when it made several at once) and what came after it. Files stay
+as they are, a subagent that runs goes on without reporting to the rewound
+chat, and in a subagent's window it is that chat that goes back. It is refused
+while a turn runs. As a handler, `on error rewind 1`, it waits for the turn to
+end and leaves the input line alone.
 
 The agent's reasoning is hidden. **Ctrl-O** on the row of the tool calls or the
 answer it led to shows it (see [Folds](#folds)), and `/debug` streams it as it
@@ -517,8 +627,9 @@ to the width. A note is a post (`post`), a question (`ask`), an observer flag
 after 4m12s: …`). The row goes once the subagent has ended and the main agent
 has its result. The panel shows the `BOARD_LINES_MAX` subagents heard from last
 (default 4, at most a quarter of the screen); `/set BOARD_LINES_MAX 0` hides
-it. It reads the board's log, so the agent still gets every message. Its
-colours are `/fset COLOR_BOARD_TEXT` (white) and `/fset COLOR_BOARD_BACKGROUND`
+it. It reads the board's log, so the agent still gets every message. A question
+of a subagent you started with a line of your own shows there too: answer it in
+its window, or let the main agent send to it. Its colours are `/fset COLOR_BOARD_TEXT` (white) and `/fset COLOR_BOARD_BACKGROUND`
 (teal); `/fset BOARD_PANEL_LINE` is the row's format.
 
 Each turn ends with a line across the scrollback, drawn when the turn is done,
@@ -556,7 +667,12 @@ as well. `never` leaves it until you clear it. A named window stays in every
 mode. A closed window is still there to read: `/window closed` lists the
 closed windows, newest first, with each agent's session file, and
 `/window reopen N` opens one again with its output; a line typed there goes
-on with its agent. As many closed windows are kept as `WINDOW_MAX`.
+on with its agent. `/agents` lists that run with a handle of its own, and it waits
+for a slot like any other (`SUBAGENT_WORKERS_MAX`). Stop it before it started
+(`/agents stop`, Ctrl-C) and the lines come back to your input, from another
+window once you are back in that one. `/set EFFORT`
+typed in the window holds for its conversation too, from the next turn on. As
+many closed windows are kept as `WINDOW_MAX`.
 `/window kill_finished` clears every ended window now, on screen or not.
 
 `/window` is ircII's: a chain of ops run in order on the current window,
@@ -656,22 +772,35 @@ Ctrl-C in a subagent's window cancels what runs there and puts the lines
 queued for it back in the input line; it leaves the original conversation's turn alone. The bar in a subagent's
 window shows that subagent's model, agent, session and turn.
 
-Every retry prints a line: it names the failure it follows and its wait,
-the wait counts down (on its own line under `-p`, on the status bar in the
-screen), and `*** Gave up after N retries: <last failure>` prints when js
-stops. js retries a 429, 502, 503, 504 or 529, a network failure (refused,
-no connection in `CONNECT_TIMEOUT`, a connection dropped before or during
-the reply), and a stream quiet for `STREAM_IDLE_TIMEOUT` after its first
-byte; a 500 and any other 4xx fail at once. While a
-request waits for its first byte (the prefill) the bar, or a stderr row
+A failed model request prints one line: the model, the status and the server's
+own words, and what js does now.
+
+```text
+*** cpa/gpt-6.1-terra: 529 Overloaded; trying again in 8.0s (1 of 3)
+*** cpa/gpt-6.1-terra: 529 Overloaded; stopped after 3 retries
+*** cpa/claude-opus-5-6: 400 Your credit balance is too low; going on with cpa/gpt-6.1-terra
+*** cpa/claude-opus-5-6: 429 This request would exceed your account's rate limit; not sent again: Claude limits this login
+```
+
+js reads the words before the status. It tries again when the server is
+overloaded or limits the rate, on a 502, 503, 504 or 529, on a network failure
+(refused, no connection in `CONNECT_TIMEOUT`, a connection dropped before or
+during the reply) and on a stream quiet for `STREAM_IDLE_TIMEOUT` after its
+first byte. Later tries that fail alike print nothing; the wait counts down, on
+its own line under `-p`, on the status bar in the screen. Out of money, a limit
+that lasts for hours, a bad key, no such model and any other answer go on to the
+role's next model at once ([model roles](models-and-providers.md)), or stop when
+there is none. A Codex, Antigravity or Claude login that is rate limited is not
+asked again until your next message, for no other model or subagent either, nor by
+a later run of `--loop`: going on asking gets an account banned.
+
+While a request waits for its first byte (the prefill) the bar, or a stderr row
 under `-p`, counts `waiting for first byte 4m12s`; ^C cancels it, and
-`FIRST_BYTE_TIMEOUT` (default 0, no limit) fails it once, unretried. A
-failure js does not retry prints too (`*** DNS failure: host`,
-`*** 500 ...`, timeouts), and so does what changes the session: each
-compaction request (`*** Compacting: model via url`), a reply sent again
-with a larger output cap, replayed reasoning the provider refused and js
-dropped. In the screen a response that read more
-than 5% (and at least 2000 tokens) less from the prompt cache than the one
+`FIRST_BYTE_TIMEOUT` (default 0, no limit) fails it once, unretried. What
+changes the session prints too: each compaction request
+(`*** Compacting: model via url`), a reply sent again with a larger output cap,
+replayed reasoning the provider refused and js dropped. In the screen a response
+that read more than 5% (and at least 2000 tokens) less from the prompt cache than the one
 before it prints one `*** Prompt cache break` line with both counts and the
 seconds since that request. `/debug` and `--debug` add every model request,
 subagents included: `*** Connecting`, `*** Connected ... Nms`, and a line of its
@@ -916,7 +1045,9 @@ current directory first, newest first, then the rest. **Ctrl-R** opens an
 incremental search over all of them: type to narrow, Ctrl-R again for the next
 older match, Enter or Esc to take it into the input line, Ctrl-G to give up.
 The newest `HISTORY_SIZE` prompts are loaded. A collapsed paste is
-written out whole.
+written out whole. A command with a secret in it is not kept: `/set` of a key,
+`/auth login` with `--api-key` or `--header`, a URL with `name:password@`, or a
+word that looks like a key.
 
 The mouse wheel scrolls the window it is over, three rows a notch, also while
 a reply streams; over the agents pane it moves the row, and it never touches
@@ -1199,7 +1330,7 @@ see `<dir>`, and it puts the tools in a jail:
   (the system bus, nix, tailscale). bwrap's `no_new_privs` stops `sudo`,
   `pkexec` and every setuid program. TCP listeners on the host stay
   reachable, since the network is shared.
-- The file tools (`read`, `write`, `patch`, `remove`, `fs_search`,
+- The file tools (`read`, `write`, `edit`, `remove`, `fs_search`,
   `fetch file://` and `save=`, `browse` of a `file://` page and its screenshots)
   refuse a path outside `<dir>` and the bound paths with one `ERROR` line. A
   path under `/tmp` or `~/.js/tmp` names the file the jailed commands see there.
@@ -1405,6 +1536,9 @@ picture is as wide as the screen and at most `GENERATE_PREVIEW_ROWS_MAX`
 media server directly. A bare `-u http://localhost:8888/v1` takes its model
 from `-m` or the operation's setting. The six settings are `IMAGE_MODEL`,
 `VIDEO_MODEL`, `TTS_MODEL`, `STT_MODEL`, `MUSIC_MODEL` and `SFX_MODEL`.
+Each may name a role of `MODEL_ROLES`: a request that fails is tried again or
+goes on to the role's next model as a chat's does, but not once the endpoint has
+made, charged or started what you asked for.
 Set them in `settings.json` (the `model` tab's `generate` section), with `/set`, or with a `JS_` environment variable.
 
 `--enhance` runs a tool-free text call before submission. `-a NAME`,
@@ -1505,7 +1639,7 @@ js generate --stt -m mistral/voxtral-mini-latest --audio-file line.mp3 --diarize
 js init                  # this directory becomes a js project
 js init --full           # the same, plus README.md, LICENSE and .gitignore
 js init agent NAME       # a new agent in the home
-js init agent -t shell,kernel,patch:lazy -m MODEL -r high -p "prompt" NAME
+js init agent -t shell,kernel,edit:lazy -m MODEL -r high -p "prompt" NAME
 js init agent -j '{"agent": "NAME", "tools": ["shell", "fetch:lazy"], "prompt": "..."}'
 ```
 
@@ -1554,7 +1688,7 @@ apply) with the scaffold `agent.yaml` and an empty `01-prompt.md`, so `js -a NAM
 right away runs with the scaffold's tools and no prompt. Flags set agent.yaml
 keys over the scaffold's: `-t` the tools, replacing the scaffold's list, in
 agent.yaml's grammar on one line, entries separated by commas or spaces
-(`-t "*:ban, shell, patch:lazy, tag:web"`; a bare name is `:eager`), `-m` the model, `--secondary-model`,
+(`-t "*:ban, shell, edit:lazy, tag:web"`; a bare name is `:eager`), `-m` the model, `--secondary-model`,
 `-r` the reasoning effort, and `--max-tokens` the output cap. `--kind KIND`
 and `--description TEXT` set the kind and description. `-p TEXT` supplies the
 prompt. `-j JSON` takes the
@@ -1761,7 +1895,7 @@ tools:
   - read:eager
   - write:eager
   - fs_search:eager
-  - patch:eager
+  - edit:eager
   - task:lazy
 ```
 
@@ -1846,7 +1980,8 @@ the session picker: every session, the one last written to first, with search. S
 The memory layer is append-only JSONL plus control marks:
 
 - `session_reset`: future loads ignore earlier messages in that file.
-- `rollback_to:N`: future loads truncate the loaded message list to `N`.
+- `rollback_to:N`: future loads truncate the loaded message list to `N`; with
+  `:K` after it, the list from before the last `K` compactions.
 - `compaction:{...}`: future loads rebuild context as the unchanged system
   prompt, one `<compaction-summary>` user message, and a safe recent tail.
 - `agent:{...}`: the chat is another agent's from here on; future loads drop the

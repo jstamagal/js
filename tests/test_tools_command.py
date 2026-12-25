@@ -9,6 +9,7 @@ model once at its next user message."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import stat
@@ -29,7 +30,7 @@ from js import (
     runtime,
     snippets,
 )
-from js.toolkit import ToolContext, policy as tool_policy
+from js.toolkit import ToolContext, policy as tool_policy, web_search
 from js.toolkit.descriptions import render_tool_name_sections
 from js.toolkit.registry import build_default_registry, reload_descriptions
 from js.turn_surface import SurfaceJournal
@@ -151,7 +152,9 @@ def test_star_ban_leaves_no_tools_and_tells_the_model(chat):
     assert note_parts(note) == {"now": set(), "removed": {"shell", "read", "fs_search", "tool_discovery"}}
 
 
-def test_a_bare_name_adds_a_tool_the_agent_does_not_have(chat):
+def test_a_bare_name_adds_a_tool_the_agent_does_not_have(chat, monkeypatch):
+    # Only grok_search asks the logins for their models.
+    monkeypatch.setattr(web_search, "grok_lookup", None)
     said = chat.run("/tools session generate")
 
     assert names_of(said, msgs.TOOLS_ADDED) == {"generate"}
@@ -160,6 +163,21 @@ def test_a_bare_name_adds_a_tool_the_agent_does_not_have(chat):
     assert "generate" in sent and {"shell", "read", "fs_search"} <= set(sent)
     [note] = chat.state.pending_notes
     assert note_parts(note) == {"now": set(sent), "added": {"generate"}}
+
+
+def test_nothing_waits_for_the_logins_on_the_loop(chat, monkeypatch):
+    asked = []
+
+    def unavailable(name, _context):
+        # to_thread's workers run no loop; the screen's thread does.
+        if name == "grok_search":
+            asked.append(asyncio._get_running_loop() is not None)
+
+    monkeypatch.setattr(web_search, "unavailable", unavailable)
+    for line in ("/tools session GROK_*", "/tools", "/tools show grok*"):
+        chat.run(line)
+    assert "grok_search" in chat.sent_tools()[0]
+    assert asked and not any(asked)
 
 
 def test_globs_add_and_remove_what_they_match(chat):

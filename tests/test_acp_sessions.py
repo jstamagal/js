@@ -9,7 +9,7 @@ from test_acp_stdio import model_server
 from test_acp_turn import _call, _Client, _said, _script, _workspace
 from test_read_only_chat import _hold, _release
 
-from js import acp_agent, messages as msgs, paths, session_store
+from js import acp_agent, messages as msgs, paths, session_catalog, session_store
 
 
 def _agent():
@@ -19,7 +19,7 @@ def _agent():
 
 
 def test_a_client_that_starts_anew_gets_the_whole_chat_back(tmp_path, monkeypatch):
-    replies = _script(_call("read", file_path="workspace-note.txt"), ({"content": "It says note."}, "stop"))
+    replies = _script(_call("read", path="workspace-note.txt"), ({"content": "It says note."}, "stop"))
     with model_server(replies) as (base_url, _requests):
         workspace = _workspace(tmp_path, monkeypatch, base_url)
 
@@ -40,6 +40,8 @@ def test_a_client_that_starts_anew_gets_the_whole_chat_back(tmp_path, monkeypatc
         acp.UserMessageChunk, acp.ToolCallStart, acp.ToolCallProgress, acp.AgentMessageChunk]
     assert (replayed[0].content.text, replayed[2].status, replayed[3].content.text) == (
         "what is in the note?", "completed", "It says note.")
+    # What js adds under `_meta` is for a client that asked for it.
+    assert [each.field_meta for each in (*listed, *replayed)] == [None] * 5
     assert left == []
     # Off the client's list, not off the disk.
     assert (session_store.project_folder(workspace) / session / "session.jsonl").exists()
@@ -96,7 +98,7 @@ def test_a_fork_knows_the_chat_and_leaves_it_alone(tmp_path, monkeypatch):
 
 def test_a_replayed_call_through_tool_discovery_is_the_tool_it_ran(tmp_path, monkeypatch):
     replies = _script(_call("tool_discovery", load="read"),
-                      _call("tool_discovery", call="read", arguments={"file_path": "workspace-note.txt"}),
+                      _call("tool_discovery", call="read", arguments={"path": "workspace-note.txt"}),
                       ({"content": "It says note."}, "stop"))
     with model_server(replies) as (base_url, _requests):
         workspace = _workspace(tmp_path, monkeypatch, base_url, "read:lazy")
@@ -167,6 +169,28 @@ def test_chats_of_the_same_name_in_two_projects_are_two_sessions(tmp_path, monke
     assert "in second" not in history
 
 
+def test_a_chat_that_went_on_in_another_folder_goes_on_there(tmp_path, monkeypatch):
+    with model_server(lambda _body, number: ({"content": f"Reply {number}."}, "stop")) as (base_url, requests):
+        first = _workspace(tmp_path, monkeypatch, base_url)
+        second = tmp_path / "second"
+        second.mkdir()
+
+        async def run():
+            agent, _ = _agent()
+            made = (await agent.new_session(str(first))).session_id
+            await agent.prompt(made, _said("begun here"))
+            record = session_store.session_file_of(session_store.project_folder(first) / made)
+            session_catalog.record_session_start(record, cwd=second, agent="defaultagent", mode="repl")
+            agent, _ = _agent()
+            [chat] = (await agent.list_sessions()).sessions
+            await agent.load_session(chat.session_id, chat.cwd)
+            await agent.prompt(chat.session_id, _said("and there"))
+            return chat.cwd, len((await agent.list_sessions()).sessions)
+
+        assert asyncio.run(run()) == (str(second), 1)
+    assert "begun here" in str(requests[-1][1]["messages"])
+
+
 def test_a_prompt_to_a_chat_another_js_has_open_is_answered_in_a_copy(tmp_path, monkeypatch):
     with model_server(lambda _body, number: ({"content": f"Reply {number}."}, "stop")) as (base_url, requests):
         workspace = _workspace(tmp_path, monkeypatch, base_url)
@@ -180,6 +204,10 @@ def test_a_prompt_to_a_chat_another_js_has_open_is_answered_in_a_copy(tmp_path, 
             other = _hold(chat)
             try:
                 await agent.prompt(session, _said("second"))
+                # js's own page puts the words back in its box
+                await agent.initialize(1, acp.ClientCapabilities.model_validate({"_meta": {"js": True}}))
+                with pytest.raises(RequestError):
+                    await agent.prompt(session, _said("third"))
             finally:
                 _release(other)
             assert (chat / "session.jsonl").read_bytes() == before
@@ -188,4 +216,33 @@ def test_a_prompt_to_a_chat_another_js_has_open_is_answered_in_a_copy(tmp_path, 
 
         said, line = asyncio.run(run())
     assert f"{line}\n\nReply" in said
+    assert len(requests) == 2
     assert "Reply 0." in str(requests[1][1]["messages"])
+
+
+def test_a_client_that_reads_js_meta_steers_with_a_prompt_and_leaves_no_empty_chat(tmp_path, monkeypatch):
+    replies = _script(_call("shell", command="sleep 1"), ({"content": "Both read."}, "stop"))
+    with model_server(replies) as (base_url, requests):
+        workspace = _workspace(tmp_path, monkeypatch, base_url, "shell:eager")
+
+        async def refuse():
+            raise AssertionError("asked, with everything allowed")
+
+        async def run():
+            agent, client = _agent()
+            client.on_permission = refuse
+            await agent.initialize(1, acp.ClientCapabilities.model_validate({"_meta": {"js": True}}))
+            session = (await agent.new_session(str(workspace))).session_id
+            await agent.new_session(str(workspace))
+            await agent.set_config_option("approval", session, "all")
+            first = asyncio.create_task(agent.prompt(session, _said("sleep")))
+            while not any(isinstance(each, acp.ToolCallProgress) for each in client.updates):
+                await asyncio.sleep(0.01)
+            answers = await asyncio.gather(first, agent.prompt(session, _said("and this")))
+            agent.drop_empty()
+            return session, [each.stop_reason for each in answers]
+
+        session, reasons = asyncio.run(run())
+    assert reasons == ["end_turn", "end_turn"]
+    assert "and this" in str(requests[1][1]["messages"][-1])
+    assert [each.name for each in session_store.project_folder(workspace).iterdir()] == [session]

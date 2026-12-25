@@ -220,7 +220,7 @@ def test_deepseek_and_mimo_replay_history_without_rewriting_messages(
                         "type": "function",
                         "function": {
                             "name": "read",
-                            "arguments": '{"file_path":"a.txt"}',
+                            "arguments": '{"path":"a.txt"}',
                         },
                     }
                 ],

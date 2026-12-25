@@ -167,7 +167,9 @@ class Pick:
             return said.said(name=self.role, families=" or ".join(SHORT_NAMES[self.role]), unread=self.passed_over())
         if self.passed:
             return (msgs.ROLE_NOTHING_HERE if here else msgs.ROLE_NO_LOGIN).said(role=self.role, passed=self.passed_over())
-        return msgs.MODEL_NOT_SET.said() if self.role == DEFAULT else msgs.ROLE_NOT_SET.said(role=self.role)
+        if self.role != DEFAULT:
+            return msgs.ROLE_NOT_SET.said(role=self.role)
+        return (msgs.MODEL_NOT_PICKED if here else msgs.MODEL_NOT_SET).said()
 
     def passed_over(self) -> str:
         return reasons(self.passed)
@@ -175,7 +177,7 @@ class Pick:
 
 def reasons(passed: Iterable[tuple[str, str]]) -> str:
     """Each of ``passed`` with why, on one line."""
-    return "; ".join(f"{name} {why}" for name, why in passed)
+    return "; ".join(f"{name}: {why}" for name, why in passed)
 
 
 def table(settings: Mapping | None) -> dict[str, Any]:
@@ -391,6 +393,19 @@ def model_of(entry: str, login: str | None = None) -> str | None:
     return None
 
 
+def placed(entry: str, lists: Mapping[str, Sequence[str]]) -> list[tuple[str, str]]:
+    """Each login of ``lists`` that lists the model ``entry`` names, and its id
+    there. An entry with no login in front is any login's."""
+    from . import providers
+
+    entry = model_of(entry) or entry
+    login, _, model = entry.partition("/")
+    # A login removed since it gave its list has no provider any more.
+    return [(name, entry if entry in models else model) for name, models in lists.items()
+            if entry in models or model in models and providers.normalize_provider_id(login) in (
+                name, getattr(providers.get_provider(name), "kind_id", None))]
+
+
 def short_models(name: str, lists: Mapping[str, Sequence[str]], login: str | None = None, *,
                  typed: bool = False) -> list[str]:
     """Every `provider/model` the short ``name`` can mean in the model
@@ -446,6 +461,13 @@ def fetch_lists(asked: Iterable[Login]) -> tuple[dict[str, list[str]], list[tupl
 # Why each (role, entry) is passed over for the rest of the run. Every chat of
 # the process reads it, so the next subagent of a role starts where the last ended.
 _failed: dict[tuple[str, str], str] = {}
+# How often each role started at its main model again: an entry passed over
+# after that is news to a chat that heard of it before.
+_starts: dict[str, int] = {}
+# The subscription logins (`failures.subscription`) whose provider limited a
+# request, with its words: no role asks them (`provider_errors.refuse_limited`)
+# until something the user typed or asked for empties this.
+limited: dict[tuple[str, str], str] = {}
 
 
 def why_failed(role: str, entry: str) -> str | None:
@@ -454,22 +476,50 @@ def why_failed(role: str, entry: str) -> str | None:
 
 def _why(error: BaseException) -> str:
     """``error`` as the few words a line about it has room for."""
-    from . import network_display, provider_errors
+    from . import network_display
 
-    if isinstance(error, NothingSaidError):
-        return str(error)
-    status = provider_errors.error_status(error)
-    text = provider_errors.error_message(error) if status else msgs.words_of(network_display.error_text(error))
+    text = str(error) if isinstance(error, NothingSaidError) else msgs.words_of(network_display.failure_text(error))
     return elide(" ".join(text.split()).rstrip("."), 160)
 
 
 def fail(pick: Pick, error: BaseException) -> None:
     """``pick``'s entry failed for good: its role goes on without it."""
-    _failed[pick.role, pick.entry] = msgs.ROLE_ENTRY_FAILED.format(error=_why(error))
+    from . import provider_errors
+
+    error = provider_errors.judged(error)
+    verdict = provider_errors.verdict(error)
+    asked = verdict.model if verdict is not None else ""
+    # What a family or a short name meant is said with it.
+    pass_over(pick, f"{asked}: {_why(error)}" if asked and asked != pick.entry else _why(error))
+
+
+def pass_over(pick: Pick, why: str) -> None:
+    """``pick``'s role goes on without its entry, for ``why``."""
+    _failed[pick.role, pick.entry] = why
+
+
+def news(pick: Pick | None, told: set[tuple]) -> list[tuple[str, str]]:
+    """The entries ``pick`` passed over that a chat has not heard of, by
+    ``told``, what it has; from now on it has heard of them all."""
+    if pick is None:
+        return []
+    start = _starts.get(pick.role, 0)
+    fresh = [(entry, why) for entry, why in pick.passed if (pick.role, start, entry) not in told]
+    told |= {(pick.role, start, entry) for entry, _why in fresh}
+    return fresh
+
+
+def say_moved(before: Pick, route: ModelRoute) -> None:
+    """Say that a role went on from ``before`` to ``route``, and past what."""
+    from . import stream_transport
+
+    stream_transport.say_or_print_for_caller(msgs.ROLE_MOVED.said(
+        passed=reasons([row for row in route.pick.passed if row not in before.passed]), model=f"{route.provider_id}/{route.model}"))
 
 
 def forget(role: str) -> None:
     """``role`` starts at its main model again."""
+    _starts[role] = _starts.get(role, 0) + 1
     for key in [key for key in _failed if key[0] == role]:
         del _failed[key]
 
@@ -517,13 +567,16 @@ async def run[T](asks: Iterable[Ask], request: Callable[[ModelRoute], Awaitable[
     from . import routing
 
     asks = tuple(asks)
+    route = routing.require(await asyncio.to_thread(routing.resolve, asks, fetch=True))
     while True:
-        route = routing.require(await asyncio.to_thread(routing.resolve, asks, fetch=True))
         try:
             return await request(route)
         except Exception as exc:
-            if await asyncio.to_thread(routing.after_failure, asks, route.pick, exc) is None:
+            following = await asyncio.to_thread(routing.after_failure, asks, route.pick, exc)
+            if following is None:
                 raise
+            say_moved(route.pick, following)
+            route = following
 
 
 async def ask(role: str, prompt: str, cfg: Any, *, system: str | None = None,
@@ -558,7 +611,7 @@ async def ask(role: str, prompt: str, cfg: Any, *, system: str | None = None,
         raise NoAnswerError(pick.refusal().words(), msgs.ROLE_NOTHING_HERE_BRIEF.format(role=role))
     # The hold and the sink keep a failure and its retries off the screen:
     # another model may still answer.
-    token = stream_transport.set_role(role, retries=True)
+    token = stream_transport.set_role(role)
     try:
         with output.using_sink(output.Unattended()):
             return await run(asks, request)
@@ -579,7 +632,7 @@ async def _ask(route: ModelRoute, prompt: str, cfg: Any, system: str | None, max
 
     from . import model_client, retry, usage as usage_mod
 
-    settings = getattr(cfg, "settings", None)
+    settings, session_file = getattr(cfg, "settings", None), getattr(cfg, "session_file", None)
     limits = retry.StreamLimits.from_settings(settings)
     messages = ([ai.system_message(system)] if system else []) + [ai.user_message(prompt)]
     result = await retry.call(lambda: model_client.stream_model_async(
@@ -597,7 +650,8 @@ async def _ask(route: ModelRoute, prompt: str, cfg: Any, system: str | None, max
         stream_limits=replace(limits, first_byte=limits.first_byte or limits.idle),
         # Nothing reads this prompt again, and Anthropic charges a cache write 1.25 times the input.
         settings={**(settings or {}), "ANTHROPIC_PROMPT_CACHE": False},
+        session_file=session_file,
     ), retry.Budget.from_settings(settings))
     usage_mod.record(getattr(result, "usage", None), model=route.model, provider_id=route.provider_id,
-                     session_file=getattr(cfg, "session_file", None), seconds=getattr(result, "elapsed_s", None))
+                     session_file=session_file, seconds=getattr(result, "elapsed_s", None))
     return (result.text or "").strip()

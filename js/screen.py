@@ -34,8 +34,7 @@ from prompt_toolkit.filters import (
     vi_navigation_mode,
 )
 from prompt_toolkit.formatted_text import ANSI, to_formatted_text
-from prompt_toolkit.input.vt100_parser import Vt100Parser
-from prompt_toolkit.key_binding import KeyBindings, KeyBindingsBase, KeyPress, merge_key_bindings
+from prompt_toolkit.key_binding import KeyBindings, KeyBindingsBase, merge_key_bindings
 from prompt_toolkit.key_binding.key_processor import KeyProcessor
 from prompt_toolkit.key_binding.vi_state import InputMode
 from prompt_toolkit.layout import (
@@ -196,7 +195,8 @@ class Windows:
     it active until it is shown, and asks for one only to show the mark.
     ``WINDOW_MAX`` caps how many windows are open at once. ``parent_of``
     names the window of whatever started a window's owner, for `up`;
-    ``left`` hears of each window that leaves the screen and stays open,
+    ``entered`` hears of each window made the current one, ``left`` of
+    each window that leaves the screen and stays open,
     ``closed`` of each window closed. Once `attach` has told it the loop and
     the application, each window has its `Pane`."""
 
@@ -229,6 +229,7 @@ class Windows:
         # The number of the open window whose owner started this one's; None
         # when there is none open.
         self.parent_of: Callable[[View], int | None] = lambda view: None
+        self.entered: Callable[[View], None] = lambda view: None
         self.left: Callable[[View], None] = lambda view: None
         self.closed: Callable[[View], None] = lambda view: None
         # The mouse over them, once they are on a screen (`build_app`).
@@ -325,6 +326,7 @@ class Windows:
         self.current = number
         view = self._views[number]
         view.active = False
+        self.entered(view)
         self.invalidate()
 
     def switch(self, number: int) -> bool:
@@ -1408,15 +1410,6 @@ def _agents_pane(agents, input_buffer: Buffer, handlers: dict[str, Handler], pan
 
     handlers["agents"] = Handler(_toggle)
     return ConditionalContainer(frames.Stack([frames.Text(_title, "bold"), pane], style=style), filter=Condition(lambda: agents.shown))
-
-
-def type_keys(app: Application, text: str) -> None:
-    """``text``, as a terminal sends keys, read by ``app`` as if typed."""
-    keys: list[KeyPress] = []
-    parser = Vt100Parser(keys.append)
-    parser.feed_and_flush(text)
-    app.key_processor.feed_multiple(keys)
-    app.key_processor.process_keys()
 
 
 def give_back(app: Application, text: str) -> None:

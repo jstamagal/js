@@ -7,6 +7,7 @@ import json
 import math
 import shutil
 import sys
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -21,6 +22,7 @@ from . import (
     generate_space,
     media_preview,
     messages as msgs,
+    model_roles,
     routing,
     settings,
 )
@@ -115,14 +117,15 @@ def read_args(argv, p=None):
     path to write an output at, raising when it may not be written: the
     generate tool's jail check), ``say`` (where a job's id is reported while
     it runs), ``job``, ``cost_ticks``, ``source`` (who names its models, as
-    `routing.Ask.source`) and ``network``
+    `routing.Ask.source`), ``made`` (the endpoint made or is making what was
+    asked, so asking again would pay twice) and ``network``
     (`generate_http.Network`, whose `abort` stops the run). ``p`` is
     `parser()`'s pair, for the generate tool, which sets its parser's on_error."""
     source = "generate tool" if p else routing.MODEL_FLAG
     p, allowed = p or parser()
     a = p.parse_args(argv)
     a.source = source
-    a.base, a.say, a.job, a.cost_ticks = Path(), _stderr, None, None
+    a.base, a.say, a.job, a.cost_ticks, a.made = Path(), _stderr, None, None, False
     a.writable = lambda path: path
     a.network = generate_http.Network()
     if not a.op:
@@ -194,6 +197,54 @@ def media_route(a, values):
                                   missing=f"set JS_{key} or pass -m MODEL", media=True, source=a.source)
 
 
+def _asked(client, endpoint, req, a, values):
+    """What ``endpoint`` makes of ``req``. A request that fails is judged like
+    a chat's (`provider_errors.judge`): sent again, or, when the media model
+    is a role's, sent to the role's next model."""
+    retries = 0
+    while True:
+        try:
+            if model_roles.limited and a.route is not None:  # by the chat, when a tool call runs this
+                from . import provider_errors
+
+                provider_errors.refuse_limited(a.route.provider_id, a.route.base_url, a.route.model)
+            req, began = req or endpoint.prepare(a), time.perf_counter()
+            try:
+                return endpoint.execute(client, req, a)
+            finally:
+                a.seconds = time.perf_counter() - began
+        except Exception as exc:
+            # An OSError is a picture or a file here, whichever model is asked.
+            if (a.made or a.resume or a.network.aborted.is_set()
+                    or isinstance(exc, (generate_http.Charged, OSError))):
+                raise
+            # The chat side of js, which a run that goes well never loads.
+            from . import provider_errors, retry
+
+            route = a.route or routing.ModelRoute("hf.space/" + a.space, None, None, None)
+            provider_errors.judge(exc, provider_id=route.provider_id, base_url=route.base_url, model_id=route.model)
+            budget = retry.Budget.from_settings(values)
+            if (delay := retry.next_delay(exc, retries, budget)) is not None:
+                retries += 1
+                retry.announce(retries, budget, delay, exc)
+                a.network.aborted.wait(delay)
+                continue
+            if routing.after_failure(route.asks, route.pick, exc) is None:
+                raise
+            a.route, req, retries = media_route(a, values), None, 0
+            model_roles.say_moved(route.pick, a.route)
+
+
+def error_line(exc):
+    """A failed run's error as it is reported: a judged request's model, the
+    server's words and what js did about it, else what the error says."""
+    if getattr(exc, "verdict", None) is None:
+        return str(exc)
+    from . import network_display
+
+    return msgs.words_of(network_display.error_text(exc))
+
+
 @dataclass
 class Generated:
     """What a run made: the files it wrote, the artifact for stdout (`-o -`),
@@ -229,6 +280,7 @@ def run(a, values, asks):
         a.format = "wav"
     a.fmt, outputs = generate_files.destinations(a)
     if a.space:
+        a.route = None
         endpoint, target = generate_space, "hf.space/" + a.space
     else:
         a.route = media_route(a, values)
@@ -246,7 +298,7 @@ def run(a, values, asks):
         generate_writer.enhance(a, target, values)
         req = endpoint.prepare(a)
     with contextlib.closing(a.network), a.network.client(timeout=httpx2.Timeout(600, connect=15)) as client:
-        results = endpoint.execute(client, req, a)
+        results = _asked(client, endpoint, req, a, values)
     if a.submit_only:
         return Generated(job=a.job, cost_ticks=a.cost_ticks)
     data = generate_files.save(outputs, results, a)
@@ -296,7 +348,7 @@ def main(argv):
         return 1
     except Exception as exc:
         report_cost(a)
-        print(f"js generate: {exc}", file=sys.stderr)
+        print(f"js generate: {error_line(exc)}", file=sys.stderr)
         return 1
     if done.preview is not None:
         print(json.dumps(done.preview, indent=2, ensure_ascii=False))

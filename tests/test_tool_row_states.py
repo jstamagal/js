@@ -351,8 +351,8 @@ def test_an_asked_for_kill_is_ok_and_a_deadline_kill_is_an_error(tmp_path):
 
 
 @pytest.mark.parametrize("name, result", [
-    ("read", "ERROR: /no/such.txt does not exist"),                  # a read of a missing file
-    ("patch", "ERROR: old_string not found in /x.py"),               # a patch that did not apply
+    ("read", "ERROR: ENOENT: no such file or directory, access '/no/such.txt'"),
+    ("edit", "ERROR: Could not find the exact text in /x.py."),
     ("fetch", "ERROR: HTTP 404 Not Found: there is nothing at this URL"),        # a fetch that got 404
     ("fetch", "ERROR: timed out: example.com sent no answer in 15 s (FETCH_TIMEOUT); with save= it gets 300 s"),
     ("some_mcp_tool", ToolResult.text("refused", is_error=True)),
@@ -445,7 +445,7 @@ def _counts(row: str, *kinds: str) -> list[int]:
 def test_a_run_of_calls_is_one_row_and_only_what_failed_opens_under_it():
     no = _no()
     error = _shell_result(2, "one\nrg: /x: No such file or directory")
-    shown = _traced_on_screen([("shell", {"command": "rg one"}, no), ("read", {"file_path": "a.py"}, "1|x")])
+    shown = _traced_on_screen([("shell", {"command": "rg one"}, no), ("read", {"path": "a.py"}, "x")])
     rows = [row for row in shown.splitlines() if row.strip()]
     # One search, one file, and no third number: nothing failed.
     assert len(rows) == 1 and _counts(rows[0], "search", "read") == [1, 1]

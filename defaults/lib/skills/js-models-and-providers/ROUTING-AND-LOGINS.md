@@ -99,7 +99,7 @@ Verified with `endpoint_uri.split`:
 
 Rules:
 
-- **Model and key** are everything between `://` and the last `@`. The text after the last `:` is the key only when `secret_patterns.is_secret` says so: a known key prefix (from `defaults/etc/secret-patterns`, or `~/.js/etc/secret-patterns`), or high entropy. A UUID is a key too.
+- **Model and key** are everything between `://` and the last `@`. The text after the last `:` is the key only when `secret_patterns.is_secret` says so: a known key prefix (from `defaults/etc/secret-patterns`, or `~/.js/etc/secret-patterns`), or high entropy. 32 hex digits, dashed as a UUID or not, are a key too.
 - **Defaults.** No key: one given on the same layer (`--extra API_KEY=…` beside `-u`, `JS_API_KEY` beside `JS_BASE_URL`), else a key set with no model, provider or URL anywhere below, else `ENDPOINT_DEFAULT_KEY` (`sk-dummy-key`). `JS_API_KEY` beside `-u` is for the server the settings name, and goes to the URL only when they name none. No `@`: the model comes from `JS_MODEL`, and is an error if that is unset.
 - **Errors.** `[` in the scheme or userinfo is refused (no bracket syntax); use the `wire+` prefix. An empty text after `:` (`model:@host`) is an error. Only `http` and `https` schemes are allowed.
 - **What it sets.** `-u` becomes `--extra MODEL=… PROVIDER=… BASE_URL=…`, and `API_KEY=…` when the URL has a key (`endpoint_uri.as_extras`), so it beats jsrc and env.

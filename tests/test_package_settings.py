@@ -20,7 +20,7 @@ from turn_driver import one_turn, reply
 
 from js import cli, messages as msgs, setcmd, setting_layers, settings, settings_file, settings_save
 from js.config import Config, from_env
-from js.toolkit import ToolContext, python_kernel
+from js.toolkit import ToolContext
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -82,7 +82,7 @@ def test_a_number_changed_in_package_settings_changes_behaviour_and_show(monkeyp
     project = _isolated_home(monkeypatch, tmp_path)
 
     context = ToolContext(cwd=tmp_path)
-    assert python_kernel.wait_seconds(context) == 9.0
+    assert context.kernel_wait_seconds == 9
     assert context.max_read_lines == 17
 
     cfg = from_env(save_session=False, cwd=project)
@@ -356,7 +356,7 @@ def test_rehydrate_max_files_knob_decides_whether_files_come_back(
     source = project / "kept.py"
     source.write_text("print('rehydrated-marker')\n", encoding="utf-8")
     context = ToolContext(cwd=project)
-    context.reads.remember(source, "read")
+    context.reads.saw(source, b"")
 
     async def stream_stub(**_kwargs):
         return reply(text="Summary")

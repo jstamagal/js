@@ -277,6 +277,11 @@ def words_of(text: str) -> str:
     return text.words() if isinstance(text, Said) else text
 
 
+class AskedWrong(ValueError):
+    """A prompt that names something js does not have, or cannot send. Its
+    text says all."""
+
+
 def of_error(error: BaseException) -> str:
     """What ``error`` says: the `said()` entry it was raised with, which keeps
     its format for wherever it is shown, else its text."""
@@ -368,7 +373,6 @@ FAILED = Message("{error}")
 # An error that is not js's own, named by its kind.
 ERROR_OF_KIND = Message("{kind}: {error}", banner=False)
 # A provider's failure: the HTTP status it stands for and the provider's message.
-ERROR_OF_STATUS = Message("{status} {error}", banner=False)
 FAILED_WARN = Message("{error}")
 # A command's refusal that is not an entry of its own: a settings verb's
 # complaint, or a script line's.
@@ -434,9 +438,16 @@ LOAD_UNREADABLE = Message("load: {path} not read: {error}")
 LOAD_NEEDS_ONE_PATH = Message("load needs exactly one path.")
 SCRIPT_LINE_FAILED = Message("{path}:{lineno}: {error}")
 LOADED = Message("Loaded {path}")
+REWOUND = Message('rewind: {messages} back, before "{text}"')
+REWOUND_TOOL = Message("rewind: last tool call dropped: {names}")
+REWIND_TOO_FAR = Message("rewind: you wrote {messages} in this chat")
+REWIND_NO_TOOL = Message("rewind: no tool call in the last turn")
+REWIND_NO_CHAT = Message("rewind: this window has no chat")
 WIPE_DONE = Message("Left chat {left} as it is; continuing in a new chat, {fresh}.")
 WIPE_NOTHING = Message("This session is not saved; its history is cleared.")
 ACP_COMPACT = Message("Summarize this chat's older messages to free context.", banner=False)
+ACP_REWIND = Message("Move this chat back to before your last message, or your Nth-last; tool drops only the last tool "
+                     "call. Files stay as they are.", banner=False)
 ACP_STATS = Message("Show this chat's tokens and cost, by model.", banner=False)
 ACP_NAME = Message("Give this chat a title, or show the one it has.", banner=False)
 ACP_REPL_COMMAND = Message("{command} works in the js REPL, not in this app. Here: {offered}, your command files and $SKILL.")
@@ -634,6 +645,8 @@ WINDOW_NONE_CLOSED = Message("No closed windows are kept.")
 WINDOW_CLOSED_HEADING = Message("{windows}, newest first; /window reopen N opens one again:")
 WINDOW_CLOSED_SESSION = Message("     session {session}", banner=False)
 WINDOW_NOT_CLOSED = Message("No closed window {window}; /window closed lists them.")
+XECHO = Message("{text}")
+XECHO_SECONDS = Message("xecho -e needs a number of seconds, not {value}.")
 NO_SUCH_WINDOW = Message("No window {number}.")
 WINDOW_MAIN_STAYS = Message("The original conversation stays.")
 WINDOW_FULL = Message("WINDOW_MAX ({max}) windows are open; kill one first.")
@@ -774,12 +787,14 @@ ROLE_CHOICE_BAD = Message("{role}: {choice!r} is neither provider/model nor a fa
 ROLE_SHAPE_BAD = Message('{role}: write one model, or {{"model": MAIN, "fallback": [NEXT, ...], "effort": WORD}}')
 # A chat's model role (js/model_roles.py): the turn's move past an entry, and
 # why a role runs nothing.
-ROLE_MOVED = Message("{role}: {passed}; running on {model}")
+ROLE_MOVED = Message("{passed}; going on with {model}")
 ROLE_NOTHING_HERE = Message("{role}: no model to run on: {passed}")
 ROLE_NO_LOGIN = Message("{role}: no model to run on: {passed}. You have no login yet: run `js auth login`.")
+GROK_OFF = Message("grok_search disabled: no login lists {model}")
 ROLE_NOT_SET = Message("{role}: no model is set; run js --login")
 NO_MODEL = Message("no model", banner=False)
 MODEL_NOT_SET = Message("model: none is set; run js --login")
+MODEL_NOT_PICKED = Message("model: none is set; pick one with /model or -m (js --list-models lists them)")
 SHORT_NAME_MODEL = Message("{name} → {model}", banner=False)
 SHORT_NAME_NOWHERE = Message(
     "{name}: no login lists a model of that name ({families}). `js auth login` adds a login; "
@@ -842,14 +857,22 @@ CMD_LOAD = Message("Run each line of a file as a command, its $NAMEs expanded; #
                    "loaded file at that file's directory.")
 CMD_ON = Message("Bare, list the handlers. /on EVENT command runs the command each time EVENT fires "
                  "(turn_start, tool_call, session_end and the rest; Tab completes them), its $NAMEs expanded "
-                 "as it runs. /on ^EVENT command also keeps back what js prints for the event. Under tool_call, "
-                 "/exec can refuse or rewrite the call.")
+                 "as it runs. /on EVENT \"PATTERN\" command runs it only when the event's text fits the pattern, "
+                 "and {{ }} holds several commands; /help on tells more. /on ^EVENT command also keeps back what js "
+                 "prints for the event. Under tool_call, /exec can refuse or rewrite the call.")
 # `/help on`: what `^` does, then the output it keeps back by event (`events.DEFAULT_OUTPUT`).
 HELP_ON = Message("The command replaces what js prints for the event. js still does what it does: your line is "
-                  "sent, the tool runs, the history is compacted. Errors and refusals always show. When the command fails, its error is printed and js's own output shows.", banner=False)
+                  "sent, the tool runs, the history is compacted. A failed or refused tool call always shows, and an error "
+                  "with no handler for it. When the command fails, its error is printed and js's own output shows.", banner=False)
+HELP_ON_PATTERN = Message("A PATTERN is held against the event's text, in any case: your line, the reply, a tool's name with its "
+                          "arguments or its result, the error. * is any text and ? is one character. When several "
+                          "patterns fit, only the one with the most other characters runs, of equals the first in "
+                          "the alphabet; a handler with no pattern runs every time.", banner=False)
+HELP_ON_BLOCK = Message("A {{ }} block ends a command at a new line or a ; and skips a line that starts with #. In a jsrc "
+                        "it may go over several lines. \\; \\{{ and \\}} are the plain characters. A handler that used /say "
+                        "does not run again until what it said has been answered without an error.", banner=False)
 HELP_ON_EVENT = Message("^{event:<14} {output}", banner=False)
-HELP_ON_NOTHING = Message("^ changes nothing for {events}: an error always shows, and js prints nothing "
-                          "for the others.", banner=False)
+HELP_ON_NOTHING = Message("^ changes nothing for {events}: js prints nothing for them.", banner=False)
 ON_KEEPS_BACK = {
     "input": "the echo of your line, and Steered when it joins a running turn",
     "prompt": "the run line and connection lines `--debug` shows, the wait's count",
@@ -858,12 +881,18 @@ ON_KEEPS_BACK = {
     "tool_result": "the result; the row of the call stays",
     "response": "the reply",
     "turn_end": "the rule under the turn",
+    "error": "the lines that say what failed",
     "cancel": "the line that says the turn was interrupted",
     "session_start": "the opening lines of the REPL; notices stay",
     "session_end": "the summary box, the Resume line and the Continue line",
     "pre_compact": "the lines that say a compaction starts",
     "post_compact": "the lines that say what it did",
 }
+CMD_SAY = Message("Send TEXT as your message, from an `on` handler or the jsrc too.")
+CMD_ECHO = Message("Print a line here; the model does not see it.")
+CMD_XECHO = Message("/echo with flags, as in ircII: -b puts js's banner before the text, -w WINDOW prints in that window "
+                    "(number or name), -v in the one on screen, -a in all of them, -e SECONDS takes the line away after "
+                    "that time, -- ends the flags. Any other flag is text.")
 CMD_ALIAS = Message("Bare, list the aliases; /alias name shows one and /alias name command defines one. $* in "
                     "the command is what you type after the alias; without $*, that goes on the end. "
                     "/alias -name removes one. A command's own name cannot be an alias.")
@@ -914,6 +943,11 @@ CMD_COMPACT = Message("Summarize the focused chat's older messages, keeping the 
                       "words give the summary a focus. /compact up to here compacts even when it saves "
                       "little. The session log keeps every message. /compact auto on|off turns "
                       "auto-compaction on or off.")
+CMD_REWIND = Message("Move the chat back to before your last message, or your Nth-last, also past a compaction; "
+                     "the message returns to the input line. tool drops only the last turn's last tool call, or its "
+                     "calls made at once, and what came after. Files stay as they are and the session log keeps "
+                     "every message. Refused while a turn runs; from an on handler it waits for the turn to end, "
+                     "and nothing goes in the input line.")
 CMD_QUIT = Message("Quit. A note after it reaches the model when this session is resumed.")
 CMD_CD = Message(
     "Print the working directory, or change it; the model is told with your next message. Under -C, only "
@@ -1005,6 +1039,7 @@ COMMANDS_ROW = Message("  js {name}   {summary}", banner=False)
 COMMAND_GENERATE = Message("Generate images, video, music and speech.", banner=False)
 COMMAND_AGENTS = Message("List the agents, show what one is, or make a new one.", banner=False)
 COMMAND_SESSION = Message("List the saved chats, search them in the picker, show one or rename it.", banner=False)
+COMMAND_WEB = Message("Open js in the browser, on this machine or with --lan on the home network.", banner=False)
 COMMAND_INIT = Message("Make this directory a js project, or make the js home's directories.", banner=False)
 COMMAND_ROTATE = Message("Move old sessions and logs to ~/.js/var/archive; --restore puts them back.", banner=False)
 COMMAND_CLEANUP = Message("Archive old work in the agent workspaces on a clock, with its junk gone.", banner=False)
@@ -1259,6 +1294,15 @@ OPT_REFRESH_MODEL_CATALOG = Message("Force-refresh js's local models.dev catalog
 OPT_COMMIT = Message(
     "Run the built-in commit agent against the target dir, the cwd by default. A missing repo is initialized.")
 OPT_COMPACT = Message("Compact an existing session id or path offline, append-only.")
+# `js web`.
+WEB_DESCRIPTION = Message(
+    "Serve js to the browser: every chat, of every folder, and new ones. It prints the address to open and runs "
+    "until ^C. WEB_PORT is its port.", banner=False)
+WEB_OPT_LAN = Message("let the other computers and phones of the home network in; there is no login", banner=False)
+WEB_ADDRESS = Message("web: {url}")
+WEB_LAN_OPEN = Message("web: anybody on this network can run commands here while it runs")
+WEB_PORT_TAKEN = Message("web: port {port} is taken, by another js web or another program. WEB_PORT names the port.")
+WEB_NO_PORT = Message("web: cannot serve on port {port}: {error}")
 # `js session`.
 SESSION_USAGE = Message("js session [WORD...] [--json]", banner=False)
 SESSION_DESCRIPTION = Message(
@@ -1340,7 +1384,7 @@ AGENTS_NEW_OPT_NAME = Message("The agent's name; a/b makes agent b inside agent 
                               "object's agent key instead.")
 AGENTS_NEW_OPT_TOOLS = Message("The agent.yaml tools, replacing the scaffold's, in agent.yaml's grammar: "
                                "NAME:eager, NAME:lazy, NAME:ban, a bare NAME meaning NAME:eager, globs and "
-                               "tag:NAME, separated by commas or spaces, e.g. -t \"*:ban, shell, patch:lazy\".")
+                               "tag:NAME, separated by commas or spaces, e.g. -t \"*:ban, shell, edit:lazy\".")
 AGENTS_NEW_OPT_MODEL = Message("The agent.yaml model.")
 AGENTS_NEW_OPT_SECONDARY_MODEL = Message("The agent.yaml secondary_model.")
 AGENTS_NEW_OPT_REASONING = Message("The agent.yaml reasoning effort.")
@@ -1467,7 +1511,7 @@ BENCH_START = Message("bench {name}: {prompt}")
 BENCH_DIRECTORY = Message("bench {name}: working in {directory}")
 BENCH_FRESH_DIR_VALUES = Message("BENCH_FRESH_DIR is one of {values}, not {value!r}")
 BENCH_FAILED = Message("{name}: {error}")
-BENCH_ROW = Message("{name}: {tokens} tok  {tps:.1f} tok/s  ttft {ttft}  wall {wall:.2f}s")
+BENCH_ROW = Message("{name}: {tokens} tok  {tps} tok/s  ttft {ttft}  wall {wall:.2f}s")
 STATS_WRITTEN = Message("Stats: {path}")
 
 # --- Commit agent ------------------------------------------------------------
@@ -1571,8 +1615,14 @@ IMAGES_REFUSED = Message(
 THINKING_TURN_RESTARTED = Message(
     "The provider refused this turn's thinking; restarted the turn from {messages} messages and sending again.")
 MAX_OUTPUT_RESUMING = Message("Reply hit its output cap; asking the model to resume, {n} of {limit}.")
-RETRY_WAIT = Message("Retry {n}/{of} in {seconds:.1f}s: {failure}")
-RETRY_GAVE_UP = Message("Gave up after {n} retries: {failure}")
+# A failed model request: the model and the server's own words, then what js does.
+FAILURE_OF_MODEL = Message("{model}: {failure}", banner=False)
+RETRY_WAIT = Message("{failure}; trying again in {seconds:.1f}s ({n} of {of})")
+FAILURE_ENDS = Message("{failure}; {ends}", banner=False)
+FAILURE_STOPPED = Message("stopped", banner=False)
+FAILURE_RETRIED = Message("stopped after {n} retries", banner=False)
+FAILURE_WAIT_TOO_LONG = Message("stopped: it asks for a wait of {seconds:.0f}s, RETRY_WAIT_MAX is {limit:.0f}s", banner=False)
+FAILURE_LOGIN_LIMITED = Message("not sent again: {login} limits this login", banner=False)
 RETRY_DROPS_PARTIAL_REPLY = Message("The reply above was cut off mid-stream and is dropped; the retry's reply follows.")
 RETRY_COUNTDOWN = Message("Retry {n}/{of} in {seconds:.0f}s")
 FIRST_BYTE_COUNTER = Message("Waiting for first byte {waited}")
@@ -1593,7 +1643,7 @@ SUBAGENT_NO_WINDOW = Message("  no window: WINDOW_MAX ({max}) windows are open",
 SUBAGENT_OUTCOME_OK = Message("ok", banner=False)
 SUBAGENT_OUTCOME_ERROR = Message("error", banner=False)
 SUBAGENT_OUTCOME_CANCELLED = Message("cancelled", banner=False)
-SUBAGENT_TOKENS = Message("  {prompt_tokens:,} tok in  {output_tokens:,} tok out", banner=False)
+SUBAGENT_TOKENS = Message("  {prompt_tokens} tok in  {output_tokens} tok out", banner=False)
 COMPACTION_FAILED = Message("Compaction failed: {error}")
 
 # --- The network channel -----------------------------------------------------
@@ -1618,16 +1668,6 @@ NET_FAILURE_TYPE = Message("{name}", banner=False)
 NET_DNS_FAILURE = Message("DNS failure", banner=False)
 NET_TIMEOUT = Message("Timeout", banner=False)
 NET_CONNECT_FAILED = Message("Connection failed", banner=False)
-NET_OUTAGE_OVERLOADED = Message("{service} is overloaded right now.", banner=False)
-NET_OUTAGE_UNAVAILABLE = Message("{service} is unavailable right now{status}.", banner=False)
-NET_OUTAGE_EMPTY = Message("{service} closed the connection before sending a reply.", banner=False)
-NET_OUTAGE_ACCOUNT = Message("The proxy has no usable account right now.", banner=False)
-NET_OUTAGE_ACCOUNT_OVERLOAD = Message("The proxy has no usable account after {service} reported overload.", banner=False)
-NET_OUTAGE_RETRY = Message("{failure} Retrying in {seconds:.1f}s (attempt {n}/{of}).")
-NET_OUTAGE_STOP = Message("{failure} Stopped after {n} retries; try again later or choose another provider.")
-NET_OUTAGE_ACTION = Message("{failure} Try again later or choose another provider.")
-NET_FAILURE_REPEATED = Message("{failure} (repeated {count} times)", banner=False)
-NET_RETRY_RECOVERED = Message("Recovered after {count} repeated failures.")
 
 # --- Login -------------------------------------------------------------------
 
@@ -1635,7 +1675,6 @@ BUILTIN_VALUE = Message("default")
 NONE_VALUE = Message("none")
 LOGIN_ENV_MODEL = Message("The environment asks for {model} as this provider's model.", banner=False)
 LOGIN_PROVIDER_NOT_CHANGED = Message("Provider not changed: {error}", banner=False)
-LOGIN_NOT_CLIPROXYAPI = Message("{problem}; saved anyway. grok_search and other cpa-only features will not work through it.", banner=False)
 LOGIN_REFETCH_FAILED = Message("Fetch failed: {error}. The model list is unchanged.", banner=False)
 LOGIN_FAILED = Message("Login failed: {error}")
 LOGIN_LISTING_NOT_PROOF = Message("This provider lists models without checking the key: press t to prove it can answer.", banner=False)
@@ -1701,7 +1740,7 @@ AUTH_OPT_NON_INTERACTIVE = Message("never ask; pick a default model if none is g
 AUTH_OPT_TEST = Message("send one short request", banner=False)
 AUTH_OPT_JSON = Message("print one JSON object; never asks", banner=False)
 AUTH_OPT_LOGOUT_NAME = Message("the saved login to remove", banner=False)
-AUTH_OPT_LIST_JSON = Message("print the logins, keys included, as one JSON array", banner=False)
+AUTH_OPT_LIST_JSON = Message("print the logins as one JSON array, keys by their ends", banner=False)
 AUTH_LOGOUT_DESCRIPTION = Message(
     "remove a saved login and its cached models\n"
     "\n"
@@ -2155,6 +2194,7 @@ INSTALL_ASK_PROVIDER = Message("a adds a provider, Enter skips")
 
 URLLIB_FALLBACK = Message(
     "aria2c unavailable. {purpose} falls back to urllib: no segmented transfer, no resume across attempts.")
+PART_NOT_BUILT = Message("{name} is not built for this js. Build it with `just install` (or `just rust-build`) in {repo}.")
 
 # --- The home ------------------------------------------------------------------
 
@@ -2496,8 +2536,7 @@ PROVIDER_NO_AUTH_METHOD = Message(
 PROVIDER_UNKNOWN = Message(
     "Unknown provider {provider!r}. Run `js --login {provider}`. `js --list-models` lists what is runnable.")
 PROVIDER_AUTH_FAILED = Message(
-    "Provider {provider!r} authentication failed: {detail}. "
-    "Run `js --login {provider}` or `set API_KEY <value>`.")
+    "{model}: {status} {detail}; run `js --login {provider}` or `set API_KEY <value>`")
 PROVIDER_NOT_CONFIGURED = Message(
     "Provider {provider!r} is not configured: {detail}. "
     "Run `js --login {provider}` or `set API_KEY <value>`.")
@@ -2664,7 +2703,6 @@ SKILLS_OFF = Message("[ ]", banner=False)
 # --- The session picker --------------------------------------------------------
 
 # The picker itself is the js-sessions binary (rust/sessions); these are what js says around it.
-SESSIONS_BINARY_MISSING = Message("The session picker is not built: {path} is missing. Build it with `just install` (or `just rust-build`) in {repo}.")
 SESSIONS_INDEXING = Message("Indexing {count} sessions for the picker…")
 SESSIONS_NEEDS_TERMINAL = Message("The session picker needs a terminal. Name a session: --session NAME.")
 SESSIONS_ALREADY_HERE = Message("Already in that session.")
@@ -2732,7 +2770,7 @@ DEMO_SUBAGENT_ENDS = Message("their ends: ok, error, cancelled, one that made no
 DEMO_COMPACTION = Message("compaction", banner=False)
 DEMO_NETWORK = Message("retries and the network", banner=False)
 DEMO_NET_DEBUG = Message("what DEBUG adds", banner=False)
-DEMO_RETRIES = Message("retries, a repeated outage folded into one line, a recovery", banner=False)
+DEMO_RETRIES = Message("retries: one line for tries that fail alike, one for the end", banner=False)
 DEMO_USAGE = Message("usage", banner=False)
 DEMO_CONTINUE = Message("the Continue and Resume lines", banner=False)
 DEMO_BACKGROUND = Message("a background task's result arriving", banner=False)
@@ -3216,7 +3254,7 @@ CATALOG_MODEL_UNCHECKED = "model {model} not checked: no model list of {provider
 
 ROLE_EMPTY_ANSWER = "it answered nothing"
 
-ROLE_ENTRY_FAILED = "failed ({error})"
+ROLE_ENTRY_SAME_LOGIN = "not asked, it is on the same {login} login"
 
 ROLE_ENTRY_NO_LOGIN = "has no login"
 
@@ -3333,6 +3371,9 @@ SWARM_RUN_FAILED = "swarm run: {exc}"
 EVENT_HOOK_UNKNOWN_EVENT = "unknown event {event}; the events are {known}"
 
 EVENT_HOOK_ON_NEEDS_A_HANDLER = "on needs a handler"
+EVENT_HOOK_OPEN_QUOTE = "the pattern has no closing quote"
+EVENT_HOOK_OPEN_BLOCK = "the block that opens here has no closing }"
+EVENT_HOOK_AFTER_BLOCK = "nothing goes after the }} of a block: {text}"
 
 AGENT_LOCK_ANOTHER_LOCK_RUN_OF_AGENT_IS_RUNNING = "another --lock run of agent {agent_id!r} is running ({path})"
 

@@ -418,9 +418,11 @@ def pick_model(**route: Any) -> dict[str, Any] | None:
 def run_modal(app: Application[Any]) -> Any:
     """Run a full-screen picker app to its result, blocking."""
     async def nested() -> Any:
-        # The REPL's app does not end while another has the terminal.
-        picker = asyncio.current_task()
-        get_app().future.add_done_callback(lambda _: picker.cancel())
+        # The REPL's app does not end while another has the terminal, and its
+        # input knows an answer of the terminal's from keys (`js.mouse`).
+        host, picker = get_app(), asyncio.current_task()
+        host.future.add_done_callback(lambda _: picker.cancel())
+        app.input = host.input
         return await app.run_async()
 
     return with_terminal(app.run, nested)

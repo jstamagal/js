@@ -26,7 +26,7 @@ The roots are listed from the lowest layer to the highest. A higher layer replac
 | `description` | At most 1024 characters, whitespace collapsed. When missing, it is taken from the body's first paragraph or heading. This is what the model sees when deciding whether to load the skill, so say *when* to use it |
 | `tools` | A list or comma string of tool names. Loading the skill activates them: lazy tools in the agent's policy go live. **It never widens policy**: banned or unlisted tools are reported, not added |
 | `disable-model-invocation` | `true` hides the skill from the model, so only the user loads it. Must be a boolean or `"true"`/`"false"`; anything else is an error |
-| `paths` | Globs, as a list or comma string, with `{a,b}` expansion. The first `read`, `write` or `patch` of a matching file starts its result with a one-time `<js-reminder>` offering the skill. `**` alone means no scoping |
+| `paths` | Globs, as a list or comma string, with `{a,b}` expansion. The first `read`, `write` or `edit` of a matching file starts its result with a one-time `<js-reminder>` offering the skill. `**` alone means no scoping |
 
 Other keys are **ignored silently**, with no unknown-key check: `argument-hint`, `allowed-tools`, `model`, `context`, `SOURCE` and so on.
 
@@ -38,11 +38,11 @@ Other keys are **ignored silently**, with no unknown-key check: `argument-hint`,
 
 **By the model, with `tool_discovery`**: `{"load": "skill:NAME"}`. Skills appear in the catalog when `skill` is on the surface.
 
-**By the user, in the REPL**: `/skill <name> [request]`.
+**By the user**, in the REPL, in `js -p` and over ACP: `/skill <name> [request]`.
 - This is the **only** way into a `disable-model-invocation: true` skill.
 - It does not activate the skill's `tools`. It appends `Tools this skill declares (load them with tool_discovery): …`.
-- Bare `/skill` lists skills and marks the user-only ones.
-- There is no `$name` syntax, and `-p` does not expand `/skill`. In a one-shot run, paste the instructions, or use a model-invocable skill.
+- In the REPL, bare `/skill` lists skills and marks the user-only ones.
+- `js -p "/skill nosuch"` exits 2 before any request. `$name` is ACP's alone.
 
 **Refusals**
 - `ERROR: skill 'x' is user-only; the user loads it with /skill x`.

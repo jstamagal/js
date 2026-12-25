@@ -73,6 +73,8 @@ from . import (
     headless,
     memory,
     messages as msgs,
+    model_roles,
+    network_display,
     owning_loop,
     paths,
     run_assembly,
@@ -85,7 +87,7 @@ from . import (
 from .config import InvocationSources, config_files, from_env
 from .conversation import Conversation
 from .session_catalog import agent_left, record_session_start
-from .toolkit import bus_tools, subagents
+from .toolkit import bus_tools, subagents, task_jobs
 from .toolkit.core import ToolContext
 
 
@@ -206,8 +208,11 @@ class AgentEvents(headless.JsonEvents):
         super().__init__(runner.out)
         self.runner = runner
         self.agent = agent
+        self.last_error = ""
 
     def emit(self, kind: str, **fields: Any) -> None:
+        if kind == "error":
+            self.last_error = fields["message"]
         super().emit(kind, agent=self.agent, **fields)
 
     def _write_event(self, kind: str, line: str) -> None:
@@ -471,6 +476,8 @@ class Runner:
         if msg.kind == swarm.RESTART and name in self.ended:
             spec = self.ended[name]
             events.emit("restart", seq=msg.seq, sender=msg.sender)
+            if self.room.by_hand(msg):
+                model_roles.limited.clear()
             self.add(replace(spec, opener=msg.body or spec.opener))
             return
         events.emit("dropped", seq=msg.seq, message_kind=msg.kind, sender=msg.sender)
@@ -548,6 +555,8 @@ class Runner:
             agent.room.release_all(spec.name)
             agent.recruiter = self.recruiter(spec, agent)
             context.seat = agent
+            # A question from a subagent it waits on ends the wait, as in a subagent.
+            context.stops.message_waits = lambda: board.urgent(agent)
             if self.configure is None:
                 if self.chat is None:
                     self.chat = swarm_chat(self.root)
@@ -587,7 +596,11 @@ class Runner:
             hooks = standalone_hooks.table(
                 cfg, config_files(Path(getattr(cfg, "project_dir", None) or context.cwd)),
                 reported=self.reported_hooks)
-            turn_kwargs = settled.turn_kwargs(suppress_output=True, trace=False, steer=agent.steer,
+
+            def steer() -> dict | None:
+                return subagents.came([agent.steer()], subagents.task_notes(context), steered=True)
+
+            turn_kwargs = settled.turn_kwargs(suppress_output=True, trace=False, steer=steer,
                                               event_sink=events.runtime_event, event_hooks=hooks)
             events.emit("agent_start", model=cfg.model, provider=cfg.provider_id, session=str(cfg.session_file),
                         cwd=str(context.cwd))
@@ -598,12 +611,15 @@ class Runner:
                 with contextlib.suppress(Exception):
                     await chat.maybe_compact(emit=compaction.printing())
                 events.emit("sleep")
-                landed = await agent.sleep_async()
+                landed = await agent.sleep_async(
+                    lambda: [not job.running() for job in task_jobs.outstanding(context.task_owner)])
+                results = subagents.task_notes(context)
                 events.emit("wake", count=len(landed), seqs=[m.seq for m in landed if m.seq],
                             kinds=sorted({m.kind for m in landed}))
-                if all(m.kind == swarm.STOP for m in landed):
+                if landed and all(m.kind == swarm.STOP for m in landed):
                     break
-                await self.turn(spec.name, events, chat.turn(agent.wake_message(landed), **turn_kwargs))
+                woken = subagents.came([agent.wake_message(landed) if landed else None], results)
+                await self.turn(spec.name, events, chat.turn(woken, **turn_kwargs))
             reason = "retired" if agent.retired else "stopped"
         except asyncio.CancelledError:
             reason = "cancelled"
@@ -611,7 +627,9 @@ class Runner:
             reason = "error"
             if self.code == 0:
                 self.code = 1
-            events.emit("error", message=f"{type(exc).__name__}: {exc}", retryable=False)
+            said = msgs.words_of(network_display.error_text(exc))
+            if said != events.last_error:  # a turn that failed on its model said so
+                events.emit("error", message=said, retryable=False)
         finally:
             if agent is not None:
                 with contextlib.suppress(OSError):
@@ -626,6 +644,9 @@ class Runner:
                     chat.save()
             held.close()
             subagents.close_child_tools(context)
+            with contextlib.suppress(asyncio.CancelledError):
+                # Nobody is left to read what its subagents would answer.
+                await task_jobs.stop_all(context.task_owner)
             if isinstance(sys.stderr, AgentStderr):
                 sys.stderr.finish(spec.name)
             events.emit("agent_end", reason=reason)

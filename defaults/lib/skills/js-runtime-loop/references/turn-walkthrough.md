@@ -66,7 +66,7 @@ async def run_turn_async(cfg, system, messages, telemetry,
 - `approve`: `(call_dict) -> None | str` (or awaitable). A string refuses the
   call, and the model reads that string as the result.
 - `checkpoint`: `() -> None`, run with `asyncio.to_thread` after each batch.
-- `call_stats`: a list that gets one dict per model call (`ttft_s`, `stream_s`, `generation_s`,
+- `call_stats`: a list that gets one dict per model call (`ttft_s`, `stream_s`, `written`,
   `output_tokens`, `prompt_tokens`, `cached_tokens`, `tok_per_s`,
   `finish_reason`, `n_tool_calls`). `js --bench` and `--stats-json` read it.
 - `_UNSET` vs `None` for effort / max output: `_UNSET` means "use cfg", and
@@ -143,7 +143,7 @@ Each attempt:
    on_reasoning=sink.reasoning, trace_request=..., trace_sink=...)`. The function
    is looked up on the module at each call, and that lookup is the test seam.
    It returns a `ModelStreamResult` (text, tool_calls, reasoning, usage,
-   finish_reason, assistant_message, first_token_s, elapsed_s).
+   finish_reason, assistant_message, first_token_s, elapsed_s, written).
 5. `_reply(...)`:
    - records usage (`usage_mod.record`) and sets `context.last_prompt_tokens`, `last_cached_tokens` and `last_output_tokens`
    - runs prompt-cache break detection (`compaction.note_response`)
@@ -154,12 +154,12 @@ Each attempt:
    - **Cut off by its cap** (`cut_off_by_cap`: max-output incomplete and no runnable call). Once per turn, if nothing has been shown, js resends with `escalated_max_output(...)` = `min(OUTPUT_TOKENS_RETRY_MAX, model ceiling, room left in window)`, which has to exceed the old cap. Notice: `MAX_OUTPUT_ESCALATED` / `MAX_OUTPUT_DEFAULT_ESCALATED`.
    - Otherwise the reply is returned.
 7. On `ai.ProviderAPIError`:
-   - Larger cap refused (not retryable): the reply that was cut at the configured cap is returned after all (`max_output_escalation_rejected`); resume nudges carry on from it.
+   - The request with the larger cap failed for good, refused or out of retries: the reply that was cut at the configured cap is returned after all (`max_output_escalation_rejected`); resume nudges carry on from it.
    - The recoveries (`self._recoveries`), in order. Each takes the error and says whether it changed the request; the first that did sends it again.
      - `_shed_history`: a context overflow with rounds left, `recover_overflow` (`context_overflow_error`; a silent one from step 6 goes through it too).
      - `_drop_signed_reasoning` (`SIGNED_REASONING_RECOVERY on`, once per call): Anthropic thinking → `history_record.restart_thinking_turn`, otherwise `drop_signed_reasoning`. Then `convo.rebuild()`.
      - `_drop_images`: an image rejection while the convo has vision: `mark_text_only(model)`, `convo.drop_vision()` (`images_refused`).
-   - Otherwise `retry.next_delay` says how long to wait before the retry: `Retry-After`, or `retry.backoff(...)`. None after `RETRY_COUNT_MAX` retries, when Retry-After exceeds `RETRY_WAIT_MAX`, or when the error is not retryable: this emits `error` and `turn_end error` and raises.
+   - Otherwise `retry.next_delay` says how long to wait before the retry: `Retry-After`, or `retry.backoff(...)`. None after `RETRY_COUNT_MAX` retries, when Retry-After exceeds `RETRY_WAIT_MAX`, or when the error's verdict (`provider_errors.judge`) is not to retry: this emits `error` and `turn_end error` and raises.
    - `ConfigurationError`, `InstallationError`, `UnsupportedProviderError`, `ValueError`: `fatal_error`, `error`, `turn_end error`, then raise.
 
 Overflow rounds (`COMPACTION_OVERFLOW_ROUNDS_MAX`, 3) and the single escalated
@@ -198,9 +198,7 @@ compaction is not done here. That is `Conversation.maybe_compact` /
    arguments are not a whole JSON object, **every** call in the reply is
    dropped. Its text becomes the `incomplete-tool-call` snippet ("Response
    incomplete (REASON); dropped truncated tool call arguments for TOOLS. Send
-   large content across several smaller calls."). A truncated `write` has its
-   content held (`held.hold_failed_call`), so the model can finish it with
-   `from_held`. Telemetry record: `tool_call_dropped`.
+   large content across several smaller calls."). Telemetry record: `tool_call_dropped`.
 3. `dispatch_registry = registry.dispatch_registry()` freezes what may run.
 4. `tool_calls.normalize_tool_call_batch(...)` (see tool-dispatch.md): every
    distinct call is kept; an exact duplicate in the same reply is dropped.
@@ -254,7 +252,7 @@ transcript, it is the loop, not the operator.
 
 ## Exit paths
 
-- Normal ends return after `events.end(reason)`.
+- Normal ends return after `events.end_waiting(reason)`.
 - `except BaseException`:
   - cancel the turn's `Approval` (pending decisions are revoked)
   - `sink.close()`
@@ -301,7 +299,7 @@ call of the batch a result, and the loop goes on.
 | REPL | `Turns._take_steer` | `STEER_MODE now`: lines typed mid-turn (joined, skill-expanded, attachments built), plus finished background-task notes |
 | `-p` | `prompt_run` `finished_tasks` (`turn_kwargs.setdefault("steer", ...)`) | finished background-task notes |
 | Subagent (no `steered` flag) | its window's lines, its inbox and its tasks' results, read together by the `steer` of `subagents._run_one_task_async` | lines typed in the subagent's window, messages sent to the worker |
-| Swarm | `swarm` member `steer` | its bus inbox, rendered as one steered message |
+| Swarm | `swarm` member `steer` | its bus inbox, plus the results of its own subagents, as one steered message |
 | ACP | `PromptClient.steer` in the js child (`prompt_run`); the parent's `acp_turn.TurnInput.steer` writes it to the child's stdin | a prompt that arrives within `ACP_STEER_TIMEOUT` after a `cancel` |
 
 `STEER_MODE` values: `now` (default), `batch`, `one`

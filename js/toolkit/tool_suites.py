@@ -18,6 +18,7 @@ class SuiteTool:
 @dataclass(frozen=True)
 class ToolSuite:
     name: str
+    native: tuple[str, ...]   # the stock tools that are part of it as they are
     members: tuple[SuiteTool, ...]
     build: Callable[[], tuple[Tool, ...]]
 
@@ -31,7 +32,7 @@ class ToolSuite:
 
     @property
     def selectors(self) -> tuple[str, ...]:
-        return tuple(f"{member.name}:eager" for member in self.members)
+        return tuple(f"{name}:eager" for name in (*self.native, *(member.name for member in self.members)))
 
     @property
     def exclusions(self) -> tuple[str, ...]:
@@ -39,21 +40,13 @@ class ToolSuite:
 
 
 def _pi_tools() -> tuple[Tool, ...]:
-    from . import pi_bash, pi_files
+    from . import pi_bash
 
-    return (*pi_files.tools(), *pi_bash.tools())
+    return pi_bash.tools()
 
 
-PI = ToolSuite(
-    "pi",
-    (
-        SuiteTool("pi_read", "read", "read"),
-        SuiteTool("pi_bash", "bash", "shell"),
-        SuiteTool("pi_edit", "edit", "patch"),
-        SuiteTool("pi_write", "write", "write"),
-    ),
-    _pi_tools,
-)
+# Pi's read, edit and write are js's own.
+PI = ToolSuite("pi", ("read", "edit", "write"), (SuiteTool("pi_bash", "bash", "shell"),), _pi_tools)
 COMPATIBILITY_SUITES = (PI,)
 ARGUMENT_BAN_FALLBACKS = {
     member.name: member.replaces for suite in COMPATIBILITY_SUITES for member in suite.members

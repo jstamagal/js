@@ -38,6 +38,7 @@ from js import (
     session_store,
     session_text,
     settings,
+    tool_binaries,
 )
 from js.session_catalog import first_metadata, record_session_start
 
@@ -131,7 +132,7 @@ def home(tmp_path):
 def _pick(*keys: bytes, query: str = "") -> dict:
     """Run the picker binary on a terminal, press `keys` once its list is
     drawn, and return the JSON line it printed."""
-    terminal = _Pty([str(session_binary.binary()), *session_picker.picker_args(Path.cwd(), query)],
+    terminal = _Pty([tool_binaries.built(session_binary.NAME), *session_picker.picker_args(Path.cwd(), query)],
                     stdout=subprocess.PIPE)
     terminal.wait_for(FRAME_END, raw=True)
     for key in keys[:-1]:
@@ -169,7 +170,7 @@ def test_a_search_typed_while_the_index_catches_up_finds_what_was_said_last(home
     M.append_message(path, {"role": "user", "content": "a quagga at last"})
     assert session_index.catch_up_but_grown() == [path.resolve()]
     caught_up, end = os.pipe()
-    terminal = _Pty([str(session_binary.binary()), *session_picker.picker_args(Path.cwd()), "--catching-up"],
+    terminal = _Pty([tool_binaries.built(session_binary.NAME), *session_picker.picker_args(Path.cwd()), "--catching-up"],
                     stdin=caught_up, stdout=subprocess.PIPE)
     os.close(caught_up)
     terminal.wait_for(FRAME_END, raw=True)
@@ -252,10 +253,9 @@ def test_the_picker_is_given_the_settings_and_the_theme(monkeypatch):
 
 
 def test_a_missing_binary_is_an_error_that_names_the_build_command(monkeypatch, tmp_path):
-    monkeypatch.setattr(session_binary, "path", lambda: tmp_path / "js-sessions")
-    with pytest.raises(session_binary.Missing) as missing:
+    monkeypatch.setattr(tool_binaries, "TOOLS_DIR", tmp_path)
+    with pytest.raises(tool_binaries.NotBuilt, match="js-sessions .*just install"):
         session_picker.pick_session(tmp_path)
-    assert "just install" in str(missing.value) and str(tmp_path / "js-sessions") in str(missing.value)
 
 
 def test_slash_session_opens_the_picker_and_a_chosen_session_ends_the_repl_to_switch(tmp_path, monkeypatch):

@@ -30,8 +30,8 @@ jail).
   for the run, and its `tool_discovery` entry says why in one line).
 - **Path-checked** (a path outside is one `ERROR: … is outside the
   jail` line, and a link put in a checked path's place since is not
-  followed): `read`, `write`, `patch`, `remove`, `fs_search`,
-  `pi_read`/`pi_edit`/`pi_write`, `fetch` `file://` and `save=`, local
+  followed): `read`, `write`, `edit`, `remove`, `fs_search`,
+  `fetch` `file://` and `save=`, local
   pages for `browse`, the `browser_probe` file server.
 - **Not jailed**: MCP HTTP servers (js does not start them; a jailed agent
   reaches one over the shared network), `exec` and `on` hooks, and envctx and
@@ -71,16 +71,16 @@ jail).
 | DIR | read-write, at its real path |
 | `/tmp` | a **private** tmp for this js process, shared by its commands, deleted at exit |
 | `/home`, `/run/user`, the operator's home, every NFS/CIFS/sshfs mount | empty tmpfs (`JAIL_BASE_HIDDEN_DIRS`, `JAIL_HIDE_OPERATOR_HOME`, `JAIL_HIDE_NETWORK_FILESYSTEMS`) |
-| PATH dirs under a hidden tree, `~/.rustup`, the kernel interpreter | bound back read-only |
+| PATH dirs under a hidden tree, `~/.rustup`, js's interpreter | bound back read-only |
 | `JAIL_BIND` entries, `/jail add` binds | as given (`:ro` default, `:rw`) |
 | `JAIL_HIDE` entries | blanked even inside DIR or a bind |
 | `<home>/tmp` | the private js-tmp (not the real one) |
-| `<home>/var/cache/jail/<pid>-XXXX/` | read-only but for its `tmp/` and `js-tmp/`; js's held writes and a chatless run's `tool-results/` |
+| `<home>/var/cache/jail/<pid>-XXXX/` | read-only but for its `tmp/` and `js-tmp/`; a chatless run's `tool-results/` |
 | `<home>/var/sessions/<project>/<chat>/tool-results/` | read-only, so spilled results can be read |
 | `DAEMON_SOCKETS` (`/run/docker.sock`, `/run/docker`, `/run/containerd`, `/run/podman`, `/run/libvirt`, `/run/incus`, incus/lxd `unix.socket`) | visible, but connect() is refused (EACCES), whatever DIR, `JAIL_BIND` and `JAIL_HIDE` say; a socket the daemon makes again later is refused too |
 | a unix socket inside a `JAIL_BIND` or `/jail add` path made outside the jail (e.g. `~/.cache/cua-driver/cua-driver.sock`) | connect() refused; the bind's files stay as given; a bind naming the socket itself keeps it |
 | abstract unix sockets made outside the jail (`@/tmp/.X11-unix/X0`, ICE) | connect() refused (EPERM) |
-| sockets in DIR, the jail's `/tmp`, the kernel's socket dir, ones a jailed command makes, other system sockets (system bus, nix, tailscale, journald) | reachable |
+| sockets in DIR, the jail's `/tmp`, ones a jailed command makes, other system sockets (system bus, nix, tailscale, journald) | reachable |
 | setuid programs (`sudo`, `pkexec`) | refused: bwrap sets `no_new_privs` |
 | network | **shared with the host** (no net unshare), so TCP listeners on the host are reachable; no pid unshare either, so background servers outlive the command |
 
@@ -173,7 +173,7 @@ every Continue line.
     agents/             agent prompt dirs        (link: agents -> etc/agents)
     commands/           NAME.md = /NAME
     auth/               logins.toml, .env (mode 600)
-    themes/  keybindings  custom/
+    themes/  web/  keybindings  custom/
     <rel path>          replaces defaults/<rel path> (fset, help/…, scaffold/…, schedule/…)
   lib/skills/           skills                   (link: skills -> lib/skills)
   var/
@@ -227,7 +227,7 @@ the start directory: `-home-ronald-rump-js`. Files: `session.jsonl`
 (append-only; first line `session_metadata` with cwd, home, agent, model,
 mode, command), `session.txt`, `workspace`,
 `tool-results/`; when used: `reads.json`, `images/`
-(hard links of `var/cache/images`), `kernel/`, `attachments/` (ACP). Subagents: `<chat>/agents/<agent>-NN/`;
+(hard links of `var/cache/images`), `attachments/` (ACP). Subagents: `<chat>/agents/<agent>-NN/`;
 swarm runs: a `swarm-…/` chat holding one directory per member. Locks are
 `flock` on the chat dir / `session.jsonl`; there are no lock
 files.

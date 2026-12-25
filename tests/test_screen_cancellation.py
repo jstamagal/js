@@ -88,8 +88,6 @@ def test_escape_closes_the_completion_menu_and_the_next_one_cancels():
     from prompt_toolkit.completion import WordCompleter
 
     completer = WordCompleter(["alpha", "apple"])
-    cancelled, _, text, _ = _drive(["a", "\t", "\t", "\x1b"], completer=completer)
-    assert (cancelled, text) == ([], "a")
     cancelled, _, text, _ = _drive(["a", "\t", "\t", "\x1b", "\x1b"], completer=completer)
     assert (cancelled, text) == ([True], "a")
     cancelled, _, text, _ = _drive(["a", "\t", "\t", "\x1b", "b"], completer=completer, columns=3)

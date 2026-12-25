@@ -73,7 +73,7 @@ Write these, not an exact version from memory.
 js ships no model. Stock `MODEL` is `default`, a **role** (`js/model_roles.py`):
 a main model, fallbacks in order and an effort, in `MODEL_ROLES`, which is empty
 until the user fills it (`js --login`, Roles). A fresh home says
-`model: none is set; run js --login`.
+`model: none is set; run js --login`; with a login, `pick one with /model or -m`.
 
 ```json
 "MODEL_ROLES": {"tiny": {"model": "cpa/gpt-6-luna", "fallback": ["claude-haiku >= 5.5"], "effort": "low"},
@@ -151,6 +151,7 @@ js --list-logins --json          # [{provider_id, sdk_provider_id, shape_provide
 
 `--list-logins --json` prints **raw API keys** unless `PARANOID_MODE` is not
 `off` (the default is `off`); a login with a key link shows the link instead. Never paste that output into a file or chat.
+`js auth list`, with `--json` too, shows a key and a header's value by their ends.
 
 ## Effort (`-r`)
 

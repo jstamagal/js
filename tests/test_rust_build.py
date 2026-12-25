@@ -1,8 +1,8 @@
-"""scripts/rust-build.sh: which js-term and js-sessions an install, a release
-and a worktree get. They print a word of
-the source they were built from."""
+"""scripts/rust-build.sh: which Rust parts of js an install, a release and a
+worktree get. Each holds a word of the source it was built from."""
 
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -15,6 +15,7 @@ CARGO = f"""#!/bin/sh
 exec {shutil.which("cargo")} "$@"
 """
 PROGRAMS = ("js-term", "js-sessions")
+LIBRARY = "js-files"
 
 
 def git(where, *args):
@@ -35,7 +36,10 @@ def checkout(tmp_path, monkeypatch):
     for name in PROGRAMS:
         (main / "rust" / name / "src").mkdir(parents=True)
         (main / "rust" / name / "Cargo.toml").write_text(f'[package]\nname = "{name}"\nedition = "2024"\n')
-    (main / "rust" / "Cargo.toml").write_text(f"[workspace]\nresolver = '3'\nmembers = {list(PROGRAMS)}\n")
+    (main / "rust" / "Cargo.toml").write_text(f"[workspace]\nresolver = '3'\nmembers = {[*PROGRAMS, LIBRARY]}\n")
+    (main / "rust" / LIBRARY / "src").mkdir(parents=True)
+    (main / "rust" / LIBRARY / "Cargo.toml").write_text(
+        f'[package]\nname = "{LIBRARY}"\nedition = "2024"\n[lib]\ncrate-type = ["cdylib"]\n')
     write(main, "one")
     subprocess.run(["cargo", "generate-lockfile", "--offline", "--quiet", "--manifest-path", main / "rust" / "Cargo.toml"],
                    check=True)
@@ -43,7 +47,9 @@ def checkout(tmp_path, monkeypatch):
     (main / "scripts").mkdir()
     for name in ("rust-build.sh", "ghostty-zig.sh"):
         shutil.copy(SCRIPTS / name, main / "scripts")
-    (main / ".gitignore").write_text("target/\n")
+    (main / "js").mkdir()
+    (main / "js" / "py").touch()
+    (main / ".gitignore").write_text("target/\ntools/\njs/rust-build\n")
     git(main, "init", "-q")
     commit(main, "one")
     return main
@@ -52,6 +58,8 @@ def checkout(tmp_path, monkeypatch):
 def write(where, word):
     for name in PROGRAMS:
         (where / "rust" / name / "src" / "main.rs").write_text(f'fn main() {{ print!("{word}") }}')
+    (where / "rust" / LIBRARY / "src" / "lib.rs").write_text(
+        f'#[unsafe(no_mangle)] pub static WORD: [u8; {len(word) + 6}] = *b"word:{word};";')
 
 
 def commit(where, source):
@@ -71,58 +79,66 @@ def build(where, *args):
     return said.decode() or "nothing" if running.returncode == 0 else None
 
 
-def binaries(where):
-    return [subprocess.check_output([where / "rust" / "target" / "release" / name], text=True) for name in PROGRAMS]
+def parts(where):
+    """The word in each part that the js in ``where`` goes by."""
+    source = (where / "js" / "rust-build").read_text().strip()
+    built = where / "tools" / "bin"
+    library = re.search(rb"word:(\w+);", (built / f"{LIBRARY}-{source}").read_bytes())
+    return {subprocess.check_output([built / f"{name}-{source}"], text=True) for name in PROGRAMS} | {library[1].decode()}
 
 
 def release(main, where):
-    """What `just release` does: a commit's files, without .git."""
+    """What `just release` does: a commit's files, without .git, and the checkout's tools."""
     where.mkdir()
     subprocess.run(f"git -C {main} archive HEAD | tar -x -C {where}", shell=True, check=True)
-    return build(where, main, "HEAD")
+    (where / "tools").mkdir()
+    (where / "tools" / "bin").symlink_to(main / "tools" / "bin")
+    return build(where, main)
 
 
 def compiled(tmp_path):
     return (tmp_path / "compiled").read_text().count("\n")
 
 
-def test_every_checkout_gets_the_binaries_of_its_own_source_compiled_once(checkout, tmp_path):
+def test_every_checkout_gets_the_parts_of_its_own_source_compiled_once(checkout, tmp_path):
     tree = tmp_path / "tree"
     git(checkout, "worktree", "add", "-q", str(tree))
     both = [start(checkout), start(tree)]
     assert [running.wait() for running in both] == [0, 0]
-    assert binaries(checkout) == binaries(tree) == ["one"] * 2
+    assert parts(checkout) == parts(tree) == {"one"}
     assert compiled(tmp_path) == 1
 
     commit(checkout, "two")
-    assert "Compiling" in build(checkout) and binaries(checkout) == ["two"] * 2
-    assert release(checkout, tmp_path / "release") and binaries(tmp_path / "release") == ["two"] * 2
-    assert build(tree) and binaries(tree) == ["one"] * 2
+    assert "Compiling" in build(checkout) and parts(checkout) == {"two"}
+    assert release(checkout, tmp_path / "release") and parts(tmp_path / "release") == {"two"}
+    assert build(tree) and parts(tree) == {"one"}
     (checkout / "rust" / "README.md").write_text("no crate is built from this")
     git(checkout, "add", ".")
     git(checkout, "commit", "-qm", "readme")
-    assert release(checkout, tmp_path / "next") and binaries(tmp_path / "next") == ["two"] * 2
+    assert release(checkout, tmp_path / "next") and parts(tmp_path / "next") == {"two"}
     assert compiled(tmp_path) == 2
+    assert parts(tmp_path / "release") == {"two"}
+    shutil.rmtree(checkout / "tools")
     shutil.rmtree(tmp_path / "cache")  # as at the first run: cargo is asked, and has nothing to compile
-    assert build(checkout) == "nothing" and binaries(checkout) == ["two"] * 2
+    assert build(checkout) == "nothing" and parts(checkout) == {"two"}
 
 
-def test_uncommitted_and_broken_rust_is_never_kept(checkout, tmp_path):
+def test_uncommitted_and_broken_rust_reaches_no_other_source(checkout, tmp_path):
     tree = tmp_path / "tree"
     git(checkout, "worktree", "add", "-q", str(tree))
     write(checkout, "edited")
-    assert build(checkout) and binaries(checkout) == ["edited"] * 2
+    assert build(checkout) and parts(checkout) == {"edited"}
     # Older files than the build they start from, which cargo alone takes for current.
-    assert build(tree) and binaries(tree) == ["one"] * 2
+    assert build(tree) and parts(tree) == {"one"}
     commit(checkout, "two")
     write(checkout, "edited")
     assert build(checkout)
-    assert release(checkout, tmp_path / "release") and binaries(tmp_path / "release") == ["two"] * 2
+    assert release(checkout, tmp_path / "release") and parts(tmp_path / "release") == {"two"}
     write(checkout, "again")
-    assert build(checkout) and binaries(checkout) == ["again"] * 2
+    assert build(checkout) and parts(checkout) == {"again"}
 
     commit(checkout, 'broken" "')
     assert not build(checkout)
     assert not release(checkout, tmp_path / "broken")
     git(checkout, "checkout", "-q", "HEAD~")
-    assert build(checkout) and binaries(checkout) == ["two"] * 2
+    assert build(checkout) and parts(checkout) == {"two"}

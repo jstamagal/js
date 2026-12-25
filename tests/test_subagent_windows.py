@@ -19,9 +19,9 @@ from prompt_toolkit.output import DummyOutput
 from repl_driver import run_async
 from task_results import without_digest
 
-from js import cli, demo, screen, screen_scrollback
+from js import board, cli, demo, screen, screen_scrollback
 from js.config import from_env
-from js.memory import load_replay_messages
+from js.memory import load_replay_messages, user_wrote
 from js.toolkit import ToolContext, subagents, task_jobs
 
 SGR = re.compile(r"\x1b\[[0-9;]*m")
@@ -81,6 +81,8 @@ def test_operator_window_result_outlives_its_launch_context(monkeypatch, tmp_pat
         task_jobs.completion_notes(main.task_owner)
         result = await subagents.task_async(action="poll", handle=job.id, context=main)
         assert "window answered" in result
+        # The task was typed: /rewind goes back over it.
+        assert user_wrote(load_replay_messages(job.workers[0].session_file)[0]) == "first prompt"
 
     monkeypatch.setattr(cli.runtime, "run_turn_async", turn)
     run_async(monkeypatch, from_env(), script)
@@ -92,6 +94,8 @@ def test_a_subagent_gets_a_window_that_shows_its_output_and_takes_typed_lines(mo
     monkeypatch.delenv("JS_SESSION", raising=False)
     monkeypatch.chdir(tmp_path)
     _worker(tmp_path)
+    (tmp_path / ".js" / "etc" / "commands").mkdir()
+    (tmp_path / ".js" / "etc" / "commands" / "greet.md").write_text("hello $1", encoding="utf-8")
     child_turns: list[list[str]] = []
     child_sessions = []
     seen: dict = {}
@@ -135,7 +139,7 @@ def test_a_subagent_gets_a_window_that_shows_its_output_and_takes_typed_lines(mo
         await _settle()
         assert "child streamed this" in _text(child.scrollback)
 
-        await on_line("hello child")
+        await on_line("/greet child")
         await _until(lambda: "result" in seen)
         assert without_digest(seen["result"]) == "child reply 1"
 
@@ -198,7 +202,8 @@ def test_a_line_typed_after_the_chat_went_on_elsewhere_continues_all_of_it(monke
                            check=True, timeout=60)
             turns.append([])
         else:
-            await subagents.task_async(action="send", handle=job.workers[0].handle, message="meanwhile", context=main)
+            await subagents.task_async(action="send", handle=job.workers[0].handle, message="meanwhile", context=main,
+                                       sender=board.MAIN)
             await _until(lambda: len(turns) == 2 and not any(j.running() for j in task_jobs.jobs(main.task_owner)))
         await _settle()
         assert windows.windows.current == 2
@@ -210,7 +215,11 @@ def test_a_line_typed_after_the_chat_went_on_elsewhere_continues_all_of_it(monke
 
     chat = ["work", "reply 1", "meanwhile", "reply 2", "and again"]
     assert turns[2] == chat
-    assert [m["content"] for m in load_replay_messages(sessions[0])] == [*chat, "reply 3"]
+    saved = load_replay_messages(sessions[0])
+    assert [m["content"] for m in saved] == [*chat, "reply 3"]
+    # /rewind goes back over the user's lines, not over what the main agent gave it.
+    assert [text for m in saved if (text := user_wrote(m))] == (
+        ["and again"] if writer == "the main agent's message" else ["meanwhile", "and again"])
 
 
 def _drive(keys: list[str], windows: screen.Windows) -> list[str]:

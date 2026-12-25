@@ -31,7 +31,9 @@ blocked.
 | `/fset [NAME [VALUE]] \| -NAME \| PAT` | Look entries. |
 | `/save [server]` | Write this session's changes to `settings.json` / into the saved login. |
 | `/load FILE` | Run a file of commands. |
-| `/on [[^]EVENT COMMAND]` | List or add hooks. `^` keeps back what js prints for the event. |
+| `/on [[^]EVENT ["PATTERN"] COMMAND]` | List or add hooks. `^` keeps back what js prints for the event, a pattern picks events by their text, `{ }` holds several commands. |
+| `/echo TEXT`, `/xecho [FLAGS] TEXT` | Print a line the model does not see; `/help` has the flags. |
+| `/say TEXT` | Send TEXT as the user's message, from an `on` handler or the jsrc too. |
 | `/alias [name [body]] \| -name` | Aliases; `$*` takes the arguments. |
 | `/exec CMD` | Run a shell command (host, not jail); stdout reaches the model with your next message. There is no `!cmd` escape. |
 | `/model [name]` | Switch the focused chat's model; bare opens the picker for it, in any window. `/window N model [name]` selects window N and shows or switches its model. `/set MODEL` remains main/default. |
@@ -40,6 +42,7 @@ blocked.
 | `/agent [NAME]`, `/agent prompt` | The agent of the window you are in; with NAME the chat goes on with NAME's prompt and tools, on the model and effort it has (an empty one: on NAME's own). `prompt`: the system prompt. |
 | `/session [query]` | Picker; choosing re-execs js there (restoring its `-C`). |
 | `/name [title]` | Session title. |
+| `/rewind [N \| tool]` | Move the focused chat back to before your Nth-last message (default 1), which returns to the input line; `tool` drops only the last tool call. The session file keeps everything; files stay as they are. |
 | `/compact [-m model] [focus]` | Compact the focused idle chat (workers need a saved chat); focus `up to here` forces it. |
 | `/compact auto on\|off` | `set COMPACTION_AUTO`, in any window and mid-turn. |
 | `/stats` | This run's summary box; the calls, tokens and cost by model of the chat in the window you are in; its message count in context. |
@@ -62,7 +65,7 @@ pipes and swarm agents): `exec`, `name`, `stats` (the cost alone).
 `.js/etc/commands/` is `/NAME`; nearest wins. Optional frontmatter
 `description:`. Placeholders filled once from shell-split arguments: `$1`…,
 `$@`/`$ARGUMENTS` (raw text), `${N:-default}`, `${@:N}`, `${@:N:L}`, `$$`.
-The expanded body is sent as a normal turn.
+The expanded body is sent as a normal turn, from the REPL, `js -p "/NAME args"` and ACP.
 
 ## Input
 
