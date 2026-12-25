@@ -94,8 +94,25 @@ reasoning_blocks_sink: contextvars.ContextVar[ReasoningBlocks | None] = contextv
 )
 
 
-def new_http_client() -> httpx2.AsyncClient:
-    return httpx2.AsyncClient(timeout=_TIMEOUT, limits=_LIMITS, follow_redirects=True)
+@functools.cache
+def tls() -> ssl.SSLContext:
+    """httpx2's own TLS context, one for all clients: making it reads every CA
+    certificate, which costs more than a request."""
+    return httpx2.create_ssl_context()
+
+
+class _LateTLS:
+    """`tls` for a client of a plain http server: made if it sends the client
+    on to an https one."""
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(tls(), name)
+
+
+def new_http_client(base_url: str | None) -> httpx2.AsyncClient:
+    plain = base_url is not None and base_url.startswith("http:")
+    return httpx2.AsyncClient(timeout=_TIMEOUT, limits=_LIMITS, follow_redirects=True,
+                              verify=_LateTLS() if plain else tls())
 
 
 @functools.cache
@@ -183,7 +200,7 @@ class ChatProvider:
         self.base_url = base_url or os.environ.get("OPENAI_BASE_URL") or BASE_URL
         self.api_key = os.environ.get("OPENAI_API_KEY") if api_key is None else api_key
         self.headers = headers
-        self.http_client = http_client or new_http_client()
+        self.http_client = http_client or new_http_client(self.base_url)
         self._owns_client = http_client is None
         self.reasoning_content = reasoning_content
         self.reasoning_blocks = reasoning_blocks

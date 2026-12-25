@@ -24,6 +24,7 @@ import httpx2
 import modelsdotdev
 
 from . import (
+    chat_completions,
     messages as msgs,
     model_catalog,
     model_matching,
@@ -188,8 +189,7 @@ def _server_root_url(base_url: str) -> str:
 
 def _request_json(method: str, url: str, *, json_body: dict[str, Any] | None = None) -> Any:
     timeout = min(float(_settings.default_value("FETCH_TIMEOUT")), _LOCAL_PROBE_MAX_S)
-    # A TLS context costs more than the request, and a local server is plain http.
-    with httpx2.Client(timeout=timeout, verify=url.startswith("https:")) as client:
+    with httpx2.Client(timeout=timeout, verify=url.startswith("https:") and chat_completions.tls()) as client:
         response = client.request(method, url, json=json_body)
         response.raise_for_status()
         return response.json()

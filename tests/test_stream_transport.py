@@ -270,7 +270,7 @@ def test_model_http_cookies_stay_on_their_login_route(monkeypatch):
     def response(request):
         return httpx2.Response(200, headers={"Set-Cookie": "sample=first; Path=/"})
 
-    def mock_client():
+    def mock_client(_base_url):
         return httpx2.AsyncClient(transport=httpx2.MockTransport(response))
 
     monkeypatch.setattr(chat_completions, "new_http_client", mock_client)

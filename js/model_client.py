@@ -218,8 +218,8 @@ def _shared_http_client(key: _HttpClientKey) -> Any:
     client = clients.get(key)
     if client is None or client.is_closed:
         # The openai SDK's own client is this one: it is not imported for it.
-        client = clients[key] = (chat_completions.new_http_client() if sdk == "openai"
-                                 else importlib.import_module(sdk).DefaultAsyncHttpxClient())
+        client = clients[key] = (chat_completions.new_http_client(key[2]) if sdk == "openai"
+                                 else importlib.import_module(sdk).DefaultAsyncHttpxClient(verify=chat_completions.tls()))
     return client
 
 
