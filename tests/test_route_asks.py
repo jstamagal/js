@@ -24,6 +24,7 @@ from js import (
     repl_settings_commands,
     run_assembly,
     session_catalog,
+    setting_layers,
     settings_watch,
 )
 from js.config import InvocationSources, config_files, from_env
@@ -470,6 +471,15 @@ def test_the_env_endpoint_takes_the_general_key_of_the_files(home, monkeypatch, 
 
 
 # -- JS_BASE_URL in the -u form ------------------------------------------------
+
+def test_the_env_endpoint_takes_the_users_key(monkeypatch):
+    env = {"JS_BASE_URL": "http://qwen@box.test/v1"}
+    held = {"API_KEY": "real-key", "ENDPOINT_DEFAULT_KEY": "my-default"}
+    assert setting_layers.apply_env_overrides(dict(held), env)["API_KEY"] == "real-key"
+    assert setting_layers.apply_env_overrides({**held, "API_KEY": None}, env)["API_KEY"] == "my-default"
+    # A key set with a provider or a URL is that endpoint's.
+    assert setting_layers.apply_env_overrides({**held, "PROVIDER": "alpha"}, env)["API_KEY"] == "my-default"
+
 
 @pytest.mark.parametrize("held, key", [({"API_KEY": "real-key"}, "real-key"), ({}, "my-default"),
                                        ({"API_KEY": "real-key", "PROVIDER": "alpha"}, "my-default")])

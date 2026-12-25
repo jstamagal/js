@@ -496,7 +496,8 @@ def run_settings(cwd: Path | None = None, *, sources: InvocationSources | None =
     sources = _invocation if sources is None else sources
     project_dir = (cwd or Path.cwd()).resolve(strict=False)
     with _fset.held() if held else contextlib.nullcontext():
-        found = setting_layers.collect_settings(config_paths=config_files(project_dir, sources), extras=sources.extras)
+        found = setting_layers.collect_settings(config_paths=config_files(project_dir, sources), extras=sources.extras,
+                                                whole=sources.explicit_endpoint)
         return found if sources.chat is None else copy.deepcopy(sources.chat.settings)
 
 
@@ -624,7 +625,7 @@ def from_env(
     js_root_settings = setting_layers.collect_files(config_paths, jsrc_warnings, asks)
     # The layers js.login_defaults resolves the login-default settings from.
     layer_jsrc = _login_defaults.session_values(js_root_settings)
-    setting_layers.overlay(js_root_settings, config_paths, extras=sources.extras, asks=asks)
+    setting_layers.overlay(js_root_settings, config_paths, extras=sources.extras, asks=asks, whole=sources.explicit_endpoint)
     layer_chat = None
     if sources.chat is None:
         asks = configured_asks(asks, js_root_settings, explicit_endpoint=sources.explicit_endpoint)
