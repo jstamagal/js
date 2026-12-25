@@ -432,7 +432,7 @@ carries the effort as `output_config.effort` (`js/reasoning.py`):
   `thinking: {"type": "adaptive", "display": "summarized"}` with the effort
   snapped to the stops the model serves (no `xhigh` on 4.6). `off` sends
   `thinking: {"type": "disabled"}`; on the models that always think (Fable,
-  Mythos, Claude 5.5 and later) it sends `ANTHROPIC_REQUIRED_EFFORT` (`low`)
+  Mythos, Claude 5.5 and later except Haiku) it sends `ANTHROPIC_REQUIRED_EFFORT` (`low`)
   instead, and the run line shows `low`.
 - Every other model gets the effort word as typed and no `thinking`.
 - `THINKING_BUDGET`, when set beside an effort, makes `thinking`
@@ -575,14 +575,16 @@ Precedence for a turn is:
 4. `JS_*` sampling env vars
 5. flags (`--temperature ...`, `--extra TEMPERATURE=...`), REPL `/set ...`
 
-Every set field is sent; an unset one never is. The fields a wire's SDK takes
+Every set field is sent, but for those Claude refuses; an unset one never is. The fields a wire's SDK takes
 as its own parameters go there, every other one goes in `extra_body` under its
 lower-case name, which puts it at the top of the request body all the same:
 
 - OpenAI chat wires: `temperature`, `top_p`, `presence_penalty` as parameters.
 - Responses wires (`custom_responses`): `temperature`, `top_p`.
 - Anthropic wires: none (the anthropic SDK's stream call takes no sampling
-  parameter), so every field rides `extra_body`.
+  parameter), so every field rides `extra_body`. While the model thinks,
+  `temperature` and `top_k` are left out; Claude 4.7 and later get neither, nor
+  `top_p`, thinking or not.
 
 A server that rejects a field answers with its own error.
 

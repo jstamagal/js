@@ -25,8 +25,9 @@ from .reasoning import narrates
 # of a word with any letter outside ASCII, two characters.
 _TOKENISH_RE = re.compile(r"\w{1,6}|[^\w\s]")
 _WORD_RE = re.compile(r"\w+")
-# Each ASCII byte as `_TOKENISH_RE` takes it: of a word, white space, or a token by itself.
-_KINDS = bytes(32 if chr(byte).isspace() else 119 if chr(byte).isalnum() or byte == 95 else 46 for byte in range(256))
+_NOT_ASCII = re.compile(r"[^\x00-\x7f]")
+# Each ASCII character as `_lexical` counts it: in a word, white space, or a token of its own.
+_KINDS = "".join("a" if chr(c).isalnum() or c == 95 else " " if chr(c).isspace() else "." for c in range(128)).ljust(256).encode()
 
 
 @dataclass(frozen=True)
@@ -119,10 +120,11 @@ def estimate_text_tokens(text: Any, *, chars_per_token: float = 4.0) -> int:
 
 
 # Each model call estimates its whole history again, twice, and every agent
-# running does so for its own: what was counted is kept, by the text's hash
-# and length, so an entry holds no reference to the text. The oldest entry
-# goes first once `_ESTIMATED_MAX` are kept.
-_ESTIMATED: dict[tuple[int, int, float], int] = {}
+# running does so for its own: what was counted is kept, by a hash of the text
+# and the ratio, so an entry holds no reference to the text. The oldest entry
+# goes first once `_ESTIMATED_MAX` are kept; a history with more texts than
+# that is counted whole for every call.
+_ESTIMATED: dict[int, int] = {}
 _ESTIMATED_MAX = 65536
 _ESTIMATED_LOCK = threading.Lock()
 
@@ -130,13 +132,12 @@ _ESTIMATED_LOCK = threading.Lock()
 def _tokens(text: Any, ratio: float) -> int:
     if type(text) is not str:
         text = "" if text is None else str(text)
-    size = len(text)
     if text.isidentifier() and text.isascii():
         # One word (a role, a call's id, a tool's name): quicker counted than looked up.
-        return math.ceil(size / (ratio if ratio < 6 else 6))
-    if not size:
+        return math.ceil(len(text) / (ratio if ratio < 6 else 6))
+    if not text:
         return 0
-    found = _ESTIMATED.get(key := (hash(text), size, ratio))
+    found = _ESTIMATED.get(key := hash((text, ratio)))
     if found is None:
         found = _count_str(text, ratio)
         with _ESTIMATED_LOCK:
@@ -152,26 +153,23 @@ def _name_tokens(name: Any, ratio: float) -> int:
     return _tokens(name, ratio)
 
 
-def _ascii_tokens(s: str) -> int:
-    """How many tokens `_TOKENISH_RE` finds in ASCII text, at a seventh of its work."""
-    kinds = s.encode("ascii").translate(_KINDS)
-    ends = kinds.replace(b"wwwwww", b"")    # of each word, what is left after its whole sixes
-    return (kinds.count(b".") + (len(kinds) - len(ends)) // 6
-            + ends.count(b" w") + ends.count(b".w") + ends.startswith(b"w"))
-
-
 def _count_str(s: str, ratio: float) -> int:
-    if s.isascii():
-        lexical = _ascii_tokens(s)
-    else:
-        lines = s.split("\n")
-        lexical = _ascii_tokens("\n".join([line for line in lines if line.isascii()]))
-        rest = "\n".join([line for line in lines if not line.isascii()])
-        lexical += len(_TOKENISH_RE.findall(rest))
-        for word in _WORD_RE.findall(rest):
-            if not word.isascii():
-                lexical += math.ceil(len(word) / 2) - math.ceil(len(word) / 6)
-    return max(1, math.ceil(len(s) / ratio), lexical)
+    return max(1, math.ceil(len(s) / ratio), _lexical(s))
+
+
+def _lexical(s: str) -> int:
+    """The words of ``s``, a token for each six characters (two in a word that
+    is not ASCII), and its punctuation."""
+    ascii_ = s
+    for strange in set(_NOT_ASCII.findall(s)):
+        if strange.isalnum():
+            return len(_TOKENISH_RE.findall(s)) + sum(
+                math.ceil(len(word) / 2) - math.ceil(len(word) / 6) for word in _WORD_RE.findall(s) if not word.isascii())
+        ascii_ = ascii_.replace(strange, " " if strange.isspace() else ".")
+    # The same count as below a thirtieth of the work of the regexes: six
+    # letters are one mark, and so is what is left of a word.
+    kinds = b" " + ascii_.encode().translate(_KINDS).replace(b"aaaaaa", b".")
+    return sum(map(kinds.count, (b".", b" a", b".a")))
 
 
 def _jsonish(value: Any) -> str:

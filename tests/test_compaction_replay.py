@@ -6,7 +6,7 @@ from dataclasses import replace
 import ai
 import pytest
 from test_compaction_breaker_and_cache import _config, _turn
-from turn_driver import reply
+from turn_driver import compact_now, reply
 
 from js import compaction, compaction_summary, context_window, model_client, model_metadata
 from js.toolkit import ToolContext
@@ -71,7 +71,7 @@ def _dump(messages) -> list[dict]:
 
 
 def _compact(cfg, messages, context):
-    return compaction.compact_now_sync(cfg, "system", messages, forced=True, context=context)
+    return compact_now(cfg, "system", messages, forced=True, context=context)
 
 
 def _setup(monkeypatch, tmp_path, provider, **settings):
@@ -170,6 +170,20 @@ def test_a_replay_that_fills_no_heading_is_not_the_summary(monkeypatch, tmp_path
     assert len(replay["messages"]) > 1 and len(transcript["messages"]) == 1
     assert messages[0]["content"].startswith("<compaction-summary>\nSUMMARY")
     assert not any(answer in str(m.get("content", "")) for m in messages)
+
+
+def test_blank_headings_never_replace_the_history(monkeypatch, tmp_path):
+    provider = _Provider()
+    cfg, context, messages = _setup(monkeypatch, tmp_path, provider)
+    before = list(messages)
+
+    async def blank(**_):
+        return reply(text=BLANK)
+
+    monkeypatch.setattr(model_client, "_stream_async", blank)
+    with pytest.raises(ValueError):
+        _compact(cfg, messages, context)
+    assert messages == before
 
 
 def test_replay_keeps_visible_inline_code(monkeypatch, tmp_path):

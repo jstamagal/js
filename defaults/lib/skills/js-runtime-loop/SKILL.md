@@ -236,9 +236,8 @@ parent through `inherit()` (`subagents._child_context`). How to add one:
   time before the batch starts, so a slow approver holds up the whole batch.
   Approval skips calls that are already invalid, but `on tool_call` hooks
   still see them.
-- **Assuming orphaned tool calls are healed everywhere.** The REPL runs
-  `memory.balance_orphaned_tool_calls` before every new user message.
-  `Conversation.turn` does not.
+- **Indexing the live history across a save.** `memory.persist_messages` gives
+  a tool call without a result one, in the list it is handed.
 - **Letting a `SnippetError` be caught as a tool error.** It is re-raised
   through dispatch and ends the run (a missing snippet is a broken install).
   `-p` exits 1 on an error, 2 on a SnippetError, 124 when `--cap` ran out,

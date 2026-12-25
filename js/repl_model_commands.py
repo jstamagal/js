@@ -1,5 +1,4 @@
-"""The REPL's model command, /model: the picker, a switch by name, `list` of
-the provider's models and `refresh` of the model catalog."""
+"""The /model command."""
 
 from __future__ import annotations
 
@@ -27,16 +26,13 @@ if TYPE_CHECKING:
 
 
 def live_stamp(cfg: Config, state: ReplState) -> dict:
-    """The stamp a turn started now would write: its model and the effort that
-    model resolves to."""
-    turn = state.config_for_turn(cfg)
-    return M.config_stamp(turn)
+    """The stamp a turn started now would write."""
+    return M.config_stamp(state.config_for_turn(cfg))
 
 
 def switch(state: ReplState, cfg: Config, change: Callable[[], None]) -> dict:
-    """Run ``change``, which may move the chat to another model, provider or
-    effort. The chat records a move, so a resume comes back on it before any
-    turn ran there. Returns the stamp of a turn that would start now."""
+    """Run ``change`` and record the model, provider or effort it moved the
+    chat to, so a resume comes back on it before any turn ran there."""
     previous = live_stamp(cfg, state)
     change()
     stamp = live_stamp(cfg, state)
@@ -44,32 +40,12 @@ def switch(state: ReplState, cfg: Config, change: Callable[[], None]) -> dict:
     return stamp
 
 
-async def _picked_model(route: routing.ModelRoute) -> routing.Ask | None:
-    """The row chosen in the picker, opened on ``route``; None when it is left
-    without one."""
-    selected = await asyncio.to_thread(
-        picker.pick_model,
-        provider_id=route.provider_id,
-        provider_base_url=route.base_url,
-        provider_api_key=route.api_key,
-        provider_headers=route.headers,
-        model=route.model,
-    )
-    if not selected:
-        return None
-    return routing.Ask(
-        routing.PICK, model=selected["model"], whole=True, pins=False, provider_id=selected["provider_id"],
-        base_url=selected.get("provider_base_url"), api_key=selected.get("provider_api_key"),
-        headers=dict(selected.get("provider_headers") or {}))
-
-
 def with_asked_model(arg: str, asks: Callable[[], tuple[routing.Ask, ...]], chat: ReplState | SubagentWindow,
                      use: Callable[[routing.Ask], str | None]) -> Outcome:
-    """What ``use`` returns for what `/model ARG` asks of ``chat``, which is on
-    ``asks``. With no argument that is the row chosen in the picker, and
-    nothing follows a picker left without one. A name whose model list must
-    be read first means what it does on the ``asks`` there are then, and is
-    dropped for a model chosen meanwhile."""
+    """What ``use`` returns for the model named by ``arg`` or, with none,
+    picked from the list. A name whose model list must be read first means
+    what it does on the ``asks`` there are then, and is dropped for a model
+    chosen meanwhile."""
     if arg:
         # A role named again starts at its main model.
         model_roles.forget(model_roles.short_name(arg) or arg)
@@ -97,23 +73,25 @@ def with_asked_model(arg: str, asks: Callable[[], tuple[routing.Ask, ...]], chat
         return read()
 
     async def pick() -> str | None:
-        ask = await _picked_model(routing.resolve(asks()))
-        if ask is None:
+        route = routing.resolve(asks())
+        row = await asyncio.to_thread(
+            picker.pick_model, model=route.model, provider_id=route.provider_id, provider_base_url=route.base_url,
+            provider_api_key=route.api_key, provider_headers=route.headers)
+        if not row:
             return None
         chat.asking = None
-        return use(ask)
+        return use(routing.Ask(
+            routing.PICK, model=row["model"], whole=True, pins=False, provider_id=row["provider_id"],
+            base_url=row.get("provider_base_url"), api_key=row.get("provider_api_key"),
+            headers=dict(row.get("provider_headers") or {})))
 
     return pick()
 
 
 async def _list_models(arg: str, route: routing.ModelRoute) -> str | None:
-    """`/model list [N]`: the provider's models, the first 50 or N."""
-    max_models = 50
-    if arg:
-        word = arg.split()[0]
-        if not word.isdecimal() or int(word) < 1:
-            return msgs.MODELS_LIMIT_NOT_A_NUMBER.said(value=word)
-        max_models = int(word)
+    word = arg.split()[0] if arg else "50"
+    if not word.isdecimal() or int(word) < 1:
+        return msgs.MODELS_LIMIT_NOT_A_NUMBER.said(value=word)
     if not route.provider_id:
         return msgs.NO_PROVIDER.said()
     try:
@@ -121,15 +99,14 @@ async def _list_models(arg: str, route: routing.ModelRoute) -> str | None:
                                             route.api_key)
     except Exception as e:  # noqa: BLE001
         return msgs.MODELS_NOT_LISTED.said(error=f"{type(e).__name__}: {e}")
-    for mid in model_ids[:max_models]:
+    for mid in model_ids[:int(word)]:
         msgs.say(msgs.MODEL_ROW, model=mid)
-    if len(model_ids) > max_models:
-        msgs.say(msgs.MORE_ROWS, count=len(model_ids) - max_models)
+    if len(model_ids) > int(word):
+        msgs.say(msgs.MORE_ROWS, count=len(model_ids) - int(word))
     return None
 
 
 async def _refresh_model_catalog(arg: str) -> str | None:
-    """`/model refresh`: the models.dev catalog, downloaded now."""
     if arg:
         return msgs.USAGE.said(usage="/model refresh")
     await asyncio.to_thread(model_metadata.force_refresh_model_catalog)
@@ -161,7 +138,7 @@ def main_model(arg: str, state: ReplState, cfg: Config, *, number: int | None = 
 
     def use(ask: routing.Ask) -> None:
         if ask.source == routing.PICK:
-            # The store holds a pick, so /save writes it.
+            # After a /set MODEL, /save writes the stored value, so a pick is stored too.
             state.settings["MODEL"] = providers.qualified_model_id(ask.provider_id, ask.model)
         now = state.config_now(cfg)
         say_model(switch(state, now, lambda: ask_route(state, now, (*state.typed, ask))), now)

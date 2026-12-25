@@ -53,7 +53,7 @@ def growing() -> Iterator[None]:
 _FIRST_TURN = (
     "js.attach", "js.skills", "js.conversation", "js.runtime", "js.history_record", "js.model_client", "js.request_params",
     "js.turn_call", "js.turn_stream", "js.turn_surface", "js.turn_budget", "js.tool_calls", "js.tool_errors",
-    "js.stream_transport", "js.stream_protocols", "js.provider_errors", "ai.models.core", "httpcore2",
+    "js.stream_transport", "js.provider_errors", "ai.models.core", "httpcore2",
     "anyio._backends._asyncio",
 )
 _FIRST_TOOL_CALL = (
@@ -61,8 +61,8 @@ _FIRST_TOOL_CALL = (
 )
 _SDK = {
     # The Responses API: js speaks chat completions itself.
-    "openai": ("openai.resources.responses.responses", "openai._response"),
-    "anthropic": ("anthropic.resources.messages.messages",),
+    "openai": ("js.stream_protocols", "openai.resources.responses.responses", "openai._response"),
+    "anthropic": ("js.stream_protocols", "anthropic.resources.messages.messages"),
 }
 
 
@@ -71,7 +71,9 @@ def first_turn(provider_id: str | None, provider_base_url: str | None) -> None:
     and types: Enter would otherwise hold the screen for all of it."""
 
     def run() -> None:
-        from . import routing, tool_display
+        from . import allocator, routing, tool_display
+
+        allocator.set_up()
 
         # A route that does not resolve and a module that does not load are
         # reported by the call that needs them.

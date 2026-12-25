@@ -2,7 +2,7 @@
 
 import pytest
 
-from js.skills import _paths_field, _tools_field
+from js.skills import _manifest, _paths_field, _tools_field
 
 
 @pytest.mark.parametrize("patterns", [
@@ -21,6 +21,11 @@ def test_universal_path_is_unscoped(patterns):
 ])
 def test_restrictive_paths_keep_their_scope(patterns, expected):
     assert _paths_field({"paths": patterns}) == expected
+
+
+@pytest.mark.parametrize("paths", ["['*.rs', '*.py']", "[*.rs, *.py]", "\n  - '*.rs' # rust\n  - *.py", "*.rs, *.py"])
+def test_every_spelling_of_paths_reads_the_same_beside_an_unquoted_colon(paths):
+    assert _paths_field(_manifest(f"description: use when: x\npaths: {paths}")) == ("*.rs", "*.py")
 
 
 @pytest.mark.parametrize("tools", ["read, shell,", ", read,, shell, ", "read,shell", "read, ,shell"])

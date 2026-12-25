@@ -1251,8 +1251,8 @@ OPT_ISOLATE = Message("Use the nearest project .js/ as an isolation border if it
 OPT_NO_ISOLATE = Message("Ignore every .isolate marker for this run.")
 ISOLATE_TRACKED = Message("{marker} is tracked by git, so it is ignored. A .isolate belongs in your "
                           "global gitignore, not in a commit.")
-OPT_LAST = Message("Resume the most recently used session for this agent.")
-OPT_LAST_PROMPT = Message("--last -p: run one prompt in the most recently used session for this agent.")
+OPT_LAST = Message("Resume the last chat you typed in; with --agent, the last that is that agent's.")
+OPT_LAST_PROMPT = Message("--last -p: run one prompt in the last chat you typed in.")
 LAST_PROMPT_WITH_PROMPT = Message("-lp already takes the prompt; drop -p")
 PIECE_NEEDS_FILE = Message("{option} needs a file after it")
 PIECES_MIXED = Message("number every -p and -f (-p1 TEXT, -f0 FILE), or none of them")
@@ -1555,7 +1555,7 @@ LIST_EXCLUSIVE = Message(
     "--list-sessions only lists: run it without -p, --session, --session-key, --agent, --commit, --compact, "
     "--bench or --target.")
 LAST_WITH_SESSION = Message("--last and {option} are mutually exclusive.")
-NO_PREVIOUS_SESSION = Message("--last: agent {agent} has no session to resume yet. Run without --last to start one.")
+NO_PREVIOUS_SESSION = Message("--last: found no chat you typed in. Run without --last to start one.")
 DEBUG_FLAGS_EXCLUSIVE = Message("--debug and --debug-file are mutually exclusive.")
 FILE_NEEDS_PROMPT_MODE = Message("-f/--file works only with a prompt or a pipe. Use @path in the REPL.")
 MODES_EXCLUSIVE = Message("--commit and --compact are mutually exclusive.")
@@ -2221,6 +2221,7 @@ SESSION_NOT_RESERVED = Message("No free session name in {directory}")
 SESSION_RESTORED = Message("Restored rotated session {path} from the archive.")
 SESSION_WAITING = Message("Waiting for {path}: another process holds it alone.")
 CHAT_OPEN_ELSEWHERE = Message("This chat is open in pid {pid}. Close that js first, or kill it with: kill {pid} · chat {path}")
+CHAT_OPEN_SOMEWHERE = Message("This chat is open in another js. Close that one first · chat {path}")
 CHAT_READ_ONLY = Message("This chat is open read-only because pid {pid} holds it: nothing from this run is saved to it · chat {path}")
 ROTATE_BAD_AGE = Message("Not an age: {age!r}. Use 30d, >30d, <7d, 12h or 2w.")
 ROTATE_BAD_FORMAT = Message("ROTATE_FORMAT is {format!r}; it takes one of: {formats}.")
@@ -2371,6 +2372,9 @@ SESSION_BRANCH_NO_MESSAGE = Message("{path} has no message {message}")
 SESSION_RECORDS_SKIPPED = Message(
     "{path}: skipped {records} from an incompatible schema version. No migration to {version} yet. "
     "History may be incomplete.")
+SESSION_RECORDS_UNREADABLE = Message("{path}: {records} cannot be read. The chat goes on without.")
+SESSION_WRITTEN_BACK = Message("{path}: {messages} were gone from the file. js wrote them back; their times and cost are lost.")
+SESSION_LOSSES = frozenset({SESSION_RECORDS_SKIPPED, SESSION_RECORDS_UNREADABLE, SESSION_WRITTEN_BACK})
 
 # --- The ex line -------------------------------------------------------------
 
@@ -2880,6 +2884,8 @@ COMPACTING_ROLE = Message("Compacting", banner=False)
 # The idle cache keepalive (js/cache_keepalive.py): the role its refreshes
 # go out under and why it stops, for the trace.
 KEEPALIVE_ROLE = Message("Cache keepalive", banner=False)
+# Said in the chat: a refresh that failed until the user does something about it.
+KEEPALIVE_FAILED = Message("cache: refresh failed: {error}")
 KEEPALIVE_WHY_IDLE = Message("idle {idle} after {refreshes} refreshes", banner=False)
 KEEPALIVE_WHY_EXPIRED = Message("the cache ran out {seconds}s after its last read, before a refresh went out", banner=False)
 KEEPALIVE_WHY_MISSED = Message("a refresh read {read} of {prompt} prompt tokens from the cache", banner=False)
@@ -3007,11 +3013,7 @@ DURATION_HOURS = Message("{h}h{m:02d}m{s:02d}s", banner=False)
 
 STATUS_RETRY = Message("retry {n}/{of} in {seconds:.0f}s", banner=False)
 
-KEY_ACTION_SUBMIT = "Send the input line (emacs mode)."
-
 KEY_ACTION_HISTORY_SEARCH = Message("Search every prompt in the history; pressed again, the next older match.", banner=False)
-
-KEY_ACTION_EX_OPEN = "Open the ex line (vi normal mode)."
 
 KEY_ACTION_EX_RUN = Message("Run the ex line.", banner=False)
 
@@ -3438,8 +3440,6 @@ MCP_CONFIG_MCP_SERVER_URL_MUST_USE_HTTP_OR = "mcp server {name!r}.url must use h
 MCP_CONFIG_MCP_SERVER_URL_MUST_NOT_CONTAIN_USERINFO = "mcp server {name!r}.url must not contain userinfo"
 
 MCP_CONFIG_MCP_SERVER_STDIO_FIELDS_REQUIRE_COMMAND = "mcp server {name!r} stdio fields require command"
-
-MCP_CONFIG_MCP_TIMEOUT_MUST_BE_A_POSITIVE_NUMBER = "MCP_TIMEOUT must be a positive number, got {value!r}"
 
 # Every entry by name; each knows its own, for its /fset format.
 ENTRIES: dict[str, Message] = {name: value for name, value in globals().items() if isinstance(value, Message)}

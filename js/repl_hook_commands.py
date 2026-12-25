@@ -6,7 +6,6 @@ line the model does not see."""
 from __future__ import annotations
 
 import asyncio
-import os
 import sys
 import threading
 
@@ -16,6 +15,7 @@ from . import (
     hookexec,
     jsrc_line,
     messages as msgs,
+    paranoid,
     runtime,
     screen,
     setcmd,
@@ -96,7 +96,7 @@ def _cmd_exec(arg: str, state: ReplState | None, cfg: Config) -> Outcome:
     call = events.current_call()
     live = state.settings if state is not None else cfg.settings
     timeout = int(settings.knob(live, "EXEC_TIMEOUT"))
-    env = dict(os.environ)
+    env = paranoid.operator_environment()
     stdin_text = ""
     if call is not None:
         env["JS_EVENT"] = call.emission.event
@@ -142,6 +142,7 @@ def _exec_ended(command: str, timeout: int, call: events.HandlerCall | None, sta
         return "stopped"
     if isinstance(outcome, OSError):
         failure = msgs.EXEC_FAILED.said(command=command, error=outcome)
+        hookexec.refuse_unfinished(call, str(failure))
     else:
         if outcome.returncode is None:
             failure = msgs.EXEC_TIMED_OUT.said(command=command, seconds=timeout)

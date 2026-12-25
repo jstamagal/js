@@ -1,4 +1,5 @@
-"""opencode-go's own price list, for the time-of-day multipliers it charges.
+"""Time-of-day price factors from opencode-go's models endpoint, cached,
+applied to calls routed through it.
 
 opencode-go's models endpoint (`GET <base>/models`, no key needed) gives each
 model a `cost` block, and some a `multipliers` list: rules that scale a
@@ -28,6 +29,7 @@ no positive `factor`, does not apply. Every rule that applies multiplies.
 
 from __future__ import annotations
 
+import functools
 import json
 import math
 import operator
@@ -46,20 +48,15 @@ FETCH_TIMEOUT_S = 30.0
 # The route segments that name opencode-go in a proxy's model id
 # (`cpa/opencode-go/deepseek-v4.1-flash`, `cpa/go/deepseek-v4.1-flash`).
 ROUTE_SEGMENTS = frozenset({*request_params.OPENCODE_GO_PROVIDERS, "go"})
-# Each name of a UTC day, whole or three letters -> its `weekday`.
 _DAYS = {name: number for number, day in enumerate(
     ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")) for name in (day, day[:3])}
 _COMPARE = {"gte": operator.ge, "gt": operator.gt, "lt": operator.lt, "lte": operator.le}
 # The download; offline tests replace it.
 _http_get = httpx2.get
 
-_read: tuple = (None, {})   # (file stamp, content) of the last read of the cache
-
 
 def models_url() -> str:
-    provider = providers.get_provider("opencode-go")
-    base = provider.default_base_url if provider is not None else None
-    return f"{(base or 'https://opencode.ai/zen/go/v1').rstrip('/')}/models"
+    return f"{providers.get_provider('opencode-go').default_base_url.rstrip('/')}/models"
 
 
 def cache_dir() -> Path:
@@ -69,8 +66,6 @@ def cache_dir() -> Path:
 def cache_path() -> Path:
     return cache_dir() / "models.json"
 
-
-# --- does opencode-go concern this call ---------------------------------------------
 
 def _is_opencode_go(provider_id: str | None) -> bool:
     provider = providers.get_provider(provider_id)
@@ -82,36 +77,29 @@ def routed_through_opencode_go(model_id: str, provider_id: str | None) -> bool:
     opencode-go: its provider is an opencode-go login (whatever its name), or a
     route segment of the id names opencode-go (`opencode-go/`, `go/`, a login
     to it) for a proxy that forwards there."""
-    if _is_opencode_go(provider_id):
-        return True
-    for segment in model_id.split("/")[:-1]:
-        if segment.lower() in ROUTE_SEGMENTS or _is_opencode_go(segment):
-            return True
-    return False
+    return _is_opencode_go(provider_id) or any(
+        segment.lower() in ROUTE_SEGMENTS or _is_opencode_go(segment) for segment in model_id.split("/")[:-1])
 
 
 def in_use() -> bool:
-    """Whether opencode-go concerns this js: one of its logins is one."""
     from . import logins
 
     return any(map(_is_opencode_go, logins.load_logins()))
 
 
-# --- the cache ------------------------------------------------------------------------
+@functools.lru_cache(maxsize=1)
+def _read(path: Path, _stamp: object) -> dict:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) and data.get("version") == _CACHE_VERSION else {}
+
 
 def _cached() -> dict:
     """The list as `write_cache` left it, or {}: never a download."""
-    global _read
     path = cache_path()
-    stamp = (str(path), paths.file_stamp(path))
-    read = _read
-    if read[0] != stamp:
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            data = None
-        _read = read = (stamp, data if isinstance(data, dict) and data.get("version") == _CACHE_VERSION else {})
-    return read[1]
+    return _read(path, paths.file_stamp(path))
 
 
 def is_stale(age_max: float) -> bool:
@@ -135,22 +123,16 @@ def refresh() -> int:
 
 
 def write_cache(models: list[dict], *, fetched_at: float | None = None) -> None:
-    """Replace the cache with ``models`` (`id`, `canonical_id`, `cost`)."""
     payload = {"version": _CACHE_VERSION, "url": models_url(),
                "fetched_at": time.time() if fetched_at is None else fetched_at, "models": models}
     atomic.write(cache_path(), json.dumps(payload).encode("utf-8"), mode=0o600)
 
 
 def ensure_fresh() -> None:
-    """Start a background refresh when there is no list, or when it is older
-    than MODEL_CATALOG_AGE_MAX and auto-refresh is on; never waits on the
-    network."""
     age_max = float(settings.live_value("MODEL_CATALOG_AGE_MAX"))
     if not _cached() or (settings.live_value("MODEL_CATALOG_AUTO_REFRESH") and is_stale(age_max)):
         model_catalog.refresh_in_background(age_max, "js.opencode_go_prices", cache_dir() / "refresh.claim")
 
-
-# --- the model's rules ------------------------------------------------------------------
 
 def _row_for(model_id: str) -> dict | None:
     """opencode-go's row of the model ``model_id`` names: by its `id`, the
@@ -192,7 +174,6 @@ def _holds(when: dict, at: datetime) -> bool:
 
 
 def rule_factor(rule: dict, at: datetime) -> float:
-    """The factor ``rule`` puts on a call at ``at``: 1 when it does not apply."""
     factor = rule.get("factor")
     if isinstance(factor, bool) or not isinstance(factor, (int, float)) or factor <= 0:
         return 1.0
@@ -203,7 +184,6 @@ def rule_factor(rule: dict, at: datetime) -> float:
 
 
 def factor_at(rules: Iterable[dict], ts: float) -> float:
-    """The product of the factors of the ``rules`` that apply at epoch ``ts``."""
     at = datetime.fromtimestamp(ts, UTC)
     return math.prod([rule_factor(rule, at) for rule in rules], start=1.0)
 

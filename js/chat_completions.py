@@ -18,14 +18,13 @@ import ssl
 import sys
 from collections.abc import AsyncGenerator, AsyncIterator, Sequence
 from contextlib import suppress
-from importlib.metadata import version
 from typing import Any
 
 import ai
 import ai.errors
 import anyio
+import httpcore2._ssl
 import httpx2
-import pydantic_core
 from ai.providers import history_utils
 from ai.providers.openai.protocol import (
     _FINISH_REASONS,
@@ -34,7 +33,7 @@ from ai.providers.openai.protocol import (
     _tools_to_openai,
 )
 
-from . import history_record, loading
+from . import history_record, lazy, loading, paths
 from .history_record import JS_METADATA_KEY, valid_reasoning_blocks
 
 BASE_URL = "https://api.openai.com/v1"
@@ -95,8 +94,33 @@ reasoning_blocks_sink: contextvars.ContextVar[ReasoningBlocks | None] = contextv
 )
 
 
+class _TLS:
+    """httpx2's own TLS context, one for all clients: made for the first https
+    connection, since that reads every CA certificate and costs more than a
+    request, and again for the next one after they changed. While they cannot
+    be read, as when a file is being replaced, the last context stays."""
+
+    _made: tuple[Any, ssl.SSLContext | None] = None, None
+
+    def __getattr__(self, name: str) -> Any:
+        default = ssl.get_default_verify_paths()
+        places = (os.environ.get("SSL_CERT_FILE"), os.environ.get("SSL_CERT_DIR"), default.openssl_cafile,
+                  default.openssl_capath, *httpcore2._ssl.CA_FILE_CANDIDATES)
+        certificates = [(place, paths.file_stamp(place)) for place in places if place]
+        if self._made[0] != certificates:
+            try:
+                self._made = certificates, httpx2.create_ssl_context()
+            except OSError:
+                if self._made[1] is None:
+                    raise
+        return getattr(self._made[1], name)
+
+
+TLS: Any = _TLS()
+
+
 def new_http_client() -> httpx2.AsyncClient:
-    return httpx2.AsyncClient(timeout=_TIMEOUT, limits=_LIMITS, follow_redirects=True)
+    return httpx2.AsyncClient(timeout=_TIMEOUT, limits=_LIMITS, follow_redirects=True, verify=TLS)
 
 
 @functools.cache
@@ -111,7 +135,7 @@ def _sdk_headers() -> tuple[dict[str, str], dict[str, str], dict[str, str]]:
         system = next((name for name in ("FreeBSD", "OpenBSD") if sys.platform.startswith(name.lower())), "Unknown")
     machine = os.uname().machine.lower() if hasattr(os, "uname") else os.environ.get("PROCESSOR_ARCHITECTURE", "").lower()
     arch = {"arm64": "arm64", "aarch64": "arm64", "arm": "arm", "x86_64": "x64", "amd64": "other:amd64"}.get(machine)
-    sdk = version("openai")
+    sdk = lazy.version("openai")
     return {
         "Accept": "application/json",
         "Content-Type": "application/json",
@@ -265,10 +289,11 @@ class ChatProvider:
             entries = await _messages_to_openai(messages)
             if self.reasoning_content:
                 self._name_reasoning(entries, messages)
-            try:
-                return pydantic_core.to_json(entries)[1:-1]     # the bytes of `_json` at half the work
-            except ValueError:
-                return _json(entries)[1:-1]
+            # Loaded for a long chat (`session_store.records`), it writes the bytes of `_json` at half the work.
+            if fast := sys.modules.get("pydantic_core"):
+                with suppress(ValueError):
+                    return fast.to_json(entries)[1:-1]
+            return _json(entries)[1:-1]
 
     def _name_reasoning(self, entries: list[dict[str, Any]], messages: list[ai.messages.Message]) -> None:
         # Each assistant message the history keeps is one assistant entry, in
@@ -303,7 +328,7 @@ class ChatProvider:
             if not response.is_success:
                 await response.aread()
                 raise self._refused(response, model.id)
-            yield ai.events.StreamStart(message=_unset_message())
+            yield ai.events.StreamStart()
             chunks = self._chunks(response, model.id)
             try:
                 async for event in _reply_events(chunks, reasoning_blocks_sink.get() if self.reasoning_content else None):
@@ -447,18 +472,11 @@ def _usage(sent: dict[str, Any]) -> ai.types.usage.Usage:
     )
 
 
-def _unset_message() -> ai.messages.Message:
-    """The message an event has until `ai.models.Stream` puts the reply's own
-    there. It is the field's default, of which pydantic makes a deep copy for
-    every event that is not given one."""
-    return ai.events.ModelEvent.model_fields["message"].default
-
-
 async def _reply_events(chunks: AsyncIterator[dict[str, Any]],
                         blocks: ReasoningBlocks | None) -> AsyncGenerator[ai.events.Event]:
     """The reply as `ai` events, its thinking blocks shown to ``blocks``. One that never named its finish reason has no
     `StreamEnd`, which `ai.models.Stream` reports as an incomplete response."""
-    events, unset = ai.events, _unset_message()
+    events = ai.events
     text_open = reasoning_open = False
     calls: dict[Any, dict[str, Any]] = {}
     usage = finish = response_id = response_model = None
@@ -481,41 +499,46 @@ async def _reply_events(chunks: AsyncIterator[dict[str, Any]],
         if thinking:
             if not reasoning_open:
                 reasoning_open = True
-                yield events.ReasoningStart(message=unset, block_id="reasoning")
-            yield events.ReasoningDelta(message=unset, chunk=thinking, block_id="reasoning")
+                yield events.ReasoningStart(block_id="reasoning")
+            yield events.ReasoningDelta(chunk=thinking, block_id="reasoning")
         if text:
             if reasoning_open:
                 reasoning_open = False
-                yield events.ReasoningEnd(message=unset, block_id="reasoning")
+                yield events.ReasoningEnd(block_id="reasoning")
             if not text_open:
                 text_open = True
-                yield events.TextStart(message=unset, block_id="text")
-            yield events.TextDelta(message=unset, chunk=text, block_id="text")
+                yield events.TextStart(block_id="text")
+            yield events.TextDelta(chunk=text, block_id="text")
         for sent in delta.get("tool_calls") or ():
-            call = calls.setdefault(sent.get("index"), {"id": None, "name": "", "open": False})
+            call = calls.setdefault(sent.get("index"), {"id": None, "name": "", "open": None})
             call["id"] = sent.get("id") or call["id"]
             function = sent.get("function") or {}
             call["name"] = function.get("name") or call["name"]
             if function.get("arguments") and call["id"]:
                 if not call["open"]:
                     call["open"] = True
-                    yield events.ToolStart(message=unset, tool_call_id=call["id"], tool_name=call["name"])
-                yield events.ToolDelta(message=unset, chunk=function["arguments"], tool_call_id=call["id"])
+                    yield events.ToolStart(tool_call_id=call["id"], tool_name=call["name"])
+                yield events.ToolDelta(chunk=function["arguments"], tool_call_id=call["id"])
         if choice.get("finish_reason") is not None:
             finish = choice["finish_reason"]
             if reasoning_open:
                 reasoning_open = False
-                yield events.ReasoningEnd(message=unset, block_id="reasoning")
+                yield events.ReasoningEnd(block_id="reasoning")
             if text_open:
                 text_open = False
-                yield events.TextEnd(message=unset, block_id="text")
+                yield events.TextEnd(block_id="text")
             for call in calls.values():
+                if call["open"] is None and call["id"] and finish != "length":
+                    # A tool that takes nothing: some servers send "" for its arguments.
+                    call["open"] = True
+                    yield events.ToolStart(tool_call_id=call["id"], tool_name=call["name"])
+                    yield events.ToolDelta(chunk="{}", tool_call_id=call["id"])
                 if call["open"]:
                     call["open"] = False
-                    yield events.ToolEnd(message=unset, tool_call_id=call["id"], tool_call=ai.types.messages.DUMMY_TOOL_CALL)
+                    yield events.ToolEnd(tool_call_id=call["id"], tool_call=ai.types.messages.DUMMY_TOOL_CALL)
     if finish is None:
         return
     reason = _FINISH_REASONS.get(finish, "other")
     yield events.StreamEnd(
-        message=unset, usage=usage, finish_reason=reason, response_id=response_id, response_model=response_model,
+        usage=usage, finish_reason=reason, response_id=response_id, response_model=response_model,
         provider_metadata={"openai": {"finish_reason": finish}} if reason == "other" else None)

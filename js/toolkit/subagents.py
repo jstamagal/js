@@ -398,7 +398,6 @@ def _settle(parent_context: ToolContext, parent_cfg: Any, full_registry: Any, ag
                                             f"{routing.AGENT} {agent}" if model_from == "agent.yaml" else "task")
         except Exception as exc:  # noqa: BLE001 - a model that does not route is the call's error
             raise _NotSettled(f"ERROR could not run agent {agent!r} on {chosen!r} (model from {model_from}): {exc}") from exc
-    # The per-agent data dir holds that agent's latest.json and input history.
     # A subagent run is filed in its parent chat's `agents/`. MCP
     # policy is an agent authorization boundary, so resolve it for the child
     # from the merged settings instead of copying the parent's already-resolved
@@ -647,7 +646,7 @@ async def _run_one_task_async(
         answered: list[str] = []
         outcome = "error"
         error: str | None = None
-        pickups = board.Pickups(seat, chat.messages, registry.public_aliases.get(
+        pickups = board.Pickups(seat, chat, registry.public_aliases.get(
             discovery.DISCOVERY_TOOL_NAME, discovery.DISCOVERY_TOOL_NAME))
 
         async def steer() -> dict | None:
@@ -698,6 +697,8 @@ async def _run_one_task_async(
             if announced:
                 output.emit(end)
             close_child_tools(context)
+            answer = chat.answer().strip() if outcome == "ok" else ""
+            worker.rest()
             if window is not None and announced:
                 window.notice(telemetry, end)
 
@@ -706,7 +707,7 @@ async def _run_one_task_async(
         observer.observe(seat, worker.job.owner, chat, turn_kwargs["sampling"])
     # Its result ends with a digest of what js posted for it, its last changes included.
     board_watch.unwatch(seat)
-    text = _result_text(parent_context, total, "" if error else chat.answer().strip() or "(no final response)",
+    text = _result_text(parent_context, total, "" if error else answer or "(no final response)",
                         answered, error, board.digest(seat))
     return text if error is None else task_jobs.WorkerFailure(text)
 

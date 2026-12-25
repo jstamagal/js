@@ -125,6 +125,7 @@ persists each completed turn.
 | `js/message_times.py` | when each message happened, noted as it happens and taken when its record is written |
 | `js/compaction.py` | the "history is too big" decision and the summary that replaces it (`compact_now`) |
 | `js/compaction_settings.py` | the compaction settings a run reads, each with its stock default when unset or out of range |
+| `js/allocator.py` | has the C library give back what js frees: one arena, large strings mapped, free pages returned when a turn ends, a chat is compacted or a subagent finishes |
 | `js/microcompact.py` | old tool results cleared in place, for overflow recovery (`recover_overflow`) or a turn's budget (`clear_for_budget`) |
 | `js/compaction_summary.py` | the summary request: the last request replayed with the instructions appended (`replay_messages`), else the conversation as a plain-text transcript; the prompt, the call |
 | `js/compaction_attempt.py` | one compaction attempt (`attempt`): its notices (`notice`) and its record in the chat's `session.jsonl` |
@@ -935,7 +936,9 @@ the cache was last read (at least 10 seconds before it runs out) it resends
 the main context's recorded request with `max_output_tokens=1`. The replay is
 the same prefix the provider cached, so it is a cache read that renews the
 entry; it bills that read plus one output token, charged to the sessions the
-request was charged to. It prints nothing (`output.Unattended`).
+request was charged to. It prints nothing (`output.Unattended`),
+but for one line when it fails with 401, 402, 403 or no login: what only the
+user can put right.
 A refresh sets `last_request_at`, so compaction ordering sees a warm cache.
 The status bar shows the next refresh as `STATUS_KEEPALIVE`.
 

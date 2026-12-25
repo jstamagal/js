@@ -104,6 +104,22 @@ class ChatHold:
             _chats[self._chat] -= 1
         os.close(fd)
 
+    def alone(self) -> bool:
+        """Whether no other process holds the chat. Of several that ask at
+        once one is told so: the kernel takes the lock of one that finds
+        another's, which is released here. A chat this process holds twice is
+        its own."""
+        with _chats_guard:
+            if _chats[self._chat] > 1:
+                return True
+        try:
+            fcntl.flock(self._fd, EXCLUSIVE | fcntl.LOCK_NB)
+        except BlockingIOError:
+            self.release()
+            return False
+        fcntl.flock(self._fd, SHARED)
+        return True
+
     def __enter__(self) -> ChatHold:
         return self
 
@@ -114,16 +130,27 @@ class ChatHold:
 # --- who has a path open ---------------------------------------------------------
 
 
+def _proc_lines(name: str) -> list[str]:
+    return Path("/proc", name).read_text(encoding="utf-8", errors="replace").splitlines()
+
+
 def holders(path: Path) -> list[int]:
     """The pids of the other processes holding an flock on ``path``, read from
     /proc/locks; [] where that cannot be read."""
     try:
-        info = os.stat(path)
-        with open("/proc/locks", encoding="ascii", errors="replace") as stream:
-            lines = stream.read().splitlines()
-    except OSError:
+        fd = os.open(path, os.O_RDONLY)
+        try:
+            inode = os.fstat(fd).st_ino
+            opened = dict(line.split(":", 1) for line in _proc_lines(f"self/fdinfo/{fd}") if ":" in line)
+        finally:
+            os.close(fd)
+        # The device as the mount table gives it: on btrfs, stat names another.
+        mounts = dict(line.split()[:3:2] for line in _proc_lines("self/mountinfo"))
+        major, minor = map(int, mounts[opened["mnt_id"].strip()].split(":"))
+        lines = _proc_lines("locks")
+    except (OSError, KeyError):
         return []
-    want = f"{os.major(info.st_dev):02x}:{os.minor(info.st_dev):02x}:{info.st_ino}"
+    want = f"{major:02x}:{minor:02x}:{inode}"
     found = []
     for line in lines:
         fields = line.split()

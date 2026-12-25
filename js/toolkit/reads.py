@@ -21,7 +21,7 @@ CALL_ID: contextvars.ContextVar[str | None] = contextvars.ContextVar("js_tool_ca
 FOR_MODEL: contextvars.ContextVar[bool] = contextvars.ContextVar("js_tool_call_for_model", default=True)
 
 # How many bytes of files are kept to show what changed; the oldest go first.
-_KEPT_MAX_BYTES = 64 * 1024 * 1024
+_KEPT_MAX_BYTES = 8 * 1024 * 1024
 
 
 def shared_prefix[Text: (str, bytes)](one: Text, other: Text) -> int:
@@ -135,6 +135,11 @@ class ReadLedger:
             self._hashes.clear()
             self._kept.clear()
             self._read_in_part.clear()
+
+    def rest(self) -> None:
+        """Keep the hashes alone: what js started again on the chat would know."""
+        with self._lock:
+            self._kept.clear()
 
     def persist_to(self, file: Path | None) -> None:
         """Keep the hashes in ``file`` from now on, so js restarted on the

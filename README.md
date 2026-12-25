@@ -46,6 +46,11 @@ jswarm -n 4 -W cpa/glm-5.3 -C ~/foo -p "make the parser pass its tests"
 posts the next step; it is the agent `util/swarm-watcher`, replaced by your
 copy in `~/.js/etc/agents/util/swarm-watcher/`.
 
+To update: `cd ~/js && git pull && just install`. Open js windows go on in their
+own version, and an install that stops half way leaves the js you had. (Not so
+when `~/.local/bin/js` still names the checkout's `.venv`: close the windows
+before the pull.)
+
 ## What `just install` Sets Up
 
 `install.sh` (behind `just install`) gets git, a C compiler and bash from the

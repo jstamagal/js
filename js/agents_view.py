@@ -221,8 +221,7 @@ class AgentsView:
     def _fields(self, worker: Worker) -> tuple[tuple[str, str, bool], ...]:
         """An opened row's fields: (label, value, whether the value is Markdown)."""
         fields = [(msgs.AGENTS_FIELD_TASK.words(), _one_line(worker.prompt), False)]
-        names = [call.get("function", {}).get("name") or call.get("name") or "?" for call in worker.tool_calls()]
-        if names:
+        if names := worker.tool_names():
             fields.append((msgs.AGENTS_FIELD_TOOLS.words(),
                            msgs.AGENTS_TOOLS.words(calls=msgs.plural(len(names), "call"), names=", ".join(names[-5:])), False))
         text = worker.latest_text()

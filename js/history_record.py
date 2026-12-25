@@ -19,7 +19,6 @@ reasoning can no longer be replayed.
 
 from __future__ import annotations
 
-import functools
 import itertools
 import json
 import re
@@ -29,7 +28,6 @@ from typing import TYPE_CHECKING, Any
 
 import ai
 import ai.types.messages
-import pydantic
 
 # reasoning imports only after settings, which tool_args loads.
 from . import media, message_times, reasoning, routing, snippets, tool_args
@@ -167,7 +165,7 @@ def said(message: dict) -> Any:
 def _coerce_parts(content: Any) -> list[Any]:
     """Build ``ai`` message parts from string content or mixed values."""
     if isinstance(content, str):
-        return [ai.types.messages.TextPart(text=content)]
+        return [_text_part(content)]
     if isinstance(content, (list, tuple)):
         parts: list[Any] = []
         for item in content:
@@ -206,7 +204,7 @@ def _reply_parts(msg: dict) -> list[Any] | None:
             thought = next(next_thought)
             part = ai.thinking(thought["text"], provider_metadata=thought.get("provider_metadata"))
         elif item == "tool_call":
-            part = ai.types.messages.ToolCallPart(**_tool_call_part(next(next_call)))
+            part = _tool_call_part(next(next_call))
         else:
             part = ai.types.messages.TextPart(text=content[position:position + item])
             position += item
@@ -219,16 +217,18 @@ def _reply_parts(msg: dict) -> list[Any] | None:
 _ids = map("js_{}".format, itertools.count())
 
 
-def _tool_call_part(tc: dict) -> dict[str, Any]:
+def _message(role: str, *parts: Any, provider_metadata: dict | None = None) -> ai.messages.Message:
+    return ai.messages.Message(id=next(_ids), role=role, parts=list(parts), provider_metadata=provider_metadata)
+
+
+def _text_part(text: str) -> ai.types.messages.TextPart:
+    return ai.types.messages.TextPart(id=next(_ids), text=text)
+
+
+def _tool_call_part(tc: dict) -> ai.types.messages.ToolCallPart:
     fn = tc.get("function", {})
-    return {"kind": "tool_call", "id": next(_ids), "tool_call_id": tc.get("id", ""), "tool_name": fn.get("name", ""),
-            "tool_args": tool_args.sdk_safe_tool_args(fn.get("arguments", ""))}
-
-
-@functools.cache
-def _messages_type() -> pydantic.TypeAdapter[list[ai.messages.Message]]:
-    """Makes messages and their parts of dicts, at under half of what each costs made alone."""
-    return pydantic.TypeAdapter(list[ai.messages.Message])
+    return ai.types.messages.ToolCallPart(id=next(_ids), tool_call_id=tc.get("id", ""), tool_name=fn.get("name", ""),
+                                          tool_args=tool_args.sdk_safe_tool_args(fn.get("arguments", "")))
 
 
 def _file_parts(record: dict, vision: bool) -> list[ai.types.messages.FilePart]:
@@ -328,7 +328,7 @@ def history_to_ai_messages(
     keeps matching past an image.
     """
     preserve_reasoning = routing.resolve_wire(provider_id).chat_completions
-    out: list[ai.messages.Message | dict[str, Any]] = []
+    out: list[ai.messages.Message] = []
     if system:
         out.append(ai.system_message(system))
     batch_media: list[ai.messages.Message] = []
@@ -344,10 +344,7 @@ def history_to_ai_messages(
         elif role == "user":
             content = _told_of_media(msg.get("content", ""), msg, vision)
             files = _file_parts(msg, vision)
-            if isinstance(content, str) and not files:
-                out.append({"role": "user", "id": next(_ids), "parts": [{"kind": "text", "id": next(_ids), "text": content}]})
-            else:
-                out.append(ai.user_message(*(_coerce_parts(content) if content else []), *files))
+            out.append(_message("user", *(_coerce_parts(content) if content or content == "" and not files else []), *files))
         elif role == "assistant":
             calls = msg.get("tool_calls", []) or []
             own = reasoning.replays_signed_reasoning(msg.get("reasoning_from"), provider_id, model_id)
@@ -356,13 +353,11 @@ def history_to_ai_messages(
                 parts = []
                 reasoning_text = msg.get("reasoning_content")
                 if reasoning_text and (preserve_reasoning or calls):
-                    parts.append({"kind": "reasoning", "id": next(_ids), "text": str(reasoning_text)})
+                    parts.append(ai.types.messages.ReasoningPart(id=next(_ids), text=str(reasoning_text)))
                 if content := said(msg):
-                    parts.extend([{"kind": "text", "id": next(_ids), "text": content}] if isinstance(content, str)
-                                 else _coerce_parts(content))
+                    parts.extend(_coerce_parts(content))
                 parts.extend(map(_tool_call_part, calls))
-            if not calls and not any(part["text"] if isinstance(part, dict) and part["kind"] == "text"
-                                     else isinstance(part, ai.types.messages.TextPart) and part.text for part in parts):
+            if not calls and not any(isinstance(part, ai.types.messages.TextPart) and part.text for part in parts):
                 # A reply cancelled while it was still thinking holds only
                 # reasoning. Providers refuse an assistant message with no
                 # content and no tool calls (llama.cpp: "Assistant message must
@@ -376,14 +371,14 @@ def history_to_ai_messages(
             # provider and model that wrote them, as signed reasoning parts do.
             if own and (blocks := valid_reasoning_blocks(msg.get("reasoning_blocks"))) is not None:
                 metadata[JS_METADATA_KEY] = {"reasoning_blocks": blocks}
-            out.append({"role": "assistant", "id": next(_ids), "parts": parts, "provider_metadata": metadata or None})
+            out.append(_message("assistant", *parts, provider_metadata=metadata or None))
         elif role == "tool":
             content = _told_of_media(msg.get("content"), msg, vision)
             name = msg.get("name", "")
             is_error = isinstance(content, str) and content.startswith("ERROR") and _command_error(str(name), content)
-            out.append({"role": "tool", "id": next(_ids), "parts": [
-                {"kind": "tool_result", "id": next(_ids), "tool_call_id": msg.get("tool_call_id", ""), "tool_name": name,
-                 "result": content, "result_kind": "error" if is_error else "json"}]})
+            out.append(_message("tool", ai.types.messages.ToolResultPart(
+                id=next(_ids), tool_call_id=msg.get("tool_call_id", ""), tool_name=name, result=content,
+                result_kind="error" if is_error else "json")))
             files = _file_parts(msg, vision)
             if files:
                 label = media_label(str(msg.get("tool_call_id", "")), str(content or ""))
@@ -392,7 +387,7 @@ def history_to_ai_messages(
             raise ValueError(f"unsupported history role: {role!r}")
 
     out.extend(batch_media)
-    return _messages_type().validate_python(out)
+    return out
 
 
 def drop_signed_reasoning(messages: list[dict], start: int = 0) -> int:

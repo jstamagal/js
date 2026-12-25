@@ -165,7 +165,7 @@ def _prompt_run(inputs: PromptInputs, at_exit: contextlib.ExitStack) -> int:
             # A client's user sees no stderr.
             inputs.events.emit("text", delta=f"{notice}\n\n")
         elif notice.message not in _REPL_NOTICES:
-            msgs.say_said(notice, file=sys.stderr, flush=True)
+            output.notice(notice.message, **notice.fields)
     # A read-only run is in no chat it could be resumed from.
     if opened.saved and inputs.show_continue:
         at_exit.callback(run.say_continue)
@@ -189,6 +189,8 @@ class _Remarks:
     def emit(self, event: output.OutputEvent) -> None:
         if event.name == "answer" and not event.fields["suppressed"]:
             self.text += event.fields["text"]
+        elif getattr(event.fields.get("line"), "message", None) is msgs.RETRY_DROPS_PARTIAL_REPLY:
+            self.text = ""
         elif event.name == "call_stats":
             text, self.text = self.text.strip(), ""
             if text and event.fields["tool_calls"]:

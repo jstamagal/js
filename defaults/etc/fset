@@ -229,7 +229,7 @@ fset BAD_URL_SPEC %C04%G%C -u: $0-
 fset JAIL_REFUSED %C04%G%C $0-
 fset LIST_EXCLUSIVE %C04%G%C --list-sessions only lists: run it without -p, --session, --session-key, --agent, --commit, --compact, --bench or --target.
 fset LAST_WITH_SESSION %C04%G%C --last and $0- are mutually exclusive.
-fset NO_PREVIOUS_SESSION %C04%G%C --last: agent $0- has no session to resume yet. Run without --last to start one.
+fset NO_PREVIOUS_SESSION %C04%G%C --last: found no chat you typed in. Run without --last to start one.
 fset DEBUG_FLAGS_EXCLUSIVE %C04%G%C --debug and --debug-file are mutually exclusive.
 fset MODES_EXCLUSIVE %C04%G%C --commit and --compact are mutually exclusive.
 fset FILE_NEEDS_PROMPT_MODE %C04%G%C -f/--file works only with a prompt or a pipe. Use @path in the REPL.
@@ -311,6 +311,8 @@ fset INSTALL_MODEL_UNROUTED %C07%G%C Default model $0- has no provider to run on
 fset INSTALL_MODEL_UNSET %C07%G%C No default model is set
 fset URLLIB_FALLBACK %C07%G%C aria2c unavailable. $0- falls back to urllib: no segmented transfer, no resume across attempts.
 fset SESSION_RECORDS_SKIPPED %C07%G%C $0: skipped $1 from an incompatible schema version. No migration to $2- yet. History may be incomplete.
+fset SESSION_RECORDS_UNREADABLE %C07%G%C $0: $1- cannot be read. The chat goes on without.
+fset SESSION_WRITTEN_BACK %C07%G%C $0: $1- were gone from the file. js wrote them back; their times and cost are lost.
 fset AGENT_DIR_UNREADABLE %C07%G%C Agent directory $0 not read: $1-. Its agents are left out.
 fset TOOL_ENTRY_UNMATCHED %C07%G%C Tool entry $0 in $1- names no tool; ignored.
 fset DESCRIPTION_PROBLEM %C07%G%C $0-

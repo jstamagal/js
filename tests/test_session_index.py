@@ -94,8 +94,12 @@ def _write_a_step(path: Path, dice: random.Random, step: int) -> None:
             _call(path, "look", f"ls {step}", "out", f"c{step}")
         case 3:
             M.append_message(path, {"role": "system", "content": "said by nobody"})
+        case 5:    # js was killed there
+            M.append_message(path, {"role": "assistant", "content": f"\N{PUSHPIN} step {step}", "tool_calls": [
+                {"id": f"c{step}", "type": "function", "function": {"name": "shell", "arguments": "{}"}}]}, STAMP)
         case _:
-            _say(path, f"word{step} \u00fc\u4e00", f"reply{step}\n second line")
+            pin = "\N{PUSHPIN} " if step % 5 == 0 else ""
+            _say(path, f"word{step} \u00fc\u4e00", f"{pin}reply{step}\n second line")
 
 
 def _last(said: list[tuple[str, str]]) -> list[tuple[str, str]]:

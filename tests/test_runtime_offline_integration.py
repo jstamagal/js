@@ -1123,9 +1123,9 @@ def test_parallel_failing_calls_all_get_tool_messages_and_the_turn_goes_on(monke
         if calls > 2:
             return model_text_result("stopped")
         return model_parallel_tool_calls_result([
-            ("orphan_1", "failing_tool", '{"attempt":1}'),
-            ("orphan_2", "failing_tool", '{"attempt":2}'),
-            ("orphan_3", "failing_tool", '{"attempt":3}'),
+            (f"orphan_{calls}_1", "failing_tool", '{"attempt":1}'),
+            (f"orphan_{calls}_2", "failing_tool", '{"attempt":2}'),
+            (f"orphan_{calls}_3", "failing_tool", '{"attempt":3}'),
         ])
 
     monkeypatch.setattr(runtime.model_client, "stream_model_async", stream_stub)
@@ -1147,9 +1147,9 @@ def test_parallel_failing_calls_all_get_tool_messages_and_the_turn_goes_on(monke
     assert calls == 3
     batches = [m for m in messages if m.get("tool_calls")]
     assert len(batches) == 2
-    for batch in batches:
+    for reply, batch in enumerate(batches, 1):
         call_ids = [c["id"] for c in batch["tool_calls"]]
-        assert call_ids == ["orphan_1", "orphan_2", "orphan_3"]
+        assert call_ids == [f"orphan_{reply}_{n}" for n in (1, 2, 3)]
         batch_idx = messages.index(batch)
         following = messages[batch_idx + 1:batch_idx + 4]
         assert [m.get("tool_call_id") for m in following] == call_ids

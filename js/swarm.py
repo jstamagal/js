@@ -806,7 +806,10 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("spec")
     a = ap.parse_args(argv)
     if a.cmd == "send":
-        body = a.text if a.text not in (None, "-") else sys.stdin.read()
+        # A stop or a cancel needs no words.
+        body = "" if a.text is None and a.kind in (STOP, CANCEL) else a.text
+        if body in (None, "-"):
+            body = sys.stdin.read()
         msg = Room(a.root).send(a.sender, a.to, body, a.kind)
         print(msgs.SWARM_SENT.words(seq=msg.seq))
     elif a.cmd == "members":

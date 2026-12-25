@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import pathlib
+import re
 import subprocess
 import sys
 
@@ -122,3 +123,10 @@ def test_every_module_imports_first_in_a_fresh_interpreter(tmp_path):
     missing = sorted({text.splitlines()[-1] for _, code, text in results if code == 3})
     if missing:
         pytest.skip(f"modules skipped for optional packages not installed: {', '.join(missing)}")
+
+
+def test_a_wrong_regex_somebody_sends_is_refused_as_it_is_compiled():
+    from js.toolkit import browser
+
+    with pytest.raises(re.error):  # `js.lazy` lets the regexes made at import wait
+        browser.re.compile("(")

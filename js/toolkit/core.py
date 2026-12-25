@@ -134,6 +134,22 @@ class Output(str):
     Output as a value even when the content itself starts with ERROR."""
 
 
+class Stored(str):
+    """A text that a file holds too: ``again`` reads it from there, so what
+    shows it later need not keep it."""
+
+    again: Callable[[], str]
+
+
+def changed(text: str, change: Callable[[str], str]) -> str:
+    """``change`` made to ``text``, and to what a `Stored` one reads again."""
+    if not isinstance(text, Stored):
+        return change(text)
+    again, new = text.again, Stored(change(text))
+    new.again = lambda: change(again())
+    return new
+
+
 class Page(Output):
     """A read's result: a part of a file, and the line that says where the
     rest is. In less room than it takes it is cut by ``within``, which has
@@ -558,6 +574,8 @@ class ToolContext(_turn_settings.ContextSettings):
     # Names this context as the owner of the background tasks it starts; only
     # the owner can poll, wait on or kill them.
     task_owner: str = field(default_factory=lambda: secrets.token_hex(8), repr=False)
+    # By agent, the tools an unsaved (-n) session loaded and the list it sends (js.turn_surface).
+    unsaved_surfaces: dict[str, dict] = field(default_factory=dict, repr=False)
     tasks: OwnedTasks = field(default_factory=OwnedTasks, repr=False, compare=False, kw_only=True)
     # The subagent (`task_jobs.Worker`) whose turns run on this context; the
     # tasks they start hang under it in the tree. None on the main agent.
@@ -640,6 +658,12 @@ class ToolContext(_turn_settings.ContextSettings):
             return _jail.scratch_dir() / _paths.TOOL_RESULTS_DIR
         return _paths.tool_results_dir(self.chat_dir)
 
+    def rest(self) -> None:
+        """Its chat may have no further turn: what only the next one would use is let go."""
+        self.cached_request = self.context_budget_state = None
+        self.search_cache.clear()
+        self.reads.rest()
+
     def invalidate_search_cache(self) -> None:
         """Drop memoized fs_search results after anything may have changed the tree.
 
@@ -718,7 +742,7 @@ def _as_jail_shows(result: Any) -> Any:
         prefix, host, rest = (result.split("\t", 2) + ["", ""])[:3]
         shown = f"{prefix}\t{host}\t{_jail.shown(rest)}"
     else:
-        shown = _jail.shown(result)
+        shown = changed(result, _jail.shown)
     if shown == result:
         return result
     return Output(shown) if isinstance(result, Output) else shown

@@ -73,7 +73,7 @@ armed) → `:` ex line (vi, only while focused) → search toolbar. A
 | Tab completion | `js/replcomplete.py` | `JsCompleter.candidates` |
 | Parts of the input line: `[paste #N …]`, `[image #N]` | `js/pastes.py` | `insert`, `parts`, `expand`, `shown`, `PartLabels` |
 | Clipboard image key | `js/clipimage.py` | `key_bindings`, `read_image` |
-| vi `:` ex line | `js/exline.py` | `run_ex`, `EX_COMMANDS` |
+| vi `:` ex line | `js/exline.py` | `run_ex`, `edit_buffer` |
 | Output event shape and sinks | `js/output.py` | `OutputEvent`, `emit`, `sink_of` |
 | Draws events (answer, reasoning, tools, stats) | `js/console.py` | `ConsoleSink`, `ToolTrace` |
 | Answer stream, user line, prompt mark | `js/display.py` | `Display`, `user_line`, `prompt` |

@@ -16,7 +16,7 @@ import ai
 import ai.types.messages
 import ai.types.usage
 
-from js import cli, context_budget, output, owning_loop, runtime
+from js import cli, compaction, context_budget, output, owning_loop, runtime
 from js.config import Config
 from js.console import ConsoleSink
 from js.model_client import ModelStreamResult, ModelToolCall
@@ -49,6 +49,11 @@ class CountedTokens(context_budget.TokenState):
 
     def current_context_tokens(self, **request) -> tuple[int, bool]:
         return self.prompt_tokens, True
+
+
+def compact_now(cfg: Config, system: str, messages: list[dict], **options) -> object:
+    """`compaction.compact_now` on a loop of its own."""
+    return owning_loop.run_owning_loop(compaction.compact_now(cfg, system, messages, **options))
 
 
 def reply(*calls: Call, text: str = "",
