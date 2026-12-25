@@ -197,8 +197,8 @@ def say_rewound(back: int | None, removed: list[dict], line: str) -> None:
         names = [call["function"]["name"] for call in removed[0]["tool_calls"]]
         msgs.say(msgs.REWOUND_TOOL, names=", ".join(names))
     else:
-        msgs.say(msgs.REWOUND, messages=msgs.plural(back, "message"),
-                 text=elide(" ".join((pastes.shown(line) or resume_view.content_text(removed[0]["content"])).split()), _REWOUND_SHOWN))
+        text = pastes.shown(line) or resume_view.content_text(removed[0]["content"])
+        msgs.say(msgs.REWOUND, messages=msgs.plural(back, "message"), text=elide(" ".join(text.split()), _REWOUND_SHOWN))
 
 
 _MODE_PLACES = {"repl": 'in interactive chat', "-p": 'as a one-shot run'}
