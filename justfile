@@ -52,6 +52,7 @@ sync:
     uv sync --inexact --extra test {{ extras }}
     just install-browser
     just tools
+    just rust-build
 
 # drop into a shell with the project env active (uv owns the venv).
 shell:
@@ -62,26 +63,27 @@ shell:
 # nice-to-haves too), --update (everything to its latest), --no-sudo, --yes.
 #   just install   then   js -p "hi"   from anywhere
 # set js and its tools up on this box (install.sh; --full --update --no-sudo --yes).
+[no-exit-message]
 [positional-arguments]
 install *args:
-    sh install.sh "$@"
+    @sh install.sh "$@"
 
 # Freeze HEAD before publishing it. Venv scripts embed their absolute path,
 # so build in place and only move the current symlink. install.sh runs this.
 # build this checkout into a release and point the js launcher at it.
+[no-exit-message]
 release:
     #!/usr/bin/env bash
     set -euo pipefail
     if [ "$(git rev-parse --git-dir)" != "$(git rev-parse --git-common-dir)" ]; then
-        echo "!! this is a linked git worktree — run 'just install' from the main checkout:" >&2
-        echo "!!   $(dirname "$(git rev-parse --git-common-dir)")" >&2
+        echo "!! js installs from its main checkout. Run: cd $(dirname "$(git rev-parse --git-common-dir)") && just install" >&2
         exit 1
     fi
     if [ "{{ android }}" = true ] && [ -z "${UV_FIND_LINKS:-}" ] && ! command -v rustc >/dev/null; then
         case "$(uname -m)" in
             armv7*|armv8l)
-                echo "!! 32-bit ARM Android needs native wheels matching your Python and ABI." >&2
-                echo "!! Set UV_FIND_LINKS to a wheelhouse including pydantic-core, jiter, rpds-py and PyYAML." >&2
+                echo "!! Some of js's Python packages have no download for 32-bit ARM Android." >&2
+                echo "!! Put wheels of pydantic-core, jiter, rpds-py and PyYAML for your Python in a folder and set UV_FIND_LINKS to it." >&2
                 exit 1 ;;
         esac
     fi
@@ -91,13 +93,18 @@ release:
     bin="$(dirname "$launcher")"
     marker="# js launcher written by just install"
     if [ ! -f "$repo/tools/env.sh" ]; then
-        echo "!! no tools yet: run 'just install', which runs this" >&2
+        echo "!! js's tools are not installed yet. Run: just install" >&2
         exit 1
     fi
     . "$repo/tools/env.sh"
     mkdir -p "$root/releases" "$bin"
     exec 9<"$root/releases"
     flock 9
+    if grep -qsF -- "--project \"$repo\"" "$launcher"; then
+        # The launcher from before releases: its js runs from this checkout, whose files the pull changed.
+        old="$(pgrep -u "$(id -u)" -f "^$repo/\.venv/bin/" | tr '\n' ' ' || true)"
+        [ -z "$old" ] || echo "!! Close the js windows that are still open, their files changed. Their chats open again in the new js. Process: $old"
+    fi
     commit="$(git rev-parse HEAD)"
     release="$root/releases/$(git rev-parse --short "$commit")"
     switch() {
@@ -115,28 +122,35 @@ release:
         git archive "$commit" | tar -x -C "$release"
         (
             cd "$release"
+            trap 'exit 130' INT # else ^C ends one step and the next one runs
             unset UV_PROJECT_ENVIRONMENT CARGO_TARGET_DIR
             # uv's own Python, never the system's: a distro Python can be
             # built against libraries too old for it (Rocky 8's expat).
-            UV_PYTHON_PREFERENCE=only-managed UV_HTTP_RETRIES="${UV_HTTP_RETRIES:-5}" uv sync --no-dev --inexact {{ extras }}
-            rust=rust/target/release
-            if [ -x "$repo/$rust/js-term" ] && [ -x "$repo/$rust/js-sessions" ] &&
-                git -C "$repo" diff --quiet "$commit" -- rust &&
-                [ -z "$(git -C "$repo" ls-files --others --exclude-standard -- rust)" ]; then
-                # Since a pull they may be older than their source, which cargo knows.
-                if command -v cargo >/dev/null; then just --justfile "$repo/justfile" rust-build; fi
-                mkdir -p "$rust"
-                cp "$repo/$rust/"{js-term,js-sessions} "$rust/"
-            else
-                just rust-build
-            fi
+            export UV_PYTHON_PREFERENCE=only-managed UV_HTTP_RETRIES="${UV_HTTP_RETRIES:-5}"
+            # Without --offline uv asks PyPI about packages it has. It fails when
+            # one is missing here, and the second call says anything that is wrong.
+            uv sync --quiet --offline --no-dev --inexact {{ extras }} 2>/dev/null ||
+                uv sync --quiet --no-dev --inexact {{ extras }}
             # The CLI tools live once, in the checkout's tools/bin, put there
             # by install.sh through eget; every release points at them.
             mkdir -p tools
             ln -sfn "$repo/tools/bin" tools/bin
+            scripts/rust-build.sh "$repo"
             # Chromium is browser_probe's alone; a box it cannot run on
             # (no libatomic, no nss) still gets js.
-            just install-browser || echo "!! Chromium did not install: browser_probe will not run here" >&2
+            just install-browser || echo "!! Chromium did not install, so browser_probe does not work. To try again: just install-browser" >&2
+            # Python, js and all packages to bytecode, on every core: what is left
+            # out, the first window compiles on one, which takes a Raspberry Pi 3 ten
+            # seconds. The release before has most of it: a .pyc counts only with its
+            # source's time and size. Only for folders that are here: a package this js
+            # dropped would come back as an empty one that still imports. Not those beside
+            # __editable___js_*.py, which says where js is, at the same size in each release.
+            packages="$(echo "$PWD"/.venv/lib/python3*/site-packages)"
+            (cd "$root/current"/.venv/lib/python3*/site-packages &&
+                (cd "$packages" && find . -mindepth 1 -type d -exec printf '%s/__pycache__\0' {} +) |
+                    xargs -0 cp -al --parents -t "$packages") 2>/dev/null || true
+            stdlib="$(.venv/bin/python -c 'import sysconfig; print(sysconfig.get_path("stdlib"))')"
+            .venv/bin/python -m compileall -q -j 0 "$stdlib" "$PWD/js" "$packages" || true
             .venv/bin/js --help >/dev/null
             .venv/bin/python -m js.install
             touch .complete
@@ -148,7 +162,7 @@ release:
         uv tool uninstall js
     fi
     if [ -e "$launcher" ] && ! grep -qF "$marker" "$launcher" 2>/dev/null; then
-        echo "!! $launcher is not a js launcher — remove it and rerun" >&2
+        echo "!! $launcher is some other program. Move it away, then run: just install" >&2
         exit 1
     fi
     tmp="$(mktemp "$bin/.js.XXXXXX")"
@@ -166,22 +180,13 @@ release:
         "$launcher" --help >/dev/null
         exit 0
     fi
-    case ":$PATH:" in
-        *":$bin:"*) bin_line="" ;;
-        *) bin_line=x ;;
-    esac
     # verify the install took: the launcher starts this tree's js, and it is
     # the js PATH resolves.
     "$launcher" --help > /dev/null
-    if [ -n "$bin_line" ]; then
-        echo "ok: $launcher runs $release/.venv/bin/js; open a new shell to put $bin on PATH"
-    else
-        shim="$(command -v js || true)"
-        if [ "$(realpath "$shim" 2>/dev/null)" != "$(realpath "$launcher")" ]; then
-            echo "!! js on PATH is $shim, not $launcher — remove it or put $bin first on PATH" >&2
-            exit 1
-        fi
-        echo "ok: $launcher runs $release/.venv/bin/js"
+    shim="$(command -v js || true)"
+    if [ -n "$shim" ] && [ "$(realpath "$shim")" != "$(realpath "$launcher")" ]; then
+        echo "!! js is installed as $launcher, but typing js runs $shim. Remove that one, or put $bin first on PATH." >&2
+        exit 1
     fi
 
 # A linked worktree borrows the main checkout's tools instead of downloading
@@ -200,22 +205,23 @@ tools:
 
 # update every tool in tools/bin to its latest release.
 tools-update:
-    sh install.sh --tools --update --yes --no-sudo
+    @sh install.sh --tools --update --yes --no-sudo
 
 # The `browser` extra installs the playwright PYTHON package; the browser
 # itself is a separate ~114MB download into ~/.cache/ms-playwright. Without it
 # browser_probe fails at runtime with "Executable doesn't exist" even though
-# the import succeeds. Idempotent: re-running with the browser present exits
-# immediately. Skipped on musl and Termux, where the extra is not installed.
+# the import succeeds. With the browser there it asks no network, and still has
+# to run: Playwright deletes a browser that no venv has claimed this way.
+# Skipped on musl and Termux, where the extra is not installed.
 # download the Chromium build browser_probe drives.
 install-browser:
     #!/usr/bin/env bash
     set -euo pipefail
     case " {{ extras }} " in
         *" browser "*) ;;
-        *) echo "browser extra not installed on this system, skipping the Chromium download"; exit 0 ;;
+        *) echo "browser_probe does not work on this system: Playwright has no build for it."; exit 0 ;;
     esac
-    uv run {{ extras }} python -m playwright install chromium
+    said="$(uv run --quiet --frozen --no-dev {{ extras }} python -m playwright install chromium 2>&1)" || { echo "$said" >&2; exit 1; }
 
 # remove the js launcher, the links beside it and the Tab completion `just install`
 # made, and a uv tool install of js from before the launcher.
@@ -239,21 +245,15 @@ uninstall:
         if grep -qF 'written by `js completions' "$script" 2>/dev/null; then rm -f "$script"; fi
     done
 
-# ── rust (rust/: a Cargo workspace; js runs rust/target/release/js-sessions and js-term) ──
+# ── rust (rust/: a Cargo workspace; js runs its js-sessions and js-term and loads its js-files) ──
 # js-term is ptyd's engine, whose Ghostty VT core builds with Zig 0.15.2 only:
 # scripts/ghostty-zig.sh finds it or fetches it once, and these recipes put it
 # first on PATH for cargo alone.
 
-# build the release binaries js runs. Needs cargo (https://rustup.rs).
+# put the Rust parts of js into tools/bin, compiled when no kept ones are of the same source.
+[no-exit-message]
 rust-build:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    if ! command -v cargo >/dev/null; then
-        echo "!! cargo not found: install Rust (curl https://sh.rustup.rs -sSf | sh), then rerun" >&2
-        exit 1
-    fi
-    zig="$(scripts/ghostty-zig.sh)"
-    PATH="$zig:$PATH" cargo build --release --locked --manifest-path rust/Cargo.toml
+    @scripts/rust-build.sh
 
 # the Rust tests.
 rust-test:
@@ -408,9 +408,10 @@ tool-bytes *args:
 
 # ── build / lockfile / housekeeping ─────────────────────────────────────────
 
-# build sdist + wheel into dist/.
+# build sdist + wheel into dist/. The wheel is for this kind of machine: it carries the Rust parts.
 build:
-    uv build
+    uv build --sdist
+    uv build --wheel
 
 # relock deps against the current pyproject (no version upgrades).
 lock:

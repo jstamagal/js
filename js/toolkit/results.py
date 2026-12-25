@@ -5,15 +5,14 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Callable
+import shlex
 from pathlib import Path
 from typing import Any
 
 from .. import atomic, paths, settings as _settings
 from ..capped_process import truncation_marker
 from ..text_bytes import byte_prefix, byte_size, cap_text, fits
-from . import file_bytes
-from .core import Output, ToolResult
+from .core import Output, ToolOutput, ToolResult
 from .outcome import shell_exit
 
 
@@ -57,16 +56,24 @@ def truncate(text: str, context: Any, *, cut: bool = False) -> str:
     return cap_text(f"{text}{marker}" if cut else text, budget, marker)
 
 
-class _SpilledResult(str):
-    """A preview with a recovery notice retained through downstream caps."""
+def cap_for_model(text: str, context: Any) -> str | ToolOutput:
+    """``text`` within TOOL_RESULT_MAX (`truncate`); cut, it comes back as a
+    `ToolOutput` whose ``whole`` the operator sees."""
+    model = truncate(text, context)
+    return text if model == text else ToolOutput(model, text)
 
-    def __new__(cls, text: str, restart_notice: str):
+
+class _SpilledResult(str):
+    """A preview of the text in ``path``, with a recovery notice retained
+    through downstream caps."""
+
+    def __new__(cls, text: str, restart_notice: str, path: Path):
         value = super().__new__(cls, text)
-        value.restart_notice = restart_notice
+        value.restart_notice, value.path = restart_notice, path
         return value
 
-    def __getnewargs__(self) -> tuple[str, str]:
-        return str(self), self.restart_notice
+    def __getnewargs__(self) -> tuple[str, str, Path]:
+        return str(self), self.restart_notice, self.path
 
 
 class _SpilledOutput(_SpilledResult, Output):
@@ -78,6 +85,17 @@ def is_spilled(result: Any) -> bool:
     return isinstance(result, _SpilledResult)
 
 
+def _spill_name(data: bytes) -> str:
+    return f"result-{hashlib.sha256(data).hexdigest()[:16]}.txt"
+
+
+def spilled_to(result: Any, text: str) -> Path | None:
+    """The file that holds ``text``, when ``result`` is the preview of it."""
+    if not is_spilled(result) or result.path.name != _spill_name(text.encode("utf-8", "replace")):
+        return None
+    return result.path
+
+
 def cap_result_text(result: str, budget: int, marker: str) -> str:
     """``result`` cut to ``budget`` bytes, ending in ``marker`` when cut. A
     spilled preview keeps its recovery notice in place of the marker."""
@@ -87,10 +105,10 @@ def cap_result_text(result: str, budget: int, marker: str) -> str:
     notice = result.restart_notice
     # Recovery pointers take precedence over a text allowance too small to name them.
     if byte_size(notice) > budget:
-        return type(result)(notice, notice)
+        return type(result)(notice, notice, result.path)
     head = byte_prefix(result, max(0, budget - byte_size(notice) - 2))
     text = f"{head}\n\n{notice}" if head else notice
-    return type(result)(text, notice)
+    return type(result)(text, notice, result.path)
 
 
 def spill_oversized_result(
@@ -100,18 +118,14 @@ def spill_oversized_result(
     spill_dir: Path | None = None,
     limit_name: str = "TOOL_RESULT_INLINE_MAX",
     force: bool = False,
-    registry: Any = None,
-    preview: Callable[[int], str] | None = None,
 ) -> str:
     """Write an oversized result to disk and return a preview plus the path.
 
     Clipping throws the tail away — the model cannot get it back and often
     does not know it existed. Spilling keeps every byte addressable: the notice
-    names the `read` call that continues at the byte where the preview stops,
-    and, when the text has more than one line, the line-range call too. A
-    single-line payload (JSON, say) is reachable only by byte range. 0 or
-    less disables. A custom preview gets the remaining inline byte budget
-    and uses a recovery notice that points to the start of the full text.
+    names the `offset` a `read` of the file goes on at, the line the preview
+    stops in. A payload that is one line (JSON, say) goes on by bytes, in a
+    shell. 0 or less disables.
     """
     if inline_cap <= 0:
         return result
@@ -122,39 +136,24 @@ def spill_oversized_result(
         return result
     target_dir = spill_dir or paths.tool_results_dir()
     try:
-        digest = hashlib.sha256(data).hexdigest()[:16]
-        path = target_dir / f"result-{digest}.txt"
+        path = target_dir / _spill_name(data)
         if not path.exists():
             # Two parallel calls can spill the same text; neither may see the
             # other's half-written file.
             atomic.write(path, data)
     except OSError:
         return result  # cannot spill -> the byte cap downstream still applies
-    line_count = file_bytes.count_lines(data)
-    multiline = line_count > 1
-
-    available = registry.by_name if registry is not None else {}
-    pi_reader = "pi_read" in available and "read" not in available
+    line_count = data.count(b"\n") + 1
+    multiline = b"\n" in data[:-1]
 
     def spill_notice(next_byte: int, next_line: int) -> str:
-        by_byte = json.dumps({"start_byte": next_byte})
-        if pi_reader:
-            how = f"continue with offset={next_line}" if multiline else f"one line; continue at byte {next_byte}"
-        elif multiline:
-            by_line = json.dumps({"start_line": next_line})
-            how = f'read it on with range {by_byte}, or by line with range {by_line}'
-        else:
-            how = f'read it on with range {by_byte}; it is one line, so only a byte range splits it'
+        how = (f"read it on with offset={next_line}" if multiline else
+               f"it is one line, so read it on in a shell: tail -c +{next_byte + 1} {shlex.quote(str(path))}")
         return (
             f'[result was {total_bytes} bytes, over {limit_name} ({inline_cap}); the full text is at {path} — {how}]'
         )
 
     cls = _SpilledOutput if isinstance(result, Output) else _SpilledResult
-    if preview is not None:
-        notice = spill_notice(0, 1)
-        text = preview(max(0, inline_cap - byte_size(notice) - 2))
-        return cls(f"{notice}\n\n{text}" if text else notice, notice)
-
     # Keep a usable pointer even when the notice alone exceeds the text budget.
     # The budget is sized with the widest offsets the notice can name.
     widest = spill_notice(total_bytes, line_count + 1)
@@ -162,6 +161,6 @@ def spill_oversized_result(
     head = data[:room].decode("utf-8", "ignore")
     shown = byte_size(head)
     # The line the preview stops inside, or the next one when it ends on a break.
-    notice = spill_notice(shown, file_bytes.line_ends(data[:shown]) + 1)
+    notice = spill_notice(shown, data.count(b"\n", 0, shown) + 1)
     text = f"{head}\n\n{notice}" if head else notice
-    return cls(text, spill_notice(0, 1))
+    return cls(text, spill_notice(0, 1), path)

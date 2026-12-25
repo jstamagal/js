@@ -104,7 +104,7 @@ _NATIVE_INTENTS = {
     "fetch": "download url http web",
     "ptyd": "terminal shell interactive process program tui screenshot image screen capture kill stop terminate",
     "kernel": "jupyter notebook python ipython",
-    "patch": "edit file modify replace patch",
+    "edit": "edit file modify replace patch",
     "write": "write file create save overwrite",
     "fs_search": "find files filename glob search directory",
     "task": "spawn agent delegate worker subagent",

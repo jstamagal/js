@@ -7,9 +7,11 @@ import contextlib
 import gc
 import importlib
 import threading
+from collections.abc import Iterator
 
 # About what js and an SDK make before the first request.
 _START_OBJECTS = 200_000
+_MANY = 10_000
 
 
 def start() -> None:
@@ -28,12 +30,30 @@ def start() -> None:
     gc.set_threshold(_START_OBJECTS, *thresholds[1:])
 
 
+@contextlib.contextmanager
+def growing() -> Iterator[None]:
+    """No collection while the block makes objects that stay, a chat's
+    messages: collections start by the number of new objects, and each would
+    look through all of these again. A block that makes more than `_MANY`
+    leaves them, and what else there is then, out of the later ones: garbage
+    in a cycle at that moment stays, so a turn's own work has to be below it."""
+    enabled, before = gc.isenabled(), gc.get_count()[0]
+    gc.disable()
+    try:
+        yield
+    finally:
+        if gc.get_count()[0] - before > _MANY:
+            gc.freeze()
+        if enabled:
+            gc.enable()
+
+
 # What the first prompt, its answer and its first tool call import, the first
 # needed first: a third of a second of work or, on a small machine, ten.
 _FIRST_TURN = (
     "js.attach", "js.skills", "js.conversation", "js.runtime", "js.history_record", "js.model_client", "js.request_params",
     "js.turn_call", "js.turn_stream", "js.turn_surface", "js.turn_budget", "js.tool_calls", "js.tool_errors",
-    "js.stream_transport", "js.stream_protocols", "js.provider_errors", "ai.models.core", "httpcore2",
+    "js.stream_transport", "js.provider_errors", "ai.models.core", "httpcore2",
     "anyio._backends._asyncio",
 )
 _FIRST_TOOL_CALL = (
@@ -41,8 +61,8 @@ _FIRST_TOOL_CALL = (
 )
 _SDK = {
     # The Responses API: js speaks chat completions itself.
-    "openai": ("openai.resources.responses.responses", "openai._response"),
-    "anthropic": ("anthropic.resources.messages.messages",),
+    "openai": ("js.stream_protocols", "openai.resources.responses.responses", "openai._response"),
+    "anthropic": ("js.stream_protocols", "anthropic.resources.messages.messages"),
 }
 
 
@@ -51,7 +71,9 @@ def first_turn(provider_id: str | None, provider_base_url: str | None) -> None:
     and types: Enter would otherwise hold the screen for all of it."""
 
     def run() -> None:
-        from . import routing, tool_display
+        from . import allocator, routing, tool_display
+
+        allocator.set_up()
 
         # A route that does not resolve and a module that does not load are
         # reported by the call that needs them.

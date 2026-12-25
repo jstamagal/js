@@ -12,11 +12,8 @@ from . import imagefit, tool_result_messages, toolkit as T
 from .capped_process import truncation_marker
 from .media import IMAGE_RESULT_PREFIX
 from .text_bytes import byte_size, cap_text, elide, fits, well_formed
-from .toolkit.core import Output, ToolContext, ToolResult
+from .toolkit.core import Output, Page, ToolContext, ToolResult, is_image_marker
 from .toolkit.results import cap_result_text, is_spilled, spill_oversized_result
-
-# What a batch's clipped result was over, as its spill notice names it.
-_BATCH_SHARE = "its share of PARALLEL_RESULTS_MAX"
 
 # Blocks a model sees as media, not text: TOOL_MEDIA_MAX caps them, and the
 # text budgets (TOOL_RESULT_MAX, PARALLEL_RESULTS_MAX) do not count them. An
@@ -238,7 +235,7 @@ def _cap_media(result: ToolResult, media_max: int | None) -> ToolResult:
 
 def _image_marker_stub(result: Any) -> str | None:
     """The text a native read's image marker becomes, or None for any other result."""
-    if not isinstance(result, str) or not result.startswith(IMAGE_RESULT_PREFIX):
+    if not is_image_marker(result):
         return None
     parts = result.split("\t", 3)
     return parts[3] if len(parts) == 4 else ""
@@ -318,8 +315,9 @@ def cap_result(result: Any, cap_bytes: int, inline_cap: int | None = None,
     file first, so what the model loses is only its position in the text, not
     the text. cap_bytes bounds the preview after that; a recovery notice alone
     may exceed it so the full result remains reachable. A ToolResult (an MCP
-    tool's, pi_read's paged text) is not held to inline_cap: past cap_bytes
-    its text is spilled the same way.
+    tool's) is not held to inline_cap: past cap_bytes its text is spilled the
+    same way. A read's `Page` keeps to inline_cap itself and is never spilled:
+    past cap_bytes it is a shorter page.
 
     Original contract below: clip to the byte cap, leaving a visible marker when
     the slice actually shortens it, so a truncated leaf result never looks like
@@ -342,6 +340,8 @@ def cap_result(result: Any, cap_bytes: int, inline_cap: int | None = None,
         return result
     if not isinstance(result, str):
         return result
+    if isinstance(result, Page):
+        return result.within(cap_bytes) if cap_bytes > 0 else result
     if _image_marker_stub(result) is not None:
         return _cap_image_marker(result, _limit(cap_bytes),
                                  _limit(int(getattr(limits, "max_tool_media_bytes", 0) or 0)))
@@ -354,8 +354,7 @@ def cap_result(result: Any, cap_bytes: int, inline_cap: int | None = None,
     if inline_cap is None:
         inline_cap = int(getattr(limits, "max_tool_result_inline_bytes", 0) or 0)
     if inline_cap > 0 and not fits(result, inline_cap):
-        result = spill_oversized_result(result, inline_cap, registry=getattr(context, "tool_registry", None),
-                                        spill_dir=getattr(context, "tool_results_dir", None))
+        result = spill_oversized_result(result, inline_cap, spill_dir=getattr(context, "tool_results_dir", None))
     if cap_bytes > 0:
         result = cap_result_text(result, cap_bytes, f"\n{truncation_marker(cap_bytes, 'TOOL_RESULT_MAX')}")
     return Output(result) if is_content and not isinstance(result, Output) else result
@@ -366,12 +365,14 @@ def _spill_tool_result(result: ToolResult, budget: int, limit_name: str,
     """``result``, whose text is over ``budget`` bytes, with it spilled to a
     tool-results file: a head of the text and the notice naming the file
     in place of its text blocks, its media and js's media notices after them.
+    A head and notice that `cap_result` made already are only shortened.
     Unchanged (same object) when the file cannot be written."""
     kept = [block for block in result.blocks if _media_payload(block) is not None or _is_media_notice(block)]
     text = ToolResult([block for block in result.blocks if block not in kept], is_error=result.is_error).dehydrated()
     room = budget - (_tool_result_content_size(ToolResult(kept, is_error=result.is_error)) + 1 if kept else 0)
+    if is_spilled(earlier := result.blocks[0].get("text")):
+        return replace(result, blocks=[{"type": "text", "text": cap_result_text(earlier, max(1, room), "")}, *kept])
     spilled = spill_oversized_result(text, max(1, room), limit_name=limit_name,
-                                     registry=getattr(context, "tool_registry", None),
                                      spill_dir=getattr(context, "tool_results_dir", None))
     if spilled is text:
         return result
@@ -394,7 +395,8 @@ def _fair_share_ceiling(sizes: list[int], budget: int) -> int:
     return -1
 
 
-def cap_batch_results(results: list[Any], cap_bytes: int, *, context: ToolContext | None = None) -> list[Any]:
+def cap_batch_results(results: list[Any], cap_bytes: int, *, context: ToolContext | None = None,
+                      limit_name: str = "PARALLEL_RESULTS_MAX") -> list[Any]:
     """Clip one turn's batch of tool results down to an aggregate budget.
 
     The per-result cap (max_tool_result_bytes) can't stop N parallel calls from
@@ -402,8 +404,9 @@ def cap_batch_results(results: list[Any], cap_bytes: int, *, context: ToolContex
     gets its own ceiling. Biggest results lose bytes first — a turn of one fat
     result and six small ones only clips the fat one. A clipped text is
     spilled whole to a tool-results file of ``context`` first, so its preview
-    names where the rest is; one already spilled keeps its notice. 0 or less
-    = unlimited.
+    names where the rest is; one already spilled keeps its notice, and a
+    read's `Page` becomes a shorter one. 0 or less = unlimited.
+    ``limit_name`` is what a notice says it was over.
     """
     if cap_bytes <= 0:
         return results
@@ -414,21 +417,22 @@ def cap_batch_results(results: list[Any], cap_bytes: int, *, context: ToolContex
     sizes = [_result_size(r) for r in results]
     if sum(sizes) <= cap_bytes:
         return results
-    marker = f"\n{truncation_marker(cap_bytes, 'PARALLEL_RESULTS_MAX')}"
+    marker, share = f"\n{truncation_marker(cap_bytes, limit_name)}", f"its share of {limit_name}"
     allowance = _fair_share_ceiling(sizes, cap_bytes)
     capped: list[Any] = []
     for result, size in zip(results, sizes, strict=True):
         if size <= allowance:
             capped.append(result)
+        elif isinstance(result, Page):
+            capped.append(result.within(allowance))
         elif isinstance(result, ToolResult):
-            spilled = _spill_tool_result(result, allowance, _BATCH_SHARE, context)
+            spilled = _spill_tool_result(result, allowance, share, context)
             capped.append(spilled if spilled is not result else _dehydrate_capped_result(result, allowance, marker))
         elif _image_marker_stub(result) is not None:
             capped.append(_cap_image_marker(result, allowance, None))
         else:
             if not is_spilled(result):
-                result = spill_oversized_result(result, allowance, limit_name=_BATCH_SHARE,
-                                                registry=getattr(context, "tool_registry", None),
+                result = spill_oversized_result(result, allowance, limit_name=share,
                                                 spill_dir=getattr(context, "tool_results_dir", None))
             text = cap_result_text(result, allowance, marker)
             capped.append(Output(text) if isinstance(result, Output) and not isinstance(text, Output) else text)

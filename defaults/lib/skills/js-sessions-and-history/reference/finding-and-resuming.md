@@ -106,7 +106,7 @@ saved. Resume unavailable.`
 | thing | restored? |
 |---|---|
 | messages | yes: `memory.load_replay_messages` (marks applied). The REPL prints `Resumed: N prior messages.` and redraws the last `RESUME_EXCHANGES` (3) exchanges |
-| **model** | **the last stamp**, not the start model: the newest of an assistant `stamp`, a `/model` switch, or a start record's model. `--model` beats it; naming the stamp's own model keeps the role it ran for, and so its fallbacks. If that provider has no login: `No login for P/M, the model this session last ran on. Continuing on X.` agent.yaml `model:` applies to fresh sessions, and to a chat another agent takes over (`--agent OTHER`, `/agent OTHER`); one the old agent brought goes with it |
+| **model** | **the last stamp**, not the start model: the newest of an assistant `stamp`, a `/model` switch, or a start record's model. `--model` beats it; naming the stamp's own model keeps the role it ran for, and so its fallbacks. If that provider has no login: `No login for P/M, the model this session last ran on. Continuing on X.` agent.yaml `model:` applies to fresh sessions only, also when another agent takes the chat over (`--agent OTHER`, `/agent OTHER`); one with nothing in it yet counts as fresh |
 | reasoning effort | yes, from the stamp, unless `-r` is given |
 | system prompt | the recorded `system:` mark, byte for byte (keeps the provider's prompt cache valid). Changed prompt files on disk add one `prompt-changed` reminder and the notice `Agent prompt changed on disk. Session keeps the one it started with.` `--system-prompt*`, `--you-are`, `--append-system-prompt` and `--chat` replace it; an agent that takes the chat over brings its own |
 | agent | yes: the last one the file names (a start record or an `agent:` mark), unless `--agent` names another, whose chat it then is for good. One that is gone: the default agent takes the chat, and `No such agent: X, which this session was with. Continuing with Y.` says so |
@@ -202,7 +202,7 @@ line starting with SESSION_STATUS_MARK 📌>`, else its last line.
 
 Keys: `↑/k ↓/j PgUp PgDn Home/g End/G`; **Enter** resume; `s` sort; `v` flat / by dir / by
 agent; `/` search; `b` messages; `i` info; `a` hidden kinds; Esc clears the query
-or closes; `q` closes. In the messages screen **Enter branches** at the
+or closes; `q` closes, Ctrl-C or Ctrl-D twice too. In the messages screen **Enter branches** at the
 highlighted message and `r` resumes at the end. Choosing a session from inside the
 REPL re-execs js on it (`Switching to session NAME in DIR`).
 
@@ -213,6 +213,7 @@ REPL re-execs js on it (`Switching to session NAME in DIR`).
 | `/session [query]` | the picker (refused while a turn runs) |
 | `/name [title]` | append a `title` record; bare prints it |
 | `/new` | leave this chat whole, claim a new chat of the same kind, re-exec into it |
+| `/rewind [N \| tool]` | move this chat back to before the user's Nth-last message, or before the last step's tool calls; one `rollback_to:` mark |
 | `/compact [-m model] [focus]` | compact now (see `compaction-and-context.md`) |
 | `/stats` | this run's summary box (also printed when the REPL ends); usage totals by kind and model; message count |
 | `/copy [N]` | Nth last answer to the clipboard (`COPY_COMMAND`, `wl-copy`, `xclip`, OSC 52) |
@@ -223,8 +224,8 @@ REPL re-execs js on it (`Switching to session NAME in DIR`).
 ## Prompt history
 
 `HISTORY_FILE` (unset → `var/sessions/history.jsonl`), one line per REPL prompt:
-`{"ts","cwd","session","agent","text"}`, pastes expanded. `-p` prompts are not
-stored. `HISTORY_SIZE` (10000) entries are loaded; `HISTORY_ORDER` `last` (newest
+`{"ts","cwd","session","agent","text"}`, pastes expanded. `-p` prompts and
+commands with a secret in them are not stored. `HISTORY_SIZE` (10000) entries are loaded; `HISTORY_ORDER` `last` (newest
 first) or `cwd` (this directory first). Ctrl-R searches them.
 
 ## Branches, and "diverged"
@@ -241,5 +242,7 @@ What exists:
   raises `[Errno 116] session changed; reload before saving: '<path>'`; the REPL
   reloads from disk and drops its in-memory turn.
 - **Live list ≠ file**: healed silently with `rollback_to:N` + re-append.
+- **File gone or cut short while the chat is open**: the next save writes the
+  missing messages back and says so.
 - **Rotation conflict**: an archive that is not a byte-prefix of the live file;
   `js rotate` leaves both alone.

@@ -9,7 +9,7 @@ import json
 import operator
 import re
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import asdict
 
 from . import (
@@ -238,32 +238,42 @@ def _no_match(term: str, found: list[str], skipped: list[str]) -> int:
 def print_model_list(term: str | None, cfg: Config | None) -> int:
     """Print one `provider/model` line per model of every saved login and the
     active provider. With a search `term`, only the lines that match it
-    (`search_models`). A provider whose models cannot be listed gets a `#`
-    line on stderr and the rest still print; a search skips it quietly."""
+    (`search_models`), a provider that cannot be listed skipped quietly."""
     if term:
         found, skipped = search_models(term, cfg)
         for line in found:
             print(line)
         return _no_match(term, found, skipped)
-    provider_ids = _listed_provider_ids(None, cfg)
-    if not provider_ids:
+    if not _listed_provider_ids(None, cfg):
         msgs.warn(msgs.NO_LOGINS)
-        return 0
-    for pid in provider_ids:
+    for line in _every_model(cfg, []):
+        print(line)
+    return 0
+
+
+def _every_model(cfg: Config | None, failed: list[Exception]) -> Iterator[str]:
+    """Every line of the whole listing. A provider whose models cannot be
+    listed gets a line on stderr, its error is added to ``failed``, and the
+    rest still come."""
+    for pid in _listed_provider_ids(None, cfg):
         try:
             model_ids = _models_cached_or_live(pid, cfg)
         except Exception as e:  # noqa: BLE001
             msgs.warn(msgs.MODEL_LIST_FAILED, provider=pid, error=f"{type(e).__name__}: {e}")
+            failed.append(e)
             continue
         for model_id in model_ids:
-            print(f"{pid}/{model_id}" if pid else model_id)
-    return 0
+            yield f"{pid}/{model_id}" if pid else model_id
 
 
 def models_json(cfg: Config | None = None) -> dict:
-    """`{"models": [...]}`: the lines `print_model_list` prints."""
-    return {"models": [f"{provider}/{model}" if provider else model for provider in _listed_provider_ids(None, cfg)
-                       for model in _models_cached_or_live(provider, cfg)]}
+    """`{"models": [...]}`: the lines `print_model_list` prints. Raises when
+    no provider can be listed."""
+    failed: list[Exception] = []
+    lines = list(_every_model(cfg, failed))
+    if failed and len(failed) == len(_listed_provider_ids(None, cfg)):
+        raise failed[0]
+    return {"models": lines}
 
 
 def print_json(value: object) -> int:

@@ -91,6 +91,17 @@ def test_stage_subset_of_hunks(repo):
     assert "line15_X" in _git(repo, "diff").stdout
 
 
+def test_a_later_hunk_alone_is_staged_on_its_own_lines(repo):
+    # A file that repeats itself: the hunk also fits ten lines further down.
+    lines = [f"r{i % 10}\n" for i in range(200)]
+    (repo / "f.txt").write_text("".join(lines))
+    _git(repo, "commit", "-qam", "repeats")
+    changed = [*lines[:104], "CHANGED\n", *lines[105:]]
+    (repo / "f.txt").write_text("".join(["new\n"] * 10 + changed))
+    assert commit_helper.main(["stage", "f.txt", "2"]) == 0
+    assert _git(repo, "show", ":f.txt").stdout == "".join(changed)
+
+
 def test_stage_and_survey_work_when_the_operator_forces_git_color(repo, capsys):
     """color.ui=always must not reach the parser.
 
@@ -201,6 +212,10 @@ def test_commit_writes_message_verbatim_keeping_markdown_header(repo):
     )
     msg_file = repo / "MSG.txt"
     msg_file.write_text(message)
+    # The repository's hook finds its files by a glob, as in a commit by hand.
+    hook = repo / ".git" / "hooks" / "pre-commit"
+    hook.write_text("#!/bin/sh\ngit diff --cached --name-only -- '*.txt' | grep -q f.txt\n")
+    hook.chmod(0o755)
 
     assert commit_helper.main(["commit", str(msg_file)]) == 0
 

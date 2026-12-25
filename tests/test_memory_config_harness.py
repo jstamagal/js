@@ -262,6 +262,14 @@ def test_resolve_session_file_resumes_pasted_relative_path_of_existing_session(t
     assert not (sessions_dir / ".local").exists()
 
 
+def test_a_path_that_names_another_projects_chat_opens_that_one():
+    here, other = (paths.sessions_root() / project / "repl-2026-08-30-13-02" / "session.jsonl" for project in ("-here", "-other"))
+    for chat in (here, other):
+        chat.parent.mkdir(parents=True)
+        chat.write_text("history\n", encoding="utf-8")
+    assert resolve_session_file(here.parent.parent, "-other/repl-2026-08-30-13-02") == other
+
+
 def test_a_new_nested_name_is_refused_and_creates_nothing(tmp_path):
     # Tail matching only ever finds; a new chat's name is one directory name.
     sessions_dir = tmp_path / "sessions" / "agent"

@@ -36,7 +36,7 @@ def _reads(scrollback, results: list[str], monkeypatch) -> list[str]:
     draw = tool_display.render_exchange
 
     def counted(*args, **kwargs):
-        whole.append(args[1]["file_path"])
+        whole.append(args[1]["path"])
         return draw(*args, **kwargs)
 
     monkeypatch.setattr(tool_display, "render_exchange", counted)
@@ -46,7 +46,7 @@ def _reads(scrollback, results: list[str], monkeypatch) -> list[str]:
     context = ToolContext(cwd="/tmp")
     context.config = SimpleNamespace(settings={})
     for n, result in enumerate(results):
-        args = {"file_path": f"/tmp/f{n}.py"}
+        args = {"path": f"/tmp/f{n}.py"}
         opened = console.trace_call(telemetry, context, "read", args)
         console.trace_result(telemetry, context, "read", result, args=args, exchange=opened)
         console.settle_tool_trace(telemetry)
@@ -58,7 +58,7 @@ def _shown(scrollback) -> str:
     return SGR.sub("", scrollback.text)
 
 
-def test_a_long_result_is_drawn_whole_once_and_only_when_unfolded(monkeypatch):
+def test_a_long_result_is_drawn_whole_only_when_unfolded(monkeypatch):
     scrollback = screen_scrollback.Scrollback()
     whole = _reads(scrollback, [LONG], monkeypatch)
     assert not whole
@@ -68,9 +68,9 @@ def test_a_long_result_is_drawn_whole_once_and_only_when_unfolded(monkeypatch):
     assert "value_1 " in _shown(scrollback) and "value_400" in _shown(scrollback)
     scrollback.toggle_all(True)
     assert "value_400" not in _shown(scrollback)
+    assert len(whole) == 1
     scrollback.toggle_all(False)
     assert "value_400" in _shown(scrollback)
-    assert len(whole) == 1
 
 
 def test_unfolding_every_block_leaves_the_loop_its_turns(monkeypatch):

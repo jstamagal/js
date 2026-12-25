@@ -287,8 +287,7 @@ fset EXEC_EXITED %C07%G%C exec: $0 exited $1: $2-
 fset EXEC_TIMED_OUT %C07%G%C exec: $0 killed after $1-s.
 fset EXEC_FAILED %C07%G%C exec: $0 did not start: $1-
 fset TURN_INTERRUPTED %C07%G%C Turn interrupted.
-fset TURN_INTERRUPTED_KEPT %C07%G%C Turn interrupted. Partial work kept.
-fset TURN_ABORTED %C07%G%C Turn cancelled before the model answered.
+fset TURN_INTERRUPTED_KEPT %C07%G%C Interrupted · What should js do instead?
 fset SNAPSHOT_FAILED %C07%G%C Worktree snapshot not saved, so this commit run has no backup to go back to: $0-
 fset MODEL_LIST_FAILED %C07%G%C $0: models not listed: $1-
 fset PRESET_NOT_FOUND %C07%G%C --preset $0: no settings.$0.json or jsrc.$0. Looked in $1-.
@@ -311,6 +310,8 @@ fset INSTALL_MODEL_UNROUTED %C07%G%C Default model $0- has no provider to run on
 fset INSTALL_MODEL_UNSET %C07%G%C No default model is set
 fset URLLIB_FALLBACK %C07%G%C aria2c unavailable. $0- falls back to urllib: no segmented transfer, no resume across attempts.
 fset SESSION_RECORDS_SKIPPED %C07%G%C $0: skipped $1 from an incompatible schema version. No migration to $2- yet. History may be incomplete.
+fset SESSION_RECORDS_UNREADABLE %C07%G%C $0: $1- cannot be read. The chat goes on without.
+fset SESSION_WRITTEN_BACK %C07%G%C $0: $1- were gone from the file. js wrote them back; their times and cost are lost.
 fset AGENT_DIR_UNREADABLE %C07%G%C Agent directory $0 not read: $1-. Its agents are left out.
 fset TOOL_ENTRY_UNMATCHED %C07%G%C Tool entry $0 in $1- names no tool; ignored.
 fset DESCRIPTION_PROBLEM %C07%G%C $0-

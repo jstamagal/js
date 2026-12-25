@@ -9,7 +9,7 @@ import httpx2
 import pytest
 from PIL import Image
 
-from js import generate_cli
+from js import generate_cli, usage
 from js.toolkit import generate as generate_tool
 from js.toolkit.core import ToolContext, call_tool
 from js.toolkit.registry import build_default_registry
@@ -86,8 +86,14 @@ def test_a_call_writes_the_file_in_its_directory_and_reports_path_and_cost(tool,
                                          "usage": {"cost_in_usd_ticks": 37756000}})
 
     stub_http(monkeypatch, endpoint)
-    text = call_tool(tool, {"operation": "t2i", "prompt": "owl", "url": "http://grok-imagine-image@paint.test/v1",
-                            "output": "owl.png"}, ToolContext(cwd=tmp_path))
+    chat = tmp_path / "chat" / "session.jsonl"
+    token = usage.start(usage.Meter((chat,)))
+    try:
+        text = call_tool(tool, {"operation": "t2i", "prompt": "owl", "url": "http://grok-imagine-image@paint.test/v1",
+                                "output": "owl.png"}, ToolContext(cwd=tmp_path))
+    finally:
+        usage.stop(token)
+    assert usage.totals(chat).cost == pytest.approx(0.0037756)
     assert str(tmp_path / "owl.png") in text and "0.0037756" in text
     assert [body["prompt"] for body in sent] == ["owl"]
     assert Image.open(tmp_path / "owl.png").format == "PNG"

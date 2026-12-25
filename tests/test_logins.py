@@ -6,6 +6,7 @@ import tomllib
 from dataclasses import replace
 from pathlib import Path
 
+import ai
 import httpx2
 import pytest
 
@@ -124,15 +125,18 @@ def test_key_link_survives_store_edits_and_reports_each_failure_once(tmp_logins_
     assert row["provider_api_key_link"] == link and "provider_api_key" not in row
 
 
-def test_save_login_writes_private_file_mode(tmp_logins_dir):
-    logins.save_login(logins.Login(provider_id="openai", provider_api_key="sk-test"))
-    mode = logins.login_path().stat().st_mode & 0o777
-    assert mode == 0o600
+def test_the_login_store_is_closed_to_others_and_stays_a_link(tmp_logins_dir):
+    logins.save_login(logins.Login(provider_id="box", provider_api_key="old"))
+    link = logins.login_path()
+    assert link.stat().st_mode & 0o777 == 0o600
+    kept = link.rename(tmp_logins_dir / "kept.toml")
+    kept.chmod(0o644)
+    link.symlink_to(kept)
 
-def test_save_login_updates_existing(tmp_logins_dir):
-    logins.save_login(logins.Login(provider_id="x", provider_api_key="old"))
-    logins.save_login(logins.Login(provider_id="x", provider_api_key="new"))
-    assert logins.load_logins()["x"].provider_api_key == "new"
+    logins.save_login(logins.Login(provider_id="box", provider_api_key="new"))
+
+    assert link.is_symlink() and tomllib.loads(kept.read_text())["box"]["provider_api_key"] == "new"
+    assert kept.stat().st_mode & 0o777 == 0o600
 
 
 def test_login_effective_provider_id_round_trip(tmp_logins_dir):
@@ -179,7 +183,7 @@ def test_test_login_uses_effective_provider_id(monkeypatch, tmp_logins_dir):
         captured.update(kwargs)
         return Provider()
 
-    monkeypatch.setattr(logins.ai, "get_provider", fake_get_provider)
+    monkeypatch.setattr("ai.get_provider", fake_get_provider)
     models, _ = logins.test_login_with_metadata(
         logins.Login(
             provider_id="my-proxy",
@@ -210,8 +214,8 @@ def test_test_login_with_metadata_reads_ids_and_limits_from_one_listing(monkeypa
             {"id": "plain-model", "object": "model"},
         ]})
 
-    get_provider = logins.ai.get_provider
-    monkeypatch.setattr(logins.ai, "get_provider", lambda *args, **kwargs: get_provider(
+    get_provider = ai.get_provider
+    monkeypatch.setattr(ai, "get_provider", lambda *args, **kwargs: get_provider(
         *args, **kwargs, client=httpx2.AsyncClient(transport=httpx2.MockTransport(respond))))
 
     models, metadata = logins.test_login_with_metadata(
@@ -293,9 +297,12 @@ def test_model_cache_metadata_parser_prefers_served_limit_over_n_ctx_train(tmp_l
     assert metadata["train-only"].training_context_window == 262144
 
 
-def test_runtime_resolves_server_cached_metadata_before_catalog(monkeypatch, tmp_logins_dir):
+@pytest.mark.parametrize("provider", ["vllm", "a saved login"])
+def test_runtime_resolves_server_cached_metadata_before_catalog(monkeypatch, tmp_logins_dir, provider):
+    logins.save_login(logins.Login(provider_id=provider, shape_provider_id="openai-completions",
+                                   provider_base_url="http://box.test/v1", provider_api_key="k"))
     logins.cache_models(
-        "vllm",
+        provider,
         ["served-model", "train-only"],
         metadata={
             "served-model": logins.ModelCacheMetadata(
@@ -310,9 +317,9 @@ def test_runtime_resolves_server_cached_metadata_before_catalog(monkeypatch, tmp
     monkeypatch.setattr(model_metadata, "context_window", lambda model, _provider: 500000 if model == "train-only" else 999999)
     monkeypatch.setattr(model_metadata, "max_output_tokens", lambda _model, _provider: 1234)
 
-    assert context_window.resolve_context_window("served-model", "vllm") == 32768
-    assert model_metadata.resolve_max_output("served-model", "vllm") == 4096
-    assert context_window.resolve_context_window("train-only", "vllm") == 262144
+    assert context_window.resolve_context_window("served-model", provider) == 32768
+    assert model_metadata.resolve_max_output("served-model", provider) == 4096
+    assert context_window.resolve_context_window("train-only", provider) == 262144
 
 
 def test_runtime_does_not_use_n_ctx_train_as_context_without_fallback(monkeypatch, tmp_logins_dir):

@@ -25,10 +25,10 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from .. import board, jail, paranoid, paths
+from .. import board, jail, paranoid, paths, tool_binaries
 from ..capped_process import descendants, kill_pids, session_members
 from . import fs
-from .core import MESSAGE_CAME, MESSAGE_WAIT_S, Tool, ToolContext
+from .core import MESSAGE_WAIT_S, Tool, ToolContext
 from .descriptions import load_description, load_parameter_description
 from .presentation import Presentation
 from .reads import FOR_MODEL
@@ -53,11 +53,6 @@ _TAKES = {
 }
 # The `view` values of the actions that show the screen, the default first.
 _VIEWS = {"do": ("diff", "full", "none"), "view": ("full", "diff", "scrollback")}
-
-
-def engine_path() -> Path:
-    """Where `just rust-build` puts the engine in this checkout."""
-    return paths.defaults_dir().parent / "rust" / "target" / "release" / ENGINE
 
 
 class EngineError(RuntimeError):
@@ -211,16 +206,16 @@ def _answer(reply: dict[str, Any], context: ToolContext) -> str:
 
 
 def _left(session: str, context: ToolContext) -> str:
-    came = f"{MESSAGE_CAME}\n" if context.stops.message_waits() else ""
+    came = f"{context.stops.message_came}\n" if context.stops.message_waits() else ""
     return f'{came}[{session}] the wait ended early and the program goes on; action="view" shows its screen'
 
 
 def _start(context: ToolContext, session: str, command: str, cwd: str, cols: int, rows: int,
            until: dict | None, timeout_ms: int) -> str:
-    engine = engine_path()
-    if not engine.is_file():
-        return (f"ERROR: the terminal engine is not built: {engine} is missing. Build it with "
-                f"`just install` (or `just rust-build`) in {paths.defaults_dir().parent}.")
+    try:
+        engine = tool_binaries.built(ENGINE)
+    except tool_binaries.NotBuilt as exc:
+        return f"ERROR: {exc}"
     workdir = context.resolve_path(cwd) if cwd else context.cwd.resolve()
     if not workdir.is_dir():
         return f"ERROR: no such directory: {workdir}"
@@ -249,7 +244,7 @@ def _start(context: ToolContext, session: str, command: str, cwd: str, cols: int
     def engine_session() -> _Session:
         with (record / "engine.log").open("ab") as log:
             # Its own session: ^C at js's terminal is not for the engine.
-            process = subprocess.Popen([str(engine)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            process = subprocess.Popen([engine], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                        stderr=log, start_new_session=True)
         return _Session(process, command, workdir, jail.shape(context))
 
@@ -299,7 +294,7 @@ def _screenshot(state: _Session, path: str, context: ToolContext) -> str:
             target.write_bytes(drawn.read_bytes())
         except OSError as exc:
             return f"ERROR: could not write the screenshot: {exc}"
-    return fs.fs_read(file_path=str(target or drawn), context=context)
+    return fs.read(path=str(target or drawn), context=context)
 
 
 def ptyd(
@@ -378,7 +373,8 @@ def ptyd(
         wait = {"until": until_spec, "timeout_ms": wait_ms, "view": view}
         request = {"do": {"actions": actions, **wait}} if actions else {"wait": wait}
         # The engine also takes the pauses, and a gap after each key.
-        wait_ms += sum(200 + int_or_default(step.get("pause_ms"), 0, minimum=0) for step in actions or [])
+        wait_ms += sum(200 * max(1, len(step.get("keys") or [])) + int_or_default(step.get("pause_ms"), 0, minimum=0)
+                       for step in actions or [])
         return _answer(state.ask(request, wait_ms / 1000, context), context)
     except EngineError as exc:
         _drop(session, state, context)

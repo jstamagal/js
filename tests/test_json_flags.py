@@ -94,6 +94,27 @@ def test_logins_json_hides_credentials_when_paranoid_mode_is_on(tmp_logins_dir, 
     ))
 
 
+def test_auth_list_json_hides_credentials_only_when_paranoid_mode_is_on(tmp_logins_dir, monkeypatch, capsys):
+    logins.save_login(logins.Login(
+        provider_id="private-proxy", provider_api_key="key-secret",
+        provider_headers={"Authorization": "Bearer header-secret"},
+    ))
+
+    assert cli.main(["auth", "list", "--json"]) == 0
+    [row] = _stdout_json(capsys)  # a program logs in with it
+    assert (row["provider_api_key"], row["provider_headers"]) == ("key-secret", {"Authorization": "Bearer header-secret"})
+
+    monkeypatch.setenv("JS_PARANOID_MODE", "on")
+    assert cli.main(["auth", "list", "--json"]) == 0
+    rows = _stdout_json(capsys)
+
+    assert rows[0]["provider_id"] == "private-proxy"
+    assert rows[0]["has_api_key"] is True
+    assert all(secret not in json.dumps(rows) for secret in (
+        "key-secret", "header-secret",
+    ))
+
+
 def test_logins_json_shows_a_key_link_not_the_key_it_reads(tmp_logins_dir):
     path = tmp_logins_dir / "keys"
     path.write_text("FOO=sk-real\n")
@@ -147,6 +168,20 @@ def test_models_json_error_path_is_json_and_returns_one(tmp_logins_dir, capsys, 
     assert set(payload) == {"error"}
     assert isinstance(payload["error"], str)
     assert payload["error"]
+
+
+def test_models_json_lists_the_rest_when_one_provider_is_down(tmp_logins_dir, capsys, monkeypatch):
+    logins.save_login(logins.Login(provider_id="deepseek", provider_api_key="sk-test"))
+    logins.save_login(logins.Login(provider_id="opencode-go", provider_api_key="sk"))
+    logins.cache_models("opencode-go", ["b"])
+
+    def unreachable(login):
+        raise ConnectionError("down")
+
+    monkeypatch.setattr(logins, "test_login_with_metadata", unreachable)
+
+    assert cli.main(["--list-models", "--json"]) == 0
+    assert _stdout_json(capsys) == {"models": ["opencode-go/b"]}
 
 
 def test_models_json_no_arg_uses_config_provider(monkeypatch, tmp_logins_dir, capsys):

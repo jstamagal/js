@@ -138,19 +138,18 @@ class _Models:
     cached model lists, for the provider the run is configured with."""
 
     def __init__(self, provider: str | None, settings: dict | None = None) -> None:
-        self.provider = provider
+        # Without PROVIDER it is where the run's own model leads, not a server somebody named.
+        self.here = routing.Ask(routing.CONFIG if (settings or {}).get("PROVIDER") else routing.RESUME, provider_id=provider)
         self.roles = model_roles.table(settings)
         self.cache = logins.load_model_cache()
 
     def check(self, model: str) -> tuple[Problem | None, str | None]:
         if model_roles.is_role(model, self.roles):
             # `js --verify` names the role's own entries that nothing runs.
-            pick = routing.resolve([routing.Ask(routing.CONFIG, provider_id=self.provider, roles=self.roles),
-                                    routing.Ask("agent", model=model)]).pick
+            pick = routing.resolve([self.here, routing.Ask("agent", model=model, roles=self.roles)]).pick
             return None, None if pick is None or pick.entry else pick.refusal().words()
         try:
-            route = routing.resolve(
-                [routing.Ask(routing.CONFIG, provider_id=self.provider), routing.Ask("agent", model=model, strict=True)])
+            route = routing.resolve([self.here, routing.Ask("agent", model=model, strict=True)])
             if route.unread and not route.model:
                 return None, route.pick.refusal().words()
             routing.require(route)

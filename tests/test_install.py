@@ -199,3 +199,13 @@ def test_install_yes_saves_keys_from_the_environment_and_asks_nothing(monkeypatc
     assert dotenv.parse(saved) == {"SERPER_API_KEY": "sp-1"}
     assert saved.count("SERPER_API_KEY") == 1
     assert stat.S_IMODE(paths.global_env_file().stat().st_mode) == 0o600
+
+
+def test_a_home_js_cannot_read_does_not_stop_the_install(capsys):
+    paths.global_env_file().mkdir(parents=True)  # unreadable to root too
+    _write_jsrc("fset THEME nosuch\n")
+
+    assert install.main([], environ={"JS_INSTALL_YES": "1", "SERPER_API_KEY": "sp-1"}) == 0
+
+    out = capsys.readouterr().out
+    assert str(paths.global_env_file()) in out and "nosuch" in out

@@ -6,7 +6,9 @@ with what it would fetch from the internet sent to the bench's stand-ins.
 - the search tools' hosts (serper, context7) go to the stand-in
   web service at ``JSMARK_HTTP_PORT``, the request otherwise unchanged;
 - the models.dev catalog (``--refresh-model-catalog``) is read from
-  ``JSMARK_MODELS_DEV`` instead of https://models.dev/api.json.
+  ``JSMARK_MODELS_DEV`` instead of https://models.dev/api.json;
+- a js that replaces itself with another (``/session`` picks a chat) starts
+  this way again, or it would go on without the stand-ins.
 
 Nothing is imported ahead of js: the search redirect wraps
 ``urllib.request.urlopen`` (which those tools look up when they call), and
@@ -76,10 +78,22 @@ class _CatalogURL(importlib.abc.MetaPathFinder):
         return spec
 
 
+def _stay() -> None:
+    real = os.execv
+
+    def execv(path, argv):
+        real(path, ["jsmark.launch" if argv[n - 1:n] == ["-m"] and word == "js" else word for n, word in enumerate(argv)])
+
+    os.execv = execv
+
+
 def main() -> int:
+    _stay()
     if os.environ.get("JSMARK_HTTP_PORT"):
         _redirect_search(os.environ["JSMARK_HTTP_PORT"])
     if os.environ.get("JSMARK_MODELS_DEV"):
+        import js  # noqa: F401 - its own finder goes in first, and takes the module when it stands ahead
+
         sys.meta_path.insert(0, _CatalogURL(os.environ["JSMARK_MODELS_DEV"]))
     sys.argv[0] = "js"
     from js.entry import main as js_main

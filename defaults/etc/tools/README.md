@@ -57,6 +57,7 @@ libc), `amd64` or `arm64`:
     JS_PY              the Python of the installed js
     TOOL_DIR           NAME/ beside the hook, for files it ships (a skill, a config)
     LIBC ARCH          gnu|musl, amd64|arm64
+    UPDATE             1 under --update, else 0: what is there is left alone
 
 A hook can stand alone (`full/hf.sh` installs the Hugging Face CLI with `uv
 tool`), or follow its `NAME.toml` (`full/sculta.sh` registers the MCP server

@@ -18,7 +18,6 @@ from dataclasses import asdict, dataclass, field, fields, replace
 from pathlib import Path
 from typing import Any
 
-import ai
 import tomli_w
 from ai.providers.openai import errors as openai_errors
 from ai.providers.openai.provider import OpenAICompatibleProvider
@@ -32,6 +31,7 @@ from . import (
     paths,
     providers,
     served_limits,
+    settings_file,
 )
 
 _CONFIG_DIR_OVERRIDE: Path | None = None
@@ -243,15 +243,11 @@ def _ensure_config_dir() -> None:
 
 
 def _write_logins_toml(data: dict[str, dict[str, Any]]) -> None:
-    """Write logins.toml atomically: temp file in the same dir, then rename.
-
-    The old O_TRUNC-in-place write left a window where a crash/Ctrl-C mid-dump
-    truncated the real file; os.replace() is atomic on the same filesystem so
-    readers only ever see the old file or the fully-written new one.
-    """
-    _ensure_config_dir()
+    """Replace logins.toml. It holds keys: a file made by hand is closed to others."""
     path = _logins_path()
-    atomic.write(path, tomli_w.dumps(data).encode("utf-8"), mode=0o600)
+    if path.exists():
+        path.chmod(0o600)
+    settings_file.write_text(path, tomli_w.dumps(data))
 
 
 _STR_FIELDS = (
@@ -357,12 +353,11 @@ def _read_store(*, strict: bool = False) -> _Store:
     raises for the last two instead: rewriting a file that could not be read
     would drop every login in it."""
     global _loaded
-    _loaded = _EMPTY_STORE
     path = _logins_path()
     try:
         ident = _file_ident(path)
         if ident is None:
-            return _loaded
+            return _EMPTY_STORE
         with path.open("rb") as f:
             tables = tomllib.load(f)
     except (OSError, ValueError) as exc:
@@ -370,9 +365,10 @@ def _read_store(*, strict: bool = False) -> _Store:
             raise LoginsCorruptError(
                 msgs.LOGIN_STORE_EXISTS_BUT_FAILED_TO_PARSE_AS_TOML.format(path=path, exc=exc)) from exc
         _tell_once(str(path), exc, msgs.LOGINS_UNREADABLE, path=path)
-        return _loaded
-    _loaded = _parse_store(ident, tables)
-    return _loaded
+        return _EMPTY_STORE
+    # Other threads read `_loaded` at any time: it only ever holds a whole read.
+    store = _loaded = _parse_store(ident, tables)
+    return store
 
 
 def _current_store() -> _Store:
@@ -383,7 +379,8 @@ def _current_store() -> _Store:
         ident = None
     if ident is None:
         return _EMPTY_STORE
-    return _loaded if _loaded.ident == ident else _read_store()
+    held = _loaded
+    return held if held.ident == ident else _read_store()
 
 
 def _tell_once(which: str, exc: Exception, message: msgs.Message, **fields: Any) -> None:
@@ -468,34 +465,6 @@ def _save_into(store: _Store, login: Login) -> None:
             model_defaults=previous.model_defaults if login.model_defaults is None else login.model_defaults,
         )
     _write_logins_toml(_with_login(store, login))
-
-
-# What CLIProxyAPI's root route answers (its internal/api/server_routes.go).
-CLIPROXYAPI_ROOT_MESSAGE = "CLI Proxy API Server"
-
-
-def cliproxyapi_problem(base_url: str | None) -> str:
-    """"" when ``base_url`` (server root, or its /v1) is a CLIProxyAPI server,
-    by what its root GET / answers; else one line saying it is not and why."""
-    import urllib.request
-
-    root = (base_url or "").strip().rstrip("/").removesuffix("/v1")
-    if not root:
-        return "the login has no base URL, so it is not a CLIProxyAPI endpoint"
-    try:
-        with urllib.request.urlopen(root + "/", timeout=10) as resp:
-            answer = json.loads(resp.read())
-    except Exception as exc:  # noqa: BLE001 - whatever failed, it was not shown to be CLIProxyAPI
-        return f"{root} is not a CLIProxyAPI endpoint (GET / failed: {type(exc).__name__}: {exc})"
-    if not isinstance(answer, dict) or answer.get("message") != CLIPROXYAPI_ROOT_MESSAGE:
-        return f"{root} is not a CLIProxyAPI endpoint (GET / does not answer {CLIPROXYAPI_ROOT_MESSAGE!r})"
-    return ""
-
-
-def cpa_problem(login: Login) -> str:
-    """Why a login named cpa is not CLIProxyAPI; "" when it is, and for
-    every other login. It is saved all the same, with a warning."""
-    return cliproxyapi_problem(login.provider_base_url) if login.provider_id == "cpa" else ""
 
 
 def update_login(provider_id: str, update: Callable[[Login], Login]) -> Login | None:
@@ -670,9 +639,7 @@ def _write_model_cache_records(records: dict[str, dict[str, Any]]) -> None:
 
 
 def _write_raw_model_cache(payload: dict[str, Any]) -> None:
-    _ensure_config_dir()
-    path = _cache_path()
-    atomic.write(path, json.dumps(payload, indent=2).encode("utf-8"), mode=0o600)
+    atomic.write(_cache_path(), json.dumps(payload, indent=2).encode("utf-8"), mode=0o600)
 
 
 def load_model_cache() -> dict[str, list[str]]:
@@ -721,18 +688,19 @@ async def fetch_models_with_metadata(login: Login) -> tuple[list[str], dict[str,
     # The shape selects a protocol for a new login. The login's own provider
     # determines which environment credentials the endpoint can use.
     api_key = providers.sdk_api_key(sdk, provider_def, login.provider_api_key)
-    provider = ai.get_provider(
-        sdk,
-        base_url=login.provider_base_url,
-        api_key=api_key,
-        headers=login.provider_headers or None,
-    )
+    provider = providers.sdk_provider(
+        sdk, base_url=login.provider_base_url, api_key=api_key, headers=login.provider_headers or None)
     metadata: dict[str, ModelCacheMetadata] = {}
     # No client-side allowlist: the live API list is the source of truth, so the
     # login picker shows exactly what the endpoint serves (e.g. opencode-go's
     # glm-5.2) instead of a curated tuple that goes stale the moment a model ships.
     try:
         omissions = providers.sdk_keyless_headers(sdk, login.provider_headers) if api_key == "" else None
+        client = getattr(provider, "sdk_client", None)
+        if (http := getattr(client, "_client", None)) is not None:
+            from . import stream_transport
+
+            http.event_hooks["request"].append(stream_transport.stay_home(client.base_url))
         if isinstance(provider, OpenAICompatibleProvider):
             from openai import OpenAIError
 
@@ -742,9 +710,16 @@ async def fetch_models_with_metadata(login: Login) -> tuple[list[str], dict[str,
                 raise openai_errors.map_error(exc, provider=provider.name) from exc
             model_ids = sorted(str(model.id) for model in page.data)
             metadata = metadata_from_openai_models_payload(page.to_dict(warnings=False))
-        elif omissions:
-            page = await provider.sdk_client.models.list(extra_headers=omissions)
-            model_ids = sorted(str(model.id) for model in page.data)
+        elif sdk == "anthropic":
+            from ai.providers.anthropic import errors as anthropic_errors
+            from anthropic import AnthropicError
+
+            try:
+                # The listing comes in pages: `provider.list_models` reads only the first.
+                listed = provider.sdk_client.models.list(extra_headers=omissions)
+                model_ids = sorted([str(model.id) async for model in listed])
+            except AnthropicError as exc:
+                raise anthropic_errors.map_error(exc, provider=provider.name) from exc
         else:
             model_ids = await provider.list_models()
     finally:

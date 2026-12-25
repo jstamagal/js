@@ -50,32 +50,38 @@ _METADATA_KIND = session_store.START_KIND
 _METADATA_VERSION = 3
 _TITLE_KIND = "title"
 _MODEL_SWITCH_KIND = "model_switch"
+# How often a held chat without a known holder is looked at again: one that
+# only looks whether the chat is in use holds it for a moment, and Android
+# tells no holder at all.
+_LOOKS = 10
+_LOOK_SECONDS = 0.02
 
 
 def acquire_session(session_file: Path) -> oslock.ChatHold:
     """Record one open of *session_file*: hold its chat's directory shared
     until the hold is released. A process that holds the chat alone
     (a rotation, a worker) is waited for, said once on stderr; the chat's
-    rotated files are put back once it is held."""
+    rotated files are put back once it is held. A chat another js runs is
+    refused, `SystemExit` 2: a second one would run its turns and subagents
+    beside the first's and fail when it saves."""
     session_file = Path(session_file).resolve(strict=False)
     chat = session_store.chat_of(session_file)
     chat.mkdir(parents=True, exist_ok=True)
-    try:
-        hold = oslock.ChatHold(chat, wait=False)
-    except oslock.Busy:
-        msgs.warn(msgs.SESSION_WAITING, path=chat)
-        hold = oslock.ChatHold(chat)
-    # A chat runs in one process: a second one would run its turns and
-    # subagents beside the first's and fail when it saves. A run that finds
-    # the chat held when it starts runs read-only instead (`open_read_only`);
-    # this is one whose chat was taken after that.
-    others = oslock.holders(chat)
-    if others:
-        hold.release()
-        msgs.warn(msgs.CHAT_OPEN_ELSEWHERE, pid=others[0], path=chat)
-        raise SystemExit(2)
-    session_store.restore_rotated(session_file)
-    return hold
+    for _ in range(_LOOKS):
+        try:
+            hold = oslock.ChatHold(chat, wait=False)
+        except oslock.Busy:
+            msgs.warn(msgs.SESSION_WAITING, path=chat)
+            hold = oslock.ChatHold(chat)
+        if hold.alone():
+            session_store.restore_rotated(session_file)
+            return hold
+        if others := oslock.holders(chat):
+            msgs.warn(msgs.CHAT_OPEN_ELSEWHERE, pid=others[0], path=chat)
+            raise SystemExit(2)
+        time.sleep(_LOOK_SECONDS)
+    msgs.warn(msgs.CHAT_OPEN_SOMEWHERE, path=chat)
+    raise SystemExit(2)
 
 
 def holder(session_file: Path) -> int | None:
@@ -221,14 +227,19 @@ def record_session_start(
         "branched_from": branched_from, "subagent": subagent,
     }
     record |= {key: value for key, value in optional.items() if value is not None}
-    session_store.append_all(session_file, [record, *handover], sync=False)
-    session_text.refresh(session_file, index=None)
+    started = session_store.append_all(session_file, [record, *handover], sync=False)[0]
+    # A chat that has its text gets it anew with the message that follows.
+    if not session_store.text_path(session_file).exists():
+        session_text.refresh(session_file, index=None)
+    title = session_text.current(session_file).last_title
+    session_store.kept[session_store.file_key(str(session_file))] = {
+        _METADATA_KIND: started, **({_TITLE_KIND: title} if title else {})}
 
 
 def append_title(session_file: Path, title: str, *, auto: bool = False) -> None:
     """Pin `title` as the session's name; ``auto``: js wrote it, and may replace it."""
-    session_store.append(session_file, {"kind": _TITLE_KIND, "ts": time.time(), "title": title,
-                                        **({"auto": True} if auto else {})})
+    session_store.kept.setdefault(session_store.file_key(str(session_file)), {})[_TITLE_KIND] = session_store.append(
+        session_file, {"kind": _TITLE_KIND, "ts": time.time(), "title": title, **({"auto": True} if auto else {})})
     # Taken in here: the top bar is drawn again before the thread has read it.
     session_text.title_shown(session_file)
     session_text.refresh_soon(session_file)
@@ -319,7 +330,7 @@ def branch_session(parent_file: Path, message: str, *, cwd: Path | str, agent: s
                    mode: str | None = None) -> Path:
     """A new chat in the parent's project directory, of the parent's kind
     (`repl` for a named or subagent parent), holding the parent's records up
-    to and including the message record whose id is `message`, with its branch
+    to and including the message or mark whose id is `message`, with its branch
     point recorded. The copied records keep their ids, and the images and
     spilled results they name are linked into the branch first
     (`_carry_files`). Usage records are not copied: the branch's usage
@@ -343,7 +354,7 @@ def branch_session(parent_file: Path, message: str, *, cwd: Path | str, agent: s
                     continue
                 kept.append(line if line.endswith("\n") else line + "\n")
                 parts += media.parts_of(record)
-                if record.get("id") == message and session_store.on_path(record) and record.get("kind") != "mark":
+                if record.get("id") == message and session_store.on_path(record):
                     break
             else:
                 raise ValueError(msgs.SESSION_BRANCH_NO_MESSAGE.said(path=parent_file, message=message))

@@ -14,6 +14,8 @@ prompt cache as broken.
 from __future__ import annotations
 
 import asyncio
+import functools
+import operator
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -22,12 +24,16 @@ from typing import Any
 from ai.types.messages import ToolCallPart, ToolResultPart
 
 from . import (
+    cache_keepalive,
     compaction,
     compaction_settings,
     context_window,
     history_record,
+    loading,
+    memory as M,
     messages as msgs,
     microcompact,
+    network_display,
     output,
     snippets,
     stream_transport,
@@ -40,34 +46,76 @@ def last_user_message_index(messages: list[dict]) -> int | None:
     return next((idx for idx in reversed(range(len(messages))) if history_record.opens_turn(messages[idx])), None)
 
 
+def _render_history(system: str, records: list[dict], *, provider_id: str | None, model: str, vision: bool,
+                    tool_aliases: Mapping[str, str]) -> list[Any]:
+    messages = history_record.history_to_ai_messages(system, records, provider_id=provider_id, model_id=model, vision=vision)
+    return [_public_tool_names(message, tool_aliases) for message in messages] if tool_aliases else messages
+
+
+def _public_tool_names(message: Any, tool_aliases: Mapping[str, str]) -> Any:
+    if message.role not in {"assistant", "tool"}:
+        return message
+    parts = []
+    changed = False
+    for part in message.parts:
+        if isinstance(part, (ToolCallPart, ToolResultPart)):
+            public = tool_aliases.get(part.tool_name, part.tool_name)
+            if public != part.tool_name:
+                part = part.model_copy(update={"tool_name": public})
+                changed = True
+        parts.append(part)
+    return message.model_copy(update={"parts": parts}) if changed else message
+
+
 class TurnConvo:
     """``ai`` is the SDK form of ``messages`` for one turn, built when it is
     first asked for. A rewrite of the history replaces ``ai`` with a new list,
     so a request trace holding the old list keeps what was sent before the
-    rewrite."""
+    rewrite. ``before`` is the chat's last request: a history that only adds
+    to its records goes on with its messages."""
 
     def __init__(self, system: str, messages: list[dict], *, provider_id: str | None, model: str,
-                 vision: bool = False, tool_aliases: Mapping[str, str] | None = None):
+                 vision: bool = False, tool_aliases: Mapping[str, str] | None = None,
+                 before: cache_keepalive.CachedRequest | None = None):
         self.system = system
         self.messages = messages
-        self._provider_id = provider_id
-        self._model = model
         self.vision = vision
-        self._tool_aliases = tool_aliases or {}
+        self._render = functools.partial(_render_history, provider_id=provider_id, model=model,
+                                         tool_aliases=tool_aliases or {})
         self.rebuild()
+        self._before = before
 
     def rebuild(self) -> None:
         """Have ``ai`` built again from the history, and trace the next
         request from its first message with the tool schemas."""
         self._ai: history_record.SentMessages | None = None
+        self._before: cache_keepalive.CachedRequest | None = None
         self.sent = 0
         self.schemas = True
 
     @property
     def ai(self) -> history_record.SentMessages:
         if self._ai is None:
-            self._ai = history_record.SentMessages(self._render_history(self.system, self.messages))
+            before, self._before = self._before, None
+            if before is not None and not self._leads(before):
+                before = None
+            with loading.growing():
+                self._ai = history_record.SentMessages(
+                    self._render(self.system, self.messages, vision=self.vision) if before is None else
+                    [*before.messages, *self.render(self.messages[len(before.history):])])
+            if before is not None:
+                self._ai.take_written(before.sent, len(before.messages))
         return self._ai
+
+    def _leads(self, before: cache_keepalive.CachedRequest) -> bool:
+        """Whether this convo's messages are those of ``before`` and more."""
+        history, first = before.history, before.messages[0]
+        added = self.messages[len(history):]
+        return (len(history) <= len(self.messages) and not any(map(operator.is_not, history, self.messages))
+                # The media of a batch follow all of its results.
+                and not (added and added[0].get("role") == "tool")
+                and before.render.keywords == self.render.keywords
+                and (first.text if first.role == "system" else "") == self.system)
 
     async def build(self) -> None:
         """Build ``ai``, that of a long chat beside the loop: 500 messages
@@ -89,32 +137,12 @@ class TurnConvo:
             self._ai.extend(self.render(list(records)))
         self.messages.extend(records)
 
-    def render(self, records: list[dict]) -> list[Any]:
-        """The SDK messages ``records`` add after this convo's system prompt,
-        as `append` would build them."""
-        return self._render_history("", records)
-
-    def _render_history(self, system: str, records: list[dict]) -> list[Any]:
-        messages = history_record.history_to_ai_messages(
-            system, records, provider_id=self._provider_id, model_id=self._model, vision=self.vision,
-        )
-        if not self._tool_aliases:
-            return messages
-        return [self._public_tool_names(message) for message in messages]
-
-    def _public_tool_names(self, message: Any) -> Any:
-        if message.role not in {"assistant", "tool"}:
-            return message
-        parts = []
-        changed = False
-        for part in message.parts:
-            if isinstance(part, (ToolCallPart, ToolResultPart)):
-                public = self._tool_aliases.get(part.tool_name, part.tool_name)
-                if public != part.tool_name:
-                    part = part.model_copy(update={"tool_name": public})
-                    changed = True
-            parts.append(part)
-        return message.model_copy(update={"parts": parts}) if changed else message
+    @property
+    def render(self) -> Callable[[list[dict]], list[Any]]:
+        """What makes the SDK messages records add after this convo's system
+        prompt, as `append` would. It holds nothing of the convo: the last
+        request keeps it until the next one."""
+        return functools.partial(self._render, "", vision=self.vision)
 
     def traced(self) -> None:
         """The request trace has now shown every message and the schemas."""
@@ -129,7 +157,7 @@ class _Check:
     phase: str
     force: bool
     trigger: dict
-    # How far the request was over the input limit, and its history then.
+    # How far a request with this history is over the input limit.
     excess: int
     history: list[dict]
     changed: bool = False
@@ -276,7 +304,7 @@ class TurnBudget:
                 emit=compaction.printing(warn=self._warn),
             )
         except OSError as exc:
-            self._warn(msgs.COMPACTION_FAILED, error=f"{type(exc).__name__}: {exc}")
+            self._warn(msgs.COMPACTION_FAILED, error=network_display.error_text(exc))
             self._telemetry.event("context_clear_failed", phase="overflow_recovery",
                                   error=f"{type(exc).__name__}: {exc}")
             return False
@@ -293,8 +321,15 @@ class TurnBudget:
         compaction.history_rewritten(self._context)
 
     def _over_budget(self, check: _Check) -> bool:
-        """Whether the history as it is now is still over the input limit."""
-        return check.excess > self._tokens.estimate(check.history) - self._tokens.estimate(self._convo.messages)
+        """Whether the history as it is now is still over the input limit;
+        ``check`` then holds what it is over and that history."""
+        before, now = check.history, self._convo.messages
+        if len(before) == len(now):
+            changed = M.replaced(before, now)
+            before, now = [old for old, _ in changed], [new for _, new in changed]
+        check.excess -= self._tokens.estimate(before) - self._tokens.estimate(now)
+        check.history = list(self._convo.messages)
+        return check.excess > 0
 
     def _clear(self, check: _Check) -> bool:
         """Clear old tool-result bodies; True when that brought the request
@@ -313,7 +348,7 @@ class TurnBudget:
             raise
         except Exception as exc:  # noqa: BLE001 - an optional step never kills the turn
             messages[:] = before  # microcompact edits in place; keep memory and disk alike
-            self._warn(msgs.COMPACTION_FAILED, error=f"{type(exc).__name__}: {exc}")
+            self._warn(msgs.COMPACTION_FAILED, error=network_display.error_text(exc))
             self._telemetry.event("context_clear_failed", phase=check.phase,
                                   error=f"{type(exc).__name__}: {exc}")
             return False
@@ -342,7 +377,7 @@ class TurnBudget:
         except snippets.SnippetError:
             raise
         except Exception as exc:  # noqa: BLE001
-            self._warn(msgs.COMPACTION_FAILED, error=f"{type(exc).__name__}: {exc}")
+            self._warn(msgs.COMPACTION_FAILED, error=network_display.error_text(exc))
             self._telemetry.event("context_compaction_failed", phase=check.phase,
                                   error=f"{type(exc).__name__}: {exc}")
             if (paused := compaction.record_auto_failure(cfg, context)) is not None:

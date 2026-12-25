@@ -61,22 +61,31 @@ def _cmd_cd(arg: str, state: ReplState, cfg: Config) -> str | None:
     return None
 
 
+_JAIL_USAGE = "/jail add <path>[:ro|:rw] | drop <path>"
+
+
+def _bind(arg: str) -> _jail.Bind:
+    """The path, and its access, that `/jail add` and `/jail drop` name; a
+    relative one from the working directory. Raises ValueError."""
+    spec = arg.strip()
+    if spec and not spec.startswith(("/", "~")):
+        spec = str(runtime.T.STOCK_CONTEXT.cwd / spec)
+    return _jail.parse_bind(spec)
+
+
 def _jail_add(arg: str, state: ReplState, cfg: Config) -> str | None:
     jail = _jail.active()
     if jail is None:
         return msgs.NO_JAIL.said(verb="jail add")
-    spec = arg.strip()
-    if spec and not spec.startswith(("/", "~")):
-        spec = str(runtime.T.STOCK_CONTEXT.cwd / spec)
     try:
-        bind = _jail.parse_bind(spec)
+        bind = _bind(arg)
     except ValueError as exc:
         return msgs.ADD_BAD.said(error=exc)
     if not bind.path.exists():
         return msgs.ADD_MISSING.said(path=bind.path)
     if jail.hidden_test(settings.knob(state.settings, "JAIL_HIDE"))(_jail.real_path(bind.path)):
         return msgs.ADD_HIDDEN.said(path=bind.path)
-    jail.add(bind)
+    bind = jail.add(bind)
     state.pending_notes.append(snippets.render("jail-path-added", PATH=bind.path, ACCESS=_access(bind)))
     _record_workspace(cfg)
     msgs.say(msgs.ADD_DONE, path=bind.path, access=_access(bind))
@@ -87,14 +96,16 @@ def _jail_drop(arg: str, state: ReplState, cfg: Config) -> str | None:
     jail = _jail.active()
     if jail is None:
         return msgs.NO_JAIL.said(verb="jail drop")
-    raw = arg.strip()
-    path = Path(os.path.abspath(runtime.T.STOCK_CONTEXT.cwd / os.path.expanduser(raw)))
+    try:
+        path = _bind(arg).path
+    except ValueError:
+        return msgs.USAGE.said(usage=_JAIL_USAGE)
     if path.resolve() == jail.root:
         return msgs.DROP_ROOT.said(path=path)
-    dropped = next((bind for bind in jail.added if bind.path == path), None)
+    dropped = next((bind for bind in jail.added if bind.path in (path, _jail.real_path(path))), None)
     if dropped is None:
         return msgs.DROP_UNKNOWN.said(path=path)
-    jail.drop(path)
+    jail.drop(dropped.path)
     if not jail.bound(runtime.T.STOCK_CONTEXT.cwd, settings.knob(state.settings, "JAIL_BIND")):
         jail.add(dropped)
         return msgs.DROP_CWD.said(path=path)
@@ -111,7 +122,7 @@ def _cmd_jail(arg: str, state: ReplState, cfg: Config) -> str | None:
     if verb == "add":
         return _jail_add(rest, state, cfg)
     if verb != "drop":
-        return msgs.USAGE.said(usage="/jail add <path>[:ro|:rw] | drop <path>")
+        return msgs.USAGE.said(usage=_JAIL_USAGE)
     sup = supervisor.get_current()
     if sup is not None and sup.turn_active():
         return msgs.TURN_RUNNING.said(command="/jail drop")
@@ -133,7 +144,9 @@ def restore_workspace(cfg: Config) -> None:
             except ValueError:
                 continue
             if bind.path.exists():
-                jail.add(bind)
+                # Not by `add`, which takes a link in DIR for the operator's.
+                jail.drop(bind.path)
+                jail.added.append(bind)
     cwd = Path(str(mark.get("cwd") or ""))
     setting = settings.knob(getattr(cfg, "settings", None), "JAIL_BIND")
     if cwd.is_absolute() and cwd.is_dir() and (jail is None or jail.bound(cwd, setting)):

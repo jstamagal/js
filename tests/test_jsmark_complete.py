@@ -53,14 +53,14 @@ def test_tool_mark_names_a_tool_with_no_test(found):
 def test_tool_mark_names_a_parameter_no_case_gives(found):
     listing = copy.deepcopy(found["tool"]["listing"])
     for case in listing["cases"]:
-        case["covers"]["calls"] = [(name, [p for p in params if not (name == "read" and p == "start_byte")],
-                                    {k: v for k, v in values.items() if not (name == "read" and k == "start_byte")})
+        case["covers"]["calls"] = [(name, [p for p in params if not (name == "read" and p == "offset")],
+                                    {k: v for k, v in values.items() if not (name == "read" and k == "offset")})
                                    for name, params, values in case["covers"]["calls"]]
     read = next(t for t in listing["tools"] if t["name"] == "read")
-    if "start_byte" not in read["params"]:
-        pytest.skip("read has no start_byte parameter in this js")
+    if "offset" not in read["params"]:
+        pytest.skip("read has no offset parameter in this js")
     gaps = jsmark_run.gaps("tool", listing)
-    assert any("read" in gap and "start_byte" in gap for gap in gaps)
+    assert any("read" in gap and "offset" in gap for gap in gaps)
 
 
 def test_repl_mark_names_a_command_with_no_case(found):

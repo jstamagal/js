@@ -51,6 +51,23 @@ neither it is an error. Direct
 providers use their default endpoint and official SDK env vars (`OPENAI_API_KEY`,
 `ANTHROPIC_API_KEY`, `DEEPSEEK_API_KEY`, `OPENROUTER_API_KEY`, etc.).
 
+With no `PROVIDER` and no `BASE_URL` set, an `API_KEY` (also `JS_API_KEY` or
+`--extra API_KEY=x`) goes along with the model, whichever `-m`, `JS_MODEL`,
+agent.yaml, a role or `/model` names, in place of that login's key. With one of
+them set, a key goes to the server it was given for and to no other: the
+`PROVIDER` or `BASE_URL` set beside it or in the files below it, or, for
+`/set API_KEY`, the one the chat is on. Naming another server leaves it behind,
+whether a project file, a nearer `.env`, `JS_BASE_URL`, `-u`, `-m`, `/set` or
+`/model` does it. A key set with no server goes to a `-u` URL without one and
+along to the first `/set BASE_URL` of a chat, as does one typed before it. `/save`
+writes a typed key alone: save the server it is for with it.
+
+A saved login's key and headers go to that login's server, whatever the path.
+To send them through a proxy, set `PROVIDER` and `BASE_URL` in one place: one
+file, the environment, the command line or the chat. `OPENAI_API_KEY` and its
+like go to their provider's own address or through such a proxy. Where a key
+stays behind, js sends `ENDPOINT_DEFAULT_KEY` instead.
+
 Provider env overrides (always win over the config files):
 
 | Variable | Effect |
@@ -77,10 +94,12 @@ Provider env overrides (always win over the config files):
   the base URL.
 - Model and key: everything between `://` and the last `@`. The text after the
   last colon is the key when `secret-patterns` (`defaults/etc/secret-patterns`, or
-  `~/.js/etc/secret-patterns`) calls it a secret or it is a UUID; otherwise it
-  stays in the model,
+  `~/.js/etc/secret-patterns`) calls it a secret or it is 32 hex
+  digits, dashed as a UUID or not; otherwise it stays in the model,
   so `:free`, `:27b` and `:Q4_K_M` survive. A key it misses goes in
-  `JS_API_KEY`. No key: `JS_API_KEY`, else `ENDPOINT_DEFAULT_KEY`.
+  `JS_API_KEY`. No key: `JS_API_KEY`, else an `API_KEY` set with no `PROVIDER`
+  or `BASE_URL`, else `ENDPOINT_DEFAULT_KEY`. A `JS_API_KEY` in a `.env` counts
+  as such an `API_KEY`: where a server is set too, it is for that one.
 - No `@`: the model is `JS_MODEL`; with no `JS_MODEL` it is an error.
 - A `[` is an error: the wire goes in the scheme and effort goes in `-r`.
 - `-u` beats `JS_MODEL`, `JS_API_KEY` and `JS_PROVIDER`. In `JS_BASE_URL`, a
@@ -92,9 +111,9 @@ Provider env overrides (always win over the config files):
 - The run line shows `model=`, `key=set` or `key=none`, and `wire=`; never the
   key.
 
-Official SDK env vars (`AI_GATEWAY_API_KEY`, `OPENAI_API_KEY`,
-`OPENAI_BASE_URL`, `ANTHROPIC_API_KEY`) are read by the provider clients
-themselves and do not need to be copied into `API_KEY` or `BASE_URL`.
+Official env vars (`OPENAI_API_KEY`, `OPENAI_BASE_URL`, `ANTHROPIC_API_KEY`)
+are used for their own provider and do not need to be copied into `API_KEY` or
+`BASE_URL`.
 
 ### Login store and REPL model picker
 
@@ -219,14 +238,21 @@ A short name works wherever a model's name does: `-m`, `/model opus`,
 an entry in `MODEL_ROLES`: `"default": "opus"`.
 
 **Which model it takes.** js compares the versions in the names of the plain chat
-model, so `claude-opus-5-6` goes before `claude-opus-5.5` and neither
+model, so `gpt-6.2-sol` goes before `gpt-6-sol` and neither
 `-fast` nor a dated twin is taken while the plain one is there. `SHORT_NAMES` in
 `js/model_roles.py` says what each name covers. The provider your chat runs on
-comes first, then your other logins, and a maker's own API, which bills by the
-token, last. js reads the saved lists that `js --list-models` prints, and asks for one
-it has never read, for 5 seconds at most; `js auth login NAME --all-models` fetches
-a list again when a new model is out. A provider that lists a model called exactly
-`opus` gets that one.
+comes first, then your other logins. A maker's own API (api.anthropic.com,
+api.openai.com) bills by the token, so js goes there only for a name that says so
+(`anthropic/…`), for one you typed for this run (`-m`, `/model`, `/set`), when your
+chat runs there already, or when it is the only login you have, also while your
+other logins cannot be reached. js reads the saved lists that `js --list-models`
+prints, and asks for one it has never read, for 5 seconds at most;
+`js auth login NAME --all-models` fetches a list again when a new model is out.
+A provider that lists a model called exactly `opus` gets that one.
+
+**At a server you named** (`-u`, `BASE_URL` or `PROVIDER`) a short name is no
+short name: with `"BASE_URL": "http://box:8080/v1"` set, `js -m qwen` asks that
+server for `qwen`.
 
 **When it is looked up.** When you ask for it: at the start of a chat, with
 `/model opus`, or when a setting that names it changes. The chat then stays on that
@@ -234,7 +260,7 @@ model, whatever a list gains or your default becomes meanwhile, and so do the
 subagents it starts; only when you log out of its provider does js look again. A
 family in `MODEL_ROLES` (`gpt-luna >= 6`) works the same.
 
-**To pin one**, give a role its name: `"MODEL_ROLES": {"opus": "cpa/claude-opus-5-5"}`.
+**To pin one**, give a role its name: `"MODEL_ROLES": {"opus": "cpa/claude-opus-5-6"}`.
 A role always wins over a short name, and `glm flash`, `glm-flash` and `GLM Flash`
 are one name there too.
 
@@ -284,20 +310,22 @@ that names the role. `routing.resolve` is the one place that reads it.
 the model's name without its version and date: `gpt-6.1-terra` is `gpt-terra`,
 `claude-haiku-4-5-20251001` is `claude-haiku` 4.5. It stands for the newest one
 among the models `js --list-models` prints, read from the cached lists: nothing is
-fetched for it. The login your chat runs on comes first, then your other logins,
-and a maker's own API (api.anthropic.com, api.openai.com), which bills by the
-token, only when your chat runs on it or no other login has the family and the
-chat is on nothing yet. Of one version the fewest `/` in the name goes first,
-`free` routes last, then by name.
+fetched for it. The login your chat runs on comes first, then your other logins.
+A role never goes to a maker's own paid API by itself, by the rule under **Which
+model it takes** above, not even when you typed the role's name. Of one version
+the fewest `/` in the name goes first, `free` routes last, then by name.
 
 **The next entry is used** when the one before has no login here or is on no
 login's list, and when its request fails for good: at once for an error a retry
 cannot cure (no credit, a bad key, no such model), else after the usual retries.
+After a rate limit on a Codex, Antigravity or Claude login the role's entries on
+that login are passed over too. A request that is broken itself goes to no other
+model.
 The turn goes on from where it stood and says so in one line, and the role stays
 on that entry for the rest of the run:
 
 ```text
-*** default: cpa/claude-opus-5-6 failed (Your credit balance is too low); running on cpa/gpt-6.1-terra
+*** cpa/claude-opus-5-6: 400 Your credit balance is too low; going on with cpa/gpt-6.1-terra
 ```
 
 When the last entry fails its error ends the turn, and the next message starts at
@@ -423,7 +451,7 @@ carries the effort as `output_config.effort` (`js/reasoning.py`):
   `thinking: {"type": "adaptive", "display": "summarized"}` with the effort
   snapped to the stops the model serves (no `xhigh` on 4.6). `off` sends
   `thinking: {"type": "disabled"}`; on the models that always think (Fable,
-  Mythos, Claude 5.5 and later) it sends `ANTHROPIC_REQUIRED_EFFORT` (`low`)
+  Mythos, Claude 5.5 and later except Haiku) it sends `ANTHROPIC_REQUIRED_EFFORT` (`low`)
   instead, and the run line shows `low`.
 - Every other model gets the effort word as typed and no `thinking`.
 - `THINKING_BUDGET`, when set beside an effort, makes `thinking`
@@ -566,14 +594,16 @@ Precedence for a turn is:
 4. `JS_*` sampling env vars
 5. flags (`--temperature ...`, `--extra TEMPERATURE=...`), REPL `/set ...`
 
-Every set field is sent; an unset one never is. The fields a wire's SDK takes
+Every set field is sent, but for those Claude refuses; an unset one never is. The fields a wire's SDK takes
 as its own parameters go there, every other one goes in `extra_body` under its
 lower-case name, which puts it at the top of the request body all the same:
 
 - OpenAI chat wires: `temperature`, `top_p`, `presence_penalty` as parameters.
 - Responses wires (`custom_responses`): `temperature`, `top_p`.
 - Anthropic wires: none (the anthropic SDK's stream call takes no sampling
-  parameter), so every field rides `extra_body`.
+  parameter), so every field rides `extra_body`. While the model thinks,
+  `temperature` and `top_k` are left out; Claude 4.7 and later get neither, nor
+  `top_p`, thinking or not.
 
 A server that rejects a field answers with its own error.
 
@@ -712,6 +742,7 @@ pickers (e.g. the Go picker), all printing a single line to stdout:
   key. With `PARANOID_MODE on`, other API keys are nulled and
   provider headers are empty. With it off, other providers'
   credentials remain available for a picker to reconnect.
+  `js auth list --json` prints the same logins the same way.
 - `python -m js --list-models [WORD...] --json` — `{"models": [...]}`, one
   `provider/model` id per model (the exact `--model` value) of every saved
   login and the active provider, cached models when available, else the live

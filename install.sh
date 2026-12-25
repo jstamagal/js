@@ -44,6 +44,8 @@ if [ -n "$here" ] && [ -f "$here/justfile" ] && [ -d "$here/defaults/etc/tools" 
 else
     JS_DIR="${JS_DIR:-$HOME/js}"
 fi
+again="just install"
+[ "$(pwd -P)" = "$here" ] || again="sh $JS_DIR/install.sh"
 TOOLS="$JS_DIR/tools"
 BIN="$TOOLS/bin"
 
@@ -62,12 +64,13 @@ done
 # Piped from curl, stdin is the script; questions go to the terminal instead.
 if [ "$ask" = 1 ] && ! { [ -r /dev/tty ] && (: </dev/tty) 2>/dev/null; }; then ask=0; fi
 
-say() { printf '\033[1m==>\033[0m %s\n' "$*"; }
+say() { printf '%s\n' "$*"; }
 warn() { printf '\033[33m!!\033[0m %s\n' "$*" >&2; }
 die() { printf '\033[31m!!\033[0m %s\n' "$*" >&2; exit 1; }
 have() { command -v "$1" >/dev/null 2>&1; }
 
 mkdir -p "$BIN" "$TOOLS/lib" "$TOOLS/share" "$TOOLS/eget"
+terminal_path="$PATH"
 PATH="$BIN:$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
 export PATH
 
@@ -75,16 +78,42 @@ export PATH
 case "$(uname -m)" in
     x86_64 | amd64) arch=amd64 rarch=x86_64 ;;
     aarch64 | arm64) arch=arm64 rarch=aarch64 ;;
-    *) die "unsupported CPU $(uname -m): js installs on x86_64 and aarch64" ;;
+    *) die "js installs on x86_64 and aarch64 computers only, and this one is $(uname -m)." ;;
 esac
 libc=gnu
 if ls /lib/ld-musl-* >/dev/null 2>&1 || { have ldd && ldd --version 2>&1 | grep -qi musl; }; then libc=musl; fi
-say "linux/$arch, $libc libc; js in $JS_DIR"
+if have flock; then # one install at a time in a checkout
+    exec 8<"$TOOLS"
+    flock -n 8 || { say "Another install of js is running. This one goes on when it is done."; flock 8; }
+fi
+# An install that stops half way says which js runs now.
+launcher="${JS_LAUNCHER:-$HOME/.local/bin/js}"
+current="${JS_RELEASE_ROOT:-$HOME/.local/share/js}/current"
+before="$(readlink "$current" || true)"
+stopped() {
+    [ $? != 0 ] && [ "$do_js" = 1 ] && [ -e "$launcher" ] && [ "$before" = "$(readlink "$current")" ] || return 0
+    if grep -qF -- "--project \"$JS_DIR\"" "$launcher"; then
+        # A launcher from before releases runs the checkout itself. The way back is the last commit here from before them.
+        old="$(git -C "$JS_DIR" reflog --format=%h | while read -r c; do
+            git -C "$JS_DIR" cat-file -e "$c:scripts/prune-releases.py" 2>/dev/null || { echo "$c"; break; }; done)"
+        warn "The install stopped, and js runs from $JS_DIR as it is now. To go on: $again.${old:+ To go back: git -C $JS_DIR reset --keep $old}"
+    else
+        warn "The install stopped, and js is still the one you had. To go on: $again"
+    fi
+}
+trap stopped EXIT
+trap 'exit 130' INT TERM # dash runs no EXIT trap on a signal
+
+if [ "$update" = 1 ]; then say "Updating. This can take a few minutes."
+elif [ ! -f "$TOOLS/env.sh" ]; then say "Installing into $JS_DIR. The first time takes a few minutes."; fi
+# A compiler is there for js's Rust programs, which one source needs once.
+compile=1
+if [ "$update" = 0 ] && [ -x "$JS_DIR/scripts/rust-build.sh" ] && "$JS_DIR/scripts/rust-build.sh" --kept; then compile=0; fi
 
 fetch() { # fetch URL FILE: curl, else wget (a box's curl can be broken)
     have curl || have wget || die "need curl or wget to download $1"
-    if have curl && curl -fsSL --retry 3 -o "$2" "$1" 2>/dev/null; then return 0; fi
-    have wget && wget -q -O "$2" "$1"
+    if have curl && curl -fsSL --connect-timeout 15 --retry 3 -o "$2" "$1" 2>/dev/null; then return 0; fi
+    have wget && wget -q -T 15 -t 3 -O "$2" "$1"
 }
 
 # ── 1. the package manager: git, cc, bash, tar, headers ─────────────────────
@@ -99,25 +128,29 @@ sys_works() { PATH="$sys_path" sh -c "$1" >/dev/null 2>&1; }
 have_cc() { sys_works 'cc --version || gcc --version || clang --version'; }
 need=""
 have git || need="$need git"
-have_cc || need="$need cc"
-sys_works 'ar --version' || need="$need ar"
 have bash || need="$need bash"
 have tar || need="$need tar"
-# Zig, which js-term's build fetches, ships as .tar.xz.
-have xz || need="$need xz"
-# js-term's build (Ghostty's VT core, through Zig) includes <linux/futex.h>.
-[ -e /usr/include/linux/futex.h ] || need="$need kheaders"
-# rustup's musl toolchain links libgcc_s, which Chimera does not ship.
-if [ "$libc" = musl ] && ! ls /lib/libgcc_s.so /usr/lib/libgcc_s.so >/dev/null 2>&1; then need="$need libgcc"; fi
+if [ "$compile" = 1 ]; then
+    have_cc || need="$need cc"
+    sys_works 'ar --version' || need="$need ar"
+    # Zig, which js-term's build fetches, ships as .tar.xz.
+    have xz || need="$need xz"
+    # js-term's build (Ghostty's VT core, through Zig) includes <linux/futex.h>.
+    [ -e /usr/include/linux/futex.h ] || need="$need kheaders"
+    # rustup's musl toolchain links libgcc_s, which Chimera does not ship.
+    if [ "$libc" = musl ] && ! ls /lib/libgcc_s.so /usr/lib/libgcc_s.so >/dev/null 2>&1; then need="$need libgcc"; fi
+    # Chimera: rustup's musl toolchain brings its own crt, which collides with
+    # Chimera's (duplicate _start_c); its own rust is built for its toolchain.
+    if grep -qi chimera /etc/os-release 2>/dev/null && ! have cargo; then need="$need cargo"; fi
+fi
 # Downloads need a working TLS: a minimal image can lack CA certificates, or
 # ship a curl missing its libraries (Slackware's container).
 tls_ok() {
-    curl -fsS -o /dev/null https://github.com 2>/dev/null || wget -q -O /dev/null https://github.com 2>/dev/null
+    curl -fsS --connect-timeout 15 -o /dev/null https://github.com 2>/dev/null || wget -q -T 15 -t 1 -O /dev/null https://github.com 2>/dev/null
 }
+# A box that has js's tools passed this once, and may have nothing to download.
+if [ "$update" = 0 ] && [ -f "$TOOLS/env.sh" ]; then tls_ok() { :; }; fi
 tls_ok || need="$need tls"
-# Chimera: rustup's musl toolchain brings its own crt, which collides with
-# Chimera's (duplicate _start_c); its own rust is built for its toolchain.
-if grep -qi chimera /etc/os-release 2>/dev/null && ! have cargo; then need="$need cargo"; fi
 
 pm_id() {
     for pm in apt-get:apt dnf:dnf yum:dnf zypper:zypper pacman:pacman xbps-install:xbps apk:apk emerge:emerge slackpkg:slackpkg; do
@@ -163,7 +196,7 @@ pkgs() { # the packages that give what $need names, for $pm
             *) out="$out $n" ;;
         esac
     done
-    echo "$out"
+    echo "${out# }"
 }
 pm_run() { # pm_run PACKAGE...: install them with $pm through $pm_s
     s="$pm_s"
@@ -186,32 +219,30 @@ pm_ok() { # whether the package manager may be used; asks for sudo once
     pm_s=none
     if [ "$use_sudo" = 0 ] || [ -z "$pm" ]; then return 1; fi
     if [ "$(id -u)" = 0 ] || [ "$pm" = pkg ]; then pm_s=""; return 0; fi
-    if ! have sudo; then warn "no sudo here; carrying on rootless"; return 1; fi
-    say "using sudo for the package manager ($pm): $*"
-    say "rootless instead? ^C now and run:  $ONELINER --no-sudo"
+    have sudo || return 1
+    say "Installing these packages with $pm through sudo: $*"
+    say "To do without root, press Ctrl-C now and run: $([ -n "$here" ] && echo "$again" || echo "$ONELINER") --no-sudo"
     sleep 1
     if sudo -n true 2>/dev/null || [ "$ask" = 1 ]; then pm_s=sudo; return 0; fi
-    warn "sudo wants a password and nothing can type it; carrying on rootless"
+    warn "sudo wants a password, and there is no terminal to type it in."
     return 1
 }
 
 if [ -n "$need" ]; then
-    if [ "$use_sudo" = 0 ]; then
-        say "rootless (--no-sudo): not using the package manager for:$need"
-    elif pm_ok "$(pkgs)"; then
-        # shellcheck disable=SC2046
-        pm_run $(pkgs) || warn "the package manager failed; carrying on rootless"
+    # shellcheck disable=SC2046
+    if ! { pm_ok "$(pkgs)" && pm_run $(pkgs); }; then
+        warn "These packages are not installed: $(pkgs). If the install fails, install them as root and run it again."
+    else
         # --fresh: a CA package set up before perl (Slackware) left the store empty.
         if have update-ca-certificates; then $pm_s update-ca-certificates --fresh >/dev/null 2>&1 || true; fi
     fi
 fi
-tls_ok || die "https does not work here (no CA certificates, or a broken curl and wget): fix that and rerun"
+tls_ok || die "https://github.com cannot be reached. Check the network, the CA certificates and curl, and run this again."
 
 # ── 2. eget, git, the checkout ──────────────────────────────────────────────
-have tar || die "no tar, and nothing to unpack downloads without it: install tar and rerun"
+have tar || die "Unpacking the downloads needs tar. Install it and run this again."
 eget_works() { "$BIN/eget" --version >/dev/null 2>&1; }
 if ! eget_works; then
-    say "eget -> $BIN"
     tmp="$(mktemp -d)"
     # The fork's release first: static builds. Upstream's link glibc >= 2.34.
     for repo in jstamagal/eget inherelab/eget; do
@@ -223,33 +254,30 @@ if ! eget_works; then
     if ! eget_works; then
         # Neither runs here (musl, old glibc): build it static with a Go that
         # lives only as long as this step.
-        say "eget: no release runs on this $libc; building it with Go (a minute)"
         gover="$(fetch "https://go.dev/VERSION?m=text" /dev/stdout | head -1)"
         fetch "https://go.dev/dl/$gover.linux-$arch.tar.gz" "$tmp/go.tgz"
         tar -xzf "$tmp/go.tgz" -C "$tmp"
         CGO_ENABLED=0 GOBIN="$BIN" GOPATH="$tmp/gopath" GOCACHE="$tmp/cache" GOFLAGS=-modcacherw \
             "$tmp/go/bin/go" install github.com/inherelab/eget/cmd/eget@latest
-        eget_works || die "could not build eget"
+        eget_works || die "eget, which downloads js's tools, does not run here and could not be built."
     fi
     rm -rf "$tmp"
 elif [ "$update" = 1 ]; then
-    eget update --self >/dev/null 2>&1 </dev/null || warn "eget could not update itself"
+    eget update --self >/dev/null 2>&1 </dev/null || warn "eget, which downloads js's tools, could not be updated. To see why: $BIN/eget update --self"
 fi
 EGET_CONFIG_DIR="$TOOLS/eget"
 export EGET_CONFIG_DIR
 
 if ! have git; then
-    [ "$libc" = gnu ] || die "no git, and no rootless git for musl: install git and rerun"
-    say "git from conda-forge through pixi (no root)"
+    [ "$libc" = gnu ] || die "js needs git. Install it as root and run this again."
     PIXI_HOME="$TOOLS/share/pixi"
     export PIXI_HOME
     [ -x "$BIN/pixi" ] || eget install --to "$BIN" --asset "musl,SUF:.tar.gz" prefix-dev/pixi </dev/null >/dev/null
     pixi global install git >/dev/null 2>&1 && ln -sfn "$PIXI_HOME/bin/git" "$BIN/git"
-    have git || die "pixi could not install git: install git and rerun"
+    have git || die "js needs git, and it could not be downloaded. Install it as root and run this again."
 fi
 
 if [ ! -d "$JS_DIR/.git" ]; then
-    say "js: fetching $JS_REPO ($JS_BRANCH) into $JS_DIR"
     # init + fetch, not clone: $JS_DIR already holds tools/, which git ignores.
     git -C "$JS_DIR" init -q
     git -C "$JS_DIR" remote add origin "$JS_REPO"
@@ -258,9 +286,9 @@ if [ ! -d "$JS_DIR/.git" ]; then
     git -C "$JS_DIR" branch -q --set-upstream-to="origin/$JS_BRANCH" 2>/dev/null || true
 elif [ "$update" = 1 ] || [ ! -d "$JS_DIR/defaults/etc/tools" ]; then
     # --update, or a checkout from before the tool list: bring it up to date.
-    git -C "$JS_DIR" pull -q --ff-only || warn "js: git pull did not fast-forward; installing what is checked out"
+    git -C "$JS_DIR" pull -q --ff-only || warn "git pull failed, so the js that is in $JS_DIR now gets installed. To see why: git -C $JS_DIR pull --ff-only"
 fi
-[ -d "$JS_DIR/defaults/etc/tools/base" ] || die "$JS_DIR has no defaults/etc/tools/base: not a js checkout this installer knows"
+[ -d "$JS_DIR/defaults/etc/tools/base" ] || die "$JS_DIR is not a js checkout. Move it away and run this again."
 
 # ── 3. the tool list → eget ─────────────────────────────────────────────────
 [ "$full" = 1 ] && : > "$TOOLS/eget/full"
@@ -312,7 +340,8 @@ for tier in $tiers; do
             if ! fits "$state/$name.toml"; then
                 # No release for this platform: its distro package, if it names one.
                 pk="$(sed -n 's/^#js: pkg //p' "$state/$name.toml")"
-                if [ -n "$pk" ]; then echo "$name $pk" >> "$state/pkgs"; else echo "$name" >> "$state/skipped"; fi
+                if [ -n "$pk" ] && [ "$update" = 0 ] && have "$name"; then echo "$name" >> "$state/names"
+                elif [ -n "$pk" ]; then echo "$name $pk" >> "$state/pkgs"; else echo "$name" >> "$state/skipped"; fi
                 continue
             fi
             { cat "$state/$name.toml"; echo; } >> "$EGET_CONFIG_DIR/eget.toml"
@@ -327,32 +356,41 @@ done
 if [ -s "$state/pkgs" ]; then
     if pm_ok "$(cut -d' ' -f2- "$state/pkgs" | tr '\n' ' ')"; then
         # shellcheck disable=SC2046
-        pm_run $(cut -d' ' -f2- "$state/pkgs") || warn "the package manager failed for: $(cut -d' ' -f2- "$state/pkgs" | tr '\n' ' ')"
+        pm_run $(cut -d' ' -f2- "$state/pkgs") || warn "$pm could not install: $(cut -d' ' -f2- "$state/pkgs" | tr '\n' ' ')"
         cut -d' ' -f1 "$state/pkgs" >> "$state/names"
     else
         cut -d' ' -f1 "$state/pkgs" >> "$state/skipped"
     fi
 fi
 
-say "eget: $(if [ "$update" = 1 ]; then echo updating; else echo installing; fi) the latest $(grep -c '^\[packages\.' "$EGET_CONFIG_DIR/eget.toml") tools ($tiers)"
 if [ "$update" = 1 ]; then
-    eget update --all --batch 0 </dev/null >"$state/eget.log" 2>&1 || { tail -5 "$state/eget.log" >&2; warn "eget update reported failures"; }
+    eget update --all --batch 0 </dev/null >"$state/eget.log" 2>&1 || { tail -5 "$state/eget.log" >&2; warn "Not every tool in $BIN could be updated (see above). To try again: $again --update"; }
+    lacking=--all
+else
+    # Only what eget has not installed yet is asked for: GitHub answers 60 such
+    # requests an hour to one address.
+    lacking="$(sed -n 's/^\[packages\.\(.*\)\]$/\1/p' "$EGET_CONFIG_DIR/eget.toml" | while read -r name; do
+        { [ -x "$BIN/$name" ] && grep -qsF "[installed.$name]" "$EGET_CONFIG_DIR/installed.toml"; } || printf '%s ' "$name"; done)"
 fi
-# install --all also adds what a newer tool list brought; what is there is kept.
-eget install --all --batch 0 --quiet </dev/null >"$state/eget.log" 2>&1 || { grep -i 'error' "$state/eget.log" >&2; warn "eget reported failures (above)"; }
+if [ -n "$lacking" ]; then
+    # shellcheck disable=SC2086
+    eget install --batch 0 --quiet $lacking </dev/null >"$state/eget.log" 2>&1 ||
+        { grep -i 'error' "$state/eget.log" >&2 || tail -5 "$state/eget.log" >&2; warn "Not every tool in $BIN could be downloaded (see above). To try again: $again"; }
+fi
 
 while read -r rel; do
     if [ -e "$TOOLS/$rel" ]; then ln -sfn "$TOOLS/$rel" "$BIN/$(basename "$rel")"; fi
 done < "$state/links"
 if [ -s "$state/sdks" ]; then
-    eget sdk index refresh --all </dev/null >/dev/null 2>&1 || warn "eget could not refresh the SDK indexes"
     while read -r sdk dir exes; do
         first="${exes%% *}"
         if [ "$update" = 1 ] || ! [ -x "$BIN/$first" ]; then
+            [ -n "${indexed:-}" ] || eget sdk index refresh --all </dev/null >/dev/null 2>&1 || warn "The list of Go and Node versions could not be downloaded."
+            indexed=1
             # "already exists" is eget saying the newest is the one installed.
             if ! eget sdk install "$sdk@latest" </dev/null >"$state/sdk.log" 2>&1 &&
                 ! grep -q 'already exists' "$state/sdk.log"; then
-                cat "$state/sdk.log" >&2; warn "$sdk: eget sdk install failed"; continue
+                cat "$state/sdk.log" >&2; warn "$first could not be downloaded (see above). To try again: $again"; continue
             fi
         fi
         newest="$(ls -dt "$TOOLS/share/sdk/$dir"/*/ 2>/dev/null | head -1)"
@@ -375,8 +413,7 @@ if have_cc; then
     for t in cc c++ ar ranlib; do
         if grep -qs "js install.sh: Zig's" "$BIN/$t"; then rm -f "$BIN/$t"; fi
     done
-else
-    say "cc: Zig's clang through uv (no root)"
+elif [ "$compile" = 1 ]; then
     UV_TOOL_BIN_DIR="$BIN" uv tool install --quiet ziglang >/dev/null
     for t in cc c++ ar ranlib; do
         cat > "$BIN/$t" <<EOF
@@ -398,15 +435,14 @@ fi
 if ! have cc && have clang; then ln -sfn "$(command -v clang)" "$BIN/cc"; fi
 if ! have c++ && have clang++; then ln -sfn "$(command -v clang++)" "$BIN/c++"; fi
 
-if ! have cargo; then
-    say "rust (stable) through rustup"
+if [ "$compile" = 1 ] && ! have cargo; then
     tmp="$(mktemp -d)"
     fetch "https://static.rust-lang.org/rustup/dist/$rarch-unknown-linux-$libc/rustup-init" "$tmp/rustup-init"
     chmod 755 "$tmp/rustup-init"
     "$tmp/rustup-init" -y -q --no-modify-path --default-toolchain stable --profile minimal >/dev/null
     rm -rf "$tmp"
 elif [ "$update" = 1 ] && have rustup; then
-    rustup update >/dev/null 2>&1 || warn "rustup update failed"
+    rustup update >/dev/null 2>&1 || warn "Rust could not be updated. To see why: rustup update"
 fi
 
 # ── the shell ───────────────────────────────────────────────────────────────
@@ -432,8 +468,8 @@ for rc in "$HOME/.bashrc" "$HOME/.zshrc" "$HOME/.profile"; do
     [ -f "$rc" ] || : > "$rc"
     grep -qF "$TOOLS/env.sh" "$rc" && continue
     # The first line, ahead of any "stop here when not interactive" guard.
-    { echo "$line"; cat "$rc"; } > "$rc.js-new" && cat "$rc.js-new" > "$rc" && rm -f "$rc.js-new"
-    say "added the js tools line to the top of $rc"
+    { echo "$line"; cat "$rc"; } > "$rc.js-new" && cat "$rc.js-new" > "$rc" && rm -f "$rc.js-new" &&
+        say "Added a line to ~/${rc##*/} so that new terminals find js."
 done
 . "$TOOLS/env.sh"
 
@@ -441,20 +477,22 @@ done
 if [ "$do_js" = 1 ]; then
     cd "$JS_DIR"
     if [ "$ask" = 1 ]; then just release </dev/tty; else JS_INSTALL_YES=1 just release </dev/null; fi
-    JS_PY="$(realpath "${JS_RELEASE_ROOT:-$HOME/.local/share/js}/current")/.venv/bin/python"
+    trap - EXIT
+    JS_PY="$(realpath "$current")/.venv/bin/python"
     export JS_DIR TOOLS BIN JS_HOME JS_PY
     while read -r name hook; do
-        TOOL_DIR="$(dirname "$hook")/$name" LIBC="$libc" ARCH="$arch" \
-            sh "$state/$name.sh" </dev/null || warn "$name: its install hook failed"
+        TOOL_DIR="$(dirname "$hook")/$name" LIBC="$libc" ARCH="$arch" UPDATE="$update" \
+            sh "$state/$name.sh" </dev/null || warn "$name is not set up (see above). To try again: $again"
     done < "$state/hooks"
 fi
 
 # ── Tab completion ──────────────────────────────────────────────────────────
-# Written on every install, by the release just made, from its own options.
+# Written by the release just made, from its own options.
 completions() { # completions SHELL FILE
+    [ "$before" != "$(readlink "$current")" ] || [ ! -f "$2" ] || return 0
     mkdir -p "$(dirname "$2")"
     if "$(dirname "$JS_PY")/js" completions "$1" </dev/null > "$2.js-new"; then mv -f "$2.js-new" "$2"
-    else rm -f "$2.js-new"; warn "could not write js's Tab completion for $1 ($2)"; fi
+    else rm -f "$2.js-new"; warn "Tab does not complete js in $1: $2 could not be written."; fi
 }
 if [ "$do_js" = 1 ]; then
     completions bash "$HOME/.local/share/bash-completion/completions/js"
@@ -463,14 +501,18 @@ if [ "$do_js" = 1 ]; then
 fi
 
 # ── report ──────────────────────────────────────────────────────────────────
-missing=""
-for t in git cc cargo $(cat "$state/names") eget js; do
-    [ "$do_js" = 0 ] && [ "$t" = js ] && continue
-    have "$t" || missing="$missing $t"
-done
-say "$(wc -l < "$state/names" | tr -d ' ') tools in $BIN ($tiers)"
-[ -s "$state/skipped" ] && say "no build for linux/$arch $libc (upstream or here): $(tr '\n' ' ' < "$state/skipped")"
-[ -z "$missing" ] || warn "not installed:$missing (see $state/eget.log)"
-say "new shells have it all on PATH; this one:  . $TOOLS/env.sh"
-say "update everything later:  just install --update   (or: $ONELINER --update)"
-[ -z "$missing" ]
+missing="" wanted="git eget $(cat "$state/names")"
+[ "$compile" = 0 ] || wanted="$wanted cc cargo"
+[ "$do_js" = 0 ] || wanted="$wanted js"
+for t in $wanted; do have "$t" || missing="$missing $t"; done
+if [ "$do_js" = 1 ]; then
+    now="$(readlink "$current")" open=""
+    [ "$(PATH="$terminal_path" command -v js)" = "$launcher" ] || open=" Open a new terminal and type js."
+    if [ "$before" = "$now" ]; then say "js is up to date (${now##*/}).$open"
+    else
+        say "js ${now##*/} is installed.$open"
+        say "To update js and its tools later: $again --update"
+        [ -n "$before" ] || [ ! -s "$state/skipped" ] || say "These tools have no build for this system, and js works without them: $(tr '\n' ' ' < "$state/skipped")"
+    fi
+fi
+[ -z "$missing" ] || { warn "These are not installed:$missing. To try again: $again"; exit 1; }

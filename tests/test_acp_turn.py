@@ -90,7 +90,7 @@ def test_saved_literal_prompt_and_runtime_denial(tmp_path, monkeypatch, acp_prov
     asyncio.run(run())
     assert len(approvals) == 1
     assert approvals[0]["name"] == "read"
-    assert json.loads(approvals[0]["arguments"]) == {"file_path": "workspace-note.txt"}
+    assert json.loads(approvals[0]["arguments"]) == {"path": "workspace-note.txt"}
     assert any("Permission denied by test" in str(message) for message in requests[1][1]["messages"])
     for _, request in requests:
         assert marker not in str(request)
@@ -380,6 +380,7 @@ def _workspace(tmp_path, monkeypatch, base_url, tools="read:eager"):
     for key, value in {
         "JS_HOME": str(home), "JS_PROVIDER": "llama.cpp", "JS_BASE_URL": base_url,
         "JS_API_KEY": "fixture", "JS_MODEL": "acp-fixture", "NO_PROXY": "127.0.0.1",
+        "JS_MODEL_CATALOG_AUTO_REFRESH": "off",
     }.items():
         monkeypatch.setenv(key, value)
     return workspace
@@ -456,10 +457,10 @@ def _drive(workspace, text, capabilities=None):
 
 
 def test_a_call_ends_with_the_change_it_made_and_the_code_its_command_ended_with(tmp_path, monkeypatch):
-    replies = _script(_call("patch", file_path="workspace-note.txt", old_string="note", new_string="letter"),
+    replies = _script(_call("edit", path="workspace-note.txt", edits=[{"oldText": "note", "newText": "letter"}]),
                       _call("shell", command="echo said; exit 3"), ({"content": "Done."}, "stop"))
     with model_server(replies) as (base_url, _):
-        workspace = _workspace(tmp_path, monkeypatch, base_url, "patch:eager\n  - shell:eager")
+        workspace = _workspace(tmp_path, monkeypatch, base_url, "edit:eager\n  - shell:eager")
         updates = _drive(workspace, "change it")
     edit, command = [each for each in updates if getattr(each, "status", None) in ("completed", "failed")]
     diff, = edit.content
@@ -526,6 +527,29 @@ def test_a_cancel_holds_a_subagent_and_a_steer_lets_it_finish(tmp_path, monkeypa
         assert held
         assert asked == 3
         assert two.exists()
+
+
+@pytest.mark.parametrize("prompt, runs, seen", [("and this", "sleep 60", "and this"), ("/stats", "sleep 1; echo whole", "whole")])
+def test_a_prompt_for_the_model_ends_the_wait_for_a_command_and_one_js_answers_does_not(
+        tmp_path, monkeypatch, prompt, runs, seen):
+    replies = _script(_call("shell", command=f"touch one; {runs}", timeout=60), ({"content": "Read."}, "stop"))
+    with model_server(replies) as (base_url, requests):
+        workspace = _workspace(tmp_path, monkeypatch, base_url, "shell:eager")
+
+        async def run():
+            agent = acp_agent.Agent([])
+            agent.on_connect(_Client())
+            session = (await agent.new_session(str(workspace))).session_id
+            async with asyncio.timeout(30):
+                turn = asyncio.create_task(agent.prompt(session, _said("run it")))
+                while not (workspace / "one").exists():
+                    await asyncio.sleep(0.02)
+                await agent.cancel(session)
+                await turn
+                await agent.prompt(session, _said(prompt))
+
+        asyncio.run(run())
+    assert seen in str(requests[1][1]["messages"][-1]["content"])
 
 
 def test_a_client_with_terminals_and_subagents_is_told_a_commands_output_and_whose_sessions_a_task_started(

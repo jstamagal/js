@@ -47,7 +47,7 @@ guide; `js --help-full` prints this list with the parser's own wording.
 Sampling and run flags (`-r`, `--max-out`,
 `--template-kwargs`, `--temperature` …) are turned into `--extra` entries
 appended **after** yours, so a flag beats an `--extra` of the same key.
-`-u SPEC` becomes MODEL/PROVIDER/BASE_URL/API_KEY entries **prepended**, so
+`-u SPEC` becomes MODEL/PROVIDER/BASE_URL entries, and API_KEY when there is a key, **prepended**, so
 an explicit `--extra` beats `-u`. Both beat env and every jsrc.
 
 ## Options by purpose
@@ -64,7 +64,8 @@ Short forms that exist: `-h -p -lp -f -a -m -u -C -d -s -n -q -r -i`.
 | `-u`, `--url SPEC` | Endpoint with no saved login: `[wire+]scheme://model[:key]@host/path`. Wire `openai+`, `responses+` or `anthropic+`; none means a path ending `/v1` is OpenAI chat-completions, anything else Anthropic. The text after the last `:` is the key only when it looks like a secret, so `qwen3:27b` and `x:free` stay model ids. No key: `JS_API_KEY`, else a dummy. No `@`: the model is `JS_MODEL`. E.g. `-u http://qwen3:27b@box:11434/v1`. |
 | `-C DIR` | Work in DIR with every tool jailed there (bubblewrap). Every mode. See jail-and-home.md. |
 | `--max-out N` | Output token cap per call. |
-| `--cap TIME\|TOKENS` | Hard budget for the run, REPL or `-p`: time `90s`/`60m`/`2h`, tokens `100k`/`1.5M`/bare number; repeat to give both, the first to run out wins. Tokens: the run's model calls, subagents included, uncached input + cache writes + output (cache reads not counted). Meter: REPL status bar; `-p` one stderr line per model call. At zero: stops as ^C does (turn and subagents cancelled, chat saved), one line names the cap, exit 124. Refused with `--loop`, `--bench`, `--commit`, `--compact`, `--verify`, `--acp`. `js/run_cap.py`. |
+| `--cap TIME\|TOKENS` | Hard budget for the run, REPL or `-p`: time `90s`/`60m`/`2h`, tokens `100k`/`1.5M`/bare number; repeat to give both, the first to run out wins. Tokens: the run's model calls, subagents included, uncached input + cache writes + output (cache reads not counted). Meter: REPL status bar; `-p` one stderr line per model call; the agent reads `[left: …]` (`cap-left.md`) at the end of each step's last tool result, and once `cap-low.md` when it is nearly spent. At zero: stops as ^C does (turn and subagents cancelled, chat saved), one line names the cap, exit 124. Refused with `--loop`, `--bench`, `--commit`, `--compact`, `--verify`, `--acp`. `js/run_cap.py`. |
+| `--leg TOKENS` | Largest prompt of any request of the run, subagents, compactions and titles included: `100k` or a bare number. The chat is compacted at nine tenths of it, and one step's results get half of it, the rest a file; a prompt that can still be over it is not sent (`js/prompt_limit.py`). |
 | `--list-agents [FILTER]` | The agent catalog: each agent's kind, description and problems, grouped by namespace; FILTER takes kinds and health words (`subagent,healthy`). `--json` gives `{"agents": [...]}`. |
 
 ### PROMPT
@@ -164,6 +165,7 @@ Each has its own parser and `--help`. Modules are imported only when run.
 | `js auth` | Logins: `login [NAME]` (flags: no screen; none: the login screen, needs a TTY), `logout NAME`, `list`, `models NAME`. | `js auth login deepseek --api-key-env VAR --test`; `js auth list --json`. |
 | `js agents` | The agent catalog: each agent's kind, layer, description and problems, grouped by namespace; FILTER takes kinds and health words, `NS/` and globs. `show NAME` prints one: files, model, tools, problems, notes. `new NAME` makes `<home>/etc/agents/NAME/` with an empty `01-prompt.md`; `-t "*:ban, tool glob*, tool:lazy"` (agent.yaml's entries, commas or spaces, bare = `:eager`), `-m`, `-r`, `--max-tokens`, `--secondary-model`, `--kind`, `--description` set agent.yaml keys, `-p` the prompt, `-j JSON` all of it as one object. | `js agents subagent,healthy`; `js agents --json` gives `{"agents": [...]}`; `js agents show defaultagent [--json]`. |
 | `js session` | The saved chats. Without words the ones the picker shows, and a last line that counts the kinds left out; `WORD...` searches every chat (the picker's query language: words, `today`, `'>10'`, `agent:NAME`, `dir:PATH`, `mode:MODE`), `show NAME`, `rename NAME TITLE`, `search [WORD...]` the picker (needs a TTY). | `js session week compaction`; `js session --json` is every chat. |
+| `js web` | js in the browser (`js/web.py`, `js/web_page/`): every chat of every folder. Alone for this user on this machine; `--lan` for the home network, with no login. Runs until ^C on `WEB_PORT` (7457). | `js web [--lan]`. No run options: the settings, or `JS_*`, choose model and agent. |
 | `js init` | In a project: `git init` if needed, then `.js/` skeleton (`settings.json`, `jsrc`, `etc/agents`, `etc/commands`, `lib/skills`, `bin`, links); `--full` adds README, MIT LICENSE, .gitignore. In the home: missing dirs, a `settings.json` and an empty `jsrc`; `-b` moves the home aside, `-a [DIR]` also tars and verifies it. | `js init agent NAME [-t -m -r -p …]` makes an agent in the home, the same as `js agents new NAME`. Never overwrites. `js --home X init` always means the home; for a project with a test home use `JS_HOME=X js init`. Refused in `$HOME` itself. |
 | `js rotate` | Move sessions and logs older than AGE (`ROTATE_AGE`, stock `30d`) to `<home>/var/archive`, compressed; they stay listable and resume restores them. | `js rotate [--dry-run] [--restore [SESSION]] [AGE]`. Refuses an old-layout home. |
 | `js cleanup` | Archive old work in the agent workspaces (`<home>/home/<agent>`, or `CLEANUP_DIRS`, or DIR args) on a clock; a jailed `util/cleanup` agent describes what moved. | `js cleanup [--dry-run] [--no-model] [-m M] [-r R] [DIR…]`. |
@@ -172,7 +174,7 @@ Each has its own parser and `--help`. Modules are imported only when run.
 | `js expand` | Print a prompt file, or an agent's whole prompt, expanded as a run would send it (`js/expand_cli.py`); runs no model. | `js expand [FILE…] [-a AGENT] [-m M] [-C DIR] [-s SESSION] [-p TEXT] [--mode repl\|prompt] [--messages] [--trace] [--json]`. |
 | `js demo` | Print one of everything js draws, through the code a chat draws with, in the theme and settings in force (`js/demo.py`); `/demo` is the same in a REPL window. | `js demo [GROUP…] [-o FILE] [--width N] [--theme NAME] [--extra K=V]`; groups `conversation tools notices chrome colors`. |
 | `js board` | The board log's latest entries, then what agents post. | `js board [WHICH] [-n N] [--no-follow]`. |
-| `js say` | Send a message to a running js's main agent, or to the subagent TARGET names. | `js say [--room ROOM] [TARGET] TEXT`. |
+| `js say` | Send a message to a running js's main agent, or to the subagent TARGET names. | `js say [--room ROOM] [TARGET] TEXT`. In the REPL `/say TEXT` is the user's own message. |
 | `js completions` | Print the script that completes `js` at Tab, made from js's own parsers (`js/shell_completion.py`); `just install` writes all three. | `js completions bash\|zsh\|fish`. |
 
 A command is a word, never a flag: `js init`, not `js --init`.

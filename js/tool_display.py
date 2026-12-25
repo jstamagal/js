@@ -139,12 +139,14 @@ def _other_arguments(name: str, args: dict) -> str:
     body = shown.body
     notes: list[str] = []
     if shown.note == "range":
-        span = args.get("range")
-        if not isinstance(span, dict):
-            span = {key: args[key] for key in ("start_line", "end_line", "start_byte", "end_byte") if key in args}
-        span = {key: clean(value) if isinstance(value, str) else value for key, value in span.items()}
-        if "range" in args:
-            args = {**args, "range": span}
+        # A saved chat's `read` may name lines from start_line to end_line, or bytes.
+        span = {key: clean(value) if isinstance(value, str) else value
+                for key, value in (args["range"] if isinstance(args.get("range"), dict) else args).items()}
+        offset, limit = span.get("offset"), span.get("limit")
+        if offset is not None or limit is not None:
+            span["start_line"] = offset or 1
+            if isinstance(limit, (int, float)) and isinstance(span["start_line"], (int, float)):
+                span["end_line"] = span["start_line"] + limit - 1
         if "start_line" in span or "end_line" in span:
             notes.append(msgs.TOOL_LINE_RANGE.words(value=span.get('start_line', 1), value2=span.get('end_line', '')))
         elif "start_byte" in span or "end_byte" in span:

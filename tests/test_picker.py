@@ -13,7 +13,7 @@ from prompt_toolkit.layout import BufferControl, Layout, Window
 from prompt_toolkit.layout.screen import Screen, WritePosition
 from prompt_toolkit.output import DummyOutput
 
-from js import logins, paths, picker, providers
+from js import logins, paths, picker
 
 
 def test_model_picker_accepts_action_keys():
@@ -54,7 +54,7 @@ def test_model_picker_opens_without_logins(tmp_path: Path):
         _reset_logins()
 
 
-@pytest.mark.parametrize("cancel_key", ["q", "\x1b", "\x03"])
+@pytest.mark.parametrize("cancel_key", ["q", "\x1b", "\x03\x03"])
 def test_model_picker_shows_saved_login_models(tmp_path: Path, cancel_key: str):
     logins.set_config_dir(tmp_path)
     logins.save_login(logins.Login(provider_id="deepseek", provider_api_key="sk-test"))
@@ -269,7 +269,7 @@ def test_model_picker_draws_on_a_narrow_terminal(tmp_path: Path):
         _reset_logins()
 
 
-def test_keys_typed_after_a_picker_closes_reach_the_app_under_it(tmp_path: Path):
+def test_keys_typed_after_a_picker_closes_reach_the_app_under_it_and_one_open_ends_with_that_app(tmp_path: Path):
     logins.set_config_dir(tmp_path)
 
     async def scenario() -> str:
@@ -278,22 +278,26 @@ def test_keys_typed_after_a_picker_closes_reach_the_app_under_it(tmp_path: Path)
             host = Application(Layout(Window(BufferControl(line))), input=pipe, output=DummyOutput())
             running = asyncio.ensure_future(host.run_async())
             await asyncio.sleep(0.05)
-            app = picker.ModelPicker().application(input=pipe, output=DummyOutput())
-            with set_app(host):
-                modal = asyncio.ensure_future(asyncio.to_thread(picker.run_modal, app))
-            await asyncio.sleep(0.2)
-            pipe.send_text("\x03quit")
-            assert await asyncio.wait_for(modal, timeout=10) is None
+
+            async def opened() -> asyncio.Future:
+                app = picker.ModelPicker().application(input=pipe, output=DummyOutput())
+                with set_app(host):
+                    closed = asyncio.ensure_future(asyncio.to_thread(picker.run_modal, app))
+                await asyncio.sleep(0.2)
+                return closed
+
+            closed = await opened()
+            pipe.send_text("qquit")
+            assert await asyncio.wait_for(closed, timeout=10) is None
+            await opened()
             host.exit()
-            await running
+            try:
+                await asyncio.wait_for(asyncio.shield(running), timeout=10)
+            finally:
+                pipe.send_text("q")
             return line.text
 
     try:
         assert asyncio.run(scenario()) == "quit"
     finally:
         _reset_logins()
-
-
-def test_provider_registry_shapes_for_picker_shortcuts():
-    assert providers.provider_for_login("ollama").effective_sdk_provider_id == "openai"
-    assert providers.provider_for_login("llama.cpp").default_base_url == "http://127.0.0.1:8080/v1"

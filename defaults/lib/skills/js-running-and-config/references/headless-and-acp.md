@@ -113,16 +113,17 @@ piped they get `Prompt is empty.` and exit 2.
  "turns": [{"name": "prompt", "prompt": "hi", "max_tokens": null, "ok": true, "error": null,
             "calls": 1, "ttft_s": 0.0176, "wall_s": 0.1422, "stream_s": 0.0185,
             "output_tokens": 2, "prompt_tokens": 5, "cached_tokens": 0,
-            "tok_per_s": 0.0, "finish_reason": "stop"}],
+            "tok_per_s": null, "finish_reason": "stop"}],
  "answer": "FAKE ANSWER", "session": "demo", "effort": "medium",
  "usage": {"calls": 1, "input_tokens": 5, "output_tokens": 2, "cache_read_tokens": 0,
-           "cache_write_tokens": 0, "reasoning_tokens": 0, "cost": 0.0, "unpriced_calls": 1,
+           "cache_write_tokens": 0, "reasoning_tokens": 0, "cost": null, "unpriced_calls": 1, "partly_priced_calls": 0,
            "by_model": {"fake": {"calls": 1, "…": "same keys"}}},
  "ok": true, "exit_code": 0}
 ```
 
 - `ok` and `exit_code` are always present. `session` is null under `-n`.
-  `usage` is the whole session's totals.
+  `usage` is the whole session's totals; `null` in it is what no call's
+  provider said (tokens) or no call has (`cost`).
 - `stop_reason` appears **only when set**: `max_tokens`, `refusal`.
 - **The error message is not in the object**; it is on stderr only. A run
   that fails before its result gives the short form
@@ -164,6 +165,7 @@ js -q --json-stream -p "list the TODOs in src/" </dev/null \
 | `--list-sessions` | refused | **required**: array newest first of `{agent, name, folder, path, mtime, size, user_turns, in_flight, archived, cwd, caller_key, job_id, model, mode, title}` | refused |
 | `--list-providers` | refused | **required**: `[{"id","name","source"}]` | refused |
 | `--list-logins` | refused | **required** (keys masked under `PARANOID_MODE`) | refused |
+| `js auth list` | a table | one object per login (keys masked under `PARANOID_MODE`) | refused |
 | `--verify [AGENT]` | errors on stderr | optional: `{"ok", "errors"}` | refused |
 
 ## `--loop` and `--lock`
@@ -213,10 +215,13 @@ settled run; `js/prompt_run.py` runs it), but it binds process-wide state
 - **Sessions**: `session/new` makes a uuid4 hex id and the chat
   `var/sessions/<project of cwd>/<id>/`. No shared or constant session name:
   each ACP session is its own chat. Any other chat's id is
-  `<project of cwd>/<name>`, as a REPL name can be in two projects
-  (`acp_sessions.id_of`). `cwd` must be an existing absolute dir.
-- **A chat another js has open**: the prompt fails with `CHAT_OPEN_ELSEWHERE`
-  and nothing runs; only `-p` and the REPL go on in a copy.
+  `<project>/<name>`, as a REPL name can be in two projects, and so is the id
+  of a chat a js went on with in another project (`acp_sessions.id_of`). `cwd`
+  must be an existing absolute dir, the chat's project or where it was last
+  open.
+- **A chat another js has open**: the prompt runs in a read-only copy, as `-p`
+  does, and `CHAT_READ_ONLY` comes first as text of the model's message. For a
+  client with `_meta.js` it fails with `CHAT_OPEN_ELSEWHERE`.
 - **Each prompt is a fresh worker process**:
   `python -I -m js.acp_turn <options> --session=<name> --json-stream -p -` in
   the session's cwd. It ends itself when the server is gone. History carries over through the chat; in-memory shell
@@ -249,7 +254,10 @@ settled run; `js/prompt_run.py` runs it), but it binds process-wide state
   model had said stays in the chat. With one running, the prompt is answered
   at once and what runs goes on for `ACP_STEER_TIMEOUT` (stock 2 s). A
   `session/prompt` in that time **steers**: the text joins at the next tool
-  boundary. No prompt in time (or `ACP_STEER_TIMEOUT 0`) → SIGTERM to the
+  boundary, and ends the wait for a command or a kernel cell, which runs on
+  until the turn's worker ends, as its result says. A prompt js answers itself
+  (`acp_commands.for_model`) ends no wait.
+  No prompt in time (or `ACP_STEER_TIMEOUT 0`) → SIGTERM to the
   worker's group, SIGKILL after 1 s.
 - **Options**: selects `model` (`configured` plus every cached
   `provider/model`), `effort` (category `thought_level`) and `agent` (kind
@@ -264,6 +272,29 @@ settled run; `js/prompt_run.py` runs it), but it binds process-wide state
   terminal changed it) sends `config_option_update` first. With `--model X` on
   the command line X is the only model; `-r`,
   `--agent` and `--bare` there take their option away. No modes.
+- **js's own `_meta`**: a client that advertises `_meta.js: true` (`js web`
+  does) gets and may send more; any other sees none of it.
+  A `session/prompt` while a turn runs steers it with no cancel before it, and
+  a `session/cancel` stops at once. A prompt that never got into the chat is
+  answered with `refused`: in the error's `data.js`, or in the `_meta.js` of a
+  `cancelled` answer. `session/list` takes
+  `_meta.js.query`, in the words of `js session WORD...`, and marks a chat a
+  js has open with `_meta.js.open`. An option `approval` (`ask`, `all`) holds
+  from the next question on, until the session is loaded again. A model has
+  `_meta.js.price`, dollars per million tokens in and out. Outputs come whole
+  (up to 1 MiB). A subagent's `subagent_update` has `_meta.js` `state`
+  (running, done, failed, stopped), `model` and `cost`, and its session gets
+  `usage_update`. `session/load` says when each thing happened (`_meta.js.at`,
+  epoch ms), tells the subagents too, ends with a `usage_update` (`size` 0 when
+  the catalog has no window for the model), and shows a saved `write` as what
+  it wrote, without the older text. A chat nothing was said in is removed when
+  `js --acp` ends.
+- **`js web`** (`js/web.py`): one `js --acp`, whose lines the server numbers,
+  keeps (64 MiB) and streams to every tab (`POST /events`, resumed by
+  `Last-Event-ID`); a tab's lines come by `POST /say`. The page is the client.
+  Refused: a Host that is not this machine's name or number, a request that
+  acts whose Origin is not that Host, a body over 4 MiB; not answered: another
+  user of this machine, or with `--lan` an address that is not private.
 - **Client setup** (T3 Code: Settings → Providers → Add provider → Local ACP
   command): executable = the absolute path of `command -v js`, then one
   argument per row: `--acp`, optionally `--agent=slim`, `--model=prov/model`,

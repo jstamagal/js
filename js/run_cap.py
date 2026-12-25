@@ -7,9 +7,10 @@ compaction, the cache keepalive): a call spends its uncached input, its
 cache writes and its output. Cache reads are not counted, or a long cached
 prompt would spend a cap in a few calls.
 
-Nothing about the cap reaches the model. The REPL shows what is left on its
-status bar; a -p run prints it on stderr after each model call. The caller
-arms the stop it wants (`RunCap.arm`): -p cancels its turns, the REPL
+The agent reads what is left at the end of each step's last tool result, and
+once a warning when the cap is nearly spent (`RunCap.told`). The REPL shows it
+on its status bar; a -p run prints it on stderr after each model call. The
+caller arms the stop it wants (`RunCap.arm`): -p cancels its turns, the REPL
 closes its screen as ^D does.
 """
 
@@ -22,7 +23,7 @@ import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
-from . import messages as msgs, usage as usage_mod
+from . import messages as msgs, snippets, usage as usage_mod
 
 # A run its cap stopped exits with timeout(1)'s code.
 EXIT = 124
@@ -71,10 +72,18 @@ def parse(words: Iterable[str]) -> Caps:
     return caps
 
 
+def tokens(word: str) -> int:
+    """The tokens ``word`` gives; ValueError when it gives none."""
+    given = parse([word]).tokens
+    if given is None:
+        raise ValueError(word)
+    return int(given.amount)
+
+
 def counted(call: usage_mod.CallUsage) -> int:
     """The tokens ``call`` spends of a cap: its input less its cache reads
     (`usage` counts cache writes in the input), and its output."""
-    return max(0, call.input_tokens - call.cache_read_tokens) + call.output_tokens
+    return max(0, (call.input_tokens or 0) - (call.cache_read_tokens or 0)) + (call.output_tokens or 0)
 
 
 class RunCap:
@@ -93,6 +102,9 @@ class RunCap:
         self._stop: Callable[[], None] | None = None
         self._on_call: Callable[[], None] | None = None
         self._timer: threading.Timer | None = None
+        # The seconds left when each agent was last told, and the agents warned.
+        self._told: dict[str, float] = {}
+        self._warned: set[str] = set()
 
     def start_timer(self) -> None:
         if self.caps.time is not None:
@@ -156,6 +168,22 @@ class RunCap:
             parts.append(f"{usage_mod.format_tokens(tokens)} {tokens_word}")
         return parts
 
+    def told(self, agent: str, step: int) -> str:
+        """What ``agent`` reads after a step: what is left, and once a warning
+        when a tenth of the cap or less is, or what two more steps take:
+        ``step`` tokens each, and the seconds since it was last told."""
+        seconds, tokens = self.seconds_left(), self.tokens_left()
+        near = tokens is not None and tokens <= max(self.caps.tokens.amount / 10, 2 * step)
+        if seconds is not None:
+            took = self._told.get(agent, seconds) - seconds
+            near = near or seconds <= max(min(600, self.caps.time.amount / 10), 2 * took)
+            self._told[agent] = seconds
+        warn = near and agent not in self._warned
+        if warn:
+            self._warned.add(agent)
+        line = snippets.render("cap-left", LEFT=re.sub(r"m\d+s\b", "m", ", ".join(self.left_parts("tokens"))))
+        return f"{line}\n{snippets.render('cap-low')}" if warn else line
+
     def ran_out_line(self) -> tuple[msgs.Message, dict]:
         """The line that names the cap that ran out, and its fields."""
         limit = self.ran_out
@@ -176,6 +204,9 @@ class RunCap:
 
 
 _ACTIVE: RunCap | None = None
+
+# The run's --leg: the largest prompt a request may have (`prompt_limit`).
+leg: int | None = None
 
 
 def active() -> RunCap | None:

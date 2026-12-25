@@ -1,9 +1,6 @@
-"""Reading a model's limits out of what a server says about it: the field
-names servers use, and the numbers under them."""
-
 from __future__ import annotations
 
-import itertools
+from collections.abc import Iterator
 from typing import Any
 
 SERVED_CONTEXT_KEYS = {
@@ -32,16 +29,18 @@ def positive_int(value: Any) -> int | None:
     return int(value) if value > 0 and value.is_integer() else None
 
 
+def _positive_ints(payload: Any, names: set[str]) -> Iterator[int | None]:
+    if isinstance(payload, dict):
+        yield from (positive_int(value) for key, value in payload.items() if str(key).lower().rpartition(".")[2] in names)
+        payload = payload.values()
+    elif not isinstance(payload, list):
+        return
+    for value in payload:
+        yield from _positive_ints(value, names)
+
+
 def find_positive_int(payload: Any, names: set[str]) -> int | None:
     """The first `positive_int` under a key named in ``names`` (or ending
     `.name`) anywhere in ``payload``: a mapping's own keys before what is
     nested in its values."""
-    if isinstance(payload, dict):
-        own = (positive_int(value) for key, value in payload.items() if str(key).lower().rpartition(".")[2] in names)
-        nested = payload.values()
-    elif isinstance(payload, list):
-        own, nested = (), payload
-    else:
-        return None
-    found = itertools.chain(own, (find_positive_int(value, names) for value in nested))
-    return next((number for number in found if number is not None), None)
+    return next(filter(None, _positive_ints(payload, names)), None)

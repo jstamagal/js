@@ -10,7 +10,7 @@ mod text;
 mod tui;
 mod walk;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -20,7 +20,8 @@ use serde_json::{Value, json};
 use crate::settings::{Settings, Sort, Theme};
 
 const USAGE: &str = "usage: js-sessions stale|list|query|pick --home DIR [--cwd DIR] [--user-home DIR] \
-[--query TEXT] [--all] [--sort SORT] [--settings JSON] [--theme JSON] [--now SECONDS] [--catching-up]";
+[--query TEXT] [--all] [--sort SORT] [--settings JSON] [--theme JSON] [--now SECONDS] [--catching-up] \
+[--chat PATH --messages N,N]";
 
 struct Args {
     mode: String,
@@ -34,6 +35,8 @@ struct Args {
     theme: Theme,
     now: f64,
     catching_up: bool,
+    chat: Option<String>,
+    messages: HashSet<i64>,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -48,7 +51,8 @@ fn parse_args() -> Result<Args, String> {
         match flag.as_str() {
             "--all" => all = true,
             "--catching-up" => catching_up = true,
-            "--home" | "--cwd" | "--user-home" | "--query" | "--sort" | "--settings" | "--theme" | "--now" => {
+            "--home" | "--cwd" | "--user-home" | "--query" | "--sort" | "--settings" | "--theme" | "--now"
+            | "--chat" | "--messages" => {
                 let value = argv.next().ok_or_else(|| format!("{flag} needs a value"))?;
                 values.insert(flag, value);
             }
@@ -90,6 +94,13 @@ fn parse_args() -> Result<Args, String> {
         theme,
         now,
         catching_up,
+        chat: values.remove("--chat"),
+        messages: values.get("--messages").map_or(Ok(HashSet::new()), |numbers| {
+            numbers
+                .split(',')
+                .map(|n| n.parse().map_err(|_| format!("--messages takes message numbers, not {numbers}")))
+                .collect()
+        })?,
     })
 }
 
@@ -147,12 +158,18 @@ fn run() -> Result<(), String> {
         _ => {
             let connection = index::open(&args.home)?;
             let sessions_root = root.to_string_lossy();
-            let sessions = index::sessions(&connection, &resolved, &sessions_root)?;
+            let mut sessions = index::sessions(&connection, &resolved, &sessions_root)?;
+            if let Some(chat) = &args.chat {
+                sessions.retain(|s| s.path == *chat);
+                if sessions.is_empty() {
+                    return Err(format!("not in the index: {chat}"));
+                }
+            }
             let mut settings = args.settings.clone();
             if let Some(sort) = args.sort.filter(|s| *s != Sort::Match) {
                 settings.sort = sort;
             }
-            let picker = picker::Picker::new(
+            let mut picker = picker::Picker::new(
                 sessions,
                 settings,
                 &args.cwd,
@@ -162,6 +179,9 @@ fn run() -> Result<(), String> {
                 &args.query,
                 &connection,
             );
+            if args.chat.is_some() {
+                picker.open_chat(&connection, &args.messages);
+            }
             let choice =
                 tui::run(picker, connection, args.home.clone(), &sessions_root, &args.theme, args.catching_up)?;
             print(&choice)

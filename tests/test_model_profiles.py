@@ -24,13 +24,13 @@ from js.toolkit import ToolContext
 from js.toolkit.registry import TurnToolSurface, build_default_registry
 from js.toolkit.subagents import task
 
-THIRTEEN = ("read", "write", "fs_search", "remove", "patch", "shell", "fetch",
+THIRTEEN = ("read", "write", "fs_search", "remove", "edit", "shell", "fetch",
             "skill", "task", "browse", "ptyd", "generate", "jev")
 
 
 @pytest.fixture(autouse=True)
 def fresh_warnings():
-    model_profiles.reset_warnings()
+    model_profiles.warn_empty.cache_clear()
 
 
 def _agent(tmp_path: Path, models: list | None = None) -> Path:
@@ -95,11 +95,11 @@ def test_replace_keeps_the_tools_yaml_core_tag_when_it_is_defined(tmp_path):
 
 
 def test_prepend_bans_ahead_of_the_agent_chain(tmp_path):
-    prompts = _agent(tmp_path, [{"match": "qwen", "mode": "prepend", "tools": ["remove:ban", "patch:ban"]}])
+    prompts = _agent(tmp_path, [{"match": "qwen", "mode": "prepend", "tools": ["remove:ban", "edit:ban"]}])
 
     spec = persona.load_configured_prompt_spec(_cfg(tmp_path, prompts), expand=False)
 
-    assert _selected(spec) == set(THIRTEEN) - {"remove", "patch"}
+    assert _selected(spec) == set(THIRTEEN) - {"remove", "edit"}
 
 
 def test_match_is_tested_against_the_provider_id_too(tmp_path):

@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from js import config, oslock, paths
+from js import config, memory, oslock, paths
 from js.toolkit import subagents, task_jobs, task_records
 from js.toolkit.core import ToolContext
 
@@ -70,6 +70,32 @@ def test_a_started_subagent_with_no_result_is_interrupted_with_its_chat(tmp_path
         stream.write(json.dumps({"kind": "message", "ts": 110.3, "message": {"role": "user", "content": "go"}},
                                 separators=(",", ":")) + "\n")
     assert task_records.interrupted(session)[0].ran
+
+
+def test_a_line_typed_in_a_window_that_js_took_with_it_is_interrupted(tmp_path):
+    session = _chat(tmp_path, _start(100.0))
+    memory.append_event(session, "compaction", stage="failed", detail={"task": 1})
+    for handle in ("t2.1", "t3.1"):
+        memory.append_event(session, "task_typed", handle=handle, agent="subagents/do", label="world", task="go on",
+                            model="m", reasoning="high", session_id="subagents__do-01")
+    memory.append_event(session, "task_ended", handle="t2.1")
+    folder = _worker_chat(session, "subagents__do-01")
+    [found] = task_records.interrupted(session)
+    assert (found.handle, found.task, found.folder, found.began) == ("t3.1", "go on", folder, False)
+    # Its restart is cut off too, then goes on to its end.
+    memory.append_event(session, "task_restarted", handle="t5.1", of="t3.1", session_id=str(folder))
+    [found] = task_records.interrupted(session)
+    assert (found.handle, found.task, found.folder) == ("t5.1", "go on", folder)
+    memory.append_event(session, "task_ended", handle="t5.1")
+    assert task_records.interrupted(session) == []
+
+
+def test_a_waiting_run_whose_chat_went_on_since_is_not_interrupted(tmp_path):
+    session = _chat(tmp_path, _start(100.0))
+    memory.append_event(session, "task_typed", handle="t3.1", agent="subagents/do", label="world", task="go on",
+                        session_id="subagents__do-01")
+    _worker_chat(session, "subagents__do-01", (time.time(), "t4.1"))
+    assert task_records.interrupted(session) == []
 
 
 def test_a_byte_that_is_not_utf8_does_not_stop_the_resume(tmp_path):

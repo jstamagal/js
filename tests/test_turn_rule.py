@@ -8,7 +8,7 @@ import pytest
 from repl_driver import run_async
 from turn_driver import reply
 
-from js import cli, fset, runtime
+from js import cli, conversation, fset, runtime
 from js.config import from_env
 from js.control_sequences import SGR
 
@@ -84,11 +84,19 @@ async def _fails(cfg, system, messages, telemetry, **kwargs):
 
 
 async def _cancelled(cfg, system, messages, telemetry, **kwargs):
+    await _answer(cfg, system, messages, telemetry)
+    runtime.T.STOCK_CONTEXT.stops.interrupted = False  # Esc, with no tool running
     raise asyncio.CancelledError
 
 
-@pytest.mark.parametrize("turn", [_fails, _cancelled], ids=["failed", "cancelled"])
+async def _cancelled_as_it_compacts(cfg, state):
+    raise asyncio.CancelledError
+
+
+@pytest.mark.parametrize("turn", [_fails, _cancelled, _answer], ids=["failed", "cancelled", "cancelled as it compacts"])
 def test_a_turn_that_fails_or_is_cancelled_ends_with_the_rule(monkeypatch, tmp_path, capsys, turn):
+    if turn is _answer:
+        monkeypatch.setattr(conversation, "maybe_auto_compact_async", _cancelled_as_it_compacts)
     _repl(monkeypatch, tmp_path, ["one"], turn, "tight")
     assert len(_rule_rows(capsys.readouterr().out)) == 1
 

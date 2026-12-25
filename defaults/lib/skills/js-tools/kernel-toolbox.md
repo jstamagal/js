@@ -1,89 +1,57 @@
 # kernel and toolbox
 
-Code: `js/toolkit/python_kernel.py` (the session, cells, handles, compose), `python_kernel_bridge.py` (the `tools` socket server), `python_kernel_client.py` (what js runs inside the kernel: the `tools` client, and the namespace listing, `export` and `load` js asks for; standard library only, so it works in the jail), `js/toolkit/toolbox.py`. Contracts: `defaults/etc/tool_descriptions/kernel.md`, `toolbox.md`. Tests: `tests/test_kernel_toolbox.py`, `tests/test_kernel_tools_bridge.py`.
+Code: `js/toolkit/kernel.py` (the tool, its cells and handles, the calls cells make to js's tools), `kernel_process.py` (the program it starts: IPython, the pictures, the `tools` object, and the guard that ends it all; standard library and IPython only, so it works in the jail), `toolbox.py`, `toolbox_source.py` (what the toolbox runs inside the kernel: `export` and `load`). Contracts: `defaults/etc/tool_descriptions/kernel.md`, `toolbox.md`. Tests: `tests/test_kernel.py`, `tests/test_toolbox.py`.
 
-**Neither tool is on the stock `defaultagent`.** Add `kernel:eager` and `toolbox:eager` (or `:lazy`) to `agent.yaml`. The `js init` scaffold already lists them. `kernel` is removed from the surface when `jupyter_client`/`ipykernel` are missing. `toolbox` stays, and can still `save` with an explicit `source`.
+An agent has them when its `agent.yaml` lists `kernel:eager` and `toolbox:eager` (or `:lazy`). `kernel` is left off the surface when IPython (the `kernel` extra) is missing. `toolbox` stays, and can still `save` with an explicit `source`.
 
 ## kernel
 
 ### The process
 
-- A real ipykernel started through `jupyter_client` over unix sockets in a private 0700 temporary directory. It runs **the interpreter that runs js**.
-- To add a package: `uv pip install --python <that sys.executable> pkg`. `just sync` keeps it; the release of the next `just install` has a venv without it.
-- **One kernel per ToolContext**, which in practice means one per session. Each subagent gets its own kernel, shut down when its turn ends.
-- The kernel starts lazily on the first call. That result opens `kernel started (cwd …); the namespace is empty`.
-- Artifacts go under `<chat>/kernel/<stamp>-<hex>/`: figures, plus `kernel.log` holding the kernel's own stdout/stderr. The fallback is `<home>/tmp/kernel/`.
-- The kernel gets all of js's environment. Under `-C` it runs inside the jail with all of it too when `PARANOID_MODE` is off, only `SHELL_ENV_KEEP` when it is on, and `JAIL_ENV` on top only when it is off. If the jail settings or `PARANOID_MODE` change, the jailed kernel is replaced and its state is lost.
+- IPython in a process of its own, on **the interpreter that runs js**. To add a package: `uv pip install --python <sys.executable> pkg`. `just sync` keeps it; the release of the next `just install` has a venv without it. Under `-C` it is read-only. A project's venv is reached with `!.venv/bin/python …`.
+- **One kernel per ToolContext**: one a session, and one for each subagent, ended when its turn ends. It starts with the first cell, about 0.1 s.
+- It gets js's environment. Under `-C` it runs in the jail with the environment a `shell` command gets there (`PARANOID_MODE`, `SHELL_ENV_KEEP`, `JAIL_ENV`), and when one of those, `JAIL_BIND` or `JAIL_HIDE` changes, the next call starts a new kernel and says that everything defined is gone.
+- js holds one end of a socket pair. When js closes it or dies in any way, the kernel's parent process kills the kernel. At the end js also kills what the cells left in the kernel's process group; what was started with `nohup` or `setsid` stays, under `-C` until js ends.
 
 ### Parameters
 
-`code`, `action` (`run|poll|wait|interrupt`, default `run`), `handle`, `timeout` (default 120) and `restart`.
+`code`, `action` (`run|poll|wait|interrupt`, default `run`), `handle`, `timeout` and `restart`.
 
-### Timing: the most common surprise
-
-- `run` waits `min(PYTHON_KERNEL_WAIT, timeout)`. `PYTHON_KERNEL_WAIT` defaults to **5 s**. A cell still running then is **not** stopped; it comes back as:
+- `run` waits `timeout`, else `PYTHON_KERNEL_WAIT` (**5 s**). A cell still running then goes on:
   ```
-  cell 4 is still running after 5.0s (handle 4). Poll it with action="poll", handle="4"; interrupt it with action="interrupt".
+  cell 4 is still running after 5.0s
   …partial output…
   HANDLE 4 RUNNING
   ```
-- `poll` returns unread output, including output from a completed handle, plus `cell N finished (3.0s).` or `still running`.
-- `wait` blocks up to `timeout`. **If that runs out it interrupts the cell**, and the result says `INTERRUPTED after Ns … the namespace and everything defined in it are intact.`
-- A message for the agent ends the wait of `run` and `wait` early, says so, and leaves the cell running.
-- `interrupt` sends SIGINT, re-sends it every second for up to 10 s, and keeps the namespace.
-- `restart=true` destroys the namespace. Use it only for a dead kernel, or a cell blocked in a syscall that ignores SIGINT.
-- New `code` while a cell runs is refused: `ERROR: the previous cell is still running (…); interrupt it or wait`.
+- `poll` returns what it printed since the last result, `wait` blocks up to `timeout` (120 s) for its end, then interrupts it. A message for the agent ends the wait of `run` and `wait` early and leaves the cell running.
+- `interrupt`, like ^C or Esc on the turn, is one SIGINT to the cell and the programs it runs. The namespace stays.
+- `restart=true` ends the kernel. For a cell that catches the interrupt.
+- New `code` while a cell runs is refused: `ERROR: cell 4 is still running (…): poll it, wait for it or interrupt it first`.
 
-### Output lines
+### What a result holds
 
-A finished cell ends with:
-- `DEFINED <names>`: every new visible name, including imports and plain values. Callables carry their signature.
-- `GONE <names>`: names that were deleted.
-- `NAMESPACE <names>`: functions and classes defined in `__main__`, read from the live kernel on every call: the listing travels in the cell's own reply (a `user_expressions` entry), and is asked for separately only after a cell that raised. This is the record of what the session has built.
-
-A running cell ends `HANDLE <id> RUNNING`. Empty `code` returns just `NAMESPACE`.
-
-**Figures** (png/jpeg/gif/webp) are saved as `cellNNNN-NN.ext` and reported as `IMAGE <path>`.
-
-**Caps.** A result larger than `TOOL_RESULT_INLINE_MAX` spills like other tool results. Above `TOOL_RESULT_MAX`, the *middle* of the printed output is cut (`[N bytes of output not shown]`), and the traceback, the `IMAGE` lines and the footer are always kept.
+- What the cell printed, its last value, the traceback. `!cmd` prints as it goes and ends in `[exit N]` when it failed.
+- `IMAGE <path>` where a picture was shown: a matplotlib figure, a PIL image, `display(Image(…))`, the bytes of an image file, or an image `tools.read` returned. The file is in the chat's `tool-results/`. With vision the picture itself is in the result, once a cell, at most 20 a result; without, a line says that the model gets none.
+- `DEFINED <names>` (a function or class with its signature), `GONE <names>`, and `NAMESPACE <names>`: every function and class defined in the kernel, as the kernel lists them after each cell. Empty `code` returns just `NAMESPACE`.
+- Above `TOOL_RESULT_MAX` the printed output is cut to its head and tail, with the path of the file that holds all of it.
+- What a thread or a program left behind prints later opens the next cell's result.
 
 ### Async
 
-Cells run on a live event loop, so use top-level `await`. `asyncio.run(...)` and `run_until_complete` raise "already running". Blocking on the kernel's own loop (`run_coroutine_threadsafe(...).result()`, or a sync wrapper around an async client) hangs; `interrupt` clears it. Build async clients inside the function and `await client.aclose()` in a `finally`.
+Cells run on a live event loop: use top-level `await`; `asyncio.run(...)` raises. Blocking on the kernel's own loop (`run_coroutine_threadsafe(...).result()`) hangs; `interrupt` clears it.
 
 ### Death
 
-- **Mid-cell:** `ERROR: the kernel died during execution (cell N). Everything defined in this session is gone; call again with restart=true and rebuild.`
-- **Between calls:** the next call starts a fresh kernel, and its result says `the previous kernel died, so everything defined before is gone`.
+`ERROR: the kernel died (killed by SIGSEGV) in cell N. …` comes with the cell it died in. One that died between calls is replaced by the next call, whose result says so.
 
-## The `tools` bridge inside cells
+## `tools` inside cells
 
-- `tools.<name>(...)` calls a js tool and returns its **whole, uncapped** text as a Python value.
-  - Keyword arguments are the tool's parameters. Positional arguments fill parameters in schema order.
-  - Use the **short js names** (`tools.read`, `tools.fs_search`), never the prefixed schema names.
-- `tools.call("name", ...)` does the same for a name that is not a Python identifier.
-- `tools.names()` lists the callable tools.
-- A refusal or failure raises `tools.ToolError` carrying the `ERROR` text.
+- `tools.<name>(...)` calls a js tool and returns its **whole, uncapped** text. Keyword arguments are the tool's parameters; positional ones fill them in schema order. Use the js names (`tools.names()` lists them), never the prefixed schema names; `tools.call("name", ...)` takes any name.
+- A refusal or failure raises `tools.ToolError` with the `ERROR` text.
+- There are the tools on the agent's surface, but `kernel` and `toolbox` (they need the kernel idle), `task`, and what runs on js's event loop: `ask`, MCP tools and `tool_discovery`.
+- A call is checked like a direct one: the schema, the tools.yaml bans, the `on tool_call` handlers, the approval and path confinement. A cell's `read` counts as the model's: a later `write` or `edit` is refused only when the file changed after it.
+- Calls run one at a time. Interrupting a cell stops the tool it waits for. Relative paths start from js's working directory, not the kernel's `os.getcwd()`.
 
-**What can be reached.** Only tools on the agent's surface. These are refused:
-- `kernel` and `toolbox` (they would run in the busy kernel)
-- `task` ("runs subagent turns; call it directly")
-- coroutine handlers such as MCP tools and `tool_discovery`
-
-**Every call is checked like a direct call, in this order:**
-1. the schema
-2. tools.yaml bans
-3. `on tool_call` hooks, which can refuse or rewrite the call
-4. path confinement and the read-before-write gate
-
-A cell's `read` therefore counts for a later `patch`.
-
-**Behaviour**
-- Calls are served one at a time.
-- Interrupting a cell does not stop a tool call it is waiting on.
-- Relative paths resolve against js's working directory, not the kernel's `os.getcwd()`. Pass absolute paths after an `os.chdir`.
-
-**Example cell:**
 ```python
 hits = tools.fs_search(pattern="def ", path="js/toolkit", output_mode="count")
 big = [l for l in hits.splitlines() if l and int(l.rsplit(":", 1)[1]) > 40]

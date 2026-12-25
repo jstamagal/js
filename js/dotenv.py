@@ -8,16 +8,18 @@ keys.
 
 Precedence: the real process environment always wins.  A `.env` only fills
 names that are unset, so `SERPER_API_KEY=x js ...` still beats the file.
+A `JS_API_KEY` goes in with the server it is for (`setting_layers.hand_on_key`).
 """
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
 from pathlib import Path
 
-from . import atomic, config, paranoid, paths as _paths, settings as _settings
+from . import atomic, config, jail, paranoid, paths as _paths, setting_layers, settings as _settings
 
 FILENAME = ".env"
 
@@ -145,10 +147,8 @@ def load(cwd: Path | None = None, environ: dict[str, str] | None = None, *, sett
          jailed: bool = False) -> list[Path]:
     """Fill unset env names from `.env` files. Returns the files that applied.
 
-    ``jailed``: ``cwd`` is the DIR of a `js -C DIR` run. Its own `.env` is a
-    file the jail lets tools write, so it fills only the environment of the
-    processes those tools start (`paranoid.give_jailed`), nearest winning as
-    ever; the files above DIR and the global one fill js's as before."""
+    ``jailed``: ``cwd`` is the DIR of a `js -C DIR` run, whose own `.env` is
+    `load_jailed`'s; the files above DIR and the global one are read as ever."""
     if settings is None:
         try:
             settings = config.run_settings(cwd, held=True)
@@ -157,11 +157,11 @@ def load(cwd: Path | None = None, environ: dict[str, str] | None = None, *, sett
             # .env files load with the shipped DOTENV_WALK_UP.
             settings = None
     env = os.environ if environ is None else environ
-    inside = (cwd or Path.cwd()).resolve(strict=False) / FILENAME if jailed else None
     applied: list[Path] = []
-    for path in candidate_files(cwd, settings=settings):
-        if path == inside and not path.resolve().is_relative_to(path.parent):
-            continue    # a link out, which a jailed program may have made
+    given: list[dict[str, str]] = []
+    # Started by js, the key can be the one its parent had from a file here.
+    inherited, key = "JS_MODE" in env, env.get(setting_layers.KEY_VARIABLE)
+    for path in candidate_files(cwd, settings=settings)[jailed:]:
         try:
             text = path.read_text(encoding="utf-8", errors="replace")
         except OSError:
@@ -170,9 +170,26 @@ def load(cwd: Path | None = None, environ: dict[str, str] | None = None, *, sett
         if not values:
             continue
         applied.append(path)
-        if path == inside:
-            paranoid.give_jailed(values)
-            continue
+        if key is not None and not (inherited and values.get(setting_layers.KEY_VARIABLE) == key):
+            values.pop(setting_layers.KEY_VARIABLE, None)
+        given.append(values)
         for name, value in values.items():
-            env.setdefault(name, value)
+            if name != setting_layers.KEY_VARIABLE:
+                env.setdefault(name, value)
+    if env is os.environ:
+        setting_layers.FROM_DOTENV = given
+        if any(setting_layers.KEY_VARIABLE in values for values in given):
+            setting_layers.hand_on_key(config.config_files((cwd or Path.cwd()).resolve(strict=False), config.invocation()))
     return applied
+
+
+def load_jailed(directory: Path, exported: frozenset[str]) -> None:
+    """The `.env` of the DIR of a `js -C DIR` run, once that jail is entered.
+    The jail lets tools write it, so it fills only the environment of the
+    processes those tools start (`paranoid.give_jailed`), but for the names
+    ``exported``, those js was started with."""
+    path = directory / FILENAME
+    if path.is_file() and jail.follows(path):
+        with contextlib.suppress(OSError):
+            values = parse(jail.named(path).read_text(encoding="utf-8", errors="replace"))
+            paranoid.give_jailed({name: value for name, value in values.items() if name not in exported})

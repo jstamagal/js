@@ -77,13 +77,13 @@ always runs.
    - **sync leaf** (everything else): run in `_dispatch_tool_calls` on a `js-tool-call` thread (`_call_threads`, kept from batch to batch)
 4. Among sync leaves, **consecutive read-only calls run together** (on up to
    `PARALLEL_TOOLS_MAX` such threads, default 8). **Any other call
-   runs alone**, after the calls before it. read, read, patch, read →
-   [read ∥ read] → patch → read. Read-only means `Tool.read_only` or
+   runs alone**, after the calls before it. read, read, edit, read →
+   [read ∥ read] → edit → read. Read-only means `Tool.read_only` or
    `read_only_when(args)`: `read`, `fs_search`, the web searches,
    `skill`, `jev`, a GET/HEAD `fetch` that saves nothing, `browse` without a
    screenshot. **`shell` is not read-only, so two shell calls never overlap.**
 5. Batch with no async leaf: every fan-out call and the whole sync-leaf group
-   run **concurrently** (so a `patch` can run beside a `task`). Batch with any
+   run **concurrently** (so an `edit` can run beside a `task`). Batch with any
    async leaf: everything runs **in model order**, one fan-out/async call at a
    time, with the sync leaves between them flushed in order.
 6. Results come back in model order. `tool_result` events and history records
@@ -110,18 +110,17 @@ Deep dive, including caps, error streaks and read coverage: [references/tool-dis
   steers what it has running (`acp_agent.Agent.cancel`).
 - **^C mid-stream**: `StreamSink.commit_partial` appends what streamed as an
   assistant record with `incomplete_reason: "cancelled"`.
-- **Esc mid-batch** (`ToolContext.stop_tools`): the batch is its own task, and
-  Esc cancels that alone. It winds down as on ^C; the results cut short and the
-  calls that gave none carry the `tool-stopped` snippet, and the turn goes on
-  to its tool boundary.
 - **^C mid-batch**: queued calls never start. Running sync calls cannot be
   killed as threads, so the cancel ends what each is blocked on
   (`ToolContext.stoppable`: a command, kernel cell, search or HTTP request),
   then waits for them.
-  Finished results are recorded. The REPL then saves, marks `turn_interrupted`
-  and gives calls that never ran orphan results
-  (`memory.balance_orphaned_tool_calls`). A turn with no progress is discarded
-  and marked `turn_aborted`, unless the session is ending: then its message stays.
+  Finished results are recorded; one cut short carries the `tool-stopped`
+  snippet when the owner stopped the turn (`StopScope.interrupted`).
+- Esc and ^C are the same to a turn. The REPL and a subagent's window then give
+  calls that never ran that snippet as their result and tell the model of the
+  stop in a user message (`conversation.note_interrupted`); the REPL marks
+  `turn_interrupted`. A main turn that showed nothing is discarded and marked
+  `turn_aborted`, unless the session is ending: then its message stays.
 - `-p`: SIGTERM and SIGHUP are raised as KeyboardInterrupt
   (`console.stopped_like_ctrl_c`), the run exits 130, and
   `Conversation.turn`'s `finally` saves; a run still there 10 s later is
@@ -132,7 +131,7 @@ Deep dive, including caps, error streaks and read coverage: [references/tool-dis
 
 ## Events, hooks, tracing: the short version
 
-- Turn events go through `TurnEvents.emit` to the `on` hooks **and** the
+- Turn events go through `TurnEvents.emit_waiting` to the `on` hooks **and** the
   `event_sink` callback: `turn_start`, `prompt` (each model call), `stream`
   (each text chunk), `response`, `tool_call`, `tool_result`, `error`,
   `turn_end` (the sink also gets `usage`), plus `pre_compact`/`post_compact`
@@ -198,7 +197,7 @@ parent through `inherit()` (`subagents._child_context`). How to add one:
 ## Mistakes agents make here
 
 - **"All tools run in parallel."** No. Only consecutive read-only sync calls
-  overlap. `shell`, `write`, `patch` and kernel calls each run alone, and one
+  overlap. `shell`, `write`, `edit` and kernel calls each run alone, and one
   MCP call in the batch puts the whole batch in model order.
 - **Expecting `tool_result` per call as it finishes.** The events and history
   records for a batch come together after it ends. Live per-call output comes
@@ -226,8 +225,8 @@ parent through `inherit()` (`subagents._child_context`). How to add one:
   `dataclasses.replace`). The context gets `context.config`, this turn's, which
   is what subagents inherit.
 - **Editing `messages` from another task mid-turn.** The turn owns the list
-  until it returns. The REPL refuses `turn_state` commands (`/new`, `/session`,
-  `/cd`) and `/jail drop` while a main turn runs. `/compact` checks the chat
+  until it returns. The REPL refuses `turn_state` commands (`/new`, `/rewind`,
+  `/session`, `/cd`) and `/jail drop` while a main turn runs. `/compact` checks the chat
   it targets: the main chat or the worker in the focused window.
 - **Expecting a per-turn `TOOL_ARGUMENT_STRICT`.** It has no TurnSetting row:
   `tool_args` reads it with `_settings.live_value`, so a subagent's or a
@@ -236,9 +235,8 @@ parent through `inherit()` (`subagents._child_context`). How to add one:
   time before the batch starts, so a slow approver holds up the whole batch.
   Approval skips calls that are already invalid, but `on tool_call` hooks
   still see them.
-- **Assuming orphaned tool calls are healed everywhere.** The REPL runs
-  `memory.balance_orphaned_tool_calls` before every new user message.
-  `Conversation.turn` does not.
+- **Indexing the live history across a save.** `memory.persist_messages` gives
+  a tool call without a result one, in the list it is handed.
 - **Letting a `SnippetError` be caught as a tool error.** It is re-raised
   through dispatch and ends the run (a missing snippet is a broken install).
   `-p` exits 1 on an error, 2 on a SnippetError, 124 when `--cap` ran out,

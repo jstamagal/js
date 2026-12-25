@@ -77,7 +77,7 @@ class _Handler(BaseHTTPRequestHandler):
             return self._send(200, json.dumps({"answerBox": {"answer": "jsmark answer"},
                                                "organic": _hits(int(body.get("num", 8)), "link", "snippet")}).encode(),
                               "application/json")
-        if path == "/v1/responses":                                   # grok_search, through the cpa login
+        if path == "/v1/responses":                                   # grok_search
             body = json.loads(sent or b"{}")
             tools = " ".join(json.dumps(tool, sort_keys=True) for tool in body.get("tools") or [])
             return self._send(200, json.dumps({"status": "completed", "output": [{"type": "message", "content": [

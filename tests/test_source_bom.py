@@ -29,7 +29,7 @@ def test_jsrc_first_line_is_read(tmp_path, bom):
 def test_prompt_command_frontmatter_is_read(tmp_path, bom):
     path = tmp_path / "review.md"
     _source(path, "---\ndescription: Review changes\n---\nbody﻿text\n", bom)
-    command = prompt_commands._load(path)
+    command = prompt_commands._load(path, None)
     assert command.description == "Review changes"
     assert command.body == "body﻿text\n"
 

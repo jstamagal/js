@@ -27,7 +27,16 @@ import threading
 from collections.abc import Iterator
 from pathlib import Path
 
-from . import archive, messages as msgs, oslock, paths, session_binary, session_store, session_text
+from . import (
+    archive,
+    messages as msgs,
+    oslock,
+    paths,
+    session_binary,
+    session_store,
+    session_text,
+    settings,
+)
 
 # 3: prefix indexes for one- to three-letter searches, message rows, and the
 # preview and `js session --json` fields in the summary.
@@ -176,15 +185,61 @@ def _connection() -> sqlite3.Connection:
     return connection
 
 
-def entry(transcript: session_text._Transcript) -> tuple[str, str, str, str]:
-    """What the index keeps of a session: its summary, message rows, search
-    text and what each line of that is."""
-    lines = transcript.search_lines()
-    text = "\n".join(" ".join(line[3].split()) for line in lines)
-    meta = json.dumps([line[:3] for line in lines], separators=(",", ":"))
-    info = json.dumps(transcript.summary(), separators=(",", ":"), default=str)
-    rows_text = json.dumps(transcript.message_rows(), separators=(",", ":"), default=str)
-    return info, rows_text, text, meta
+# What the index keeps of a session: its summary, message rows, search text and
+# what each line of that is.
+_Entry = tuple[str, str, str, str]
+
+
+def entry(transcript: session_text._Transcript, before: _Entry | None = None) -> _Entry | None:
+    """What the index keeps of ``transcript``. The messages up to its `base`,
+    which has no rows of them, come from the session's entry ``before``; None
+    when that does not tell all of them."""
+    rows, lines = transcript.message_rows(), transcript.search_lines()
+    said, about = [" ".join(line[3].split()) for line in lines], [line[:3] for line in lines]
+    if transcript.base:
+        if before is None or (known := _known(transcript, before)) is None:
+            return None
+        summary, kept, kept_said, kept_about = known
+        rows = kept + rows
+        title = 1 if about and about[0][0] == 0 else 0
+        said[title:title], about[title:title] = kept_said, kept_about
+        summary.update(messages=len(rows), tool_calls=sum([row[2].startswith("tool:") for row in rows]),
+                       replied=any(row[2] == session_text.ASSISTANT or row[2].startswith("tool:") for row in rows))
+    else:
+        summary = transcript.summary()
+    info, rows_text, meta = (json.dumps(value, separators=(",", ":"), default=str) for value in (summary, rows, about))
+    return info, rows_text, "\n".join(said), meta
+
+
+def _known(transcript: session_text._Transcript, before: _Entry) -> tuple[dict, list, list[str], list] | None:
+    """The summary of ``transcript`` on top of that in the entry ``before``,
+    and what this has of the messages up to `base`: their rows, their search
+    text, and what each line of that is."""
+    summary, rows, about = map(session_store.loads, (before[0], before[1], before[3]))
+    base, gone = transcript.base, transcript.taken_out
+    # A record's id is in its row: the entry is of this file, and goes as far as `base`.
+    if not rows or rows[-1][0] < base or transcript.numbers.get(rows[-1][4]) != rows[-1][0]:
+        return None
+    if transcript.cut_at >= rows[-1][0]:
+        mark = settings.live_value("SESSION_STATUS_MARK")
+        if mark and summary["preview"][1].startswith(mark):
+            return None    # from a message that may be gone
+        summary = transcript.summary()
+        if not (summary["final_len"] and all(summary["preview"])):
+            return None
+    else:
+        summary = transcript.summary(summary)
+    kept = [(text, line) for text, line in zip(before[2].split("\n"), about) if 0 < line[0] <= base and line[0] not in gone]
+    return (summary, [row for row in rows if row[0] <= base and row[0] not in gone],
+            [text for text, _ in kept], [line for _, line in kept])
+
+
+def stored(session_file: Path) -> _Entry | None:
+    """The `entry` kept of one session."""
+    with _lock, contextlib.suppress(OSError, sqlite3.Error):
+        return _connection().execute("SELECT info, rows, text, lines FROM sessions JOIN docs ON docs.rowid = id WHERE path = ?",
+                                     (session_store.file_key(str(session_file)),)).fetchone()
+    return None
 
 
 def stored_size(session_file: Path) -> int | None:
@@ -196,7 +251,7 @@ def stored_size(session_file: Path) -> int | None:
     return None
 
 
-def store(session_file: Path, found: tuple[str, str, str, str], *, size: int, mtime_ns: int) -> None:
+def store(session_file: Path, found: _Entry, *, size: int, mtime_ns: int) -> None:
     """Keep the `entry` ``found`` of one session, as of `size` bytes."""
     key = session_store.file_key(str(session_file))
     info, rows_text, text, meta = found
@@ -208,8 +263,10 @@ def store(session_file: Path, found: tuple[str, str, str, str], *, size: int, mt
                 "ON CONFLICT (path) DO UPDATE SET size = excluded.size, mtime_ns = excluded.mtime_ns, "
                 "info = excluded.info, rows = excluded.rows RETURNING id",
                 (key, size, mtime_ns, info, rows_text)).fetchall()
-            connection.execute("DELETE FROM docs WHERE rowid = ?", (session_id,))
-            connection.execute("INSERT INTO docs (rowid, text, lines) VALUES (?, ?, ?)", (session_id, text, meta))
+            # Taking a long chat's text out and in again is most of the work here.
+            if connection.execute("SELECT text, lines FROM docs WHERE rowid = ?", (session_id,)).fetchone() != (text, meta):
+                connection.execute("DELETE FROM docs WHERE rowid = ?", (session_id,))
+                connection.execute("INSERT INTO docs (rowid, text, lines) VALUES (?, ?, ?)", (session_id, text, meta))
 
 
 def forget(session_file: Path) -> None:

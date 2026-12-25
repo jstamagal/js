@@ -7,7 +7,7 @@ import contextlib
 import copy
 import hashlib
 import os
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -60,12 +60,12 @@ def _vision_by_name(model: str) -> bool:
 
 
 # Models whose endpoint refused a request for carrying an image, this process.
-_TEXT_ONLY_MODELS: set[str] = set()
+_TEXT_ONLY_MODELS: set[tuple[str, str | None, str | None]] = set()
 
 
-def mark_text_only(model: str) -> None:
-    """``model``'s endpoint refused images: send it none for the rest of the run."""
-    _TEXT_ONLY_MODELS.add(model)
+def mark_text_only(model: str, provider_id: str | None, base_url: str | None) -> None:
+    """``model`` refused images at this endpoint: send it none for the rest of the run."""
+    _TEXT_ONLY_MODELS.add((model, provider_id, base_url))
 
 
 def vision_enabled_for_model(
@@ -92,7 +92,7 @@ def vision_enabled_for_model(
         explicit = _settings.get_dotted(settings, ("VISION",))
     if isinstance(explicit, bool):
         return explicit
-    if model in _TEXT_ONLY_MODELS:
+    if (model, provider_id, base_url) in _TEXT_ONLY_MODELS:
         return False
 
     try:
@@ -113,6 +113,12 @@ def vision_enabled_for_model(
 
 
 _CFG_SETTINGS = object()
+
+
+def route_of(cfg) -> _routing.ModelRoute:
+    """The route ``cfg`` is on, as `apply_route` takes it."""
+    return _routing.ModelRoute(cfg.model, cfg.provider_id, cfg.provider_base_url, cfg.provider_api_key,
+                               cfg.provider_headers, pick=cfg.pick, short=cfg.short, asks=cfg.asks)
 
 
 def apply_route(cfg, route: _routing.ModelRoute, *, settings=_CFG_SETTINGS, asks: tuple[_routing.Ask, ...] = ()):
@@ -387,8 +393,8 @@ def locate_session_file(sessions_dir: Path, session: str, *, create: bool = Fals
         return concrete_path
 
     found = (
-        _existing_tail_match(sessions_dir, relative_path, resolved_sessions_dir)
-        or _existing_tail_match(root, relative_path, resolved_root, first=0)
+        _existing_tail_match(root, relative_path, resolved_root, first=0)
+        or _existing_tail_match(sessions_dir, relative_path, resolved_sessions_dir)
         or _session_store.find(session, relative_path, sessions_dir, Path.cwd() if start is None else start)
     )
     if found is not None:
@@ -438,8 +444,7 @@ class InvocationSources:
     --extra and the flags turned into it, ``presets`` from --preset (one name
     each, in order), and the --no-local-config / --no-global-config switches.
     ``chat`` is the open chat a window's suite starts from: its settings
-    and its route stand under what the command line names, in place of the
-    config files'."""
+    and its route stand in place of the config files'."""
 
     extras: tuple[str, ...] = ()
     presets: tuple[str, ...] = ()
@@ -491,26 +496,17 @@ def run_settings(cwd: Path | None = None, *, sources: InvocationSources | None =
     sources = _invocation if sources is None else sources
     project_dir = (cwd or Path.cwd()).resolve(strict=False)
     with _fset.held() if held else contextlib.nullcontext():
-        found = setting_layers.collect_settings(config_paths=config_files(project_dir, sources), extras=sources.extras)
-        return found if sources.chat is None else over_chat(sources)[0]
+        found = setting_layers.collect_settings(config_paths=config_files(project_dir, sources), extras=sources.extras,
+                                                whole=sources.explicit_endpoint)
+        return found if sources.chat is None else copy.deepcopy(sources.chat.settings)
 
 
-def over_chat(sources: InvocationSources) -> tuple[dict, tuple[_routing.Ask, ...], dict]:
-    """The settings, the asks and the login-default layer of a run started
-    from ``sources.chat``: the chat's, under what the command line names in
-    -u, --extra and the flags turned into it."""
-    chat = sources.chat
-    settings = copy.deepcopy(chat.settings)
-    # Taken out, so that what stands there afterwards is the command line's.
-    ours = {key: settings.pop(key, None) for key in (*_routing.FIELDS, *_login_defaults.KEYS)}
-    setting_layers.apply_cli_extras(settings, sources.extras)
-    named = {key: settings[key] for key in ours if settings.get(key) is not None}
-    asks = chat.asks
-    if route := {name: named[key] for key, name in _routing.FIELDS.items() if key in named}:
-        asks += (_routing.Ask(_routing.TYPED, whole=sources.explicit_endpoint,
-                              stand_in=_settings.knob(settings, "ENDPOINT_DEFAULT_KEY"), **route),)
-    layer = chat.layer | {key: value for key, value in named.items() if key in _login_defaults.KEYS}
-    return ours | settings, asks, layer
+def layered(paths: list[Path], env: Mapping[str, str] | None = None) -> tuple[dict, tuple[_routing.Ask, ...]]:
+    """The settings the config files ``paths`` give under the environment, and
+    what they ask of the route."""
+    asks: list[_routing.Ask] = []
+    settings = setting_layers.collect_settings(paths, env, asks=asks)
+    return settings, configured_asks(asks, settings)
 
 
 def config_files(project_dir: Path, sources: InvocationSources = InvocationSources()) -> list[Path]:
@@ -580,23 +576,23 @@ def resolve_agent_id(
     return agent_from_settings(run_settings(sources=sources), agent_id)
 
 
-def configured_ask(settings: dict, env: Mapping[str, str], sources: InvocationSources) -> _routing.Ask:
-    """What the settings a run loads ask of its route. The source is where
-    MODEL came from; an empty JS_MODEL names no model."""
-    model = settings.get("MODEL")
-    url_model = setting_layers.endpoint_model(env)
-    if any(setting_layers.parse_extra_arg(arg)[0] == ("MODEL",) for arg in sources.extras):
-        source = _routing.FLAG
-    elif url_model or any(env.get(name) for name in _settings.env_names_for(_settings.SPEC_BY_KEY["MODEL"])):
-        source = _routing.ENV
-    else:
-        source = _routing.CONFIG
-    return _routing.Ask(
-        source, model=model or _settings.default_value("MODEL"),
-        provider_id=settings.get("PROVIDER"), base_url=settings.get("BASE_URL"), api_key=settings.get("API_KEY"),
-        stand_in=_settings.knob(settings, "ENDPOINT_DEFAULT_KEY"), roles=model_roles.table(settings),
-        # A -u URL, on the command line or in JS_BASE_URL, names the endpoint's own id.
-        whole=sources.explicit_endpoint or (source == _routing.ENV and url_model is not None))
+def configured_asks(asks: Iterable[_routing.Ask], settings: dict, *,
+                    explicit_endpoint: bool = False) -> tuple[_routing.Ask, ...]:
+    """``asks`` of the layers ``settings`` were collected from as a run starts
+    with them. With no MODEL, or an empty JS_MODEL, the stock one is asked for
+    last. A -u URL names the endpoint's own id, and the JS_API_KEY it took
+    (`endpoint_uri.typed`) is for no other server."""
+    asks = list(asks)
+    if explicit_endpoint:
+        taken = {ask.api_key for ask in asks if ask.source == _routing.FLAG}
+        asks = [replace(ask, whole=True) if ask.source == _routing.FLAG
+                else replace(ask, api_key=None) if ask.source == _routing.ENV and ask.api_key in taken else ask
+                for ask in asks]
+    if not any(ask.model for ask in asks):
+        asks.append(_routing.Ask(_routing.CONFIG, model=_settings.default_value("MODEL")))
+    asks[0] = replace(asks[0], stand_in=_settings.knob(settings, "ENDPOINT_DEFAULT_KEY"),
+                      roles=model_roles.table(settings))
+    return tuple(asks)
 
 
 def from_env(
@@ -619,37 +615,28 @@ def from_env(
     ``sessions_dir`` (default: the project's directory), where a session name
     is also looked for first. ``inherit_session`` uses ``JS_SESSION`` when no
     session argument is supplied.
-
-    Provider/model resolution is centralized here:
-
-    - `JS_MODEL=known-provider/model` selects that provider and strips only the
-      known provider prefix when no explicit provider is configured, or when the
-      prefix names the same configured provider.
-    - Unknown slashy model ids pass through unchanged.
-    - `JS_PROVIDER`, `JS_BASE_URL`, and `JS_API_KEY` are the override knobs.
-    - Provider-specific env vars are scanned so a fresh shell with
-      `DEEPSEEK_API_KEY` works without `js --login`.
     """
     env = os.environ
     project_dir = (cwd or Path.cwd()).resolve(strict=False)
     config_paths = config_files(project_dir, sources)
 
     jsrc_warnings: list[str] = []
-    js_root_settings = setting_layers.collect_files(config_paths, jsrc_warnings)
+    asks: Any = []
+    js_root_settings = setting_layers.collect_files(config_paths, jsrc_warnings, asks)
     # The layers js.login_defaults resolves the login-default settings from.
     layer_jsrc = _login_defaults.session_values(js_root_settings)
-    setting_layers.overlay(js_root_settings, config_paths, extras=sources.extras)
+    setting_layers.overlay(js_root_settings, config_paths, extras=sources.extras, asks=asks, whole=sources.explicit_endpoint)
     layer_chat = None
-    if sources.chat is not None:
-        js_root_settings, asks, layer_chat = over_chat(sources)
+    if sources.chat is None:
+        asks = configured_asks(asks, js_root_settings, explicit_endpoint=sources.explicit_endpoint)
+    else:
+        js_root_settings, asks, layer_chat = copy.deepcopy(sources.chat.settings), sources.chat.asks, sources.chat.layer
     agent_id = agent_from_settings(js_root_settings, agent_id)
     msgs.set_banner(str(_settings.knob(js_root_settings, "BANNER")))
 
     _fset.bind_settings(js_root_settings)
-    if sources.chat is None:
-        asks = (configured_ask(js_root_settings, env, sources),)
     route = _routing.resolve(asks, env)
-    if sources.chat is None and asks[0].source == _routing.ENV and not route.unread:
+    if sources.chat is None and _routing.settings_model(asks).source == _routing.ENV and not route.unread:
         # Only a model named in the environment is refused here, but for a short
         # name `looked_up` may still find. A default one whose provider has no
         # login may still give way to -m, an agent's `model:` or a /model; a
@@ -724,7 +711,7 @@ def from_env(
         layer_chat=layer_chat,
         **_turn_settings.project(js_root_settings),
     ), route, asks=asks)
-    if sources.chat is not None and len(asks) == len(sources.chat.asks):
+    if sources.chat is not None:
         # The effort of the chat's own role stands under the chat's effort.
         cfg = replace(cfg, layer_role=cfg.layer_role | cfg.layer_asked, layer_asked={})
     return _login_defaults.for_turn(cfg)

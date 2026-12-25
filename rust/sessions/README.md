@@ -4,8 +4,8 @@ js's session catalog and picker: the first Rust in js. js (Python) writes the
 session index; this binary reads it to list the chats, search them, and draw
 the picker on the terminal. It never writes the index or a session file.
 
-Build: `just rust-build` (or `just install`, which runs it) builds
-`rust/target/release/js-sessions`, the one path js runs it from
+Build: `just rust-build` (or `just install`, which runs it) puts it in
+`tools/bin` as `js-sessions-<hash of rust/'s sources>`, where js finds it
 (`js/session_binary.py`). A missing binary is an error that names that
 command. Checks: `just rust-test`, `just rust-lint` (`cargo fmt --check`,
 `cargo clippy -D warnings`).
@@ -16,7 +16,7 @@ Everything goes through the command line, stdout and the exit status:
 
     js-sessions MODE --home DIR [--cwd DIR] [--user-home DIR] [--query TEXT]
                      [--all] [--sort SORT] [--settings JSON] [--theme JSON] [--now SECONDS]
-                     [--catching-up]
+                     [--catching-up] [--chat PATH --messages N,N]
 
 - `--home` is the js home (`paths.home()`): the sessions are
   `DIR/var/sessions`, rotated ones `DIR/var/archive/sessions`, the index
@@ -26,13 +26,16 @@ Everything goes through the command line, stdout and the exit status:
 - `--settings` is one JSON object of js settings by name:
   `SESSION_HIDDEN_KINDS`, `SESSION_SCRIPT_MODES`, `SESSION_QUICK_TURNS_MAX`,
   `SESSION_QUICK_TOOL_CALLS_MAX`, `SESSION_QUICK_REPLY_CHARACTERS_MAX`,
-  `SESSION_SORT`. A name left out takes the value `defaults/settings.json` ships; a
+  `SESSION_SORT`, `EXIT_ARM_TIMEOUT`. A name left out takes the value `defaults/settings.json` ships; a
   `SESSION_SORT` that is none of `last started name turns` is an error.
 - `--theme` is `{"accent", "ok", "dim", "warn"}`: /fset's `COLOR_ACCENT`,
   `COLOR_OK`, `COLOR_DIM`, `COLOR_WARN` as `#rrggbb`, empty for none.
 - `--catching-up` is for `pick`: js is still taking chats into the index that
   have grown past their entries. The picker lists and searches what is there,
   and reads the index again when stdin, a pipe, ends.
+- `--chat` is for `pick`: it shows that chat's messages alone, those numbered
+  in `--messages`, and answers `branch` for the one chosen, `cancel` else. js
+  opens it so to take a chat back to an earlier message.
 - A failure prints `js-sessions: <why>` on stderr and exits 2.
 
 Modes:
@@ -40,8 +43,8 @@ Modes:
 | mode | prints |
 |---|---|
 | `stale` | `{"stale": [path], "gone": [path]}`: each `session.jsonl` (its live path) whose size or mtime differ from its index entry or that has none, and each index entry whose file is gone. js parses and stores the stale ones and drops the gone ones (`session_index.catch_up`), then runs the other modes (`pick` with `--catching-up`: once every file has an entry). Without an index every file is stale. |
-| `list` | `js sessions --json`: an array, newest file first, of `{agent, name, folder, path, mtime, size, user_turns, in_flight, archived, cwd, caller_key, job_id, model, mode, title}`. `agent`, `cwd`, `caller_key`, `job_id`, `model`, `mode` are the last start record's; `user_turns` counts the user message records; `in_flight` is whether a process holds the chat's directory (`flock`). |
-| `query` | `js sessions [WORD...]`: the list the picker would show for `--query` (and `--all`, `--sort`, `--now`), without a terminal: `[{path, kind, score?}]` in order. `tests/test_session_query.py` holds what it must list. |
+| `list` | `js session --json`: an array, newest file first, of `{agent, name, folder, path, mtime, size, user_turns, in_flight, archived, cwd, caller_key, job_id, model, mode, title}`. `agent`, `cwd`, `caller_key`, `job_id`, `model`, `mode` are the last start record's; `user_turns` counts the user message records; `in_flight` is whether a process holds the chat's directory (`flock`). |
+| `query` | `js session [WORD...]`: the list the picker would show for `--query` (and `--all`, `--sort`, `--now`), without a terminal: `[{path, kind, score?}]` in order. `tests/test_session_query.py` holds what it must list. |
 | `pick` | the picker, on `/dev/tty` (raw mode, the alternate screen), then one JSON line on stdout: `{"action": "resume", "path", "cwd", "agent", "jailed"}`, `{"action": "branch", "path", "cwd", "agent", "jailed", "message", "message_id"}` (branch at that message: js makes the branch), or `{"action": "cancel"}`. |
 
 js runs `pick` with stdout to a pipe and the terminal left to the binary.
@@ -76,7 +79,8 @@ rebuilds an index of another layout when it opens it.
 Keys: ↑↓/jk, PgUp/PgDn, Home/End/g/G, Enter resume, `/` search (Enter keeps,
 Esc clears, Backspace, ^U, ^W), `s` sort, `v` view (flat, by dir, by agent),
 `b` messages (Enter branches, `r` resumes, Esc/q/b back), `i` info, `a` all
-kinds, Esc clears the query or closes, `q` and ^C close.
+kinds, Esc clears the query or closes, `q` closes, ^C or ^D pressed twice
+within `EXIT_ARM_TIMEOUT` closes. With `--chat`: ↑↓ and Enter; Esc and `q` close.
 
 Order: `SESSION_SORT` at open, then `s` cycles last written to → newest start
 → name (the given name, else the `/name` title, else the chat's name) → most

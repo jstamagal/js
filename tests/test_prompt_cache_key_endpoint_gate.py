@@ -11,19 +11,13 @@ been pointed somewhere else.
 
 from __future__ import annotations
 
-from js import providers
+from js import logins, routing
 from js.request_params import accepts_prompt_cache_key
 
 
 def _accepts(provider_id: str, base_url: str | None) -> bool:
-    provider = providers.get_provider(provider_id)
-    assert provider is not None, provider_id
-    return accepts_prompt_cache_key(
-        provider_name=provider.id.lower(),
-        sdk_provider_name=(provider.effective_sdk_provider_id or "").lower(),
-        base_url=base_url if base_url is not None else provider.default_base_url,
-        transport=provider.transport,
-    )
+    wire = routing.resolve_wire(provider_id)
+    return accepts_prompt_cache_key(wire, base_url or wire.provider.default_base_url)
 
 
 def test_openai_on_its_own_endpoint_takes_the_key():
@@ -55,9 +49,7 @@ def test_a_local_server_does_not_get_the_key():
 
 
 def test_a_url_that_does_not_parse_is_treated_as_foreign():
-    assert not accepts_prompt_cache_key(
-        provider_name="openai", sdk_provider_name="openai", base_url="http://[::1",
-    )
+    assert not _accepts("openai", "http://[::1")
 
 
 def test_cliproxyapi_takes_the_key_wherever_it_runs():
@@ -69,7 +61,5 @@ def test_cliproxyapi_takes_the_key_wherever_it_runs():
 def test_a_cliproxyapi_shaped_login_takes_the_key():
     # A saved login of the cliproxyapi shape keeps its own name but rides the
     # cliproxyapi transport.
-    assert accepts_prompt_cache_key(
-        provider_name="cpa", sdk_provider_name="openai",
-        base_url="http://box:8999/v1", transport="cliproxyapi",
-    )
+    logins.save_login(logins.Login("cpa", sdk_provider_id="openai", shape_provider_id="cliproxyapi"))
+    assert _accepts("cpa", "http://box:8999/v1")

@@ -109,7 +109,8 @@ def git(
     as surrogate-escaped UTF-8. A nonzero exit raises GitCommandError unless
     ``check`` is false. It runs in a jail of its own, where ``write`` lets it
     write the git directory and ``tree`` that directory (`js.jailed_git`);
-    ``jailed`` off runs it as it is."""
+    ``jailed`` off runs it as it is, without `_GIT_OVERRIDES`: git hands them
+    on to the hooks, where a glob would match nothing."""
     workdir = _repo_path(repo)
     try:
         # Bytes in, bytes out, decoded here: text mode would translate
@@ -120,7 +121,7 @@ def git(
         if jailed:
             raw = jailed_git.run(workdir, *_GIT_OVERRIDES, *args, write=write, tree=tree, env=env, stdin=given)
         else:
-            raw = subprocess.run(["git", *_GIT_OVERRIDES, "-C", str(workdir), *args], capture_output=True, input=given,
+            raw = subprocess.run(["git", "-C", str(workdir), *args], capture_output=True, input=given,
                                  env=None if env is None else {**os.environ, **env}, check=False)
     except FileNotFoundError as exc:
         raise GitCommandError(tuple(args), workdir, 127, "", "git executable not found", "git-failed") from exc
@@ -347,7 +348,10 @@ def cmd_stage(path: str, spec: str, repo: str | Path | None = None) -> int:
         _err(msgs.STAGE_OUT_OF_RANGE, bad=", ".join(map(str, bad)), path=path, count=len(hunks))
         return 2
 
-    patch = header + "".join(hunks[n - 1] for n in want)
+    # Last hunk first, each at its old line: git looks for a hunk at its new
+    # line, which counts the hunks before it, chosen or not, and it takes a
+    # block that reads the same there.
+    patch = header + "".join(re.sub(r"^@@ -(\d+)(\S*) \+\d+", r"@@ -\1\2 +\1", hunks[n - 1]) for n in reversed(want))
     try:
         # --whitespace=nowarn: apply.whitespace=error in config would refuse a
         # hunk the operator wrote; staging must not judge content.
