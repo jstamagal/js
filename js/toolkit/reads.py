@@ -67,27 +67,44 @@ class ReadLedger:
         self._hashes: dict[Path, str] = {}
         self._kept: dict[Path, bytes] = {}
 
-    def saw(self, path: Path, data: bytes, first: float = 1, last: float = math.inf) -> None:
+    def saw(self, path: Path, data: bytes, first: float = 1, last: float = math.inf) -> tuple[str, bytes | None] | None:
         """The model has seen lines ``first`` to ``last`` of ``path``, which
         holds ``data``. What it saw before stays when the file has changed
-        outside of them since: the model does not know of that change."""
+        outside of them since: the model does not know of that change. When
+        it was shown one, what `as_seen` gave until now, for `saw_less`."""
         with self._lock:
             known = self._kept.get(path)
             if known == data:
                 self._kept[path] = self._kept.pop(path)
-                return
+                return None
             known_hash, content_hash = self._hashes.get(path), hash_bytes(data)
             if known_hash not in (None, content_hash) and (first > 1 or last < math.inf) and (
                     known is None or not _changed_within(known, data, first, last)):
-                return
+                return None
             self._kept.pop(path, None)
             self._kept[path] = data
             size = sum(map(len, self._kept.values()))
             while size > _KEPT_MAX_BYTES and len(self._kept) > 1:
                 size -= len(self._kept.pop(next(iter(self._kept))))
-            if known_hash != content_hash:
-                self._hashes[path] = content_hash
-                self._save()
+            if known_hash == content_hash:
+                return None
+            self._hashes[path] = content_hash
+            self._save()
+            return None if known_hash is None else (known_hash, known)
+
+    def saw_less(self, path: Path, data: bytes, first: float, last: float, before: tuple[str, bytes | None]) -> None:
+        """Of the ``data`` that `saw` was told of, for which it gave
+        ``before``, only lines ``first`` to ``last`` have reached the model.
+        ``before`` counts again, unless the file was seen anew since."""
+        with self._lock:
+            if self._kept.get(path) is not data:
+                return
+            self._hashes[path], kept = before
+            del self._kept[path]
+            if kept is not None:
+                self._kept[path] = kept
+            self._save()
+            self.saw(path, data, first, last)
 
     def as_seen(self, path: Path) -> tuple[str, bytes | None] | None:
         """The hash of what ``path`` held when the model last saw it, and the

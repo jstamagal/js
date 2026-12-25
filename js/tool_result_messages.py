@@ -142,7 +142,8 @@ def tool_result_record(tool_call_id: str, tool_name: str, result: Any) -> dict:
     else:
         text, parts = _mixed_result_parts(result)
         files.extend((part.data, part.media_type) for part in parts)
-    record["content"] = text
+    # A `Page` holds the file it is of, and this record stays.
+    record["content"] = str(text)
     if files:
         record[media.MEDIA_KEY] = [media.store(data, mime) for data, mime in files]
     return record

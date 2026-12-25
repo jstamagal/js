@@ -255,6 +255,18 @@ def test_a_page_without_the_change_leaves_it_unseen(tmp_path, page, refused):
     assert fs.write("f", _lines(39), context=context).startswith("ERROR: ") is refused
 
 
+def test_a_change_the_batch_cap_cut_off_is_still_unseen(tmp_path, monkeypatch):
+    for name in "abc":
+        (tmp_path / name).write_text(_lines(900))
+    context = ToolContext(cwd=tmp_path)
+    fs.read("a", context=context)
+    (tmp_path / "a").write_text(_lines(900).replace("line 890\n", "from outside\n"))
+    run(tmp_path, monkeypatch, build_default_registry().select(["read:eager"]),
+        [[(name, "read", json.dumps({"path": name})) for name in "abc"]],
+        cfg=config(tmp_path, max_tool_results_per_turn_bytes=6_000), context=context)
+    assert "+from outside" in fs.write("a", _lines(899), context=context)
+
+
 def test_a_long_exact_text_needs_no_second_try(tmp_path):
     target = tmp_path / "f"
     target.write_text("a line long enough to prove what it replaces\nb\n")

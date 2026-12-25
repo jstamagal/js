@@ -120,20 +120,20 @@ def _opened(context: ToolContext, path: str, *, to_edit: bool = False) -> Iterat
         os.close(fd)
 
 
-def _page_bytes(context: ToolContext) -> int:
-    """Bytes of a file one read shows: a page, or what is left of one under a
-    smaller TOOL_RESULT_INLINE_MAX or TOOL_RESULT_MAX."""
-    from . import pi_text
-
-    caps = (context.max_tool_result_inline_bytes, context.max_tool_result_bytes)
-    return min([pi_text.PAGE_BYTES, *(cap for cap in caps if cap > 0)])
+def _page_bytes(context: ToolContext, page: int) -> int:
+    """Bytes of a file one read shows: a ``page``, or what is left of one under
+    a smaller TOOL_RESULT_INLINE_MAX or TOOL_RESULT_MAX."""
+    for cap in (context.max_tool_result_inline_bytes, context.max_tool_result_bytes):
+        if 0 < cap < page:
+            page = cap
+    return page
 
 
 @_in_pi_words
 def read(path: str, offset: float | None = None, limit: float | None = None, *, context: ToolContext) -> str:
     from . import pi_text
 
-    most = _page_bytes(context)
+    most = _page_bytes(context, pi_text.PAGE_BYTES)
     with _opened(context, path) as (shown, target, fd):
         # A file over FILE_BYTES_MAX is never held whole, so js does not
         # notice when it changes.
@@ -158,23 +158,30 @@ def read(path: str, offset: float | None = None, limit: float | None = None, *, 
                                  "inspect it with a shell command.") from None
         if isinstance(page, str):
             data = file_bytes.read_regular_bytes(target) if data is None else data
-            result = _image(target, page, shown, data, context)
-        else:
-            page = page.within(most + pi_text.NOTICE_BYTES)
-            if before:
-                page.read_as = notebook.joined
-            result = Page(page)
-    first, last = 1.0, math.inf
-    if isinstance(page, pi_text.Page):
-        lines = page.body.removesuffix("\n").split("\n") if page.body else []
-        start, end = int(page.first), int(page.first) + len(lines) - 1
-        if not before:
-            _view(path=str(target), start_line=start, end_line=end, total_lines=int(page.total), lines=lines)
-        if start > before + 1 or page.notice:
-            first, last = start, end if page.notice else math.inf
-    if data is not None:
-        context.reads.saw(target, data, first, last)
-    return result
+            context.reads.saw(target, data)
+            return _image(target, page, shown, data, context)
+        page = page.within(most + pi_text.NOTICE_BYTES)
+    if before:
+        page.read_as = notebook.joined
+    else:
+        start = int(page.first)
+        _view(path=str(target), start_line=start, end_line=start + len(page.lines) - 1,
+              total_lines=int(page.total), lines=page.lines)
+    if data is None:
+        return Page(page)
+
+    def lines_seen(page: pi_text.Page) -> tuple[float, float]:
+        """The first and the last line of the file that ``page`` shows; a part
+        of a PDF's text or of cells shows none."""
+        if page.first == before + 1 and not page.notice:
+            return 1, math.inf
+        if is_pdf or before:
+            return 0, 0
+        return page.first, page.first + len(page.lines) - 1 if page.notice else math.inf
+
+    if before_it := context.reads.saw(target, data, *lines_seen(page)):
+        page.cut = lambda shorter: context.reads.saw_less(target, data, *lines_seen(shorter), before_it)
+    return Page(page)
 
 
 def _pdf_text(path: Path, shown: str, context: ToolContext) -> bytes:
@@ -253,7 +260,7 @@ def _check_unchanged(context: ToolContext, target: Path, now: bytes, action: str
     if before is not None:
         changes = _changed_lines(before, after)
         diff = _render_diff(*changes, f"{target} (as read)", f"{target} (now)")
-        if len(diff.encode()) <= _page_bytes(context) // 2:
+        if len(diff.encode()) <= _page_bytes(context, pi_text.PAGE_BYTES) // 2:
             how = f"Diff from what you read to what is there now:\n{diff}Retry if you still want"
         else:
             first, _, _, matcher = changes

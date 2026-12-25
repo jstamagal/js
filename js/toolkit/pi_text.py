@@ -113,7 +113,8 @@ def places(cwd: str, path: str) -> list[tuple[str, str]]:
 class Page:
     """Lines of a file as a read gives them: ``body``, the file's own text,
     from line ``first`` on, and ``notice``, which says where the rest of its
-    ``total`` lines is; empty when there is none. ``read_as`` makes of the body
+    ``total`` lines is; empty when there is none. ``cut`` is told of a shorter
+    page that is given in place of this one, and ``read_as`` makes of the body
     what the model reads."""
 
     body: str
@@ -121,7 +122,14 @@ class Page:
     first: float
     total: float
     shown: str
+    cut: Callable[[Page], None] | None = None
     read_as: Callable[[str], str] = str
+
+    @functools.cached_property
+    def lines(self) -> list[str]:
+        """The lines of the body. Only at the file's end does its last newline
+        start none."""
+        return (self.body if self.notice else self.body.removesuffix("\n")).split("\n") if self.body else []
 
     def within(self, most: int) -> Page:
         """The lines of it that fit in ``most`` bytes, the notice included."""
@@ -130,7 +138,9 @@ class Page:
             return self
         page = _page(self.shown, "shorten", *_sized(body), self.first, self.total, max(0, most - NOTICE_BYTES),
                      *_sized(utf8(self.shown)))
-        page.read_as = self.read_as
+        page.cut, page.read_as = self.cut, self.read_as
+        if page.cut:
+            page.cut(page)
         return page
 
     def each(self, change: Callable[[str], str]) -> Page:
