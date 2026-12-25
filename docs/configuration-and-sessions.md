@@ -706,10 +706,14 @@ keeping stdout answer-only. It does not warn in the interactive REPL, where
 expensive throwaway choice because the next run cannot resume and must re-read
 context.
 
-A chat another live js holds (its directory is locked; see `js.oslock`)
-opens read-only. The run loads its history as a resume does, runs its turns
-and shows them as usual, and says once at the start which pid holds the
-chat and that nothing from this run is saved to it. It works in a copy of the
+A chat another live js holds (its directory is locked; see `js.oslock`) is
+busy for `-p`, `js commit`, an ACP prompt and `--compact`: they say which pid holds it and
+exit 2 before a model is called. Of several that start at once on one chat, one
+gets it. With `--no-save`, `-p` reads a held chat and writes nothing, as anywhere.
+
+The REPL opens such a chat read-only. It loads its history as a resume does,
+runs its turns and shows them as usual, and says once at the start which pid
+holds the chat and that nothing from this run is saved to it. It works in a copy of the
 chat in a directory of its own under `~/.js/tmp/` (`read-only-*/<chat>/`):
 the record and the files that change in place are copied, the images
 and spilled results are cloned (copy-on-write where the
@@ -718,8 +722,7 @@ does in its copy changes the held chat), and logs, kernels and subagent chats
 stay behind. The run reads the held chat under shared locks only, so it never
 keeps you from `js --session` on that chat. Its records, spilled tool results, logs and
 subagents go there and are swept with the rest of `tmp/`. It prints no
-Continue line and no resume command, and reports no session id under
-`--json`. `--no-save` on a held chat reads it and writes nothing, as anywhere.
+resume command.
 
 An absolute session path is accepted only when it names an existing chat
 under `~/.js/var/sessions`, its directory or its `session.jsonl`. Relative

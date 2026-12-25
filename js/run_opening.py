@@ -64,8 +64,10 @@ def open_run(session: str | None, sources: InvocationSources, mode: str, *, save
     subagents the chat's killed process left mid-turn, the main agent when
     None. ``prepared`` is a config to use in place of reading one.
 
-    Nothing is written, and no chat held, until the run has settled. Raises
-    `RunNotSettled` when it does not."""
+    Nothing is written, and no chat held but one to compact, until the run
+    has settled. Raises `RunNotSettled` when it does not. A chat another
+    process holds is opened by the REPL alone, on a copy; for every other
+    mode it is refused (`session_catalog.acquire_session`)."""
     cfg = _config(session, sources, mode, save, agent_id) if prepared is None else prepared
     if mode == run_assembly.BENCH:
         # A benchmark measures the agent as its own files define it: the
@@ -129,12 +131,15 @@ def _config(session: str | None, sources: InvocationSources, mode: str, save: bo
         if mode == run_assembly.BENCH:
             cfg = config.from_env(save_session=False, inherit_session=False, sources=sources, agent_id=agent_id)
         else:
-            cfg = run_assembly.from_env(session, save_session=save, sources=sources, agent_id=agent_id)
+            cfg = run_assembly.from_env(session, save_session=save, sources=sources, agent_id=agent_id,
+                                        copy_held=save and mode == run_assembly.REPL)
     except ValueError as exc:
         raise run_assembly.RunNotSettled(exc) from exc
     if mode == run_assembly.COMPACT and not cfg.session_file.is_file():
         raise run_assembly.RunNotSettled(ValueError(
             msgs.CONFIG_SESSION_MUST_IDENTIFY_AN_EXISTING_JSONL_FILE.format(session=session)))
+    if mode == run_assembly.COMPACT:
+        session_catalog.session_leases.items.append(session_catalog.acquire_session(cfg.session_file))
     return cfg
 
 

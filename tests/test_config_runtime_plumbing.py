@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import replace
 from pathlib import Path
 
-from turn_driver import one_turn, reply
+from turn_driver import compact_now, one_turn, reply
 
 from js import runtime, settings
 from js.config import Config, InvocationSources, from_env
@@ -170,7 +170,7 @@ def test_a_config_built_in_code_runs_a_turn_and_a_compaction_with_an_empty_home(
     asyncio.run(runtime.run_turn_async(cfg, "SYSTEM", messages, runtime.Telemetry(None),
                                        suppress_output=True))
     messages.append({"role": "user", "content": "new content"})
-    result = compaction.compact_now_sync(cfg, "SYSTEM", messages, forced=True)
+    result = compact_now(cfg, "SYSTEM", messages, forced=True)
 
     assert compaction.compacted(result)
     assert [model.id for model in requests] == ["deepseek-chat", "deepseek-chat"]

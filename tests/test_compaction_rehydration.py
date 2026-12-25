@@ -3,7 +3,7 @@
 import json
 
 import pytest
-from turn_driver import config
+from turn_driver import compact_now, config
 
 from js import compaction, compaction_summary, context_budget, snippets
 from js.toolkit import ToolContext, file_bytes
@@ -29,7 +29,7 @@ def compaction_rehydration(monkeypatch, directory, context, **budgets) -> dict |
     cfg = config(directory / "compaction", settings)
     # The summarized prefix outweighs any re-attachment, so the savings check keeps it.
     messages = [{"role": "user", "content": "old " * 100_000}, {"role": "user", "content": "new"}]
-    result = compaction.compact_now_sync(cfg, "SYSTEM", messages, forced=True, context=context)
+    result = compact_now(cfg, "SYSTEM", messages, forced=True, context=context)
     assert compaction.compacted(result), result
     marks = [json.loads(line).get("marker", "") for line in cfg.session_file.read_text().splitlines()]
     [mark] = [mark for mark in marks if mark.startswith("compaction:")]

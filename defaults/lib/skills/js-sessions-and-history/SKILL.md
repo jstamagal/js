@@ -200,8 +200,8 @@ Details: `reference/attachments-and-reminders.md`.
 - Expecting `session.txt` to hold tool output.
 - Trusting `docs/` over code for this area; several pages lag (the code is what
   runs).
-- Running two js processes on one chat: the second opens a read-only copy, and
-  nothing it does is saved to the chat.
+- Running two js processes on one chat: a second REPL opens a read-only copy,
+  and nothing it does is saved to the chat; `-p` and `--compact` exit 2.
 
 ## Locks and logs
 

@@ -1,6 +1,6 @@
-"""A chat another live process holds is resumed read-only: the run loads its
-history as a resume does and works in a copy in the scratch directory, and
-nothing it does reaches the held chat's directory."""
+"""A chat another live process holds is resumed read-only by the REPL, which
+works in a copy in the scratch directory, and refused by every other run that
+would save to it. Nothing either does reaches the held chat's directory."""
 
 from __future__ import annotations
 
@@ -107,67 +107,60 @@ def _copies() -> list[Path]:
     return sorted(paths.tmp_root().glob("*/held/session.jsonl"))
 
 
-def test_a_held_chat_resumes_read_only_in_prompt_mode_and_writes_nothing_to_it(monkeypatch, tmp_path, capsys):
+@pytest.mark.parametrize("argv", [
+    ["--session", "held", "-p", "Which word?"], ["--session", "held", "-p", "Which word?", "--json"],
+    ["--session", "held", "-p", "Which word?", "--json-stream"], ["--compact", "held"]])
+def test_a_held_chat_is_refused_before_a_model_is_called(monkeypatch, tmp_path, capsys, argv):
     session = _started_chat(monkeypatch, tmp_path)
     chat = session.parent
-    capsys.readouterr()
-    shell = ("c1", "shell", json.dumps({"command": "seq 1 300000"}))
+    calls = _scripted(monkeypatch)
     other = _hold(chat)
     try:
         before = _tree(chat)
-        calls = _scripted(monkeypatch, reply(shell), reply(text="PELICAN"))
-        assert js(monkeypatch, "--debug", "--session", "held", "-p", "Which word?") == 0
-        assert _tree(chat) == before
+        try:
+            code = js(monkeypatch, *argv)
+        except SystemExit as refused:
+            code = refused.code
+        assert code == 2 and _tree(chat) == before
     finally:
         _release(other)
-    shown = capsys.readouterr()
-    err = shown.err
-    # --debug streams the run to the terminal and the answer is on stdout, as for
-    # a chat of its own.
-    assert "PELICAN" in shown.out
-    # Said once, in place of the refusal; no Continue line offers the chat.
-    assert err.count(msgs.CHAT_READ_ONLY.text(pid=other.pid, path=chat)) == 1
-    assert msgs.CHAT_OPEN_ELSEWHERE.text(pid=other.pid, path=chat) not in err
-    assert msgs.CONTINUE_HINT.text(command="") not in err
-    # The model got the chat's history, then the new prompt.
-    assert any("Remember PELICAN." in message for message in calls[0])
-    # The turn, its spilled result and its logs are in the copy.
-    [copy] = _copies()
-    assert [m["content"] for m in memory.load_replay_messages(copy)][-1] == "PELICAN"
-    assert list((copy.parent / paths.TOOL_RESULTS_DIR).iterdir())
-    assert not (chat / paths.TOOL_RESULTS_DIR).exists()
-    assert [m["content"] for m in memory.load_replay_messages(session)] == ["Remember PELICAN.", "ok"]
-
-    # A resume once nothing holds the chat sends the model the same history.
-    resumed = _scripted(monkeypatch, reply(shell), reply(text="PELICAN"))
-    assert js(monkeypatch, "--session", "held", "-p", "Which word?") == 0
-    assert resumed[0] == calls[0]
-    assert msgs.CONTINUE_HINT.text(command="") in capsys.readouterr().err
+    assert msgs.CHAT_OPEN_ELSEWHERE.text(pid=other.pid, path=chat) in capsys.readouterr().err
+    assert calls == [] and _copies() == []
 
 
-@pytest.mark.parametrize("flag", ["--json", "--json-stream"])
-def test_a_held_chat_resumes_read_only_under_json_and_writes_nothing_to_it(monkeypatch, tmp_path, capsys, flag):
+def test_a_run_that_saves_nothing_reads_a_held_chat(monkeypatch, tmp_path):
     session = _started_chat(monkeypatch, tmp_path)
-    chat = session.parent
-    capsys.readouterr()
-    other = _hold(chat)
+    other = _hold(session.parent)
     try:
-        before = _tree(chat)
+        before = _tree(session.parent)
         calls = _scripted(monkeypatch, reply(text="PELICAN"))
-        assert js(monkeypatch, "--session", "held", "-p", "Which word?", flag) == 0
-        assert _tree(chat) == before
+        assert js(monkeypatch, "--no-save", "--session", "held", "-p", "Which word?") == 0
+        assert _tree(session.parent) == before
     finally:
         _release(other)
-    out = capsys.readouterr().out
-    lines = [json.loads(line) for line in out.splitlines() if line.strip()]
-    final = lines[-1]
-    # The answer is in the result; no session id offers a chat this run did not save to.
-    assert "PELICAN" in json.dumps(final)
-    assert not final.get("session_id") and str(chat) not in out
     assert any("Remember PELICAN." in message for message in calls[0])
-    [copy] = _copies()
-    assert [m["content"] for m in memory.load_replay_messages(copy)][-1] == "PELICAN"
-    assert [m["content"] for m in memory.load_replay_messages(session)] == ["Remember PELICAN.", "ok"]
+
+
+@pytest.mark.parametrize("proc", ["readable", "unreadable"])
+def test_of_several_processes_that_open_a_chat_at_once_one_gets_it(tmp_path, proc):
+    code = ("import sys, time\nfrom pathlib import Path\nfrom js import oslock, session_catalog\n"
+            "if sys.argv[2] == 'unreadable': oslock.holders = lambda path: []\n"
+            "print('ready', flush=True); sys.stdin.readline()\n"
+            "hold = session_catalog.acquire_session(Path(sys.argv[1]))\n"
+            "print('got it', flush=True); sys.stdin.readline()\n")
+    each = [subprocess.Popen([sys.executable, "-c", code, str(tmp_path / "chat" / "session.jsonl"), proc],
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+            for _ in range(3)]
+    for process in each:
+        assert process.stdout.readline() == "ready\n"
+    for process in each:
+        process.stdin.write("go\n")
+        process.stdin.flush()
+    said = [process.stdout.readline() for process in each]
+    for process in each:
+        process.communicate("done\n" if process.poll() is None else None)
+    assert sorted(said) == ["", "", "got it\n"]
+    assert sorted(process.returncode for process in each) == [0, 2, 2]
 
 
 def test_a_held_chat_resumes_read_only_in_the_repl_and_writes_nothing_to_it(monkeypatch, tmp_path, capsys):

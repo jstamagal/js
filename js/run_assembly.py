@@ -461,17 +461,18 @@ def from_env(
     sources: InvocationSources = InvocationSources(),
     agent_id: str | None = None,
     chat_kind: str | None = None,
+    copy_held: bool = False,
 ) -> Config:
     """The run's Config (`config.from_env`). A run that resumes a chat and
-    names no agent runs the chat's, or the default one when that is gone. A
-    saved run that resumes a chat another live process holds runs read-only:
-    on a copy of the chat in the scratch directory
+    names no agent runs the chat's, or the default one when that is gone.
+    With ``copy_held`` a run that resumes a chat another live process holds
+    runs read-only: on a copy of the chat in the scratch directory
     (`session_catalog.open_read_only`), so nothing it does reaches the held
     chat."""
     if inherit_session_chat(session):
         agent_id = current().agent or (None if agent_id == session_catalog.NO_AGENT else agent_id)
     agent_id = agent_id or session_agent(session)
-    held = _held_elsewhere(session) if save_session else None
+    held = _held_elsewhere(session) if copy_held else None
     cfg = config.from_env(
         save_session=save_session and held is None,
         sources=sources,

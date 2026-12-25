@@ -50,32 +50,38 @@ _METADATA_KIND = session_store.START_KIND
 _METADATA_VERSION = 3
 _TITLE_KIND = "title"
 _MODEL_SWITCH_KIND = "model_switch"
+# How often a held chat without a known holder is looked at again: one that
+# only looks whether the chat is in use holds it for a moment, and Android
+# tells no holder at all.
+_LOOKS = 10
+_LOOK_SECONDS = 0.02
 
 
 def acquire_session(session_file: Path) -> oslock.ChatHold:
     """Record one open of *session_file*: hold its chat's directory shared
     until the hold is released. A process that holds the chat alone
     (a rotation, a worker) is waited for, said once on stderr; the chat's
-    rotated files are put back once it is held."""
+    rotated files are put back once it is held. A chat another js runs is
+    refused, `SystemExit` 2: a second one would run its turns and subagents
+    beside the first's and fail when it saves."""
     session_file = Path(session_file).resolve(strict=False)
     chat = session_store.chat_of(session_file)
     chat.mkdir(parents=True, exist_ok=True)
-    try:
-        hold = oslock.ChatHold(chat, wait=False)
-    except oslock.Busy:
-        msgs.warn(msgs.SESSION_WAITING, path=chat)
-        hold = oslock.ChatHold(chat)
-    # A chat runs in one process: a second one would run its turns and
-    # subagents beside the first's and fail when it saves. A run that finds
-    # the chat held when it starts runs read-only instead (`open_read_only`);
-    # this is one whose chat was taken after that.
-    others = oslock.holders(chat)
-    if others:
-        hold.release()
-        msgs.warn(msgs.CHAT_OPEN_ELSEWHERE, pid=others[0], path=chat)
-        raise SystemExit(2)
-    session_store.restore_rotated(session_file)
-    return hold
+    for _ in range(_LOOKS):
+        try:
+            hold = oslock.ChatHold(chat, wait=False)
+        except oslock.Busy:
+            msgs.warn(msgs.SESSION_WAITING, path=chat)
+            hold = oslock.ChatHold(chat)
+        if hold.alone():
+            session_store.restore_rotated(session_file)
+            return hold
+        if others := oslock.holders(chat):
+            msgs.warn(msgs.CHAT_OPEN_ELSEWHERE, pid=others[0], path=chat)
+            raise SystemExit(2)
+        time.sleep(_LOOK_SECONDS)
+    msgs.warn(msgs.CHAT_OPEN_SOMEWHERE, path=chat)
+    raise SystemExit(2)
 
 
 def holder(session_file: Path) -> int | None:

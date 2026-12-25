@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock
 import ai
 import pytest
 from ai.types.usage import Usage
-from turn_driver import CountedTokens, config, reply
+from turn_driver import CountedTokens, compact_now, config, reply
 
 from js import (
     compaction,
@@ -141,7 +141,7 @@ def test_a_successful_summary_resumes_paused_compaction(monkeypatch, tmp_path):
         return "short summary"
 
     monkeypatch.setattr(compaction_summary, "summarize", summary)
-    result = compaction.compact_now_sync(cfg, "system", _over_budget_history(), context=context)
+    result = compact_now(cfg, "system", _over_budget_history(), context=context)
     assert compaction.compacted(result)
     assert context.summary_failures == 0
     assert not compaction.auto_paused(cfg, context)
@@ -217,10 +217,10 @@ def test_second_compaction_updates_the_previous_summary(monkeypatch, tmp_path):
     messages = [{"role": "user", "content": "EARLY_WORK " * 500},
                 {"role": "assistant", "content": "done early"},
                 {"role": "user", "content": "next"}]
-    assert compaction.compacted(compaction.compact_now_sync(cfg, "system", messages, context=context))
+    assert compaction.compacted(compact_now(cfg, "system", messages, context=context))
     messages.extend([{"role": "assistant", "content": "LATER_WORK " * 500},
                      {"role": "user", "content": "and now"}])
-    assert compaction.compacted(compaction.compact_now_sync(cfg, "system", messages, context=context))
+    assert compaction.compacted(compact_now(cfg, "system", messages, context=context))
 
     second = requests[1]
     previous = second.split("<previous-summary>\n", 1)[1].split("\n</previous-summary>", 1)[0]
@@ -493,7 +493,7 @@ def test_a_paid_summary_that_saves_too_little_counts_toward_the_breaker(monkeypa
     for _ in range(4):
         if compaction.auto_paused(cfg, context):
             break
-        result = compaction.compact_now_sync(cfg, "system", _over_budget_history(), context=context,
+        result = compact_now(cfg, "system", _over_budget_history(), context=context,
                                              trigger=trigger)
         assert result.message == msgs.COMPACT_SKIPPED_SAVINGS
     assert len(calls) == 2
@@ -508,5 +508,5 @@ def test_a_manual_compact_skip_does_not_touch_the_breaker(monkeypatch, tmp_path)
         return "word " * 60000
 
     monkeypatch.setattr(compaction_summary, "summarize", huge_summary)
-    compaction.compact_now_sync(cfg, "system", _over_budget_history(), context=context)
+    compact_now(cfg, "system", _over_budget_history(), context=context)
     assert getattr(context, "summary_failures", 0) == 0

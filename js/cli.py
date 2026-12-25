@@ -19,6 +19,7 @@ from . import (
     command_line,
     commands,
     compaction,
+    conversation,
     display as display_mod,
     dotenv,
     endpoint_uri,
@@ -30,6 +31,7 @@ from . import (
     messages as msgs,
     model_metadata,
     network_display,
+    owning_loop,
     paths as _paths,
     persona as P,
     prompt_run,
@@ -278,9 +280,9 @@ def _run_compact_offline(session: str, *, agent: str | None = None, focus: str =
         for notice in opened.notices:
             if notice.message is not msgs.RESUMED_MODEL:
                 msgs.say_said(notice, file=sys.stderr, flush=True)
-        emit, skipped = compaction.track_compact_skips(compaction.printing())
-        result = compaction.compact_now_sync(opened.config, opened.settled.system, opened.messages, focus=focus,
-                                             forced=True, model=model, emit=emit)
+        owning_loop.run_owning_loop(conversation.compact_and_say(
+            opened.config, opened.settled.system, opened.messages, emit=compaction.printing(),
+            focus=focus, forced=True, model=model))
     except snippets.SnippetError:
         raise
     except run_assembly.RunNotSettled as exc:
@@ -289,8 +291,6 @@ def _run_compact_offline(session: str, *, agent: str | None = None, focus: str =
     except Exception as e:  # noqa: BLE001
         msgs.warn(msgs.FAILED, error=network_display.error_text(e))
         return 1
-    if result not in skipped:
-        msgs.say(msgs.COMPACTION_DONE, result=result)
     return 0
 
 

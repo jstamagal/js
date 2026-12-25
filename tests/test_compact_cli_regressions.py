@@ -39,7 +39,7 @@ def test_compact_cli_reads_stdin_focus_only_when_requested(monkeypatch, tmp_path
         return "summary complete"
 
     monkeypatch.setattr(run_assembly, "from_env", from_env)
-    monkeypatch.setattr(cli.compaction, "compact_now_sync", compact)
+    monkeypatch.setattr(cli.compaction, "compact_now", turn_stub(compact))
     monkeypatch.setattr(cli.sys, "stdin", io.TextIOWrapper(io.BytesIO(stdin.encode())))
     assert cli.main(["--compact", "test-session", *arguments]) == 0
     assert len(calls) == 1
@@ -114,7 +114,7 @@ def test_real_empty_compaction_publishes_skip_once(monkeypatch, tmp_path, capsys
 def test_missing_compact_session_does_not_create_file_or_run_work(monkeypatch, tmp_path, capsys):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(cli.P, "load_configured_prompt_spec", lambda cfg, **_options: pytest.fail("loaded prompt for missing session"))
-    monkeypatch.setattr(cli.compaction, "compact_now_sync", lambda *a, **k: pytest.fail("compacted missing session"))
+    monkeypatch.setattr(cli.compaction, "compact_now", lambda *a, **k: pytest.fail("compacted missing session"))
 
     assert cli.main(["--compact", "never-existed"]) != 0
     captured = capsys.readouterr()
@@ -147,7 +147,7 @@ def test_offline_compaction_explicit_model_wins_without_rewriting_config(monkeyp
         return "summary complete"
 
     monkeypatch.setattr(run_assembly, "from_env", lambda *args, **kwargs: cfg)
-    monkeypatch.setattr(cli.compaction, "compact_now_sync", compact)
+    monkeypatch.setattr(cli.compaction, "compact_now", turn_stub(compact))
     assert cli.main(["--compact", "existing", *(["--model", explicit] if explicit else [])]) == 0
     expected = explicit or (external if external not in {"", "same"} else cfg.model)
     assert observed == [(cfg.model, expected)]
@@ -179,7 +179,7 @@ def test_compact_loads_the_jsrc_stack_its_command_line_names(monkeypatch, tmp_pa
         seen.append({key: settings.knob(cfg.settings, key) for key in expected})
         return "summary complete"
 
-    monkeypatch.setattr(cli.compaction, "compact_now_sync", compact)
+    monkeypatch.setattr(cli.compaction, "compact_now", turn_stub(compact))
 
     assert cli.main(["--compact", "compact-session", *flags]) == 0
 
@@ -202,7 +202,7 @@ def test_compact_works_on_the_model_the_session_last_ran_on(monkeypatch, tmp_pat
         seen.append((cfg.model, model or compaction_settings.get_model(cfg), system, len(messages), cfg.session_file))
         return "summary complete"
 
-    monkeypatch.setattr(cli.compaction, "compact_now_sync", compact)
+    monkeypatch.setattr(cli.compaction, "compact_now", turn_stub(compact))
     assert cli.main(["--compact", "kept", *model]) == 0
     assert seen == [("stamped", writes, "THE PROMPT IT BEGAN WITH", 2, session_file)]
     # Reading the chat to compact it records no start of its own.

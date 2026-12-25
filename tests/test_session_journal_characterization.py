@@ -15,7 +15,7 @@ import shutil
 from pathlib import Path
 
 import pytest
-from turn_driver import config
+from turn_driver import compact_now, config
 
 from js import compaction, compaction_summary, memory as M
 from js.toolkit import ToolContext
@@ -104,7 +104,7 @@ def test_compaction_writes_its_mark_and_the_live_history_replays(monkeypatch, tm
          "reasoning_from": {"provider": "anthropic", "model": "m"}},
     ]
 
-    result = compaction.compact_now_sync(cfg, "SYSTEM", messages, forced=True, context=context)
+    result = compact_now(cfg, "SYSTEM", messages, forced=True, context=context)
 
     assert compaction.compacted(result)
     marker = _marks(cfg.session_file)[-1]
