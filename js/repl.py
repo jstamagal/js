@@ -75,7 +75,6 @@ from . import (
     repl_state,
     replcomplete,
     resume_view,
-    routing,
     run_assembly,
     run_cap,
     run_opening,
@@ -926,10 +925,6 @@ class Repl:
     app: Application = field(init=False)
     _seat: swarm.Agent = field(init=False)
     _keepalive: cache_keepalive.CacheKeepalive = field(init=False)
-    # What `_shown_route` last found, when, and from which asks.
-    _route: tuple[str | None, str | None] = field(init=False, default=(None, None))
-    _route_at: float = field(init=False, default=0.0)
-    _route_asks: tuple | None = field(init=False, default=None)
     # The closing of the screen, once `exit` or EOF has asked for it.
     _closing: asyncio.Future | None = field(init=False, default=None)
     # The terminal has closed, or a SIGTERM came.
@@ -959,10 +954,9 @@ class Repl:
         failure ends the session and is raised from here.
 
         Input, the active turn, and subagents all share the one event loop.
-        The screen has three regions (scrollback, status, input); turn output
-        lands in the scrollback and never touches the input line. ^C cancels
-        the active turn instead of killing the process; a line typed during a
-        turn steers it or queues behind it, per STEER_MODE."""
+        Turn output lands in a window's scrollback and never touches the input
+        line. ^C cancels the active turn instead of killing the process; a line
+        typed during a turn steers it or queues behind it, per STEER_MODE."""
         async with contextlib.AsyncExitStack() as ending:
             self._start(ending, build_screen or screen.build_app)
             try:
@@ -1330,17 +1324,6 @@ class Repl:
         fmt = status_bar.topbar_format()
         return None if fmt is None else self.status(width, fmt=fmt, top=True)
 
-    def _shown_route(self, turning: bool) -> tuple[str | None, str | None]:
-        """The provider and model a turn started now takes. While one runs,
-        when the bar is read ten times a second, a login or a model list that
-        changed shows within a second; a setting or a model does at once."""
-        cfg, state, now = self.turns.cfg, self.state, time.monotonic()
-        asks = state.asks(cfg)
-        if not turning or asks != self._route_asks or now - self._route_at >= status_bar.TICK_IDLE_S:
-            route = routing.resolve(asks)
-            self._route_asks, self._route_at, self._route = asks, now, (route.provider_id, route.model)
-        return self._route
-
     def status(self, width: int, *, fmt: str | None = None, top: bool = False) -> str:
         """The status bar, `width` columns wide, from live state: what is
         running, on what, how full. In a subagent's window it is that
@@ -1350,9 +1333,9 @@ class Repl:
         agent_id, session_file = cfg.agent_id, cfg.session_file
         fmt = status_bar.status_format() if fmt is None else fmt
         provider = model = None
-        turning = _bar_turning(self.turns.sup, self.windows)
         if status_bar.codes(fmt) & {"r", "p", "m"}:
-            provider, model = self._shown_route(turning)
+            route = state.route(cfg)
+            provider, model = route.provider_id, route.model
         effort = repl_state.live_reasoning_effort(state.settings, cfg.reasoning_effort)
         shown = self.windows.on_screen()
         benchmark = shown is not None and shown.benchmark
@@ -1372,7 +1355,7 @@ class Repl:
         prompt_tokens = int(getattr(context, "last_prompt_tokens", 0) or 0)
         cached_tokens = int(getattr(context, "last_cached_tokens", 0) or 0)
         phase, output_tokens, throbber, keepalive = "", None, "", None
-        if turning:
+        if _bar_turning(self.turns.sup, self.windows):
             now = time.monotonic()
             throbber = status_bar.throbber_frame(now)
             if benchmark:
