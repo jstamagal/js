@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from js import model_catalog, model_metadata, paths
+from js import config, model_catalog, model_metadata, paths, providers, settings
 
 
 @pytest.mark.parametrize("model_name,expected", [
@@ -457,6 +457,25 @@ def test_a_command_that_loads_no_config_leaves_a_stale_catalog_alone_with_auto_r
     monkeypatch.setattr(model_catalog, "refresh_in_background", lambda *args, **_: started.append(args))
     model_metadata.ensure_fresh_catalog()
     assert started == []
+
+
+def test_a_provider_in_the_settings_is_checked_in_one_reading_of_them(monkeypatch, tmp_path):
+    """The check opens the catalog, which asks for settings: `--extra PROVIDER=nope` read them for ever."""
+    settings_file = paths.global_settings_file()
+    settings_file.parent.mkdir(parents=True, exist_ok=True)
+    settings_file.write_text('{"PROVIDER": "moonshotai"}', encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(providers, "_dynamic", None)
+    reads, run_settings = [], config.run_settings
+
+    def counted(**kwargs):
+        reads.append(1)
+        assert len(reads) < 4  # the catalog's reader swallows this, which ends the loop
+        return run_settings(**kwargs)
+
+    monkeypatch.setattr(config, "run_settings", counted)
+    assert settings.live_value("PROVIDER") == "moonshotai"
+    assert reads == [1]
 
 
 def test_the_catalog_check_is_reused_until_its_files_change(monkeypatch, tmp_path: Path):

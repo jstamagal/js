@@ -693,7 +693,13 @@ def _startup_policy() -> dict:
             and cached[0][1] == environ and cached[0][0] == os.getcwd()):
         return cached[1]
     key = (os.getcwd(), dict(environ), config._invocation)
-    _policy_cache = (key, config.run_settings(held=True))
+    # A PROVIDER is checked against the model catalog, which asks for settings
+    # while they are still being read: stock ones serve it, without a refresh.
+    bound = _live_settings.set({"MODEL_CATALOG_AUTO_REFRESH": False})
+    try:
+        _policy_cache = (key, config.run_settings(held=True))
+    finally:
+        _live_settings.reset(bound)
     return _policy_cache[1]
 
 
