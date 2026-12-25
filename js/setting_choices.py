@@ -35,7 +35,7 @@ EDITING_MODES: tuple[str, ...] = ("emacs", "vi")
 SESSION_SORTS: tuple[str, ...] = ("last", "started", "name", "turns")
 # How the pictures of what `generate` wrote are drawn (`media_preview.way`).
 GENERATE_PREVIEWS: tuple[str, ...] = ("auto", "kitty", "sixel", "symbols", "off")
-# Where `js bench` works.
+# Where `js --bench` works.
 FRESH_DIR_MODES: tuple[str, ...] = ("off", "run", "benchmark")
 # How an Anthropic model returns adaptive thinking (its `thinking.display`).
 ANTHROPIC_THINKING_DISPLAYS: tuple[str, ...] = ("summarized", "omitted")

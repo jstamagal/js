@@ -1,7 +1,7 @@
 """`js agents`: the agent catalog (`js.agent_catalog`), one agent whole, and a
 new one.
 
-`js agents new NAME` makes an agent in the home: an agent.yaml from
+`js init agent NAME`, or `js agents new NAME`, makes an agent in the home: an agent.yaml from
 `defaults/etc/scaffold/` (a home `etc/scaffold/` file replaces it) and an empty
 01-prompt.md. Flags set manifest keys and `-p` sets the prompt; `-j` takes the
 agent definition as one JSON object. Nothing that exists is written to."""
@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import json
+from collections.abc import Callable
 from pathlib import Path
 
 import yaml
@@ -30,7 +31,7 @@ from .toolkit import policy
 
 
 def parser() -> argparse.ArgumentParser:
-    p = msgs.ArgumentParser(prog="js agents", allow_abbrev=False, usage=msgs.AGENTS_USAGE.words(),
+    p = msgs.ArgumentParser(prog="js agents", allow_abbrev=False, usage=msgs.AGENTS_COMMAND_USAGE.words(),
                             description=msgs.AGENTS_DESCRIPTION.words(), epilog=msgs.AGENTS_EPILOG.words(),
                             formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("filter", nargs="?", default="", metavar="FILTER", help=msgs.AGENTS_OPT_FILTER.words())
@@ -45,11 +46,12 @@ def show_parser() -> argparse.ArgumentParser:
     return p
 
 
-def new_parser() -> argparse.ArgumentParser:
-    """`js agents new [-t TOOLS] [-m MODEL] ... [-p PROMPT] NAME`, or `js agents new -j JSON`."""
-    p = msgs.ArgumentParser(prog="js agents new", allow_abbrev=False,
+def new_parser(command: str = "js agents new") -> argparse.ArgumentParser:
+    """`js init agent [-t TOOLS] [-m MODEL] ... [-p PROMPT] NAME`, or `js init agent -j JSON`,
+    under the name ``command``."""
+    p = msgs.ArgumentParser(prog=command, allow_abbrev=False,
                             description=msgs.AGENTS_NEW_DESCRIPTION.words(),
-                            epilog=msgs.AGENTS_NEW_EPILOG.words())
+                            epilog=msgs.AGENTS_NEW_EPILOG.words(command=command))
     p.add_argument("name", metavar="NAME", nargs="?", help=msgs.AGENTS_NEW_OPT_NAME.words())
     p.add_argument("-t", "--tools", metavar="LIST", help=msgs.AGENTS_NEW_OPT_TOOLS.words())
     p.add_argument("-m", "--model", help=msgs.AGENTS_NEW_OPT_MODEL.words())
@@ -63,13 +65,13 @@ def new_parser() -> argparse.ArgumentParser:
     return p
 
 
-# `js agents new` flags that set the agent.yaml key of the same name.
+# `js init agent` flags that set the agent.yaml key of the same name.
 _MANIFEST_FLAGS = ("tools", "model", "secondary_model", "reasoning", "max_tokens")
 
 
 def _order(args: argparse.Namespace, p: argparse.ArgumentParser) -> tuple[str, dict, str]:
     """The agent name, the agent.yaml keys to set and the prompt text a
-    `js agents new` command line asks for. `-j` carries the whole order: the
+    `js init agent` command line asks for. `-j` carries the whole order: the
     agent under `agent` (or NAME), the prompt under `prompt`, and agent.yaml
     keys as they are, `tools` a list of entries as in agent.yaml; no other
     flag goes with it."""
@@ -113,35 +115,46 @@ def subcommands() -> dict[str, argparse.ArgumentParser]:
     return {"show": show_parser(), "new": new_parser()}
 
 
+def new(argv: list[str], command: str) -> int:
+    """`js init agent ...` and `js agents new ...`, the one typed being ``command``."""
+    p = new_parser(command)
+    args = p.parse_args(argv)
+    name, keys, prompt = _order(args, p)
+    return make(name, manifest=keys, prompt=prompt, kind=args.kind, description=args.description)
+
+
 def main(argv: list[str]) -> int:
     if argv[:1] == ["new"]:
-        p = new_parser()
-        args = p.parse_args(argv[1:])
-        name, keys, prompt = _order(args, p)
-        return make(name, manifest=keys, prompt=prompt, kind=args.kind, description=args.description)
+        return new(argv[1:], "js agents new")
     if argv[:1] == ["show"]:
         args = show_parser().parse_args(argv[1:])
         return _show(args.name, as_json=args.json)
     args = parser().parse_args(argv)
-    return _list(args.filter, as_json=args.json)
+    return print_list(args.filter, _config, as_json=args.json)
 
 
-def _entries(names: list[str] | None = None) -> list[agent_catalog.Entry]:
-    """The catalog as a run here would find it: the run's provider is the one a
-    pinned model without a prefix goes to."""
+def _config() -> config.Config:
+    """The Config a run here would have."""
     cli.enter_run_directory(None)
+    return config.from_env(save_session=False, sources=config.invocation())
+
+
+def _entries(run_config: Callable[[], config.Config], names: list[str] | None = None) -> list[agent_catalog.Entry]:
+    """The catalog as a run on `run_config()` would find it: its provider is
+    the one a pinned model without a prefix goes to."""
     provider = settings = None
     with contextlib.suppress(Exception):  # a listing with no settled provider still lists
-        cfg = config.from_env(save_session=False, sources=config.invocation())
+        cfg = run_config()
         provider, settings = cfg.provider_id, cfg.settings
     return agent_catalog.entries(names=names, provider=provider, settings=settings)
 
 
-def _list(text: str, *, as_json: bool) -> int:
-    """The agents ``text`` keeps, as a table grouped by namespace or one
-    {agents: [...]} object. A filter no agent matches exits 1."""
+def print_list(text: str, run_config: Callable[[], config.Config], *, as_json: bool) -> int:
+    """`js --list-agents [FILTER]` and `js agents [FILTER]`: the agents ``text``
+    keeps, as a table grouped by namespace or one {agents: [...]} object. A
+    filter no agent matches exits 1."""
     terms = agent_catalog.parse_filter(text)
-    entries = [entry for entry in _entries() if agent_catalog.matches(entry, terms)]
+    entries = [entry for entry in _entries(run_config) if agent_catalog.matches(entry, terms)]
     if as_json:
         listings.print_json({"agents": [entry.as_json() for entry in entries]})
     elif entries:
@@ -156,7 +169,7 @@ def _show(name: str, *, as_json: bool) -> int:
     if name not in paths.agent_names():
         msgs.warn(msgs.CATALOG_NO_MATCH, filter=name)
         return 1
-    [entry] = _entries([name])
+    [entry] = _entries(_config, [name])
     files = _files(entry)
     if as_json:
         return listings.print_json({**entry.as_json(), "files": files})
@@ -259,7 +272,7 @@ def _agent_yaml(keys: dict, where: Path, *, kind: str | None, description: str |
 
 def make(name: str, *, manifest: dict | None = None, prompt: str = "",
          kind: str | None = None, description: str | None = None) -> int:
-    """`js agents new NAME`: a new agent in the home's agents directory, its
+    """`js init agent NAME`: a new agent in the home's agents directory, its
     agent.yaml the scaffold with ``manifest`` set over it and its 01-prompt.md
     holding ``prompt``, empty by default."""
     try:

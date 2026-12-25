@@ -345,7 +345,7 @@ def grok_search(
         return "ERROR: question is required"
     route, missing = _grok_route(context)
     if route is None:
-        return f"ERROR: {missing} is not set; add it with js auth login"
+        return f"ERROR: {missing} is not set; add it with js --login"
     web_tool: dict[str, Any] = {"type": "web_search"}
     filters: dict[str, list[str]] = {}
     for name, raw in (("allowed_domains", allowed_domains), ("excluded_domains", excluded_domains)):
