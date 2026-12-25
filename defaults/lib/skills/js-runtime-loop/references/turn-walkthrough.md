@@ -155,7 +155,7 @@ Each attempt:
    - Otherwise the reply is returned.
 7. On `ai.ProviderAPIError`:
    - Larger cap refused (not retryable): the reply that was cut at the configured cap is returned after all (`max_output_escalation_rejected`); resume nudges carry on from it.
-   - The recoveries (`self._recoveries`), in order. Each takes the error and says whether it changed the request; the first that did sends it again.
+   - The recoveries (`ModelCaller._recovered`), in order. Each takes the error and says whether it changed the request; the first that did sends it again.
      - `_shed_history`: a context overflow with rounds left, `recover_overflow` (`context_overflow_error`; a silent one from step 6 goes through it too).
      - `_drop_signed_reasoning` (`SIGNED_REASONING_RECOVERY on`, once per call): Anthropic thinking → `history_record.restart_thinking_turn`, otherwise `drop_signed_reasoning`. Then `convo.rebuild()`.
      - `_drop_images`: an image rejection while the convo has vision: `mark_text_only(model)`, `convo.drop_vision()` (`images_refused`).

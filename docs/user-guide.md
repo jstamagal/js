@@ -761,7 +761,8 @@ URL). Exchanges stack with no blank row between.
 
 `js -p` has the same two looks. The answer goes to stdout; what the agent says before
 its tool calls and one row for the calls of each reply go to stderr, where nothing can be
-unfolded. `session.jsonl` keeps every call and the result the model got.
+unfolded. `session.jsonl` keeps every call and the result the model got; on the
+screen a row that is unfolded reads them from there.
 
 ### Folds
 
