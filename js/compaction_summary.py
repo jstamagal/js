@@ -252,6 +252,7 @@ async def _summarize_replayed(cfg: Config, cached: CachedRequest, replayed: list
             max_output_tokens=_max_output(cfg, request.model, request.provider_id),
             on_text=lambda text: None,
             stream_limits=cached.stream_limits,
+            session_file=cfg.session_file,
         ), retry.Budget.from_settings(cfg.settings))
     except ai.ProviderAPIError as exc:
         # Too long, or a shape this endpoint does not take (two user messages
@@ -329,6 +330,7 @@ async def _summarize_on(route: routing.ModelRoute, cfg: Config, messages: list[d
                 provider_extra=routing.provider_extra_params(cfg),
                 stream_limits=limits,
                 settings=cfg.settings,
+                session_file=cfg.session_file,
             ), budget)
         except ai.ProviderAPIError as exc:
             if not provider_errors.is_context_overflow_error(exc) or depth >= _SUMMARY_SPLIT_DEPTH or len(head) < 2:

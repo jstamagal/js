@@ -19,6 +19,7 @@ from collections.abc import AsyncIterator, Callable, Iterator, Sequence
 from contextlib import AsyncExitStack, asynccontextmanager, contextmanager
 from dataclasses import dataclass, replace
 from functools import partial
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -629,6 +630,7 @@ async def stream_model_async(
     cache_key: str | None = None,
     stream_limits: retry.StreamLimits | None = None,
     settings: dict | None = None,
+    session_file: Path | None = None,
 ) -> ModelStreamResult:
     """Async entry point: stream one model turn on the CALLER'S event loop.
 
@@ -639,6 +641,8 @@ async def stream_model_async(
 
     ``stream_limits`` are the request's clocks (`retry.StreamLimits`; None:
     none): CONNECT_TIMEOUT, FIRST_BYTE_TIMEOUT and STREAM_IDLE_TIMEOUT.
+    ``session_file`` is charged a reply that broke off, when no meter runs
+    (`usage.record`); a whole one is the caller's to record.
     """
     async with _opened_model(model_id, provider_id=provider_id, provider_base_url=provider_base_url,
                              provider_api_key=provider_api_key, provider_headers=provider_headers,
@@ -736,7 +740,7 @@ async def stream_model_async(
             chat_completions.reasoning_blocks_sink.reset(blocks_token)
             if result is None and pieces.charged(sys.exception()):
                 usage_mod.record(pieces.prompt(), model=model_id, provider_id=provider_id, cut=True,
-                                 seconds=time.perf_counter() - pieces.start)
+                                 session_file=session_file, seconds=time.perf_counter() - pieces.start)
 
 
 def stream_model(*, retry_budget: retry.Budget | None = None, **kwargs: Any) -> ModelStreamResult:

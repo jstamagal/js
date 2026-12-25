@@ -580,7 +580,7 @@ async def _ask(route: ModelRoute, prompt: str, cfg: Any, system: str | None, max
 
     from . import model_client, retry, usage as usage_mod
 
-    settings = getattr(cfg, "settings", None)
+    settings, session_file = getattr(cfg, "settings", None), getattr(cfg, "session_file", None)
     limits = retry.StreamLimits.from_settings(settings)
     messages = ([ai.system_message(system)] if system else []) + [ai.user_message(prompt)]
     result = await retry.call(lambda: model_client.stream_model_async(
@@ -598,7 +598,8 @@ async def _ask(route: ModelRoute, prompt: str, cfg: Any, system: str | None, max
         stream_limits=replace(limits, first_byte=limits.first_byte or limits.idle),
         # Nothing reads this prompt again, and Anthropic charges a cache write 1.25 times the input.
         settings={**(settings or {}), "ANTHROPIC_PROMPT_CACHE": False},
+        session_file=session_file,
     ), retry.Budget.from_settings(settings))
     usage_mod.record(getattr(result, "usage", None), model=route.model, provider_id=route.provider_id,
-                     session_file=getattr(cfg, "session_file", None), seconds=getattr(result, "elapsed_s", None))
+                     session_file=session_file, seconds=getattr(result, "elapsed_s", None))
     return (result.text or "").strip()
