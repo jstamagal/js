@@ -326,7 +326,7 @@ class AgentsView:
             self._defaults = (moment, self.defaults())
         return msgs.AGENTS_HEADER.words(
             counts=" · ".join(counts) or msgs.AGENTS_NONE.words(),
-            tokens=task_tree.tokens(usage) if usage.calls else "",
+            tokens=task_tree.tokens(usage),
             defaults=self._defaults[1])
 
     def _row_text(self, row: Row, width: int, drawn: dict[tuple, str]) -> str:
@@ -346,7 +346,7 @@ class AgentsView:
         last = _one_line(says)
         folded = msgs.AGENTS_FOLDED.words(n=row.folded) if row.folded else ""
         model = worker.model or worker.agent
-        tokens = task_tree.tokens(usage) if usage.calls else ""
+        tokens = task_tree.tokens(usage)
         left = "  " * row.depth + f"{mark} {worker.label}"
         # The right side gives up its tokens, then its model, before the
         # label is cut below `LABEL_CELLS`: a row must say what it is.

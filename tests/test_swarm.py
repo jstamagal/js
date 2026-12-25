@@ -25,6 +25,7 @@ from js import (
     history_record,
     memory,
     messages as msgs,
+    model_roles,
     runtime,
     session_store,
     swarm,
@@ -200,6 +201,23 @@ def test_what_the_bus_brings_is_not_the_users(tmp_path):
     assert history_record.author(agent.wake_message([one])) == "b"
     assert history_record.author(agent.wake_message([one, two])) == "js"
     assert history_record.author(board.handover(["a task ended"])) == "js"
+
+
+def test_only_what_a_person_sends_lets_a_limited_login_be_asked_again(tmp_path, monkeypatch):
+    agent, other = swarm.Agent(tmp_path / "bus" / "a"), swarm.Agent(tmp_path / "bus" / "b")
+    runner = swarm_run.Runner(agent.room.root, [], None, io.StringIO())
+    monkeypatch.setattr(runner, "add", lambda spec: None)
+    runner.ended["a"] = swarm_run.AgentSpec("a", "go")
+
+    def cleared(sender: str, kind: str) -> bool:
+        model_roles.limited[("Claude", "http://gate")] = "429"
+        msg = agent.room.send(sender, "a", "go on", kind)
+        runner.act("a", msg) if kind == swarm.RESTART else agent.wake_message([msg])
+        return not model_roles.limited
+
+    for kind in ("say", swarm.RESTART):
+        assert [cleared(sender, kind) for sender in ("steer", other.name, swarm.LAUNCHER, swarm.CLOCK)] == [
+            True, False, False, False]
 
 
 # --------------------------------------------------------------------------

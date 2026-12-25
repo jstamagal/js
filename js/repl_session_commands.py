@@ -1,5 +1,5 @@
 """The REPL's session and conversation commands: /new, /stats, /copy, /view,
-/session, /name, /compact and /quit."""
+/session, /name, /rewind, /compact and /quit."""
 
 from __future__ import annotations
 
@@ -15,12 +15,15 @@ from . import (
     command_line,
     compaction,
     conversation,
+    events,
     exline,
     history_record,
     jail,
     jsrc_line,
     memory as M,
     messages as msgs,
+    model_roles,
+    network_display,
     output,
     paths,
     repl_settings_commands,
@@ -101,9 +104,14 @@ def _cost_text(tally: usage_mod.Tally) -> str:
     if not tally.priced:
         return msgs.COST_UNPRICED.said()
     dollars = usage_display.format_dollars(tally.cost)
-    if tally.unpriced_calls:
-        return msgs.COST_PARTLY_PRICED.said(cost=dollars, calls=msgs.plural(tally.unpriced_calls, "call"))
-    return dollars
+    if no_price := tally.unpriced_calls - tally.partly_priced_calls:
+        return msgs.COST_PARTLY_PRICED.said(cost=dollars, calls=msgs.plural(no_price, "call"))
+    return msgs.SUMMARY_PARTLY_PRICED.words(cost=dollars) if tally.unpriced_calls else dollars
+
+
+def _tokens(*counts: int | None) -> str:
+    known = [count for count in counts if count is not None]
+    return f"{sum(known):,}" if known else "—"
 
 
 def _print_cost(session_file: Path) -> None:
@@ -113,12 +121,12 @@ def _print_cost(session_file: Path) -> None:
         msgs.say(msgs.COST_NONE)
         return
     msgs.say(msgs.COST_TOTAL, calls=msgs.plural(live.calls, "call"), cost=_cost_text(live))
-    msgs.say(msgs.COST_TOKENS, input=f"{live.input_tokens:,}", cache_read=f"{live.cache_read_tokens:,}",
-             cache_write=f"{live.cache_write_tokens:,}", output=f"{live.output_tokens:,}",
-             reasoning=f"{live.reasoning_tokens:,}")
+    msgs.say(msgs.COST_TOKENS, input=_tokens(live.input_tokens), cache_read=_tokens(live.cache_read_tokens),
+             cache_write=_tokens(live.cache_write_tokens), output=_tokens(live.output_tokens),
+             reasoning=_tokens(live.reasoning_tokens))
     for model, tally in live.by_model.items():
         msgs.say(msgs.COST_MODEL, model=model, calls=msgs.plural(tally.calls, "call"),
-                 tokens=f"{tally.input_tokens + tally.output_tokens:,}", cost=_cost_text(tally))
+                 tokens=_tokens(tally.input_tokens, tally.output_tokens), cost=_cost_text(tally))
 
 
 def _holds_chat(window) -> bool:
@@ -215,7 +223,7 @@ def _cmd_view(arg: str, state: ReplState | None, cfg: Config, window=None) -> Ou
 def _cmd_new(arg: str, state: ReplState, cfg: Config) -> str | None:
     """Start over in a new chat: the one this was is left as it is, whole,
     and js starts again in a new chat of its kind in the same project."""
-    state.messages = []
+    state.messages, state.left_out = [], None
     task_jobs.forget(runtime.T.STOCK_CONTEXT.task_owner)
     compaction.history_rewritten(runtime.T.STOCK_CONTEXT)
     if cfg.session_file == Path(os.devnull):
@@ -242,6 +250,26 @@ def start_new_chat(state: ReplState, cfg: Config) -> tuple[Path, Path]:
         jailed=active is not None, options=tuple(command_line.run_option_words(command_line.INVOKED)))
     state.running = False
     return left, fresh
+
+
+def _cmd_rewind(arg: str, state: ReplState, cfg: Config, window=None) -> str | None:
+    """Move the chat back before the user's Nth-last message, or before the
+    last tool call. An `on` handler's waits for the turn it runs in."""
+    word = arg.strip().lower() or "1"
+    if word != "tool" and not (word.isdecimal() and int(word)):
+        return msgs.USAGE.said(usage="/rewind [N | tool]")
+    back = None if word == "tool" else int(word)
+    if window is not None:
+        return window.rewind(back) if isinstance(window, SubagentWindow) else msgs.REWIND_NO_CHAT.said()
+    if state.turns is not None:
+        state.turns.rewind(back, typed=events.current_call() is None)
+        return None
+    try:
+        removed, line = conversation.rewind(cfg, state.messages, runtime.T.STOCK_CONTEXT, back)
+    except (OSError, ValueError) as exc:
+        return msgs.of_error(exc)
+    conversation.say_rewound(back, removed, line)
+    return None
 
 
 def _compact_options(arg: str, state: ReplState) -> tuple[str | None, str, bool] | None:
@@ -277,6 +305,7 @@ def _cmd_compact(arg: str, state: ReplState, cfg: Config, window=None) -> Outcom
     options = _compact_options(arg, state)
     if options is None:
         return msgs.USAGE.said(usage="/compact [-m model] [focus] | auto on|off")
+    model_roles.limited.clear()
     if window is None:
         return _compact(state, cfg, *options)
     if not isinstance(window, SubagentWindow):
@@ -293,7 +322,7 @@ async def _compact(state: ReplState, cfg: Config, model: str | None, focus: str,
     except snippets.SnippetError:
         raise
     except Exception as e:  # noqa: BLE001
-        return msgs.COMPACTION_FAILED.said(error=f"{type(e).__name__}: {e}")
+        return msgs.COMPACTION_FAILED.said(error=network_display.error_text(e))
     return None
 
 

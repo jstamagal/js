@@ -14,7 +14,7 @@ The loop's events, and their fields:
     tools_settle   (none): the run of tool calls ends
     run_line       fields: the run line's "key=value" strings, debug
     call_stats     label, elapsed_s, finish, tool_calls, tokens,
-                   first_token_s, generation_s, prompt_tokens, cached_tokens, debug, suppressed
+                   first_token_s, tok_per_s, prompt_tokens, cached_tokens, debug, suppressed
     stream_open    stream: a turn's streamed reply begins
     answer_started stream, suppressed
     answer         stream, text, markdown, suppressed
@@ -22,7 +22,7 @@ The loop's events, and their fields:
     reasoning      stream, text, debug (DEBUG is on), suppressed
     reasoning_end  stream, tokens
     notice         message, fields, stderr, flush
-    network        line (text, Said, Failure or LabelledLine), debug (for
+    network        line (text, Said or LabelledLine), debug (for
                    DEBUG alone), fallback
     retry_wait     n, attempts, delay, error, label
     retry_tick     left: seconds of the retry's wait still to go
@@ -43,7 +43,7 @@ The loop's events, and their fields:
                    no_window_reason (this line says why it has none: the
                    first of its fan-out to find none free)
     subagent_end   the subagent_start fields, outcome (ok/error/cancelled),
-                   elapsed_s, prompt_tokens, output_tokens, calls
+                   elapsed_s, prompt_tokens, output_tokens
 
 ``call`` ties a tool_result to its tool_call; ``stream`` ties the chunks of
 one turn's streamed reply together; ``context`` is the call's ToolContext.

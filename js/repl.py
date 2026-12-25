@@ -58,6 +58,7 @@ from . import (
     memory as M,
     messages as msgs,
     model_client,
+    model_roles,
     motd,
     network_display,
     output,
@@ -103,7 +104,7 @@ from . import (
 )
 from .config import Config, InvocationSources, config_files
 from .repl_state import ReplState
-from .toolkit import subagents, task_jobs
+from .toolkit import subagents, task_jobs, task_records
 
 
 def print_resume_hint(cfg: Config, state: ReplState) -> None:
@@ -433,6 +434,13 @@ class Turns:
         # When the owner stopped a turn: what had come for the agent by then
         # starts no turn before his next line, or the next task that ends.
         self._stopped: float | None = None
+        # Puts the message a typed /rewind took back in the input line, "" for
+        # none, and shows how the chat ends now.
+        self.rewound: Callable[[str], None] = lambda typed: None
+        # The message js began the last turn with.
+        self._own: dict | None = None
+        # Messages of this run, each with the queued reminders in it.
+        self._carried: list[tuple[dict, list[str]]] = []
         # What the running turn was steered with last: the message's content,
         # the lines it was typed as and the reminders it carries.
         self._steered: tuple[str | list, str, list[str]] | None = None
@@ -460,8 +468,12 @@ class Turns:
         self._stopped = None
         prompt = _Prompt(line, steers=self.sup.turn_active() and _steer_mode(self.state) == "now")
         self._add(prompt)
-        if prompt in self.waiting and not prompt.steers:
-            msgs.say(msgs.QUEUED, ahead=self.waiting.index(prompt) + self.sup.turn_active())
+        if not prompt.steers:
+            self._say_queued(prompt)
+
+    def _say_queued(self, item: _Prompt | _Work) -> None:
+        if item in self.waiting:
+            msgs.say(msgs.QUEUED, ahead=self.waiting.index(item) + self.sup.turn_active())
 
     def run_command(self, slow: Coroutine, *, main: bool, line: str = "") -> None:
         """Run the slow part of a command sent in the caller's context."""
@@ -490,6 +502,57 @@ class Turns:
 
     def compact_when_idle(self) -> None:
         self._add(_Work(lambda: conversation.idle_compact_async(self.cfg, self.state), "idle compaction"))
+
+    def rewind(self, back: int | None, *, typed: bool) -> None:
+        """`conversation.rewind` of the main chat, once the turn that runs has
+        ended. A ``typed`` one keeps its place among what was sent, a /compact
+        that runs before it, and puts the message back in the input line. An
+        `on` handler's goes before the lines that wait, which are no part of
+        what it rewinds."""
+        work = _Work(functools.partial(self._rewind, back, typed), "rewind")
+        ahead = self.waiting if typed else itertools.takewhile(
+            lambda item: isinstance(item, _Command) or isinstance(item, _Work) and item.label == "rewind", self.waiting)
+        self.waiting.insert(sum(1 for _ in ahead), work)
+        self.advance()
+        if typed:
+            self._say_queued(work)
+
+    async def _rewind(self, back: int | None, typed: bool) -> None:
+        """The last turn is the first message a handler goes back over, also
+        one that js began or that the history holds nothing of."""
+        state, left_out = self.state, self.state.left_out
+        if typed and back is not None:
+            left_out = left_out or None
+        try:
+            if left_out is None:
+                removed, line = conversation.rewind(self.cfg, state.messages, runtime.T.STOCK_CONTEXT, back,
+                                                    None if typed else self._own)
+            elif back is None:
+                raise ValueError(msgs.REWIND_NO_TOOL.said())
+            elif back == 1:
+                removed, line = [], left_out
+            else:
+                removed, line = conversation.rewind(self.cfg, state.messages, runtime.T.STOCK_CONTEXT, back - 1)
+        except (OSError, ValueError) as exc:
+            msgs.say(msgs.COMMAND_REFUSED, error=msgs.of_error(exc))
+            if isinstance(exc, OSError) and exc.errno == errno.ESTALE:
+                state.messages = M.load_replay_messages(self.cfg.session_file)
+            return
+        state.left_out = None
+        if not removed and not line:
+            return
+        gone = {id(message) for message in removed}
+        state.pending_notes[:0] = task_records.of_other_jobs(
+            [note for message, notes in self._carried if id(message) in gone for note in notes], removed)
+        conversation.say_rewound(back, removed, line)
+        if typed:
+            self.rewound(line)
+
+    def _carry(self, message: dict, notes: list[str]) -> None:
+        """Remember that ``message`` tells the model ``notes``, for a rewind."""
+        if notes:
+            held = {id(each) for each in self.state.messages}
+            self._carried = [each for each in self._carried if id(each[0]) in held] + [(message, notes)]
 
     def greet(self) -> None:
         """Run the agent's startup exchanges, in a chat with nothing in it."""
@@ -614,8 +677,10 @@ class Turns:
         return [item for item in reach if not isinstance(item, _Command)]
 
     def steering(self) -> list[_Prompt]:
-        """The typed lines the running turn takes at its next tool boundary."""
-        return [item for item in self._in_reach() if isinstance(item, _Prompt) and item.steers]
+        """The typed lines the running turn takes at its next tool boundary:
+        none sent after a `_Work`, which has its place before them."""
+        return [item for item in itertools.takewhile(lambda item: not isinstance(item, _Work), self._in_reach())
+                if isinstance(item, _Prompt) and item.steers]
 
     def _next_turn(self) -> _Prompt | _Work | None:
         """Take what the next turn runs. Lines typed one after another become
@@ -675,6 +740,7 @@ class Turns:
         run its turn. The files it names are read off the loop."""
         cfg, state = self.cfg, self.state
         typed = isinstance(message, str)
+        state.left_out, self._own = "", None
         text, attachments = attach.split_repl_attachments(message) if typed else (message["content"], [])
         self._greeting = True
         try:
@@ -683,17 +749,18 @@ class Turns:
             self._greeting = False
         try:
             if typed:
+                model_roles.limited.clear()
                 text = _expand_skill_line(text, state)
             for job in self.sup.jobs("turn"):
                 job.label = text[:40]
             turn_cfg = state.config_for_turn(cfg)
             user_message = message
+            mode_note = conversation.mode_switch_note(cfg, "repl")
             if typed:
                 # The notes that will follow the attachments take their room first.
-                notes = [note for note in (conversation.mode_switch_note(cfg, "repl"),
-                                           *conversation.switch_notes(turn_cfg, state.messages), *state.pending_notes) if note]
+                notes = [note for note in (mode_note, *conversation.switch_notes(turn_cfg, state.messages), *state.pending_notes) if note]
                 before = [*state.messages, {"role": "user", "content": "\n\n".join(notes)}] if notes else state.messages
-                user_message = await asyncio.to_thread(self._build, text, attachments, turn_cfg, before)
+                user_message = await asyncio.to_thread(self._build, message, text, attachments, turn_cfg, before)
         except asyncio.CancelledError:
             repl_state.emit_repl_event(state, self.telemetry, "cancel", reason="cancelled")
             console.emit_event(self.telemetry, "notice", message=msgs.TURN_ABORTED, fields={}, stderr=False, flush=False)
@@ -707,19 +774,26 @@ class Turns:
             # routing error from re-resolving the live model: degrade to one friendly
             # line, keep the REPL.
             msgs.say(msgs.FAILED, error=e)
+            state.left_out = message if typed else ""
             return
         user_message = conversation.note_mode_switch(cfg, user_message, "repl")
         user_message = conversation.noted(user_message, conversation.switch_notes(turn_cfg, state.messages))
         notes = _take_pending_notes(turn_cfg, state, user_message)
         user_message = conversation.noted(user_message, notes)
+        notes = [mode_note, *notes] if mode_note else notes
+        self._carry(user_message, notes)
+        state.left_out, self._own = None, None if typed else user_message
         state.messages[:] = M.balance_orphaned_tool_calls(state.messages)
         await self.run_turn(user_message, turn_cfg, notes, message if typed else "")
 
-    def _build(self, text: str, attachments: list, turn_cfg: Config, before: list[dict]) -> dict:
-        """The user message of ``text`` and its attachments, after ``before``."""
-        return attach.build_user_message(
+    def _build(self, line: str, text: str, attachments: list, turn_cfg: Config, before: list[dict]) -> dict:
+        """The user message of ``text`` and its attachments, after ``before``,
+        with the ``line`` it was typed as where it says something else."""
+        built = attach.build_user_message(
             text, attachments, turn_cfg, missing_ok=True, reference_over=turn_cfg.attachment_inline_max,
             room=_attachment_room(turn_cfg, self.state, before))
+        line = pastes.shown(line)
+        return built if built["content"] == line else {**built, "typed": line}
 
     async def _take_steer(self, turn_cfg: Config) -> dict | None:
         """What the running turn takes at a tool boundary: the lines typed
@@ -729,27 +803,34 @@ class Turns:
         state, telemetry = self.state, self.telemetry
         typed = self.steering()
         if not typed:
-            return board.handover(_finished_task_notes(turn_cfg, state))
+            return self._handover(_finished_task_notes(turn_cfg, state))
         text = "\n".join(item.message for item in typed)
         steer_text, attachments = attach.split_repl_attachments(text)
         repl_state.emit_repl_event(state, telemetry, "input", text=steer_text, attachments=attachments)
         try:
             built = await asyncio.to_thread(lambda: self._build(
-                _expand_skill_line(steer_text, state), attachments, turn_cfg, state.messages))
+                text, _expand_skill_line(steer_text, state), attachments, turn_cfg, state.messages))
         except snippets.SnippetError:
             raise
         except ValueError as e:
             msgs.say(msgs.FAILED, error=e)
             self._taken(typed)
             # A result that is due still goes to the model.
-            return board.handover(_finished_task_notes(turn_cfg, state))
+            return self._handover(_finished_task_notes(turn_cfg, state))
         # Lines and results are taken once the message is built: a turn
         # cancelled while it was being built has taken none.
         self._taken(typed)
         notes = _finished_task_notes(turn_cfg, state, built)
         steered = conversation.noted({**built, "steered": True}, notes)
         self._steered = steered["content"], text, notes
+        self._carry(steered, notes)
         return steered
+
+    def _handover(self, notes: list[str]) -> dict | None:
+        message = board.handover(notes)
+        if message is not None:
+            self._carry(message, notes)
+        return message
 
     def _taken(self, lines: list[_Prompt]) -> None:
         self.waiting = [item for item in self.waiting if item not in lines]
@@ -805,7 +886,8 @@ class Turns:
                 cache_keepalive.forget(context)
                 state.messages = M.load_replay_messages(turn_cfg.session_file)
                 return
-            self._discard_unstarted(chat, user_message, notes, prior_request)
+            if self._discard_unstarted(chat, user_message, notes, prior_request):
+                state.left_out = typed
             M.append_mark(cfg.session_file, f"error: {msgs.words_of(network_display.error_text(e))}")
 
     def _untake(self, chat: conversation.Conversation) -> str:
@@ -835,6 +917,7 @@ class Turns:
             del messages[index:]
         chat.save()
         self.state.pending_notes = [*notes, *self.state.pending_notes]
+        self.state.left_out = ""
         return True
 
 
@@ -960,8 +1043,12 @@ class Repl:
             self._start(ending, build_screen or screen.build_app)
             try:
                 await self.app.run_async()
-            except (EOFError, OSError):
-                # A closed terminal can fail a read or a write before its SIGHUP is here.
+                if self._hung_up and os.isatty(0):
+                    # The session picker, and some editors, leave the terminal as it is when told to end.
+                    self.windows.windows.mouse.give_back()
+            except (EOFError, OSError, KeyError):
+                # A closed terminal can fail a read or a write before its SIGHUP is here; KeyError is
+                # prompt_toolkit's, which cannot read it again after a picker.
                 if not self._hung_up and not console.closed_terminals():
                     raise
                 self._on_hangup()
@@ -979,6 +1066,7 @@ class Repl:
         turns = self.turns = Turns(cfg, state, telemetry, sup)
         turns.on_end = self._after
         turns.give_back = self._give_back
+        turns.rewound = self._rewound
 
         def stop(number: int, _frame: object) -> None:
             # Not the loop's own handler: a loop that is stuck would never run it.
@@ -1005,6 +1093,7 @@ class Repl:
             screen.Windows(), sup, run_benchmark=self._benchmark_runner(cli_options.current()))
         windows.parent_context = self._window_parent_context
         windows.give_back = self._give_back
+        windows.rewound = self._rewound
         windows.stop_commands = turns.stop_commands
         # The operator's agents view of the main agent's task tree.
         agents = agents_view.AgentsView(
@@ -1055,10 +1144,6 @@ class Repl:
         """Build the app, with the main chat in its first window, whose pane
         this returns."""
         state, turns, windows = self.state, self.turns, self.windows
-        if build_screen is screen.build_app and sys.stdin.isatty() and sys.stdout.isatty():
-            # A band of the screen is drawn a hair off the terminal's own
-            # background: ask it for that once, before the screen reads the keys.
-            terminal_background.query()
         app, scrollback = build_screen(
             prompt=fset.kept(display_mod.prompt),
             history=self.history,
@@ -1084,9 +1169,8 @@ class Repl:
         windows.windows.set_main(scrollback)
         windows.attach(app)
         agents.invalidate = panel.invalidate = windows.windows.invalidate
-        if typed := terminal_background.typed():
-            # Keys typed while the terminal answered: the screen reads them first.
-            app.pre_run_callables.append(lambda: screen.type_keys(app, typed))
+        if build_screen is screen.build_app and sys.stdin.isatty() and sys.stdout.isatty():
+            app.output.write_raw(terminal_background.ASK)  # goes out with the first frame
         return windows.windows.main.pane
 
     @contextlib.contextmanager
@@ -1131,7 +1215,7 @@ class Repl:
         herdr.attach(state.events, tokens=lambda: herdr_tokens(turns.cfg, state),
                      chat=lambda: herdr_chat(cfg), resume=lambda: resume_command(turns.cfg, state))
         repl_state.emit_session_event(state, self.telemetry, cfg, "session_start")
-        self._show_resume()
+        self._show_resume(state.messages, self.telemetry.pane)
 
     async def _stop_work(self) -> None:
         """End what still runs once the screen has closed: the turn, the
@@ -1263,6 +1347,9 @@ class Repl:
             return
         self._hung_up = True
         console.leave_closed_terminals()
+        # What js runs without the terminal has a group of its own; an editor or
+        # the session picker, which the screen waits for, is in js's.
+        console.signal_children(signal.SIGTERM, os.getpgrp())
         self._on_eof()
         self.turns.sup.loop.call_later(_HANGUP_WAIT_S, self._on_eof)
 
@@ -1294,6 +1381,14 @@ class Repl:
         if self._closing is None:
             screen.give_back(self.app, typed)
             msgs.say(msgs.LINES_BACK)
+
+    def _rewound(self, line: str, window: subagent_windows.SubagentWindow | None = None) -> None:
+        """A chat was moved back: show its end, and give the input line the
+        ``line`` it was taken back to."""
+        if self._closing is None:
+            chat = (self.state.messages, self.telemetry.pane) if window is None else (window.messages, window.pane)
+            self._show_resume(*chat)
+            screen.give_back(self.app, line)
 
     async def _close_screen(self) -> None:
         if dropped := self.turns.drop():
@@ -1376,7 +1471,7 @@ class Repl:
             throbber=throbber,
             agent_id=agent_id,
             session_short=status_bar.session_short(session_file) if session_file is not None else None,
-            cache_pct=int(100 * cached_tokens / prompt_tokens) if prompt_tokens else None,
+            cache_pct=usage_display.cache_percent(cached_tokens, prompt_tokens),
             cost=usage_display.status_text(usage_mod.totals(session_file)) if session_file is not None else None,
             cap=run_cap.status_text(),
             window=windows.current if len(windows.numbers()) > 1 else None,
@@ -1390,18 +1485,18 @@ class Repl:
             directory=settings_file.shown(Path.cwd()) if top else None,
         )
 
-    def _show_resume(self) -> None:
-        """Draw the last RESUME_EXCHANGES exchanges of the session through what
-        draws a turn, so what is folded unfolds as in a live one."""
+    def _show_resume(self, messages: list[dict], pane: screen.Pane) -> None:
+        """Draw the last RESUME_EXCHANGES exchanges of ``messages`` in ``pane``
+        through what draws a turn, so what is folded unfolds as in a live one."""
         live = self.state.settings
         count = settings.knob(live, "RESUME_EXCHANGES")
         replay = runtime.Telemetry(None)
-        replay.pane = self.telemetry.pane
+        replay.pane = pane
         context = SimpleNamespace(config=SimpleNamespace(settings=live))
         emit = functools.partial(console.emit_event, replay)
         stream = output.Key()
         emit("stream_open", stream=stream)
-        for kind, part in resume_view.resume_parts(self.state.messages, count if isinstance(count, int) else 0):
+        for kind, part in resume_view.resume_parts(messages, count if isinstance(count, int) else 0):
             if kind == "user":
                 console.settle_tool_trace(replay)
                 emit("user_echo", text=part)

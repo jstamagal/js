@@ -114,18 +114,18 @@ class Usage(NamedTuple):
 
     @property
     def priced(self) -> bool:
-        return self.calls > self.unpriced_calls
+        return bool(self.cost) or self.calls > self.unpriced_calls
 
     def plus(self, other: Usage) -> Usage:
-        return Usage(self[0] + other[0], self[1] + other[1], self[2] + other[2], self[3] + other[3], self[4] + other[4])
+        return Usage(*map(sum, zip(self, other, strict=True)))
 
     def minus(self, other: Usage) -> Usage:
-        return Usage(max(0, self[0] - other[0]), max(0, self[1] - other[1]), max(0, self[2] - other[2]),
-                     max(0, self[3] - other[3]), max(0, self[4] - other[4]))
+        # Rounded: what the float differences leave over would read as a price.
+        return Usage(*(max(0, round(mine - its, 9)) for mine, its in zip(self, other, strict=True)))
 
 
 def _usage_of(tally: Any) -> Usage:
-    return Usage(int(tally.calls), int(tally.input_tokens), int(tally.output_tokens),
+    return Usage(int(tally.calls), int(tally.input_tokens or 0), int(tally.output_tokens or 0),
                  float(tally.cost), int(tally.unpriced_calls))
 
 
@@ -666,11 +666,12 @@ def interrupted_workers(owner: str, target: TaskJob | Worker | None = None) -> l
     return [worker for worker in nodes if worker.state == "interrupted"]
 
 
-def forget(owner: str) -> None:
-    """Send no completion note for ``owner``'s jobs: the conversation that
-    started them is gone."""
+def forget(owner: str, ids: set[str] | None = None) -> None:
+    """Send no completion note for ``owner``'s jobs, those named in ``ids``
+    when given: the conversation that started them is gone."""
     for job in jobs(owner):
-        job.noted = True
+        if ids is None or job.id in ids:
+            job.noted = True
 
 
 def _save(job: TaskJob, text: str) -> None:

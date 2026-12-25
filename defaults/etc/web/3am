@@ -1,0 +1,26 @@
+# 3am: Dark: rain on the window, a screen left on, the modem lights.
+fset COLOR_BACKGROUND #0b0907
+fset COLOR_PANEL #15100b
+fset COLOR_USER #fff4e2
+fset COLOR_USER_MARK #ffc879
+fset COLOR_AGENT #dccfbc
+fset COLOR_DIM #b3a48f
+fset COLOR_SEPARATOR #4a3621
+fset COLOR_TOOL_OUTPUT #c6b7a2
+fset COLOR_CODE #ffd59a
+fset COLOR_OK #8ed08a
+fset COLOR_WARN #e9e08c
+fset COLOR_ERROR #ff857a
+fset COLOR_ADDED #8ed08a
+fset COLOR_REMOVED #ad9e8a
+fset COLOR_SUMMARY_FRAME #b06a28
+fset COLOR_SUMMARY_TITLE #ffc879
+fset COLOR_SUMMARY_LABEL #dfa35c
+fset COLOR_SUMMARY_VALUE #fff4e2
+fset COLOR_SUMMARY_MONEY #ffc879
+fset WEB_BACKDROP 3am
+fset WEB_GLASS 70
+fset WEB_MODEL_CLAUDE #df8058
+fset WEB_MODEL_DEEPSEEK #7d9cf0
+fset WEB_MODEL_MINIMAX #cc6788
+fset WEB_MODEL_QWEN #a98cf0

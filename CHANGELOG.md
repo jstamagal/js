@@ -6,7 +6,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- **js in the browser: `js web`.** It prints an address and shows every chat of every folder, with search, subagents, diffs, questions, cost and a stop button. A message sent while js works steers it. Alone it answers only you on this machine. `js web --lan` also answers the computers and phones of your home network, without a login: anybody on that network can run commands here while it runs. The port is `WEB_PORT` (7457). Four themes come with it, and your own go in `~/.js/etc/web/`.
+
 - **A closed terminal or a kill loses no message and no answer.** When the terminal closed, or js got SIGTERM, `/quit` or `^D` before the model had begun its answer, your message, or a finished subagent's result, was taken out of the chat; it stays now. What the model had said so far is saved before the `on turn_end` commands run: with one that took over 10 seconds, a killed `js -p` lost it.
+
+- **The numbers js shows are the ones the provider counted.** Tokens per second are the output over the time it came in, no longer over reading the prompt and waiting too, and are left out for a reply too short or too sudden to tell. A reply you stop, or one that breaks off, is a call in the chat's cost (`$0.0110+`: the `+` says more was spent than has a price); so are the pictures, sounds and videos the `generate` tool makes. Cache writes kept for an hour or longer cost what they cost, xAI's and OpenAI's tokens are counted whole, and what nobody counted shows as `—`, not 0.
+
+- **To change in your scripts:** in `--json`, `--stats-json` and `--stats-csv` a number nobody said is `null` (empty in CSV): `cost` without a price, `tok_per_s` of a short reply, tokens a provider did not report.
+
+- **`/rewind` takes the chat back to before your last message**, `/rewind 3` to before the third-last, also past a compaction. The message returns to the input line with its pastes and pictures, to edit and send again. `/rewind tool` drops only the last tool call. The session file keeps everything, files stay as they are, and what stays in the chat is sent as it was, so the provider's cache still holds. It works in a subagent's window, in an editor, and after a failed turn as `/on error rewind 1`.
+
+- **js reads what the server says when a model request fails**, and tries again, goes on to the role's next model, or stops. An empty credit balance on a 400 or a used-up daily limit takes the next model at once; an overloaded server is tried again. One line says it, once: the model, the server's own words and what js does. `js generate` and `js commit` do the same with a role's models. The phrase lists are from Hermes Agent by Nous Research (MIT).
+
+- **A Claude, Codex or Antigravity login that is rate limited is not asked again until your next message**: no retry, no other model on that login, no title, subagent or later run of `--loop`. js sent it up to three more requests, which can cost the account.
+
+- **A reply cut off by its output cap is kept when the larger request fails.** It was gone.
+
+- **Text pasted or typed over a slow line arrives whole.** A paste that came in pieces was read as keys: a ^C in it acted, and colours in it covered the screen with an error. When the terminal was slow to say its background colour, that answer stood in the input line, so `/agent foo` went to the model as a message. js no longer waits for it at the start.
+
+- **A picker or an editor that is open ends with js.** With one open SIGTERM took 10 seconds and js was then killed, and so did a closed terminal with the session picker open; under `nohup` js and the picker stayed behind for good.
+
+- **A terminal of 3 columns no longer shows an error in place of the completion menu.**
 
 - **`jswarm` ends as on ^C when its terminal closes or it gets SIGTERM**: every chat saved, exit 130. The commands its agents were running went on after a closed terminal. `nohup jswarm` runs on.
 
@@ -68,7 +88,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **`just install` compiles js's Rust programs once per source and downloads only what is missing.** After a pull that changed only Python it takes about two seconds, without network or compiler, and it says in plain English what happened and what to type.
 
-- **A role never goes to a maker's own paid API by itself**, also not over a short name like `sonnet`: only when the chat runs there already, or has run nowhere yet and no other login has the model. A name you type still may.
+- **js never goes to a maker's own paid API by itself**, not for a short name like `sonnet` in a role, `MODEL`, an agent.yaml or the task tool, and not when your other logins cannot be reached: only for a name that says so (`anthropic/…`), one you type for this run (`-m`, `/model`), a chat that is on it already, or when it is your only login.
 
 - **A model name goes out as typed to a server you named** with `-u`, `BASE_URL` or `PROVIDER`: with `"BASE_URL": "http://box:8080/v1"`, `js -m qwen` asks for `qwen`.
 

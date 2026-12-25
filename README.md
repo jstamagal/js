@@ -232,6 +232,12 @@ Sampling flags override `--extra`, agent sampling and the config files: `--tempe
 The Continue line carries the effective model, effort, samplers, profile and
 prompt/tool switches. A resumed chat session keeps chat mode.
 
+## In the browser
+
+`js web` serves your chats to the browser of this machine, and `js web --lan`
+to the computers and phones of your home network, without a login.
+See [In the browser](docs/user-guide.md#in-the-browser).
+
 ## T3 Code
 
 Run `js --acp` to use js as a local Agent Client Protocol provider. In T3 Code,
@@ -328,6 +334,12 @@ js auth logout cpa-openai
 `/compact [-m <model>] [focus]` and `/compact up to here` compact the focused
 chat while it is idle (a worker window needs a saved chat). `js --compact <session>`
 selects a chat offline. Compaction appends a mark to JSONL instead of rewriting history.
+
+## Credits
+
+What js reads in a provider's error message, to try again, take the next model or
+stop, comes from [Hermes Agent](https://github.com/NousResearch/hermes-agent) by
+Nous Research (MIT); the license text is in `js/failures.py`.
 
 ## Verification
 

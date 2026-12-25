@@ -32,7 +32,10 @@ from . import (
     memory,
     message_times,
     messages as msgs,
+    network_display,
     output,
+    pastes,
+    resume_view,
     runtime,
     session_catalog,
     session_text,
@@ -40,7 +43,7 @@ from . import (
     stream_transport,
 )
 from .config import Config
-from .toolkit import ToolContext
+from .toolkit import ToolContext, task_jobs, task_records
 from .toolkit.registry import ToolRegistry
 
 if TYPE_CHECKING:
@@ -166,6 +169,32 @@ class Conversation:
         """`save` in the middle of a turn: the session's `.txt` and index
         catch up when the turn ends."""
         self.save(refresh_text=False)
+
+
+def rewind(cfg: Config, messages: list[dict], context: ToolContext, back: int | None,
+           own: dict | None = None) -> tuple[list[dict], str]:
+    """`memory.rewind` of the chat of ``cfg``, whose live history is
+    ``messages`` and whose turns run on ``context``: the messages it no longer
+    holds, and what the user typed as the first of them (with ``back`` None,
+    as any of them), as the input line takes it."""
+    removed = memory.rewind(cfg.session_file, messages, back, own)
+    context_window.token_state(cfg, context).reset()
+    context.last_prompt_tokens = context.last_output_tokens = context.context_tokens = 0
+    compaction.history_rewritten(context)
+    if started := task_records.started_in(removed):
+        task_jobs.forget(context.task_owner, started)
+    return removed, "\n".join(attach.typed_line(message, typed) for message in (removed if back is None else removed[:1])
+                              if (typed := memory.user_wrote(message)) is not None)
+
+
+def say_rewound(back: int | None, removed: list[dict], line: str) -> None:
+    """Say where `rewind` moved the chat to."""
+    if back is None:
+        names = [call["function"]["name"] for call in removed[0]["tool_calls"]]
+        msgs.say(msgs.REWOUND_TOOL, names=", ".join(names))
+    else:
+        text = pastes.shown(line) or resume_view.content_text(removed[0]["content"])
+        msgs.say(msgs.REWOUND, messages=msgs.plural(back, "message"), text=task_jobs.task_label(text))
 
 
 _MODE_PLACES = {"repl": 'in interactive chat', "-p": 'as a one-shot run'}
@@ -301,7 +330,7 @@ async def idle_compact_async(cfg: Config, state: ReplState) -> None:
     except snippets.SnippetError:
         raise
     except Exception as exc:  # noqa: BLE001 - a failed summary leaves the history as it was
-        msgs.say(msgs.COMPACTION_FAILED, error=f"{type(exc).__name__}: {exc}")
+        msgs.say(msgs.COMPACTION_FAILED, error=network_display.error_text(exc))
         return
     finally:
         turn_status.compacting = False

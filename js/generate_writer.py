@@ -13,13 +13,14 @@ from . import (
     generate_route,
     imagefit,
     jail,
-    messages as msgs,
     model_client,
+    model_roles,
     paths,
     persona,
     retry,
     routing,
     turn_settings,
+    usage,
 )
 from .cli_options import RunOptions, invocation
 from .generate_request import keyframes
@@ -102,7 +103,7 @@ def setup(a, values, target):
     spec = persona.load_agent_prompt_spec(name, paths.agent_roots(), env=False)
     route = generate_route.resolve(url=a.enhance_url, explicit_model=a.enhance_model,
                                    default_model=spec.model or values.get("MODEL"), values=values,
-                                   missing="supply --enhance-model or a model in --enhance-url")
+                                   missing="supply --enhance-model or a model in --enhance-url", source=a.source)
     return name, spec, route
 
 
@@ -121,8 +122,7 @@ def enhance(a, target, values):
             if routing.after_failure(route.asks, route.pick, exc) is None:
                 raise
             ready = setup(a, values, target)
-            now = ready[2]
-            msgs.warn(msgs.ROLE_MOVED, role=now.pick.role, passed=now.pick.passed_over(), model=now.model)
+            model_roles.say_moved(route.pick, ready[2])
 
 
 def _enhance(a, target, values, name, spec, route):
@@ -161,6 +161,7 @@ def _enhance(a, target, values, name, spec, route):
         reasoning_effort=spec.reasoning_effort or route.pick and route.pick.effort or values.get("EFFORT"), on_text=lambda _: None,
         retry_budget=retry.Budget.from_settings(values), stream_limits=retry.StreamLimits.from_settings(values),
         settings=values)
+    usage.record(result.usage, model=route.model, provider_id=route.provider_id, seconds=result.elapsed_s)
     if result.finish_reason != "stop" or not result.text.strip():
         raise ValueError(f"prompt writer returned no complete prompt ({result.finish_reason})")
     if a.op == "tts":
