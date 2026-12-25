@@ -184,11 +184,14 @@ def apply_settings_result(result: setcmd.CommandResult, state: ReplState, cfg: C
     return None
 
 
-def apply_reloaded(result: setcmd.CommandResult, state: ReplState, cfg: Config) -> None:
-    """`apply_settings_result` for a change of the settings files."""
+def apply_reloaded(result: setcmd.CommandResult, state: ReplState, cfg: Config,
+                   asks: list[routing.Ask]) -> None:
+    """`apply_settings_result` for a change of the settings files, which now
+    ask ``asks`` of the route."""
     keys = result.changed_keys
     apply_settings_result(result, state, cfg, route=(
-        functools.partial(repl_state.reload_route, state, cfg, keys) if routing.FIELDS.keys() & set(keys) else None))
+        functools.partial(repl_state.reload_route, state, cfg, keys, asks)
+        if {*routing.FIELDS, model_roles.SETTING} & set(keys) else None))
 
 
 def apply_reload(reload, state: ReplState, cfg: Config) -> None:
@@ -227,7 +230,8 @@ def apply_reload(reload, state: ReplState, cfg: Config) -> None:
                 state.saved["fset"].pop(name, None)
             else:
                 state.saved["fset"][name] = value
-    apply_reloaded(setcmd.CommandResult(handled=True, changed=True, changed_keys=list(reload.keys)), state, cfg)
+    apply_reloaded(setcmd.CommandResult(handled=True, changed=True, changed_keys=list(reload.keys)), state, cfg,
+                   reload.asks)
 
 
 def _show_settings(state: ReplState, cfg: Config, key: str | None) -> str | None:
@@ -361,7 +365,8 @@ def _cmd_save(arg: str, state: ReplState, cfg: Config) -> str | None:
     }
     live = copy.deepcopy(state.settings)
     keys = settings_save.changed_keys(saved["settings"], live)
-    model = _model_said(state.route(cfg))
+    route = state.route(cfg)
+    model = _model_said(route)
     asked = next((ask.source for ask in reversed(state.typed) if ask.model), None)
     if asked == routing.MODEL_COMMAND:
         # The store still holds the /set MODEL that /model NAME left.
@@ -376,6 +381,11 @@ def _cmd_save(arg: str, state: ReplState, cfg: Config) -> str | None:
         return None
     settings_path, jsrc_path = _paths.save_settings_file(), _paths.save_config_file()
     try:
+        if "API_KEY" in keys and live["API_KEY"]:
+            # Alone it would go to the server the files name: the server it is for goes in with it.
+            live |= (server := settings_save.server_beside_key([settings_path, jsrc_path], {key: live[key] for key in keys},
+                                                               route, model))
+            keys += [key for key in server if key not in keys]
         result = settings_save.save_settings(settings_path, jsrc_path, live, keys=keys,
                                              fset_names=fset_names, extra_lines=extra)
     except (OSError, ValueError) as exc:

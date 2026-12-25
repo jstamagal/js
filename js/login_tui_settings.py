@@ -21,7 +21,6 @@ from __future__ import annotations
 import copy
 import functools
 import json
-import os
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -35,6 +34,7 @@ from . import (
     login_defaults,
     messages as msgs,
     paths,
+    routing,
     setting_choices,
     setting_layers,
     setting_values,
@@ -163,6 +163,7 @@ class Collected:
     fset: dict[str, str]
     sources: dict[str, Path | str] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
+    asks: list[routing.Ask] = field(default_factory=list)
 
     def value(self, entry: Entry) -> Any:
         if entry.fset:
@@ -188,24 +189,22 @@ def collect(cwd: Path | None = None) -> Collected:
     settings = _s.seed_defaults()
     sources: dict[str, Path | str] = {}
     warnings: list[str] = []
+    asks: list[routing.Ask] = []
     before = _values(settings)
     for path in files:
         if not path.exists():
             continue
         try:
-            warnings.extend(setting_layers.load_config_files([path], settings))
+            warnings.extend(setting_layers.load_config_files([path], settings, asks=asks))
         except FileNotFoundError as exc:
             warnings.append(str(exc))
         after = _values(settings)
         sources.update((name, path) for name, value in after.items() if value != before[name])
         before = after
-    for spec in _s.REGISTRY:
-        value = setting_layers.env_value(spec, os.environ, REMOVE)
-        if value is not REMOVE:
-            settings[spec.key] = value
-            sources[spec.key] = "env"
+    settings = setting_layers.apply_env_overrides(copy.deepcopy(settings), asks=asks)
+    sources.update((name, "env") for name, value in _values(settings).items() if value != before[name])
     shown = {name: fset.lookup(name) or "" for name in fset.FIXED}
-    return Collected(settings, shown, sources, warnings)
+    return Collected(settings, shown, sources, warnings, asks)
 
 
 def stock(entry: Entry) -> Any:
@@ -683,8 +682,10 @@ class SettingsView(RowsView):
         parts: list[str] = [msgs.LOGIN_META_STOCK.text(value=stock_text)]
         source = self.app.collected.sources.get(entry.name)
         if source == "env":
-            variable = next(name for name in _s.env_names_for(entry.spec) if name in os.environ)
-            parts.append(msgs.LOGIN_META_FROM_ENV.text(variable=variable))
+            held = setting_layers.environment()
+            # JS_BASE_URL in the -u form gives MODEL, PROVIDER and API_KEY too.
+            parts.append(msgs.LOGIN_META_FROM_ENV.text(
+                variable=next((name for name in _s.env_names_for(entry.spec) if name in held), "JS_BASE_URL")))
         elif source is not None:
             parts.append(msgs.LOGIN_META_SET_IN.text(path=settings_file.shown(source)))
         when = _WHEN.get(entry.when)

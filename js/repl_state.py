@@ -17,6 +17,7 @@ from . import (
     messages as msgs,
     model_roles,
     network_display,
+    providers,
     routing,
     run_assembly,
     runtime,
@@ -24,7 +25,7 @@ from . import (
     turn_settings,
 )
 from .compaction import AutoCompactState
-from .config import Config, _norm_effort, apply_route
+from .config import Config, _norm_effort, apply_route, configured_asks
 from .toolkit import policy as tool_policy
 
 if TYPE_CHECKING:
@@ -51,6 +52,8 @@ class ReplState:
     # the run started with (None: the session Config's), then what /set and
     # /model asked for since.
     asked: tuple[routing.Ask, ...] | None = None
+    # The route fields a `/set KEY ""` empties, of what the settings ask.
+    emptied: frozenset[str] = frozenset()
     typed: tuple[routing.Ask, ...] = ()
     # The last /model while its model list is read; None once a model was chosen.
     asking: routing.Ask | None = None
@@ -135,9 +138,15 @@ class ReplState:
 
     def asks(self, cfg: Config) -> tuple[routing.Ask, ...]:
         """Everything the route of a turn started now is resolved from, the
-        roles as the live settings have them."""
-        first, *rest = (*self.loaded(cfg), *self.typed)
-        return (routing.changed(first, roles=model_roles.table(self.settings)), *rest)
+        roles as the live settings have them. A role in MODEL that they give
+        other models is named again, over the settings' PROVIDER and URL."""
+        given, rest = routing.of_settings(self.loaded(cfg))
+        for name in self.emptied:
+            given = routing.without(given, name)
+        roles, role = model_roles.table(self.settings), routing.settings_model(given).model
+        if model_roles.changed_role(role, given[0].roles, roles):
+            given = (*routing.without(given, "model"), routing.Ask(routing.CONFIG, model=role))
+        return (routing.changed(given[0], roles=roles), *given[1:], *rest, *self.typed)
 
     def loaded(self, cfg: Config) -> tuple[routing.Ask, ...]:
         """The asks the run started with, first what its settings ask."""
@@ -216,41 +225,48 @@ def set_route(state: ReplState, cfg: Config, key: str, *, unset: bool) -> None:
         state.asking = None
     if value is not None and not unset:
         typed = [*state.typed, routing.Ask(routing.SET, here=True, **{name: value})]
+        state.emptied -= {name}
+        if name == "api_key":
+            typed[-1] = routing.key_kept((*state.asks(cfg), typed[-1]), model_roles.table(state.settings))
     else:
         at = next((at for at, ask in enumerate(state.typed) if name in _typed([ask])), len(state.typed))
-        follows = {"provider_id": ("base_url", "api_key"), "base_url": ("api_key",)}.get(name, ())
-        typed = [*state.typed[:at], *_without(state.typed[at:], name, *follows)]
+        typed = [*state.typed[:at], *_without(state.typed[at:], name, *routing.FOLLOWS.get(name, ()))]
         if name == "model":
             # The store held the picked model as it holds a /set one.
             typed = [ask for ask in typed if ask.source != routing.PICK]
-        elif value is not None or not unset:
+        else:
             # `/set KEY ""` empties what the run loaded; `/set -KEY` puts it back.
-            first, *rest = state.loaded(cfg)
-            state.asked = (replace(first, **{name: value}), *rest)
+            state.emptied = state.emptied - {name} if unset else state.emptied | {name}
     ask_route(state, cfg, typed)
     state.settings[key] = value
 
 
-def reload_route(state: ReplState, cfg: Config, keys: Iterable[str]) -> None:
-    """The settings files changed ``keys``, as the store has them now. A new
-    URL or key stands where the old one did; a new MODEL or PROVIDER, with the
-    URL and key it goes with, comes over what was chosen since the start."""
-    new = {name: state.settings.get(key) or None for key, name in routing.FIELDS.items()}
-    changed = {name: new[name] for key, name in routing.FIELDS.items() if key in keys}
-    if "model" in changed and not changed["model"]:
-        del changed["model"]
+def reload_route(state: ReplState, cfg: Config, keys: Iterable[str], asks: Iterable[routing.Ask]) -> None:
+    """The settings files changed ``keys``, as the store has them now, and ask
+    ``asks`` of the route. A new URL or key stands where the old one did; a
+    new MODEL or PROVIDER, with the URL it goes with, comes over what was
+    chosen since the start, but for a PROVIDER the settings' own MODEL leaves."""
+    given = configured_asks(asks, state.settings, explicit_endpoint=state.explicit_endpoint)
+    rest = routing.of_settings(state.loaded(cfg))[1]
+    if rest and rest[0].source == routing.MODEL_FLAG:
+        given = routing.flag_key_for(given, rest[0])
+    state.asked = (*given, *rest)
+    changed = {name: value for key, name in routing.FIELDS.items() if key in keys
+               if (value := state.settings.get(key) or None) or name != "model"}
     if not changed:
         return
-    first, *rest = state.loaded(cfg)
     if "model" in changed:
         state.asking = None
-        first = replace(first, source=routing.CONFIG, whole=False)
-    state.asked = (replace(first, **changed), *rest)
+    state.emptied -= changed.keys()
     typed = [replace(ask, **dict.fromkeys(changed)) if ask.source in (routing.SET, routing.CONFIG) else ask
              for ask in state.typed]
     over = {name: changed[name] for name in ("model", "provider_id") if changed.get(name)}
     if "provider_id" in over:
-        over |= {"base_url": new["base_url"], "api_key": new["api_key"]}
+        route = routing.resolve(given)
+        if route.provider_id != providers.normalize_provider_id(over["provider_id"]):
+            del over["provider_id"]
+        elif "BASE_URL" in route.sources:
+            over["base_url"] = route.base_url
     ask_route(state, cfg, [*typed, routing.Ask(routing.CONFIG, here=True, **over)])
 
 

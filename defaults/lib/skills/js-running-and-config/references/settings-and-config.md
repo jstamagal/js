@@ -186,8 +186,8 @@ alias gs exec git status
   or the isolation border's `.js/settings.json` when isolated; new
   `on`/`alias` lines go to that layer's jsrc. Never a project layer otherwise.
   It writes **only what changed in this session after the startup replay**:
-  changed settings, a changed model (as `provider/model`), changed fset
-  entries, new `on`/`alias` lines; else `Nothing changed this session. Nothing saved.` It edits in place
+  changed settings, a changed model (as `provider/model`), a typed
+  `API_KEY` with the model or address it is for, changed fset entries, new `on`/`alias` lines; else `Nothing changed this session. Nothing saved.` It edits in place
   (flock, atomic temp file): sets the key where it sits, or adds it to its
   stock tab and section with its help; a value back at stock leaves the
   file. A setting the jsrc or a file it `load`s sets back is named.
@@ -219,7 +219,10 @@ js --preset deep -p "…"
   `TYPESAFE_API_KEY`, `SERPER_API_KEY`,
   `CONTEXT7_API_KEY`. `JS_<KEY>` wins.
 - `JS_BASE_URL` written in the `-u` form (`openai+http://model@host/v1`)
-  sets MODEL, PROVIDER, BASE_URL and API_KEY together.
+  sets MODEL, PROVIDER and BASE_URL together, and API_KEY when it has a key.
+- `API_KEY` is for the server its own file names, else for the one the layers
+  below name. A project that sets another `PROVIDER` or `BASE_URL` does not get
+  the home's key.
 - `.env` (`js/dotenv.py`): `./.env`, then each parent up to `/` (when
   `DOTENV_WALK_UP` is on), then `<home>/etc/auth/.env`. Fill-only: the real
   environment always wins and the nearest file wins among files. Under `-C`

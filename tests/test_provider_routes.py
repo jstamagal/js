@@ -45,7 +45,7 @@ ROWS: list[tuple[str, str | None, str | None, str]] = [
     ("xai, custom base URL", "xai", "http://127.0.0.1:9/v1", "test-model"),
     ("openai-completions, hosted deepseek model", "openai-completions", BASE, "nvidia/deepseek-ai/deepseek-v4-pro"),
     ("no provider, base URL", None, BASE, "test-model"),
-    ("no provider, base URL, deepseek model", None, BASE, "deepseek-v4-flash"),
+    ("no provider, DeepSeek's address", None, "https://api.deepseek.com/v1", "test-model"),
     ("no provider, no base URL", None, None, "test-model"),
     ("unknown id", "nosuch", BASE, "test-model"),
     ("unknown id, mixed case", "NoSuch", BASE, "test-model"),
@@ -113,11 +113,10 @@ def _resolved(provider_id: str | None, base_url: str | None, model_id: str) -> d
     return out
 
 
-def _route(provider_id: str | None, base_url: str | None, model_id: str) -> dict:
+def _route(provider_id: str | None, base_url: str | None) -> dict:
     """What a request's parameters and messages are built on."""
-    wire = routing.resolve_wire(provider_id, base_url=base_url, model_id=model_id)
-    return {"provider_name": wire.provider_name, "sdk_provider_name": wire.sdk_provider_name,
-            "transport": wire.transport, "explicit_provider": wire.explicit_provider,
+    wire = routing.resolve_wire(provider_id, base_url=base_url)
+    return {"sdk": wire.sdk, "transport": wire.transport,
             "anthropic_wire": wire.anthropic, "responses_wire": wire.responses,
             "chat_completions_wire": wire.chat_completions,
             "deepseek_wire": wire.deepseek, "minimax": wire.minimax}
@@ -133,7 +132,7 @@ def _observe(provider_id: str | None, base_url: str | None, model_id: str) -> di
     return {
         "wire_name": _wire_name(provider_id),
         "resolve_model": _resolved(provider_id, base_url, model_id),
-        "route": _route(provider_id, base_url, model_id),
+        "route": _route(provider_id, base_url),
         "decoder_keeps_reasoning": _keeps_reasoning(provider_id, model_id),
     }
 
@@ -155,7 +154,7 @@ def _kinds(observed: dict) -> dict[str, str]:
     kinds["route"] = ("anthropic" if route["anthropic_wire"]
                       else "responses" if route["responses_wire"]
                       else "chat" if route["chat_completions_wire"]
-                      else route["sdk_provider_name"])
+                      else route["sdk"])
     kinds["decoder"] = "chat" if observed["decoder_keeps_reasoning"] else "not chat"
     return kinds
 

@@ -338,7 +338,8 @@ Default values are the values in `defaults/settings.json`.
 
 A provider's own env vars (`OPENAI_API_KEY`, `OPENAI_BASE_URL`,
 `ANTHROPIC_API_KEY`, ...) fill its key and base URL when the login and the
-settings leave them unset (`js/providers.py`). They do not stand in for a
+settings leave them unset (`js/providers.py`); the key goes only to that base
+URL or the provider's own. They do not stand in for a
 login, `PROVIDER` or `BASE_URL`: a model with none of them is refused.
 
 The agent of a new chat is the `DEFAULT_AGENT` setting (`JS_DEFAULT_AGENT`,
@@ -393,6 +394,8 @@ Provider credentials are a separate matter: a model with no saved login, no
 `PROVIDER` and no `BASE_URL` is refused, whatever SDK keys the environment holds
 (`js/model_client.py`). A `.env` sets env vars, so it feeds the same settings
 env vars do — including `JS_API_KEY` — but it does not bypass the login gate.
+The programs js starts get them too, but for a `JS_API_KEY` whose server the
+shell overrides: `JS_BASE_URL=... js` where the `.env` has another one.
 
 ## CLI Overrides
 

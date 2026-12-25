@@ -10,7 +10,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from . import fset, jsrc_line, setting_layers, settings_file
+from . import fset, jsrc_line, routing, setting_layers, settings_file
+from .config import configured_asks
 from .settings import REGISTRY, SPEC_BY_KEY, SettingSpec, knob, seed_defaults
 
 
@@ -47,6 +48,19 @@ def _layer_settings(files: list[Path]) -> tuple[dict, dict[str, str]]:
     with setting_layers.aside():
         setting_layers.load_config_files(files, settings)
         return settings, fset.overrides()
+
+
+def server_beside_key(files: list[Path], values: Mapping[str, Any], route: routing.ModelRoute, model: str) -> dict[str, Any]:
+    """What ``values``, an API_KEY among them, need beside them for a start on
+    ``files`` alone to send the key where ``route`` does: nothing, else MODEL
+    as ``model``, else the whole address."""
+    laid = _layer_settings(files)[0] | values
+    for beside in ({}, {"MODEL": model}):
+        ask = routing.Ask(routing.CONFIG, **{name: (laid | beside).get(key) for key, name in routing.FIELDS.items()})
+        found = routing.resolve(configured_asks([ask], laid))
+        if (found.provider_id, found.base_url, found.api_key) == (route.provider_id, route.base_url, route.api_key):
+            return beside
+    return {"MODEL": route.model, "PROVIDER": route.provider_id, "BASE_URL": route.base_url}
 
 
 def save_settings(
