@@ -23,7 +23,7 @@ from ..capped_process import (
     Excerpt,
     start_capped,
 )
-from ..control_sequences import SGR, StreamCleaner
+from ..control_sequences import SGR, clean
 from ..tool_binaries import TOOLS_DIR
 from .core import MESSAGE_CAME, MESSAGE_WAIT_S, Tool, ToolContext, ToolOutput, view as _view
 from .descriptions import load_description, load_parameter_description
@@ -164,8 +164,7 @@ def _clean(raw: bytes, keep_ansi: bool) -> str:
     plain = SGR.sub("", text) if "\x1b" in text else text
     if plain.isascii() and "\x1b" not in plain:
         return plain
-    cleaner = StreamCleaner(controls=True)
-    return cleaner.feed(text) + cleaner.flush()
+    return clean(text, controls=True)
 
 
 # Bytes held back from the inline limit for the lines around the output.

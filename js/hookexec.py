@@ -179,11 +179,15 @@ def _error(text: str) -> str:
     return text if text.startswith("ERROR") else f"ERROR: {text}"
 
 
+def first_line(output: str) -> str:
+    """The first non-blank line of a command's output, "" without one."""
+    return next(filter(None, (clean(line).strip() for line in output.splitlines())), "")
+
+
 def refusal(outcome: ExecOutcome, tool: str) -> str:
     """The one ERROR line a refused call returns: the first non-blank line of
     stderr, else of stdout."""
-    said = (line.strip() for stream in (outcome.stderr, outcome.stdout) for line in clean(stream).splitlines())
-    return _error(next(filter(None, said), f"an on tool_call handler refused {tool}."))
+    return _error(first_line(outcome.stderr) or first_line(outcome.stdout) or f"an on tool_call handler refused {tool}.")
 
 
 def refuse_unfinished(call: events.HandlerCall | None, reason: str) -> bool:

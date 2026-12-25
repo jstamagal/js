@@ -91,11 +91,10 @@ def _exec_ended(command: str, timeout: int, call: events.HandlerCall | None, sta
         elif hookexec.apply_refusal(call, outcome) or hookexec.apply_rewrite(call, outcome):
             return None
         elif outcome.returncode != 0:
-            detail = next((line.strip() for line in control_sequences.clean(outcome.stderr or outcome.stdout).splitlines()
-                           if line.strip()), "")
+            detail = hookexec.first_line(outcome.stderr or outcome.stdout)
             failure = msgs.EXEC_EXITED.said(command=command, status=outcome.returncode, detail=detail)
         else:
-            said = control_sequences.clean(outcome.stdout)
+            said = control_sequences.clean(outcome.stdout, controls=True)
             note = hookexec.reminder(said)
             if note is not None and state is not None:
                 state.pending_notes.append(note)
@@ -104,7 +103,8 @@ def _exec_ended(command: str, timeout: int, call: events.HandlerCall | None, sta
                 if note is None:
                     msgs.say(msgs.EXEC_NO_OUTPUT)
                 else:
-                    print(said.rstrip("\n"))
+                    # Each carriage return starts a row, as `lines` counts them.
+                    print(control_sequences.clean("\n".join(said.rstrip().splitlines())))
                     msgs.say(msgs.EXEC_QUEUED, lines=msgs.plural(len(said.strip().splitlines()), "line"))
             return None
     if call is not None and not call.hook.suppress:

@@ -138,9 +138,9 @@ def test_a_failing_handler_queues_nothing_and_records_the_failure(tmp_path):
 def test_exec_typed_at_the_prompt_queues_its_stdout(monkeypatch, tmp_path):
     state, cfg = _state(tmp_path)
 
-    [sent] = _sent(monkeypatch, state, cfg, "/exec printf 'git \\033[32mstatus\\033[0m: clean'", "go")
+    [sent] = _sent(monkeypatch, state, cfg, "/exec printf '10%%\\rgit \\033[32mstatus\\033[0m: clean'", "go")
 
-    assert "<js-reminder>git status: clean</js-reminder>" in sent
+    assert "<js-reminder>10%\rgit status: clean</js-reminder>" in sent
 
 
 def test_exit_2_outside_tool_call_is_a_failure_not_a_refusal(tmp_path):
