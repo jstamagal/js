@@ -252,10 +252,10 @@ def test_steered_line_goes_through_the_input_event(monkeypatch, tmp_path):
     inputs: list[str] = []
     real_emit = repl_state.emit_repl_event
 
-    def recording_emit(state, telemetry, event, **payload):
+    async def recording_emit(state, telemetry, event, **payload):
         if event == "input":
             inputs.append(payload["text"])
-        return real_emit(state, telemetry, event, **payload)
+        return await real_emit(state, telemetry, event, **payload)
 
     monkeypatch.setattr(repl_state, "emit_repl_event", recording_emit)
 
