@@ -104,10 +104,9 @@ def typed_line(message: dict, typed: str) -> str:
     # A message lists its pasted images after its @path ones, and with vision
     # off none at all.
     stored = [media.load(part) for part in (message.get(media.MEDIA_KEY) or ())[-len(named):] if media.is_part(part)]
-    images = [pastes.kept_image(label, size, data) for (label, size), data in itertools.zip_longest(named, stored)]
-    for (label, _), data, image in itertools.zip_longest(named, stored, images):
-        if image is not None or data is not None:
-            typed = typed.replace(label, image or pastes.keep_image(data))
+    for (label, size), data in itertools.zip_longest(named, stored):
+        if image := pastes.kept_image(label, size, data) or data and pastes.keep_image(data):
+            typed = typed.replace(label, image)
     return typed
 
 

@@ -42,16 +42,11 @@ from . import (
     stream_transport,
 )
 from .config import Config
-from .text_bytes import elide
 from .toolkit import ToolContext, task_jobs, task_records
 from .toolkit.registry import ToolRegistry
 
 if TYPE_CHECKING:
     from .repl_state import ReplState
-
-
-# How much of the message a chat was moved back to is said.
-_REWOUND_SHOWN = 60
 
 
 class Conversation:
@@ -198,7 +193,7 @@ def say_rewound(back: int | None, removed: list[dict], line: str) -> None:
         msgs.say(msgs.REWOUND_TOOL, names=", ".join(names))
     else:
         text = pastes.shown(line) or resume_view.content_text(removed[0]["content"])
-        msgs.say(msgs.REWOUND, messages=msgs.plural(back, "message"), text=elide(" ".join(text.split()), _REWOUND_SHOWN))
+        msgs.say(msgs.REWOUND, messages=msgs.plural(back, "message"), text=task_jobs.task_label(text))
 
 
 _MODE_PLACES = {"repl": 'in interactive chat', "-p": 'as a one-shot run'}

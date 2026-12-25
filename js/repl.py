@@ -543,7 +543,6 @@ class Turns:
         gone = {id(message) for message in removed}
         state.pending_notes[:0] = task_records.of_other_jobs(
             [note for message, notes in self._carried if id(message) in gone for note in notes], removed)
-        self._carried = [(message, notes) for message, notes in self._carried if id(message) not in gone]
         conversation.say_rewound(back, removed, line)
         if typed:
             self.rewound(line)
