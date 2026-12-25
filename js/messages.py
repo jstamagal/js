@@ -1384,7 +1384,7 @@ AGENTS_NEW_OPT_NAME = Message("The agent's name; a/b makes agent b inside agent 
                               "object's agent key instead.")
 AGENTS_NEW_OPT_TOOLS = Message("The agent.yaml tools, replacing the scaffold's, in agent.yaml's grammar: "
                                "NAME:eager, NAME:lazy, NAME:ban, a bare NAME meaning NAME:eager, globs and "
-                               "tag:NAME, separated by commas or spaces, e.g. -t \"*:ban, shell, patch:lazy\".")
+                               "tag:NAME, separated by commas or spaces, e.g. -t \"*:ban, shell, edit:lazy\".")
 AGENTS_NEW_OPT_MODEL = Message("The agent.yaml model.")
 AGENTS_NEW_OPT_SECONDARY_MODEL = Message("The agent.yaml secondary_model.")
 AGENTS_NEW_OPT_REASONING = Message("The agent.yaml reasoning effort.")
@@ -2194,6 +2194,7 @@ INSTALL_ASK_PROVIDER = Message("a adds a provider, Enter skips")
 
 URLLIB_FALLBACK = Message(
     "aria2c unavailable. {purpose} falls back to urllib: no segmented transfer, no resume across attempts.")
+PART_NOT_BUILT = Message("{name} is not built for this js. Build it with `just install` (or `just rust-build`) in {repo}.")
 
 # --- The home ------------------------------------------------------------------
 
@@ -2706,7 +2707,6 @@ SKILLS_OFF = Message("[ ]", banner=False)
 # --- The session picker --------------------------------------------------------
 
 # The picker itself is the js-sessions binary (rust/sessions); these are what js says around it.
-SESSIONS_BINARY_MISSING = Message("The session picker is not built: {path} is missing. Build it with `just install` (or `just rust-build`) in {repo}.")
 SESSIONS_INDEXING = Message("Indexing {count} sessions for the picker…")
 SESSIONS_NEEDS_TERMINAL = Message("The session picker needs a terminal. Name a session: --session NAME.")
 SESSIONS_ALREADY_HERE = Message("Already in that session.")

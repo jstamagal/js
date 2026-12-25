@@ -90,7 +90,7 @@ def test_compaction_writes_its_mark_and_the_live_history_replays(monkeypatch, tm
     if file_read:
         read = tmp_path / "file.py"
         read.write_text("print('kept')\n", encoding="utf-8")
-        context.reads.remember(read, "read")
+        context.reads.saw(read, b"")
     cfg = config(tmp_path, {"COMPACTION_KEEP_RECENT_TOKENS": 10,
                                        "COMPACTION_MIN_SAVINGS_TOKENS": 1})
     messages = [

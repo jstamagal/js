@@ -44,7 +44,7 @@ def rehydrate(monkeypatch, tmp_path):
     def run(*paths, **budgets):
         context = ToolContext()
         for path in paths:
-            context.reads.remember(path, "read")
+            context.reads.saw(path, b"")
         message = compaction_rehydration(monkeypatch, tmp_path, context, **budgets)
         return message["content"] if message else ""
 
@@ -102,6 +102,12 @@ def test_a_file_that_grew_is_read_no_further_than_the_budget(tmp_path, monkeypat
     content = rehydrate(path, per_file_tokens=10)
     assert "LARGE_PAYLOAD" not in content
     assert limits and max(limits) <= 4096
+
+
+def test_a_text_file_named_as_an_image_is_text(tmp_path, rehydrate):
+    path = tmp_path / "notes.png"
+    path.write_text("TEXT_IN_A_PNG")
+    assert "TEXT_IN_A_PNG" in rehydrate(path)
 
 
 @pytest.mark.parametrize("text", ["x" * 40, "日" * 20, "😀" * 10])
@@ -183,6 +189,6 @@ def test_the_reattached_files_are_a_message_of_js(tmp_path, monkeypatch):
     path = tmp_path / "a.txt"
     path.write_text("body of a")
     context = ToolContext()
-    context.reads.remember(path, "read")
+    context.reads.saw(path, b"")
     message = compaction_rehydration(monkeypatch, tmp_path, context)
     assert "body of a" in message["content"] and message["author"] == "js"

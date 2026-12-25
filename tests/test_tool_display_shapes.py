@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import re
 
+import pytest
+
 from js import fset, messages as msgs, tool_display
 from js.toolkit import tool_screen
 from js.toolkit.presentation import command_counts
@@ -17,6 +19,10 @@ from js.toolkit.presentation import command_counts
 SGR = re.compile(r"\x1b\[[0-9;]*m")
 UNKNOWN = "mcp_unknown_tool"
 SHELL_RESULT = "{out}\n[exit {code}, 0.3s]"
+EDITED = ("Successfully replaced 1 block(s) in a.py.\n--- a/x\n+++ b/x\n"
+          "@@ -4,2 +4,2 @@\n-old text\n+new text\n context")
+PAGE = "fourth row\nfifth row\nsixth row\n\n[34 more lines in file. Use offset=7 to continue.]"
+# As chats saved before the tools were Pi's hold them.
 PATCHED = ("patched /tmp/a.py (1 edit, hash abc123)\n--- a/x\n+++ b/x\n"
            "@@ -4,2 +4,2 @@\n-old text\n+new text\n context")
 READ_RESULT = "4|fourth row\n5|fifth row\n6|sixth row\n[40 total lines; continue with start_line=7]"
@@ -61,34 +67,47 @@ def test_an_unknown_tool_shows_its_arguments_and_its_whole_result():
 # -- file tools ------------------------------------------------------------
 
 
-def test_read_shows_its_path_its_range_and_its_result_with_line_numbers():
-    args = {"file_path": "/srv/data/notes.txt", "start_line": 4, "end_line": 6}
+@pytest.mark.parametrize("args, result", [
+    ({"path": "/srv/data/notes.txt", "offset": 4, "limit": 3}, PAGE),
+    ({"file_path": "/srv/data/notes.txt", "start_line": 4, "end_line": 6}, READ_RESULT),
+], ids=["read", "saved read"])
+def test_read_shows_its_path_its_range_and_its_result_with_line_numbers(args, result):
     call = _text("read", args, None)
     assert "/srv/data/notes.txt" in call
     assert {"4", "6"} <= set(re.findall(r"\d+", call))
-    rows = _rows("read", args, READ_RESULT)
+    rows = _rows("read", args, result)
     assert _numbered(rows, 4, "fourth row") and _numbered(rows, 5, "fifth row") and _numbered(rows, 6, "sixth row")
 
 
-def test_patch_shows_its_result_as_a_numbered_diff():
-    args = {"file_path": "/srv/a.py", "old_string": "old text", "new_string": "new text"}
-    rows = _rows("patch", args, PATCHED)
+@pytest.mark.parametrize("name, args, result", [
+    ("edit", {"path": "/srv/a.py", "edits": [{"oldText": "old text", "newText": "new text"}]}, EDITED),
+    ("patch", {"file_path": "/srv/a.py", "old_string": "old text", "new_string": "new text"}, PATCHED),
+], ids=["edit", "saved patch"])
+def test_edit_shows_its_result_as_a_numbered_diff(name, args, result):
+    rows = _rows(name, args, result)
     assert "/srv/a.py" in "\n".join(rows)
     assert _numbered(rows, 4, "old text") and _numbered(rows, 4, "new text")
     assert _numbered(rows, 5, "context")
-    changed, _ = tool_screen.tool_output("patch", PATCHED).diff
+    changed, _ = tool_screen.tool_output(name, result, args).diff
     assert [role for _, text, role in changed if "old text" in text] == ["removed"]
     assert [role for _, text, role in changed if "new text" in text] == ["added"]
-    edits = _text("patch", {"file_path": "/srv/a.py", "edits": [{}, {}, {}]}, PATCHED)
+    edits = _text(name, {"path": "/srv/a.py", "edits": [{}, {}, {}]}, result)
     assert msgs.plural(3, msgs.TOOL_EDIT_NOUN.words()) in edits
 
 
+def test_an_edit_of_a_saved_chat_shows_what_it_was_asked_to_change():
+    args = {"path": "/srv/a.py", "edits": [{"oldText": "old text", "newText": "new\ntext"}, {"oldText": "gone", "newText": ""}]}
+    changed, _ = tool_screen.tool_output("edit", "Successfully replaced 2 block(s) in /srv/a.py.", args).diff
+    assert [text.strip("+- ") for _, text, role in changed if role == "removed"] == ["old text", "gone"]
+    assert [text.strip("+- ") for _, text, role in changed if role == "added"] == ["new", "text"]
+
+
 def test_write_shows_the_file_it_writes_as_numbered_rows():
-    full = _rows("write", {"file_path": "/srv/w.txt", "content": "alpha\nbeta\ngamma\n"}, "wrote it")
+    full = _rows("write", {"path": "/srv/w.txt", "content": "alpha\nbeta\ngamma\n"}, "wrote it")
     text = "\n".join(full)
     assert "/srv/w.txt" in text and msgs.plural(3, msgs.TOOL_LINE_NOUN.words()) in text
     assert _numbered(full, 1, "alpha") and _numbered(full, 3, "gamma")
-    one_line = _rows("write", {"file_path": "/srv/w.txt", "content": "solo"}, "wrote it")
+    one_line = _rows("write", {"path": "/srv/w.txt", "content": "solo"}, "wrote it")
     assert _numbered(one_line, 1, "solo")
 
 

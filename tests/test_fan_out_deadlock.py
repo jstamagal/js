@@ -87,7 +87,7 @@ def test_nested_fan_out_does_not_deadlock_bounded_pool(monkeypatch, tmp_path):
             return reply(("c" + text, "task", json.dumps({"tasks": [f"leaf-{text}"], "agent_id": "worker"})))
         if text.startswith("leaf-"):
             # Grandchild: a real leaf tool that needs a pool thread, then stop.
-            return reply(("g" + text, "write", json.dumps({"file_path": str(tmp_path / f"{text}.txt"), "content": text})))
+            return reply(("g" + text, "write", json.dumps({"path": str(tmp_path / f"{text}.txt"), "content": text})))
         # Follow-up after a tool result: stop, echoing this turn's own prompt so
         # completion is observable up the tree.
         return reply(text=f"DONE:{_first_user_text(msgs)}")

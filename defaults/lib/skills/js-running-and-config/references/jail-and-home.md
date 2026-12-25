@@ -30,8 +30,8 @@ jail).
   for the run, and its `tool_discovery` entry says why in one line).
 - **Path-checked** (a path outside is one `ERROR: … is outside the
   jail` line, and a link put in a checked path's place since is not
-  followed): `read`, `write`, `patch`, `remove`, `fs_search`,
-  `pi_read`/`pi_edit`/`pi_write`, `fetch` `file://` and `save=`, local
+  followed): `read`, `write`, `edit`, `remove`, `fs_search`,
+  `fetch` `file://` and `save=`, local
   pages for `browse`, the `browser_probe` file server.
 - **Not jailed**: MCP HTTP servers (js does not start them; a jailed agent
   reaches one over the shared network), `exec` and `on` hooks, and envctx and
@@ -75,7 +75,7 @@ jail).
 | `JAIL_BIND` entries, `/jail add` binds | as given (`:ro` default, `:rw`) |
 | `JAIL_HIDE` entries | blanked even inside DIR or a bind |
 | `<home>/tmp` | the private js-tmp (not the real one) |
-| `<home>/var/cache/jail/<pid>-XXXX/` | read-only but for its `tmp/` and `js-tmp/`; js's held writes and a chatless run's `tool-results/` |
+| `<home>/var/cache/jail/<pid>-XXXX/` | read-only but for its `tmp/` and `js-tmp/`; a chatless run's `tool-results/` |
 | `<home>/var/sessions/<project>/<chat>/tool-results/` | read-only, so spilled results can be read |
 | `DAEMON_SOCKETS` (`/run/docker.sock`, `/run/docker`, `/run/containerd`, `/run/podman`, `/run/libvirt`, `/run/incus`, incus/lxd `unix.socket`) | visible, but connect() is refused (EACCES), whatever DIR, `JAIL_BIND` and `JAIL_HIDE` say; a socket the daemon makes again later is refused too |
 | a unix socket inside a `JAIL_BIND` or `/jail add` path made outside the jail (e.g. `~/.cache/cua-driver/cua-driver.sock`) | connect() refused; the bind's files stay as given; a bind naming the socket itself keeps it |
