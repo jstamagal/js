@@ -60,7 +60,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **What you type in a subagent's window stays with that subagent.** When the main agent killed it, your unsent lines landed in what you were typing to the main agent; they come back in the subagent's window. A line typed while the main agent's own message to it waited started a second run that failed without a word. `/model` and `/set EFFORT` typed there reach its next request, also after the window was closed and opened again, and a typed line that fails says why. A subagent's lines no longer land in the middle of the main agent's sentence under `js -p --debug`.
 - **A swarm agent hears its own subagents**: their questions and their results, and those still running when it ends are stopped.
 - **A restarted subagent that has ended is not listed as interrupted again** at every resume.
-- **`js --last` opens the chat you typed in last**, whichever agent it is with; with `--agent NAME` the last one of that agent. A chat that only a script wrote to is passed over.
 
 - **`js --compact` on a chat that is open in another js is refused at once**, with exit 2 and the process that holds it. `js -p` on such a chat answers on a copy that is not saved, as before.
 

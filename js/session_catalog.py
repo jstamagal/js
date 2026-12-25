@@ -192,7 +192,7 @@ def record_session_start(
     branched_from: dict[str, Any] | None = None,
     chat: bool = False,
     subagent: dict[str, Any] | None = None,
-    by_hand: bool | None = None,
+    terminal: bool | None = None,
     handover: Sequence[dict[str, Any]] = (),
 ) -> None:
     """Append non-message session start metadata to a conversation JSONL file.
@@ -203,8 +203,8 @@ def record_session_start(
     is the session file a subagent run belongs to, recorded as `parent_session`
     by its path under the sessions directory (`session_store.link_name`);
     *branched_from* is `{"session": <parent link name>, "message": <message id>}`.
-    *chat* records `"chat": true` for a --chat run. *by_hand* records
-    whether a person started the run, whose messages are then typed (`last_typed`). *subagent* is a subagent
+    *chat* records `"chat": true` for a --chat run. *terminal* records
+    whether stdin was a terminal when js started: a person typing at a console. *subagent* is a subagent
     run's place and why it runs as it does: its depth, the agent that started
     it, its effort, where its model and effort came from (`model_from`,
     `effort_from`) and its tree's starts so far and cap. *handover* are the
@@ -222,7 +222,7 @@ def record_session_start(
         "model": model,
     }
     optional = {
-        "provider": provider, "mode": mode, "command": command, "chat": chat or None, "by_hand": by_hand,
+        "provider": provider, "mode": mode, "command": command, "chat": chat or None, "terminal": terminal,
         "parent_session": None if parent is None else session_store.link_name(Path(parent)),
         "branched_from": branched_from, "subagent": subagent,
     }
@@ -286,37 +286,6 @@ def agent_left(session_file: Path, agent: str) -> str | None:
     goes on with it."""
     last = last_agent(session_file)
     return last if last != agent else None
-
-
-def run_from_a_shell() -> bool:
-    """Whether js is the foreground command of a shell somebody types in: such
-    a shell gives each command a process group of its own, a script or another
-    program leaves js in its own group, or off the terminal."""
-    try:
-        terminal = os.open("/dev/tty", os.O_RDONLY | os.O_NOCTTY)
-        try:
-            return os.tcgetpgrp(terminal) == os.getpgrp() != os.getpgid(os.getppid())
-        finally:
-            os.close(terminal)
-    except OSError:
-        return False
-
-
-def last_typed(agent: str | None = None) -> Path | None:
-    """The chat a person typed in last, in any project: a message of a REPL,
-    of an ACP client, or of a `-p` run from a shell. With ``agent`` only one
-    that is with it now. A subagent's or a swarm agent's chat is in the
-    directory of the chat or run it belongs to, and is not looked at."""
-    best, at = None, 0.0
-    for changed, file in session_store.latest_changed():
-        # A chat is written to after it was typed in, so none from here on was
-        # typed in later.
-        if changed < at:
-            break
-        chat = session_text.current(file)
-        if chat.typed_ts > at and chat.entries and agent in (None, chat.last_agent):
-            best, at = file, chat.typed_ts
-    return best
 
 
 def last_stamp(session_file: Path) -> dict[str, Any] | None:
@@ -453,8 +422,7 @@ def activate_saved_session(
         mode=start.get("mode"),
         command=start.get("command"),
         chat=options.chat,
-        # Nobody types in what a js tool runs.
-        by_hand=start.get("by_hand") and "JS_WORK" not in os.environ,
+        terminal=start.get("terminal"),
         handover=handover,
     )
 

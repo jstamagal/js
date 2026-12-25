@@ -619,7 +619,7 @@ def resume_cases() -> list[CliCase]:
 
     def latest(which: str):
         def prepare(s, slot, home, cwd):
-            # The chat becomes the one --last opens. Up to 32d4e45a js kept its path in a file.
+            # The chat becomes the one --last opens. For a while js read it from the chats, not from a file.
             script = ("import sys\nfrom pathlib import Path\nfrom js import memory, paths, session_catalog, session_store\n"
                       "paths.configure_home(sys.argv[1])\nchat = Path(sys.argv[2])\n"
                       "if hasattr(session_store, 'write_latest'):\n"
