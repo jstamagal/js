@@ -1589,7 +1589,7 @@ SUBAGENT_NO_WINDOW = Message("  no window: WINDOW_MAX ({max}) windows are open",
 SUBAGENT_OUTCOME_OK = Message("ok", banner=False)
 SUBAGENT_OUTCOME_ERROR = Message("error", banner=False)
 SUBAGENT_OUTCOME_CANCELLED = Message("cancelled", banner=False)
-SUBAGENT_TOKENS = Message("  {prompt_tokens:,} tok in  {output_tokens:,} tok out", banner=False)
+SUBAGENT_TOKENS = Message("  {prompt_tokens} tok in  {output_tokens} tok out", banner=False)
 COMPACTION_FAILED = Message("Compaction failed: {error}")
 
 # --- The network channel -----------------------------------------------------

@@ -344,10 +344,9 @@ def _window_words(window: int | None, reason: bool) -> str:
 
 def subagent_finished_fields(event: dict) -> dict:
     """SUBAGENT_FINISHED's holes from a subagent_end event's fields."""
-    tokens = ""
-    if event.get("prompt_tokens") or event.get("output_tokens"):
-        tokens = msgs.SUBAGENT_TOKENS.words(prompt_tokens=event["prompt_tokens"],
-                                            output_tokens=event["output_tokens"])
+    # A subagent that was stopped can have a prompt and no word of its output.
+    counts = {name: f"{event[name]:,}" if event.get(name) else "—" for name in ("prompt_tokens", "output_tokens")}
+    tokens = msgs.SUBAGENT_TOKENS.words(**counts) if set(counts.values()) != {"—"} else ""
     return {
         **_subagent_names(event),
         "outcome": _SUBAGENT_OUTCOMES[event["outcome"]].words(),
