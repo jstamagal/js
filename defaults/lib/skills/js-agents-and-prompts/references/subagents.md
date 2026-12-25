@@ -91,7 +91,7 @@ Model (`subagents.choose_model`), the first of:
 4. the model the parent's turn runs on.
 
 `SUBAGENT_INHERIT_MODEL` on skips 2 and 3. The stock workers name no model, so
-`MODEL_ROLES` (`js auth login`, Roles) is the one place theirs is set; js ships it
+`MODEL_ROLES` (`js --login`, Roles) is the one place theirs is set; js ships it
 empty. A role's fallbacks take over when a request fails for good. A tree under one call runs on the model that call chose
 unless a role or an `agent.yaml` names one. Each start records where its model and effort
 came from (`model_from`, `effort_from`) on its chat's first record and its
@@ -234,11 +234,10 @@ Typing in a worker's window steers it while it runs, or starts another turn
 on its session after it ends (that turn does not change the parent's
 result). A window closes by itself once its agent has ended, as
 `WINDOW_CLOSE` says (`ended`, the default: at once off screen; `seen`: once
-its output was on screen; `never`); a named window stays. `/jobs open` (Ctrl-W
+its output was on screen; `never`); a named window stays. `/agents` (Ctrl-W
 a) is the agents pane: every subagent of the main agent's tasks at every
 depth, live, with keys to open, message, pause and stop one. `/jobs` lists
-the running jobs and prints the tree, and `/jobs stop|pause|resume|restart|send
-HANDLE` acts on one; `/cancel ID` cancels by the numeric
+running jobs and main-agent handles; `/cancel ID` cancels by the numeric
 job id `/jobs` shows.
 
 ## Settings

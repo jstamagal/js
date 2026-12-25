@@ -1,5 +1,5 @@
 """The js that a command typed in the REPL, or a window's suite, runs in
-(`repl_child`): how it is started, read and stopped."""
+(`repl_benchmark`): how it is started, read and stopped."""
 from __future__ import annotations
 
 import asyncio

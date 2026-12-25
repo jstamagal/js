@@ -1,7 +1,7 @@
-"""Custom `js auth login` providers must be first-class routing citizens.
+"""Custom `js --login` providers must be first-class routing citizens.
 
 A custom login (a local llama.cpp box, say) is visible to /model and
-`js models` and to routing. It used to be invisible to routing:
+--list-models and to routing. It used to be invisible to routing:
 `provider/model` prefixes shipped the WHOLE string to the default provider,
 and pinning `PROVIDER` resolved base_url but handed the raw js id to the SDK
 ("unknown provider id").
@@ -332,7 +332,7 @@ def test_openrouter_lists_models_using_its_env_key(monkeypatch, tmp_path, capsys
         return [model], {}
 
     monkeypatch.setattr(logins, "test_login_with_metadata", list_models)
-    assert js(monkeypatch, "models", "openrouter", "--json") == 0
+    assert js(monkeypatch, "--list-models", "openrouter", "--json") == 0
     assert json.loads(capsys.readouterr().out)["models"] == [f"openrouter/{model}"]
 
 
@@ -365,13 +365,13 @@ def test_openrouter_saved_login_uses_builtin_and_appears_once(monkeypatch, tmp_p
     assert (route.base_url, route.api_key) == (base_url, "openrouter-saved-key")
     assert providers.get_provider(route.provider_id).transport == "openai_compatible"
 
-    assert js(monkeypatch, "providers", "--json") == 0
+    assert js(monkeypatch, "--list-providers", "--json") == 0
     rows = json.loads(capsys.readouterr().out)
     [provider] = [row for row in rows if row["id"] == "openrouter"]
     assert provider["source"] == "login"
     assert [row.id for row in login_cli.provider_choices()].count("openrouter") == 1
 
-    assert js(monkeypatch, "models", "openrouter", "--json") == 0
+    assert js(monkeypatch, "--list-models", "openrouter", "--json") == 0
     assert json.loads(capsys.readouterr().out)["models"] == [f"openrouter/{model}"]
 
 

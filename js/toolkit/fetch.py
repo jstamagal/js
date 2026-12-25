@@ -6,6 +6,7 @@ from __future__ import annotations
 import codecs
 import contextlib
 import errno
+import hashlib
 import html
 import http.client
 import json
@@ -13,6 +14,7 @@ import mimetypes
 import os
 import re
 import secrets
+import shutil
 import socket
 import ssl
 import string
@@ -597,9 +599,7 @@ def _fetch(
             if save_target is None and (length or 0) > _DOWNLOAD_MAX_BYTES:
                 return too_large
             aria2c = None
-            # aria2c opens its files by name, so in a jail it saves none.
-            if (method_name == "GET" and data is None and (length or 0) >= _SPLIT_MIN_BYTES
-                    and (save_target is None or jail.active() is None)):
+            if method_name == "GET" and data is None and (length or 0) >= _SPLIT_MIN_BYTES:
                 aria2c = resolver(ARIA2_EXECUTABLE)
                 if aria2c is None:
                     warn_urllib_fallback("fetch(save=...)" if save else "fetch() response transfer", emit=output.notice)
@@ -623,6 +623,11 @@ def _fetch(
                     del normalized_headers[name]
             with tempfile.TemporaryDirectory(prefix="js-fetch-", dir=paths.tmp_dir()) as unsaved:
                 target = save_target or Path(unsaved) / "response"
+                # aria2c opens its files by name, where a jailed program could put a link:
+                # it gets a place out of the jail's sight, the same at the next call to go on from.
+                jailed = save_target is not None and jail.active() is not None
+                if jailed:
+                    target = paths.tmp_dir() / f"js-fetch-{hashlib.sha256(bytes(save_target)).hexdigest()[:24]}" / "response"
                 download_with_aria2(
                     aria2c,
                     response_url,
@@ -630,10 +635,14 @@ def _fetch(
                     timeout_s=timeout_s if save_target else deadline - time.monotonic(),
                     headers=normalized_headers,
                     max_bytes=_download_limit(context) if save_target else _DOWNLOAD_MAX_BYTES,
-                    before_publish=lambda: context.changed(save_target) if save_target else None,
+                    before_publish=lambda: context.changed(save_target) if save_target and not jailed else None,
                     stoppable=context.stoppable,
                     known_as=url,
                 )
+                if jailed:
+                    with target.open("rb") as whole:
+                        shutil.rmtree(target.parent)
+                        return _stream_download(_chunks(whole.read), save_target, content_type, context, expected_size=length)
                 if save_target is not None:
                     return _saved(save_target, content_type)
                 payload += target.read_bytes()

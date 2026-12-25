@@ -1,5 +1,5 @@
 """The REPL's session and conversation commands: /new, /stats, /copy, /view,
-/sessions, /name, /compact and /quit."""
+/session, /name, /compact and /quit."""
 
 from __future__ import annotations
 
@@ -21,10 +21,11 @@ from . import (
     jsrc_line,
     memory as M,
     messages as msgs,
+    model_roles,
+    network_display,
     output,
     paths,
     repl_settings_commands,
-    repl_shell_commands,
     resume_view,
     runtime,
     screen,
@@ -75,23 +76,11 @@ def _cmd_name(arg: str, state: ReplState | None, cfg: Config) -> Outcome:
     return None
 
 
-def opens_picker(arg: str) -> bool:
-    """Whether /sessions' ``arg`` is `search`, which may leave this chat; the
-    rest of the command only reads and names chats."""
-    return jsrc_line.first_word(arg)[0] == "search"
-
-
-def cmd_sessions(arg: str, state: ReplState, cfg: Config) -> Outcome:
-    if opens_picker(arg):
-        return _search_sessions(jsrc_line.first_word(arg)[1], state, cfg)
-    return repl_shell_commands.run("sessions", arg, state, cfg)
-
-
-async def _search_sessions(query: str, state: ReplState, cfg: Config) -> str | None:
+async def _cmd_session(arg: str, state: ReplState, cfg: Config) -> str | None:
     """Open the session picker. A chosen session other than this one ends the
     REPL, and js starts again in that session's directory, agent and model."""
     try:
-        choice = await asyncio.to_thread(session_picker.pick_session, Path.cwd(), query=query)
+        choice = await asyncio.to_thread(session_picker.pick_session, Path.cwd(), query=arg)
     except Exception as exc:  # noqa: BLE001
         return msgs.FAILED.said(error=f"{type(exc).__name__}: {exc}")
     if choice is None:
@@ -290,6 +279,7 @@ def _cmd_compact(arg: str, state: ReplState, cfg: Config, window=None) -> Outcom
     options = _compact_options(arg, state)
     if options is None:
         return msgs.USAGE.said(usage="/compact [-m model] [focus] | auto on|off")
+    model_roles.limited.clear()
     if window is None:
         return _compact(state, cfg, *options)
     if not isinstance(window, SubagentWindow):
@@ -306,7 +296,7 @@ async def _compact(state: ReplState, cfg: Config, model: str | None, focus: str,
     except snippets.SnippetError:
         raise
     except Exception as e:  # noqa: BLE001
-        return msgs.COMPACTION_FAILED.said(error=f"{type(e).__name__}: {e}")
+        return msgs.COMPACTION_FAILED.said(error=network_display.error_text(e))
     return None
 
 

@@ -154,7 +154,7 @@ and `install.sh --update`, rerun the suites, and bump the version in
 The offline suite covers:
 
 - CLI prompt mode, pipe mode, debug-file forwarding, reasoning/maxout overrides.
-- `js commit` default cwd, target dir, stdin/operator context, invalid combos.
+- `js --commit` default cwd, target dir, stdin/operator context, invalid combos.
 - REPL `/new` and rollback behavior.
 - Config env parsing and documented bytes env names.
 - Session path confinement.

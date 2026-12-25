@@ -19,11 +19,15 @@ release cannot run on this libc); the checkout (cloned when piped); every tool
 in `defaults/etc/tools/base` (+`full`) through eget into `~/js/tools/bin`, go and
 node through `eget sdk`; rustup; `~/js/tools/env.sh` and one line sourcing it
 at the top of `~/.bashrc`, `~/.zshrc`, `~/.profile`; then `just release`; then
-each tool's install hook (`defaults/etc/tools/*/NAME.sh`).
+each tool's install hook (`defaults/etc/tools/*/NAME.sh`). What is there stays
+and is not asked about: a rerun with nothing new, or after a pull that changed
+only Python, needs no network and no compiler. `--update` is what looks for
+newer tools.
 
 `just release`: refuse a linked worktree; build `releases/<commit>` once
 (`uv sync --no-dev --inexact` on uv's own Python with the platform's extras,
-`kernel vision browser`, musl drops browser; the Rust binaries; `tools/bin`
+`kernel vision browser`, musl drops browser; the Rust binaries, compiled only
+when `~/.cache/js/rust` has none for this commit's Rust source; `tools/bin`
 linked to the checkout's; Chromium, optional); write the launcher; link
 `jswarm`; check `command -v js` is the launcher; then
 `python -m js.install` asks (TTY only) for missing `TYPESAFE_API_KEY`,
@@ -44,7 +48,7 @@ environment.
 | `python -m js` | Same entry as `js` (`js.entry:main`). |
 | `just sync` | Rebuild the env from `uv.lock` (+ test extra, Chromium, binaries). The fix for a broken env. Does not touch the launcher, keys or rc files. |
 | `just shell` | bash with the project env active. |
-| `just commit` | `js commit` with **no arguments** (just reads extra words as recipe names). |
+| `just commit` | `js --commit` with **no arguments** (just reads extra words as recipe names). |
 
 Package changes go through uv (`uv add`, `just lock`, `just upgrade`);
 `uv.lock` is the truth. A `pip install` into `.venv` survives

@@ -210,7 +210,7 @@ Every glyph, word and line of the summary is an entry (`js/messages.py`, coloure
 - words: `SUMMARY_TAG_SUBAGENTS`, `SUMMARY_TAG_LOCAL`, `SUMMARY_NO_PRICE` (`—`), `SUMMARY_PARTLY_PRICED` (`$0+`), `SUMMARY_UNPRICED`.
 - counts, each an entry for one and one for many so `1 call` and `2 calls` both read right: `SUMMARY_CALLS_ONE`/`_MANY`, `SUMMARY_RUNS_*`, `SUMMARY_REQS_*`, `SUMMARY_ROWS_*`, `RUN_TOOL_CALLS_*`, `RUN_CALLS_*`, `RUN_MODELS_*`; `$0-` is the count.
 - the cost bar: `SUMMARY_BAR` is the empty bar, its length the bar's width; `SUMMARY_BAR_FILL` a filled cell and `SUMMARY_BAR_HALF` the cell more than half full. A row is filled in proportion to the priciest row's cost.
-- `js -p --debug` (a plain `-p` run; not `js commit` or another mode that runs through it): `RUN_PREFIX` (`-:-`), `RUN_DONE`, `RUN_DONE_PARTLY_PRICED`, `RUN_DONE_NO_PRICE` and `RUN_DONE_MODEL`.
+- `js -p --debug` (a plain `-p` run; not `js --commit` or another mode that runs through it): `RUN_PREFIX` (`-:-`), `RUN_DONE`, `RUN_DONE_PARTLY_PRICED`, `RUN_DONE_NO_PRICE` and `RUN_DONE_MODEL`.
 
 ### Codes in a format
 

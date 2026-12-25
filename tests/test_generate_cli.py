@@ -619,7 +619,7 @@ def test_refusal_without_usage_mentions_no_charge(monkeypatch, tmp_path, capsys)
     assert run("--t2v", "-u", "http://grok-imagine-video@render.test/v1", "-p", "snow") == 1
     err = capsys.readouterr().err
     assert "$" not in err
-    assert "imagine:content-moderated" in err and "HTTP 400" in err
+    assert "400" in err and MODERATED["error"].rstrip(".") in err
 
 
 @pytest.mark.parametrize("usage", [{"cost_in_usd_ticks": 6400000000}, None])

@@ -78,7 +78,7 @@ Each line, in order:
 | `repl` | `js/repl.py` `start_repl`, `js/cli.py` `_run_headless` | the interactive REPL, an ACP client's turns |
 | `headless` | `js/cli.py` `_run_headless` | `-p`, piped stdin, `-f`, agent exchanges |
 
-- When `JS_MODE` is unset, the field is absent. That happens under `js bench`, `js commit`, or when envctx is run by hand.
+- When `JS_MODE` is unset, the field is absent. That happens under `js --bench`, `js --commit`, or when envctx is run by hand.
 - There is no `oneshot` or `-p` value. One-shot runs are `mode=headless`.
 - The variable is process-global and never cleared. Subagents and windows started from a REPL therefore also print `mode=repl`, even when the subagent itself runs headless work.
 - A prompt that should behave differently in one-shot runs should key on `mode=headless`.

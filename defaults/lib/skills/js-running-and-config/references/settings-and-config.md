@@ -245,7 +245,8 @@ defaults file > the message's own text. The defaults file is
 `defaults/etc/fset` whole — else `defaults/etc/fset`. To change one entry put a
 single `"NAME": "value"` in the `look` tab of `~/.js/settings.json` (or
 `/fset NAME value` then `/save`); never copy `defaults/etc/fset` into the home, which freezes every
-entry. Themes: `<home>/etc/themes/NAME`, else `defaults/etc/themes/NAME`.
+entry. Themes: `<home>/etc/themes/NAME`, else `defaults/etc/themes/NAME`;
+those of the `js web` page: `etc/web/NAME` in the same two places.
 Format codes: `$0..$9`, `$N-`, `$*`, `%Cnn`, `%{COLOR_NAME}`, `%{*COLOR_NAME}` (bold), `%C`, `%G`, `%%`, `$$`.
 
 ## Stock files and the home's `etc/`
@@ -314,7 +315,7 @@ Events (case-insensitive, `-` = `_`): `input`, `prompt`, `stream`,
 - any other non-zero exit, including 127 for a missing script: one
   `exec: CMD exited N` line, nothing queued, the tool call still runs.
 
-Outside the REPL (`-p`, pipe, `js commit`, swarm agents) only `on` lines
+Outside the REPL (`-p`, pipe, `js --commit`, swarm agents) only `on` lines
 whose command stands alone are registered: `exec`, `name` and `stats`; output goes to stderr and queued reminders are
 dropped. Subagents answer only `tool_call` handlers.
 

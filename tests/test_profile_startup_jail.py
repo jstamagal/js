@@ -24,7 +24,7 @@ def test_fresh_cli_selects_home_before_reading_tool_setup(tmp_path, source):
     if source == 'environment':
         env['JS_HOME'] = str(losing)
     result = subprocess.run([sys.executable, '-m', 'js', '--home', str(selected),
-                             'agents', '--json'], env=env,
+                             '--list-agents', '--json'], env=env,
                             capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
     assert selected.is_dir()

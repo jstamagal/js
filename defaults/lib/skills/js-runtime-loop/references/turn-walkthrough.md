@@ -28,12 +28,12 @@ exact. Line numbers are left out on purpose because they drift.
 | REPL | `repl.Turns.advance` → supervisor job `Turns._start` → `Turns.run_turn` → `Conversation.turn` |
 | Subagent (`task`) | `toolkit/subagents.py` → `agent_messages.initialize` + `Conversation.turn`, awaited on the parent's loop |
 | Swarm member | `swarm_run` → `Conversation.turn` with `settled.turn_kwargs(...)` |
-| `js bench` | `bench.py` → `run_turn_async` / `agent_messages.initialize` |
+| `js --bench` | `bench.py` → `run_turn_async` / `agent_messages.initialize` |
 | ACP | `acp_agent` → `acp_turn.run_turn` (runs a js child process) |
 | Your Python | `Conversation(cfg, system, registry=...).ask(text)` or `run_turn_async` directly |
 
 `run_assembly.settle(cfg, ...)` produces the `SettledRun` that `-p`, the REPL,
-`js bench` and swarm start from. `SettledRun.turn_kwargs()` gives the
+`js --bench` and swarm start from. `SettledRun.turn_kwargs()` gives the
 `run_turn_async` keyword arguments: `tool_registry`, `sampling`, and
 `reasoning_effort_override` when an effort is named. The model and its route
 are the ones in `cfg`; to run a turn on another model, route the config first
@@ -68,7 +68,7 @@ async def run_turn_async(cfg, system, messages, telemetry,
 - `checkpoint`: `() -> None`, run with `asyncio.to_thread` after each batch.
 - `call_stats`: a list that gets one dict per model call (`ttft_s`, `stream_s`, `generation_s`,
   `output_tokens`, `prompt_tokens`, `cached_tokens`, `tok_per_s`,
-  `finish_reason`, `n_tool_calls`). `js bench` and `--stats-json` read it.
+  `finish_reason`, `n_tool_calls`). `js --bench` and `--stats-json` read it.
 - `_UNSET` vs `None` for effort / max output: `_UNSET` means "use cfg", and
   `None` means "send none".
 
@@ -154,12 +154,12 @@ Each attempt:
    - **Cut off by its cap** (`cut_off_by_cap`: max-output incomplete and no runnable call). Once per turn, if nothing has been shown, js resends with `escalated_max_output(...)` = `min(OUTPUT_TOKENS_RETRY_MAX, model ceiling, room left in window)`, which has to exceed the old cap. Notice: `MAX_OUTPUT_ESCALATED` / `MAX_OUTPUT_DEFAULT_ESCALATED`.
    - Otherwise the reply is returned.
 7. On `ai.ProviderAPIError`:
-   - Larger cap refused (not retryable): the reply that was cut at the configured cap is returned after all (`max_output_escalation_rejected`); resume nudges carry on from it.
+   - The request with the larger cap failed for good, refused or out of retries: the reply that was cut at the configured cap is returned after all (`max_output_escalation_rejected`); resume nudges carry on from it.
    - The recoveries (`self._recoveries`), in order. Each takes the error and says whether it changed the request; the first that did sends it again.
      - `_shed_history`: a context overflow with rounds left, `recover_overflow` (`context_overflow_error`; a silent one from step 6 goes through it too).
      - `_drop_signed_reasoning` (`SIGNED_REASONING_RECOVERY on`, once per call): Anthropic thinking → `history_record.restart_thinking_turn`, otherwise `drop_signed_reasoning`. Then `convo.rebuild()`.
      - `_drop_images`: an image rejection while the convo has vision: `mark_text_only(model)`, `convo.drop_vision()` (`images_refused`).
-   - Otherwise `retry.next_delay` says how long to wait before the retry: `Retry-After`, or `retry.backoff(...)`. None after `RETRY_COUNT_MAX` retries, when Retry-After exceeds `RETRY_WAIT_MAX`, or when the error is not retryable: this emits `error` and `turn_end error` and raises.
+   - Otherwise `retry.next_delay` says how long to wait before the retry: `Retry-After`, or `retry.backoff(...)`. None after `RETRY_COUNT_MAX` retries, when Retry-After exceeds `RETRY_WAIT_MAX`, or when the error's verdict (`provider_errors.judge`) is not to retry: this emits `error` and `turn_end error` and raises.
    - `ConfigurationError`, `InstallationError`, `UnsupportedProviderError`, `ValueError`: `fatal_error`, `error`, `turn_end error`, then raise.
 
 Overflow rounds (`COMPACTION_OVERFLOW_ROUNDS_MAX`, 3) and the single escalated
@@ -313,7 +313,7 @@ leftover lines run as the next message.
 ## Threads and loops
 
 - One event loop per front end. `-p` holds one `owning_loop.owned_loop()` for all its turns and the
-  subagents they start; `js bench` uses `owning_loop.run_owning_loop(coro)` per run. Either
+  subagents they start; `js --bench` uses `owning_loop.run_owning_loop(coro)` per run. Either
   is `asyncio.Runner`, then `model_client.close_shared_http_clients()` on that
   loop, then a filter for the SDK's asyncgen-shutdown noise.
 - The REPL sets a 32-thread default executor (`js-dispatch`) for commands and

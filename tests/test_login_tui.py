@@ -1,4 +1,4 @@
-"""`js auth login`'s screen: the rows each tab lists, and the screen driven
+"""`js --login`'s screen: the rows each tab lists, and the screen driven
 headless through `cli.main`, writing the real files under the test's home."""
 
 from __future__ import annotations
@@ -215,7 +215,7 @@ def test_the_roles_tab_gives_vision_a_model_and_an_effort(monkeypatch):
     frames = drive(monkeypatch, _role("vision") + ENTER + DRAW + "gem pro" + DRAW + ENTER
                    + DRAW + _down_to("low", login_tui_models.EFFORTS) + ENTER + DRAW + "q")
 
-    assert cli.main(["auth", "login"]) == 0
+    assert cli.main(["--login"]) == 0
     assert _roles()["vision"] == {"model": "cpa/gemini-3-pro", "effort": "low"}
     assert any("cpa/gemini-3-pro" in frame and "gemini-3-flash" not in frame for frame in frames)
 
@@ -224,7 +224,7 @@ def test_d_takes_a_role_back_to_auto(monkeypatch):
     model_roles.set_role(paths.global_settings_file(), "vision", Entry("cpa/eyes"))
     drive(monkeypatch, _role("vision") + "d" + DRAW + "y" + DRAW + "q")
 
-    assert cli.main(["auth", "login"]) == 0
+    assert cli.main(["--login"]) == 0
     assert "vision" not in _roles()
 
 
@@ -241,7 +241,7 @@ def test_a_roles_fallbacks_are_reordered_added_and_removed(monkeypatch):
     frames = drive(monkeypatch, _role("default") + "f" + DRAW + "J" + DRAW + "dy" + DRAW + "fluna" + DRAW + ENTER + DRAW
                    + CLEAR_LINE + "5.9" + ENTER + DRAW + "mterra" + DRAW + ENTER + DRAW + "K" + DRAW + ESC + "q")
 
-    assert cli.main(["auth", "login"]) == 0
+    assert cli.main(["--login"]) == 0
     # The main model and the effort stay through every change of the list.
     assert _roles()["default"] == {"model": "cpa-ant/claude-haiku-5-5", "effort": "low", "fallback": [
         "claude-sonnet >= 5.6", "cpa-gpt/gpt-6.1-terra", "gpt-luna >= 5.9"]}
@@ -255,9 +255,9 @@ def test_a_fallback_in_place_is_changed_and_the_last_one_taken_out_leaves_the_ma
     drive(monkeypatch, _role("tiny") + "f" + DRAW + ENTER + DRAW + CLEAR_LINE + "6.5" + ENTER + DRAW + ESC + "q",
           _role("tiny") + "f" + DRAW + "dy" + DRAW + ESC + "q")
 
-    assert cli.main(["auth", "login"]) == 0
+    assert cli.main(["--login"]) == 0
     assert _roles()["tiny"] == {"model": "cpa-gpt/x", "fallback": ["gpt-luna >= 6.5"]}
-    assert cli.main(["auth", "login"]) == 0
+    assert cli.main(["--login"]) == 0
     assert _roles()["tiny"] == "cpa-gpt/x"
 
 
@@ -268,7 +268,7 @@ def test_a_new_role_and_the_default_model_each_get_an_effort(monkeypatch):
           + DRAW + ENTER + DRAW + HOME + _down_to("default", model_roles.names(None)) + ENTER + DRAW + "box/main" + ENTER
           + DRAW + _down_to("high", login_tui_models.EFFORTS) + ENTER + DRAW + "q")
 
-    assert cli.main(["auth", "login"]) == 0
+    assert cli.main(["--login"]) == 0
     assert _roles() == {"review": "box/critic", "default": {"model": "box/main", "effort": "high"}}
 
 
@@ -279,7 +279,7 @@ def test_the_first_login_saved_offers_to_fill_default(monkeypatch, no_main_model
     form = _fill(_form("c"), "fetch", name="box", url="http://box:8000/v1", key="k")
     drive(monkeypatch, "c" + DRAW + form + DRAW + ENTER + DRAW + "beta" + ENTER + DRAW + ENTER + DRAW + "q")
 
-    assert cli.main(["auth", "login"]) == 0
+    assert cli.main(["--login"]) == 0
     assert _roles() == {"default": "box/beta"}
 
 
@@ -295,7 +295,7 @@ def test_the_keys_tab_edits_adds_and_clears_keys_in_the_env_file(monkeypatch):
           + DRAW + END + ENTER + DRAW + "HF_TOKEN" + ENTER + DRAW + "hf secret" + ENTER
           + DRAW + "d" + DRAW + "y" + DRAW + "q")
 
-    assert cli.main(["auth", "login"]) == 0
+    assert cli.main(["--login"]) == 0
     text = env.read_text()
     assert text.splitlines()[:2] == ["# mine", "SERPER_API_KEY=sp-new"]
     assert dotenv.parse(text) == {"SERPER_API_KEY": "sp-new", "KEEP": "1"}
@@ -309,7 +309,7 @@ def test_clearing_a_key_asks_first(monkeypatch):
     env.write_text("TYPESAFE_API_KEY=keep\n")
     drive(monkeypatch, _key("TYPESAFE_API_KEY") + "d" + DRAW + "n" + DRAW + "q")
 
-    assert cli.main(["auth", "login"]) == 0
+    assert cli.main(["--login"]) == 0
     assert dotenv.parse(env.read_text()) == {"TYPESAFE_API_KEY": "keep"}
 
 
@@ -318,7 +318,7 @@ def test_rename_on_the_screen_keeps_the_login_and_its_models(monkeypatch):
     logins.cache_models("mine", ["m"])
     drive(monkeypatch, "r" + DRAW + CLEAR_LINE + "yours" + ENTER + DRAW + "q")
 
-    assert cli.main(["auth", "login"]) == 0
+    assert cli.main(["--login"]) == 0
     assert list(logins.load_logins()) == ["yours"]
     assert logins.load_model_cache() == {"yours": ["m"]}
 
@@ -327,7 +327,7 @@ def test_removing_a_provider_asks_first(monkeypatch):
     logins.save_login(logins.Login("mine", provider_api_key="k"))
     drive(monkeypatch, "d" + DRAW + "n" + DRAW + "q")
 
-    assert cli.main(["auth", "login"]) == 0
+    assert cli.main(["--login"]) == 0
     assert list(logins.load_logins()) == ["mine"]
 
 
@@ -344,7 +344,7 @@ def test_adding_a_provider_offers_the_environment_key_and_caches_what_is_kept(mo
     drive(monkeypatch, "a" + DRAW + "deepseek" + DRAW + ENTER + DRAW + form
           + DRAW + DOWN + SPACE + DRAW + ENTER + DRAW + ESC + DRAW + "q")
 
-    assert cli.main(["auth", "login"]) == 0
+    assert cli.main(["--login"]) == 0
     assert [login.provider_api_key for login in fetched] == ["sk-from-env"]
     assert logins.load_logins()["deepseek"].provider_api_key == "sk-from-env"
     assert logins.load_model_cache()["deepseek"] == ["deepseek-chat"]
@@ -360,7 +360,7 @@ def test_a_server_whose_models_cannot_be_listed_is_saved_on_s(monkeypatch):
     form = _fill(_form("c"), "fetch", name="box", url="http://box:8000/v1", key="k")
     frames = drive(monkeypatch, "c" + DRAW + form + DRAW + "s" + DRAW + ESC + DRAW + "q")
 
-    assert cli.main(["auth", "login"]) == 0
+    assert cli.main(["--login"]) == 0
     assert logins.load_logins()["box"].provider_base_url == "http://box:8000/v1"
     assert "box" not in logins.load_model_cache()
     assert any("refused" in frame for frame in frames)
@@ -375,7 +375,7 @@ def test_models_edit_drops_and_adds_models_without_a_fetch(monkeypatch):
     drive(monkeypatch, "/" + DRAW + "beta" + ENTER + DRAW + SPACE + DRAW + ESC + DRAW + "+" + DRAW + "delta" + ENTER
           + DRAW + ENTER + DRAW + ESC + DRAW + "q")
 
-    assert cli.main(["auth", "models", "box"]) == 0
+    assert cli.main(["--models-edit", "box"]) == 0
     assert logins.load_model_cache()["box"] == ["alpha", "gamma", "delta"]
 
 
@@ -386,7 +386,7 @@ def test_p_on_a_kept_model_saves_its_parameters(monkeypatch):
     parameters = [row.name for row in login_tui_settings.default_entries() if not isinstance(row, str)]
     drive(monkeypatch, "p" + DRAW + _down_to("CONTEXT_SIZE", parameters) + ENTER + DRAW + "32768" + ENTER + DRAW + ESC + DRAW + ESC + DRAW + ESC + DRAW + "q")
 
-    assert cli.main(["auth", "models", "box"]) == 0
+    assert cli.main(["--models-edit", "box"]) == 0
     assert logins.load_logins()["box"].model_defaults == {"alpha": {"CONTEXT_SIZE": 32768}}
 
 
@@ -399,7 +399,7 @@ def test_update_is_offline_and_keeps_the_defaults(monkeypatch):
                  headers="Authorization=Bearer token")
     drive(monkeypatch, ENTER + DRAW + "u" + DRAW + form + DRAW + ESC + DRAW + "q")
 
-    assert cli.main(["auth", "login"]) == 0
+    assert cli.main(["--login"]) == 0
     saved = logins.load_logins()["box"]
     assert (saved.provider_base_url, saved.provider_api_key) == ("http://new/v1", "new")
     assert saved.provider_headers == {"Authorization": "Bearer token"}
@@ -411,7 +411,7 @@ def test_connection_form_saves_and_prefills_a_key_link(monkeypatch, tmp_path):
     link = "file:~/keys:BOX_KEY"
     form = _fill(_form("c"), "save", name="box", url="http://box/v1", key=link)
     frames = drive(monkeypatch, "c" + DRAW + form + DRAW + ESC + DRAW + "q")
-    assert cli.main(["auth", "login"]) == 0
+    assert cli.main(["--login"]) == 0
     login = logins.load_logins()["box"]
     assert (login.provider_api_key_link, login.provider_api_key) == (link, "sk-from-file")
     assert all("sk-from-file" not in frame for frame in frames)
@@ -447,7 +447,7 @@ def test_leaving_the_update_form_leaves_the_store_untouched(monkeypatch):
     before = logins.login_path().read_bytes()
     drive(monkeypatch, ENTER + DRAW + "u" + DRAW + CLEAR_LINE + "http://changed" + DRAW + ESC + DRAW + ESC + DRAW + "q")
 
-    assert cli.main(["auth", "login"]) == 0
+    assert cli.main(["--login"]) == 0
     assert logins.login_path().read_bytes() == before
 
 
@@ -457,9 +457,7 @@ def test_a_keyless_custom_endpoint_saves_the_placeholder_key(monkeypatch):
     drive(monkeypatch, "c" + DRAW + form + DRAW
           + ENTER + DRAW + ESC + DRAW + "q")
 
-    monkeypatch.setenv("JS_LOCAL_API_KEY_PLACEHOLDER", "local-token")
-
-    assert cli.main(["auth", "login"]) == 0
+    assert cli.main(["--extra", "LOCAL_API_KEY_PLACEHOLDER=local-token", "--login"]) == 0
     assert logins.load_logins()["box"].provider_api_key == "local-token"
 
 
@@ -470,11 +468,11 @@ def test_settings_change_and_reset_a_setting_in_the_home_file(monkeypatch):
     label = next(entry.label for entry in login_tui_settings.entries() if entry.name == "AUTO_TITLE")
     find = "4" + DRAW + "/" + label + DRAW
     drive(monkeypatch, find + ENTER + DRAW + ESC + DRAW + "q")
-    assert cli.main(["auth", "login"]) == 0
+    assert cli.main(["--login"]) == 0
     assert settings.knob(_layer(), "AUTO_TITLE") is (not shipped)
 
     drive(monkeypatch, find + ESC + DRAW + "r" + DRAW + "q")
-    assert cli.main(["auth", "login"]) == 0
+    assert cli.main(["--login"]) == 0
     assert "AUTO_TITLE" not in str(settings_file.load_document(paths.global_settings_file()))
 
 
@@ -494,7 +492,7 @@ def test_t_in_the_checklist_tests_a_model_and_shows_its_answer(monkeypatch):
     monkeypatch.setattr(login_cli.model_client, "stream_model", stream_model)
     frames = drive(monkeypatch, DOWN + "t" + DRAW + DRAW + ESC + DRAW + ESC + DRAW + ESC + DRAW + "q")
 
-    assert cli.main(["auth", "models", "box"]) == 0
+    assert cli.main(["--models-edit", "box"]) == 0
     assert tested == ["second"]
     assert any("an answer" in frame for frame in frames)
 

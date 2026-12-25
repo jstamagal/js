@@ -21,7 +21,7 @@ def test_a_home_agent_is_listed_once_through_its_link(tmp_path, monkeypatch, cap
     paths.ensure_home()
     _write(paths.home() / "agents" / "mine" / "01-prompt.md", "mine\n")
     assert (paths.global_agents_dir() / "mine" / "01-prompt.md").is_file()
-    assert cli.main(["agents", "--json"]) == 0
+    assert cli.main(["--list-agents", "--json"]) == 0
     listed = json.loads(capsys.readouterr().out)
     rows = listed if isinstance(listed, list) else listed.get("agents", [])
     names = [row["name"] if isinstance(row, dict) else row for row in rows]
@@ -64,7 +64,7 @@ def test_an_empty_old_layout_directory_in_a_current_home_is_removed_and_js_start
     (paths.home() / "work").mkdir()
     (paths.home() / "logs" / "deeper").mkdir(parents=True)
 
-    assert cli.main(["agents", "--json"]) == 0
+    assert cli.main(["--list-agents", "--json"]) == 0
 
     assert not (paths.home() / "work").exists() and not (paths.home() / "logs").exists()
     assert str(paths.home()) not in capsys.readouterr().err
@@ -77,7 +77,7 @@ def test_an_old_layout_directory_with_files_in_a_current_home_is_named_once_and_
     kept = _write(paths.home() / "work" / "me" / "chat" / "notes.md", "notes\n")
     (paths.home() / "work" / "empty").mkdir()
 
-    assert cli.main(["agents", "--json"]) == 0
+    assert cli.main(["--list-agents", "--json"]) == 0
 
     assert kept.read_text(encoding="utf-8") == "notes\n"
     named = [line for line in capsys.readouterr().err.splitlines() if str(paths.home() / "work") in line]
@@ -90,7 +90,7 @@ def test_a_home_wholly_in_the_old_layout_does_not_start(tmp_path, monkeypatch):
     _write(paths.home() / "sessions" / "-p" / "repl-2026-01-01-00-00" / "session.jsonl", "{}\n")
     (paths.home() / "work").mkdir()
 
-    assert cli.main(["agents", "--json"]) == 2
+    assert cli.main(["--list-agents", "--json"]) == 2
 
     assert (paths.home() / "work").is_dir() and sorted(home.previous_layout()) == ["sessions", "work"]
 

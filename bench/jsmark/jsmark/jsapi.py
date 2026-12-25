@@ -7,7 +7,6 @@ so a renamed function in js breaks this module and nothing else.
 from __future__ import annotations
 
 import functools
-import importlib
 import inspect
 import re
 from dataclasses import replace
@@ -71,20 +70,11 @@ def attach_chat(context, session_file: Path) -> None:
     attach(session_file)
 
 
-def repl_commands() -> dict[str, Any]:
-    """The REPL's commands by verb. Up to 9d9fe389 they had a table of their own; now one table names a shell's too."""
-    if commands_were_flags():
-        from js import repl_commands as commands
-    else:
-        from js import commands
-    return {verb: c for verb, c in commands.COMMANDS.items() if getattr(c, "in_repl", True)}
-
-
-def commands_were_flags() -> bool:
-    """Up to 9d9fe389 `js agents` was `js --list-agents`, and so on (`marks/cli.py`)."""
+def has_command(name: str) -> bool:
+    """Whether `js NAME` is a command of this js: 0c20a24b has no `js agents` and no `js session`."""
     from js import commands
 
-    return not hasattr(commands, "Command")
+    return name in commands.COMMANDS
 
 
 def stock_agents_dir() -> Path:
@@ -92,17 +82,6 @@ def stock_agents_dir() -> Path:
     from js import paths
 
     return paths.stock_agents_dir() if hasattr(paths, "stock_agents_dir") else paths.defaults_dir() / "agents"
-
-
-def help_page(verb: str) -> str:
-    """What `js VERB --help` prints; for a command only the REPL has, what `/VERB --help` does."""
-    from js import commands
-
-    command = commands.COMMANDS[verb]
-    if not command.in_shell:
-        return "\n".join(commands.help_lines(verb))
-    made = importlib.import_module(f"js.{command.shell}").parser()
-    return (made[0] if isinstance(made, tuple) else made).format_help()
 
 
 @functools.cache

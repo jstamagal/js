@@ -41,7 +41,6 @@ from . import (
     cli_options,
     clipimage,
     command_line,
-    commands,
     console,
     context_window,
     conversation,
@@ -59,6 +58,7 @@ from . import (
     memory as M,
     messages as msgs,
     model_client,
+    model_roles,
     motd,
     network_display,
     output,
@@ -69,7 +69,7 @@ from . import (
     prompt_commands,
     prompt_history,
     repl_agent_commands,
-    repl_child,
+    repl_benchmark,
     repl_commands,
     repl_settings_commands,
     repl_state,
@@ -151,11 +151,7 @@ def print_exit_summary(cfg: Config, state: ReplState) -> None:
     print_resume_hint(cfg, state)
 
 
-# The commands the chat before this one left running when js moved here: the
-# screen they were typed in is gone, so the next one names them.
-_STOPPED_ENV = "JS_STOPPED"
-
-# The session `/sessions search` chose, run once the REPL has closed: {"target"}.
+# The session `/session` chose, run once the REPL has closed: {"target"}.
 pending_switch: dict[str, object] = {}
 
 
@@ -178,7 +174,7 @@ def exec_session(target: session_picker.SessionTarget) -> None:
 def _command_completions(state: ReplState) -> dict[str, str | None]:
     """Verb -> argument completion source, for every command and alias."""
     table: dict[str, str | None] = {name: None for name in prompt_commands.discover(Path.cwd())}
-    table.update({verb: command.complete for verb, command in commands.COMMANDS.items() if command.in_repl})
+    table.update({verb: command.complete for verb, command in repl_commands.COMMANDS.items()})
     table.update({name: None for name in state.aliases})
     return table
 
@@ -688,6 +684,7 @@ class Turns:
             self._greeting = False
         try:
             if typed:
+                model_roles.limited.clear()
                 text = _expand_skill_line(text, state)
             for job in self.sup.jobs("turn"):
                 job.label = text[:40]
@@ -865,7 +862,7 @@ def _echoes(line: str, state: ReplState) -> bool:
     if not line.startswith("/") or repl_commands.is_skill_invocation(line):
         return True
     verb = line[1:].split(maxsplit=1)[0].lower() if line[1:].strip() else ""
-    if verb in commands.COMMANDS or verb in state.aliases:
+    if verb in repl_commands.COMMANDS or verb in state.aliases:
         return False
     return not repl_commands.is_unknown_command(line)
 
@@ -876,7 +873,7 @@ def _quits(line: str, state: ReplState) -> bool:
     if line in repl_state.QUIT_WORDS:
         return True
     parsed = jsrc_line.split_command(line) if line.startswith("/") else None
-    if parsed is not None and parsed[0] not in commands.COMMANDS and parsed[0] in state.aliases:
+    if parsed is not None and parsed[0] not in repl_commands.COMMANDS and parsed[0] in state.aliases:
         parsed = jsrc_line.split_command(state.aliases[parsed[0]])
     return parsed is not None and parsed[0] == "quit"
 
@@ -965,8 +962,12 @@ class Repl:
             self._start(ending, build_screen or screen.build_app)
             try:
                 await self.app.run_async()
-            except (EOFError, OSError):
-                # A closed terminal can fail a read or a write before its SIGHUP is here.
+                if self._hung_up and os.isatty(0):
+                    # The session picker, and some editors, leave the terminal as it is when told to end.
+                    self.windows.windows.mouse.give_back()
+            except (EOFError, OSError, KeyError):
+                # A closed terminal can fail a read or a write before its SIGHUP is here; KeyError is
+                # prompt_toolkit's, which cannot read it again after a picker.
                 if not self._hung_up and not console.closed_terminals():
                     raise
                 self._on_hangup()
@@ -1060,10 +1061,6 @@ class Repl:
         """Build the app, with the main chat in its first window, whose pane
         this returns."""
         state, turns, windows = self.state, self.turns, self.windows
-        if build_screen is screen.build_app and sys.stdin.isatty() and sys.stdout.isatty():
-            # A band of the screen is drawn a hair off the terminal's own
-            # background: ask it for that once, before the screen reads the keys.
-            terminal_background.query()
         app, scrollback = build_screen(
             prompt=fset.kept(display_mod.prompt),
             history=self.history,
@@ -1089,9 +1086,8 @@ class Repl:
         windows.windows.set_main(scrollback)
         windows.attach(app)
         agents.invalidate = panel.invalidate = windows.windows.invalidate
-        if typed := terminal_background.typed():
-            # Keys typed while the terminal answered: the screen reads them first.
-            app.pre_run_callables.append(lambda: screen.type_keys(app, typed))
+        if build_screen is screen.build_app and sys.stdin.isatty() and sys.stdout.isatty():
+            app.output.write_raw(terminal_background.ASK)  # goes out with the first frame
         return windows.windows.main.pane
 
     @contextlib.contextmanager
@@ -1140,16 +1136,14 @@ class Repl:
 
     async def _stop_work(self) -> None:
         """End what still runs once the screen has closed: the turn, the
-        commands, the windows' benchmarks and any other job."""
+        windows' benchmarks and any other job."""
         sup = self.turns.sup
         await self.turns.stop()
-        commands_left = sup.jobs("command")
-        self.state.stopped = [f"/{job.label}" for job in commands_left]
-        children = [job.task for job in (*commands_left, *sup.jobs("benchmark"))]
-        for task in children:
+        benchmarks = [job.task for job in sup.jobs("benchmark")]
+        for task in benchmarks:
             if not task.cancelling():
                 task.cancel()
-        await asyncio.gather(*children, return_exceptions=True)
+        await asyncio.gather(*benchmarks, return_exceptions=True)
         if self._closing is not None:
             with contextlib.suppress(Exception):
                 await self._closing
@@ -1226,7 +1220,7 @@ class Repl:
         await exline.run_ex(
             line,
             editor,
-            is_command=lambda verb: verb in commands.COMMANDS or verb in self.state.aliases,
+            is_command=lambda verb: verb in repl_commands.COMMANDS or verb in self.state.aliases,
             dispatch=self._on_line,
         )
 
@@ -1270,6 +1264,9 @@ class Repl:
             return
         self._hung_up = True
         console.leave_closed_terminals()
+        # What js runs without the terminal has a group of its own; an editor or
+        # the session picker, which the screen waits for, is in js's.
+        console.signal_children(signal.SIGTERM, os.getpgrp())
         self._on_eof()
         self.turns.sup.loop.call_later(_HANGUP_WAIT_S, self._on_eof)
 
@@ -1431,9 +1428,9 @@ class Repl:
     def _benchmark_runner(self, options: cli_options.RunOptions):
         async def run_benchmark(owner):
             cfg = self.turns.cfg
-            suite = repl_child.Suite(owner.agent, owner.benchmark_dirs, tuple(P.config_roots(cfg)), cfg.project_dir,
+            suite = repl_benchmark.Suite(owner.agent, owner.benchmark_dirs, tuple(P.config_roots(cfg)), cfg.project_dir,
                                      options, self.save_session)
-            code = await repl_child.run(suite, self.state.config_for_turn(cfg), cwd=Path.cwd(),
+            code = await repl_benchmark.run(suite, self.state.config_for_turn(cfg), cwd=Path.cwd(),
                                         write=owner.scrollback.append)
             owner.scrollback.flush()
             return code
@@ -1473,8 +1470,6 @@ def start_repl(args: argparse.Namespace, sources: InvocationSources, agent: str 
     M.append_mark(cfg.session_file, "session_start")
     # They go out with the banner, which the screen shows before its prompt.
     notices = [msgs.line_for(notice.message, **notice.fields) for notice in opened.notices]
-    if stopped := os.environ.pop(_STOPPED_ENV, None):
-        notices.append(msgs.line_for(msgs.COMMANDS_STOPPED, commands=stopped))
     if resumed.from_stamp:
         args.model = resumed.model
     # The live state resolves the agent and login layers every turn. Compared
@@ -1537,10 +1532,6 @@ def start_repl(args: argparse.Namespace, sources: InvocationSources, agent: str 
     if code == 0 and state.switch_session is not None:
         # A run its cap ended starts no other in its place.
         pending_switch.update(target=state.switch_session)
-    if state.stopped and pending_switch:
-        os.environ[_STOPPED_ENV] = ", ".join(state.stopped)
-    elif state.stopped:
-        msgs.say(msgs.COMMANDS_STOPPED, commands=", ".join(state.stopped))
     if turn_dispatch.stranded_calls() and not pending_switch:
         _exit_leaving_stranded_calls(code)
     return code
