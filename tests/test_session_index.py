@@ -20,10 +20,10 @@ from js import (
     memory as M,
     paths,
     session_binary,
+    session_cli,
     session_index,
     session_store,
     session_text,
-    sessions_cli,
     settings,
 )
 from js.session_catalog import append_title, record_model_switch, record_session_start
@@ -241,9 +241,9 @@ def test_js_sessions_says_that_it_cannot_write_the_index(tmp_path, capsys):
     session_index.close()
     session_index.db_path().chmod(0o444)
 
-    assert sessions_cli.main([]) == 0
+    assert session_cli.main([]) == 0
     _say(_session(tmp_path / "b"), "more", "yes")
-    assert sessions_cli.main([]) == 1
+    assert session_cli.main([]) == 1
     assert "readonly" in capsys.readouterr().err
 
 

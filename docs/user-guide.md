@@ -962,8 +962,8 @@ recorded progress can be discarded; completed tool work is preserved.
 js -p "write a short repo summary"
 ```
 
-One-shot mode appends the user prompt to a new unique session by default, runs
-one turn, prints the final assistant message, persists new messages, and prints
+One-shot mode names its model and effort on stderr (`*** cpa/claude-opus-5-6 · medium`),
+appends the user prompt to a new unique session by default, runs one turn, prints the final assistant message, persists new messages, and prints
 a `*** Continue:` command. A driven agent should keep that default across correction
 rounds so it can resume instead of paying to re-read the repository and prior
 context on every invocation.
@@ -1854,9 +1854,9 @@ Saved sessions are filed by the project js started in:
 `<project>` is the project root (the nearest `.git`), else the start
 directory, as an absolute path with `/` and `_` replaced by `-`. Use
 `--session NAME` to continue a saved session from any directory, and `/name
-<text>` to title one. `js sessions` lists your chats and says how many empty,
-very short, subagent and script ones it left out; `js sessions WORD...` looks
-at every chat. A bare `js --session`, `js sessions search`, or `/session` in the REPL, opens
+<text>` to title one. `js session` lists your chats and says how many empty,
+very short, subagent and script ones it left out; `js session WORD...` looks
+at every chat. A bare `js --session`, `js session search`, or `/session` in the REPL, opens
 the session picker: every session, the one last written to first, with search. See [configuration-and-sessions.md](configuration-and-sessions.md).
 
 The memory layer is append-only JSONL plus control marks:
