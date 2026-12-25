@@ -323,6 +323,12 @@ def test_a_markdown_table_cell_wraps_instead_of_losing_its_tail(monkeypatch):
     _stream("| a | b |\n|---|--:|\n| ⚠️ | END |\n| 👩‍💻 | END |\n| 1 | ⚠️ END |\n", sink, size=200)
     rows = [row for row in ANSI.sub("", "".join(out)).split("\n") if "END" in row]
     assert rows and len({wcswidth(row[:row.index("END")]) for row in rows}) == 1, rows
+    # So do they beside a column narrowed to several rows of them.
+    for width in range(12, 40):
+        drawn = rich_text.render_markdown(f"| a | b |\n|---|---|\n| {'⚠️' * 12} | END |\n", width,
+                                          measure=text_layout.joined_cells)
+        rows = ANSI.sub("", drawn).split("\n")
+        assert max(map(wcswidth, rows)) <= width, (width, drawn)
 
 
 def test_rendered_prose_shows_every_character_of_its_source():

@@ -16,8 +16,8 @@ from markdown_it.token import Token
 from . import fset, settings as _settings
 from .control_sequences import CODE_ROW
 from .copy_rows import LINE, marked
-from .pieces import Row, Theme, look, painted, with_codes, wrapped
-from .text_layout import cells, char_width
+from .pieces import Row, Theme, char_columns, look, painted, with_codes, wrapped
+from .text_layout import cells
 
 # commonmark with HTML off, so a tag is text; text_join off, so an escape or
 # an entity stays a text_special token that still holds its source; inline off,
@@ -236,13 +236,13 @@ class _Page:
         widths = _column_widths(grid, width, self._measure)
         if widths is None:
             if len(grid) == 1:
-                return [row for cell in grid[0] for row in wrapped(cell, width)]
+                return [row for cell in grid[0] for row in wrapped(cell, width, measure=self._measure)]
             rows: list[Row] = []
             for index, line in enumerate(grid[1:]):
                 if index:
                     rows.append([(border, fset.setting_value("TABLE_RULE") * min(width, 3))])
                 for name, cell in zip(grid[0], line, strict=True):
-                    rows += wrapped([*name, ("", " "), *cell] if name else cell, width)
+                    rows += wrapped([*name, ("", " "), *cell] if name else cell, width, measure=self._measure)
             return rows
         edge = [(border, " " * (sum(widths) + 2 * len(widths)))]
         rows = [edge]
@@ -277,8 +277,7 @@ def _column_widths(grid: list[list[Row]], width: int, measure: Callable[[str], i
     columns = [[fset.to_plain(cell) for cell in column] for column in zip(*grid, strict=True)]
     last = len(columns) - 1
     room = width - last - 2
-    # A cell is wrapped by `cells`, so a column holds its text in that measure too.
-    whole = [max([each(line) for each in {cells, measure} for text in column for line in text.split("\n")]) + (number < last)
+    whole = [max(measure(line) for text in column for line in text.split("\n")) + (number < last)
              for number, column in enumerate(columns)]
     widths = [min(each, room) or 1 for each in whole]
     if sum(widths) > room:
@@ -294,7 +293,7 @@ def _column_widths(grid: list[list[Row]], width: int, measure: Callable[[str], i
         widths = list(map(min, widths, whole))
     widths = [each - (number < last) for number, each in enumerate(widths)]
     for column, each in zip(columns, widths, strict=True):
-        if each < 2 and each < max((char_width(char) for text in column for char in text if not char.isspace()), default=0):
+        if each < 2 and each < max((columns for text in column for columns in char_columns("".join(text.split()), measure)), default=0):
             return None
     return widths
 

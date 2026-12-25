@@ -14,8 +14,9 @@ import itertools
 import math
 import re
 from bisect import bisect_right
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 
+import wcwidth
 from rich.color import ColorSystem
 from rich.errors import StyleSyntaxError
 from rich.style import Style
@@ -123,16 +124,25 @@ def divided(line: Row, cuts: list[int]) -> list[Row]:
 _SPACE = re.compile(r"\s")
 
 
-def word_breaks(plain: str, width: int) -> list[int]:
+def char_columns(plain: str, measure: Callable[[str], int]) -> Iterable[int]:
+    """The columns each character of ``plain`` adds in ``measure``, those of
+    several drawn as one all at the first."""
+    if measure is cells:
+        return map(char_width, plain)
+    return [columns for drawn in wcwidth.iter_graphemes(plain)
+            for columns in (measure(drawn), *itertools.repeat(0, len(drawn) - 1))]
+
+
+def word_breaks(plain: str, width: int, measure: Callable[[str], int] = cells) -> list[int]:
     """Where ``plain`` (one line, tabs expanded) breaks into rows of ``width``
-    columns: after the spaces that follow the last word that fits, or at the
+    columns in ``measure``: after the spaces that follow the last word that fits, or at the
     column in a word longer than a row, which starts one of its own."""
     if plain.isascii() and plain.isprintable():
         if len(plain) <= width:
             return []
         used = range(1, len(plain) + 1)
     else:
-        used = list(itertools.accumulate(map(char_width, plain)))
+        used = list(itertools.accumulate(char_columns(plain, measure)))
         plain = _SPACE.sub(" ", plain)
     text = len(plain) - len(plain.lstrip(" "))
     cuts: list[int] = []
@@ -154,17 +164,17 @@ def word_breaks(plain: str, width: int) -> list[int]:
 def wrapped(text: Row, width: int, align: str = "", *, marks: bool = False,
             measure: Callable[[str], int] = cells) -> list[Row]:
     """``text`` word-wrapped to ``width``; with ``marks``, each row starting
-    with the one a copy reads. A row is moved by its columns in ``measure``."""
+    with the one a copy reads. ``measure`` counts the columns of a text."""
     moved = align in ("center", "right")
     rows: list[Row] = []
     for line in fset.split_lines(text):
         line = expanded(line)
         plain = fset.to_plain(line)
-        cuts = word_breaks(plain, width)
+        cuts = word_breaks(plain, width, measure)
         start = 0
         for row, end in zip(divided(line, cuts), (*cuts, len(plain)), strict=True):
             part = plain[start:end]
-            used = cells(part)
+            used = measure(part)
             if used > width or moved:
                 # Without the spaces at its end that do not fit, or without any when the row is moved.
                 part = part[:max(len(part.rstrip()), 0 if moved else len(part) - used + width)]
