@@ -259,7 +259,10 @@ export class Stage {
         ].map((v) => Math.round(v * 2) / 2),
         key = b.join() + c.dataset.glass + c.dataset.r,
         o = this.panes.get(c);
-      if (b[2] < 4 || b[3] < 4) continue;
+      if (b[2] < 4 || b[3] < 4) {
+        if (all) this.panes.delete(c); // made for another size or theme
+        continue;
+      }
       if (all || !o || o.key !== key) {
         this.panes.set(c, this.lens(c, b, key));
         more = true;

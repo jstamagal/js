@@ -256,7 +256,7 @@ def test_back_closes_the_sheet_then_goes_to_the_chat_before(tmp_path, monkeypatc
             title.get_by_text("the first").wait_for()
 
 
-def test_a_theme_chosen_while_another_arrives_is_drawn(tmp_path, monkeypatch, browser):
+def test_the_drawing_goes_on(tmp_path, monkeypatch, browser):
     workspace = _workspace(tmp_path, monkeypatch, "http://127.0.0.1:9/v1")
     with _web(workspace, monkeypatch) as (_, page):
         tab, wrong = browser.new_page(viewport={"width": 1300, "height": 900}), []
@@ -265,6 +265,11 @@ def test_a_theme_chosen_while_another_arrives_is_drawn(tmp_path, monkeypatch, br
         for theme in "dusk", "fog", "3am", "exit":
             tab.get_by_role("button", name=theme, exact=True).click()
         tab.wait_for_timeout(1000)
+        tab.get_by_text("more", exact=True).click()
+        tab.wait_for_timeout(300)
+        tab.keyboard.press("Escape")
+        tab.set_viewport_size({"width": 1000, "height": 600})  # smaller, with a pane that is closed
+        tab.wait_for_timeout(300)
     assert wrong == []
 
 
