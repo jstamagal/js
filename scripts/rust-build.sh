@@ -55,7 +55,13 @@ if ! command -v cargo >/dev/null; then
 fi
 target="$from/rust/target/release"
 zig="$(scripts/ghostty-zig.sh)"
-build() { PATH="$zig:$PATH" CARGO_TARGET_DIR="$from/rust/target" cargo "$@" --release --locked --manifest-path "$from/rust/Cargo.toml" 9<&-; }
+# One compiler for each 500 MB of memory: with four of them a 1 GB board (a
+# Raspberry Pi 3) kills one or stands still for good. cargo and Zig both start
+# as many as there are cores to run on; a jobs limit reaches only cargo.
+cores=$(($(sed -n 's/^MemTotal: *\([0-9]*\) kB/\1/p' /proc/meminfo) / 500000))
+held=""
+if [ "$cores" -lt "$(nproc)" ] && command -v taskset >/dev/null; then held="taskset -c 0-$((cores > 1 ? cores - 1 : 0))"; fi
+build() { PATH="$zig:$PATH" CARGO_TARGET_DIR="$from/rust/target" $held cargo "$@" --release --locked --manifest-path "$from/rust/Cargo.toml" 9<&-; }
 # A first build starts from the crates compiled before: a worktree's from the
 # main checkout's, a release's from its checkout's. js's own two are cleaned
 # out, since cargo goes by file times and takes another folder's for current.
