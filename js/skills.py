@@ -8,7 +8,7 @@ import re
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from fnmatch import fnmatchcase, translate
-from functools import cached_property, lru_cache
+from functools import cached_property
 from html import escape
 from pathlib import Path
 from typing import Any
@@ -391,7 +391,8 @@ def _indexed(path: Path, source: str) -> SkillMetadata:
 
 def _index_skill(path: Path, source: str) -> SkillMetadata:
     text = jail.named(path).read_text(encoding="utf-8", errors="replace")
-    manifest, body = _split_frontmatter(text)
+    header, body = _split_frontmatter(text)
+    manifest = _manifest(header)
     derived_name = path.parent.name
     name = _string_field(manifest, "name") or derived_name
     _validate_name(name)
@@ -416,20 +417,19 @@ def _index_skill(path: Path, source: str) -> SkillMetadata:
     )
 
 
-def _split_frontmatter(text: str) -> tuple[dict[str, Any], str]:
+def _split_frontmatter(text: str) -> tuple[str, str]:
+    """The YAML between ``text``'s `---` lines ("" without them), and what follows."""
     text = text.removeprefix("\ufeff")
     if not text.startswith("---") or text[:4] not in {"---\n", "---\r"}:
-        return {}, text
+        return "", text
     match = re.search(r"\r?\n---[ \t]*(?:\r?\n|$)", text[3:])
     if match is None:
         raise ValueError(msgs.SKILL_FRONTMATTER_FRONTMATTER_IS_MISSING_A_CLOSING.format())
-    return _manifest(text[text.find("\n") + 1:3 + match.start()]), text[3 + match.end():]
+    return text[text.find("\n") + 1:3 + match.start()], text[3 + match.end():]
 
 
-@lru_cache(maxsize=64)
 def _manifest(yaml_text: str) -> dict[str, Any]:
-    """The mapping a SKILL.md's frontmatter holds. A skill is indexed and
-    then loaded, and both read it."""
+    """The mapping a SKILL.md's frontmatter holds."""
     # Installed skills use plain descriptions with colons and unquoted path
     # globs. The second text has those scalar values quoted.
     quoted = _quote_plain_description(_quote_path_globs(yaml_text))

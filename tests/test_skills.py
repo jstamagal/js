@@ -247,16 +247,16 @@ def test_frontmatter_is_read_after_a_bom(prefix):
     from js.skills import _split_frontmatter
 
     text = prefix + _USER_ONLY
-    manifest, body = _split_frontmatter(text)
-    assert manifest["disable-model-invocation"] is True
+    header, body = _split_frontmatter(text)
+    assert "disable-model-invocation" in header
     assert body == "user-only body\n"
 
 
 def test_frontmatter_strips_only_one_leading_bom():
     from js.skills import _split_frontmatter
 
-    assert _split_frontmatter("\ufeff\ufeffbody") == ({}, "\ufeffbody")
-    assert _split_frontmatter("body\ufeff") == ({}, "body\ufeff")
+    assert _split_frontmatter("\ufeff\ufeffbody") == ("", "\ufeffbody")
+    assert _split_frontmatter("body\ufeff") == ("", "body\ufeff")
 
 
 def test_user_only_skill_is_hidden_from_model_and_unloadable_by_it(tmp_path):
