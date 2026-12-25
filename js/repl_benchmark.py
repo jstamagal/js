@@ -1,9 +1,8 @@
-"""Run a shell command typed in the REPL (`js bench`, `js schedule`), or a
-window's benchmark suite, in a js of its own.
+"""Run a window's benchmark suite in a js of its own.
 
 It changes the cwd, the stock context and the environment of its process, so
-it gets one that the REPL does not share. One that answers for the open chat
-runs with what that has at the moment (`config.OpenChat`): its model,
+it gets one that the REPL does not share. It runs with what the chat the
+window was opened in has at the moment (`config.OpenChat`): its model,
 endpoint, key, effort and live settings. That goes over the child's stdin,
 never env or argv, where the child's tools and `ps` would show the key.
 
@@ -55,38 +54,27 @@ class Suite:
 
 def _open_chat(turn: config.Config) -> config.OpenChat:
     """The chat whose next turn runs with ``turn``, in the js it is open in."""
-    started, active = config.invocation(), jail.active()
+    active = jail.active()
     return config.OpenChat(
         asks=routing.asks_of(turn), settings=turn.settings, layer=login_defaults.chat_layer(turn),
-        presets=started.presets, ignore_local_config=started.ignore_local_config,
-        ignore_global_config=started.ignore_global_config, isolate=paths.isolate_override(),
+        isolate=paths.isolate_override(),
         jail=None if active is None else (str(active.root), tuple(bind.spec() for bind in active.added)))
 
 
-def command(argv: list[str]) -> list[str]:
-    """The program that runs ``js`` with ``argv`` on the `handed` chat."""
-    return [sys.executable, "-P", "-m", __name__, *argv]
-
-
-# How long a command has to end by itself once its REPL is gone: longer than a
+# How long a suite has to end by itself once its REPL is gone: longer than a
 # --loop gives its run (`loop_controller._stop_child`).
 _END_S = 6
 _LENGTH_BYTES = 8
 
-# What this process read from its stdin; None in a js not started from a REPL.
-handed: bytes | None = None
 
-
-async def run(what: list[str] | Suite, turn: config.Config | None, *, cwd: Path,
-              write: Callable[[str], object]) -> int:
-    """Run ``what``, the words after `js` or a suite, in ``cwd`` from the chat
-    whose next turn runs with ``turn``, or from none; its exit status."""
+async def run(suite: Suite, turn: config.Config, *, cwd: Path, write: Callable[[str], object]) -> int:
+    """Run ``suite`` in ``cwd`` from the chat whose next turn runs with
+    ``turn``; its exit status."""
     env = child_process.environment()
     names = [name for key in _ENDPOINT_SETTINGS for name in settings.env_names_for(settings.SPEC_BY_KEY[key])]
     endpoint = {name: env.pop(name) for name in names if name in env}
-    argv, suite = ([], what) if isinstance(what, Suite) else (what, None)
-    data = pickle.dumps((None if turn is None else _open_chat(turn), endpoint, suite))
-    return await child_process.run(__name__, *argv, cwd=cwd, env=env, write=write,
+    data = pickle.dumps((_open_chat(turn), endpoint, suite))
+    return await child_process.run(__name__, cwd=cwd, env=env, write=write,
                                    stdin=len(data).to_bytes(_LENGTH_BYTES) + data)
 
 
@@ -123,7 +111,7 @@ def _suite(suite: Suite, sources: config.InvocationSources) -> int:
 
     os.environ["JS_MODE"] = "bench"
     cwd = Path.cwd()
-    command = ["js", "bench", suite.agent]
+    command = ["js", "--bench", suite.agent]
     with cli_options.invocation(suite.options):
         try:
             cfg = config.from_env(save_session=False, agent_id=suite.agent, sources=sources, cwd=suite.project,
@@ -142,28 +130,21 @@ def _suite(suite: Suite, sources: config.InvocationSources) -> int:
                                stats_json=None, stats_csv=None, save_session=suite.save_session, prepared=cfg)
 
 
-def main(argv: list[str]) -> int:
-    from . import cli, loop_controller
-
-    global handed
+def main() -> int:
     size = _read(_LENGTH_BYTES)
     data = _read(int.from_bytes(size))
-    handed = size + data
-    if not loop_controller.is_child():
-        _end_with_repl()
+    _end_with_repl()
     chat, endpoint, suite = pickle.loads(data)
     os.environ.update(endpoint)
     sources = config.InvocationSources(chat=chat)
     config.set_invocation(sources)
-    if suite is None:
-        return cli.main(argv)
     paths.configure_home()
     paths.configure_isolate(chat.isolate)
     return _suite(suite, sources)
 
 
 if __name__ == "__main__":
-    # The module `cli` finds the chat in, not this one, which is `__main__`.
-    from js import repl_child
+    # The module the chat is pickled for, not this one, which is `__main__`.
+    from js import repl_benchmark
 
-    sys.exit(repl_child.main(sys.argv[1:]))
+    sys.exit(repl_benchmark.main())

@@ -108,7 +108,7 @@ class PromptInputs:
     stats_json: str | None = None
     stats_csv: str | None = None
     # A plain `js -p`: under --debug it ends with the session summary's lines. A
-    # side mode that runs its turn through here (`js commit`) leaves it False.
+    # side mode that runs its turn through here (`js --commit`) leaves it False.
     plain: bool = False
     caller_key: str | None = None
     events: headless.JsonEvents | None = None

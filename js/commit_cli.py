@@ -1,51 +1,28 @@
-"""`js commit`: snapshot the worktree, then run the commit agent over it."""
+"""`js --commit`: snapshot the worktree, then run the commit agent over it."""
 
 from __future__ import annotations
 
-import argparse
 import contextlib
 import io
 import shlex
 import shutil
 import sys
 import tempfile
-from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
 from . import (
-    command_line,
     commit_helper,
     messages as msgs,
-    model_roles,
     prompt_run,
     run_assembly,
     snippets,
 )
-from .config import InvocationSources, over_chat
+from .config import InvocationSources
 from .toolkit import ToolContext
 
-# The agent `js commit` runs.
+# The agent `js --commit` runs.
 AGENT = "util/commit"
-
-_OPTIONS = command_line.RUN_OPTION_DESTS - {"quiet"} | {
-    "cd", "home", "isolate", "no_isolate", "no_save", "session_key", "last", "loop", "lock"}
-
-
-def parser() -> argparse.ArgumentParser:
-    p = command_line.run_parser("commit", msgs.COMMIT_DESCRIPTION.words(), _OPTIONS)
-    p.add_argument("directory", nargs="?", metavar="DIR", help=msgs.COMMIT_OPT_DIR.words())
-    p.add_argument("-p", "--prompt", nargs="?", const="-", metavar="TEXT", help=msgs.COMMIT_OPT_PROMPT.words())
-    p.add_argument("-s", "--session", metavar="NAME", help=msgs.COMMIT_OPT_SESSION.words())
-    p.set_defaults(commit=True)
-    return p
-
-
-def main(argv: list[str]) -> int:
-    from . import cli
-
-    return cli.run_command("commit", parser(), argv)
-
 
 # The snapshots `_snapshot_worktree` keeps in the repository, newest last.
 SNAPSHOTS = "refs/js/snapshots"
@@ -79,25 +56,12 @@ def _snapshot_worktree(repo_dir: Path) -> str | None:
     if tree == (committed or git("mktree", stdin="")):
         return None
     js = {f"GIT_{who}_{what}": "js" for who in ("AUTHOR", "COMMITTER") for what in ("NAME", "EMAIL")}
-    commit = git("commit-tree", tree, *(("-p", "HEAD") if committed else ()), "-m", "js commit snapshot", env=js)
+    commit = git("commit-tree", tree, *(("-p", "HEAD") if committed else ()), "-m", "js --commit snapshot", env=js)
     ref = f"{SNAPSHOTS}/{datetime.now(UTC):%Y%m%dT%H%M%S%fZ}"
     git("update-ref", ref, commit)
     for old in git("for-each-ref", "--format=%(refname)", SNAPSHOTS).splitlines()[:-SNAPSHOTS_KEPT]:
         git("update-ref", "-d", old)
     return ref
-
-
-def _on_commit_role(sources: InvocationSources, model: str | None) -> InvocationSources:
-    """``sources`` on the `commit` role in place of the open chat's model, when
-    the settings give that role a model other than the main chat's and the
-    command line names none, in ``model`` (-m) or in ``sources``."""
-    if sources.chat is None or model is not None:
-        return sources
-    settings, asks, _layer = over_chat(sources, Path.cwd())
-    roles = {name: entry for name, entry in model_roles.table(settings).items() if name != model_roles.DEFAULT}
-    if model_roles.lookup("commit", roles) is None or any(ask.model for ask in asks[len(sources.chat.asks):]):
-        return sources
-    return replace(sources, extras=("MODEL=commit", *sources.extras))
 
 
 def run_commit(target: str | None,
@@ -157,9 +121,9 @@ def run_commit(target: str | None,
         agent=AGENT,
         session=session,
         save=save,
-        resume_prefix=f"js commit {target_dir}",
+        resume_prefix=f"js --commit {target_dir}",
         reasoning=reasoning,
-        sources=_on_commit_role(sources, model),
+        sources=sources,
         mode=run_assembly.COMMIT,
         tool_context=ToolContext(cwd=target_dir),
     )
