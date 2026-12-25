@@ -856,7 +856,9 @@ message that calls tools is not a line of its own: its text labels each call,
 and each tool result is a line with the tool, that label, the first line of the
 call and the result's exit code and size. Tool output is only in the `.jsonl`,
 at the same message number. A message a rollback took back out of the
-conversation is not shown; compaction removes nothing from the `.txt`.
+conversation is not shown; compaction removes nothing from the `.txt`. js knows a
+`.txt` it wrote by the file's time (its nanoseconds are a checksum), and one that was
+changed since is written anew.
 
 ## JSONL Record Shape
 

@@ -56,6 +56,21 @@ def test_malformed_tool_calls_do_not_break_transcript_or_later_records(tmp_path,
     assert str(path.resolve()) in index_entries.by_path()
 
 
+def test_a_changed_transcript_of_a_long_chat_is_made_anew(tmp_path, monkeypatch):
+    monkeypatch.setattr(session_text, "_LONG", 0)
+    monkeypatch.setattr(session_text, "_COMPARED", 2)
+    path = _session(tmp_path)
+    for number in range(8):
+        memory.append_message(path, {"role": "user", "content": f"word {number}"})
+    text = session_store.text_path(path)
+    written = text.read_text(encoding="utf-8")
+    text.write_text(written.replace("word 1", "WRONG"), encoding="utf-8")
+    session_text._parsed.clear()    # another js opens the chat
+    assert session_text.current(path).count == 9
+    session_text.refresh(path)
+    assert text.read_text(encoding="utf-8") == written
+
+
 def test_a_failed_write_leaves_no_staging_file(tmp_path, monkeypatch):
     path = _session(tmp_path)
     target = session_store.text_path(path)
