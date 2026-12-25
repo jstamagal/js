@@ -88,7 +88,7 @@
     },
     "vendors": {
       "_comment": "What one vendor's wire needs.",
-      "_ANTHROPIC_REQUIRED_EFFORT": "Effort sent instead of off to an Anthropic model that cannot turn thinking off: Fable, Mythos, Claude 5.5 and later except Haiku.",
+      "_ANTHROPIC_REQUIRED_EFFORT": "Effort sent instead of off to an Anthropic model that cannot turn thinking off: Fable, Mythos, Claude 5.5 and later.",
       "ANTHROPIC_REQUIRED_EFFORT": "low",
       "_ANTHROPIC_THINKING_DISPLAY": "How adaptive thinking is returned by Anthropic models: summarized or omitted.",
       "ANTHROPIC_THINKING_DISPLAY": "summarized",
