@@ -18,6 +18,7 @@ from js import (
     logins,
     memory as M,
     messages as msgs,
+    model_roles,
     persona,
     repl_agent_commands,
     repl_model_commands,
@@ -561,6 +562,18 @@ def test_a_saved_key_goes_with_the_server_it_was_typed_for(home, extras, model):
     assert repl_settings_commands._cmd_save("", chat.state, chat.cfg) is None
     assert route(start()) == chat.route
     assert chat.route[3] == "typed-key"
+
+
+def test_a_new_server_in_a_settings_file_takes_the_key_of_the_old_one_out(home, no_main_model):
+    configure(home, MODEL="m", PROVIDER="beta", API_KEY="betas")
+    for line, there in ("MODEL n", (BETA[0], "betas")), ("PROVIDER alpha", ALPHA):
+        chat = Chat(start()).set(line)
+        assert repl_settings_commands._cmd_save("", chat.state, chat.cfg) is None
+        assert chat.route[2:] == route(start())[2:] == there
+    configure(home, MODEL="beta/m", API_KEY="betas")
+    for model, there in ("beta/n", (BETA[0], "betas")), ("alpha/m", ALPHA):
+        model_roles.set_role(home / "settings.json", "default", model_roles.Entry(model))
+        assert route(start())[2:] == there
 
 
 def test_the_key_of_a_dotenv_is_not_handed_to_the_programs_js_starts(home, tmp_path, monkeypatch):

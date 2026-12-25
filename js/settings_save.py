@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from . import fset, routing, setting_layers, settings_file
-from .config import configured_asks
+from .config import config_files, configured_asks
 from .settings import REGISTRY, SPEC_BY_KEY, SettingSpec, knob, seed_defaults
 
 
@@ -63,6 +63,28 @@ def server_beside_key(files: list[Path], values: Mapping[str, Any], route: routi
     return {"MODEL": route.model, "PROVIDER": route.provider_id, "BASE_URL": route.base_url}
 
 
+def _key_server(path: Path, values: Mapping[str, Any]) -> Any:
+    """The address the API_KEY in the settings file at ``path`` is for with
+    ``values`` laid in it, by that file and those below it (`routing.key_kept`)."""
+    files = config_files(Path.cwd())
+    held = {**settings_file.read(path).settings, **values}
+    settings, asks = seed_defaults(), []
+    with setting_layers.aside():
+        setting_layers.load_config_files(files[:files.index(path)] if path in files else [], settings, asks=asks)
+        with setting_layers.asking(settings, asks):
+            settings.update({key: value for key, value in held.items() if value is not settings_file.REMOVE})
+    return asks[-1].key_at if held.get("API_KEY") else None
+
+
+def update(path: Path, values: Mapping[str, Any]) -> None:
+    """`settings_file.update`. An API_KEY the file holds for the server it
+    named goes out with a change that names another: it would be sent there."""
+    if "API_KEY" not in values and values.keys() & {"MODEL", "MODEL_ROLES", "PROVIDER", "BASE_URL"}:
+        if (server := _key_server(path, {})) is not None and server != _key_server(path, values):
+            values = {**values, "API_KEY": settings_file.REMOVE}
+    settings_file.update(path, values)
+
+
 def save_settings(
     settings_path: Path,
     jsrc_path: Path,
@@ -74,7 +96,7 @@ def save_settings(
 ) -> Saved:
     """Write the settings named in ``keys`` and the /fset entries named in
     ``fset_names`` into the settings file at ``settings_path``, editing it
-    in place (`settings_file.update`): a setting or entry back at js's own
+    in place (`update`): a setting or entry back at js's own
     default leaves the file. ``extra_lines`` (`on` and `alias` lines) not in
     the jsrc at ``jsrc_path`` yet are appended to it.
     The layer is then loaded the way a start loads it; a setting it gives
@@ -91,7 +113,7 @@ def save_settings(
     for name in fset_names:
         values[name] = entries.get(name, settings_file.REMOVE)
     if values:
-        settings_file.update(settings_path, values)
+        update(settings_path, values)
         saved.settings = len(values)
     if extra_lines:
         text = jsrc_path.read_text(encoding="utf-8-sig") if jsrc_path.exists() else ""

@@ -481,7 +481,7 @@ def set_role(settings_path: Path, role: str, entry: Entry | None) -> None:
     settings file at ``settings_path``, keeping every other role. Setting
     `default` takes a plain MODEL out of the file: the main chat runs on the
     role then."""
-    from . import settings_file
+    from . import settings_file, settings_save
 
     current = settings_file.read(settings_path).settings
     roles = {key: given for key, given in (current.get(SETTING) or {}).items() if (short_name(key) or key) != role}
@@ -492,7 +492,7 @@ def set_role(settings_path: Path, role: str, entry: Entry | None) -> None:
     changes: dict[str, Any] = {SETTING: roles}
     if role == DEFAULT and current.get("MODEL"):
         changes["MODEL"] = settings_file.REMOVE
-    settings_file.update(settings_path, changes)
+    settings_save.update(settings_path, changes)
 
 
 # --- asking -------------------------------------------------------------------

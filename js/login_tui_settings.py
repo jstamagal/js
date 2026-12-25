@@ -41,6 +41,7 @@ from . import (
     setting_values,
     settings as _s,
     settings_file,
+    settings_save,
 )
 from .login_tui_kit import (
     Body,
@@ -665,7 +666,7 @@ class SettingsView(RowsView):
     def write(self, entry: Entry, value: Any) -> str | None:
         target = self.app.settings_file
         try:
-            settings_file.update(target, {entry.name: value})
+            settings_save.update(target, {entry.name: value})
         except (OSError, settings_file.SettingsFileError) as exc:
             return msgs.LOGIN_NOT_SAVED_SETTING.text(error=exc)
         self.app.reload_settings()
