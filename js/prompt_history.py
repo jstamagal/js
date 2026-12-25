@@ -131,6 +131,15 @@ def append_entry(path: Path, entry: Entry) -> None:
 _WORD = re.compile(r"[\w.~+-]+")
 
 
+def _looks_like_key(word: str) -> bool:
+    """`endpoint_uri.is_key` for a word that may as well be a name or a digest:
+    `sk-learn`, `anthropic-claude-3-5-sonnet-20241022`, a dashed model or folder, a sha256."""
+    known = secret_patterns.load()
+    return any(map(str.isdigit, word)) and (
+        known.prefix(word) not in (None, "anthropic-")
+        or word.isalnum() and not re.fullmatch("[0-9A-Fa-f]+", word) and known.high_entropy(word))
+
+
 def _holds_secret(line: str) -> bool:
     """Whether ``line`` is a command with a secret in it: the value of a
     setting that is one, a login's key or header, a password in a URL, or a
@@ -140,22 +149,20 @@ def _holds_secret(line: str) -> bool:
     verb, arg = (line.startswith("/") and jsrc_line.split_command(line)) or ("", "")
     if not verb:
         return False
-    spec = settings.spec_for(jsrc_line.first_word(arg)[0].partition("=")[0] if verb == "set" else verb)
+    name = jsrc_line.first_word(arg)[0].partition("=")[0] if verb == "set" else verb
+    spec = settings.spec_for(name) or settings.parent_spec(name)
     if spec is not None and spec.secret:
         return True
     if verb == "auth" and any(word.partition("=")[0] in ("--api-key", "--header") for word in arg.split()):
         return True
-    routes = verb in ("auth", "set")
-    # Before a URL's @ these take a model, `qwen3:27b@`; elsewhere a name alone is no secret.
-    urls = re.sub(r"://[^\s/@]*@" if routes else r"://[^\s/:@]*@", "://", arg)
+    urls = re.sub(r"://[^\s/:@]*@", "://", arg)  # a name alone is no secret
     if endpoint_uri.mask_credentials(urls) != urls:
         return True
-    words = _WORD.findall(line)
+    # A login's arguments and the value of a mistyped setting are where a key stands bare.
+    bare = verb == "auth" or verb == "set" and spec is None
+    words = _WORD.findall(re.sub(r"-model[\s=]+\S+", "", arg) if bare else arg)
     try:
-        if routes:
-            return any(map(endpoint_uri.is_key, words))
-        # `sk-learn` and `hf_transfer` begin as keys do, and have no digit.
-        return any(secret_patterns.is_secret(word) for word in words if any(map(str.isdigit, word)))
+        return any(map(endpoint_uri.is_key if bare else _looks_like_key, words))
     except secret_patterns.SecretPatternsError:
         return True
 
