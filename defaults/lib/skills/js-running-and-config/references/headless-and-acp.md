@@ -212,7 +212,7 @@ settled run; `js/prompt_run.py` runs it), but it binds process-wide state
   `<project of cwd>/<name>`, as a REPL name can be in two projects
   (`acp_sessions.id_of`). `cwd` must be an existing absolute dir.
 - **A chat another js has open**: the prompt fails with `CHAT_OPEN_ELSEWHERE`
-  and nothing runs, as with `-p`; only the REPL goes on in a copy.
+  and nothing runs; only `-p` (when a REPL has it) and the REPL go on in a copy.
 - **Each prompt is a fresh worker process**:
   `python -I -m js.acp_turn <options> --session=<name> --json-stream -p -` in
   the session's cwd. It ends itself when the server is gone. History carries over through the chat; in-memory shell

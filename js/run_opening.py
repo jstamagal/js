@@ -66,9 +66,7 @@ def open_run(session: str | None, sources: InvocationSources, mode: str, *, save
     None. ``prepared`` is a config to use in place of reading one.
 
     Nothing is written, and no chat held but one to compact, until the run
-    has settled. Raises `RunNotSettled` when it does not. A chat another
-    process holds is opened by the REPL alone, on a copy; for every other
-    mode it is refused (`session_catalog.acquire_session`)."""
+    has settled. Raises `RunNotSettled` when it does not."""
     cfg = _config(session, sources, mode, save, agent_id) if prepared is None else prepared
     if mode == run_assembly.BENCH:
         # A benchmark measures the agent as its own files define it: the
@@ -146,7 +144,7 @@ def _config(session: str | None, sources: InvocationSources, mode: str, save: bo
             cfg = config.from_env(save_session=False, inherit_session=False, sources=sources, agent_id=agent_id)
         else:
             cfg = run_assembly.from_env(session, save_session=save, sources=sources, agent_id=agent_id,
-                                        copy_held=save and mode == run_assembly.REPL)
+                                        repl=mode == run_assembly.REPL)
     except ValueError as exc:
         raise run_assembly.RunNotSettled(exc) from exc
     if mode == run_assembly.COMPACT and not cfg.session_file.is_file():

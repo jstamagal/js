@@ -1,6 +1,7 @@
-"""A chat another live process holds is resumed read-only by the REPL, which
-works in a copy in the scratch directory, and refused by every other run that
-would save to it. Nothing either does reaches the held chat's directory."""
+"""A chat a REPL has open is resumed read-only: the run loads its history as a
+resume does and works in a copy in the scratch directory. One that another run
+holds is opened so by the REPL alone, and refused to any other run that would
+save to it. Nothing either does reaches the held chat's directory."""
 
 from __future__ import annotations
 
@@ -107,10 +108,75 @@ def _copies() -> list[Path]:
     return sorted(paths.tmp_root().glob("*/held/session.jsonl"))
 
 
+def test_a_held_chat_resumes_read_only_in_prompt_mode_and_writes_nothing_to_it(monkeypatch, tmp_path, capsys):
+    session = _started_chat(monkeypatch, tmp_path)
+    session_catalog.record_session_start(session, cwd=tmp_path, mode="repl")
+    chat = session.parent
+    capsys.readouterr()
+    shell = ("c1", "shell", json.dumps({"command": "seq 1 300000"}))
+    other = _hold(chat)
+    try:
+        before = _tree(chat)
+        calls = _scripted(monkeypatch, reply(shell), reply(text="PELICAN"))
+        assert js(monkeypatch, "--debug", "--session", "held", "-p", "Which word?") == 0
+        assert _tree(chat) == before
+    finally:
+        _release(other)
+    shown = capsys.readouterr()
+    err = shown.err
+    # --debug streams the run to the terminal and the answer is on stdout, as for
+    # a chat of its own.
+    assert "PELICAN" in shown.out
+    # Said once, in place of the refusal; no Continue line offers the chat.
+    assert err.count(msgs.CHAT_READ_ONLY.text(pid=other.pid, path=chat)) == 1
+    assert msgs.CHAT_OPEN_ELSEWHERE.text(pid=other.pid, path=chat) not in err
+    assert msgs.CONTINUE_HINT.text(command="") not in err
+    # The model got the chat's history, then the new prompt.
+    assert any("Remember PELICAN." in message for message in calls[0])
+    # The turn, its spilled result and its logs are in the copy.
+    [copy] = _copies()
+    assert [m["content"] for m in memory.load_replay_messages(copy)][-1] == "PELICAN"
+    assert list((copy.parent / paths.TOOL_RESULTS_DIR).iterdir())
+    assert not (chat / paths.TOOL_RESULTS_DIR).exists()
+    assert [m["content"] for m in memory.load_replay_messages(session)] == ["Remember PELICAN.", "ok"]
+
+    # A resume once nothing holds the chat sends the model the same history.
+    resumed = _scripted(monkeypatch, reply(shell), reply(text="PELICAN"))
+    assert js(monkeypatch, "--session", "held", "-p", "Which word?") == 0
+    assert resumed[0] == calls[0]
+    assert msgs.CONTINUE_HINT.text(command="") in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("flag", ["--json", "--json-stream"])
+def test_a_held_chat_resumes_read_only_under_json_and_writes_nothing_to_it(monkeypatch, tmp_path, capsys, flag):
+    session = _started_chat(monkeypatch, tmp_path)
+    session_catalog.record_session_start(session, cwd=tmp_path, mode="repl")
+    chat = session.parent
+    capsys.readouterr()
+    other = _hold(chat)
+    try:
+        before = _tree(chat)
+        calls = _scripted(monkeypatch, reply(text="PELICAN"))
+        assert js(monkeypatch, "--session", "held", "-p", "Which word?", flag) == 0
+        assert _tree(chat) == before
+    finally:
+        _release(other)
+    out = capsys.readouterr().out
+    lines = [json.loads(line) for line in out.splitlines() if line.strip()]
+    final = lines[-1]
+    # The answer is in the result; no session id offers a chat this run did not save to.
+    assert "PELICAN" in json.dumps(final)
+    assert not final.get("session_id") and str(chat) not in out
+    assert any("Remember PELICAN." in message for message in calls[0])
+    [copy] = _copies()
+    assert [m["content"] for m in memory.load_replay_messages(copy)][-1] == "PELICAN"
+    assert [m["content"] for m in memory.load_replay_messages(session)] == ["Remember PELICAN.", "ok"]
+
+
 @pytest.mark.parametrize("argv", [
     ["--session", "held", "-p", "Which word?"], ["--session", "held", "-p", "Which word?", "--json"],
     ["--session", "held", "-p", "Which word?", "--json-stream"], ["--compact", "held"]])
-def test_a_held_chat_is_refused_before_a_model_is_called(monkeypatch, tmp_path, capsys, argv):
+def test_a_chat_a_run_holds_is_refused_before_a_model_is_called(monkeypatch, tmp_path, capsys, argv):
     session = _started_chat(monkeypatch, tmp_path)
     chat = session.parent
     calls = _scripted(monkeypatch)

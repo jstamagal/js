@@ -696,10 +696,7 @@ def _settle_session(args: argparse.Namespace, setup: Setup) -> int | None:
             msgs.warn(msgs.FAILED, error=e)
             return 2
         if args.session is None:
-            if args.agent:
-                msgs.warn(msgs.NO_PREVIOUS_SESSION_OF, agent=args.agent)
-            else:
-                msgs.warn(msgs.NO_PREVIOUS_SESSION)
+            msgs.warn(msgs.NO_PREVIOUS_SESSION)
             return 2
     session_catalog.session_leases.caller_key = args.session_key
     if not args.bench:
