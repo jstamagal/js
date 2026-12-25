@@ -23,6 +23,7 @@ from . import (
     fs_tools,
     generate,
     jev,
+    kernel,
     policy,
     shell,
     skill,
@@ -99,15 +100,18 @@ class ToolRegistry:
 
     def runnable(self, context: Any, model: str = "") -> tuple[ToolRegistry, dict[str, str]]:
         """This registry without the tools that cannot run for ``context``,
-        and the ERROR line a call to each of them gets: a keyed search tool
-        without its API key, a tool the context's MODEL_POLICY bans for
-        ``model``."""
+        and the ERROR line a call to each of them gets: the kernel without
+        IPython, a keyed search tool without its API key, a tool the
+        context's MODEL_POLICY bans for ``model``."""
         bans = model_policy.rules(model, getattr(context, "model_policy", None)).bans
         left_out: dict[str, str] = {}
         for tool in self.tools:
             if tool.name.lower() in bans:
                 left_out[tool.name] = (f"ERROR: {tool.name} is banned for model {model} by MODEL_POLICY, "
                                        "so it is not on this agent's tools.")
+                continue
+            if tool.handler is kernel.kernel and kernel.missing():
+                left_out[tool.name] = kernel.missing()
                 continue
             setting = web_search.missing_api_key(tool.name, context)
             if setting is not None:
@@ -153,7 +157,11 @@ class ToolRegistry:
         # {{#unless fs_search}} block never reaches the model unresolved.
         # `jail` is on when the run is jailed (`-C`); {{JAIL_DIR}} is its DIR.
         # `read_only` is on for a tool that writes nothing on this surface.
+        # `cell_tools` is on when a kernel cell can call others; {{CELL_TOOLS}} names them.
         present = frozenset(self.by_name)
+        cell_tools = kernel.callable_tools(self.tools) if "kernel" in present else []
+        if cell_tools:
+            present |= {"cell_tools"}
         jailed = jail.active()
         if jailed is not None:
             present |= {"jail"}
@@ -164,6 +172,8 @@ class ToolRegistry:
                 tool.description, present | {"read_only"} if tool.read_only else present, tool.name)
             if jailed is not None:
                 description = description.replace("{{JAIL_DIR}}", str(jailed.root))
+            if cell_tools:
+                description = description.replace("{{CELL_TOOLS}}", ", ".join(f"`tools.{name}`" for name in cell_tools))
             spec["function"]["description"] = description
             specs.append(spec)
         return specs
@@ -990,6 +1000,7 @@ def build_default_registry(
             ("browser", browser.tools()),
             ("meta", (*skill.tools(), task_tool(prompts_root, flags))),
             ("media", generate.tools()),
+            ("kernel", kernel.tools()),
             ("toolbox", toolbox.tools()),
             # The bus tools: on every swarm agent's surface (js.swarm_run),
             # selectable by agent.yaml like any tool otherwise.

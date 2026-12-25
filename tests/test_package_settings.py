@@ -78,19 +78,19 @@ def test_seeded_settings_are_what_package_settings_holds(no_main_model):
 
 
 def test_a_number_changed_in_package_settings_changes_behaviour_and_show(monkeypatch, tmp_path, capsys):
-    _package_copy(tmp_path, monkeypatch, SHELL_WAIT=9, READ_LINES_MAX=17)
+    _package_copy(tmp_path, monkeypatch, PYTHON_KERNEL_WAIT=9, READ_LINES_MAX=17)
     project = _isolated_home(monkeypatch, tmp_path)
 
     context = ToolContext(cwd=tmp_path)
-    assert context.shell_wait_seconds == 9
+    assert context.kernel_wait_seconds == 9
     assert context.max_read_lines == 17
 
     cfg = from_env(save_session=False, cwd=project)
-    assert cfg.shell_wait_seconds == 9
+    assert cfg.kernel_wait_seconds == 9
     assert cfg.max_read_lines == 17
 
-    printed = _type(monkeypatch, project, capsys, ["/set SHELL_WAIT"])
-    assert _show_value(printed, "SHELL_WAIT") == "9"
+    printed = _type(monkeypatch, project, capsys, ["/set PYTHON_KERNEL_WAIT"])
+    assert _show_value(printed, "PYTHON_KERNEL_WAIT") == "9"
 
 
 def test_user_settings_and_jsrc_layer_over_package_settings(monkeypatch, tmp_path):

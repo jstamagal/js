@@ -16,6 +16,7 @@ from repl_driver import pane_on
 from js import (
     console,
     fset,
+    output,
     runtime,
     screen_scrollback,
     session_text,
@@ -454,6 +455,22 @@ def test_a_run_of_calls_is_one_row_and_only_what_failed_opens_under_it():
     assert _counts(head, "search") == [1, 2]  # two searches, one of them failed
     assert "rg two" in call and "2" in call and "rg one" not in shown
     assert output == ["one", "rg: /x: No such file or directory"]
+
+
+def test_a_run_counts_a_kernel_cell_and_marks_the_one_that_raised():
+    scroll = screen_scrollback.Scrollback()
+    sink = console.ConsoleSink(runtime.Telemetry(None, pane=pane_on(scroll)))
+    context = ToolContext(cwd="/tmp")
+    for code, error in (("fine()", ""), ("broken()", "Traceback\n\nKeyError: 'paper'")):
+        call = output.Key()
+        sink.emit(output.event("tool_call", call=call, name="kernel", args={"code": code}, malformed=False, context=context))
+        sink.emit(output.event("tool_result", call=call, name="kernel", args={"code": code}, result=error or "PRINTED",
+                               malformed=False, context=context, view={"error": error} if error else None))
+    scroll.flush()
+    shown = SGR.sub("", scroll.text)
+    head = next(row for row in shown.splitlines() if row.strip())
+    assert _counts(head, "cell") == [1, 2]  # two cells, one of them raised
+    assert "KeyError: 'paper'" in shown and "PRINTED" not in shown
 
 
 def test_a_run_counts_the_subagents_it_started_not_the_calls_that_started_them():

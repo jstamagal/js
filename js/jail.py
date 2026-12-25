@@ -2,7 +2,7 @@
 
 Under `-C`:
 
-- every command a tool starts (shell, terminal, a browser) runs
+- every command a tool starts (shell, kernel, terminal, a browser) runs
   under bubblewrap. The system is read-only: the host's whole / in the `full`
   root view, only the `JAIL_SYSTEM_DIRS` entries of / (with a fresh /proc) in
   the `system` view (`JAIL_ROOT`, by default the model's `MODEL_POLICY`
@@ -1132,8 +1132,8 @@ def active() -> Jail | None:
 
 
 # bwrap's --die-with-parent kills the jailed command when the thread that
-# started bwrap ends. This one ends with js, so a jailed background command
-# lives until then.
+# started bwrap ends. This one ends with js, so a jailed kernel or background
+# command lives until then.
 @functools.cache
 def _starter() -> ThreadPoolExecutor:
     return ThreadPoolExecutor(max_workers=1, thread_name_prefix="js-jail-start")
@@ -1199,7 +1199,7 @@ def root_view(source: object) -> str:
 
 
 def shape(source: object) -> tuple:
-    """The settings a long-running jailed process (a terminal
+    """The settings a long-running jailed process (a kernel, a terminal
     session) is built from, as its record or a tool context holds them:
     JAIL_BIND, JAIL_HIDE, the kept environment (None for all of it, with
     PARANOID_MODE off), JAIL_ENV and the root view. A process started under another shape

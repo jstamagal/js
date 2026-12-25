@@ -23,7 +23,7 @@ each tool's install hook (`defaults/etc/tools/*/NAME.sh`).
 
 `just release`: refuse a linked worktree; build `releases/<commit>` once
 (`uv sync --no-dev --inexact` on uv's own Python with the platform's extras,
-`vision browser`, musl drops browser; the Rust binaries; `tools/bin`
+`kernel vision browser`, musl drops browser; the Rust binaries; `tools/bin`
 linked to the checkout's; Chromium, optional); write the launcher; link
 `jswarm`; check `command -v js` is the launcher; then
 `python -m js.install` asks (TTY only) for missing `TYPESAFE_API_KEY`,

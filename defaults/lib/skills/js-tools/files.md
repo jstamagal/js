@@ -178,6 +178,7 @@ It also accepts the short forms `-A`, `-B`, `-C`, `-n`, `-i` and `type`.
 
 **Tools with their own cap**
 - `shell`: head and tail with a spill log (see shell-and-net.md).
+- `kernel`: what a cell printed is cut to its head and tail; the `IMAGE` lines and the footer are kept.
 - `patch`: the diff is cut at 4000 characters.
 - `pi_read`/`pi_bash`: 2000 lines or 50 KB.
 

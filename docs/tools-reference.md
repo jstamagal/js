@@ -230,7 +230,8 @@ message sent to a subagent) ends the wait of `run` and `wait` early. The result
 opens with that and ends with the `[still running …]` line; the command is not
 killed, `SHELL_KILL_UNFINISHED` or not. A call behind it in the same batch waits
 `MESSAGE_WAIT_S` (2) seconds at most, so a short one still ends in its call. A
-command cut short that way is still the turn's: ^C kills it.
+command cut short that way is still the turn's: ^C kills it. A command a kernel
+cell runs through `tools.shell` is waited for to its end.
 
 The command's stdin is `/dev/null` and it has no controlling terminal, so it
 never reads the keystrokes meant for js's input line.
@@ -265,8 +266,8 @@ the network shared, `--die-with-parent`, and a Landlock domain
 (`jail._SOCKET_GUARD`) that refuses to connect the command to the daemon
 sockets (`jail.DAEMON_SOCKETS`: docker, containerd, podman, libvirt, incus,
 lxd), to unix sockets inside a `JAIL_BIND` or `/jail add` path, or to abstract
-unix sockets (X11), made outside the jail.
-`terminal_session` runs in the same jail. The file tools
+unix sockets (X11), made outside the jail. `kernel` and
+`terminal_session` run in the same jail. The file tools
 refuse paths outside DIR and the bound paths with one `ERROR` line, `fs_search`'s
 ripgrep runs in the jail, and `fetch` saves without aria2c. A skill, command, agent,
 `AGENTS.md`, `.env`, attachment or saved tool that is a link from DIR to a place
@@ -592,7 +593,91 @@ connections are shut down (`generate_http.Network`) and it returns
 `ERROR: cancelled`, with `job ID (resume=ID fetches it)` when the provider
 already took the job.
 
-## The toolbox
+## The Kernel And The Toolbox
+
+`kernel` is a Python process that lives as long as the session, and `toolbox`
+keeps the functions written there for later sessions. An agent has them when
+its agent.yaml lists them, like any other tool. An agent whose only tool is
+`kernel` can do a whole job: its cells run shell commands, change files, look at
+pictures and call js's other tools, those the agent has.
+
+The kernel needs IPython, the `kernel` extra: `just install` puts it in the
+release's venv and `just sync` in this checkout's, except on Termux. Without it
+the tool is left off the agent's tools, and a call to it says why.
+
+### `kernel`
+
+Runs Python cells in one IPython process. There is one for each ToolContext, so
+a subagent has its own beside its parent's. It starts with the first cell and
+ends with the session; a js that never runs a cell starts and imports nothing.
+
+Parameters:
+
+- `code`: the Python to run. Empty, the result is the namespace alone.
+- `action`: `run` (default), `poll`, `wait` or `interrupt`.
+- `handle`: the cell a `poll`, `wait` or `interrupt` acts on; the running one,
+  else the last, when left out. The last five finished cells can be asked for.
+- `timeout`: how long the call waits, `PYTHON_KERNEL_WAIT` seconds for a `run`
+  and 120 for a `wait` when left out.
+- `restart`: end the kernel and start a new one.
+
+A cell still running when the wait is over goes on, and the result ends with
+`HANDLE <id> RUNNING`. `poll` and `wait` return what it printed since the last
+result. A message for the turn ends the wait of `run` and `wait` early, as
+`shell`'s. The kernel runs one cell at a time: `code` sent while one runs is
+refused, naming that cell. What a thread or a program a cell left behind prints
+between two cells opens the result of the next one.
+
+`interrupt`, and Ctrl-C or Esc on the turn, send SIGINT to the cell and the
+programs it runs, as Ctrl-C in a notebook does: the cell ends with a
+`KeyboardInterrupt` (an `await` with a `CancelledError`) and everything defined
+stays. A cell that catches it goes on, and the call says so after five seconds;
+`restart` ends it.
+
+Every result of a finished cell ends with `NAMESPACE`, the functions and classes
+defined so far as the kernel itself lists them, so it holds after a compaction
+too. `DEFINED` names what the cell added, `GONE` what it deleted. The first
+result of a kernel says it started, and why when it replaces another: the last
+one died, or, under `js -C`, `JAIL_BIND`, `JAIL_HIDE`, `JAIL_ENV`,
+`SHELL_ENV_KEEP` or `PARANOID_MODE` changed. A kernel that dies under a cell gives an ERROR that
+names the exit status or signal. Output over `TOOL_RESULT_MAX` comes back as its
+head and tail with the path of the file that holds all of it.
+
+`!command` runs in the shell tool's shell (`SHELL_PROGRAM`), prints as it goes
+and adds `[exit N]` when it fails; `lines = !command` keeps the output. Cells
+get js's environment; under `js -C` only what a shell command gets there.
+They run in the interpreter that runs js, never in a project's venv. To add a
+package, `uv pip install --python <sys.executable> <package>`: `just sync` keeps
+it, and the release of the next `just install` has a venv without it. A cell runs
+on a live event loop: `await` works at the top level, `asyncio.run(...)` raises.
+
+**Pictures.** A figure of matplotlib's, a PIL image, `display(Image(...))`, the
+bytes of an image file as a cell's value, and an image a tool returned to a cell
+(`tools.read("x.png")`) all reach a model with vision as pictures, once a cell
+and at most 20 a result, and stay in the chat as those of `read` do. Each is
+also a file in the chat's `tool-results/`, and an `IMAGE <path>` line names it
+where it was shown. A model without vision gets those lines and one that says
+that it gets no pictures.
+
+**js's tools in a cell.** `tools.NAME(...)` calls the js tool NAME and returns
+its whole text; a failure raises `tools.ToolError` with the ERROR text.
+Positional arguments fill the parameters in the order of the schema.
+`tools.names()` lists what there is and `tools.call(name, ...)` takes a name
+that is not an identifier. The tool's description names the ones this agent has.
+Not among them are `kernel` and `toolbox`, which need the kernel idle, and what
+runs on js's own event loop: `task`, `ask`, MCP tools and `tool_discovery`.
+A call from a cell is held to what a direct one is: the agent's tools and their
+argument bans, the schema, the `on` handlers, the approval, the jail and
+read-before-write, for which a file read in a cell counts as read. It is traced
+and logged (`"via": "kernel"`). Calls run one at a time, in js, whose working
+directory a relative path starts from, whatever a cell made of its own with
+`os.chdir`. Interrupting a cell ends its wait for a tool, not the tool.
+
+**What runs.** js starts `js/toolkit/kernel_process.py` with one end of a socket
+pair as its stdin and one pipe for all that is printed. That process forks the
+kernel and stays its parent: when js closes its end or is gone, `kill -9`
+included, it kills the kernel and everything the cells started, programs that
+made a session of their own too. Under `js -C` all of it runs in the jail.
 
 ### `toolbox`
 
@@ -607,7 +692,7 @@ Parameters:
   reads.
 - `scope`: `local` or `global`, or left out. See below for where each lands.
 - `revision`: for `restore`.
-- `source`: an explicit definition, the definition to save.
+- `source`: an explicit definition, for saving without a live kernel.
 
 A fix goes with the tool it fixes: a save with no `scope` under a name the
 session already loads writes the next revision of that tool where it lives —
@@ -663,11 +748,14 @@ Each tool is one file with a machine-readable provenance header:
 # js-toolbox: {"history":[{"date":"2026-08-10","model":"qwen","note":"first cut","revision":1}],"name":"summarise","revision":1}
 ```
 
-A saved file stands alone. A definition that reads a name the file
+`save` reads the definition out of the live kernel, resolves the free names it
+references against the kernel namespace, and prepends the `import` lines it needs
+so the saved file stands alone. A definition that still reads a name the file
 would not carry — a session constant, a sibling function, a client built in an
 earlier cell — is refused: the ERROR names every one of them and says to save
 them as their own tools, inline them, or pass a complete definition in `source`.
-Nothing is written and no revision is bumped by a refused save.
+Nothing is written and no revision is bumped by a refused save. The same check
+runs on an explicit `source`.
 
 `save` never overwrites: revision N is archived to `.history/<name>.rN.py` and
 N+1 is written. `restore` rolls back by writing the old body as a *new* revision,
@@ -679,11 +767,17 @@ global toolbox (`<home>/bin/word_frequencies.py`), so a fresh box has
 something to read; from then on it is the owner's file, and neither a later run
 nor a reinstall overwrites it.
 
-`load` execs every healthy tool file, each inside its own
+`load` execs every healthy tool file into the kernel, each inside its own
 try/except. One broken tool file costs that tool and reports it by name; the rest
 of the box loads. Files share one namespace, so a tool may call a sibling; a file
 whose module level needs a sibling that has not loaded yet is retried once the
 rest are in, so load order does not depend on the names sorting favourably.
+
+### On the screen
+
+A cell is counted in the row of its run like any call (`ran 2 cells · 1 failed`),
+the end of a traceback under it; Ctrl-O opens the whole cell, and while `DEBUG` is on
+each is drawn whole. The model gets the same result either way.
 
 ## Lazy Discovery And MCP Controls
 

@@ -204,6 +204,7 @@ the three, and the scorecard shows the three beside it.
 | Reasoning | streamed reasoning in both looks, calm and `DEBUG` |
 | File tool rows | read, write, patch, search exchanges in both looks |
 | Shell rows | a shell command with live output, a handle, a long result |
+| Kernel rows | a kernel cell with code, output, an error, in both looks |
 | Tool row states | ok, an answer of no, failed, cancelled, refused, timed out |
 | Diffs | patch diffs small and large |
 | Images | an image result and an attached image drawn |
@@ -216,7 +217,7 @@ the three, and the scorecard shows the three beside it.
 
 #### Tool Mark tests
 One test per tool in the registry, named for the tool (Read, Write, Patch,
-Search, Remove, Shell, Toolbox, Fetch, Browse, Skill, Tool
+Search, Remove, Shell, Kernel, Toolbox, Fetch, Browse, Skill, Tool
 discovery, and every other one the registry holds), each
 covering every way that tool can be used as described above. Plus:
 

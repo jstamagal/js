@@ -32,7 +32,7 @@ def test_browse_is_bounded_and_pages_all_entries(tmp_path, monkeypatch, filters)
     assert seen == [entry.id for entry in entries]
 
 
-@pytest.mark.parametrize(('query', 'expected'), [('download', 'fetch'), ('screenshot', 'terminal_snapshot'), ('edit file', 'patch'), ('find files', 'fs_search'), ('spawn agent', 'task')])
+@pytest.mark.parametrize(('query', 'expected'), [('download', 'fetch'), ('screenshot', 'terminal_snapshot'), ('jupyter', 'kernel'), ('edit file', 'patch'), ('find files', 'fs_search'), ('spawn agent', 'task')])
 def test_intent_search_finds_native_tools(tmp_path, query, expected):
     surface = build_default_registry().select(['*:lazy']).lazy_surface(tmp_path)
     results = json.loads(surface.discover(query=query))['results']

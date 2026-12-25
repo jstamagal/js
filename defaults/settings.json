@@ -457,7 +457,7 @@
     }
   },
   "shell": {
-    "_comment": "The shell tool, and the commands js itself runs.",
+    "_comment": "The shell and kernel tools, and the commands js itself runs.",
     "shell": {
       "_comment": "The shell tool.",
       "_SHELL_PROGRAM": "Program the `shell` tool runs commands with: a name looked up on PATH, or a path. bash and zsh run as login shells, so their profile sets PATH as in a terminal.",
@@ -470,7 +470,7 @@
       "SHELL_KILL_UNFINISHED": false,
       "_SHELL_MANAGED_PATH": "on: js's managed tool directory is put at the front of PATH for shell commands.",
       "SHELL_MANAGED_PATH": true,
-      "_SHELL_ENV_KEEP": "With PARANOID_MODE on, the environment-variable names a shell command gets without naming them per call in env, and under js -C the names terminal sessions get; a JSON string list. With PARANOID_MODE off they get all of js's environment and this list is not read, except where TERMINAL_ENVIRONMENT_INHERIT is off.",
+      "_SHELL_ENV_KEEP": "With PARANOID_MODE on, the environment-variable names a shell command gets without naming them per call in env, and under js -C the names the kernel and terminal sessions get; a JSON string list. With PARANOID_MODE off they get all of js's environment and this list is not read, except where TERMINAL_ENVIRONMENT_INHERIT is off.",
       "SHELL_ENV_KEEP": [
         "PATH",
         "HOME",
@@ -509,6 +509,11 @@
       "_KILL_LOG_FILE": "Where js logs every process tree it kills: the time, the command, the pids hit and the js calls that led to it. Unset = ~/.js/var/log/kill.log.",
       "KILL_LOG_FILE": null
     },
+    "kernel": {
+      "_comment": "The Python kernel tool.",
+      "_PYTHON_KERNEL_WAIT": "Seconds a `kernel` call waits for a submitted cell before returning a handle to poll. The cell keeps running; nothing is interrupted by this wait.",
+      "PYTHON_KERNEL_WAIT": 5
+    },
     "hooks": {
       "_comment": "`exec` commands and `on` handlers.",
       "_HOOK_SHELL_PROGRAM": "Shell that runs `on` hook commands. Empty = $SHELL, else /bin/sh.",
@@ -530,7 +535,7 @@
         "~/.local/share/uv",
         "~/.cache/uv:rw"
       ],
-      "_JAIL_HIDE": "Under `js -C DIR`, paths that are always empty in the jail, whatever DIR and JAIL_BIND show: a JSON list, absolute or starting with ~. A directory shows empty and a file shows as an empty file; the file tools refuse them. js's own directories inside one, such as the jail's ~/.js/tmp, still show. `js -C` refuses a DIR inside a hidden path. A hidden path created on the host while a long-running jailed command, a terminal session, is already running can be visible to that command until it ends; file tools refuse it by name throughout.",
+      "_JAIL_HIDE": "Under `js -C DIR`, paths that are always empty in the jail, whatever DIR and JAIL_BIND show: a JSON list, absolute or starting with ~. A directory shows empty and a file shows as an empty file; the file tools refuse them. js's own directories inside one, such as the jail's ~/.js/tmp, still show. `js -C` refuses a DIR inside a hidden path. A hidden path created on the host while a long-running jailed command, a kernel or terminal session, is already running can be visible to that command until it ends; file tools refuse it by name throughout.",
       "JAIL_HIDE": [
         "~/.js",
         "~/.ssh",
@@ -701,7 +706,7 @@
     },
     "steering": {
       "_comment": "A line typed while a turn runs.",
-      "_STEER_MODE": "What a line typed while a turn runs does. now: it reaches the model at the turn's next tool boundary, as a user message; a running shell command goes on and does not hold it up. A turn with no boundary left gets it after it ends, as with batch. batch: every line typed during the turn goes in as ONE message after it ends. one: each line is its own turn, in order.",
+      "_STEER_MODE": "What a line typed while a turn runs does. now: it reaches the model at the turn's next tool boundary, as a user message; a running shell command or kernel cell goes on and does not hold it up. A turn with no boundary left gets it after it ends, as with batch. batch: every line typed during the turn goes in as ONE message after it ends. one: each line is its own turn, in order.",
       "STEER_MODE": "now",
       "_ACP_STEER_TIMEOUT": "Seconds `js acp` keeps a turn after a cancel, for the prompt that steers it. A client steers with a cancel and then a prompt. After the cancel nothing starts: a running tool goes on, a subagent waits at its next step, and the prompt joins when the tool is done. With no prompt in that time all of it is stopped. A turn with nothing running ends at the cancel, and 0 ends each one there.",
       "ACP_STEER_TIMEOUT": 2
@@ -764,7 +769,7 @@
     "_comment": "Keys on your screen, the environment js reads, and its scheduled jobs.",
     "privacy": {
       "_comment": "Who sees your keys.",
-      "_PARANOID_MODE": "Whether js hides keys on your own screen and from the processes its tools start: off or on. off: keys echo as typed and print in full, and shell commands and terminal sessions get all of js's environment. on: login and install prompts do not echo, /set shows a secret as <set>, js auth login shows a key's ends only, a shell command gets only SHELL_ENV_KEEP and its env names, and under js -C terminal sessions get only SHELL_ENV_KEEP. A jailed terminal session started under the other mode is stopped. In either mode compaction logs drop keys, search and MCP output to the model carry [REDACTED], and every model request carries X-JS-Scrub: on for the CLIProxyAPI secret-scrub plugin. Replace the retired extra value with on in jsrc or JS_PARANOID_MODE to keep screen masking.",
+      "_PARANOID_MODE": "Whether js hides keys on your own screen and from the processes its tools start: off or on. off: keys echo as typed and print in full, and shell commands, terminal sessions and the kernel get all of js's environment. on: login and install prompts do not echo, /set shows a secret as <set>, js auth login shows a key's ends only, a shell command gets only SHELL_ENV_KEEP and its env names, and under js -C the kernel and terminal sessions get only SHELL_ENV_KEEP. A jailed kernel or terminal session started under the other mode is restarted or stopped. In either mode compaction logs drop keys, search and MCP output to the model carry [REDACTED], and every model request carries X-JS-Scrub: on for the CLIProxyAPI secret-scrub plugin. Replace the retired extra value with on in jsrc or JS_PARANOID_MODE to keep screen masking.",
       "PARANOID_MODE": "off"
     },
     "environment": {

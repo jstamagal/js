@@ -10,7 +10,9 @@ from pathlib import Path
 import pytest
 
 from js import paths
-from js.toolkit import ToolContext, results, toolbox as tbmod, toolbox_source
+from js.toolkit import ToolContext, kernel, results, toolbox as tbmod, toolbox_source
+
+needs_kernel = pytest.mark.skipif(bool(kernel.missing()), reason="IPython is not installed")
 
 
 @pytest.fixture
@@ -21,7 +23,10 @@ def ctx(tmp_path, monkeypatch):
     monkeypatch.setattr(paths, "global_toolbox_dir", lambda: tmp_path / "config" / "toolbox")
     context = ToolContext(cwd=work)
     context.model = "test-model"
-    return context
+    context.kernel_wait_seconds = 30
+    yield context
+    if context.kernel is not None:
+        context.kernel.end()
 
 
 # A tool file's provenance header: one comment line holding a JSON object.
@@ -456,3 +461,326 @@ def test_nested_class_body_cannot_read_the_outer_class_namespace():
         attr = value
 """
     assert tbmod.unbound_names(source) == ["value"]
+
+
+# --- the toolbox on a live kernel ---------------------------------------------
+
+
+@needs_kernel
+def test_a_tool_saved_from_the_kernel_loads_into_a_fresh_one_with_its_imports(ctx):
+    cwd = Path(ctx.cwd)
+    kernel.kernel(code=(
+        "import statistics\n"
+        "def spread(values):\n"
+        "    return statistics.fmean(values)\n"
+    ), context=ctx)
+
+    saved = tbmod.toolbox(action="save", name="spread", note="mean of a list", context=ctx)
+    body = (tbmod.save_layer(cwd).directory / "spread.py").read_text(encoding="utf-8")
+
+    kernel.kernel(restart=True, context=ctx)
+    assert "NameError" in kernel.kernel(code="spread([1, 2, 3])", context=ctx)
+
+    loaded = tbmod.toolbox(action="load", context=ctx)
+    used = kernel.kernel(code="spread([2, 4, 6])", context=ctx)
+
+    assert "import statistics" in saved
+    assert "import statistics" in body
+    assert "spread" in loaded and "test-model" in loaded
+    assert "4.0" in used
+
+
+@needs_kernel
+def test_saved_function_carries_aliased_imported_classes_and_functions(ctx):
+    kernel.kernel(code=(
+        "from pathlib import Path as FilePath\n"
+        "from dataclasses import replace as copy_with\n"
+        "from os.path import basename\n"
+        "def revised(record, path):\n"
+        "    return copy_with(record, name=basename(FilePath(path)))\n"
+    ), context=ctx)
+
+    tbmod.toolbox(action="save", name="revised", context=ctx)
+    directory = tbmod.save_layer(Path(ctx.cwd)).directory
+    restored = {}
+    body = (directory / "revised.py").read_text()
+    assert "from pathlib import Path as FilePath" in body
+    assert "from os.path import basename" in body
+    exec(body, restored)
+
+    from dataclasses import dataclass
+
+    @dataclass
+    class Record:
+        name: str
+
+    assert restored["revised"](Record("old"), "/tmp/new") == Record("new")
+
+
+@needs_kernel
+def test_dynamic_redefinition_never_saves_the_earlier_cell(ctx):
+    kernel.kernel(code="def current(): return 1", context=ctx)
+    tbmod.toolbox(action="save", name="current", context=ctx)
+    kernel.kernel(code=(
+        "from functools import cache, wraps\n"
+        "exec('@cache\\n@wraps(current)\\ndef current(): return 2')"
+    ), context=ctx)
+
+    report = tbmod.toolbox(action="save", name="current", context=ctx)
+
+    record = tbmod.discover(Path(ctx.cwd))["current"]
+    assert report.startswith("ERROR") and "source" in report
+    assert record.revision == 1
+    assert archived_revisions(record) == []
+
+
+@needs_kernel
+def test_class_save_requires_the_source_of_the_live_class(ctx):
+    kernel.kernel(code="class Thing: v = 1", context=ctx)
+    tbmod.toolbox(action="save", name="Thing", context=ctx)
+    record = tbmod.discover(Path(ctx.cwd))["Thing"]
+    restored = {}
+    exec(record.path.read_text(), restored)
+    assert restored["Thing"].v == 1
+
+    kernel.kernel(code="exec('class Thing: v = 2')", context=ctx)
+    report = tbmod.toolbox(action="save", name="Thing", context=ctx)
+    assert report.startswith("ERROR") and "source" in report
+    assert tbmod.discover(Path(ctx.cwd))["Thing"].revision == 1
+
+
+@needs_kernel
+def test_load_reports_a_broken_tool_by_name_and_still_loads_the_healthy_ones(ctx):
+    directory = tbmod.layers(Path(ctx.cwd))[0].directory
+    directory.mkdir(parents=True)
+    (directory / "healthy.py").write_text("def healthy():\n    return 'ok'\n", encoding="utf-8")
+    (directory / "unparseable.py").write_text("def unparseable(:\n", encoding="utf-8")
+    (directory / "exploding.py").write_text("raise RuntimeError('boom at import')\n",
+                                            encoding="utf-8")
+
+    report = tbmod.toolbox(action="load", context=ctx)
+
+    assert "healthy" in report
+    assert "unparseable" in report and tbmod.discover(Path(ctx.cwd))["unparseable"].error in report
+    assert "exploding" in report and "boom at import" in report
+    assert "'ok'" in kernel.kernel(code="healthy()", context=ctx)
+
+
+@needs_kernel
+def test_a_tool_whose_module_level_calls_a_sibling_loads_whatever_its_name(ctx):
+    """Alphabetical order decides nothing: the sibling may sort after the caller."""
+    directory = tbmod.layers(Path(ctx.cwd))[0].directory
+    directory.mkdir(parents=True)
+    (directory / "leaf.py").write_text("def leaf(n):\n    return n + 1\n", encoding="utf-8")
+    (directory / "amodulelevel.py").write_text("VALUE = leaf(3)\n", encoding="utf-8")
+    (directory / "zsolo.py").write_text("SOLO = never_defined(1)\n", encoding="utf-8")
+
+    report = tbmod.toolbox(action="load", context=ctx)
+
+    assert "amodulelevel" in report and "leaf" in report
+    assert "zsolo" in report and "never_defined" in report
+    assert "'leaf' is not defined" not in report
+    assert "value 4" in kernel.kernel(code="print('value', VALUE)", context=ctx)
+
+
+@needs_kernel
+def test_save_accepts_a_definition_that_calls_an_already_saved_tool(ctx):
+    """Load execs every tool file into one namespace, so a sibling resolves."""
+    kernel.kernel(code="def leaf(n):\n    return n * 2\n", context=ctx)
+    tbmod.toolbox(action="save", name="leaf", note="doubles", context=ctx)
+    kernel.kernel(code="def composite(n):\n    return leaf(n) + 1\n", context=ctx)
+
+    report = tbmod.toolbox(action="save", name="composite", note="uses leaf", context=ctx)
+
+    assert not report.startswith("ERROR")
+    assert "composite" in report
+    kernel.kernel(restart=True, context=ctx)
+    tbmod.toolbox(action="load", context=ctx)
+    assert "9" in kernel.kernel(code="print(composite(4))", context=ctx)
+
+
+@needs_kernel
+def test_a_refused_save_leaves_the_previous_revision_and_history_alone(ctx):
+    cwd = Path(ctx.cwd)
+    kernel.kernel(code=(
+        "def shout(text):\n"
+        "    return text\n"
+        "PREFIX = '>> '\n"
+    ), context=ctx)
+    assert not tbmod.toolbox(action="save", name="shout", note="plain", context=ctx).startswith("ERROR")
+    kernel.kernel(code="def shout(text):\n    return PREFIX + text\n", context=ctx)
+
+    report = tbmod.toolbox(action="save", name="shout", note="loud", context=ctx)
+
+    record = tbmod.discover(cwd)["shout"]
+    assert report.startswith("ERROR") and "PREFIX" in report
+    assert record.revision == 1
+    assert [entry["note"] for entry in record.history] == ["plain"]
+    assert archived_revisions(record) == []
+
+
+@needs_kernel
+def test_toolbox_load_and_save_refuse_while_a_cell_runs_and_leave_it_running(ctx):
+    kernel.kernel(code="def keep():\n    return 1\n", context=ctx)
+    kernel.kernel(code="import os, time\nwhile not os.path.exists('go'): time.sleep(0.01)\nprint('cell done')",
+                  timeout=1, context=ctx)
+
+    load = tbmod.toolbox(action="load", context=ctx)
+    save = tbmod.toolbox(action="save", name="keep", note="n", context=ctx)
+
+    assert load.startswith("ERROR") and save.startswith("ERROR")
+    (ctx.cwd / "go").touch()
+    finished = kernel.kernel(action="wait", timeout=30, context=ctx)
+    assert "cell done" in finished
+    assert "KeyboardInterrupt" not in finished
+
+
+@needs_kernel
+def test_save_accepts_match_captures_and_calls_through_tools(ctx):
+    kernel.kernel(code=(
+        "def head(value):\n"
+        "    match value:\n"
+        "        case [first, *rest]:\n"
+        "            return first, rest\n"
+        "        case {'key': found, **others}:\n"
+        "            return found, others\n"
+        "    return tools.names()\n"
+    ), context=ctx)
+
+    report = tbmod.toolbox(action="save", name="head", note="n", context=ctx)
+
+    assert not report.startswith("ERROR")
+
+
+@needs_kernel
+def test_wrapped_replacement_never_revises_a_tool_with_its_old_body(ctx):
+    kernel.kernel(code="def current(): return 1", context=ctx)
+    assert not tbmod.toolbox(action="save", name="current", context=ctx).startswith("ERROR")
+    kernel.kernel(code=(
+        "from functools import wraps\n"
+        "@wraps(current)\n"
+        "def replacement(): return 2\n"
+        "current = replacement"
+    ), context=ctx)
+    assert "live 2" in kernel.kernel(code="print('live', current())", context=ctx)
+
+    report = tbmod.toolbox(action="save", name="current", context=ctx)
+
+    assert report.startswith("ERROR") and "source" in report
+    record = tbmod.discover(Path(ctx.cwd))["current"]
+    assert record.revision == 1 and archived_revisions(record) == []
+
+
+@needs_kernel
+def test_default_reads_import_even_when_the_parameter_has_the_same_name(ctx):
+    kernel.kernel(code="from math import sqrt\ndef calc(sqrt=sqrt): return sqrt(81)", context=ctx)
+    assert not tbmod.toolbox(action="save", name="calc", context=ctx).startswith("ERROR")
+    kernel.kernel(restart=True, context=ctx)
+
+    assert "BROKEN" not in tbmod.toolbox(action="load", context=ctx)
+    assert "result 9.0" in kernel.kernel(code="print('result', calc())", context=ctx)
+
+
+@needs_kernel
+def test_class_recording_survives_shadowed_import_and_toolbox_reload(ctx):
+    result = kernel.kernel(code=(
+        "__import__ = None\n"
+        "class Thing: v = 42\n"
+        "print('result', Thing.v)"
+    ), context=ctx)
+    assert "result 42" in result
+    assert not tbmod.toolbox(action="save", name="Thing", context=ctx).startswith("ERROR")
+    kernel.kernel(restart=True, context=ctx)
+
+    assert "BROKEN" not in tbmod.toolbox(action="load", context=ctx)
+    assert not tbmod.toolbox(action="save", name="Thing", context=ctx).startswith("ERROR")
+    assert tbmod.discover(Path(ctx.cwd))["Thing"].revision == 2
+    kernel.kernel(restart=True, context=ctx)
+    assert "BROKEN" not in tbmod.toolbox(action="load", context=ctx)
+    assert "result 42" in kernel.kernel(code="print('result', Thing.v)", context=ctx)
+
+
+@needs_kernel
+def test_saved_tool_can_bind_a_global_before_reading_it(ctx):
+    kernel.kernel(code=(
+        "def set_count(increment):\n"
+        "    global counter\n"
+        "    counter = 41\n"
+        "    if increment:\n"
+        "        counter += 1\n"
+        "    return counter"
+    ), context=ctx)
+    assert not tbmod.toolbox(action="save", name="set_count", context=ctx).startswith("ERROR")
+    kernel.kernel(restart=True, context=ctx)
+
+    assert "BROKEN" not in tbmod.toolbox(action="load", context=ctx)
+    result = kernel.kernel(code="print('count', set_count(True), set_count(False))", context=ctx)
+    assert "count 42 41" in result
+
+
+@needs_kernel
+def test_same_name_wrap_needing_the_previous_binding_keeps_the_loadable_revision(ctx):
+    kernel.kernel(code="def current(): return 1", context=ctx)
+    assert not tbmod.toolbox(action="save", name="current", context=ctx).startswith("ERROR")
+    kernel.kernel(code=(
+        "from functools import wraps\n"
+        "@wraps(current)\n"
+        "def current(): return 2"
+    ), context=ctx)
+    assert "live 2" in kernel.kernel(code="print('live', current())", context=ctx)
+
+    refused = tbmod.toolbox(action="save", name="current", context=ctx)
+
+    assert refused.startswith("ERROR") and "current" in refused
+    record = tbmod.discover(Path(ctx.cwd))["current"]
+    assert record.revision == 1 and archived_revisions(record) == []
+    kernel.kernel(restart=True, context=ctx)
+    assert "BROKEN" not in tbmod.toolbox(action="load", context=ctx)
+    assert "saved 1" in kernel.kernel(code="print('saved', current())", context=ctx)
+
+
+@needs_kernel
+@pytest.mark.parametrize("nested", [False, True])
+def test_class_body_cannot_use_the_previous_binding_of_the_tool(ctx, nested):
+    kernel.kernel(code="def same_name(): return 1", context=ctx)
+    assert not tbmod.toolbox(action="save", name="same_name", context=ctx).startswith("ERROR")
+    body = (
+        "    @wraps(same_name)\n"
+        "    def run(self): return 2"
+    )
+    if nested:
+        body = "    class Inner:\n" + "\n".join("    " + line for line in body.splitlines())
+    kernel.kernel(code="from functools import wraps\nclass same_name:\n" + body, context=ctx)
+    call = "same_name.Inner().run()" if nested else "same_name().run()"
+    assert "live 2" in kernel.kernel(code=f"print('live', {call})", context=ctx)
+
+    refused = tbmod.toolbox(action="save", name="same_name", context=ctx)
+
+    assert refused.startswith("ERROR") and "same_name" in refused
+    record = tbmod.discover(Path(ctx.cwd))["same_name"]
+    assert record.revision == 1 and archived_revisions(record) == []
+    kernel.kernel(restart=True, context=ctx)
+    assert "BROKEN" not in tbmod.toolbox(action="load", context=ctx)
+    assert "saved 1" in kernel.kernel(code="print('saved', same_name())", context=ctx)
+
+
+@needs_kernel
+def test_nested_class_method_can_refer_to_its_tool_after_load(ctx):
+    source = """from math import sqrt
+
+class Counter:
+    class Inner:
+        def run(self, number=sqrt(16)):
+            global counter
+            counter = number
+            if counter:
+                return 1 + Counter.Inner().run(counter - 1)
+            return 0
+"""
+    kernel.kernel(code=source, context=ctx)
+    assert not tbmod.toolbox(action="save", name="Counter", context=ctx).startswith("ERROR")
+    kernel.kernel(restart=True, context=ctx)
+
+    assert "BROKEN" not in tbmod.toolbox(action="load", context=ctx)
+    result = kernel.kernel(code="print('count', Counter.Inner().run())", context=ctx)
+    assert "count 4" in result

@@ -9,7 +9,7 @@ runtime tool loops, registry surfaces, subagent isolation, memory, and live prox
 UV_PROJECT_ENVIRONMENT=/tmp/js-private-venv just sync
 ```
 
-The `test` extra includes the vision and browser packages. `just sync`
+The `test` extra includes the kernel, vision and browser packages. `just sync`
 also fetches js's CLI binaries and the Chromium build the browser-probe tests
 drive; `just install-browser` fetches Chromium on its own. Without it those
 tests skip rather than fail.
@@ -192,7 +192,7 @@ its own HOME and points the models.dev catalog at one local copy per worker;
 a js subprocess started in the test's HOME also needs the
 `home_model_catalog` fixture. A test waits on an event or a gate file, not
 on the clock: tool waits that exist to be outlasted (`ToolContext.
-shell_wait_seconds`, `capped_process.READER_GRACE_S`) are shortened in the
+kernel_wait_seconds`, `capped_process.READER_GRACE_S`) are shortened in the
 test instead of slept through.
 
 This project intentionally favors granular commits:

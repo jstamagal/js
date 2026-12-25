@@ -275,7 +275,8 @@ transcript, it is the loop, not the operator.
 
 How a running sync call is stopped: `dispatch_batch` cancels approval, then
 calls `context.stops.stop()`, which ends every wait a tool registered with
-`context.stoppable(stop)` (kills a command's process tree, shuts an HTTP connection; `shell` `wait` only stops waiting) and each one
+`context.stoppable(stop)` (kills a command's process tree, SIGINTs a kernel
+cell, shuts an HTTP connection; `shell` `wait` only stops waiting) and each one
 begun afterwards as it begins. The loop waits on the shielded worker future, so
 the batch is drained before the cancellation goes up.
 
@@ -328,5 +329,5 @@ leftover lines run as the next message.
 - Fan-out stays on the loop so that a parent turn never parks a dispatch thread
   its own descendants need (`subagents.dispatch_fan_out_async`).
 - `Approval` decisions run on the loop of the turn that took them. Subagents
-  reach it with `run_coroutine_threadsafe` /
+  and kernel cells reach it with `run_coroutine_threadsafe` /
   `refusal_from_thread`.

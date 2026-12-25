@@ -556,7 +556,8 @@ async def run_turn_async(cfg: Config, system: str, messages: list[dict],
     ``approve`` (`events.Approve`) is awaited for each tool call the
     `tool_call` handlers let through, one call at a time, before the batch
     runs. It returns None to let the call run, or the line the model reads as
-    the refused call's result. Subagents started in this turn answer to it too. None runs every call.
+    the refused call's result. Subagents started in this turn and tool calls
+    from kernel cells answer to it too. None runs every call.
 
     ``skill_catalog`` supplies this turn's skill discovery policy and the
     built-in skill tool's catalog. None discovers skills from the usual roots.

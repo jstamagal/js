@@ -44,6 +44,9 @@ what a jailed agent saves is never exec'd outside a jail and never replaces
 a tool another session loads. A `global` save is refused, a save of a name
 that lives outside the jail makes the jail's own copy, and a restore of one
 is refused.
+
+`load` and a `save` without `source` ask the live kernel (`kernel.Kernel.ask`);
+the kernel knows nothing of this module.
 """
 
 from __future__ import annotations
@@ -59,6 +62,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .. import jail as _jail, paths as _paths
+from . import kernel
 from .core import Tool, ToolContext, ToolOutput
 from .descriptions import load_description
 from .presentation import Presentation
@@ -461,9 +465,43 @@ def unbound_names(source: str) -> list[str]:
     return [name for name in external_names(source) if name not in _BUILTIN_NAMES]
 
 
+def source_from_kernel(session: kernel.Kernel, name: str) -> tuple[str, list[str]]:
+    """The live definition ``name`` and the imports it needs to run alone, from
+    the KERNEL process where it lives (`toolbox_source.export`)."""
+    found = session.ask("export", name, timeout=30).value
+    return (found["source"].strip(), found["imports"]) if found else ("", [])
+
+
+def load_into_kernel(session: kernel.Kernel, records: dict[str, ToolRecord]) -> tuple[list[str], list[str]]:
+    """Exec every healthy tool file into the kernel in one round trip
+    (`toolbox_source.load`). (loaded names, problem lines)."""
+    problems = [f"{name}: {record.error}" for name, record in sorted(records.items()) if record.error]
+    files = [(name, str(record.path), record.text)
+             for name, record in sorted(records.items()) if not record.error]
+    if not files:
+        return [], problems
+    answer = session.ask("load", files, timeout=120)
+    if answer.value is None:
+        return [], [*problems, f"load failed: {answer.error.strip() or 'no report from the kernel'}"]
+    session.told = set(session.names)
+    return answer.value["loaded"], problems + answer.value["problems"]
+
+
 # --------------------------------------------------------------------------
 # The tool
 # --------------------------------------------------------------------------
+
+
+def _busy_refusal(session: kernel.Kernel, verb: str) -> str:
+    """The ERROR for a `load` or `save` while a cell runs, which the kernel
+    would answer after it."""
+    live = session.running
+    if live is None:
+        return ""
+    return (f"ERROR: kernel cell {live.id} is still running ({live.first_line()}); "
+            f"toolbox {verb} runs in the kernel and needs it idle. Wait for that cell "
+            "or interrupt it with the kernel tool, then call again.\n"
+            f"HANDLE {live.id} RUNNING")
 
 
 def toolbox(
@@ -505,14 +543,28 @@ def toolbox(
         return cap_for_model(restore(cwd, name, target, scope=scope, model=context.model or "unknown"), context)
     if verb == "save":
         return _save(context, cwd, name, text_or_default(note), scope, text_or_default(source))
-    return "ERROR: there is no kernel to load the saved tools into"
+    return _load(context, cwd)
 
 
 def _save(context: ToolContext, cwd: Path, name: str, note: str, scope: str,
           body: str) -> str | ToolOutput:
-    """Save ``body``."""
+    """Save ``body``, or with none the definition ``name`` in the live kernel."""
+    hoisted = ""
     if not body.strip():
-        return f"ERROR: no source for {name!r}: pass the definition in `source`."
+        session, problem = kernel.session(context)
+        if session is None:
+            return f"{problem}\nWithout a kernel, save needs the definition passed explicitly in `source`."
+        busy = _busy_refusal(session, "save")
+        if busy:
+            return cap_for_model(busy, context)
+        body, imports = source_from_kernel(session, name)
+        if not body:
+            note = session.take_note()
+            return (f"ERROR: no source found for {name!r}. {f'{note}. ' if note else ''}"
+                    "Define it in the kernel first, or pass the definition in `source`.")
+        if imports:
+            body = "\n".join(imports) + "\n\n" + body
+            hoisted = "\nhoisted into the file: " + "; ".join(imports)
     destination = save_layer(cwd, scope, name)
     if isinstance(destination, str):
         return cap_for_model(destination, context)
@@ -535,7 +587,27 @@ def _save(context: ToolContext, cwd: Path, name: str, note: str, scope: str,
             + ', which the file would not carry: a later session that loads it would NameError. Save them as their own tools, inline them into this definition, or pass the whole definition in `source`.'
         ), context)
     report = write_revision(cwd, name, body, model=context.model or "unknown", note=note, layer=destination)
-    return cap_for_model(report, context)
+    return cap_for_model(report + hoisted, context)
+
+
+def _load(context: ToolContext, cwd: Path) -> str | ToolOutput:
+    session, problem = kernel.session(context)
+    if session is None:
+        return cap_for_model(problem, context)
+    busy = _busy_refusal(session, "load")
+    if busy:
+        return cap_for_model(busy, context)
+    records = discover(cwd)
+    loaded, problems = load_into_kernel(session, records)
+    lines = [note] if (note := session.take_note()) else []
+    if loaded:
+        lines.append("TOOLBOX loaded " + ", ".join(records[item].summary() for item in loaded))
+    else:
+        lines.append("TOOLBOX loaded nothing" + (" (the toolbox is empty)" if not records else ""))
+    lines.extend(f"TOOLBOX BROKEN {problem}" for problem in problems)
+    if any(session.names.values()):
+        lines.append(kernel.namespace(session))
+    return cap_for_model("\n".join(lines), context)
 
 
 def tools() -> tuple[Tool, ...]:

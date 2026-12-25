@@ -55,7 +55,7 @@ left out where `*-env.md` files are.
 **`look` changes nothing** because of `read_only: true` in its `agent.yaml`, not
 because its prompt says so (`ToolRegistry.select`, `Tool.reading`). Such an agent
 gets, of the tools on its list, those that write nothing; `fetch` and `browse`
-refuse a call that would save, POST or take a screenshot; `patch`, `task` and
+refuse a call that would save, POST or take a screenshot; `kernel`, `patch`, `task` and
 the like are left out, and so is every MCP tool. Its `shell` runs under bubblewrap (`jail._read_only`) with every
 file read-only but its own `$TMPDIR`, no network, no process it could signal and
 no unix socket of a service or terminal. Without `bwrap`, or on a kernel older
@@ -213,7 +213,7 @@ lines are the output events `subagent_start` and `subagent_end`
 (`js/output.py`), formatted through the `SUBAGENT_STARTED` and
 `SUBAGENT_FINISHED` entries. In the REPL window of the agent that started it a
 subagent has one dim row, which the end line replaces (red for `error`). A subagent with no window to show it draws
-nothing else. Swarm agents run on
+nothing else, kernel cells included. Swarm agents run on
 their own path (`js/swarm_run.py`) and report through the swarm's event
 stream instead.
 
@@ -230,7 +230,7 @@ For each child task:
    number that agent has there. A task call with no parent chat to live in claims a chat of
    kind `task`, and its runs go in that chat's `agents/`.
 5. The child's new messages are persisted on success, error, or cancellation.
-   Its terminal sessions are closed when it exits.
+   Its terminal sessions and private Python kernel are closed when it exits.
 
 ## Tool Surface Isolation
 
@@ -246,7 +246,7 @@ Child contexts copy:
 - cwd
 - model
 - every `on_context` row of `js/turn_settings.py` (read and file limits,
-  tool result and shell output caps, network timeouts, shell, jail
+  tool result and shell output caps, network timeouts, shell, kernel, jail
   and notebook settings)
 
 Child contexts do not inherit:
@@ -287,7 +287,7 @@ opencode 2.x replaced the background-agents plugin, whose `delegate`,
 `delegation_list` and `delegation_read` returned an id at once and sent a
 notification on completion, with native background subagents
 ([plugin README](https://github.com/kdcokenny/opencode-background-agents)).
-js keeps one `task` tool with actions, as its shell handles do.
+js keeps one `task` tool with actions, as its shell and kernel handles do.
 
 **Launch.** The REPL's main agent and `-p` runs with `SUBAGENT_WAKE` on
 start every `task` call in the background and get a handle at

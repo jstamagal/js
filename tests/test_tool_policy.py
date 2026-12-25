@@ -318,7 +318,7 @@ def reach(chain, taken=()):
 
 def test_every_mcp_tool_reaches_an_agent_with_tools_unless_its_chain_bans_it():
     # A list that says nothing of MCP, or names it, has every tool and control.
-    for chain in (["read"], ["read", "shell", "patch"], ["jev:eager"], ["tag:read_only"], ["mcp"],
+    for chain in (["read"], ["read", "shell", "kernel"], ["jev:eager"], ["tag:read_only"], ["mcp"],
                   ["mcp:lazy"], ["ptyd"], ["ptyd__term_start"], ["ptyd__*:lazy"], ["*"], ["*:ban", "mcp:lazy"]):
         assert reach(chain).admits("ptyd__term_start", "ptyd"), chain
         assert reach(chain).reaches("ptyd"), chain

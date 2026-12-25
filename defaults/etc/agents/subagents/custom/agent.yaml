@@ -3,6 +3,7 @@ kind: subagent
 tools:
   - jev:lazy
   - shell:eager
+  - kernel:eager
   - toolbox:eager
   - grok_search:eager
   - read:eager

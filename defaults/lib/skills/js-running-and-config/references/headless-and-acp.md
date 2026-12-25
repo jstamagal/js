@@ -215,7 +215,7 @@ settled run; `js/prompt_run.py` runs it), but it binds process-wide state
 - **Each prompt is a fresh worker process**:
   `python -I -m js.acp_turn <options> --session=<name> --json-stream -p -` in
   the session's cwd. It ends itself when the server is gone. History carries over through the chat; in-memory shell
-  handles do not. One prompt at a time per session (flock on
+  and kernel handles do not. One prompt at a time per session (flock on
   `<chat>/model`); a second gets "already running".
 - **Content**: text, base64 images (saved to `<chat>/attachments/`),
   embedded text resources, resource links. Client MCP servers (stdio, http)

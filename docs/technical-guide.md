@@ -401,7 +401,8 @@ With `--no-save` the chats stay in memory and their JSON `session` fields are
 null. Relative stats paths resolve from the run's starting directory.
 
 System and user text expand against the same workspace that the shell tool
-receives for that chat. Setup and cases each get their own tool context.
+receives for that chat. Setup and cases each get their own tool context and
+kernel lifetime.
 
 `BENCH_FRESH_DIR` picks where a bench works. `off` is the run's directory (DIR
 under `-C`). `run` makes `<time>-<agent>-<model>/` inside it and runs the setup
@@ -437,6 +438,7 @@ terminal.py       terminal sessions
 browser.py        browser probe
 skill.py          skill
 subagents.py      task
+kernel.py         kernel (kernel_process.py is the program it starts)
 toolbox.py        toolbox
 js/swarm.py       swarm tools
 generate.py       generate (js generate's pipeline, js/generate_cli.py)
@@ -772,7 +774,7 @@ and `compaction.compacted()` tells a compaction from a skip by the entry.
 The `/help` column (`CMD_*`), `js --help` (`SHORT_HELP`), every argparse help
 and description (`OPT_*`) and argparse's own headings and refusal go through
 entries too; `msgs.ArgumentParser` wires the last two. A setting's help stays
-in `defaults/settings.json` beside its key, The commit helper prints its entries with
+in `defaults/settings.json` beside its key. The commit helper prints its entries with
 `.text()`, because the commit agent reads its output: no colour, no slot.
 Tool results, tool descriptions and prompts are the model's text and stay
 where they are.

@@ -64,7 +64,7 @@ def run(coro):
     return asyncio.run(coro)
 
 
-@pytest.mark.parametrize("entries", [["jev"], ["jev:eager"], ["jev", "shell", "task"], ["tag:read_only"]])
+@pytest.mark.parametrize("entries", [["jev"], ["jev:eager"], ["jev", "shell", "kernel", "task"], ["tag:read_only"]])
 def test_a_list_that_says_nothing_of_mcp_has_every_server(tmp_path, entries):
     async def scenario():
         mcp = host()

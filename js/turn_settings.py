@@ -200,6 +200,7 @@ TURN_SETTINGS: tuple[TurnSetting, ...] = (
     TurnSetting("user_agent", "HTTP_USER_AGENT", text, on_context=True),
     TurnSetting("terminal_cols", "TERMINAL_COLUMNS", integer, on_context=True),
     TurnSetting("terminal_rows", "TERMINAL_ROWS", integer, on_context=True),
+    TurnSetting("kernel_wait_seconds", "PYTHON_KERNEL_WAIT", integer, on_context=True),
     TurnSetting("shell_wait_seconds", "SHELL_WAIT", integer, on_context=True),
     TurnSetting("shell_program", "SHELL_PROGRAM", text, on_context=True),
     TurnSetting("max_parallel_tools", "PARALLEL_TOOLS_MAX", at_least_one, on_context=True),

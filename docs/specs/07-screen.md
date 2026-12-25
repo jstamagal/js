@@ -26,7 +26,7 @@ An agent's own bookkeeping (`task` list, poll and the like) printed in full, and
 
 ## Subagents on screen (built)
 
-Notices name the parent and the task; notices wait for a streaming reply to finish; windows close when their agent ends; cap 100; `/window` shows a tree; `/window help OP`; display settings changed with `/set` reach agents already running.
+Kernel output stays in the subagent's window; notices name the parent and the task; notices wait for a streaming reply to finish; windows close when their agent ends; cap 100; `/window` shows a tree; `/window help OP`; display settings changed with `/set` reach agents already running.
 
 ## Tools that need a way to show colour
 

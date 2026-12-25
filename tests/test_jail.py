@@ -3,6 +3,7 @@ the home hidden, file tools refuse paths outside DIR and the bound paths."""
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import http.server
 import json
@@ -42,14 +43,17 @@ from js import (
     setting_values,
     settings,
     skills,
+    tool_calls,
     tool_errors,
     tool_result_messages,
+    turn_dispatch,
     turn_settings,
 )
 from js.toolkit import (
     ToolContext,
     browser,
     call_tool,
+    kernel,
     outcome,
     results,
     shell,
@@ -60,6 +64,8 @@ from js.toolkit import (
 from js.toolkit.registry import build_default_registry
 
 SECRET = "operator-secret-7731"
+
+needs_kernel = pytest.mark.skipif(bool(kernel.missing()), reason="IPython is not installed")
 
 
 @pytest.fixture
@@ -83,7 +89,10 @@ def jailed(operator_home, tmp_path, monkeypatch):
     jail.enter(root)
     context = ToolContext(cwd=root)
     context.jail_bind = ()
-    return context
+    context.kernel_wait_seconds = 30
+    yield context
+    if context.kernel is not None:
+        context.kernel.end()
 
 
 def run_shell(command: str, context: ToolContext) -> tuple[int, str]:
@@ -886,6 +895,71 @@ def test_terminal_runs_in_the_jail(jailed, monkeypatch, mode, shown):
     assert "DONE" in screen
     assert shown in screen
     assert ".zshrc" not in screen
+
+
+@needs_kernel
+def test_a_kernel_lives_in_the_jail_and_past_the_call_that_started_it(jailed):
+    """Each batch of calls runs on a thread of its own, which ends with it;
+    bwrap's --die-with-parent follows the thread that started bwrap."""
+    registry = build_default_registry()
+
+    async def cell(code: str = "", **args) -> str:
+        [(_call, _args, result)] = await turn_dispatch.dispatch_batch(
+            [tool_calls.PendingToolCall("1", "kernel", [json.dumps({"code": code, **args})])], runtime.Telemetry(None),
+            0, False, tool_errors.ToolErrorTracker(), registry, jailed, asyncio.get_running_loop())
+        return str(result)
+
+    async def drive() -> list[str]:
+        return [
+            await cell("import os, time\nprint(sorted(os.listdir(os.path.expanduser('~'))))"),
+            await cell("time.sleep(60)", timeout=1),
+            await cell(action="interrupt"),
+            await cell("print('home', sorted(os.listdir()))\n!echo from the shell"),
+            await cell("""print('INSIDE', tools.read('inside.txt'))
+try:
+    print(tools.read('~/.zshrc'))
+except tools.ToolError:
+    print('REFUSED')"""),
+        ]
+
+    listing, _slept, stopped, after, called = asyncio.run(drive())
+    assert ".zshrc" not in listing
+    assert "KeyboardInterrupt" in stopped
+    assert "home ['inside.txt']" in after and "from the shell" in after
+    assert "INSIDE" in called and "inside" in called and "REFUSED" in called and SECRET not in called
+
+
+@needs_kernel
+def test_a_jailed_kernel_follows_the_environment_settings(tmp_path, monkeypatch):
+    monkeypatch.setattr(jail, "active", lambda: SimpleNamespace(argv=lambda argv, **_: argv,
+                                                               guard=lambda *_: None,
+                                                               confine=lambda path, **_: path, private=tmp_path,
+                                                               shown=lambda text: text))
+    monkeypatch.setenv("JS_TEST_DEST", "inherited")
+    monkeypatch.setenv("JS_TEST_SOURCE", "original")
+    context = ToolContext(cwd=tmp_path)
+    context.kernel_wait_seconds = 30
+    context.shell_env_allow = ("PATH", "JS_TEST_DEST")
+    context.jail_env = (("JS_TEST_DEST", "JS_TEST_SOURCE"),)
+
+    def read() -> tuple[str, object]:
+        result = kernel.kernel('import os; print("GOT", os.getenv("JS_TEST_DEST", "missing"))', context=context)
+        [got] = [line.split()[1] for line in result.splitlines() if line.startswith("GOT")]
+        return got, context.kernel
+
+    try:
+        first = read()
+        assert first[0] == "original" and read() == first
+        monkeypatch.setenv("JS_TEST_SOURCE", "rotated")
+        assert read()[0] == "rotated" and context.kernel is not first[1]
+        monkeypatch.delenv("JS_TEST_SOURCE")
+        assert read()[0] == "missing"
+        context.jail_env, context.paranoid_mode = (), "off"
+        assert read()[0] == "inherited"
+        context.shell_env_allow, context.paranoid_mode = ("PATH",), "on"
+        assert read()[0] == "missing"
+    finally:
+        context.kernel.end()
 
 
 def test_no_bwrap_refuses_dash_C(monkeypatch, tmp_path, capsys):

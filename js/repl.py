@@ -186,8 +186,9 @@ def _command_completions(state: ReplState) -> dict[str, str | None]:
 def _event_dispatcher(state: ReplState, cfg: Config):
     """Run `on` handler text through the command table, while what raised the
     event waits. On the REPL's loop only the quick part of a command is waited
-    for: its slow part runs beside the turns, as that of a typed one does. On
-    another thread a command that reads or changes the live state is run on the loop."""
+    for: its slow part runs beside the turns, as that of a typed one does. A
+    kernel cell's tool call raises its events on a thread of its own, where a
+    command that reads or changes the live state is run on the loop."""
 
     async def on_loop(line: str) -> tuple[bool, str | None]:
         handled, outcome = repl_commands.run_command(line, state, state.config_now(cfg))

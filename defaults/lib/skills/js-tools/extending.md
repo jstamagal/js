@@ -21,7 +21,7 @@
 2. **A description file**, `defaults/etc/tool_descriptions/<name>.md`. It holds the contract prose, a line `<!--parameters-->`, and then a `### <param>` heading per parameter. Nested parameters use dotted paths, such as `### questions.items.options`. `load_description(name)` returns the text above the marker, and `load_parameter_description(name, param)` returns one section.
    - A missing file raises `FileNotFoundError: missing tool description: …` when the registry is built.
    - A missing heading raises `ValueError: missing parameter description 'x' in …`.
-3. **Registration.** Import the module in `js/toolkit/registry.py` and add `mod.tools()` to a suite in `build_default_registry`. The suite name becomes `Tool.source`, the label `tool_discovery` shows. Suites are assembled in this order: pi, fs, shell, search, jev, terminal, browser, meta, media, toolbox, swarm, board. No agent is a tool.
+3. **Registration.** Import the module in `js/toolkit/registry.py` and add `mod.tools()` to a suite in `build_default_registry`. The suite name becomes `Tool.source`, the label `tool_discovery` shows. Suites are assembled in this order: pi, fs, shell, search, jev, terminal, browser, meta, media, kernel, toolbox, swarm, board. No agent is a tool.
 4. **Selection.** Nothing selects a new tool automatically. Add `<name>:eager` or `:lazy` to the agents that should have it, for example `defaults/etc/agents/defaultagent/agent.yaml` and `defaults/etc/scaffold/agent.yaml`.
 5. **Tests.**
    - `tests/test_tool_descriptions.py` requires the set of `.md` stems to equal the registered tool names. The exceptions are `tool_discovery` and the MCP controls.
@@ -114,7 +114,7 @@ In `registry.py`, add `line_count` to the imports and put `line_count.tools()` i
 
 ## A tool without changing js
 
-- **Toolbox:** `toolbox action=save` keeps a Python function per project. See kernel-toolbox.md.
+- **Kernel and toolbox:** write a Python function in the kernel, then `toolbox action=save`. It persists per project, and later sessions `load` it. See kernel-toolbox.md.
 - **MCP:** expose the tool from an MCP server and add the server to `MCP_SERVERS`. See mcp.md.
 - **An agent:** one under `etc/agents/subagents/` is started with the `task` tool by its name. No agent is a tool.
 - **A shell script on PATH**, called through `shell`. Agents' own helpers belong in the agent's workspace (`$JS_WORK`), or in the project.

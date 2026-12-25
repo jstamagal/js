@@ -194,20 +194,21 @@ settings, and `<unset>` for settings that explicitly defer to provider defaults.
 `EXTRA_PARAMS`, `MCP_SERVERS`, and the tool keys such as `SERPER_API_KEY`) shows as `<set>`; with the default `off` it shows in full.
 
 `PARANOID_MODE` also decides what the processes js's tools start get of its
-environment. With the default `off`, the shell and `pi_bash` commands and
-terminal sessions get all of it,
+environment. With the default `off`, the shell and `pi_bash` commands, terminal
+sessions and the Python kernel get all of it,
 provider keys and tokens included; the shell's `env` parameter changes
 nothing. With `on`, a shell or `pi_bash` command gets only the names in
 `SHELL_ENV_KEEP` (and the shell's `env` parameter), the `pdftotext` that
-`read` runs on a PDF only `PATH HOME USER LANG LC_ALL TERM PWD SHELL`, and under `js -C`
-terminal sessions only the `SHELL_ENV_KEEP` names. Outside the jail terminal sessions get all of it unless
+`read` runs on a PDF only `PATH HOME USER LANG LC_ALL TERM PWD SHELL`, and under `js -C` the kernel and
+terminal sessions only the `SHELL_ENV_KEEP` names. Outside the jail the kernel
+always gets all of it, and terminal sessions do unless
 `TERMINAL_ENVIRONMENT_INHERIT` is off, which keeps them to `SHELL_ENV_KEEP` in
 either mode. Shell and `pi_bash` commands get `JS_HOME`, `JS_WORK`,
 `RUSTUP_HOME`/`CARGO_HOME` and the managed tools directory leading PATH in
 both modes, and under `js -C` `JAIL_ENV` applies on top of every one of them.
 A turn reads the mode as it starts, so `/set PARANOID_MODE on`
-reaches the next command; a jailed terminal session started under
-the other mode is stopped, as for a `SHELL_ENV_KEEP` change.
+reaches the next command; a jailed kernel or terminal session started under
+the other mode is restarted or stopped, as for a `SHELL_ENV_KEEP` change.
 
 To keep screen masking after upgrading from `PARANOID_MODE extra`, change the
 setting to `"PARANOID_MODE": "on"` in your `settings.json` or replace `JS_PARANOID_MODE=extra` with
@@ -218,7 +219,7 @@ Under `js -C DIR`, `JAIL_HIDE` paths (by default `~/.js`, `~/.ssh`, `~/.gnupg`,
 entry also covers the selected profile; an explicit replacement or empty list
 controls the hide rules. These paths stay hidden whatever DIR and
 `JAIL_BIND` show, and `js -C` refuses a DIR inside one. A hidden path created on the host while a long-running jailed
-command (a terminal session) is already running can be visible to that
+command (kernel or terminal session) is already running can be visible to that
 command until it ends; file tools refuse it by name throughout.
 
 Tool alias profiles (`TOOL_ALIASES`, a JSON list) let a model see alternate tool names without changing the
@@ -509,7 +510,7 @@ project.
           session.txt    # its readable transcript
           reads.json     # what the model has read, for read-before-write
           images/        # images the chat sent: hard links of var/cache/images
-          tool-results/  # results too large to inline
+          tool-results/  # results too large to inline, pictures kernel cells showed
           probes/browser/ probes/terminal/   # browser_probe runs, terminal_snapshot images
           agents/<name>-NN/   # each subagent run the chat started, the same shape
         swarm-<time>/    # a swarm run: one chat directory per member
@@ -712,7 +713,7 @@ chat in a directory of its own under `~/.js/tmp/` (`read-only-*/<chat>/`):
 the record and the files that change in place are copied, the images
 and spilled results are cloned (copy-on-write where the
 filesystem can, a full copy elsewhere; never hard links, so nothing the run
-does in its copy changes the held chat), and logs and subagent chats
+does in its copy changes the held chat), and logs, kernels and subagent chats
 stay behind. The run reads the held chat under shared locks only, so it never
 keeps you from `js --session` on that chat. Its records, spilled tool results, logs and
 subagents go there and are swept with the rest of `tmp/`. It prints no

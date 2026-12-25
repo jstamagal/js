@@ -233,7 +233,7 @@ def draw_conversation(stage: Stage) -> None:
             stage.emit("answer", stream=stream, text="Each kind once, then.\n", markdown=True, suppressed=False)
             stage.emit("answer_end", stream=stream, suppressed=False)
     stage.section(msgs.DEMO_STEERED)
-    stage.emit("user_echo", text="Check the tool rows too.")
+    stage.emit("user_echo", text="Check the kernel panel too.")
     stage.notice(msgs.STEERED)
     stage.emit("turn_rule")
 
@@ -301,6 +301,7 @@ def samples() -> dict[str, tuple[dict, Any]]:
                   "prevents the addition of ANSI color."),
         "task": ({"tasks": ["List every COLOR_* entry the tool rows read."], "agent_id": "look"},
                  "t1: 1 task done\n[t1.1 look] COLOR_TOOL, COLOR_OK, COLOR_ERROR, COLOR_WARN, COLOR_DIM, COLOR_PANEL"),
+        "kernel": ({"code": _PYTHON}, "display.py\nfset.py\ndemo.py"),
     }
 
 

@@ -188,6 +188,23 @@ def test_a_subagents_turn_keeps_back_only_what_its_handlers_run_for(turn):
     assert WORKS not in shown
 
 
+@pytest.mark.parametrize("event", ["tool_call", "tool_result"])
+def test_a_kernel_cell_kept_back_shows_only_what_it_raised(capsys, event):
+    hooks, _ran = table(f"^{event} note")
+    telemetry = runtime.Telemetry(None, hooks=hooks)
+    context = ToolContext(cwd="/")
+
+    for error in ("", "ZeroDivisionError: division by zero"):
+        call = console.trace_call(telemetry, context, "kernel", {"code": "1 / 0"}, call_id="1")
+        console.trace_result(telemetry, context, "kernel", f"so far\n{error}", args={"code": "1 / 0"}, exchange=call,
+                             view={"error": error}, call_id="1")
+        console.settle_tool_trace(telemetry)
+
+    shown = "".join(capsys.readouterr())
+    assert "so far" not in shown
+    assert shown.count("ZeroDivisionError") == 1
+
+
 def test_nothing_is_kept_back_from_what_a_handler_itself_does(capsys):
     hooks, _ran = table("^turn_end note")
     seen: list[bool] = []

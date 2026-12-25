@@ -21,6 +21,7 @@ from ..capped_process import (
     CappedProcess,
     CappedProcessResult,
     Excerpt,
+    _StreamCapture,
     start_capped,
 )
 from ..control_sequences import SGR, StreamCleaner
@@ -172,14 +173,18 @@ def _clean(raw: bytes, keep_ansi: bool) -> str:
 _FRAME_BYTES = 128
 
 
-def _output_room(context: Any, frame: str) -> int | None:
-    """Bytes the rendered output may take so the whole result fits
-    TOOL_RESULT_INLINE_MAX, or None without that limit. Past it the runtime
-    would spill the result again, and the preview would lose the tail."""
-    inline = int(getattr(context, "max_tool_result_inline_bytes", 0) or 0)
-    if inline <= 0:
+def _output_room(context: Any, frame: str) -> tuple[int, str] | None:
+    """The bytes the rendered output may take so the whole result fits
+    TOOL_RESULT_INLINE_MAX and TOOL_RESULT_MAX, and the one that decides, or
+    None without either. Past the first the runtime would spill the result
+    again and past the second clip it, and the tail would be lost."""
+    limits = [(size, name) for size, name in (
+        (int(getattr(context, "max_tool_result_inline_bytes", 0) or 0), "TOOL_RESULT_INLINE_MAX"),
+        (int(getattr(context, "max_tool_result_bytes", 0) or 0), "TOOL_RESULT_MAX")) if size > 0]
+    if not limits:
         return None
-    return max(0, inline - len(frame.encode("utf-8")) - _FRAME_BYTES)
+    size, name = min(limits)
+    return max(0, size - len(frame.encode("utf-8")) - _FRAME_BYTES), f"{name} ({size})"
 
 
 def _render_excerpt(excerpt: Excerpt, keep_ansi: bool, knob: str) -> str:
@@ -196,35 +201,31 @@ def _render_excerpt(excerpt: Excerpt, keep_ansi: bool, knob: str) -> str:
     return f"{head}{marker}\n{tail}" if tail else f"{head}{marker}"
 
 
-def _job_output(job: _ShellJob, context: Any, frame: str, *, since_last: bool) -> tuple[str, str | None]:
-    """The output (stderr merged in) to report to the model, from the last
-    reported byte when ``since_last``, else from the start. Past the budget it
-    shows its head and tail with a marker naming the bytes between them and
-    the file holding the whole output. With it, when it was cut, the whole
-    output, read back from memory or the spill file, for the operator; else
-    None."""
-    stream = job.process.stream("stdout")
-    total = stream.total
-    start = job.delivered if since_last else 0
-    job.delivered = total
-    budget, knob = job.cap, f"SHELL_OUTPUT_MAX ({job.cap})"
-    room = _output_room(context, frame)
+def stream_output(stream: _StreamCapture, start: int, end: int, context: Any, frame: str, *,
+                  shell_cap: int | None = None, keep_ansi: bool = False) -> tuple[str, str | None]:
+    """The output to report to the model: bytes ``start`` to ``end`` of
+    ``stream``, at most ``shell_cap`` (SHELL_OUTPUT_MAX) of them when given,
+    and no more than leave room for ``frame``, the lines around it. Past the
+    budget it shows its head and tail with a marker naming the bytes between
+    them and the file holding the whole output. With it, when it was cut, the
+    whole output, read back from memory or the spill file, for the operator;
+    else None."""
+    budget, knob = end - start if shell_cap is None else shell_cap, f"SHELL_OUTPUT_MAX ({shell_cap})"
+    room, limit = _output_room(context, frame) or (None, "")
     if room is not None and room < budget:
-        budget = room
-        knob = f"TOOL_RESULT_INLINE_MAX ({context.max_tool_result_inline_bytes})"
+        budget, knob = room, limit
 
     # The budget counts raw bytes. Rendered text can be larger (each invalid
     # UTF-8 byte becomes a 3-byte U+FFFD, and the marker adds its own), so
     # the budget shrinks until the rendered text fits the room.
     while True:
-        excerpt = stream.excerpt(start, budget, end=total)
-        rendered = _render_excerpt(excerpt, job.keep_ansi, knob)
+        excerpt = stream.excerpt(start, budget, end=end)
+        rendered = _render_excerpt(excerpt, keep_ansi, knob)
         if room is None or budget <= 0 or (used := len(rendered.encode("utf-8"))) <= room:
             break
-        if knob.startswith("SHELL_OUTPUT_MAX"):
-            knob = f"TOOL_RESULT_INLINE_MAX ({context.max_tool_result_inline_bytes})"
+        knob = limit
         budget = max(0, min(budget - 1, budget * room // used - 64))
-    return rendered, _clean(stream.read(start, total), job.keep_ansi) if excerpt.omitted is not None else None
+    return rendered, _clean(stream.read(start, end), keep_ansi) if excerpt.omitted is not None else None
 
 
 def _framed(lead: list[str], output: str, last: str) -> str:
@@ -258,7 +259,10 @@ def _report(job: _ShellJob, result: CappedProcessResult | None, context: Any, *,
                 f"present={','.join(sorted(job.safe_env)) or '<none>'}; "
                 "names not allowed by SHELL_ENV_KEEP or the env parameter are unset"
             )
-    output, whole = _job_output(job, context, "\n".join([*lead, last]), since_last=since_last)
+    stream = job.process.stream("stdout")
+    start, job.delivered = job.delivered if since_last else 0, stream.total
+    output, whole = stream_output(stream, start, job.delivered, context, "\n".join([*lead, last]),
+                                  shell_cap=job.cap, keep_ansi=job.keep_ansi)
     _view(command=job.command, handle=job.id, running=result is None, exit_code=code,
           stdout=whole if whole is not None else output, stderr="")
     text = _framed(lead, output, last)
@@ -273,8 +277,8 @@ def _wait(job: _ShellJob, seconds: int, context: ToolContext, stop: Callable[[],
     and the model gets a handle to come back to it instead of the operator
     sitting through the wait. A poll waits 0 seconds and never kills. ``stop``
     is what a cancelled turn does about it. A message for the turn ends the
-    wait early, and never kills; a call made by code, which waits for the
-    command's end, does not listen for one."""
+    wait early, and never kills; a kernel cell's call, whose code waits for
+    the command's end, does not listen for one."""
     stops, listens = context.stops, FOR_MODEL.get()
     deadline = time.monotonic() + seconds
     with context.stoppable(stop, (job.command, job.process), job.process.stop_waiting if listens else None):

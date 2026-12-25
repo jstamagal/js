@@ -1,8 +1,8 @@
 ---
 name: js-tools
-description: js tools: tool selection in agent.yaml and tools.yaml (`noun:eager` `noun:lazy` `noun:ban`), lazy `tool_discovery`, read, write and patch edits, shell jobs and handles, toolbox saved tools, skills (SKILL.md frontmatter, `paths:` reminders), MCP servers, and adding a tool. Load when a tool is missing, refused or misbehaving, or when writing a skill.
+description: js tools: tool selection in agent.yaml and tools.yaml (`noun:eager` `noun:lazy` `noun:ban`), lazy `tool_discovery`, read, write and patch edits, shell and kernel jobs and handles, toolbox saved tools, skills (SKILL.md frontmatter, `paths:` reminders), MCP servers, and adding a tool. Load when a tool is missing, refused or misbehaving, or when writing a skill.
 paths:
-  - js/toolkit/{core,registry,policy,discovery,descriptions,tool_suites,fs,fs_tools,file_search,file_bytes,patch,reads,shell,pi_bash,pi_files,fetch,toolbox,skill}.py
+  - js/toolkit/{core,registry,policy,discovery,descriptions,tool_suites,fs,fs_tools,file_search,file_bytes,patch,reads,shell,pi_bash,pi_files,fetch,kernel,kernel_process,toolbox,toolbox_source,skill}.py
   - js/skills.py
   - js/mcp
   - defaults/etc/tool_descriptions
@@ -20,7 +20,7 @@ Deeper references sit beside this file:
 | [surface.md](surface.md) | agent.yaml `tools:`, tools.yaml, eager/lazy/ban, `tool_discovery`, aliases, `--tools`/`--pi`, Claude Code → js names |
 | [files.md](files.md) | read/write/patch/remove/fs_search, the read gate and hashes, held content, result caps and spill files |
 | [shell-and-net.md](shell-and-net.md) | shell process model, terminal_session, pi_bash, fetch, browse, browser_probe, web search, jev, managed binaries, `on tool_call` hooks |
-| [kernel-toolbox.md](kernel-toolbox.md) | toolbox save/history/restore and where files live |
+| [kernel-toolbox.md](kernel-toolbox.md) | the kernel, the `tools.*` calls of its cells, toolbox save/load/history/restore and where files live |
 | [skills.md](skills.md) | skill roots across layers, frontmatter keys, how a skill loads, `/skill` |
 | [mcp.md](mcp.md) | `MCP_SERVERS`, `load` (eager, lazy, off), transports, `server__tool` naming, controls, redaction |
 | [envctx.md](envctx.md) | `tools/envctx.c`: what it prints, how `mode=` is decided, build/cache, privacy, wiring |
@@ -43,7 +43,8 @@ for t in registry_for_roots(paths.agent_roots()).tools: print(t.source, t.name)"
 | search | `serper_search` `grok_search` `docs_search` `browse` | `toolkit/web_search.py` | Keyed web search, Context7 library docs, JS-rendered page reads (obscura) |
 | browser | `browser_probe` | `toolkit/browser.py` | Chromium screenshots, metrics and clicks (Playwright) |
 | terminal | `terminal_session` `terminal_snapshot` | `toolkit/terminal.py` | Drive interactive programs in a PTY; PNG of the screen |
-| toolbox | `toolbox` | `toolkit/toolbox.py` | Save functions as revisioned files |
+| kernel | `kernel` | `toolkit/kernel.py`, `kernel_process.py` | Python cells that share one namespace; they run shell commands, show pictures and call other tools as `tools.<name>()` |
+| toolbox | `toolbox` | `toolkit/toolbox.py` | Save kernel functions as revisioned files that later sessions load |
 | jev | `jev` | `toolkit/jev.py` | TypeSafe's judgment model: calibrated yes/no, choice and score answers |
 | meta | `skill` `task` | `toolkit/skill.py`, `subagents.py` | Load a skill, run subagents (only the agents under `subagents/`; no agent is a tool) |
 | pi | `pi_read` `pi_write` `pi_edit` `pi_bash` | `toolkit/pi_files.py`, `pi_bash.py` | Ports of Pi's four tools, with no read gate. `--pi` publishes them as read/write/edit/bash |
@@ -54,19 +55,20 @@ for t in registry_for_roots(paths.agent_roots()).tools: print(t.source, t.name)"
 
 Some tools are only published when something is present:
 - `serper_search` is dropped from the surface without `SERPER_API_KEY`; `grok_search` without a `cpa` login. `docs_search` works without `CONTEXT7_API_KEY`.
+- `kernel` is dropped without IPython, the `kernel` extra.
 - `jev` stays published without `TYPESAFE_API_KEY` and errors when called.
 - `browse` needs obscura and `browser_probe` needs Playwright and Chromium. Both only check when called.
 
 ## The facts that matter most
 
-1. **The surface is only what `agent.yaml` lists.** Each entry is `NAME` or `NAME:modifier`, where the modifier is `eager`, `lazy` or `ban` and a bare `NAME` means `NAME:eager`. A tool that is not listed is absent. `--tools`, `js agents new -t` and `/tools session` take the same entries. The nearest layer's agent directory replaces lower ones whole, so its `agent.yaml` is not merged. See surface.md.
+1. **The surface is only what `agent.yaml` lists.** Each entry is `NAME` or `NAME:modifier`, where the modifier is `eager`, `lazy` or `ban` and a bare `NAME` means `NAME:eager`. A tool that is not listed is absent. `--tools`, `js agents new -t` and `/tools session` take the same entries. The stock `defaultagent` and the `js init` scaffold have `kernel` and `toolbox`. The nearest layer's agent directory replaces lower ones whole, so its `agent.yaml` is not merged. See surface.md.
 2. **"Tool entry 'X' in <where> names no tool; ignored."** means the noun names no registered tool. The usual causes are a typo, an MCP entry for a server `MCP_SERVERS` does not hold, or an agent name that does not exist on this run's agent roots. Older builds worded this message `tool selector 'X' matched no tool; ignoring`. `--tools` and the library `tools=` turn an unmatched entry into a hard error.
 3. **A lazy tool is in `tool_discovery`'s catalog, not in `tools=`.** `tool_discovery {"load":"native:fetch"}` adds it from the next model call on. It cannot be called in the response that loaded it. Loaded ids are journaled into `session.jsonl` and restored each turn and on resume.
 4. **Read gate:** `write` (overwrite) and `patch` need an earlier `read` of the file whose hash still matches. For an overwrite, one page anywhere counts. For a patch, every touched line must have been shown, except that an exact `old_string` of at least 24 characters (`EDIT_READ_BYPASS_CHARACTERS`) needs no read. `append` needs no read, and a matching `expected_hash` replaces the read. Reads persist in `<chat>/reads.json`. If the file changed since the read, a displayed diff counts as read. If the diff exceeds the budget, read the listed line spans before retrying a patch. `WRITE_REQUIRE_OVERWRITE` is **off** by default, so `overwrite=true` is not normally needed.
 5. **The hash** is `sha256(raw bytes)[:16]`, printed as `(hash H)`.
 6. **Caps:** a result over `TOOL_RESULT_INLINE_MAX` (51200) is spilled to `<chat>/tool-results/result-<sha16>.txt`. The model gets a 25600-byte head and a notice naming the exact `read` range to continue from. Everything is clipped at `TOOL_RESULT_MAX` (262144); an MCP result past it spills its text the same way. A batch of parallel results shares `PARALLEL_RESULTS_MAX` (200000), and what that cap clips is spilled too. Shell output spills to `<chat>/tool-results/shell-<job>-<hex>-stdout.log`.
 7. **shell `timeout` is a wait window, not a kill.** After `SHELL_WAIT` (120 s) the call returns the output so far and a `[still running after Ns: handle N, …]` line. Then use `action=poll|wait|kill` with `handle`, and don't re-run the command. There is no `SHELL_TIMEOUT`. A finished result ends `[exit N, X.Xs]`; a signal-killed shell shows 128+N. The child gets all of js's environment plus `JS_HOME`/`JS_WORK`; only with `PARANOID_MODE on` is it filtered to `SHELL_ENV_KEEP` plus the names in the `env` parameter, and then an `environment=filtered unset=…` line says what was dropped.
-8. **Toolbox tools are not model tools.** Saves go to `<home>/bin/.shelves/<project-path-hash>/` (the "shelf") unless the project already has `.js/bin/`, or `scope=global` puts them in `<home>/bin/`.
+8. **kernel `run` waits `PYTHON_KERNEL_WAIT` (5 s), or the call's `timeout`.** The cell then goes on; block with `action="wait", timeout=N`. Toolbox tools are **not** model tools: `toolbox action=load` execs them into the kernel, and you call them inside cells. Saves go to `<home>/bin/.shelves/<project-path-hash>/` (the "shelf") unless the project already has `.js/bin/`, or `scope=global` puts them in `<home>/bin/`.
 9. **Skills are discovered from** `defaults/lib/skills/`, then `~/.js/lib/skills/`, then each directory from the repository root down to the cwd (its `.js/lib/skills/`). The nearest layer wins. `.agents/skills` and `.claude/skills` are **not** read. The frontmatter keys js honours are `name`, `description`, `tools`, `disable-model-invocation` and `paths`; others are ignored. A `disable-model-invocation: true` skill is loaded only by the user with `/skill <name>` in the REPL.
 10. **MCP** is configured by one JSON setting, `MCP_SERVERS` (the `mcp` tab of `settings.json`) (`command`/`args`/`env` or `url`/`headers`, and `load`: `lazy` by default, `eager` or `off`). An eager server's tools are on the surface from the first turn; a lazy one's load through `tool_discovery`; an off one is never started. They are named `<server>__<tool>`, with catalog id `mcp:<server>__<tool>`. Every agent with a tool list can load them through `tool_discovery`; its list turns them off with a ban (`mcp:ban`, `<server>:ban`, `<server>__<tool>:ban`, a glob, or `"*:ban"`); see [mcp.md](mcp.md). An invalid `MCP_SERVERS` is dropped silently at run time; only `js --verify` reports it.
 11. **envctx `mode=`** is the `JS_MODE` environment variable verbatim. js sets it to `repl` (`repl.py` `start_repl`) or `headless` (`cli.py` `_run_headless`: `-p`, pipes, `-f`). It is process-global, so subagents of a REPL also say `mode=repl`. `-i`/`--no-shell-history` (or `ENVCTX_HIST=0`) drops the shell history lines.
@@ -84,6 +86,7 @@ tools:
   - patch:eager
   - shell:eager
   - fs_search:eager
+  - kernel:eager
   - toolbox:eager
   - skill:eager
   - task:eager
@@ -132,7 +135,7 @@ Dispatch resolves names case-insensitively, so a model saying `Read` or `Task` s
 
 | File | Holds |
 |---|---|
-| `js/toolkit/core.py` | `Tool` dataclass, `ToolContext` (cwd, jail, read ledger, spill dir), `call_tool` |
+| `js/toolkit/core.py` | `Tool` dataclass, `ToolContext` (cwd, jail, read ledger, spill dir, kernel), `call_tool` |
 | `js/toolkit/registry.py` | `build_default_registry` (suite order), `ToolRegistry` (select, runnable, dispatch, aliases, cloaked-name repair), `TurnToolSurface` (lazy catalog, load, snapshot/restore) |
 | `js/toolkit/policy.py` | the one tool-entry grammar (`parse_entry`, `parse_text`), tags, intrinsic `tag:read_only`, tools.yaml loading, argument bans, `warn_unmatched`, `/tools` table |
 | `js/toolkit/discovery.py` | `tool_discovery` schema, BM25 search, catalog rows |
@@ -148,6 +151,7 @@ Dispatch resolves names case-insensitively, so a model saying `Read` or `Task` s
 | `js/toolkit/terminal.py`, `pi_bash.py`, `pi_files.py` | PTY sessions; Pi tools |
 | `js/toolkit/fetch.py`, `web_search.py`, `browser.py`, `jev.py` | network, browser, judgment tools |
 | `js/tool_binaries.py` | finds the binaries `install.sh` puts in `tools/bin/`; aria2 downloads |
+| `js/toolkit/kernel.py`, `kernel_process.py` | the kernel tool and the `tools.*` calls of its cells; the program it starts |
 | `js/toolkit/toolbox.py`, `toolbox_examples/` | toolbox layers, revisions, save probe, load |
 | `js/skills.py`, `js/toolkit/skill.py`, `js/skill_picker.py` | skill discovery and indexing, `skill` tool, the `/skill` picker |
 | `js/mcp/` (`host.py`, `client.py`, `transports.py`, `redaction.py`), `js/mcp_config.py` | MCP |

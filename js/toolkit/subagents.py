@@ -266,7 +266,7 @@ def kept_system_prompt(session_file: Path, system: str, source: str) -> str:
 
 
 def _child_context(parent: ToolContext, registry: Any, agent: str) -> ToolContext:
-    # A subagent has the parent's per-turn settings, which it keeps while it runs.
+    # A subagent has the parent's per-turn settings, which it keeps while it runs, and a kernel of its own.
     child = ToolContext(cwd=parent.cwd, model=parent.model, **_turn_settings.inherit(parent))
     child.subagent_worker = parent.subagent_worker
     child.tool_registry = registry
@@ -792,9 +792,12 @@ def _waited_on(owner: str) -> bool:
 
 
 def close_child_tools(child_context: ToolContext) -> None:
-    """Close an agent's terminal sessions: a subagent's when its turn ends, a
-    swarm agent's when it ends."""
+    """Close an agent's terminal sessions and its kernel: a subagent's when its
+    turn ends, a swarm agent's when it ends."""
     close_terminal_sessions(child_context)
+    if child_context.kernel is not None:
+        child_context.kernel.end()
+        child_context.kernel = None
 
 
 def _subagent_worker_cap(context: ToolContext) -> int:

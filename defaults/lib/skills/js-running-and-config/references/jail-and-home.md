@@ -21,7 +21,8 @@ jail).
 
 ### What is jailed
 
-- **Under bubblewrap**: every tool that starts a process — `shell`, `terminal`, `pi_bash`, the `rg` of
+- **Under bubblewrap**: every tool that starts a process — `shell`, the
+  Python kernel (and the toolbox on it), `terminal`, `pi_bash`, the `rg` of
   `fs_search`,
   the browsers of `browse` and `browser_probe` (the latter with the GPU:
   `/dev/dri`, and `/sys` read-only),
@@ -60,7 +61,7 @@ jail).
   `/sys`, `/boot` and every other entry of `/` do not exist.
 - `auto`: the model's `MODEL_POLICY` `jail_root`, else `full`. Each command
   reads its context's model, so a subagent follows the model it runs; a
-  terminal session started under another view is replaced.
+  kernel or terminal session started under another view is replaced.
 
 ### Mount layout of each jailed command
 

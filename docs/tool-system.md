@@ -45,7 +45,7 @@ handler.
 5. jev, terminal session and browser probe tools (`jev.py`, `terminal.py`, `browser.py`)
 6. skill and task (`skill.py`, `subagents.py`)
 7. media generation (`generate.py`)
-8. the toolbox (`toolbox.py`)
+8. kernel and toolbox tools (`kernel.py`, `toolbox.py`)
 9. swarm bus tools, and a subagent's `post` and `ask` (`bus_tools.py`)
 
 The registry stores canonical names and resolves model-facing aliases case-insensitively.
@@ -415,7 +415,7 @@ in a message (below), not in the tool list. A server whose `load` is
 `off` is not in the run's configuration at all.
 
 Under `js -C DIR` a stdio server is started inside the jail, through the same
-`jail.wrap` as the shell and terminal processes: the
+`jail.wrap` as the shell, kernel and terminal processes: the
 jail's mounts and socket guard, the turn's `JAIL_BIND`, `JAIL_HIDE`,
 `JAIL_ENV` and root view, the environment a jailed command gets with the
 server's `env` on top, its executable and that file's directory bound back

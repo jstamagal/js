@@ -211,12 +211,12 @@ def test_agents_new_makes_the_agent_in_the_home(project):
 
 
 def test_agents_new_flags_set_the_manifest_and_the_prompt(project):
-    assert entry.main(["agents", "new", "-t", "shell:eager,read:eager", "-m", "some-model",
+    assert entry.main(["agents", "new", "-t", "shell:eager,kernel:eager", "-m", "some-model",
                        "--secondary-model", "small-model", "-r", "high", "--max-tokens", "900",
                        "-p", "Review diffs.", "dan"]) == 0
     agent = paths.global_agents_dir() / "dan"
     spec = persona.load_agent_manifest(agent / "agent.yaml")
-    assert spec.tool_selectors == ("shell:eager", "read:eager")
+    assert spec.tool_selectors == ("shell:eager", "kernel:eager")
     assert (spec.model, spec.secondary_model, spec.reasoning_effort) == ("some-model", "small-model", "high")
     assert spec.max_output_tokens == 900
     assert (agent / "01-prompt.md").read_text() == "Review diffs.\n"
@@ -260,13 +260,13 @@ def test_agents_new_without_tools_keeps_the_scaffold_tools(project):
 
 
 def test_agents_new_json_is_the_whole_order(project):
-    order = {"agent": "dan", "tools": ["*:ban", "shell", "read:lazy"], "model": "some-model", "reasoning": "low",
+    order = {"agent": "dan", "tools": ["*:ban", "shell", "kernel:lazy"], "model": "some-model", "reasoning": "low",
              "sampling": {"temperature": 0.3}, "prompt": "Hello."}
     assert entry.main(["agents", "new", "-j", json.dumps(order)]) == 0
     agent = paths.global_agents_dir() / "dan"
     spec = persona.load_agent_manifest(agent / "agent.yaml")
     chosen = _chosen("dan")
-    assert (chosen.eager, chosen.lazy) == ({"shell"}, {"read"})
+    assert (chosen.eager, chosen.lazy) == ({"shell"}, {"kernel"})
     assert (spec.model, spec.reasoning_effort) == ("some-model", "low")
     assert spec.sampling == {"temperature": 0.3}
     assert (agent / "01-prompt.md").read_text() == "Hello.\n"

@@ -75,7 +75,7 @@ A worker is a fresh conversation of agent `agent_id`:
   the task text (paths, constraints, output shape).
 - It inherits the parent turn's effective configuration (route, settings
   marked to reach subagents, cwd, the `-C` jail), its approvals, and refusal
-  hooks. It gets its own `JS_WORK` and read ledger.
+  hooks. It gets its own `JS_WORK`, read ledger and kernel.
 - Its result is its last answer (after a `send` that arrived when it had
   already answered, the earlier answer comes first). The parent gets
   nothing else unless the worker writes files.

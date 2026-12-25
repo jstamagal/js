@@ -290,9 +290,10 @@ REGISTRY: tuple[SettingSpec, ...] = (
     SettingSpec("SWARM_PROCESSES", "int"),
     # --- acp ---
     SettingSpec("ACP_STEER_TIMEOUT", "int"),
-    # --- shell ---
+    # --- shell and kernel ---
     SettingSpec("SHELL_PROGRAM", "str"),
     SettingSpec("SHELL_WAIT", "int"),
+    SettingSpec("PYTHON_KERNEL_WAIT", "int"),
     # --- jail ---
     SettingSpec("JAIL_BIND", "json"),
     SettingSpec("JAIL_HIDE", "json"),

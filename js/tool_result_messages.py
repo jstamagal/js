@@ -123,26 +123,25 @@ def provider_text(result: Any) -> str:
     return f"{text}\n{media_label(widest, text)}" if files else text
 
 
+def text_and_media(result: Any) -> tuple[str, list[tuple[bytes, str]]]:
+    """A tool result's text, and the media it returned (a native read's image,
+    a tool's image or audio blocks) with their MIME types."""
+    payload = _image_result_payload(result) if isinstance(result, str) else None
+    if isinstance(payload, tuple):
+        text, mime, data = payload
+        return text, [(data, mime)]
+    if isinstance(result, str):
+        return payload or result, []
+    text, parts = _mixed_result_parts(result)
+    return text, [(part.data, part.media_type) for part in parts]
+
+
 def tool_result_record(tool_call_id: str, tool_name: str, result: Any) -> dict:
     """The history record of a completed tool call: its text, and the media
-    it returned (a native read's image, a tool's image or audio blocks) kept
-    in `js.media` and listed under ``media.MEDIA_KEY``. The model gets the
+    it returned, kept in `js.media` and listed under ``media.MEDIA_KEY``. The model gets the
     record through `history_record.history_to_ai_messages`, this turn and every later one."""
     record = {"role": "tool", "tool_call_id": tool_call_id, "name": tool_name}
-    files: list[tuple[bytes, str]] = []
-    if isinstance(result, str):
-        payload = _image_result_payload(result)
-        if payload is None:
-            text = result
-        elif isinstance(payload, str):
-            text = payload
-        else:
-            text, mime, data = payload
-            files.append((data, mime))
-    else:
-        text, parts = _mixed_result_parts(result)
-        files.extend((part.data, part.media_type) for part in parts)
-    record["content"] = text
+    record["content"], files = text_and_media(result)
     if files:
         record[media.MEDIA_KEY] = [media.store(data, mime) for data, mime in files]
     return record

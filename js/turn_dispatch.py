@@ -70,8 +70,8 @@ def reconcile_read_delivery(
 
 def cell_call_observer(telemetry: Telemetry, trace: bool,
                         context: ToolContext | None) -> Callable[..., None]:
-    """Trace and log a tool call made by code while this call runs, the way a
-    direct call is traced and logged."""
+    """Trace and log a tool call a kernel cell makes while this call runs,
+    the way a direct call is traced and logged."""
 
     def observe(name: str, args: dict, result: Any, seconds: float, failure: str | None,
                 refused: bool = False) -> None:

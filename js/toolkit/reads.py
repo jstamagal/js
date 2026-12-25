@@ -28,7 +28,8 @@ if TYPE_CHECKING:
 # recorded per call, so the runtime can narrow one call's coverage after it
 # clips that call's result.
 CALL_ID: contextvars.ContextVar[str | None] = contextvars.ContextVar("js_tool_call_id", default=None)
-# False while the running call's result goes to code rather than to the model's history.
+# False while the running call's result goes to code (a kernel cell) rather
+# than to the model's history.
 FOR_MODEL: contextvars.ContextVar[bool] = contextvars.ContextVar("js_tool_call_for_model", default=True)
 _anonymous_calls = itertools.count()
 

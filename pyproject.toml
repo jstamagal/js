@@ -26,6 +26,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+kernel = [
+    "ipython>=9.0; sys_platform != 'android'",
+]
 vision = [
     "Pillow>=10.0; sys_platform != 'android'",
 ]
@@ -34,7 +37,7 @@ browser = [
     "playwright>=1.66.0; sys_platform != 'android'",
 ]
 test = [
-    "js[vision,browser]",
+    "js[kernel,vision,browser]",
     "pytest>=9.0",
     "pytest-xdist>=3.9.0",
 ]

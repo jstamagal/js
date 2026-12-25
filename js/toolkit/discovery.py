@@ -103,6 +103,7 @@ def told_definitions(messages: Iterable[dict]) -> dict[str, dict]:
 _NATIVE_INTENTS = {
     "fetch": "download url http web",
     "terminal_snapshot": "screenshot image screen capture",
+    "kernel": "jupyter notebook python ipython",
     "patch": "edit file modify replace patch",
     "write": "write file create save overwrite",
     "fs_search": "find files filename glob search directory",

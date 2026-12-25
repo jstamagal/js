@@ -91,7 +91,7 @@ Notes that matter:
   order given; one ending in `-env` is left out with the `*-env.md` files.
 - `read_only: true` is what makes the stock `look` unable to change anything:
   `shell` runs in a read-only sandbox with no network, `fetch` and `browse`
-  refuse what would write, and `patch`, `write`, `task` and MCP are left out.
+  refuse what would write, and `kernel`, `patch`, `write`, `task` and MCP are left out.
 - No agent is a tool: an entry like `look:eager` "matches no tool". Another
   agent reaches an agent with `task`, and only the agents under
   `subagents/` (`task` with `agent_id` `look` runs `subagents/look`).

@@ -248,7 +248,7 @@ Later entries win, compared case-insensitively. `X-JS-Scrub` (`paranoid.SCRUB_HE
 - key prompts without echo;
 - `/set` shows `<set>` for secrets;
 - `js auth list --json` nulls keys (a key link still shows as the link);
-- shell commands get only `SHELL_ENV_KEEP` and their `env` names, and under `-C` terminal sessions only `SHELL_ENV_KEEP` (with `off` they all get js's whole environment).
+- shell commands get only `SHELL_ENV_KEEP` and their `env` names, and under `-C` the kernel and terminal sessions only `SHELL_ENV_KEEP` (with `off` they all get js's whole environment).
 
 Framing headers (`content-type`, `content-length`, `transfer-encoding`,
 `host`) in a configured set are dropped. The SDK's auth header from the

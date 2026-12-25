@@ -224,7 +224,7 @@ and a subagent it starts through `task` runs within the
 same tools. An entry other than a tag that matches no tool ends the agent at
 start with an `error` event. A recruit and a `restart` keep the list. Left
 out or `null`, the agent's own chain is its surface. A list does not contain
-a tool that runs arbitrary code: `shell` on it can do
+a tool that runs arbitrary code: `shell`, `kernel` or `toolbox` on it can do
 what any program can.
 
 `"jail": DIR` puts the run in the jail `js -C DIR` makes: every runner
