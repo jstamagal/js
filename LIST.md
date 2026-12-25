@@ -15,7 +15,6 @@ The only list. One line is one job, and the line goes when the job has landed.
 - **js in the browser:** `js web`, for your own machine or the home network, without a login. `l-web`
 - **Kernel:** the Python session agents work in, taken out and written new. It shows the model pictures. `l-kernel`
 - **Esc and Ctrl-C:** exactly as in Claude Code. `l-esc`
-- **How js ends:** a closed terminal or a kill loses no message and leaves nothing running. `l-dying`
 - **Settings files:** one typing mistake costs that one entry, not the whole file. `l-settings`
 - **Keys:** a key only goes to the server it was given for, whichever file names it. `l-route`
 - **`/fset`:** one format for each kind of line, such as every error, not one for each sentence. `l-shapes`
@@ -29,7 +28,6 @@ The only list. One line is one job, and the line goes when the job has landed.
 
 ## Waiting for the owner's word
 
-- **Bars and terminal title.** The bars at the top and bottom are louder than the rest of the screen, and js gives the terminal no title. Pictures of three quieter designs are being made on `l-bars`. Example for the title: three open tabs would read "Fix the login", "Release notes" and "Slow tests" instead of all looking the same. **Which picture, and the title: yes or no?**
 - **Toolbox.** Agents can save a Python function they wrote and use it again in a later chat. js puts one example in, and nothing ever leaves. Example: an agent saves `parse_log` in May, nobody uses it again, and it is still offered in December. **Should it start empty, and should a tool that nobody uses drop out, after how many days?**
 - **js and its window apart.** Today the agent and the window you type in are one program, so closing or restarting the window stops the work. Apart, a window would only show the work, also from another computer. Example: the connection drops during a long job; you connect again and it is still running. A plan comes first. **When you close the window, does the work go on, or does it ask?**
 - **One kind of agent.** Subagents and swarm agents are started, listed and stopped in different ways. The plan, after the second version of Codex's subagents, is one kind with a name that stays reachable when it has finished. Example: you write to a reviewer that ended an hour ago, and it goes on where it was. **Is the plan right, and does it come before or after the split above?**
