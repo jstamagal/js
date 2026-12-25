@@ -51,12 +51,14 @@ neither it is an error. Direct
 providers use their default endpoint and official SDK env vars (`OPENAI_API_KEY`,
 `ANTHROPIC_API_KEY`, `DEEPSEEK_API_KEY`, `OPENROUTER_API_KEY`, etc.).
 
-A key goes to the server it was given for and to no other. An `API_KEY` is for
-the `PROVIDER`, `BASE_URL` or `MODEL` set beside it, else for the server in use
-where it is set: the one named by the files below it, or, for `/set API_KEY`,
-the one the chat is on. `--extra API_KEY=x` beside `-m` is for that model.
-Naming another server leaves it behind, whether a project file, a nearer
-`.env`, `JS_BASE_URL`, `-u`, `-m`, `/set` or `/model` does it. `/save` writes a
+With no `PROVIDER` and no `BASE_URL` set, an `API_KEY` (also `JS_API_KEY` or
+`--extra API_KEY=x`) goes along with the model, whichever `-m`, `JS_MODEL`,
+agent.yaml, a role or `/model` names, in place of that login's key. With one of
+them set, a key goes to the server it was given for and to no other: the
+`PROVIDER` or `BASE_URL` set beside it or in the files below it, or, for
+`/set API_KEY`, the one the chat is on. Naming another server leaves it behind,
+whether a project file, a nearer `.env`, `JS_BASE_URL`, `-u`, `-m`, `/set` or
+`/model` does it. `/save` writes a
 typed key alone: save the server it is for with it. A saved login's key and
 headers go to that login's server only, whatever the path, and `OPENAI_API_KEY` and its like to
 their provider's own. At any other address js sends `ENDPOINT_DEFAULT_KEY`.

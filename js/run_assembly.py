@@ -201,14 +201,11 @@ def as_agent(cfg: Any, agent: str) -> Any:
 def route(cfg: Any, model: str | None, source: str = routing.MODEL_FLAG) -> Any:
     """``cfg`` on the model this run names (-m, a task's or an agent's model).
     The id ``cfg`` was given as its endpoint's own is not read as
-    `provider/model` when it is named again. A key the command line names on
-    its own is for the model it names."""
+    `provider/model` when it is named again."""
     if model is None:
         return cfg
-    ask = routing.Ask(source, model=model, whole=model == cfg.model and routing.whole_model(cfg))
-    if source == routing.MODEL_FLAG:
-        cfg = cfg.changed(asks=routing.flag_key_for(routing.asks_of(cfg), ask, fetch=True))
-    return config.asked(cfg, ask)
+    return config.asked(cfg, routing.Ask(source, model=model,
+                                         whole=model == cfg.model and routing.whole_model(cfg)))
 
 
 def start_route(cfg: Any, prompt_spec: P.PromptSpec, resumed: Resume, *, config_pins: bool,

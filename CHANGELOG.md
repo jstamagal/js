@@ -6,10 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-- **A key goes only to the server it was given for.**
+- **A key for a server you set goes to no other.** With no `PROVIDER` and no `BASE_URL` set, an `API_KEY` or `JS_API_KEY` still goes along with whichever model you name.
   - A project whose settings or `.env` name another provider or address than your home gets that one, with its own key. Before, js could go on to the home's provider, or send one server's key to the other.
   - `-u URL`, `/set BASE_URL` and a changed address do not get a login's key, unless the address is on that login's own server, nor an `API_KEY` meant for another one. `JS_API_KEY=x js -u URL` still sends `x` there.
-  - `JS_API_KEY` in the shell is for the model your settings or `JS_MODEL` name. For a model given with `-m`, or a subagent on another login, that login's key is used; `--extra API_KEY=x` beside `-m` still goes with it.
   - A redirect to another server takes no key and none of the login's headers along.
   - js generate and js web keep to the same.
 

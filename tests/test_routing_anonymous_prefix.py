@@ -110,12 +110,10 @@ def test_startup_key_scope(monkeypatch, tmp_path, model_source, key_source, endp
     if model_source == "flag":
         cfg = run_assembly.route(cfg, target)
 
-    # A key goes with the model its own layer names, or a layer below it.
-    expected = {("env", "env"): "environment-key",
-                **dict.fromkeys((("extra", "env"), ("extra", "extra"), ("extra", "flag")), "extra-key")}
+    expected = {"jsrc": "generic-jsrc-key", "env": "environment-key", "extra": "extra-key"}
     assert (cfg.provider_id, cfg.model, cfg.provider_base_url) == (
         "openai", "gpt-5", LOGIN.provider_base_url)
-    assert cfg.provider_api_key == expected.get((key_source, model_source), "saved-key")
+    assert cfg.provider_api_key == (expected[key_source] if endpoint == "unpinned" else "saved-key")
 
 @pytest.mark.parametrize("base_url", ["https://proxy-a.test/v1", "https://proxy-b.test/v1"])
 def test_explicit_proxy_uses_generic_key_for_model_changes(monkeypatch, tmp_path, base_url):
@@ -134,14 +132,14 @@ def test_explicit_proxy_uses_generic_key_for_model_changes(monkeypatch, tmp_path
 
 
 @pytest.mark.parametrize("saved_target", [False, True])
-def test_a_key_beside_the_model_flag_goes_with_it_at_the_turn_boundary(monkeypatch, tmp_path, saved_target):
+def test_cli_model_flag_preserves_the_generic_key_at_the_turn_boundary(monkeypatch, tmp_path, saved_target):
     monkeypatch.chdir(tmp_path)
     if saved_target:
         save_login(LOGIN)
     save_login(Login(provider_id="anthropic", sdk_provider_id="anthropic",
                      provider_base_url="https://anthropic.test", provider_api_key="saved-anthropic"))
     monkeypatch.setenv("JS_MODEL", "anthropic/claude-default")
-    monkeypatch.setenv("JS_API_KEY", "environment-key")
+    monkeypatch.setenv("JS_API_KEY", "per-run-key")
     sent = []
 
     def capture_turn(cfg, system, messages, telemetry, **kwargs):
@@ -149,7 +147,7 @@ def test_a_key_beside_the_model_flag_goes_with_it_at_the_turn_boundary(monkeypat
         messages.append({"role": "assistant", "content": "ok"})
 
     monkeypatch.setattr(cli.runtime, "run_turn_async", turn_stub(capture_turn))
-    assert js(monkeypatch, "-m", "openai/gpt-5", "--extra", "API_KEY=per-run-key", "-p", "hi", "--no-save") == 0
+    assert js(monkeypatch, "-m", "openai/gpt-5", "-p", "hi", "--no-save") == 0
     assert sent == [("openai", "per-run-key")]
 
 def test_provider_environment_key_does_not_follow_model_switch(monkeypatch, tmp_path):
@@ -165,7 +163,7 @@ def test_provider_environment_key_does_not_follow_model_switch(monkeypatch, tmp_
 
 
 @pytest.mark.parametrize("generic", [False, True])
-def test_an_agents_model_leaves_the_environments_key_behind(monkeypatch, tmp_path, generic):
+def test_agent_model_switch_uses_only_a_generic_override(monkeypatch, tmp_path, generic):
     from js import persona
 
     save_login(LOGIN)
@@ -182,7 +180,27 @@ def test_an_agents_model_leaves_the_environments_key_behind(monkeypatch, tmp_pat
     selected = asked(cfg, persona.agent_ask(cfg, spec, None, config_pins=False))
 
     assert (selected.provider_id, selected.model, selected.provider_api_key) == (
-        "openai", "gpt-5", "saved-key")
+        "openai", "gpt-5", "generic-key" if generic else "saved-key")
+
+
+@pytest.mark.parametrize("generic", [False, True])
+def test_repl_model_switch_uses_only_a_generic_override(monkeypatch, tmp_path, generic):
+    from js import persona, repl, repl_model_commands
+
+    save_login(LOGIN)
+    save_login(Login(provider_id="anthropic", sdk_provider_id="anthropic",
+                     provider_base_url="https://anthropic.test", provider_api_key="saved-anthropic"))
+    if generic:
+        monkeypatch.setenv("JS_API_KEY", "generic-key")
+    monkeypatch.setenv("JS_MODEL", "anthropic/claude-default")
+    cfg = from_env(save_session=False, cwd=tmp_path)
+    state = repl.live_state(cfg, persona.PromptSpec(system="", tool_selectors=()), messages=[])
+
+    repl_model_commands._cmd_model("openai/gpt-5", state, cfg)
+
+    selected = state.config_for_turn(cfg)
+    assert (selected.provider_id, selected.model, selected.provider_api_key) == (
+        "openai", "gpt-5", "generic-key" if generic else "saved-key")
 
 
 def test_repl_prefixed_model_change_keeps_configured_proxy_credentials(monkeypatch, tmp_path):
@@ -202,6 +220,24 @@ def test_repl_prefixed_model_change_keeps_configured_proxy_credentials(monkeypat
     selected = state.config_for_turn(cfg)
     assert (selected.provider_id, selected.model, selected.provider_base_url, selected.provider_api_key) == (
         "cliproxyapi", "model-two", "https://chosen-proxy.test/v1", "generic-key")
+
+
+@pytest.mark.parametrize("live_endpoint", [False, True])
+def test_set_key_after_route_selection(monkeypatch, tmp_path, live_endpoint):
+    from js import persona, repl, repl_model_commands, repl_settings_commands
+
+    save_login(LOGIN)
+    save_login(Login(provider_id="anthropic", sdk_provider_id="anthropic",
+                     provider_base_url="https://anthropic.test", provider_api_key="saved-anthropic"))
+    monkeypatch.setenv("JS_MODEL", "anthropic/claude-default")
+    cfg = from_env(save_session=False, cwd=tmp_path)
+    state = repl.live_state(cfg, persona.PromptSpec(system="", tool_selectors=()), messages=[])
+    if live_endpoint:
+        repl_settings_commands.cmd_set("BASE_URL https://proxy.test", state, cfg)
+    repl_settings_commands.cmd_set("API_KEY synthetic-client-key", state, cfg)
+    assert state.config_for_turn(cfg).provider_api_key == "synthetic-client-key"
+    repl_model_commands._cmd_model("openai/gpt-5", state, cfg)
+    assert state.config_for_turn(cfg).provider_api_key == ("saved-key" if live_endpoint else "synthetic-client-key")
 
 
 @pytest.mark.parametrize("switch_provider", [False, True])

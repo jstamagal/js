@@ -101,7 +101,9 @@ class Ask:
     with another provider's name goes to it whole. ``here``: the same without
     a pin, for a model named while a route is in use; ``strict``: not even
     with one. ``apart``: a request that is not the chat's (`js generate`): read
-    from where the asks lead but for the models they name.
+    from where the asks lead but for the models they name. ``beside``: a
+    request beside the chat's own (a role's, the compaction summary's), which
+    gets the login's key, not the general one (`_Point.general`).
     ``key_at`` is the address ``api_key`` was given for (`key_kept`): the asks
     before this one can lead elsewhere once a role, a file or a /set changes.
     ``stand_in`` is the key for a URL named without one (ENDPOINT_DEFAULT_KEY).
@@ -124,6 +126,7 @@ class Ask:
     here: bool = False
     strict: bool = False
     apart: bool = False
+    beside: bool = False
     stand_in: str | None = None
     roles: Mapping[str, Any] | None = None
     role: str | None = None
@@ -237,7 +240,11 @@ class _Point:
     PROVIDER setting chose the provider. ``keys`` holds each key asked for, and
     who asked, under the address it was asked for at; one asked for nowhere
     is the first address's. ``own`` is where the asks lead but for the models
-    they name: a default model that changes does not move it."""
+    they name: a default model that changes does not move it. ``server`` is
+    the address the last PROVIDER or BASE_URL set led to. ``follows``: nobody
+    set PROVIDER or BASE_URL (`sets_server`), so that a key is general and goes
+    along with each model named: ``general``, None once the picker has chosen a
+    provider. ``keys`` then holds the one in use alone."""
 
     model: str = ""
     provider_id: str | None = None
@@ -251,6 +258,9 @@ class _Point:
     pick: model_roles.Pick | None = None
     short: str | None = None
     own: _Point | None = None
+    server: _Address | None = None
+    follows: bool = False
+    general: tuple[str, str] | None = None
 
     @property
     def address(self) -> _Address:
@@ -279,7 +289,8 @@ def _claimed(at: _Point) -> _Point:
 
 def _moved(at: _Point, provider_id: str | None, base_url: str | None = None) -> _Point:
     """``at`` at another address: the key and headers stay behind."""
-    return _claimed(changed(at, provider_id=provider_id, base_url=base_url, headers={}, short=None))
+    at = changed(at, provider_id=provider_id, base_url=base_url, headers={}, short=None)
+    return changed(at, keys={}) if at.follows else _claimed(at)
 
 
 def _elsewhere(provider_id: str | None, base_url: str, env: Mapping[str, str]) -> str | None:
@@ -307,7 +318,8 @@ def _step(at: _Point, ask: Ask, lookup: _Lookup) -> _Point:
     provider here and has not failed."""
     env = lookup.env
     if ask.apart:
-        at = changed(at.own, keys=at.keys, roles=at.roles, own=at.own)
+        keys = {at.own.address: at.general} if at.general else {} if at.follows else at.keys
+        at = changed(at.own, keys=keys, general=at.general, roles=at.roles, own=at.own)
     if ask.roles is not None:
         at = changed(at, roles=ask.roles)
     role = ask.role or (None if ask.whole else model_roles.role_name(ask.model, at.roles))
@@ -336,7 +348,7 @@ def _step(at: _Point, ask: Ask, lookup: _Lookup) -> _Point:
     for entry, asked in ways:
         why = model_roles.why_failed(role, entry)
         # A key asked for with a role is its first entry's here, also once that has failed.
-        if why is None or _NOWHERE in begin.keys:
+        if why is None or _NOWHERE in begin.keys and not begin.follows:
             to, missing = _entry(at if asked.role else begin, asked, login, lookup)
             if to is not None and why is None:
                 if lead and entry != lead and providers.qualified_model_id(to.provider_id, to.model) == lead:
@@ -421,12 +433,12 @@ def _on_found(at: _Point, ask: Ask, found: Found, env: Mapping[str, str]) -> _Po
         if place.provider_id != found.provider_id:
             place = _moved(place, found.provider_id, place.base_url)
     if place is not None:
-        place = changed(place, model=found.model, keys=at.keys, roles=at.roles, own=at.own)
+        place = changed(place, model=found.model, keys=at.keys, roles=at.roles, own=at.own, server=at.server)
     elif not _routed(found.provider_id, env):
         return None
     else:
         model = providers.qualified_model_id(found.provider_id, found.model)
-        place = _named(_moved(at, None), Ask(ask.source, model=model, strict=True), env)
+        place = _named(_moved(at, None), Ask(ask.source, model=model, strict=True, beside=ask.beside), env)
     return _claimed(changed(place, short=model_roles.short_name(ask.model)))
 
 
@@ -493,9 +505,10 @@ def _first_login(models: Sequence[str], env: Mapping[str, str]) -> str | None:
 
 def _placed(at: _Point, ask: Ask, env: Mapping[str, str]) -> _Point:
     """``at`` at the provider and URL ``ask`` names, with its key and headers.
-    A key that comes with a model alone waits at _NOWHERE for the address the
-    model leads to; one for a model whose provider lacked a login is that
-    provider's, and takes the route there."""
+    A key in the settings is for the server they set by PROVIDER or BASE_URL,
+    whatever their model; where they set none, one that comes with a model
+    waits at _NOWHERE for the address the model leads to. One for a model whose
+    provider lacked a login is that provider's, and takes the route there."""
     if ask.stand_in:
         at = changed(at, stand_in=ask.stand_in)
     provider_id = providers.normalize_provider_id(ask.provider_id) or at.provider_id
@@ -505,15 +518,21 @@ def _placed(at: _Point, ask: Ask, env: Mapping[str, str]) -> _Point:
     if ask.provider_id:
         named, bare = providers.parse_model_prefix(at.model)
         at = changed(at, model=bare if named == provider_id else at.model, unlogged=None, pinned=at.pinned or ask.pins)
+    if sets_server(ask):
+        at = changed(at, server=at.address)
     if ask.api_key:
-        waits = ask.model and not (ask.provider_id or ask.base_url)
-        address = ask.key_at or (_NOWHERE if waits else at.address)
-        if at.unlogged and not ask.model and address in (_NOWHERE, (at.unlogged, None)):
+        address = at.address
+        if not at.follows:
+            if ask.source in (CONFIG, ENV, FLAG) and not ask.apart:
+                address = at.server or (_NOWHERE if ask.model else address)
+            address = ask.key_at or address
+        if at.unlogged and not at.follows and not ask.model and address in (_NOWHERE, (at.unlogged, None)):
             at = changed(_moved(at, at.unlogged), model=providers.parse_model_prefix(at.model)[1], unlogged=None)
             address = at.address
         keys = dict(at.keys)
         keys.pop(address, None)
-        at = changed(at, keys=keys | {address: (ask.api_key, ask.source)})
+        key = ask.api_key, ask.source
+        at = changed(at, keys=keys | {address: key}, general=key if at.follows and at.own.address == _NOWHERE else None)
     return changed(at, headers=dict(ask.headers)) if ask.headers else at
 
 
@@ -528,10 +547,13 @@ def _named(at: _Point, ask: Ask, env: Mapping[str, str]) -> _Point:
     if named is not None and named == at.provider_id:
         at = changed(at, model=bare)
     elif named is not None:
-        if (_saved_login(named) is not None or (named, None) in at.keys
+        general = None if ask.beside else at.general
+        if (_saved_login(named) is not None or general or (named, None) in at.keys
                 or (_NOWHERE in at.keys and not (at.pinned or at.base_url))
                 or ((ask.strict or not at.pinned) and has_prefix_env_key(providers.get_provider(named), env))):
             at = changed(_moved(at, named), model=bare)
+            if general:
+                at = changed(at, keys={at.address: general})
         elif ask.strict or not (at.pinned or ask.here) or not (at.provider_id or at.base_url):
             at = changed(at, unlogged=named)
     return _claimed(at)
@@ -541,9 +563,11 @@ def resolve(asks: Iterable[Ask], env: Mapping[str, str] | None = None, *, fetch:
     """The route ``asks`` lead to, read in order, each from where the ones
     before it lead.
 
-    - A key is for the address in use once its ask is read, and goes to no
-      other; back at that address, it counts again. One asked for before any
-      address is the first one's.
+    - With no PROVIDER and no BASE_URL set, a key is general: it goes along
+      with each model named, in place of its login's.
+    - With one of them set, a key is for the address in use once its ask is
+      read, and goes to no other; back at that address, it counts again. One
+      asked for before any address is the first one's.
     - A `provider/model` id moves to that provider when it has a login, when
       a key was asked for it, or, with no PROVIDER set, when its own
       environment key may route it. Otherwise, with PROVIDER set, it goes
@@ -565,16 +589,37 @@ def resolve(asks: Iterable[Ask], env: Mapping[str, str] | None = None, *, fetch:
                       unread=lookup.unread, asks=asks)
 
 
-def _fold(asks: Sequence[Ask], lookup: _Lookup) -> tuple[_Point, dict[str, str]]:
-    """Where ``asks`` lead to, and which `Ask.source` decided each of FIELDS."""
-    at = _Point(own=_Point())
+def sets_server(ask: Ask) -> bool:
+    """Whether ``ask`` is the PROVIDER or BASE_URL setting's."""
+    return bool(ask.provider_id or ask.base_url) and ask.source not in (RESUME, PICK) and not ask.apart
+
+
+def _merged(asks: Sequence[Ask]) -> tuple[Ask, ...]:
+    """``asks`` with those of the settings as one: the last model, and the last key."""
+    given, rest = of_settings(asks)
+    key = next((ask.api_key for ask in reversed(given) if ask.api_key), None)
+    return (changed(settings_model(given), api_key=key, roles=given[0].roles, stand_in=given[0].stand_in), *rest)
+
+
+def _fold(asks: Sequence[Ask], lookup: _Lookup, *, follows: bool = True) -> tuple[_Point, dict[str, str]]:
+    """Where ``asks`` lead to, and which `Ask.source` decided each of FIELDS.
+    ``follows`` False reads each key as one for the address it was asked for at."""
+    if follows := follows and not any(map(sets_server, of_settings(asks)[0])):
+        asks = _merged(asks)
+        if asks[-1].apart:  # what the picker chose is the chat's own
+            asks = [ask for ask in asks if ask.source != PICK]
+    at = _Point(own=_Point(), follows=follows)
     sources: dict[str, str] = {}
     last = max((index for index, ask in enumerate(asks) if ask.model), default=0)
     for index, ask in enumerate(asks):
         lookup.last = index == last
+        if sets_server(ask):
+            at = changed(at, follows=False, general=None)
         # A stamp says where the chat was, as a model id would.
         if (ask.provider_id or ask.base_url or ask.headers or ask.stand_in) and ask.source != RESUME and not ask.apart:
             at = changed(at, own=_named(at.own, changed(ask, model=None, api_key=None), lookup.env))
+            if at.own.address != _NOWHERE:
+                at = changed(at, general=None)
         before, at = at, _step(at, ask, lookup)
         if at.address != _NOWHERE and _NOWHERE in at.keys:  # the model it came with is nowhere here
             at = changed(at, keys={address: key for address, key in at.keys.items() if address != _NOWHERE})
@@ -596,20 +641,8 @@ def key_kept(asks: Sequence[Ask], roles: Mapping[str, Any], *, fetch: bool = Fal
     marked = [*asks[:-1], changed(asks[-1], api_key=mark), Ask(CONFIG, model=None if any(
         ask.model for ask in asks) else model_roles.DEFAULT)]
     marked[0] = changed(marked[0], roles=roles)
-    keys = _fold(marked, _Lookup(os.environ, fetch))[0].keys
+    keys = _fold(marked, _Lookup(os.environ, fetch), follows=False)[0].keys
     return changed(asks[-1], key_at=next((at for at, (key, _) in keys.items() if key == mark and at != _NOWHERE), None))
-
-
-def flag_key_for(asks: Sequence[Ask], model: Ask, *, fetch: bool = False) -> tuple[Ask, ...]:
-    """``asks`` with the key a flag names on its own given to the server
-    ``model``, the run's -m, leads to. ``fetch`` as in `resolve`."""
-    lone = next((ask for ask in asks if ask.source == FLAG and ask.api_key
-                 and not (ask.model or ask.provider_id or ask.base_url)), None)
-    if lone is None:
-        return tuple(asks)
-    rest = [changed(ask, api_key=None) if ask is lone else ask for ask in asks]
-    given = key_kept((*rest, changed(model, api_key=lone.api_key)), asks[0].roles or {}, fetch=fetch)
-    return tuple(changed(ask, key_at=given.key_at) if ask is lone else ask for ask in asks)
 
 
 def _filled(at: _Point, env: Mapping[str, str]) -> tuple[str | None, str | None, dict[str, str]]:

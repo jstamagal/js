@@ -247,10 +247,7 @@ def reload_route(state: ReplState, cfg: Config, keys: Iterable[str], asks: Itera
     new MODEL or PROVIDER, with the URL it goes with, comes over what was
     chosen since the start, but for a PROVIDER the settings' own MODEL leaves."""
     given = configured_asks(asks, state.settings, explicit_endpoint=state.explicit_endpoint)
-    rest = routing.of_settings(state.loaded(cfg))[1]
-    if rest and rest[0].source == routing.MODEL_FLAG:
-        given = routing.flag_key_for(given, rest[0])
-    state.asked = (*given, *rest)
+    state.asked = (*given, *routing.of_settings(state.loaded(cfg))[1])
     changed = {name: value for key, name in routing.FIELDS.items() if key in keys
                if (value := state.settings.get(key) or None) or name != "model"}
     if not changed:

@@ -220,8 +220,9 @@ js --preset deep -p "…"
   `CONTEXT7_API_KEY`. `JS_<KEY>` wins.
 - `JS_BASE_URL` written in the `-u` form (`openai+http://model@host/v1`)
   sets MODEL, PROVIDER and BASE_URL together, and API_KEY when it has a key.
-- `API_KEY` is for the server its own file names, else for the one the layers
-  below name. A project that sets another `PROVIDER` or `BASE_URL` does not get
+- `API_KEY` goes along with any model named while no layer sets `PROVIDER` or
+  `BASE_URL`. With one set it is for the server its own file names, else for
+  the one the layers below name: a project that sets another one does not get
   the home's key.
 - `.env` (`js/dotenv.py`): `./.env`, then each parent up to `/` (when
   `DOTENV_WALK_UP` is on), then `<home>/etc/auth/.env`. Fill-only: the real

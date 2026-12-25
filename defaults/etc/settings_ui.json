@@ -299,7 +299,7 @@
       "label": "API Key",
       "help": "For Default Provider or Server Address. Empty uses the saved login's key.",
       "example": "sk-or-...",
-      "details": "The key for Default Provider or Server Address, or with neither set for the provider the model beside it names. It goes to no other server: a project that names another one needs its own key. Empty uses the key saved by js --login, then the provider's own variable, such as DEEPSEEK_API_KEY. Get one from your provider's account page; it is always shown masked.",
+      "details": "The key for Default Provider or Server Address: it goes to no other server, and a project that names another one needs its own key. With neither set, it goes to whichever provider the model's prefix names. Empty uses the key saved by js --login, then the provider's own variable, such as DEEPSEEK_API_KEY. Get one from your provider's account page; it is always shown masked.",
       "when": "new_agents"
     },
     "EXTRA_HEADERS": {
