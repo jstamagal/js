@@ -666,11 +666,12 @@ def interrupted_workers(owner: str, target: TaskJob | Worker | None = None) -> l
     return [worker for worker in nodes if worker.state == "interrupted"]
 
 
-def forget(owner: str) -> None:
-    """Send no completion note for ``owner``'s jobs: the conversation that
-    started them is gone."""
+def forget(owner: str, ids: set[str] | None = None) -> None:
+    """Send no completion note for ``owner``'s jobs, those named in ``ids``
+    when given: the conversation that started them is gone."""
     for job in jobs(owner):
-        job.noted = True
+        if ids is None or job.id in ids:
+            job.noted = True
 
 
 def _save(job: TaskJob, text: str) -> None:
