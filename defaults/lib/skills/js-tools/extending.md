@@ -45,13 +45,13 @@ from .core import Tool, ToolContext
 from .descriptions import load_description, load_parameter_description
 
 
-def line_count(file_path: str, context: ToolContext | None = None) -> str:
+def line_count(path: str, context: ToolContext | None = None) -> str:
     assert context is not None
-    path = context.resolve_path(file_path)
-    if not path.is_file():
-        return f"ERROR: no such file: {path}"
-    with path.open("rb") as handle:
-        return f"{sum(1 for _ in handle)} lines in {path}"
+    target = context.resolve_path(path)
+    if not target.is_file():
+        return f"ERROR: no such file: {target}"
+    with target.open("rb") as handle:
+        return f"{sum(1 for _ in handle)} lines in {target}"
 
 
 def tools() -> tuple[Tool, ...]:
@@ -60,9 +60,9 @@ def tools() -> tuple[Tool, ...]:
             "line_count",
             load_description("line_count"),
             line_count,
-            {"file_path": {"type": "string",
-                           "description": load_parameter_description("line_count", "file_path")}},
-            required=("file_path",),
+            {"path": {"type": "string",
+                      "description": load_parameter_description("line_count", "path")}},
+            required=("path",),
             read_only=True,
         ),
     )
@@ -74,7 +74,7 @@ Count the lines in one file and return the number.
 
 <!--parameters-->
 
-### file_path
+### path
 
 Absolute or cwd-relative path to the file.
 ```
@@ -104,13 +104,13 @@ In `registry.py`, add `line_count` to the imports and put `line_count.tools()` i
 |---|---|
 | Argument repair: bad JSON, stringified numbers and booleans, wrong names | `js/tool_args.py`; `Tool.prepare_args` |
 | Schema coercion and validation errors | `js/tool_args.py`, called by `js/tool_calls.py` |
-| Dispatch, parallel groups, hooks, caps, read coverage after a cap | `js/turn_dispatch.py`, `js/runtime.py` |
+| Dispatch, parallel groups, hooks, caps | `js/turn_dispatch.py`, `js/runtime.py` |
 | Result caps and spill | `js/result_caps.py`, `js/toolkit/results.py` |
 | Error classification and retry hints | `js/tool_errors.py`, `js/tool_result_messages.py` |
 | Screen display of calls and results | `js/tool_display.py`, `js/toolkit/tool_screen.py`, `Presentation` |
 | Tool statistics | `js/toolstats.py` |
 
-**Parallelism.** Within one model response, consecutive calls whose tool is `read_only` (or whose `read_only_when(args)` is true) run together on a thread pool of up to `PARALLEL_TOOLS_MAX` (8). Every other call runs alone, after the calls before it have finished. `read, read, patch, read` runs as `[read, read]`, `[patch]`, `[read]`. Subagent fan-outs from `task` are started separately and run concurrently (see the js-runtime-loop skill).
+**Parallelism.** Within one model response, consecutive calls whose tool is `read_only` (or whose `read_only_when(args)` is true) run together on a thread pool of up to `PARALLEL_TOOLS_MAX` (8). Every other call runs alone, after the calls before it have finished. `read, read, edit, read` runs as `[read, read]`, `[edit]`, `[read]`. Subagent fan-outs from `task` are started separately and run concurrently (see the js-runtime-loop skill).
 
 ## A tool without changing js
 

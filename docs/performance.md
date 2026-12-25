@@ -31,7 +31,7 @@ for the plain-text screen log js wrote when this was measured):
 | `read`, 40 lines | 0.10 ms | 0.10 ms | 27.0 ms | 1.9 ms |
 | `read`, 3000 lines | 1.2 ms | 1.2 ms | 1230 ms | 58 ms |
 | `write` | 0.3 ms | 0.4 ms | 19.4 ms | 3.0 ms |
-| `patch` | 3.1 ms | 3.2 ms | 42.3 ms | 9.9 ms |
+| `patch` (now `edit`) | 3.1 ms | 3.2 ms | 42.3 ms | 9.9 ms |
 | `fs_search`, file names | 4.0 ms | 4.5 ms | 36.4 ms | 7.9 ms |
 | `fs_search`, content | 4.9 ms | 5.2 ms | 60.8 ms | 12.9 ms |
 | `shell`, `true` | 11.2 ms | 1.9 ms | 15.1 ms | 3.0 ms |
@@ -352,8 +352,6 @@ bodies across `js/`. What had two or more copies now has one:
 
 ## Measured and left alone
 
-- `import ai` alone is 0.20 s (pydantic building the SDK's message and event
-  models), and every mode that runs a model or replays a session pays it.
 - The first call to an Anthropic or Responses endpoint imports the provider's
   SDK. The REPL loads that, and the modules of the first turn, on a thread
   while it sits at its prompt (`loading.first_turn`); `-p` pays it, since there
@@ -403,3 +401,32 @@ Ryzen 9 9950X; "before" is 0d9fbf24.
 What was left of a short reply was importing: `ai` 0.20 s, `openai` and its
 HTTP client 0.21 s, before the garbage collector was held off. A chat
 completions request loads no `openai`.
+
+## Starting, 2026-12-24
+
+User instructions, in millions, against a fake model; "before" is b23f951c:
+
+| what | before | after |
+|---|---|---|
+| `js -p hi` | 1,711 | 878 |
+| `js --list-models` | 1,147 | 827 |
+| the REPL until its prompt stands | 2,058 | 1,308 |
+| the same, compiling envctx | 5,225 | 2,119 |
+| the first start in a new home, which also unpacks the model catalog | 8,526 | 5,398 |
+| JS Mark's `start-to-prompt`, compiling envctx | 4,271 | 1,716 |
+
+A home compiles envctx once for each version of it. JS Mark copies its homes
+from one without it, so each of its starts compiles.
+
+- `ai` gets `js.plain_models` where it imports pydantic: a run over chat
+  completions no longer loads pydantic or builds a schema for each message and
+  event class, unless the server sends a value of a wrong type. The Anthropic
+  and OpenAI SDKs still load it.
+- The imports inside the libraries wait as js's own do, and so do regexes built
+  at import (`js.lazy`).
+- A dataclass's `__init__` is compiled when its hundredth object is made;
+  until then `js.lazy` fills the objects in.
+- All clients share one TLS context: made at the first https connection, and
+  again at the first one after a CA certificate changed.
+- The system prompt's git jail is only made in a directory with a `.git` in it
+  or above it.

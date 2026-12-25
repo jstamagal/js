@@ -49,7 +49,7 @@ Cells run on a live event loop: use top-level `await`; `asyncio.run(...)` raises
 - `tools.<name>(...)` calls a js tool and returns its **whole, uncapped** text. Keyword arguments are the tool's parameters; positional ones fill them in schema order. Use the js names (`tools.names()` lists them), never the prefixed schema names; `tools.call("name", ...)` takes any name.
 - A refusal or failure raises `tools.ToolError` with the `ERROR` text.
 - There are the tools on the agent's surface, but `kernel` and `toolbox` (they need the kernel idle), `task`, and what runs on js's event loop: `ask`, MCP tools and `tool_discovery`.
-- A call is checked like a direct one: the schema, the tools.yaml bans, the `on tool_call` handlers, the approval, path confinement and read-before-write. A cell's `read` counts for a later edit.
+- A call is checked like a direct one: the schema, the tools.yaml bans, the `on tool_call` handlers, the approval and path confinement. A cell's `read` counts as the model's: a later `write` or `edit` is refused only when the file changed after it.
 - Calls run one at a time. Interrupting a cell stops the tool it waits for. Relative paths start from js's working directory, not the kernel's `os.getcwd()`.
 
 ```python

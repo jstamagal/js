@@ -32,7 +32,7 @@ STATES = ("running", "queued", "paused", "interrupted", "done", "error", "stoppe
 HANDLES_NAMED = 8
 
 # The argument a call's line shows first, when the call has it.
-_ARGUMENT_KEYS = ("command", "file_path", "path", "pattern", "query", "url", "code", "action", "agent_id", "question")
+_ARGUMENT_KEYS = ("command", "path", "pattern", "query", "url", "code", "action", "agent_id", "question")
 
 
 def age(seconds: float) -> str:

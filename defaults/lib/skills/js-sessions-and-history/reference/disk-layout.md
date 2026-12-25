@@ -22,7 +22,7 @@ exported as `JS_HOME`). Every file name below is a constant in `js/paths.py`.
     sessions.sqlite                   picker catalog + FTS5 search index (derived, rebuildable)
     agents/<agent>/latest.json        what --last resumes
     agents/<agent>/run.lock           --lock
-    jail/<pid>-XXXX/                  a -C jail's private /tmp and ~/.js/tmp, held writes, a chatless run's tool-results
+    jail/<pid>-XXXX/                  a -C jail's private /tmp and ~/.js/tmp, a chatless run's tool-results
   var/lib/                            state that belongs to no chat (plans, probes, notes)
   var/archive/                        `js rotate` output, mirroring var/ (made on first rotation)
   tmp/                                scratch, swept at start (entries older than TMP_AGE_MAX, 86400 s)
@@ -60,7 +60,7 @@ and makes a fresh one (`-a` also tars it).
 |---|---|---|
 | `session.jsonl` | the record: append-only JSONL, never rewritten. See `record-format.md` | `session_store.append` (exclusive flock, fsync on a thread of its own); start records from `session_catalog`, messages and marks from `memory`, usage from `usage.charge` |
 | `session.txt` | readable transcript: 4 header lines, a blank, then one `#NNNN HH:MM speaker text` row per message. Derived; never holds tool output | `session_text.refresh` after each write (while `SESSION_TEXT_AUTO_REFRESH` is on), atomic temp + `os.replace` |
-| `reads.json` | the read ledger behind read-before-write; also what compaction re-attaches | `toolkit/reads` |
+| `reads.json` | what each file held when the model last read or wrote it, so a changed one is not overwritten unseen; also what compaction re-attaches | `toolkit/reads` |
 | `images/<sha256>` | hard links of `var/cache/images/<sha256>` (a copy across filesystems). Linked **before** the record naming it is appended | `media.link_into` |
 | `tool-results/` | spilled tool results (below) | `toolkit/results`, shell, task jobs |
 | `workspace` | one line: the workspace path relative to the home, e.g. `home/defaultagent/repl-…` | `session_store.work_dir` |
@@ -178,7 +178,7 @@ none.
 - `TOOL_RESULT_INLINE_MAX` (51200 bytes; 0 = never spill): a result over it is
   written whole to the chat's `tool-results/` and the model gets a head of at
   most half the cap plus a notice:
-  `[result was N bytes, over TOOL_RESULT_INLINE_MAX (51200); the full text is at <path> — read it on with range {"start_byte": …}, or by line with range {"start_line": …}]`.
+  `[result was N bytes, over TOOL_RESULT_INLINE_MAX (51200); the full text is at <path> — read it on with offset=…]`.
 - Then `TOOL_RESULT_MAX` (262144) cuts what is left:
   `[truncated: TOOL_RESULT_MAX (N) reached]`. `SHELL_OUTPUT_MAX` (262144) is the
   shell's own head+tail cap.

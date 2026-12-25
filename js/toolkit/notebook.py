@@ -1,9 +1,10 @@
-"""Jupyter notebooks: `read` shows an .ipynb as cells.
+"""Jupyter notebooks: `read` without an offset or limit shows an .ipynb as
+cells. With one it shows the JSON the file holds, which `edit` changes. The
+cells are the lines after the JSON's last, so a page of them can be read on
+from any line, also when the JSON is all on one.
 
 A cell's id is its nbformat `id`; a notebook older than nbformat 4.5 has none,
-and its cells are named `cell-N` by 0-based index. The notebook view records a
-read of the file (path and content hash) but no line coverage: `patch` on the
-raw JSON still needs a ranged `read` of the lines it edits.
+and its cells are named `cell-N` by 0-based index.
 """
 
 from __future__ import annotations
@@ -12,16 +13,16 @@ import base64
 import contextlib
 import json
 import re
-from pathlib import Path
 from typing import Any
-
-from .core import ToolContext
-from .file_bytes import hash_bytes, read_regular_bytes
-from .sanitize import int_or_default
 
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07")
 # Characters of one output's text shown per shown line.
 _CHARS_PER_LINE = 200
+# A line of more characters is numbered as several, so that a page made small by
+# many reads at once has room for one; `joined` makes them one line again. The
+# mark that ends each but the last is a character no text has.
+_PART = 250
+_PART_END = "\ufdd0"
 
 
 def _load(data: bytes) -> dict | None:
@@ -65,10 +66,14 @@ def _language(notebook: dict) -> str:
     return str(info.get("name") or spec.get("language") or "")
 
 
+def joined(page: str) -> str:
+    """A page of `cells` as the model reads it."""
+    return page.replace(f"{_PART_END}\n", "").replace(_PART_END, " [...]")
+
+
 def _clip(text: str, max_lines: int) -> list[str]:
     lines = _ANSI.sub("", text).rstrip("\n").splitlines()
-    shown = [line if len(line) <= _CHARS_PER_LINE else line[:_CHARS_PER_LINE] + " [...]"
-             for line in lines[:max_lines]]
+    shown = [line if len(line) <= _CHARS_PER_LINE else line[:_CHARS_PER_LINE] + " [...]" for line in lines[:max_lines]]
     if len(lines) > max_lines:
         shown.append(f"[+{len(lines) - max_lines} more lines]")
     return shown
@@ -104,49 +109,32 @@ def summarize_output(output: dict, max_lines: int) -> list[str]:
     return [heading.rstrip(": ") + (":" if lines else ""), *(f"  {line}" for line in lines)]
 
 
-def render(notebook: dict, path: Path, content_hash: str, max_lines: int) -> str:
-    """The notebook as the `read` tool shows it."""
+def cells(data: bytes, shown: str, max_lines: int, after: int) -> str | None:
+    """The notebook ``data``, whose JSON has ``after`` lines, as cells with at
+    most ``max_lines`` lines of each output; None when it is no notebook."""
+    notebook = _load(data)
+    if notebook is None:
+        return None
     cells = notebook["cells"]
     language = _language(notebook)
     version = f"nbformat {notebook.get('nbformat', '?')}.{notebook.get('nbformat_minor', '?')}"
     about = ", ".join(part for part in (language, version) if part)
     count = f"{len(cells)} cell" + ("" if len(cells) == 1 else "s")
-    out = [f"{path}: notebook, {count} ({about}), hash {content_hash}"]
+    out = [f"{shown}: notebook, {count} ({about}); lines 1-{after} are its JSON"]
     for index, (cell, cell_id) in enumerate(zip(cells, cell_ids(cells))):
         kind = str(cell.get("cell_type", "code"))
         head = f"[cell {index} id={cell_id} {kind}"
         if kind == "code":
             count_value = cell.get("execution_count")
             head += f" [{count_value if count_value is not None else ' '}]"
-        out.append("")
-        out.append(head + "]")
-        source = _text(cell.get("source"))
-        out.append(source if source else "(empty)")
+        out += ["", head + "]", _text(cell.get("source")) or "(empty)"]
         outputs = cell.get("outputs") if isinstance(cell.get("outputs"), list) else []
         if outputs:
             out.append(f"[outputs of {cell_id}]")
             for output in outputs:
                 if isinstance(output, dict):
-                    out.extend(f"  {line}" for line in summarize_output(output, max_lines))
-    return "\n".join(out)
-
-
-def read_view(target: Path, context: ToolContext) -> str | None:
-    """The `read` result for an .ipynb read without a range, or None when the
-    file is not a notebook (it is then read as text)."""
-    try:
-        size = target.stat().st_size
-        if size > context.max_file_bytes:
-            return (f"ERROR: {target} is {size} bytes, over FILE_BYTES_MAX ({context.max_file_bytes}); "
-                    f"read a line range of its raw JSON instead.")
-        data = read_regular_bytes(target)
-    except OSError as exc:
-        return f"ERROR: {exc}"
-    notebook = _load(data)
-    if notebook is None:
-        return None
-    content_hash = hash_bytes(data)
-    context.reads.remember(target, content_hash, whole_file=False)
-    context.reads.remember_content(target, content_hash, data)
-    max_lines = int_or_default(context.notebook_output_lines, 10, minimum=0)
-    return render(notebook, target, content_hash, max_lines)
+                    out.extend(f"  {line}" for line in summarize_output(output, max(0, max_lines)))
+    # A NUL would make it a binary file.
+    return "\n".join(line if len(line) <= _PART else f"{_PART_END}\n".join(
+        line[at:at + _PART] for at in range(0, len(line), _PART))
+        for line in "\n".join(out).replace("\0", "\ufffd").split("\n"))
