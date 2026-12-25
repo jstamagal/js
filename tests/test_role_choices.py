@@ -1,5 +1,5 @@
 """A role's entries: a family with its lowest version picks among the models
-`js models` has cached, and `model_roles.ask` goes on to the next entry
+`js --list-models` has cached, and `model_roles.ask` goes on to the next entry
 when a request fails."""
 
 from __future__ import annotations

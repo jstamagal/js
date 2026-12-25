@@ -49,7 +49,7 @@ files. In a home of the layout before the old chats are in `<home>/sessions/<slu
 (the chat directories have the same shape), the old index is
 `<home>/cache/sessions.sqlite` and old images are `<home>/cache/images/`. Chats
 current js makes go to `var/sessions/` beside them, so **search both roots**
-before concluding a session does not exist. `js sessions`, the picker and
+before concluding a session does not exist. `--list-sessions`, the picker and
 `--session` see only `var/sessions/`; an old chat's absolute path is refused as
 outside it. `js init -b` renames the home to `<home>-YYYY-MM-DD`
 and makes a fresh one (`-a` also tars it).
@@ -96,7 +96,7 @@ built, so the project is DIR's. The chat still lives in the home's
 
 ## Chat names
 
-- Kinds: `prompt` (`js -p`, also `js commit`), `repl`, `pipe` (piped stdin),
+- Kinds: `prompt` (`js -p`, also `js --commit`), `repl`, `pipe` (piped stdin),
   `task` (a subagent with no parent chat), `swarm`, `bench`
   (`paths.CHAT_KINDS`).
 - Generated name: `<kind>-YYYY-MM-DD-HH-MM` in local time, then `-2`, `-3` …

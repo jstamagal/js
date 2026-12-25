@@ -9,6 +9,10 @@ the home's settings.json) and can check the key with one request. A piece
 it still needs is asked for on the command line when stdin and stdout are a
 terminal, and is an error naming its flag everywhere else, or with
 --non-interactive or --json. With no flags it opens the login screen.
+
+`js --login`, `js --logout` and `js --models-edit` are `js auth login`,
+`js auth logout` and `js auth models` under their short names; `js.cli`
+routes them here with the rest of the command line.
 """
 from __future__ import annotations
 
@@ -17,7 +21,7 @@ import json
 import os
 import re
 import sys
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from getpass import getpass
 from pathlib import Path
 from typing import Any
@@ -71,10 +75,10 @@ def _help_fields() -> dict[str, str]:
     }
 
 
-def login_parser(*, models: bool = False) -> argparse.ArgumentParser:
-    """The parser of `js auth login`, and with ``models`` of `js auth
-    models`: one set of flags under each name."""
-    prog = "js auth models" if models else "js auth login"
+def login_parser(prog: str = "js auth login", *, models: bool = False) -> argparse.ArgumentParser:
+    """The parser of `js auth login`, `js --login`, and with ``models`` of
+    `js auth models` and `js --models-edit`: one set of flags under each
+    name."""
     words = _help_fields()
     description = (msgs.AUTH_MODELS_DESCRIPTION if models else msgs.AUTH_LOGIN_DESCRIPTION).words(**words)
     p = msgs.ArgumentParser(prog=prog, description=description, epilog=msgs.AUTH_LOGIN_EPILOG.words(**words),
@@ -108,8 +112,8 @@ class _Formatter(msgs._HelpFormatter, argparse.RawDescriptionHelpFormatter):
     """The description and the closing sections laid out as written."""
 
 
-def logout_parser() -> argparse.ArgumentParser:
-    p = msgs.ArgumentParser(prog="js auth logout", description=msgs.AUTH_LOGOUT_DESCRIPTION.words(**_help_fields()),
+def logout_parser(prog: str = "js auth logout") -> argparse.ArgumentParser:
+    p = msgs.ArgumentParser(prog=prog, description=msgs.AUTH_LOGOUT_DESCRIPTION.words(**_help_fields()),
                             formatter_class=_Formatter)
     p.add_argument("name", metavar="NAME", help=msgs.AUTH_OPT_LOGOUT_NAME.words())
     p.add_argument("--json", action="store_true", help=msgs.AUTH_OPT_JSON.words())
@@ -138,7 +142,7 @@ def parser() -> argparse.ArgumentParser:
 def subcommands() -> dict[str, argparse.ArgumentParser]:
     """The parser of each `js auth COMMAND`."""
     return {"login": login_parser(), "logout": logout_parser(), "list": list_parser(),
-            "models": login_parser(models=True)}
+            "models": login_parser("js auth models", models=True)}
 
 
 # ---------------------------------------------------------------------------
@@ -152,16 +156,28 @@ def main(argv: list[str] | None = None) -> int:
         return logout_main(args.rest)
     if args.command == "list":
         return list_main(args.rest)
-    return login_main(args.rest, models=args.command == "models")
+    if args.command == "models":
+        return login_main(args.rest, prog="js auth models", models=True)
+    return login_main(args.rest)
 
 
-def login_main(argv: list[str], *, models: bool = False) -> int:
+def short_name(command: str, argv: list[str]) -> int:
+    """`js --login`, `js --logout`, `js --models-edit` (``command`` "login",
+    "logout", "models-edit") with the words after it."""
+    if command == "logout":
+        return logout_main(argv, prog="js --logout")
+    if command == "models-edit":
+        return login_main(argv, prog="js --models-edit", models=True)
+    return login_main(argv, prog="js --login")
+
+
+def login_main(argv: list[str], *, prog: str = "js auth login", models: bool = False) -> int:
     """`js auth login [NAME] [flags]`: the login screen with no flags, else a
     login saved from the flags with no screen. With ``models`` the same
     command for a saved login's models (`js auth models`)."""
     wants_json = "--json" in argv[: argv.index("--") if "--" in argv else len(argv)]
     out = _Out(json_mode=wants_json)
-    parser = login_parser(models=models)
+    parser = login_parser(prog, models=models)
     parser.on_error = lambda p, message: _refuse(out, p, message)
     try:
         args = parser.parse_args(argv)
@@ -182,11 +198,11 @@ def login_main(argv: list[str], *, models: bool = False) -> int:
         return out.done(1, error=msgs.of_error(exc))
 
 
-def logout_main(argv: list[str]) -> int:
+def logout_main(argv: list[str], *, prog: str = "js auth logout") -> int:
     """`js auth logout NAME`: the login and its cached models removed."""
     wants_json = "--json" in argv
     out = _Out(json_mode=wants_json)
-    parser = logout_parser()
+    parser = logout_parser(prog)
     parser.on_error = lambda p, message: _refuse(out, p, message)
     try:
         args = parser.parse_args(argv)
@@ -215,16 +231,17 @@ def list_main(argv: list[str]) -> int:
     from . import listings
 
     args = list_parser().parse_args(argv)
-    saved = logins.load_logins()
     cache = logins.load_model_cache()
     model = _home_model() or ""
     default = model.split("/", 1)[0]
     if args.json:
-        return listings.print_json([{
-            **_login_json(provider_id, login),
-            "cached_models": len(cache.get(provider_id, [])),
-            "default": provider_id == default,
-        } for provider_id, login in sorted(saved.items())])
+        rows = listings.logins_json()
+        for row in rows:
+            row["api_key_link"] = row.pop("provider_api_key_link")
+            row["cached_models"] = len(cache.get(row["provider_id"], []))
+            row["default"] = row["provider_id"] == default
+        return listings.print_json(rows)
+    saved = logins.load_logins()
     if not saved:
         msgs.say(msgs.AUTH_LIST_EMPTY)
         return 0
@@ -242,21 +259,6 @@ def list_main(argv: list[str]) -> int:
     elif model:
         msgs.say(msgs.AUTH_LIST_DEFAULT_ELSEWHERE, model=model)
     return 0
-
-
-def _login_json(provider_id: str, login: logins.Login) -> dict:
-    from . import paranoid
-
-    item = asdict(login)
-    item["provider_id"] = provider_id
-    item["has_api_key"] = bool(item.get("provider_api_key"))
-    if paranoid.masks(paranoid.mode()):
-        item["provider_api_key"] = None
-        item["provider_headers"] = {}
-    item["api_key_link"] = item.pop("provider_api_key_link")
-    if item["api_key_link"]:
-        item["provider_api_key"] = item["api_key_link"]
-    return item
 
 
 def open_screen(provider: str | None = None, *, models: bool = False) -> int:

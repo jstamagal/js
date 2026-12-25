@@ -3,8 +3,8 @@
 `js` uses the Vercel AI Python SDK (`ai`) as the provider adapter, and speaks
 OpenAI chat completions itself (`js/chat_completions.py`). js ships no
 model: `MODEL` is the name of the role `default` (see [Model Roles](#model-roles)),
-which is empty until you set it on `js auth login`'s Roles tab, and until then a
-prompt says `model: none is set; run js auth login`. Stock `EFFORT` is `medium`. A
+which is empty until you set it on `js --login`'s Roles tab, and until then a
+prompt says `model: none is set; run js --login`. Stock `EFFORT` is `medium`. A
 model id follows two patterns: a slash prefix (`provider/model-id`) routes directly to the named provider
 when it has a saved login or is the pinned `PROVIDER`; an unprefixed id goes to
 `PROVIDER`, or with none set, to `BASE_URL` as an OpenAI-compatible endpoint.
@@ -98,13 +98,13 @@ themselves and do not need to be copied into `API_KEY` or `BASE_URL`.
 
 ### Login store and REPL model picker
 
-`js auth login` with no provider opens a full-screen app with four tabs:
+`js --login` with no provider opens a full-screen app with four tabs:
 Providers (saved logins; add, update, test, rename, remove, curate models and
 their defaults), Keys (the tool API keys in `~/.js/etc/auth/.env`), Roles (a
 model and effort per model role; DEFAULT is `MODEL` and `EFFORT`) and
 Settings (every `/set` setting, described, saved to `~/.js/settings.json`).
 Its `+ Add provider…` row opens a type-to-filter picker of saved,
-env-configured and known providers. `js auth login <provider>` opens that
+env-configured and known providers. `js --login <provider>` opens that
 provider's form filled in with its established defaults: a key its env var
 holds is offered, never taken unasked; Fetch models lists the models (which
 validates the credential for most providers), and `t` in the checklist sends
@@ -119,15 +119,15 @@ then `logins.cache_models` with the per-model limits `test_login_with_metadata`
 read from the endpoint), so an agent with no terminal can log in.
 
 ```bash
-js auth login                 # providers, keys, model roles and settings on one screen
-js auth login deepseek        # the DeepSeek form; offers DEEPSEEK_API_KEY if set
-js auth login openrouter      # offers OPENROUTER_API_KEY if set
-js auth login ollama          # local Ollama defaults (http://127.0.0.1:11434/v1, key "ollama")
-js auth login llama.cpp       # local llama.cpp defaults (http://127.0.0.1:8080/v1)
-js auth login mimo            # Xiaomi MiMo API endpoint
-js auth login mimo-token-plan # Xiaomi MiMo Token Plan endpoint (SGP)
-js auth models deepseek       # curate only DeepSeek's already-cached model list
-js auth logout deepseek       # remove saved DeepSeek login and cached models
+js --login                 # providers, keys, model roles and settings on one screen
+js --login deepseek        # the DeepSeek form; offers DEEPSEEK_API_KEY if set
+js --login openrouter      # offers OPENROUTER_API_KEY if set
+js --login ollama          # local Ollama defaults (http://127.0.0.1:11434/v1, key "ollama")
+js --login llama.cpp       # local llama.cpp defaults (http://127.0.0.1:8080/v1)
+js --login mimo            # Xiaomi MiMo API endpoint
+js --login mimo-token-plan # Xiaomi MiMo Token Plan endpoint (SGP)
+js --models-edit deepseek      # curate only DeepSeek's already-cached model list
+js --logout deepseek           # remove saved DeepSeek login and cached models
 js auth login cpa-openai --api openai-completions --base-url http://box:8099/v1 \
   --api-key-env CPA_KEY --default-model opencode-go/deepseek-v4.1-flash-fast --add-model claude-opus-5-6
 js auth login cpa-openai --api openai-completions --base-url http://box:8099/v1 \
@@ -136,8 +136,8 @@ js auth login cpa-openai --api openai-completions --base-url http://box:8099/v1 
   --api-key-env CPA_KEY --all-models --non-interactive
 js auth login deepseek --api-key-env DEEPSEEK_API_KEY --test   # one 1+1= request proves the key
 js auth login cpa-openai --offline --add-model gpt-6.2-sol    # edit a saved login offline
-js auth list                  # saved logins, keys by their ends
-js auth logout cpa-openai     # the login and its cached models
+js auth list                                                   # saved logins, keys by their ends
+js auth logout cpa-openai                                      # the login and its cached models
 ```
 
 - `NAME` is the login's id, the provider part of `NAME/model`. A saved login
@@ -172,10 +172,10 @@ js auth logout cpa-openai     # the login and its cached models
 
 Successful logins are saved in `~/.js/etc/auth/logins.toml`, and the fetched
 model ids are cached in `~/.js/var/cache/models-cache.json`. Multiple providers
-can be logged in at the same time. `js auth models <provider>` opens the
+can be logged in at the same time. `--models-edit <provider>` opens the
 cached model checklist with every current entry kept and allows adding model
 ids without logging in, fetching, or making a model call (`r` there
-re-fetches when you ask). `js auth logout <provider>`
+re-fetches when you ask). `--logout <provider>`
 removes that provider and its cache.
 
 `+ Custom endpoint…` on that screen, or its row at the top of the provider
@@ -186,8 +186,8 @@ can change its shape.
 
 Inside the REPL, bare `/model` opens the model picker for the focused chat.
 The picker shows only saved provider logins
-and the cached models from those logins. Use `js auth login` (or
-`/auth login`) to add providers, and use the picker `f` binding to refresh the selected saved
+and the cached models from those logins. Use `js --login` or
+`js auth login` to add providers, and use the picker `f` binding to refresh the selected saved
 provider's model cache.
 
 For quick one-off REPL changes without saving a provider, set its parts for
@@ -210,8 +210,8 @@ that line. `glm flash` is `glm-flash`. They need no setup beyond a login:
 
 ```bash
 js -m opus -p "say hi"
-js models names            # each name, the model it means now and the next two
-js models names --json
+js --list-models names            # each name, the model it means now and the next two
+js --list-models names --json
 ```
 
 A short name works wherever a model's name does: `-m`, `/model opus`,
@@ -223,7 +223,7 @@ model, so `claude-opus-5-6` goes before `claude-opus-5.5` and neither
 `-fast` nor a dated twin is taken while the plain one is there. `SHORT_NAMES` in
 `js/model_roles.py` says what each name covers. The provider your chat runs on
 comes first, then your other logins, and a maker's own API, which bills by the
-token, last. js reads the saved lists that `js models` prints, and asks for one
+token, last. js reads the saved lists that `js --list-models` prints, and asks for one
 it has never read, for 5 seconds at most; `js auth login NAME --all-models` fetches
 a list again when a new model is out. A provider that lists a model called exactly
 `opus` gets that one.
@@ -267,7 +267,7 @@ the main model. The roles js asks for:
 | --- | --- | --- |
 | `default` | the main chat, through the stock `MODEL` | a prompt is refused |
 | `tiny` | chat titles (`AUTO_TITLE`) | `smol`; with that unset too, no title |
-| `commit` | `js commit` | `smol`, then `default` |
+| `commit` | `js --commit` | `smol`, then `default` |
 | `look`, `do`, `check`, `custom` | the subagents of those names, and any `subagents/NAME` of yours by its own name | the model and effort of the agent that starts it |
 
 `smol`, `vision`, `fast`, `slow`, `visual-design` and any name of your own are
@@ -283,7 +283,7 @@ that names the role. `routing.resolve` is the one place that reads it.
 **An entry** is `provider/model`, a short name, or a family with its lowest version. A family is
 the model's name without its version and date: `gpt-6.1-terra` is `gpt-terra`,
 `claude-haiku-4-5-20251001` is `claude-haiku` 4.5. It stands for the newest one
-among the models `js models` prints, read from the cached lists: nothing is
+among the models `js --list-models` prints, read from the cached lists: nothing is
 fetched for it. The login your chat runs on comes first, then your other logins,
 and a maker's own API (api.anthropic.com, api.openai.com), which bills by the
 token, only when your chat runs on it or no other login has the family and the
@@ -309,7 +309,7 @@ model it last ran on, with its role's other entries behind it. A title goes on
 without a line; when none answers, the top bar says so. A plain model has no
 fallback.
 
-`js auth login`'s Roles tab edits the roles in `~/.js/settings.json`: Enter sets a
+`js --login`'s Roles tab edits the roles in `~/.js/settings.json`: Enter sets a
 role's main model, `f` opens its fallbacks, `e` its effort. Setting `default`
 there takes a plain `MODEL` out of that file. `js --verify` names each entry
 nothing here can run.
@@ -346,7 +346,7 @@ run's settings for a main agent, the parent's for a subagent.
 A one-shot `js --agent <id> -p` applies both over the config files; only what the
 run itself names wins over them: `-m` / `--model`, `--reasoning`, a `JS_*` env
 var, or `--extra`. A resumed session stays on the model and effort of its last
-stamp. The REPL, `js bench` and `js commit` apply the manifest `model:` unless
+stamp. The REPL, `--bench` and `--commit` apply the manifest `model:` unless
 the operator has pinned one with `-m` / `--model`, `JS_MODEL`, or a `MODEL` in
 the settings files other than `default`, and do not apply `reasoning:`. Subagent-specific
 precedence and lock behavior live in [subagents.md](subagents.md).
@@ -662,7 +662,7 @@ their own provider id, js refuses to route them with no base URL. With
 `base_url` unset a request would go to OpenAI's own endpoint
 (`api.openai.com`) with `OPENAI_API_KEY`, sending the prompt and key to
 the wrong service, so the runtime raises instead and tells you to run
-`js auth login <provider>` or set the provider's base-url env var.
+`js --login <provider>` or set the provider's base-url env var.
 
 `openai-responses` custom logins route through the OpenAI Responses API
 (`stream_protocols.ResponsesProtocol`); every other `sdk=openai` provider is
@@ -685,15 +685,15 @@ endpoint answers a request without it with 400 `MissingSessionID`.
 
 Both endpoints advertise their live catalog through the API. js does not apply a
 client-side allow-list. The model listing uses saved cached models when available,
-and the live endpoint on a cache miss. Use `js auth models PROVIDER`, or
+and the live endpoint on a cache miss. Use `js --models-edit PROVIDER`, or
 `js auth login PROVIDER --all-models`, to update a saved catalog. A word naming a provider brings it into the listing, and every
 word must appear in a line, so `^opencode-go/` keeps only opencode-go's models
 (a bare `opencode-go` also matches `opencode-go-anthropic/...`):
 
 ```bash
-js models ^opencode-go/ --json
+js --list-models ^opencode-go/ --json
 # {"models": ["opencode-go/model-name", ...]}
-js models ^opencode-go/ '<1.00'
+js --list-models ^opencode-go/ '<1.00'
 # opencode-go's models whose blended price is under $1 per million tokens
 ```
 
@@ -706,16 +706,16 @@ if it does not).
 Three read-only commands expose the provider/login state as JSON for external
 pickers (e.g. the Go picker), all printing a single line to stdout:
 
-- `python -m js providers --json` — every known provider as
+- `python -m js --list-providers --json` — every known provider as
   `{"id", "name", "source"}`, where `source` is `login` (saved), `env`
   (configured via env vars), `registry` (known but unconfigured), or `custom`
   (saved login with no built-in def).
-- `python -m js auth list --json` — only saved logins, with a `has_api_key`
+- `python -m js --list-logins --json` — only saved logins, with a `has_api_key`
   boolean. A login with a key link shows the link (`file:PATH:VAR`) as its
   key. With `PARANOID_MODE on`, other API keys are nulled and
   provider headers are empty. With it off, other providers'
   credentials remain available for a picker to reconnect.
-- `python -m js models [WORD...] --json` — `{"models": [...]}`, one
+- `python -m js --list-models [WORD...] --json` — `{"models": [...]}`, one
   `provider/model` id per model (the exact `--model` value) of every saved
   login and the active provider, cached models when available, else the live
   list. The words narrow it: each kept line contains every word, ignoring

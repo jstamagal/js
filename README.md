@@ -28,8 +28,8 @@ moves everything to its latest release.
 js
 js -p "summarize this repo"
 git diff | js -p "review this patch"
-js commit
-js commit /path/to/repo -p "mostly housekeeping"
+js --commit
+js --commit /path/to/repo -p "mostly housekeeping"
 ```
 
 `jswarm` points many agents at one task, all jailed in one directory and
@@ -142,7 +142,7 @@ each settings file holds the commands js runs as it starts (`on`, `alias`,
 `exec`, ...); a `set` line there still works. js never writes a config file on its
 own: one exists once you write it, run `/save`, or run `js init`.
 `defaults/settings.json` names no model: `MODEL` is the role `default`, which you
-fill on `js auth login`'s Roles tab, and `EFFORT` is `medium`; `-m` and `JS_MODEL` take
+fill on `js --login`'s Roles tab, and `EFFORT` is `medium`; `-m` and `JS_MODEL` take
 a role or a `provider/model`. Explicit
 `PROVIDER`, `BASE_URL` and `API_KEY` are opt-in only; `JS_PROVIDER`, `JS_BASE_URL`,
 and `JS_API_KEY` are env overrides. A model runs through a saved login, `PROVIDER`
@@ -193,7 +193,7 @@ home's `etc/` replaces the stock file of the same relative path.
 Agents and skills replace a whole directory by name. Nested agents use `/`
 between directory names, so `js -a meta/workflow-creator` selects
 `etc/agents/meta/workflow-creator/`. The `task` tool runs only the agents
-under a `subagents/` directory (`js agents new subagents/NAME` makes one). Names in listings are the union of the layers.
+under a `subagents/` directory (`js init agent subagents/NAME` makes one). Names in listings are the union of the layers.
 Project `.js/` overrides agents (`.js/etc/agents`), skills (`.js/lib/skills`),
 commands (`.js/etc/commands`), tools (`.js/bin`), settings.json and jsrc.
 Themes, tool descriptions, help, snippets and scaffold templates use stock and home.
@@ -202,15 +202,13 @@ Settings files and jsrc files layer settings, and `defaults/etc/fset` loads befo
 ```bash
 js --home ~/profiles/review -p "review this change"
 JS_HOME=~/profiles/chat js --chat -p "hello"
-js agents
-js agents subagent,healthy
-js agents show defaultagent
-js agents new NAME --kind subagent --description "what it is for"
+js --list-agents
+js --list-agents subagent,healthy
 js init
-js models --json
-js sessions today
-js providers --json
-js auth list --json
+js --list-models --json
+js --list-sessions --json
+js --list-providers --json
+js --list-logins --json
 js --verify --json
 js -p "summarize this repo" --json
 js -p "summarize this repo" --json-stream
@@ -223,8 +221,8 @@ receive `$JS_HOME`. A missing named agent, theme or snippet is an error naming
 the search directories.
 
 `--json` writes one final object; `--json-stream` writes typed events while a run
-executes. They are mutually exclusive. The listings of models, agents, sessions,
-providers and logins print text, or JSON with `--json`.
+executes. They are mutually exclusive. Models and agents have text and JSON
+listings; sessions, providers and logins require `--json`.
 
 Sampling flags override `--extra`, agent sampling and the config files: `--temperature`,
 `--top-p`, `--top-k`, `--min-p`, `--top-n-sigma`, `--repetition-penalty`,
@@ -236,16 +234,16 @@ prompt/tool switches. A resumed chat session keeps chat mode.
 
 ## T3 Code
 
-Run `js acp` to use js as a local Agent Client Protocol provider. In T3 Code,
+Run `js --acp` to use js as a local Agent Client Protocol provider. In T3 Code,
 open **Settings → Providers → Add provider → Show more → Local ACP command**.
 Use the absolute path printed by `command -v js` as the executable, enter
-`acp` as one argument, and name the provider `js`. Select it in a thread.
+`--acp` as one argument, and name the provider `js`. Select it in a thread.
 The project's js configuration supplies the agent, model and tools.
 See [ACP sessions and launch options](docs/user-guide.md#agent-client-protocol).
 
 ## Provider Management
 
-`js auth login` opens one full-screen app with four tabs: Providers, Keys, Roles
+`js --login` opens one full-screen app with four tabs: Providers, Keys, Roles
 and Settings. Tab / Shift-Tab or 1-4 switch tabs; Esc or q leaves. Everything
 happens on the screen, in the theme's colours: forms, pickers, checklists and
 the wait while a server answers. A hint bar names the keys of the view you
@@ -305,14 +303,16 @@ setting by its label, name and description. Changes are saved to
 `~/.js/settings.json` at once; the labels and descriptions live in
 `defaults/etc/settings_ui.json`. Keys stay in the Keys tab.
 
-`js auth login <id>` opens that login's details, or the form that adds it when it
-is not saved; `js auth models <id>` opens its model checklist without
-contacting the server; `js auth logout <id>` removes it without a screen.
+`js --login <id>` opens that login's details, or the form that adds it when it
+is not saved; `js --models-edit <id>` opens its model checklist without
+contacting the server; `js --logout <id>` removes it without a screen.
 
 `js auth login` logs in from flags alone, with no screen, so an agent can do
 it: it saves the login where the screen does, caches the models asked for, can
-set the default model and can prove the key with one request. With no flags
-`js auth login [NAME]` opens the screen. `js auth list` shows the saved logins.
+set the default model and can prove the key with one request. `js --login`,
+`js --logout` and `js --models-edit` are `js auth login`, `js auth logout` and
+`js auth models` under their short names, with the same flags; with no flags
+`js --login [NAME]` opens the screen. `js auth list` shows the saved logins.
 
 ```bash
 js auth login cpa-openai --api openai-completions --base-url http://box:8099/v1 \

@@ -154,7 +154,7 @@ model did not route: `cause` is the exception, `shown` what the owner is told.
 from the home, project chain and env.
 
 `run_opening.open_run(session, sources, mode, save=...)` is how `-p`, the REPL,
-`--compact` and `js bench` do all of this for a session: config, `resume`,
+`--compact` and `js --bench` do all of this for a session: config, `resume`,
 `settle_for(mode, ...)`, holding the chat, its history, the recorded system
 prompt. It returns `notices` for the owner and `reminders` for the next user
 message, and prints nothing.
@@ -258,7 +258,7 @@ From sync code, use `owning_loop.run_owning_loop(coro)` (as
   run started by hand, `--json` / `--json-stream` report `ok`, because
   `after_run` has already mapped HALT to 0. A run a loop controller started
   reports `ok: false` with `exit_code` 75/76 (`headless.json_run`). The REPL,
-  subagents, swarm and `js bench` call `initialize` too and simply continue
+  subagents, swarm and `js --bench` call `initialize` too and simply continue
   after it returns.
 - Then `cli._main` → `loop_controller.after_run(code, argv, ...)`. For a run
   started by hand, 76 → exit 0, and 75 → re-run the same command line as fresh

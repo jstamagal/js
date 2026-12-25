@@ -2,7 +2,7 @@
 the next: `python -m js.complete_values [--home DIR] [-C DIR] KIND [PREFIX]`
 prints one candidate per line, for the scripts `js completions` writes.
 
-    agents     the names `js agents` lists
+    agents     the names `js --list-agents` shows
     models     provider/model, from the logins' cached model lists
     logins     the saved logins
     sessions   the chats of the project the directory is in

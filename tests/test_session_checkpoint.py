@@ -6,6 +6,7 @@ import os
 import signal
 from pathlib import Path
 
+import pytest
 from repl_driver import turn_stub
 from turn_driver import config, js, one_turn, reply
 
@@ -46,6 +47,26 @@ def test_checkpoint_runs_after_each_tool_batch_with_its_results(monkeypatch, tmp
         ["user", "assistant", "tool"],
         ["user", "assistant", "tool", "assistant", "tool"],
     ]
+
+
+def test_a_cut_off_answer_is_saved_before_turn_end_is_raised(monkeypatch, tmp_path):
+    async def model(*, on_text, **kwargs):
+        on_text("half an ans")
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(runtime.model_client, "stream_model_async", model)
+    messages = [{"role": "user", "content": "go"}]
+    seen: list[str] = []
+
+    with pytest.raises(KeyboardInterrupt):
+        one_turn(
+            config(tmp_path), "SYS", messages, runtime.Telemetry(),
+            tool_context=ToolContext(cwd=tmp_path), suppress_output=True,
+            checkpoint=lambda: seen.append(messages[-1]["content"]),
+            event_sink=lambda event, payload: seen.append(event),
+        )
+
+    assert seen.index("half an ans") < seen.index("turn_end")
 
 
 def test_prompt_mode_turn_is_on_disk_before_the_run_ends(monkeypatch, tmp_path):
