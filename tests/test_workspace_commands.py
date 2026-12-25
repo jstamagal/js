@@ -84,7 +84,7 @@ def test_add_shows_a_path_and_drop_hides_it(monkeypatch, places, turns):
     root, extra = places
     turns.probes = {"shell": shell_out(f"cat {extra}/data.txt"), "read": read(extra / "data.txt")}
 
-    repl(monkeypatch, ["-C", str(root)], [f"/jail add {extra}", "look", f"/jail drop {extra}", "look again"])
+    repl(monkeypatch, ["-C", str(root)], [f"/jail add {extra}:ro", "look", f"/jail drop {extra}:ro", "look again"])
 
     shown, hidden = turns.results
     assert outcome.shell_exit(shown["shell"]) == (0, "extra-data\n")
