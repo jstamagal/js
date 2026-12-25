@@ -26,11 +26,11 @@ def note_time(message: dict, ts: float | None = None) -> dict:
     return message
 
 
-def take_time(message: dict) -> float:
-    """The noted time of ``message``, else now. The note is dropped."""
+def take_time(message: dict, ts: float | None = None) -> float:
+    """The noted time of ``message``, else ``ts``, else now. The note is dropped."""
     with _event_times_lock:
         entry = _EVENT_TIMES.get(id(message))
         if entry is None or entry[0] is not message:
-            return time.time()
+            return time.time() if ts is None else ts
         del _EVENT_TIMES[id(message)]
         return entry[1]

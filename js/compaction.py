@@ -449,15 +449,3 @@ def compact_hooks(state: ReplState, cfg: Config) -> dict:
     events go to the state's `on` handler table when it has one."""
     hook_table = state.events
     return {"emit": printing(None if hook_table is None else hook_table.emit)}
-
-
-def track_compact_skips(emit: Callable[..., Any]) -> tuple[Callable[..., Any], set[str]]:
-    skipped: set[str] = set()
-
-    def tracked(event: str, **payload: Any) -> Any:
-        result = emit(event, **payload)
-        if event == "compaction_notice" and payload.get("stage") == "skipped":
-            skipped.add(payload.get("detail", ""))
-        return result
-
-    return tracked, skipped

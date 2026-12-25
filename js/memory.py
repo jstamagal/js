@@ -22,6 +22,7 @@ import json
 import os
 import time
 from collections.abc import Iterator, Sequence
+from itertools import zip_longest
 from pathlib import Path
 from typing import IO, Any
 
@@ -103,20 +104,28 @@ def replays(record: dict) -> bool:
 
 
 def _history_records(stream: IO[bytes], start: int, chat: str,
-                     unreadable: list[bytes] | None = None) -> Iterator[tuple[int, dict]]:
-    """Each message and mark record of the session file open as ``stream``
-    from the byte ``start`` on, with the offset it ends at. A tool result names a file
-    of the chat by its path in ``chat`` (`_swap_paths`). ``unreadable`` gets
-    the lines that hold no record."""
+                     lost: list[tuple[int, bytes, dict | None]] | None = None) -> Iterator[dict]:
+    """Each record of the session file open as ``stream`` that replay reads,
+    from the byte ``start`` on. A tool result names a file of the chat by its
+    path in ``chat`` (`_swap_paths`). ``lost`` gets the lines that hold
+    history replay cannot read, or nothing at all, each with the offset it
+    ends at: all but one a killed js left unfinished, which the next run's
+    start follows."""
     token = paths.CHAT_TOKEN + "/"
     for end, line, record in session_store.records(stream, start):
-        if record is None:
-            if unreadable is not None:
-                unreadable.append(line)
-        elif record.get("kind") in ("message", "mark"):
-            if isinstance(record.get("message"), dict):
+        if record is not None and replays(record):
+            if record["kind"] == "message":
                 record["message"] = _swap_paths(record["message"], token, chat)
-            yield end, record
+            yield record
+        elif lost is not None:
+            if record is None:
+                if line.strip():
+                    lost.append((end, line, None))
+            elif record.get("kind") == session_store.START_KIND:
+                if lost and lost[-1][0] == end - len(line) and lost[-1][1][:1] == b"{" and lost[-1][1][-2:] != b"}\n":
+                    lost.pop()
+            elif record.get("kind") in ("message", "mark") or "message" in record:
+                lost.append((end, line, record))
 
 
 def _call_id(call: object) -> str | None:
@@ -282,13 +291,13 @@ def load_replay_messages(memory_file: Path) -> list[dict]:
     with session_store.journal(memory_file) as stream:
         if stream is None:
             return _Snapshot([], key, None, [])
-        unreadable: list[bytes] = []
-        records = [record for _, record in _history_records(stream, 0, _chat_prefix(memory_file), unreadable)]
+        lost: list[tuple[int, bytes, dict | None]] = []
+        records = list(_history_records(stream, 0, _chat_prefix(memory_file), lost))
         revision = _revision(memory_file)
-    # A line cut off before its end is what a crash left of a write (WONTFIX, 3).
-    if damaged := sum(line.endswith(b"}\n") for line in unreadable):
+    skipped = sum((record or {}).get("kind") in ("message", "mark") and not is_current(record) for _, _, record in lost)
+    if damaged := len(lost) - skipped:
         output.notice(msgs.SESSION_RECORDS_UNREADABLE, path=memory_file, records=msgs.plural(damaged, "record"))
-    if skipped := sum(not is_current(record) for record in records):
+    if skipped:
         output.notice(msgs.SESSION_RECORDS_SKIPPED, path=memory_file,
                   records=msgs.plural(skipped, "record"), version=SCHEMA_VERSION)
     messages, _ = _replay(records)
@@ -505,8 +514,6 @@ def _apply(records: list[dict], base: list[dict], *,
     call_ids: set[str] = set()
     repeated: set[int] = set()
     for record in records:
-        if not replays(record):
-            continue
         if record["kind"] == "mark":
             if undo is not None:
                 undo.finish()
@@ -578,8 +585,8 @@ def stamp_for(model: str | None, provider: str | None, reasoning: str | None, ro
     return {"model": model, "provider": provider, "reasoning": reasoning, **({"role": role} if role else {})}
 
 
-def _message_record(message: dict, stamp: dict | None) -> dict:
-    record = {"kind": "message", "ts": message_times.take_time(message), "version": SCHEMA_VERSION, "message": message}
+def _message_record(message: dict, stamp: dict | None, ts: float | None = None) -> dict:
+    record = {"kind": "message", "ts": message_times.take_time(message, ts), "version": SCHEMA_VERSION, "message": message}
     if stamp is not None and message.get("role") == "assistant":
         record["stamp"] = stamp
     return record
@@ -603,6 +610,7 @@ def persist_messages(memory_file: Path, messages: list[dict], stamp: dict | None
     A call in ``messages`` without a result gets one, there and in the file
     (`balance_orphaned_tool_calls`): a history that differs from what its file
     replays to has its end written again at every save.
+    A message written again after a rollback keeps its time.
     ``refresh_text`` brings the session's `.txt` and index up to date after.
     ``earlier`` are what ``messages`` was since its last save, oldest first:
     the records are those of a save of each, in one write."""
@@ -611,14 +619,24 @@ def persist_messages(memory_file: Path, messages: list[dict], stamp: dict | None
         return
     with session_store.journal(memory_file) as stream:
         saved = _on_disk(memory_file, stream, messages)
-        records = []
+        records, times = [], None
         for history in (*earlier, messages):
             common = _shared(saved, history)
             if _heal(history, common):
                 common = _shared(saved, history)
+            again: list[float | None] = []
             if common < len(saved):
+                if times is None:
+                    times = [message.get(_TAG) for message in _tagged(memory_file, "ts")] + [
+                        record["ts"] for record in records]
                 records.append(_mark_record(_rollback_marker(common)))
-            records += [_message_record(message, stamp) for message in history[common:]]
+                again = [ts if type(ts) is float and old["role"] == new["role"]
+                         and (new["role"] != "user" or old.get("content") == new.get("content")) else None
+                         for ts, old, new in zip(times[common:], saved[common:], history[common:])]
+            added = [_message_record(message, stamp, ts) for message, ts in zip_longest(history[common:], again)]
+            if times is not None:
+                times[common:] = [record["ts"] for record in added]
+            records += added
             saved = history
         if records:
             _append(memory_file, records)
@@ -645,15 +663,13 @@ def _on_disk(memory_file: Path, stream: IO[bytes] | None, messages: list[dict]) 
     live = messages if isinstance(messages, _Snapshot) and messages.path == _file_key(memory_file) else None
     known = live.revision if live is not None else None
     if known is not None and not _still_there(stream, known):
-        records = [] if stream is None else [record for _, record in _history_records(stream, 0, _chat_prefix(memory_file))]
+        records = [] if stream is None else list(_history_records(stream, 0, _chat_prefix(memory_file)))
         ours = {_message_key(message) for message in messages}
         if any(_message_key(message) not in ours for message in _apply(records, [])[0]):
             raise OSError(errno.ESTALE, "session changed; reload before saving", str(memory_file))
-        start = session_store.starts.get(_file_key(memory_file))
-        if start is not None and (stream is None or not any(
-                record is not None and record.get("kind") == session_store.START_KIND
-                for _, _, record in session_store.records(stream, 0))):
-            _append(memory_file, [start])
+        there = [] if stream is None else [record for _, _, record in session_store.records(stream) if record is not None]
+        _append(memory_file, [kept for kept in session_store.kept.get(_file_key(memory_file), {}).values()
+                              if not any(kept.items() <= record.items() for record in there)])
         found = _replay(records)[0]
         if lost := len(live.saved) - _shared(found, live.saved):
             output.notice(msgs.SESSION_WRITTEN_BACK, path=memory_file, messages=msgs.plural(lost, "message"))
@@ -662,7 +678,7 @@ def _on_disk(memory_file: Path, stream: IO[bytes] | None, messages: list[dict]) 
         return []
     records = []
     own = _written.get(_file_key(memory_file), ())
-    for _, record in _history_records(stream, known[2] if known is not None else 0, _chat_prefix(memory_file)):
+    for record in _history_records(stream, known[2] if known is not None else 0, _chat_prefix(memory_file)):
         if live is not None and _changes_history(record) and record.get("id") not in own:
             raise OSError(errno.ESTALE, "session changed; reload before saving", str(memory_file))
         records.append(record)
@@ -791,6 +807,16 @@ _AGENT_MARK = "agent:"
 REWRITING_MARKS = ("rollback_to:", "compaction:", _AGENT_MARK)
 
 
+def _tagged(memory_file: Path, key: str) -> list[dict]:
+    """The history ``memory_file`` replays to, each message with the ``key``
+    of its record under `_TAG`."""
+    with session_store.journal(memory_file) as stream:
+        records = [] if stream is None else [
+            {**record, "message": {**record["message"], _TAG: record.get(key)}} if record["kind"] == "message" else record
+            for _, _, record in session_store.records(stream) if record is not None and replays(record)]
+    return _replay(records)[0]
+
+
 def last_reply_stamp(memory_file: Path) -> dict | None:
     """The stamp of the newest assistant message in the replayed history that
     has one, or None: a reply that a rollback, reset or compaction dropped
@@ -799,11 +825,7 @@ def last_reply_stamp(memory_file: Path) -> dict | None:
     if not transcript.repeats:
         return transcript.reply_stamp()
     # Only a walk that undoes the repeated runs knows which replies are left.
-    with session_store.journal(memory_file) as stream:
-        records = [] if stream is None else [
-            {**record, "message": {**record["message"], _TAG: record.get("stamp")}} if record["kind"] == "message" else record
-            for _, _, record in session_store.records(stream) if record is not None and replays(record)]
-    stamps = (message.get(_TAG) for message in reversed(_replay(records)[0]) if message["role"] == "assistant")
+    stamps = (message.get(_TAG) for message in reversed(_tagged(memory_file, "stamp")) if message["role"] == "assistant")
     return next((stamp for stamp in stamps if session_text.stamp_model(stamp)), None)
 
 

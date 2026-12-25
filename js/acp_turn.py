@@ -573,10 +573,13 @@ class _Follower:
             self.server._replied(prompt_tokens + tokens)
 
     def _on_notice(self, *, message, fields, **_) -> None:
-        """A compaction of the chat, a subagent's aside, begins, ends or is skipped."""
+        """The chat's file lost something; or a compaction of the chat, a
+        subagent's aside, begins, ends or is skipped."""
         from . import messages as msgs
         from .toolkit.task_jobs import CURRENT_WORKER
 
+        if message in msgs.SESSION_LOSSES:
+            self.server._emit("notice", text=message.words(**fields))
         if message is not msgs.COMPACTION_NOTICE or CURRENT_WORKER.get() is not None:
             return
         detail = msgs.words_of(fields["detail"])

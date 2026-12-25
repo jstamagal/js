@@ -656,7 +656,8 @@ def test_lp_with_p_is_refused(monkeypatch, tmp_path):
     assert exc.value.code == 2
 
 
-@pytest.mark.parametrize("newer", ["a script's", "an agent's", "empty", "a script's in the typed chat"])
+@pytest.mark.parametrize("newer", ["a script's", "an agent's", "empty", "a script's in the typed chat",
+                                   "messages written again"])
 def test_last_opens_the_chat_a_person_typed_in_last(monkeypatch, tmp_path, newer):
     """Whatever js wrote since, and to whichever chat."""
     monkeypatch.chdir(tmp_path)
@@ -665,12 +666,19 @@ def test_last_opens_the_chat_a_person_typed_in_last(monkeypatch, tmp_path, newer
     said = {"role": "user", "content": "hi"}
     for chat in (older, typed):
         record_session_start(chat, cwd=tmp_path, agent="one", mode="repl", by_hand=True)
+        M.append_message(chat, {"role": "assistant", "content": "hello"})
         M.append_message(chat, said)
     record_session_start(older, cwd=tmp_path, agent="one", mode="-p", by_hand=False)
     M.append_message(older, said)
     if newer == "a script's in the typed chat":
         record_session_start(typed, cwd=tmp_path, agent="one", mode="-p", by_hand=False)
         M.append_message(typed, said)
+    elif newer == "messages written again":
+        for chat, by_hand in ((older, True), (typed, False)):
+            record_session_start(chat, cwd=tmp_path, agent="one", mode="repl", by_hand=by_hand)
+            live = M.load_replay_messages(chat)
+            live[0] = {**live[0], "content": "cleared"}
+            M.persist_messages(chat, live)
     else:
         other = session_store.session_file_of(folder / "other")
         record_session_start(other, cwd=tmp_path, agent="two", mode="-p" if newer == "a script's" else "repl",

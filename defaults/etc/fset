@@ -308,7 +308,7 @@ fset INSTALL_MODEL_UNSET %C07%G%C No default model is set
 fset URLLIB_FALLBACK %C07%G%C aria2c unavailable. $0- falls back to urllib: no segmented transfer, no resume across attempts.
 fset SESSION_RECORDS_SKIPPED %C07%G%C $0: skipped $1 from an incompatible schema version. No migration to $2- yet. History may be incomplete.
 fset SESSION_RECORDS_UNREADABLE %C07%G%C $0: $1- cannot be read. The chat goes on without.
-fset SESSION_WRITTEN_BACK %C07%G%C $0: $1- were gone from the file. js wrote them back.
+fset SESSION_WRITTEN_BACK %C07%G%C $0: $1- were gone from the file. js wrote them back; their times and cost are lost.
 fset AGENT_DIR_UNREADABLE %C07%G%C Agent directory $0 not read: $1-. Its agents are left out.
 fset TOOL_ENTRY_UNMATCHED %C07%G%C Tool entry $0 in $1- names no tool; ignored.
 fset DESCRIPTION_PROBLEM %C07%G%C $0-

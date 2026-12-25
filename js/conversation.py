@@ -275,10 +275,9 @@ async def compact_and_say(cfg: Config, system: str, messages: list[dict], *, emi
     """A `/compact` of any window's chat: compact ``messages`` in place and
     say what came of it, once: ``emit`` has said why a skip was one.
     ``options`` go to `compaction.compact_now`."""
-    emit, skipped = compaction.track_compact_skips(emit)
     with stream_transport.net_role(msgs.COMPACTING_ROLE.words()):
         result = await compaction.compact_now(cfg, system, messages, emit=emit, **options)
-    if result not in skipped:
+    if compaction.compacted(result):
         _say_compacted(result)
 
 

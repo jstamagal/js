@@ -2323,7 +2323,8 @@ SESSION_RECORDS_SKIPPED = Message(
     "{path}: skipped {records} from an incompatible schema version. No migration to {version} yet. "
     "History may be incomplete.")
 SESSION_RECORDS_UNREADABLE = Message("{path}: {records} cannot be read. The chat goes on without.")
-SESSION_WRITTEN_BACK = Message("{path}: {messages} were gone from the file. js wrote them back.")
+SESSION_WRITTEN_BACK = Message("{path}: {messages} were gone from the file. js wrote them back; their times and cost are lost.")
+SESSION_LOSSES = frozenset({SESSION_RECORDS_SKIPPED, SESSION_RECORDS_UNREADABLE, SESSION_WRITTEN_BACK})
 
 # --- The ex line -------------------------------------------------------------
 

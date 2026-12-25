@@ -389,7 +389,6 @@ def _settle(parent_context: ToolContext, parent_cfg: Any, full_registry: Any, ag
                                             f"{routing.AGENT} {agent}" if model_from == "agent.yaml" else "task")
         except Exception as exc:  # noqa: BLE001 - a model that does not route is the call's error
             raise _NotSettled(f"ERROR could not run agent {agent!r} on {chosen!r} (model from {model_from}): {exc}") from exc
-    # The per-agent data dir holds that agent's latest.json and input history.
     # A subagent run is filed in its parent chat's `agents/`. MCP
     # policy is an agent authorization boundary, so resolve it for the child
     # from the merged settings instead of copying the parent's already-resolved

@@ -154,7 +154,7 @@ def _console() -> Sink:
 
 def emit(event: OutputEvent) -> None:
     """Hand library output to the current sink, or js's console by default."""
-    (_sink.get() or _console()).emit(event)
+    (_sink.get() or followed(_console())).emit(event)
 
 
 def notice(message: Any, /, *, stderr: bool = True, flush: bool = True, **fields: Any) -> None:

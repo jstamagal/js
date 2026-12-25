@@ -73,6 +73,7 @@ class Session:
     steers: TurnInput | None = None
     # The tools the user allowed until the session ends.
     allowed: set[str] = field(default_factory=set)
+    told: set[str] = field(default_factory=set)
     # After a cancel: ends the turn unless a prompt steers it first.
     stop: asyncio.TimerHandle | None = None
     # How many cancels came: one that comes while a prompt waits for the turn
@@ -506,7 +507,7 @@ class Agent:
             held = ExitStack()
             held.enter_context(_session_lock(marker))
             session.cancelled = False
-            session.updates = TurnUpdates(self.connection, session_id, session.cwd, session.allowed, self.shows)
+            session.updates = TurnUpdates(self.connection, session_id, session.cwd, session.allowed, self.shows, session.told)
             session.steers = TurnInput()
             session.turn = asyncio.create_task(self._turns(session, session_id, text, files, typed, marker))
 

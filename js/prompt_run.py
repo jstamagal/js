@@ -158,7 +158,7 @@ def _prompt_run(inputs: PromptInputs, at_exit: contextlib.ExitStack) -> int:
         session_catalog.announce_generated_session(opened.config)
     for notice in opened.notices:
         if notice.message not in _REPL_NOTICES:
-            msgs.say_said(notice, file=sys.stderr, flush=True)
+            output.notice(notice.message, **notice.fields)
     run = _Run(inputs, opened)
     # A read-only run is in no chat it could be resumed from.
     if opened.saved and inputs.show_continue:

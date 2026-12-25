@@ -9,7 +9,7 @@ import sys
 
 import pytest
 
-from js import memory, messages as msgs, run_assembly, run_opening, session_store
+from js import memory, messages as msgs, run_assembly, run_opening, session_catalog, session_store
 from js.config import InvocationSources
 from js.toolkit import subagents
 
@@ -48,6 +48,7 @@ def test_a_window_cannot_cut_the_turn_another_process_added(tmp_path):
 @pytest.mark.parametrize("lost", ["the file", "its last line", "its last line, and more was written since"])
 def test_what_a_chat_file_loses_while_it_is_open_is_written_back(tmp_path, lost, capsys):
     path = tmp_path / "chat" / "session.jsonl"
+    session_catalog.append_title(path, "its title")
     live = memory.load_replay_messages(path)
     live += [{"role": "user", "content": "task"}, {"role": "assistant", "content": "done"}]
     memory.persist_messages(path, live)
@@ -62,23 +63,26 @@ def test_what_a_chat_file_loses_while_it_is_open_is_written_back(tmp_path, lost,
 
     memory.persist_messages(path, live)
     assert memory.load_replay_messages(path) == live
+    assert session_catalog.session_title(path) == "its title"
     assert str(path) in capsys.readouterr().err
 
 
-def test_an_unreadable_record_is_said_and_costs_only_itself(tmp_path, capsys):
-    path = tmp_path / "chat" / "session.jsonl"
-    memory.persist_messages(path, [{"role": "user", "content": str(number)} for number in range(3)])
-    lines = path.read_bytes().splitlines(keepends=True)
-    path.write_bytes(lines[0] + lines[1].replace(b'"message"', b'"mess\x00age"') + lines[2])
-    assert [m["content"] for m in memory.load_replay_messages(path)] == ["0", "2"]
-    assert str(path) in capsys.readouterr().err
-
-
-def test_a_run_shows_what_reading_its_chat_had_to_say(tmp_path, monkeypatch):
-    """The REPL's screen covers what is printed before it."""
+@pytest.mark.parametrize(("damage", "said"), [
+    (lambda line: b"#" * 20 + b"\n", True),
+    (lambda line: b"\0" * len(line) + b"\n", True),
+    (lambda line: b"[]\n", True),
+    (lambda line: line[:len(line) // 2] + b"\n", True),
+    (lambda line: line.replace(b'"message":{', b'"messag":{'), True),
+    (lambda line: line.replace(b'"user"', b'"usex"'), True),
+    # What a kill in the middle of a write leaves.
+    (lambda line: line[:len(line) // 2] + b'\n{"kind":"session_metadata"}\n', False),
+])
+def test_an_unreadable_record_costs_only_itself_and_the_run_says_so(tmp_path, monkeypatch, damage, said):
     monkeypatch.chdir(tmp_path)
     path = session_store.session_file_of(session_store.project_folder(tmp_path) / "damaged")
-    memory.persist_messages(path, [{"role": "user", "content": str(number)} for number in range(2)])
-    path.write_bytes(path.read_bytes().replace(b'"kind"', b'"ki\x00d"', 1))
+    memory.persist_messages(path, [{"role": "user", "content": str(number)} for number in range(3)])
+    lines = path.read_bytes().splitlines(keepends=True)
+    path.write_bytes(lines[0] + damage(lines[1]) + lines[2])
     opened = run_opening.open_run("damaged", InvocationSources(), run_assembly.REPL, save=False)
-    assert msgs.SESSION_RECORDS_UNREADABLE in [notice.message for notice in opened.notices]
+    assert [m["content"] for m in opened.messages] == ["0", "2"]
+    assert (msgs.SESSION_RECORDS_UNREADABLE in [notice.message for notice in opened.notices]) is said

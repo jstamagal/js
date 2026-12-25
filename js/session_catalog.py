@@ -227,15 +227,17 @@ def record_session_start(
         "branched_from": branched_from, "subagent": subagent,
     }
     record |= {key: value for key, value in optional.items() if value is not None}
-    session_store.append_all(session_file, [record, *handover], sync=False)
-    session_store.starts[session_store.file_key(str(session_file))] = record
+    started = session_store.append_all(session_file, [record, *handover], sync=False)[0]
     session_text.refresh(session_file, index=None)
+    title = session_text.current(session_file).last_title
+    session_store.kept[session_store.file_key(str(session_file))] = {
+        _METADATA_KIND: started, **({_TITLE_KIND: title} if title else {})}
 
 
 def append_title(session_file: Path, title: str, *, auto: bool = False) -> None:
     """Pin `title` as the session's name; ``auto``: js wrote it, and may replace it."""
-    session_store.append(session_file, {"kind": _TITLE_KIND, "ts": time.time(), "title": title,
-                                        **({"auto": True} if auto else {})})
+    session_store.kept.setdefault(session_store.file_key(str(session_file)), {})[_TITLE_KIND] = session_store.append(
+        session_file, {"kind": _TITLE_KIND, "ts": time.time(), "title": title, **({"auto": True} if auto else {})})
     # Taken in here: the top bar is drawn again before the thread has read it.
     session_text.title_shown(session_file)
     session_text.refresh_soon(session_file)
@@ -309,18 +311,12 @@ def last_typed(agent: str | None = None) -> Path | None:
     for changed, file in session_store.latest_changed():
         # A chat is written to after it was typed in, so none from here on was
         # typed in later.
-        if best is not None and changed < at:
+        if changed < at:
             break
         chat = session_text.current(file)
-        typed = chat.typed_at() if agent is None or chat.last_agent == agent else None
-        if typed is not None and (best is None or typed > at):
-            best, at = file, typed
+        if chat.typed_ts > at and chat.entries and agent in (None, chat.last_agent):
+            best, at = file, chat.typed_ts
     return best
-
-
-def _inside_no_js(by_hand: bool | None) -> bool | None:
-    """``by_hand``, False in what a js tool runs."""
-    return by_hand and "JS_WORK" not in os.environ
 
 
 def last_stamp(session_file: Path) -> dict[str, Any] | None:
@@ -457,7 +453,8 @@ def activate_saved_session(
         mode=start.get("mode"),
         command=start.get("command"),
         chat=options.chat,
-        by_hand=_inside_no_js(start.get("by_hand")),
+        # Nobody types in what a js tool runs.
+        by_hand=start.get("by_hand") and "JS_WORK" not in os.environ,
         handover=handover,
     )
 

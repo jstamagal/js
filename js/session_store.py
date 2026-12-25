@@ -458,8 +458,9 @@ def display_name(session_file: Path) -> str:
     return name or project
 
 
-# The last start record this process wrote to each chat, by session file.
-starts: dict[str, dict[str, Any]] = {}
+# The last start and the title of each chat this process runs, by `file_key`
+# and kind: what a save puts back into a file that lost them.
+kept: dict[str, dict[str, dict[str, Any]]] = {}
 
 
 # --- the journal ------------------------------------------------------------------
