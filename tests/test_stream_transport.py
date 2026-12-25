@@ -7,6 +7,8 @@ import gc
 import json
 import logging
 import socket
+import ssl
+import subprocess
 from contextlib import suppress
 
 import ai
@@ -327,6 +329,40 @@ def test_client_pool_tracks_effective_login_headers_and_excludes_request_default
             assert client({"X-Account": "b"}, "two") is first
             assert client({"x-account": "b", "X-Account": "a"}, "three") is not first
         finally:
+            await model_client.close_shared_http_clients()
+
+    asyncio.run(drive())
+
+
+def test_an_open_client_goes_by_the_ca_certificates_there_are_now(tmp_path, monkeypatch):
+    import httpx2
+
+    for name in ("other", "server"):
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", tmp_path / f"{name}.key",
+                        "-out", tmp_path / name, "-days", "1", "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost"],
+                       capture_output=True, check=True)
+    trusted = tmp_path / "ca.pem"
+    monkeypatch.setenv("SSL_CERT_FILE", str(trusted))
+    served = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    served.load_cert_chain(tmp_path / "server", tmp_path / "server.key")
+
+    async def answer(reader, writer):
+        await reader.readuntil(b"\r\n\r\n")
+        writer.write(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
+        writer.close()
+
+    async def drive():
+        async with await asyncio.start_server(answer, "127.0.0.1", 0, ssl=served) as server:
+            url = f"https://localhost:{server.sockets[0].getsockname()[1]}/"
+            for sdk in ("openai", "anthropic"):
+                client = model_client._shared_http_client((sdk, sdk, url, "synthetic-key", ()))
+                trusted.write_bytes((tmp_path / "other").read_bytes())
+                with pytest.raises(httpx2.ConnectError, match="CERTIFICATE_VERIFY_FAILED"):
+                    await client.get(url)
+                trusted.write_bytes((tmp_path / "server").read_bytes())
+                assert (await client.get(url)).status_code == 204
+                trusted.unlink()
+                assert (await client.get(url)).status_code == 204
             await model_client.close_shared_http_clients()
 
     asyncio.run(drive())

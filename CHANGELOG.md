@@ -47,6 +47,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **What you type in a subagent's window stays with that subagent.** When the main agent killed it, your unsent lines landed in what you were typing to the main agent; they come back in the subagent's window. A line typed while the main agent's own message to it waited started a second run that failed without a word. `/model` and `/set EFFORT` typed there reach its next request, also after the window was closed and opened again, and a typed line that fails says why. A subagent's lines no longer land in the middle of the main agent's sentence under `js -p --debug`.
 - **A swarm agent hears its own subagents**: their questions and their results, and those still running when it ends are stopped.
 - **A restarted subagent that has ended is not listed as interrupted again** at every resume.
+- **`js --last` opens the chat you typed in last**, whichever agent it is with; with `--agent NAME` the last one of that agent. A chat that only a script wrote to is passed over.
+
+- **A second `js -p` or `js --compact` on a chat that is open in another js is refused at once**, with exit 2 and the process that holds it. Beside an open window `js -p` still answers, on a copy that is not saved.
+
+- **Nothing a chat's file loses goes unsaid.** When the file is deleted or cut while js has the chat open, js writes the messages back and says so. A line that cannot be read is named when the chat opens. A failed cache refresh that you have to put right is said too.
+
+- **A window that stays open for days holds less memory.** What you can unfold is read from the chat's file when you unfold it, and a finished subagent keeps only what its next line needs. `/rewind` in a subagent's window goes on from the shorter chat.
+
+- **Fixed in chats:** a compaction whose summary was only blank headings no longer replaces the chat. On btrfs two js could open one chat and lose turns. A fork no longer brings back messages that were rolled back or reset. A tool call without arguments is no longer lost on some servers, and chats with servers that number tool calls from 0 in each reply no longer stop. `/new` keeps `--lock`. `--session PROJECT/CHAT` no longer opens another project's chat. A cleared tool result keeps its command in the chat's text, and an MCP result cut twice names the right file.
+
+- **Fixed for models and logins:** Claude 4.7 and later are no longer sent sampling settings they refuse, and with effort `off` Haiku 5.5 does not think. An Anthropic login lists all its models. A saved login uses the context window its server states. Calls through a cliproxyapi login show their cost. `--models-edit` counts while it fetches, and `--list-models --json` lists the other logins when one is down.
+
+- **Fixed in `js --commit`:** a later hunk of a file is staged at the right place, and the repository's hooks see the files they would see in a commit by hand.
+
+- **Also fixed:** a `tool_call` hook whose shell could not start no longer lets the call through. `/jail drop` stops terminals and MCP servers that still see the path. Tokens in an MCP server's arguments and URL are masked in its results. The board shows files that were moved in with an old date. `/agents open tN` finds the window of a single subagent. A stop or cancel to a swarm agent goes out at once. Open windows survive a deleted theme file. `/save` after `/set MODEL` and `/model` writes the model the chat is on. With `COPY_COMMAND` set, a mouse selection reaches the middle button too.
+
 - **`/rewind` takes the chat back to before your last message**, `/rewind 3` to before the third-last, also past a compaction. The message returns to the input line with its pastes and pictures, to edit and send again. `/rewind tool` drops only the last tool call. The session file keeps everything, files stay as they are, and what stays in the chat is sent as it was, so the provider's cache still holds. It works in a subagent's window, in an editor, and after a failed turn as `/on error rewind 1`.
 
 - **js reads what the server says when a model request fails**, and tries again, goes on to the role's next model, or stops. An empty credit balance on a 400 or a used-up daily limit takes the next model at once; an overloaded server is tried again. One line says it, once: the model, the server's own words and what js does. `js generate` and `js commit` do the same with a role's models. The phrase lists are from Hermes Agent by Nous Research (MIT).

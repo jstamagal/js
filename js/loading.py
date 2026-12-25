@@ -33,7 +33,7 @@ def start() -> None:
 _FIRST_TURN = (
     "js.attach", "js.skills", "js.conversation", "js.runtime", "js.history_record", "js.model_client", "js.request_params",
     "js.turn_call", "js.turn_stream", "js.turn_surface", "js.turn_budget", "js.tool_calls", "js.tool_errors",
-    "js.stream_transport", "js.stream_protocols", "js.provider_errors", "ai.models.core", "httpcore2",
+    "js.stream_transport", "js.provider_errors", "ai.models.core", "httpcore2",
     "anyio._backends._asyncio",
 )
 _FIRST_TOOL_CALL = (
@@ -41,8 +41,8 @@ _FIRST_TOOL_CALL = (
 )
 _SDK = {
     # The Responses API: js speaks chat completions itself.
-    "openai": ("openai.resources.responses.responses", "openai._response"),
-    "anthropic": ("anthropic.resources.messages.messages",),
+    "openai": ("js.stream_protocols", "openai.resources.responses.responses", "openai._response"),
+    "anthropic": ("js.stream_protocols", "anthropic.resources.messages.messages"),
 }
 
 
