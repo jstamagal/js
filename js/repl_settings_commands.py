@@ -172,7 +172,8 @@ def apply_settings_result(result: setcmd.CommandResult, state: ReplState, cfg: C
     for out in result.lines:
         print(out)
     if "JAIL_BIND" in keys:
-        jail.say_left_out(settings.knob(state.settings, "JAIL_BIND"))
+        for said in jail.left_out(settings.knob(state.settings, "JAIL_BIND")):
+            msgs.say_said(said)
     if result.changed:
         from . import demo
 

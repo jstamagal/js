@@ -13,6 +13,7 @@ from . import (
     config,
     conversation,
     history_record,
+    jail,
     login_defaults,
     memory as M,
     messages as msgs,
@@ -22,6 +23,7 @@ from . import (
     session_catalog,
     session_store,
     session_text,
+    settings,
     snippets,
 )
 from .config import Config, InvocationSources
@@ -104,6 +106,7 @@ def open_run(session: str | None, sources: InvocationSources, mode: str, *, save
     if M.turn_cut_off(opened.messages):
         opened.reminders.append(snippets.render("turn-cut-off"))
     repl_workspace_commands.restore_workspace(cfg)
+    notices += jail.left_out(settings.knob(cfg.settings, "JAIL_BIND"))
     if opened.messages:
         notices.append(msgs.RESUMED.said(messages=msgs.plural(len(opened.messages), "prior message")))
     elif session is not None and not os.path.isabs(session):

@@ -1621,6 +1621,8 @@ def test_the_jail_follows_no_link_a_command_can_have_put_in_dir(jailed, tmp_path
 
     code, out = run_shell("cat bin/notes ~/notes.txt", jailed)
     assert code != 0 and SECRET not in out
+    # The operator hears which bind is missing, and why.
+    assert [str(outside) in str(said) for said in jail.left_out(jailed.jail_bind)] == [True]
 
 
 @needs_bwrap

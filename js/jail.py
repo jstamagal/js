@@ -1382,14 +1382,19 @@ def follows(*found: Path) -> bool:
     return True
 
 
-def say_left_out(setting: object) -> None:
-    """Say which binds, with `JAIL_BIND` as ``setting``, go through a link in DIR
-    and what it leads to: the jail shows none of them (`_Layout.led_out`)."""
+def left_out(setting: object) -> list[msgs.Said]:
+    """What to say of each bind, with `JAIL_BIND` as ``setting``, that goes through a
+    link in DIR: what it leads to, which the jail does not show (`_Layout.led_out`)."""
+    said: list[msgs.Said] = []
     if (jail := active()) is not None:
         layout = _Layout(jail)
         for bind in jail.binds(setting):
             if layout.led_out(str(bind.path)):
-                follows(bind.path)
+                try:
+                    named(bind.path)
+                except PermissionError as exc:
+                    said.append(msgs.JAIL_LEFT_OUT.said(error=exc))
+    return said
 
 
 def root_view(source: object) -> str:
@@ -1661,7 +1666,6 @@ def enter(directory: Path | str, *, setting: object = (), hide: object = None,
         ACTIVE.cleanup()
     ACTIVE = jail
     os.environ["JS_JAIL"] = str(jail.root)
-    say_left_out(setting)
     atexit.register(jail.cleanup)
     return jail
 
