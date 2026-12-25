@@ -10,6 +10,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **A closed terminal or a kill loses no message and no answer.** When the terminal closed, or js got SIGTERM, `/quit` or `^D` before the model had begun its answer, your message, or a finished subagent's result, was taken out of the chat; it stays now. What the model had said so far is saved before the `on turn_end` commands run: with one that took over 10 seconds, a killed `js -p` lost it.
 
+- **js reads what the server says when a model request fails**, and tries again, goes on to the role's next model, or stops. An empty credit balance on a 400 or a used-up daily limit takes the next model at once; an overloaded server is tried again. One line says it, once: the model, the server's own words and what js does. `js generate` and `js commit` do the same with a role's models. The phrase lists are from Hermes Agent by Nous Research (MIT).
+
+- **A Claude, Codex or Antigravity login that is rate limited is not asked again until your next message**: no retry, no other model on that login, no title, subagent or later run of `--loop`. js sent it up to three more requests, which can cost the account.
+
+- **A reply cut off by its output cap is kept when the larger request fails.** It was gone.
+
 - **Text pasted or typed over a slow line arrives whole.** A paste that came in pieces was read as keys: a ^C in it acted, and colours in it covered the screen with an error. When the terminal was slow to say its background colour, that answer stood in the input line, so `/agent foo` went to the model as a message. js no longer waits for it at the start.
 
 - **A picker or an editor that is open ends with js.** With one open SIGTERM took 10 seconds and js was then killed, and so did a closed terminal with the session picker open; under `nohup` js and the picker stayed behind for good.
