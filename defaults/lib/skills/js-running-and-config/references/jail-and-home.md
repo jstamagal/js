@@ -63,8 +63,8 @@ presets, and the files a jsrc there loads):
 - A `.isolate` in DIR still leaves the home's values of those settings in force.
 - js's own `PATH` leaves out the directories in DIR, so a `git` put in
   `DIR/.venv/bin` never runs on the host. Jailed commands have the whole `PATH`.
-  For what the operator names (`exec`, inline code, the editor) DIR's
-  directories come last.
+  For what the operator names (`exec`, inline code, the editor, `COPY_COMMAND`,
+  `PASTE_IMAGE_COMMAND`) DIR's directories come last.
 
 ### The root view: `JAIL_ROOT`
 

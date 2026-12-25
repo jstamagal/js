@@ -157,7 +157,7 @@ async def run_ex(
             await command(arg, editor, dispatch)
         elif is_command(verb.lower()):
             dispatch(f"/{verb} {arg}".rstrip())
-        elif shutil.which(verb):
+        elif shutil.which(verb, path=paranoid.operator_environment().get("PATH")):
             await edit_buffer(editor, [verb, *shlex.split(arg)])
         else:
             output.notice(msgs.EX_UNKNOWN, stderr=False, flush=False, verb=verb)

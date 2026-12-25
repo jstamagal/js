@@ -22,7 +22,7 @@ from prompt_toolkit.application import run_in_terminal
 from prompt_toolkit.filters import emacs_insert_mode, vi_insert_mode
 from prompt_toolkit.key_binding import DynamicKeyBindings, KeyBindings, KeyBindingsBase
 
-from . import messages as msgs, output, pastes, setting_values, settings as _settings
+from . import messages as msgs, output, paranoid, pastes, setting_values, settings as _settings
 from .toolkit.fs import detect_visual_mime
 
 WAYLAND_COMMAND = ("wl-paste", "--type", "image/png")
@@ -74,12 +74,7 @@ def uses_terminal(settings: Mapping | None, env: Mapping[str, str] | None = None
         return False
 
 
-def read_image(
-    settings: Mapping | None,
-    *,
-    env: Mapping[str, str] | None = None,
-    run: Callable[..., subprocess.CompletedProcess] = subprocess.run,
-) -> bytes:
+def read_image(settings: Mapping | None, *, env: Mapping[str, str] | None = None) -> bytes:
     """The image bytes on the clipboard. Raises ClipboardError when there is no
     clipboard, no tool to read it, or no image on it. A large image is fitted
     when it is attached (`js.imagefit`)."""
@@ -91,10 +86,14 @@ def read_image(
         raise ClipboardError(msgs.CLIPBOARD_NONE)
     if not argv:
         raise ClipboardError(msgs.CLIPBOARD_READ_FAILED, tool="PASTE_IMAGE_COMMAND", error="empty command")
-    if shutil.which(argv[0]) is None:
+    # The operator names PASTE_IMAGE_COMMAND only: another one that lies in DIR a jailed command can have put there.
+    named = _settings.knob(settings, "PASTE_IMAGE_COMMAND")
+    given = paranoid.operator_environment() if named else dict(os.environ)
+    if shutil.which(argv[0], path=given.get("PATH")) is None:
         raise ClipboardError(msgs.CLIPBOARD_TOOL_MISSING, tool=argv[0])
     try:
-        done = run(argv, capture_output=True, timeout=float(_settings.knob(settings, "PASTE_IMAGE_TIMEOUT")), check=False)
+        done = subprocess.run(argv, capture_output=True, env=given, check=False,
+                              timeout=float(_settings.knob(settings, "PASTE_IMAGE_TIMEOUT")))
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise ClipboardError(msgs.CLIPBOARD_READ_FAILED, tool=argv[0], error=exc) from exc
     data = done.stdout or b""

@@ -64,6 +64,7 @@ from . import (
     media_preview,
     messages as msgs,
     mouse,
+    paranoid,
     pastes,
     screen_scrollback,
     status_bar,
@@ -776,7 +777,8 @@ class InputEditor:
     async def run(argv: list[str]) -> int:
         """Run a program on the real terminal, the screen suspended until it
         exits; its exit status."""
-        return await run_in_terminal(lambda: subprocess.call(argv), in_executor=True)
+        env = paranoid.operator_environment()
+        return await run_in_terminal(lambda: subprocess.call(argv, env=env), in_executor=True)
 
 
 @dataclass(frozen=True)
