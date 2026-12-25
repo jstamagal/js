@@ -21,6 +21,7 @@ from . import (
     generate_space,
     media_preview,
     messages as msgs,
+    routing,
     settings,
 )
 
@@ -113,11 +114,14 @@ def read_args(argv, p=None):
     fills in: ``base`` (relative outputs are made in it), ``writable`` (the
     path to write an output at, raising when it may not be written: the
     generate tool's jail check), ``say`` (where a job's id is reported while
-    it runs), ``job``, ``cost_ticks`` and ``network``
+    it runs), ``job``, ``cost_ticks``, ``source`` (who names its models, as
+    `routing.Ask.source`) and ``network``
     (`generate_http.Network`, whose `abort` stops the run). ``p`` is
-    `parser()`'s pair, for a caller that sets its parser's on_error."""
+    `parser()`'s pair, for the generate tool, which sets its parser's on_error."""
+    source = "generate tool" if p else routing.MODEL_FLAG
     p, allowed = p or parser()
     a = p.parse_args(argv)
+    a.source = source
     a.base, a.say, a.job, a.cost_ticks = Path(), _stderr, None, None
     a.writable = lambda path: path
     a.network = generate_http.Network()
@@ -187,7 +191,7 @@ def read_args(argv, p=None):
 def media_route(a, values):
     key = a.kind.upper() + "_MODEL"
     return generate_route.resolve(url=a.url, explicit_model=a.model, default_model=values.get(key),
-                                  values=values, missing=f"set JS_{key} or pass -m MODEL", media=True)
+                                  values=values, missing=f"set JS_{key} or pass -m MODEL", media=True, source=a.source)
 
 
 @dataclass

@@ -163,9 +163,12 @@ persists each completed turn.
 `rust/` is a Cargo workspace (`rust/Cargo.toml`, `Cargo.lock` committed); each
 crate is one program js runs, built by `just rust-build` (part of
 `just install`) into `rust/target/release/`, checked by `just rust-test` and
-`just rust-lint`. js finds a binary at that path in its own checkout and
+`just rust-lint`. `scripts/rust-build.sh` compiles a committed source once per
+machine: the binaries stay in `~/.cache/js/rust/`, the five used last, named by
+a hash over what the crates are built from (not the READMEs), and every checkout
+and release copies them from there. js finds a binary at that path in its own checkout and
 nothing else; a missing one is an error naming the build command. The
-test suite builds it (`tests/conftest.py`). A crate's README is its contract
+test suite gets it the same way (`tests/conftest.py`). A crate's README is its contract
 with js: arguments in, JSON or a JSON line out on stdout, `NAME: why` on stderr
 and exit 2 on failure.
 

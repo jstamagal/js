@@ -147,6 +147,42 @@ Use another prompt-directory agent:
 js --agent slim -p "inspect the runtime and report risks"
 ```
 
+## In the browser
+
+```bash
+js web
+```
+
+It prints an address, `http://localhost:7457/`, and runs until ^C. The page
+has every chat of every folder, newest first, with a search box over them, and
+`new` starts a chat in a folder you pick or type. The windows of a chat's
+subagents, the files it changed, its questions, model, effort, cost and the
+stop button are around the talk. A message sent while js works steers it. "Allow
+everything" at a question ends the questions in that chat, until it is opened
+anew. A chat that is open in a terminal says so: you can read along, and write
+when that js is closed. Every tab and phone sees the same chats.
+
+Alone, `js web` answers this machine and your user only. For the other
+computers and phones of your home:
+
+```bash
+js web --lan
+```
+
+prints the address by name and by number. There is no login: anybody on that
+network can run commands on this machine as you while it runs, so use it at
+home and not on a network of others. Only private IPv4 addresses are answered
+(`10.*`, `172.16.*` to `172.31.*`, `192.168.*`, `169.254.*`), and no other web
+page can reach it. The traffic is not encrypted.
+
+The port is `WEB_PORT`, 7457. When the machine sleeps, or the server starts
+again, the page finds its chat by itself.
+
+The page has four themes, `exit`, `dusk`, `fog` and `3am`, and js's terminal
+themes. One of your own is a file `~/.js/etc/web/NAME` with the `fset` lines
+you want to differ from `exit`: `COLOR_BACKGROUND #101418` and the other names
+in `defaults/etc/web/exit`. It is there when the page is loaded again.
+
 ## Agent Client Protocol
 
 `js --acp` speaks ACP v1 over stdin and stdout. T3 Code launches it on the
@@ -159,8 +195,8 @@ every `provider/model` of the profile's saved model list; beside it are the
 effort and the agent. Each shows what the next prompt runs with: what you
 chose there, else what the chat ran on last, in a terminal too. Choices
 survive a reconnect. An agent chosen after the first message takes over the
-chat, with its own prompt and tools, and with the model and effort its
-`agent.yaml` names unless you chose others there.
+chat with its own prompt and tools; the chat keeps its model and effort unless
+you choose others there.
 
 Each argument gets its own row. For example, to use the stock `slim` agent,
 enter `--acp`, `--agent` and `slim` in three rows. Add `--model` and your
@@ -173,7 +209,8 @@ session has its own saved js conversation, so T3 can resume it after a
 reconnect. A client can also list and open the project's saved chats, the ones
 of the REPL too: in T3, **Settings → Providers → js → Native sessions**.
 Deleting one there takes it off the client's list and keeps it in js. A prompt
-to a chat that is open in a terminal is refused until that js is closed.
+to a chat that is open in a terminal is answered in a read-only copy: a line
+says so, and nothing of it is saved to the chat.
 
 The `/` menu has `/compact`, `/stats`, `/name` and your command files, the `$`
 menu your skills. `$NAME` anywhere in what you type loads that skill. Any other
@@ -575,9 +612,9 @@ keymap binds it and every op.
 
 Use `/agent NAME` or `/window agent NAME` to change the agent of the window
 you are in. The chat goes on: from the next line it has NAME's system prompt,
-tools, settings and subagents, with everything said so far. A model you chose
-with `-m` or `/model` stays; otherwise an agent with a `model:` of its own
-brings it. The chat is NAME's from then on, also when you reopen it, and
+tools, settings and subagents, with everything said so far. It keeps the model
+and effort it has, until you name others. A chat with nothing in it yet, just
+opened or after `/new`, takes NAME's own. The chat is NAME's from then on, also when you reopen it, and
 `js --agent NAME --session CHAT` does the same to a saved chat. If NAME is gone
 when you reopen it, the chat opens on your default agent and a line says so. In
 an empty window the next line starts a conversation with NAME. An agent with

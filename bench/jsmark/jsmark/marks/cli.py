@@ -348,6 +348,8 @@ def command_cases() -> list[CliCase]:
         CliCase(T, "compact", P("--compact", "jsmark-standard"), copy_home=True, exits=(0,)),
         CliCase(T, "acp", P("--acp"), stdin=json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize",
                                                          "params": {"protocolVersion": 1}}) + "\n", exits=(0, 1)),
+        # up to the port: a server that has one runs until it is stopped
+        CliCase(T, "web", P("web", "--lan"), exits=(1, 2), env={"JS_WEB_PORT": "99999"}),
         CliCase(T, "commit", P("--commit"), cwd="repo", exits=(0, 1, 2),
                 prepare=lambda s, slot, home, cwd: _dirty_repo(cwd)),
         CliCase(T, "commit-target", lambda s, slot, home: ["--commit", str(slot.fresh("commit-target"))], exits=(0, 1, 2)),
@@ -389,6 +391,8 @@ def command_cases() -> list[CliCase]:
             *(CliCase(T, f"commit-context{name}", P("--commit", prompt, "docs", session, "jsmark-commit"), cwd="repo",
                       exits=(0, 1, 2), prepare=lambda s, slot, home, cwd: _dirty_repo(cwd))
               for name, prompt, session in (("", "-p", "-s"), ("-long", "--prompt", "--session"))),
+            CliCase(T, "web-help", P("web", "--help")),
+            CliCase(T, "web-help-short", P("web", "-h")),
         ]
     out += new_agent_cases()
     out += demo_cases()

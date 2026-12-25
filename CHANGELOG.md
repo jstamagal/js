@@ -6,7 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- **js in the browser: `js web`.** It prints an address and shows every chat of every folder, with search, subagents, diffs, questions, cost and a stop button. A message sent while js works steers it. Alone it answers only you on this machine. `js web --lan` also answers the computers and phones of your home network, without a login: anybody on that network can run commands here while it runs. The port is `WEB_PORT` (7457). Four themes come with it, and your own go in `~/.js/etc/web/`.
+
 - **A closed terminal or a kill loses no message and no answer.** When the terminal closed, or js got SIGTERM, `/quit` or `^D` before the model had begun its answer, your message, or a finished subagent's result, was taken out of the chat; it stays now. What the model had said so far is saved before the `on turn_end` commands run: with one that took over 10 seconds, a killed `js -p` lost it.
+
+- **Text pasted or typed over a slow line arrives whole.** A paste that came in pieces was read as keys: a ^C in it acted, and colours in it covered the screen with an error. When the terminal was slow to say its background colour, that answer stood in the input line, so `/agent foo` went to the model as a message. js no longer waits for it at the start.
+
+- **A picker or an editor that is open ends with js.** With one open SIGTERM took 10 seconds and js was then killed, and so did a closed terminal with the session picker open; under `nohup` js and the picker stayed behind for good.
+
+- **A terminal of 3 columns no longer shows an error in place of the completion menu.**
 
 - **`jswarm` ends as on ^C when its terminal closes or it gets SIGTERM**: every chat saved, exit 130. The commands its agents were running went on after a closed terminal. `nohup jswarm` runs on.
 
@@ -60,11 +68,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **JS Mark has a baseline for each CPU, and `just jsmark` runs on the freer of your machines.** 100 is js at 0d9fbf24 on the CPU the run is on. A run says how much of the machine other programs took and is marked noisy over 10%; a run of every mark adds its line to `bench/jsmark/scores.md`. The other machines go in `~/.config/jsmark/machines.toml`. `--record-reference` is now `--record-baseline`, and `--save-baseline` and `--baseline` are `--save` and `--compare`. `--counts FILE` writes the instructions each case took, which other programs hardly change, and `bench/jsmark/counts.py A B` compares two such files.
 
-- **`/agent NAME` changes the agent in the middle of a chat.** The conversation goes on in its window with NAME's system prompt, tools, settings and subagents, in window 1 and in a subagent's window. It used to start a new one and move the old one to another slot. A model you chose with `-m` or `/model` stays; otherwise an agent with a model of its own brings it. An agent with benchmark files still gets a window of its own.
+- **`/agent NAME` changes the agent in the middle of a chat.** The conversation goes on in its window with NAME's system prompt and tools, in window 1 and in a subagent's window. It used to start a new one and move the old one to another slot; for a new chat, type `/new` first. The chat keeps the model and effort it has, until you name others. A chat with nothing in it yet takes NAME's own. `js --agent NAME --session CHAT` and the agent picker of an editor do the same. An agent with benchmark files still gets a window of its own.
 
-- **A saved chat knows its agent.** `js --session NAME` opens it with the agent it had last, not with the default one. `js --agent OTHER --session NAME` hands it to OTHER for good, with OTHER's system prompt; it sent the old agent's prompt with the new one's tools. `js --agent NAME --last` opens the last chat that is NAME's now. A chat whose agent is gone opens on the default agent, and a line names the missing one.
+- **A saved chat knows its agent.** `js --session NAME` opens it with the agent it had last, not with the default one. `js --agent OTHER --session NAME` hands it to OTHER for good, with OTHER's system prompt, on the model and effort the chat has; it sent the old agent's prompt with the new one's tools. `js --agent NAME --last` opens the last chat that is NAME's now. A chat whose agent is gone opens on the default agent, and a line names the missing one.
 
 - **`/save` writes an `OUTPUT_TOKENS_MAX` you set to the agent's own `max_tokens`.** It took your number for the agent's and left it out.
+
+- **`just install` compiles js's Rust programs once per source and downloads only what is missing.** After a pull that changed only Python it takes about two seconds, without network or compiler, and it says in plain English what happened and what to type.
+
+- **js never goes to a maker's own paid API by itself**, not for a short name like `sonnet` in a role, `MODEL`, an agent.yaml or the task tool, and not when your other logins cannot be reached: only for a name that says so (`anthropic/…`), one you type for this run (`-m`, `/model`), a chat that is on it already, or when it is your only login.
+
+- **A model name goes out as typed to a server you named** with `-u`, `BASE_URL` or `PROVIDER`: with `"BASE_URL": "http://box:8080/v1"`, `js -m qwen` asks for `qwen`.
+
+- **`js -C DIR` starts when `AGENTS.md`, an agent or `.env` is a link out of DIR.** One line says what was left out and that `JAIL_BIND` lets it in.
+
+- **`js -C DIR`: a large download that is saved uses several connections again** and goes on where it stopped.
 
 - **`js -p` begins with the model it runs on and its effort.** The `js_session` line shows only to programs. Every Continue and Resume line names the model or its role, except for a benchmark run over several agents.
 

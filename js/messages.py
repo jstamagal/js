@@ -786,7 +786,7 @@ SHORT_NAME_NOWHERE = Message(
     "`js --list-models` prints what yours serve.")
 SHORT_NAME_NO_LOGIN = Message("{name}: you have no login yet. Run `js auth login`, then `js -m {name}` runs.")
 SHORT_NAME_UNREAD = Message(
-    "{name}: no login lists a model of that name ({families}), and these model lists could not be read: {unread}.")
+    "{name}: no login lists a model of that name ({families}), and these model lists were not read: {unread}.")
 SESSION_NOT_SAVED_TITLE = Message("This session is not saved. Nothing to title.")
 CWD_IS = Message("{path}")
 CD_DONE = Message("Working directory: {path}")
@@ -899,7 +899,8 @@ CMD_CANCEL = Message("Cancel the active turn, or the job with that id (/jobs lis
                      "drops the prompts queued behind the active turn and the lines typed to steer it; "
                      "the turn goes on.")
 CMD_AGENT = Message("Show this window's agent. /agent NAME goes on with the same chat with that agent: its "
-                    "prompt, tools and settings from the next line on. An agent with benchmarks runs its suite "
+                    "prompt and tools, on the model and effort the chat has. An empty chat takes the agent's own "
+                    "model and effort. An agent with benchmarks runs its suite "
                     "in a window of its own. A busy window refuses. /agent prompt prints the system prompt.")
 CMD_WINDOW = Message("ircII's /window: ops run in order on the current window. A window number or name makes "
                      "it current, so /window 3 kill kills window 3. Bare, the windows and who started each. "
@@ -1004,6 +1005,7 @@ COMMANDS_ROW = Message("  js {name}   {summary}", banner=False)
 COMMAND_GENERATE = Message("Generate images, video, music and speech.", banner=False)
 COMMAND_AGENTS = Message("List the agents, show what one is, or make a new one.", banner=False)
 COMMAND_SESSION = Message("List the saved chats, search them in the picker, show one or rename it.", banner=False)
+COMMAND_WEB = Message("Open js in the browser, on this machine or with --lan on the home network.", banner=False)
 COMMAND_INIT = Message("Make this directory a js project, or make the js home's directories.", banner=False)
 COMMAND_ROTATE = Message("Move old sessions and logs to ~/.js/var/archive; --restore puts them back.", banner=False)
 COMMAND_CLEANUP = Message("Archive old work in the agent workspaces on a clock, with its junk gone.", banner=False)
@@ -1258,6 +1260,15 @@ OPT_REFRESH_MODEL_CATALOG = Message("Force-refresh js's local models.dev catalog
 OPT_COMMIT = Message(
     "Run the built-in commit agent against the target dir, the cwd by default. A missing repo is initialized.")
 OPT_COMPACT = Message("Compact an existing session id or path offline, append-only.")
+# `js web`.
+WEB_DESCRIPTION = Message(
+    "Serve js to the browser: every chat, of every folder, and new ones. It prints the address to open and runs "
+    "until ^C. WEB_PORT is its port.", banner=False)
+WEB_OPT_LAN = Message("let the other computers and phones of the home network in; there is no login", banner=False)
+WEB_ADDRESS = Message("web: {url}")
+WEB_LAN_OPEN = Message("web: anybody on this network can run commands here while it runs")
+WEB_PORT_TAKEN = Message("web: port {port} is taken, by another js web or another program. WEB_PORT names the port.")
+WEB_NO_PORT = Message("web: cannot serve on port {port}: {error}")
 # `js session`.
 SESSION_USAGE = Message("js session [WORD...] [--json]", banner=False)
 SESSION_DESCRIPTION = Message(
@@ -1505,6 +1516,7 @@ QUEUED = Message("Queued. {ahead} ahead.")
 BAD_URL_SPEC = Message("-u: {error}")
 BAD_BASE_URL = Message("JS_BASE_URL: {error}")
 JAIL_REFUSED = Message("{error}")
+JAIL_LEFT_OUT = Message("left out: {error}")
 LIST_EXCLUSIVE = Message(
     "--list-sessions only lists: run it without -p, --session, --session-key, --agent, --commit, --compact, "
     "--bench or --target.")
@@ -3224,7 +3236,9 @@ ROLE_ENTRY_NO_LOGIN = "has no login"
 # After a provider's refusal of a model named by one word.
 MODEL_NO_SHORT_NAME = "{model!r} is no short name of js either: {names}. `js --list-models` prints every model."
 
-ROLE_ENTRY_UNREAD = "is on no list js could read ({unread})"
+ROLE_ENTRY_UNREAD = "is on no list js read ({unread})"
+
+LOGIN_BILLED = "bills by the token: write `{name}/…` to go there"
 
 LIST_NOT_READ = "is not read yet, `js --list-models` reads it"
 
@@ -3334,6 +3348,10 @@ EVENT_HOOK_UNKNOWN_EVENT = "unknown event {event}; the events are {known}"
 EVENT_HOOK_ON_NEEDS_A_HANDLER = "on needs a handler"
 
 AGENT_LOCK_ANOTHER_LOCK_RUN_OF_AGENT_IS_RUNNING = "another --lock run of agent {agent_id!r} is running ({path})"
+
+JAIL_LINK_OUTSIDE = "{path} links to {target}, outside the jail; JAIL_BIND lets it in"
+
+JAIL_LINK_HIDDEN = "{path} links to {target}, hidden in the jail (JAIL_HIDE)"
 
 JAIL_SETTING_EMPTY_BIND = "empty bind: {spec!r}"
 

@@ -115,6 +115,12 @@ def vision_enabled_for_model(
 _CFG_SETTINGS = object()
 
 
+def route_of(cfg) -> _routing.ModelRoute:
+    """The route ``cfg`` is on, as `apply_route` takes it."""
+    return _routing.ModelRoute(cfg.model, cfg.provider_id, cfg.provider_base_url, cfg.provider_api_key,
+                               cfg.provider_headers, pick=cfg.pick, short=cfg.short, asks=cfg.asks)
+
+
 def apply_route(cfg, route: _routing.ModelRoute, *, settings=_CFG_SETTINGS, asks: tuple[_routing.Ask, ...] = ()):
     """``cfg`` on ``route``: its model, provider id, base URL, API key and
     headers, and ``vision_enabled`` for the route's model under ``settings``

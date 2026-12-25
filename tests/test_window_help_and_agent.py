@@ -130,7 +130,7 @@ def test_agent_in_a_subagent_window_sets_its_next_conversation(monkeypatch, chat
 @pytest.mark.parametrize("command", ["/agent coder", "/window 1 agent coder"])
 def test_the_chat_goes_on_with_another_agent_and_comes_back_on_it(monkeypatch, chat, command):
     """The turn after `/agent NAME` and a run that reopens the chat send
-    NAME's prompt after the whole history, on NAME's model; the reasoning a
+    NAME's prompt after the whole history, on the chat's model; the reasoning a
     provider signed for the other prompt is sent by neither."""
     save_login(Login(provider_id="beta", sdk_provider_id="anthropic", provider_base_url="https://beta.test",
                      provider_api_key="k"))
@@ -154,7 +154,8 @@ def test_the_chat_goes_on_with_another_agent_and_comes_back_on_it(monkeypatch, c
     run_async(monkeypatch, cfg, lambda on_line: script(on_line, subagents.window_opener.get().__self__))
 
     model, agent, system, sent = turns[1]
-    assert (model, agent, system) == ("of-coder", "coder", "CODER")
+    assert (model, agent, system) == (turns[0][0], "coder", "CODER")
+    assert model != "of-coder"
     assert [message["content"].split("\n")[0] for message in sent] == ["first", "reply 1", "second"]
     assert not any(message.get("reasoning_blocks") for message in sent)
 

@@ -294,34 +294,34 @@ def test_the_flag_beats_the_stamp_and_the_stamp_beats_the_agent(home):
     assert settled(kept, agent("alpha/of-agent"), "alpha/of-flag", False) == ("of-flag", "alpha", *ALPHA)
 
 
-@pytest.mark.parametrize(("ran_on", "old", "new", "goes_on"), [
-    ("chosen", "beta/of-old", "beta/of-new", "of-new"),  # the agent brings its own
-    ("chosen", "beta/of-old", None, "chosen"),           # a model picked for the chat stays with it
-    ("of-old", "beta/of-old", None, None),               # the one the old agent brought goes with it
-    ("claude-opus-5-5", "opus", None, None),             # also by a name that means a newer one now
-])
-def test_a_chat_another_agent_takes_over_runs_that_agents_model_live_as_reopened(home, ran_on, old, new, goes_on):
-    """`/agent NAME` and `--agent NAME --session X` answer alike."""
-    cache_models("beta", ["claude-opus-5-5", "claude-opus-5-9"])
-    for name, model in (("old", old), ("new", new)):
+@pytest.mark.parametrize(("said", "goes_on", "effort"), [(True, "chosen", "low"), (False, "of-new", "high")])
+def test_a_chat_another_agent_takes_over_stays_on_its_model_live_as_reopened(home, said, goes_on, effort):
+    """`/agent NAME` and `--agent NAME --session X` answer alike: only a chat
+    with nothing in it takes NAME's own model and effort."""
+    for name in ("old", "new"):
         (home / "etc" / "agents" / name).mkdir(parents=True)
         (home / "etc" / "agents" / name / "01-prompt.md").write_text(name)
-        (home / "etc" / "agents" / name / "agent.yaml").write_text("tools: []\n" + (f"model: {model}\n" if model else ""))
-    goes_on = goes_on or start().model
-    kept = stamped(start(agent_id="old"), ran_on, "beta")
-    session_catalog.record_session_start(kept.session_file, cwd=home, agent="old", model=ran_on, provider="beta")
+        (home / "etc" / "agents" / name / "agent.yaml").write_text(
+            f"tools: []\nmodel: beta/of-{name}\nreasoning: high\n")
+    file = home / "kept" / "session.jsonl"
+    session_catalog.record_session_start(file, cwd=home, agent="old", model="of-old", provider="beta")
+    messages = [{"role": "user", "content": "hi"}, {"role": "assistant", "content": "yo"}] if said else []
+    if said:
+        M.persist_messages(file, messages, stamp=M.stamp_for("chosen", "beta", "low"))
 
-    reopened = replace(start(agent_id="new"), session_file=kept.session_file)
-    settled = run_assembly.settle_for(run_assembly.REPL, reopened, resumed=run_assembly.resume(reopened, None, None))
-    assert settled.config.model == goes_on
-    if goes_on == start().model:  # a model this run pins was no pin when the old agent ran
-        pinned = replace(start("MODEL=alpha/pinned", agent_id="new"), session_file=kept.session_file)
-        resumed = run_assembly.resume(pinned, None, None)
-        assert run_assembly.settle_for(run_assembly.REPL, pinned, resumed=resumed).config.model == "pinned"
+    def opened(name, model=None):
+        cfg = replace(start(agent_id=name), session_file=file)
+        return run_assembly.settle_for(run_assembly.PROMPT, cfg, resumed=run_assembly.resume(cfg, model, None))
 
-    opened = run_assembly.settle_for(run_assembly.REPL, kept, resumed=run_assembly.resume(kept, None, None))
-    chat = Chat(opened.config)
-    assert repl_agent_commands._settled_as(chat.state, chat.cfg, "new").config.model == goes_on
+    reopened = opened("new").config
+    assert (reopened.model, reopened.reasoning_effort) == (goes_on, effort)
+    assert opened("new", "alpha/named").config.model == "named"
+
+    old = opened("old")
+    chat = Chat(old.config)
+    chat.state.messages, chat.state.live_resume = messages, old.resume.layer
+    live = repl_agent_commands._settled_as(chat.state, chat.cfg, "new")
+    assert (live.config.model, live.resume.layer.get("EFFORT", "high")) == (goes_on, effort)
     chat.model("alpha/typed")
     assert repl_agent_commands._settled_as(chat.state, chat.cfg, "new").config.model == "typed"
 

@@ -276,7 +276,7 @@ def _coerce_max_tokens(path: Path, raw: Any) -> int | None:
 
 def _existing_text_parts(paths: list[Path]) -> list[PromptPart]:
     return [PromptPart(str(path), text) for path in paths
-            if path.is_file() and (text := system_file_text(path))]
+            if path.is_file() and jail.follows(path) and (text := system_file_text(path))]
 
 
 def _prompt_files(sources: Path | tuple[Path, ...] | list[Path]) -> list[Path]:
@@ -400,15 +400,13 @@ def load_prompt_spec(
     return replace(_with_system(spec, system, tuple(parts)), exchanges=_load_exchanges(md_files))
 
 
-def agent_ask(cfg, prompt_spec, model: str | None, *, config_pins: bool = True,
-              run_pins: bool = True) -> routing.Ask | None:
+def agent_ask(cfg, prompt_spec, model: str | None, *, config_pins: bool = True) -> routing.Ask | None:
     """What the agent's agent.yaml `model:` asks of ``cfg``'s route: nothing
     when this run names ``model`` or the operator pinned one. A JS_* env var,
-    --extra and the open chat the run was typed in pin unless ``run_pins`` is
-    False, for a run before this one; a `MODEL` in the settings files other
-    than the stock one pins only when ``config_pins``."""
+    --extra and the open chat the run was typed in always pin; a `MODEL` in the
+    settings files other than the stock one pins only when ``config_pins``."""
     first = routing.asks_of(cfg)[0]
-    pinned = (run_pins and (first.source in (routing.ENV, routing.FLAG) or cfg.layer_chat is not None)
+    pinned = (first.source in (routing.ENV, routing.FLAG) or cfg.layer_chat is not None
               or config_pins and first.source == routing.CONFIG
               and first.model != settings.default_value("MODEL"))
     if model is not None or not prompt_spec.model or pinned:
