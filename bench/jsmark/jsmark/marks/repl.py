@@ -836,10 +836,13 @@ def help_cases(sf: dict) -> list[ReplCase]:
     out = [L("help", "commands", "/help", shows("/" + list(sf["commands"].values())[-1].split()[0])),
            L("help", "window", "/help window", output_changed(), covers={"command": ["help"]})]
     # /help VERB prints the command list (help has no page per command): the verb's line is in it.
+    # /help on is a page of its own in some versions, the list in the others.
     # /help set and /help fset are topics that take a NAME: bare, they say so. /help window lists the window keys.
+    on_page = shows_to("^ changes nothing for", "/on ")
     for verb, usage in sf["commands"].items():
         listed = shows_to("@path/to/file", "/" + usage.split()[0])
-        drawn = {"set": shows("/help set NAME"), "fset": shows("/help fset NAME"), "window": shows("/window")}.get(verb, listed)
+        drawn = {"set": shows("/help set NAME"), "fset": shows("/help fset NAME"), "window": shows("/window"),
+                 "on": lambda sc, b, listed=listed: listed(sc, b) or on_page(sc, b)}.get(verb, listed)
         out.append(L("help", f"command-{slug(verb)}", f"/help {verb}", drawn,
                      samples=ENTRY_SAMPLES, covers={"help_command": [verb]}))
     for key, info in sf["settings"].items():
