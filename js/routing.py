@@ -106,6 +106,7 @@ class Ask:
     gets the login's key, not the general one (`_Point.general`).
     ``key_at`` is the address ``api_key`` was given for (`key_kept`): the asks
     before this one can lead elsewhere once a role, a file or a /set changes.
+    ``key_bound``: a PROVIDER or BASE_URL was set there or below.
     ``stand_in`` is the key for a URL named without one (ENDPOINT_DEFAULT_KEY).
     ``roles`` is the MODEL_ROLES table (`model_roles.table`) this ask and the
     ones after it name roles of. ``role`` is the role a stamp's ``model`` was
@@ -120,6 +121,7 @@ class Ask:
     base_url: str | None = None
     api_key: str | None = None
     key_at: _Address | None = None
+    key_bound: bool = False
     headers: dict[str, str] | None = None
     whole: bool = False
     pins: bool = True
@@ -246,7 +248,8 @@ class _Point:
     along with each model named: ``general``, None once the picker has chosen a
     provider. ``keys`` then holds the one in use alone. ``through``: the
     provider was named together with this URL, so its login's key goes there;
-    ``formed``: the URL was given in the -u form."""
+    ``formed``: the URL was given in the -u form; ``loose``: the settings' key
+    while they set no PROVIDER or BASE_URL, which a -u URL without one takes."""
 
     model: str = ""
     provider_id: str | None = None
@@ -265,6 +268,7 @@ class _Point:
     formed: bool = False
     follows: bool = False
     general: tuple[str, str] | None = None
+    loose: tuple[str, str] | None = None
 
     @property
     def address(self) -> _Address:
@@ -526,7 +530,10 @@ def _placed(at: _Point, ask: Ask, env: Mapping[str, str]) -> _Point:
         formed = ask.whole and ask.source in (ENV, FLAG)
         at = changed(at, formed=formed, through=at.through or bool(ask.provider_id) and not formed)
     if sets_server(ask):
-        at = changed(at, server=at.address)
+        if at.loose and at.formed and not ask.api_key:
+            keys = {address: key for address, key in at.keys.items() if key is not at.loose}
+            at = changed(at, keys=keys | {at.address: at.loose})
+        at = changed(at, server=at.address, loose=None)
     if ask.api_key:
         address = at.address
         if not at.follows:
@@ -539,6 +546,8 @@ def _placed(at: _Point, ask: Ask, env: Mapping[str, str]) -> _Point:
         keys = dict(at.keys)
         keys.pop(address, None)
         key = ask.api_key, ask.source
+        if ask.source in (CONFIG, ENV, FLAG) and not ask.apart:
+            at = changed(at, loose=None if at.server or ask.key_bound else key)
         at = changed(at, keys=keys | {address: key}, general=key if at.follows and at.own.address == _NOWHERE else None)
     return changed(at, headers=dict(ask.headers)) if ask.headers else at
 

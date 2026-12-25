@@ -43,7 +43,7 @@ Last, what nobody asked for is filled in (`routing._filled`):
 - the URL: the saved login's, else the provider's (`provider_base_url`: first set `base_url_env`, else `default_base_url`);
 - the saved login's key and headers, at the login's own server and at a BASE_URL set together with its PROVIDER, in one layer or in the chat (`_Point.through`);
 - the provider's first set `api_key_env`, at such a BASE_URL and at the URL its `base_url_env` or `default_base_url` gives;
-- `ENDPOINT_DEFAULT_KEY` where a key stayed behind, and at a `-u` URL without one. A BASE_URL with no key anywhere gets none. With the role `default` empty, the `*_MODEL` env var of a pinned PROVIDER names the model.
+- `ENDPOINT_DEFAULT_KEY` where a key stayed behind, and at a `-u` URL that finds none. A BASE_URL with no key anywhere gets none. With the role `default` empty, the `*_MODEL` env var of a pinned PROVIDER names the model.
 
 A request that a server redirects to another origin goes there without the key
 and without the login's headers (`stream_transport.stay_home`); the same host's
@@ -100,7 +100,7 @@ Verified with `endpoint_uri.split`:
 Rules:
 
 - **Model and key** are everything between `://` and the last `@`. The text after the last `:` is the key only when `secret_patterns.is_secret` says so: a known key prefix (from `defaults/etc/secret-patterns`, or `~/.js/etc/secret-patterns`), or high entropy. 32 hex digits, dashed as a UUID or not, are a key too.
-- **Defaults.** No key: one given on the same layer (`--extra API_KEY=…` beside `-u`, `JS_API_KEY` beside `JS_BASE_URL`), for `-u` the `JS_API_KEY` of the shell (`endpoint_uri.typed`), else a key set with no model, provider or URL anywhere below, else `ENDPOINT_DEFAULT_KEY` (`sk-dummy-key`). A `JS_API_KEY` in a `.env` is not the shell's: it stays with its own server, also in a js that js started. No `@`: the model comes from `JS_MODEL`, and is an error if that is unset.
+- **Defaults.** No key: one given on the same layer (`--extra API_KEY=…` beside `-u`, `JS_API_KEY` beside `JS_BASE_URL`), for `-u` the `JS_API_KEY` of the shell (`endpoint_uri.typed`), else an `API_KEY` set with no PROVIDER or BASE_URL (`_Point.loose`), else `ENDPOINT_DEFAULT_KEY` (`sk-dummy-key`). A `JS_API_KEY` in a `.env` is not the shell's: with a server set there or below it stays with that one, also in a js that js started. No `@`: the model comes from `JS_MODEL`, and is an error if that is unset.
 - **Errors.** `[` in the scheme or userinfo is refused (no bracket syntax); use the `wire+` prefix. An empty text after `:` (`model:@host`) is an error. Only `http` and `https` schemes are allowed.
 - **What it sets.** `-u` becomes `--extra MODEL=… PROVIDER=… BASE_URL=…`, and `API_KEY=…` when there is a key (`endpoint_uri.as_extras`), so it beats jsrc and env.
 - **`JS_BASE_URL` in this form** (detected by a `+` in the scheme or an `@`) sets the same. A `JS_MODEL`, `JS_API_KEY` or `JS_PROVIDER` that contradicts the URL is an error naming both. The jsrc `BASE_URL` setting is a plain base URL only.

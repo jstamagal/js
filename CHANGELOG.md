@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **A key for a server you set goes to no other.** With no `PROVIDER` and no `BASE_URL` set, an `API_KEY` or `JS_API_KEY` still goes along with whichever model you name.
   - A project whose settings or `.env` name another provider or address than your home gets that one, with its own key. Before, js could go on to the home's provider, or send one server's key to the other.
-  - An address set over the `PROVIDER` of another file, with `-u URL` or with `/set BASE_URL` gets no key of that login, unless it is on the login's own server, nor an `API_KEY` meant for another one. `PROVIDER` and `BASE_URL` set in one place still send the login's key to that address, and `JS_API_KEY=x js -u URL` sends `x` there.
+  - An address set over the `PROVIDER` of another file, with `-u URL` or with `/set BASE_URL` gets no key of that login, unless it is on the login's own server, nor an `API_KEY` meant for another one. `PROVIDER` and `BASE_URL` set in one place still send the login's key to that address, and a `-u URL` without a key takes `JS_API_KEY`, else an `API_KEY` set with no `PROVIDER` or `BASE_URL`.
   - A redirect to another server takes no key and none of the login's headers along.
   - js generate and js web keep to the same.
 

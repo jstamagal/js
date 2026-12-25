@@ -547,8 +547,10 @@ def test_a_key_goes_with_any_model_until_a_server_is_set_and_then_to_that_one_on
             of_its_own["given-0"] = alone[low][0]
         elif named := {"PROVIDER": BETA[0], "BASE_URL": "https://url1.test/v1"}.get(high[1]):
             of_its_own["given-0"] = named
-        if low[1] == "API_KEY" and (high == ("chat", "BASE_URL") or (low[0], *high) == ("environment", "flags", "-u")):
-            of_its_own["given-0"] = url  # the first URL typed, or the one it was typed beside
+        if low[1] == "API_KEY" and (high == ("chat", "BASE_URL") or high[1] == "-u"):
+            if key != "given-0":
+                wrong.append((low, high, url, key))
+            of_its_own["given-0"] = url
         if of_its_own.get(key, url) != url:
             wrong.append((low, high, url, key))
     assert wrong == []
@@ -619,6 +621,7 @@ def test_a_logins_key_goes_to_its_server_however_the_address_is_written(home, ur
 @pytest.mark.parametrize("shell, said, handed", [
     ({}, ["PROVIDER=alpha"], True), ({}, ["MODEL=alpha/m"], True), ({}, [], True),
     ({"JS_MODEL": "alpha/n"}, ["MODEL=alpha/m"], True), ({"JS_MODEL": "beta/m"}, ["MODEL=alpha/m"], True),
+    ({"JS_BASE_URL": "http://m@box.test/v1"}, [], True), ({"JS_BASE_URL": "http://m@box.test/v1"}, ["PROVIDER=alpha"], False),
     ({"JS_PROVIDER": "beta"}, ["PROVIDER=alpha"], False),
     ({"JS_BASE_URL": BETA[0]}, [f"BASE_URL={ALPHA[0]}"], False)])
 def test_a_js_started_from_js_has_the_key_of_the_dotenv_with_its_server_only(home, tmp_path, monkeypatch, shell, said, handed):
@@ -643,6 +646,8 @@ def test_a_key_typed_beside_u_goes_to_that_address_and_no_other(home, monkeypatc
         return Chat(from_env(save_session=False, sources=InvocationSources(
             extras=endpoint_uri.as_extras(url, os.environ), explicit_endpoint=True)))
 
+    assert on("http://m@box.test/v1").route[2:] == ("http://box.test/v1", "alphas")
+    configure(home, MODEL="m", PROVIDER="alpha", API_KEY="alphas")
     assert on("http://m@box.test/v1").route[2:] == ("http://box.test/v1", endpoint_uri.DUMMY_KEY)
     monkeypatch.setenv("JS_API_KEY", "typed")
     chat = on("http://m@box.test/v1")

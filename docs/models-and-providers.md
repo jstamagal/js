@@ -58,8 +58,8 @@ them set, a key goes to the server it was given for and to no other: the
 `PROVIDER` or `BASE_URL` set beside it or in the files below it, or, for
 `/set API_KEY`, the one the chat is on. Naming another server leaves it behind,
 whether a project file, a nearer `.env`, `JS_BASE_URL`, `-u`, `-m`, `/set` or
-`/model` does it. Only the first `/set BASE_URL` of a chat takes along the key
-typed before it, or one from your settings that was set with no server. `/save`
+`/model` does it. A key set with no server goes to a `-u` URL without one and
+along to the first `/set BASE_URL` of a chat, as does one typed before it. `/save`
 writes a typed key alone: save the server it is for with it.
 
 A saved login's key and headers go to that login's server, whatever the path.
@@ -97,9 +97,9 @@ Provider env overrides (always win over the config files):
   `~/.js/etc/secret-patterns`) calls it a secret or it is 32 hex
   digits, dashed as a UUID or not; otherwise it stays in the model,
   so `:free`, `:27b` and `:Q4_K_M` survive. A key it misses goes in
-  `JS_API_KEY`. No key: `JS_API_KEY`, else `ENDPOINT_DEFAULT_KEY`. A
-  `JS_API_KEY` in a `.env` is for the server of that `.env`, not for a `-u`
-  address.
+  `JS_API_KEY`. No key: `JS_API_KEY`, else an `API_KEY` set with no `PROVIDER`
+  or `BASE_URL`, else `ENDPOINT_DEFAULT_KEY`. A `JS_API_KEY` in a `.env` counts
+  as such an `API_KEY`: where a server is set too, it is for that one.
 - No `@`: the model is `JS_MODEL`; with no `JS_MODEL` it is an error.
 - A `[` is an error: the wire goes in the scheme and effort goes in `-r`.
 - `-u` beats `JS_MODEL`, `JS_API_KEY` and `JS_PROVIDER`. In `JS_BASE_URL`, a
