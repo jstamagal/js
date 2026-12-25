@@ -15,18 +15,19 @@ from . import output
 
 
 class DebugTraceSink:
-    """The --debug-file, open to append, one system call a write. It stands in
-    for a stdout-like stream, so it can also receive the turn's redirected output."""
+    """The --debug-file, open to append. It stands in for a stdout-like stream,
+    so it can also receive the turn's redirected output."""
 
     def __init__(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
-        self._file = open(path, "ab", buffering=0)  # noqa: SIM115 - close() closes it
+        self._file = open(path, "ab")  # noqa: SIM115 - close() closes it
 
     def write(self, text: str) -> None:
         if self._file.closed:
             return
         try:
             self._file.write(text.encode("utf-8", "backslashreplace"))
+            self._file.flush()
         except (OSError, ValueError) as exc:
             self.close()
             output.failed_once(f"debug trace {self._file.name}", exc)
