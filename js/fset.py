@@ -188,13 +188,10 @@ def theme_path(name: str) -> Path | None:
 
 
 def theme_entries(name: str) -> dict[str, str]:
-    """The palette slots theme ``name`` sets; none for no theme."""
-    if not name:
-        return {}
+    """The palette slots theme ``name`` sets; none for no theme, or when its
+    file is gone: what is drawn reads them, an error message too."""
     path = theme_path(name)
-    if path is None:
-        raise ValueError(theme_error(name))
-    return _entries(path)
+    return _entries(path) if path else {}
 
 
 def theme_error(name: str) -> str | None:

@@ -144,8 +144,6 @@ def test_unknown_theme_names_searched_directories():
     error = str(fset.theme_error('missing'))
     assert 'missing' in error
     assert all(str(root / 'themes') in error for root in (paths.stock_etc_dir(), paths.etc_dir()))
-    with pytest.raises(ValueError):
-        fset.theme_entries('missing')
 
 
 def test_unknown_theme_in_jsrc_exits_two_before_model(tmp_path, monkeypatch, capsys):
