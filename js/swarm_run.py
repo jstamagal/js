@@ -180,6 +180,14 @@ class AgentStderr:
 DELTA_FLUSH_S = 0.05
 
 
+def _end_signals() -> list[signal.Signals]:
+    """The signals that end a runner. A shell's `jswarm … &` has SIGINT
+    ignored, and jswarm still ends its runner with it; `nohup` has SIGHUP
+    ignored, and means it."""
+    nohup = signal.getsignal(signal.SIGHUP) is signal.SIG_IGN
+    return [signal.SIGINT, signal.SIGTERM] if nohup else [signal.SIGINT, signal.SIGTERM, signal.SIGHUP]
+
+
 def _hangup(out: TextIO) -> select.epoll | None:
     """What turns readable when the reader of ``out`` goes away; None when
     ``out`` is no pipe, socket or terminal."""
@@ -357,7 +365,7 @@ class Runner:
 
     async def run(self) -> int:
         loop = asyncio.get_running_loop()
-        for sig in (signal.SIGTERM, signal.SIGINT):
+        for sig in _end_signals():
             with contextlib.suppress(NotImplementedError, RuntimeError):
                 loop.add_signal_handler(sig, self.cancel_all)
         if self.control is not None:
@@ -851,8 +859,8 @@ def run_sharded(path: str | os.PathLike[str], count: int, out: TextIO | None = N
     """Run the spec's agents over ``count`` runner processes, each one
     ``python -m js.swarm run`` on its share. Their events come out on this
     process's stdout as they are written, and one ``run_end`` for the whole
-    swarm; their stderr is this process's. SIGINT and SIGTERM go to every
-    runner. The exit code is 130 when any runner was interrupted, else the
+    swarm; their stderr is this process's. SIGINT, SIGTERM and SIGHUP go to
+    every runner. The exit code is 130 when any runner was interrupted, else the
     highest a runner returned. ``raw`` is the spec to split; None reads it
     from ``path``.
 
@@ -886,7 +894,7 @@ def run_sharded(path: str | os.PathLike[str], count: int, out: TextIO | None = N
     finally:
         for seat in seats:
             os.close(seat)
-    previous = {sig: signal.signal(sig, launcher.signal) for sig in (signal.SIGINT, signal.SIGTERM)}
+    previous = {sig: signal.signal(sig, launcher.signal) for sig in _end_signals()}
     try:
         codes = launcher.relay()
     finally:

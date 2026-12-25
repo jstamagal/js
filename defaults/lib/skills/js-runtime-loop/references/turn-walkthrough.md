@@ -282,7 +282,7 @@ the batch is drained before the cancellation goes up.
 
 REPL `Turns.run_turn` on CancelledError:
 - emits the `cancel` event
-- if the turn added anything: "Turn interrupted. Partial work kept.", `turn_interrupted` mark, `memory.balance_orphaned_tool_calls`
+- if the turn added anything, or the session is ending (`state.running` is false): "Turn interrupted. Partial work kept.", `turn_interrupted` mark, `memory.balance_orphaned_tool_calls`
 - otherwise: `TURN_ABORTED` is said, the user message is discarded, queued notes are re-queued, `turn_aborted` mark
 - a discarded message's line, or a steered message the model had added nothing after (`_untake`, taken out of the history again), goes back to the input line (`Turns.give_back`)
 

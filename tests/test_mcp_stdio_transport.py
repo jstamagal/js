@@ -169,6 +169,17 @@ def test_close_terminates_stubborn_child_with_bounded_fallback():
     run(scenario())
 
 
+def test_a_close_cut_short_leaves_no_stubborn_child():
+    async def scenario():
+        transport = StdioTransport(sys.executable, (str(FIXTURE), "--mode", "stubborn"))
+        process = await transport.start()
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(transport.close(), 0.1)
+        assert process.returncode is not None
+
+    run(scenario())
+
+
 def test_close_is_bounded_when_stubborn_child_leaves_stdin_buffered():
     async def scenario():
         transport = StdioTransport(
