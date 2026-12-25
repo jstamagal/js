@@ -37,7 +37,7 @@ Application flags:
 - `min_redraw_interval = 1/SCREEN_REDRAWS_MAX`: it paces text that arrives. A key gets its frame at once, and for 30 ms after one no frame is held back (`KEY_CAUSES_S`).
 - `style=DynamicStyle`: the status style (`COLOR_STATUS_TEXT` on `COLOR_STATUS_BACKGROUND`, bold); the screen background is `COLOR_BACKGROUND`. Under `NO_COLOR`, the bar is `bold reverse`.
 
-**What a frame reads.** The bars, the prompt, the labels, the panes, the styles and the settings of the frame are texts wrapped in `_watched`, and a frame draws them as last read. `_before_render` has them read again for a frame that something other than the input line asked for (`windows.invalidate`, a change of focus, a clean screen). A letter typed and a running turn's output do not: the tick reads what a running turn changes ten times a second and the rest once a second (`_refresh`), and asks for a frame when one reads otherwise. So whatever changes what a bar shows calls `windows.invalidate`, not `app.invalidate`.
+**What a frame reads.** The bars, the prompt, the labels, the panes, the styles and the settings of the frame are texts wrapped in `_watched`, and a frame draws them as last read. `_before_render` has them read again for a frame that something other than the input line asked for (`windows.invalidate`, a change of focus, a clean screen). A letter typed and a running turn's output do not: the tick reads them ten times a second while a turn runs and else once a second (`_refresh`), and asks for a frame when one reads otherwise. So whatever changes what a bar shows calls `windows.invalidate`, not `app.invalidate`.
 
 ## Getting text onto the screen
 

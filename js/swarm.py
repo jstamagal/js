@@ -189,17 +189,11 @@ class Room:
     def present(self, name: str) -> bool:
         """Whether an agent has <name>'s seat."""
         try:
-            home = os.open(f"{self.root}/{name}", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
-        except OSError:
-            return False
-        try:
-            fcntl.flock(home, fcntl.LOCK_SH | fcntl.LOCK_NB)
-        except BlockingIOError:
+            os.close(oslock.take(f"{self.root}/{name}", oslock.SHARED, wait=False))
+        except oslock.Busy:
             return True
         except OSError:
             pass
-        finally:
-            os.close(home)
         return False
 
     def leave(self, name: str) -> None:

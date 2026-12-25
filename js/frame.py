@@ -3,7 +3,12 @@ prompt_toolkit does work that changes nothing: the whole layout walked for a
 key, rows shared out one at a time, text laid out again that reads as it did,
 and every cell compared with the last frame's. A row that shows the same is
 the same object as in the last frame, and only the others are compared and
-written."""
+written.
+
+It replaces parts prompt_toolkit keeps to itself. After an upgrade, one that is
+gone stops js as it starts or at its first frame; one that does more than it did
+shows only as what is missing. tests/test_frame.py holds frames, rows and
+bindings against prompt_toolkit's own."""
 
 from __future__ import annotations
 
