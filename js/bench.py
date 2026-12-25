@@ -351,8 +351,7 @@ class _Run:
         self.multi = len({block.agent for block in plan}) > 1
         self.rows: list[dict] = []
         self.setups: list[dict] = []
-        self.ran_model = self.ran_provider = None
-        self.started = False
+        self.ran: Config | None = None  # what the first block runs on
         self.interrupted = False
         # Whether a benchmark of the plan did not finish ok: the run has more to do.
         self.unfinished = False
@@ -382,7 +381,7 @@ class _Run:
     def _finish(self, code: int | None) -> int:
         stats_ok = True
         if self.rows or self.setups:
-            payload = {"agent": ",".join(self.selectors), "model": self.ran_model, "provider": self.ran_provider,
+            payload = {"agent": ",".join(self.selectors), "model": self.ran.model, "provider": self.ran.provider_id,
                        "session": self.directory.name if self.directory is not None and self.save_session else None,
                        "benchmarks": self.rows}
             if len(self.setups) == 1:
@@ -410,12 +409,16 @@ class _Run:
                               "files", "loop", None})
 
     def _resume_words(self) -> list[str]:
-        words = ["js"]
-        for selector in self.selectors:
-            words += ["--bench", selector]
-        for arg in command_line.read(command_line.INVOKED):
-            if arg.dest not in self._NOT_RESUMED:
-                words += arg.words
+        """This run's command line with its --session, and the model and effort
+        one agent ran on when the line named none; several can each have their own."""
+        given = [arg for arg in command_line.read(command_line.INVOKED) if arg.dest not in self._NOT_RESUMED]
+        named = {arg.dest for arg in given}
+        words = ["js", *(word for selector in self.selectors for word in ("--bench", selector)),
+                 *(word for arg in given for word in arg.words)]
+        if self.ran is not None and not self.multi and not named & {"model", "url"}:
+            words += run_assembly.resume_model_words(self.ran, False)
+            if "reasoning" not in named:
+                words += ["-r", self.ran.reasoning_effort or "off"]
         if paths.custom_home():
             words += ["--home", str(paths.home())]
         return [*words, "--session", self.directory.name]
@@ -443,12 +446,10 @@ class _Run:
         maxout = self.maxout if self.maxout is not None else (cfg.layer_chat or {}).get("OUTPUT_TOKENS_MAX")
         prompt_spec = settled.prompt_spec
         events = self.events
-        if events is not None and not self.started:
+        if events is not None and self.ran is None:
             events.emit("start", version=headless.SCHEMA_VERSION, agent=agent_id,
                         model=cfg.model, provider=cfg.provider_id)
-        self.started = True
-        if self.ran_model is None:
-            self.ran_model, self.ran_provider = cfg.model, cfg.provider_id
+        self.ran = self.ran or cfg
         # The resolved OUTPUT_TOKENS_MAX: agent.yaml's max_tokens is one of its layers.
         agent_default_max = cfg.max_output_tokens
         run_dir = None

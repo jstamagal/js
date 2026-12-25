@@ -71,7 +71,7 @@ def attach_chat(context, session_file: Path) -> None:
 
 
 def has_command(name: str) -> bool:
-    """Whether `js NAME` is a command of this js: 0c20a24b has no `js agents` and no `js sessions`."""
+    """Whether `js NAME` is a command of this js: 0c20a24b has no `js agents` and no `js session`."""
     from js import commands
 
     return name in commands.COMMANDS

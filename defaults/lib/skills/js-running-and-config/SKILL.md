@@ -51,7 +51,7 @@ in `references/`; the map of source files is at the end.
 
 | You want | Invocation | Notes |
 |---|---|---|
-| One answer, from a script | `js -q -p "task" </dev/null` | stdout = the answer only; stderr = header, tool lines, `Continue:`. |
+| One answer, from a script | `js -q -p "task" </dev/null` | stdout = the answer only; stderr = `js_session`, the model, tool lines. |
 | Prompt from stdin | `js -p - < prompt.md` / `cmd \| js` | `cmd \| js -p "TEXT"` sends `TEXT\n\nSTDIN`. |
 | Files as the prompt | `js -f a.py -f shot.png -p "review"` | `-f` alone is a run too. |
 | Machine-readable | `--json` (one object) / `--json-stream` (JSON Lines) | `--json` drops the error text; the stream has an `error` event. |
