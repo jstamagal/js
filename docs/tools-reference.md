@@ -366,7 +366,7 @@ Parameters:
 - `x_search`: also search X, default `true`.
 
 The model is the role `grok` (`MODEL_ROLES`, or the Roles tab of
-`js auth login`): `grok-4.7-build-fast` in stock, on any login that lists it, then
+`js --login`): `grok-4.7-build-fast` in stock, on any login that lists it, then
 `grok-4.7` on an `xai` login or with `XAI_API_KEY` set. As a chat starts js asks
 the logins which models they list, once and for 2 seconds at most, while the rest
 of js starts. With the model on no list the agent does not get the tool, and the

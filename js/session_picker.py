@@ -1,5 +1,5 @@
-"""The session picker: `js sessions search`, `/sessions search` in the REPL and
-a bare `js --session`.
+"""The session picker: `/session` in the REPL, `js sessions search` and a bare
+`js --session`.
 
 The picker is the `js-sessions` binary (`js.session_binary`): js brings the
 session index up to date, for chats that only grew while the picker is on the
