@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import json
 import socket
 import sys
 from collections.abc import Callable
@@ -177,6 +178,15 @@ def error_text(e: BaseException) -> str:
     return msgs.FAILURE_ENDS.said(
         failure=of_model(e, text),
         ends=msgs.FAILURE_LOGIN_LIMITED.said(login=verdict.login[0]) if limited else verdict.stopped or msgs.FAILURE_STOPPED.said())
+
+
+def error_payload(error: BaseException) -> dict[str, object]:
+    """What the `error` event says of ``error``: the line that ends the turn
+    (`error_text`), and as ``body`` all a provider sent with its refusal."""
+    payload = {"error": msgs.words_of(error_text(error)), "retryable": getattr(error, "is_retryable", False)}
+    if body := getattr(error, "body", None):
+        payload["body"] = body if isinstance(body, str) else json.dumps(body, ensure_ascii=False, default=str)
+    return payload
 
 
 # Where network lines go: the REPL's scrollback; None is stderr.

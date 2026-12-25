@@ -27,10 +27,11 @@ def _standalone_dispatcher(cfg: Config):
 
 
 def _admit_standalone(hook: events.EventHook) -> str | None:
-    if repl_commands.standalone(hook.handler) is not None:
-        return None
-    verb = (jsrc_line.split_command(hook.handler) or ("",))[0]
-    return msgs.ON_HANDLER_NEEDS_REPL.said(event=hook.event, command=verb)
+    for command in jsrc_line.handler_commands(hook.handler):
+        if repl_commands.standalone(command) is None:
+            verb = (jsrc_line.split_command(command) or ("",))[0]
+            return msgs.ON_HANDLER_NEEDS_REPL.said(event=hook.event, command=verb)
+    return None
 
 
 def table(cfg: Config, paths: list[Path], *, reported: set | None = None) -> events.EventHooks:
@@ -44,7 +45,7 @@ def table(cfg: Config, paths: list[Path], *, reported: set | None = None) -> eve
         parsed = jsrc_line.split_command(line)
         if parsed is None or parsed[0] != "on":
             continue
-        if error := (setcmd.confined_line(line) if confined else None) or setcmd.on_command(hooks, parsed[1], confined=confined).error:
+        if error := setcmd.on_command(hooks, parsed[1], confined=confined).error:
             if reported is not None:
                 if (path, lineno) in reported:
                     continue

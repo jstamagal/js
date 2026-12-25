@@ -326,25 +326,28 @@ def event_lines(hooks: _events.EventHooks) -> list[str]:
     for event in _events.CANONICAL_EVENT_NAMES:
         for hook in registered.get(event, ()):
             prefix = "^" if hook.suppress else ""
-            lines.append(f"on {prefix}{hook.event} {hook.handler}")
+            lines.append(f"on {prefix}{hook.event} {hook.quoted}{hook.handler}")
     return lines
 
 
 def confined_line(line: str) -> msgs.Said | None:
     """Why ``line`` of a jsrc in DIR does not run under `js -C DIR`, None for
-    one that does: a setting, a `load`, and an `exec`, alone or as an `on`
-    handler, which runs in the jail. Any other command acts outside it."""
+    one that does: a setting, a `load`, an `exec`, which runs in the jail, and
+    an `on` (`on_command`). Any other command acts outside it."""
     verb, arg = jsrc_line.split_command(line) or ("load", "")
-    if verb == "on":
-        handler = jsrc_line.first_word(arg)[1].removeprefix("=")
-        verb = (jsrc_line.split_command(handler) or ("on",))[0]
-    if verb in ("load", "exec") or config_owns(verb, arg):
+    if verb in ("load", "exec", "on") or config_owns(verb, arg):
         return None
     return msgs.JAIL_LINE_REFUSED.said(verb=verb, directory=paths.jail_dir, home=paths.home() / "jsrc")
 
 
+# A quoted pattern before a handler, a `"` in it written `\"`.
+_PATTERN = re.compile(r'"((?:\\"|[^"])*)"')
+
+
 def on_command(hooks: _events.EventHooks, arg: str, *, confined: bool = False) -> CommandResult:
-    """`on` lists handlers; `on [^]event handler` registers one."""
+    """`on` lists handlers; `on [^]event ["pattern"] handler` registers one.
+    A ``confined`` one, of a jsrc in DIR, runs `exec` alone: what a `set` or a
+    `load` does when its event comes is no longer held to what DIR may set."""
     event, handler = jsrc_line.first_word(arg)
     if not event:
         return CommandResult(handled=True, lines=event_lines(hooks) or [msgs.line_for(msgs.NO_EVENT_HANDLERS)])
@@ -352,12 +355,23 @@ def on_command(hooks: _events.EventHooks, arg: str, *, confined: bool = False) -
         return CommandResult(handled=True, error=msgs.ON_NEEDS_TWO.said())
     if handler.startswith("="):
         handler = handler[1:].lstrip()
+    pattern = None
+    if handler.startswith('"'):
+        quoted = _PATTERN.match(handler)
+        if quoted is None:
+            return CommandResult(handled=True, error=msgs.EVENT_HOOK_OPEN_QUOTE)
+        pattern, handler = quoted[1].replace('\\"', '"'), handler[quoted.end():]
+    for command in jsrc_line.handler_commands(handler.strip()) if confined else ():
+        verb = (jsrc_line.split_command(command) or ("on",))[0]
+        if verb != "exec":
+            return CommandResult(handled=True, error=msgs.JAIL_LINE_REFUSED.said(
+                verb=verb, directory=paths.jail_dir, home=paths.home() / "jsrc"))
     try:
-        hook = hooks.add(event, handler, confined=confined)
+        hook = hooks.add(event, handler, pattern, confined=confined)
     except ValueError as e:
         return CommandResult(handled=True, error=str(e))
     prefix = "^" if hook.suppress else ""
-    return CommandResult(handled=True, changed=True, lines=[msgs.EVENT_HANDLER_REGISTERED.words(prefix=prefix, event=hook.event, handler=hook.handler)])
+    return CommandResult(handled=True, changed=True, lines=[msgs.EVENT_HANDLER_REGISTERED.words(prefix=prefix, event=hook.event, handler=hook.quoted + hook.handler)])
 
 
 # ---------------------------------------------------------------------------

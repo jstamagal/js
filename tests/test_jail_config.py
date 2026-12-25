@@ -10,7 +10,7 @@ import subprocess
 import pytest
 from jail_probe import bwrap_starts
 
-from js import config, dotenv, jail, paranoid, paths
+from js import config, dotenv, events, jail, paranoid, paths, setcmd
 from js.settings import default_value
 from js.toolkit import ToolContext, call_tool, outcome, shell
 from js.toolkit.registry import build_default_registry
@@ -135,5 +135,17 @@ def test_files_a_jailed_run_left_in_dir_do_not_open_the_next_jail(project, monke
     assert paranoid.tool_environment(ToolContext(cwd=project), ())["PATH"] == full
     # What the operator names is found in DIR when nothing outside has the name.
     assert paranoid.operator_environment()["PATH"].split(":")[-2:] == [f"{project}/bin", "."]
+
+    # A handler of DIR runs in the jail and nothing but `exec`, and puts none of the operator's out of force.
+    hooks = events.EventHooks()
+    guard = hooks.add("tool_call", "exec guard", "*")
+    for handler in ('set JAIL_BIND ["/"]', "load more", '"sh*" { exec true; /jail add / }'):
+        assert setcmd.on_command(hooks, f"tool_call {handler}", confined=True).error
+    for pattern in ("*", "sh*"):
+        assert not setcmd.on_command(hooks, f'tool_call "{pattern}" exec true', confined=True).error
+    ran = []
+    hooks.set_dispatcher(lambda hook, emission: ran.append(hook) or events.EventHandlerResult(hook=hook))
+    hooks.emit("tool_call", id="1", name="shell", arguments={})
+    assert guard in ran and [hook.pattern for hook in ran if hook.confined] == ["sh*"]
     jail.leave()
     assert os.environ["PATH"] == full

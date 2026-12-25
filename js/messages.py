@@ -640,6 +640,8 @@ WINDOW_NONE_CLOSED = Message("No closed windows are kept.")
 WINDOW_CLOSED_HEADING = Message("{windows}, newest first; /window reopen N opens one again:")
 WINDOW_CLOSED_SESSION = Message("     session {session}", banner=False)
 WINDOW_NOT_CLOSED = Message("No closed window {window}; /window closed lists them.")
+XECHO = Message("{text}")
+XECHO_SECONDS = Message("xecho -e needs a number of seconds, not {value}.")
 NO_SUCH_WINDOW = Message("No window {number}.")
 WINDOW_MAIN_STAYS = Message("The original conversation stays.")
 WINDOW_FULL = Message("WINDOW_MAX ({max}) windows are open; kill one first.")
@@ -848,14 +850,22 @@ CMD_LOAD = Message("Run each line of a file as a command, its $NAMEs expanded; #
                    "loaded file at that file's directory.")
 CMD_ON = Message("Bare, list the handlers. /on EVENT command runs the command each time EVENT fires "
                  "(turn_start, tool_call, session_end and the rest; Tab completes them), its $NAMEs expanded "
-                 "as it runs. /on ^EVENT command also keeps back what js prints for the event. Under tool_call, "
-                 "/exec can refuse or rewrite the call.")
+                 "as it runs. /on EVENT \"PATTERN\" command runs it only when the event's text fits the pattern, "
+                 "and {{ }} holds several commands; /help on tells more. /on ^EVENT command also keeps back what js "
+                 "prints for the event. Under tool_call, /exec can refuse or rewrite the call.")
 # `/help on`: what `^` does, then the output it keeps back by event (`events.DEFAULT_OUTPUT`).
 HELP_ON = Message("The command replaces what js prints for the event. js still does what it does: your line is "
-                  "sent, the tool runs, the history is compacted. Errors and refusals always show. When the command fails, its error is printed and js's own output shows.", banner=False)
+                  "sent, the tool runs, the history is compacted. A failed or refused tool call always shows, and an error "
+                  "with no handler for it. When the command fails, its error is printed and js's own output shows.", banner=False)
+HELP_ON_PATTERN = Message("A PATTERN is held against the event's text, in any case: your line, the reply, a tool's name with its "
+                          "arguments or its result, the error. * is any text and ? is one character. When several "
+                          "patterns fit, only the one with the most other characters runs, of equals the first in "
+                          "the alphabet; a handler with no pattern runs every time.", banner=False)
+HELP_ON_BLOCK = Message("A {{ }} block ends a command at a new line or a ; and skips a line that starts with #. In a jsrc "
+                        "it may go over several lines. \\; \\{{ and \\}} are the plain characters. A handler that used /say "
+                        "does not run again until what it said has been answered without an error.", banner=False)
 HELP_ON_EVENT = Message("^{event:<14} {output}", banner=False)
-HELP_ON_NOTHING = Message("^ changes nothing for {events}: an error always shows, and js prints nothing "
-                          "for the others.", banner=False)
+HELP_ON_NOTHING = Message("^ changes nothing for {events}: js prints nothing for them.", banner=False)
 ON_KEEPS_BACK = {
     "input": "the echo of your line, and Steered when it joins a running turn",
     "prompt": "the run line and connection lines `--debug` shows, the wait's count",
@@ -864,12 +874,18 @@ ON_KEEPS_BACK = {
     "tool_result": "the result; the row of the call stays",
     "response": "the reply",
     "turn_end": "the rule under the turn",
+    "error": "the lines that say what failed",
     "cancel": "the line that says the turn was interrupted",
     "session_start": "the opening lines of the REPL; notices stay",
     "session_end": "the summary box, the Resume line and the Continue line",
     "pre_compact": "the lines that say a compaction starts",
     "post_compact": "the lines that say what it did",
 }
+CMD_SAY = Message("Send TEXT as your message, from an `on` handler or the jsrc too.")
+CMD_ECHO = Message("Print a line here; the model does not see it.")
+CMD_XECHO = Message("/echo with flags, as in ircII: -b puts js's banner before the text, -w WINDOW prints in that window "
+                    "(number or name), -v in the one on screen, -a in all of them, -e SECONDS takes the line away after "
+                    "that time, -- ends the flags. Any other flag is text.")
 CMD_ALIAS = Message("Bare, list the aliases; /alias name shows one and /alias name command defines one. $* in "
                     "the command is what you type after the alias; without $*, that goes on the end. "
                     "/alias -name removes one. A command's own name cannot be an alias.")
@@ -3352,6 +3368,9 @@ SWARM_RUN_FAILED = "swarm run: {exc}"
 EVENT_HOOK_UNKNOWN_EVENT = "unknown event {event}; the events are {known}"
 
 EVENT_HOOK_ON_NEEDS_A_HANDLER = "on needs a handler"
+EVENT_HOOK_OPEN_QUOTE = "the pattern has no closing quote"
+EVENT_HOOK_OPEN_BLOCK = "the block that opens here has no closing }"
+EVENT_HOOK_AFTER_BLOCK = "nothing goes after the }} of a block: {text}"
 
 AGENT_LOCK_ANOTHER_LOCK_RUN_OF_AGENT_IS_RUNNING = "another --lock run of agent {agent_id!r} is running ({path})"
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import fnmatch
 import inspect
 import threading
 from collections.abc import Awaitable, Callable, Coroutine, Iterable
@@ -10,7 +11,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from . import messages as msgs
+from . import jsrc_line, messages as msgs
 
 CANONICAL_EVENT_NAMES: tuple[str, ...] = (
     "input",
@@ -51,6 +52,7 @@ DEFAULT_OUTPUT: dict[str, frozenset[str]] = {
     "tool_result": frozenset({"tool_result"}),
     "response": frozenset({"answer", "answer_end"}),
     "turn_end": frozenset({"turn_rule"}),
+    "error": frozenset({"FAILED", "refusal"}),
     "cancel": frozenset({"TURN_ABORTED", "TURN_INTERRUPTED", "TURN_INTERRUPTED_KEPT"}),
     "session_start": frozenset({"banner"}),
     "session_end": frozenset({"exit_summary", "CONTINUE_HINT"}),
@@ -69,8 +71,24 @@ PRINTED_FIRST: dict[str, str] = {
     "summary success": "post_compact",
 }
 
-_EVENT_SET = frozenset(CANONICAL_EVENT_NAMES)
-
+# The parts of an event a handler's pattern is held against, one space between
+# them. An event of an MCP server has its server, then the rest it carries.
+PATTERN_TEXT: dict[str, tuple[str, ...]] = {
+    "input": ("text",),
+    "prompt": ("model",),
+    "stream": ("text",),
+    "tool_call": ("name", "arguments"),
+    "tool_result": ("name", "result"),
+    "response": ("text",),
+    "turn_start": ("model",),
+    "turn_end": ("reason", "error", "incomplete_reason"),
+    "error": ("error", "body"),  # `network_display.error_payload`
+    "cancel": ("reason",),
+    "session_start": ("agent", "model", "cwd"),
+    "session_end": ("agent", "model", "cwd"),
+    "pre_compact": ("phase", "model"),
+    "post_compact": ("phase", "model"),
+}
 
 @dataclass(frozen=True)
 class EventHook:
@@ -78,8 +96,30 @@ class EventHook:
     handler: str
     # Registered with `^`: what js prints for the event is kept back.
     suppress: bool = False
-    # Registered by a jsrc in DIR under `js -C DIR`: its command runs in the jail.
+    # Registered by a jsrc in DIR under `js -C DIR`: its commands run in the jail.
     confined: bool = False
+    # The wildcard the event's text has to fit; None for a handler of every one.
+    pattern: str | None = None
+
+    def fits(self, text: str) -> bool:
+        """Whether ``text`` fits the pattern: `*` is any text, `?` one character, in any case."""
+        return fnmatch.fnmatchcase(text.casefold(), self.pattern.casefold().replace("[", "[[]"))
+
+    @property
+    def quoted(self) -> str:
+        """The pattern as an `on` line has it, with the space after it."""
+        return "" if self.pattern is None else '"{}" '.format(self.pattern.replace('"', '\\"'))
+
+    @property
+    def shown(self) -> str:
+        """What a message names it by: the pattern, and a command that is no block."""
+        return self.quoted + ("{ ... }" if self.handler.startswith("{") else self.handler)
+
+    @property
+    def rank(self) -> tuple[int, str]:
+        """Its place among the patterns that fit, the best first: the most
+        characters that are no wildcard, then the alphabet."""
+        return -sum(char not in "*?" for char in self.pattern), self.pattern.casefold()
 
 
 @dataclass(frozen=True)
@@ -116,6 +156,8 @@ class HandlerCall:
     # handler may then leave its slow part here, which gives its error.
     awaited: bool = False
     slow: Coroutine[Any, Any, str | None] | None = None
+    # Set to end the command that runs, and with it the handler.
+    stop: threading.Event = field(default_factory=threading.Event)
 
 
 _CURRENT_CALL: ContextVar[HandlerCall | None] = ContextVar("js_event_handler_call", default=None)
@@ -144,17 +186,10 @@ def arguments_of(emission: object) -> str | None:
     return None
 
 
-def normalize_event_name(raw: str) -> str | None:
-    name = raw.strip().lower().replace("-", "_")
-    return name if name in _EVENT_SET else None
-
-
-def parse_event_token(raw: str) -> tuple[str | None, bool]:
-    token = raw.strip()
-    suppress = token.startswith("^")
-    if suppress:
-        token = token[1:]
-    return normalize_event_name(token), suppress
+def pattern_text(event: str, payload: dict) -> str:
+    """What the pattern of a handler of ``event`` is held against."""
+    parts = PATTERN_TEXT.get(event) or ("server", *(name for name in payload if name != "server"))
+    return " ".join(str(value) for part in parts if (value := payload.get(part)) not in (None, ""))
 
 
 @dataclass(frozen=True)
@@ -172,9 +207,11 @@ class _Held:
 class EventHooks:
     """In-memory ON hook table.
 
-    Handlers are raw command text. A caller can install a dispatcher to interpret
-    that text; emit catches dispatcher failures and records them on the returned
-    emission so handler errors never abort the runtime event source. ``admit``
+    Handlers are raw command text, one command or a `{ }` block of them. A caller
+    can install a dispatcher to interpret each command; emit catches dispatcher
+    failures and records them on the returned emission so handler errors never
+    abort the runtime event source. Of the handlers with a pattern only the one
+    that fits best runs. ``admit``
     returns why a hook may not join the table, or None when it may. Observers
     (`observe`) are js's own listeners: each sees every event emitted, with or
     without hooks, before the hooks run.
@@ -187,8 +224,16 @@ class EventHooks:
         self._admit = admit
         self._observers: list[Callable[[str, dict], None]] = []
         self._held: list[_Held] = []
-        # The `^` handlers that failed, each with the tool call it failed for, or "".
-        self._failed: set[tuple[EventHook, str]] = set()
+        # By the tool call an event was for, or "": whether a `^` handler did its
+        # work when it last came, only where that is not what `_did` takes it for.
+        self._done: dict[str, dict[EventHook, bool]] = {}
+        # The handlers that said something as the user (`spend`).
+        self._spent: set[EventHook] = set()
+        # Whether something a handler said still waits for its turn.
+        self.says_wait: Callable[[], bool] = lambda: False
+        self._calls: list[HandlerCall] = []
+        # Set once js is told to quit without waiting: no handler starts until session_end.
+        self._hurried = False
 
     def observe(self, observer: Callable[[str, dict], None]) -> Callable[[], None]:
         """Call ``observer(event, payload)`` on every emit until the returned
@@ -204,31 +249,86 @@ class EventHooks:
     def set_dispatcher(self, dispatcher: EventHandlerDispatcher | None) -> None:
         self._dispatcher = dispatcher
 
-    def add(self, event_token: str, handler: str, *, confined: bool = False) -> EventHook:
-        event, suppress = parse_event_token(event_token)
-        if event is None:
-            clean = event_token.strip().lstrip("^").lower().replace("-", "_")
-            raise ValueError(msgs.EVENT_HOOK_UNKNOWN_EVENT.format(event=clean, known=", ".join(CANONICAL_EVENT_NAMES)))
+    def add(self, event_token: str, handler: str, pattern: str | None = None, *, confined: bool = False) -> EventHook:
+        """Register a handler. One with a ``pattern`` takes the place of the
+        event's handler that has the same one, never of the operator's when ``confined``."""
+        token = event_token.strip()
+        suppress = token.startswith("^")
+        event = token.removeprefix("^").strip().lower().replace("-", "_")
+        if event not in self._hooks:
+            raise ValueError(msgs.EVENT_HOOK_UNKNOWN_EVENT.format(event=event, known=", ".join(CANONICAL_EVENT_NAMES)))
         text = handler.strip()
         if not text:
             raise ValueError(msgs.EVENT_HOOK_ON_NEEDS_A_HANDLER.format())
-        hook = EventHook(event=event, handler=text, suppress=suppress, confined=confined)
+        if text.startswith("{"):
+            _commands, after = jsrc_line.read_block(text) or ([], None)
+            if after is None:
+                raise ValueError(msgs.EVENT_HOOK_OPEN_BLOCK)
+            if after.strip() and not after.lstrip().startswith("#"):
+                raise ValueError(msgs.EVENT_HOOK_AFTER_BLOCK.format(text=after.strip()))
+            text = text[:len(text) - len(after)]
+        hook = EventHook(event=event, handler=text, suppress=suppress, pattern=pattern, confined=confined)
         if self._admit is not None and (refusal := self._admit(hook)) is not None:
             raise ValueError(refusal)
-        if hook not in self._hooks[event]:  # the same handler twice would run twice
-            self._hooks[event].append(hook)
+        hooks = self._hooks[event]
+        same = next((at for at, other in enumerate(hooks) if pattern is not None
+                     and (other.pattern, other.confined) == (pattern, confined)), None)
+        if same is not None:
+            hooks[same] = hook
+        elif hook not in hooks:  # the same handler twice would run twice
+            hooks.append(hook)
         return hook
 
     def handlers_for(self, event: str) -> list[EventHook]:
         return list(self._hooks[event])
 
-    def keeps_back(self, name: str, among: Iterable[str] = DEFAULT_OUTPUT, *, key: str = "") -> bool:
+    def _chosen(self, event: str, payload: dict) -> list[EventHook]:
+        """The handlers to run for ``event``: every one without a pattern, and
+        of those with one that fits the best (`EventHook.rank`), of the operator's
+        and of DIR's each. None runs again for what it said itself (`spend`)."""
+        hooks = self._hooks[event]
+        best = []
+        if patterned := [hook for hook in hooks if hook.pattern is not None]:
+            text = pattern_text(event, payload)
+            fitting = sorted((hook for hook in patterned if hook.fits(text)), key=lambda hook: hook.rank)
+            best = [next((hook for hook in fitting if hook.confined == confined), None) for confined in (False, True)]
+        return [hook for hook in hooks if (hook.pattern is None or hook in best) and hook not in self._spent]
+
+    def spend(self, hook: EventHook) -> None:
+        """``hook`` has sent a message as the user: it runs no more until a turn
+        has ended cleanly with nothing that any handler said still waiting. Two
+        handlers would otherwise set each other off for ever."""
+        self._spent.add(hook)
+
+    def stop(self, *among: str, quitting: bool = False) -> bool:
+        """End the commands of the handlers that run now, those of the events
+        ``among`` when given; whether one ran. A tool call's guard goes on: the
+        call may be a subagent's. When js is ``quitting``, no other handler
+        starts before those of session_end."""
+        self._hurried = self._hurried or quitting
+        running = [call for call in self._calls if not call.stop.is_set()
+                   and (call.emission.event in among if among else call.emission.event not in REFUSABLE_EVENTS)]
+        for call in running:
+            call.stop.set()
+        return bool(running)
+
+    def _did(self, hook: EventHook, key: str) -> bool:
+        """Whether ``hook`` did its work when its event last came. One with no
+        pattern is taken to before that, one with a pattern is not: it may not fit."""
+        return self._done.get(key, {}).get(hook, hook.pattern is None)
+
+    def forget(self, call_id: str) -> None:
+        """Nothing more is printed for the tool call ``call_id``."""
+        self._done.pop(call_id, None)
+
+    def keeps_back(self, name: str, among: Iterable[str] = DEFAULT_OUTPUT, *, key: str = "", before: str = "") -> bool:
         """Whether a `^` handler has one of the events ``among`` that js
-        prints ``name`` for (`DEFAULT_OUTPUT`), and did not fail when it last
-        ran, or ran for the tool call ``key``. Not while a handler runs: the
-        events of what it does reach no handler."""
+        prints ``name`` for (`DEFAULT_OUTPUT`), and did its work when that
+        last came, or came for the tool call ``key``. What js prints ``before``
+        an event a pattern may still fit is to be held (`hold`). Not while a
+        handler runs: the events of what it does reach no handler."""
         return current_call() is None and any(
-            hook.suppress and (hook, key) not in self._failed
+            hook.suppress and (self._did(hook, key) or event == before and hook.pattern is not None)
             for event in among if name in DEFAULT_OUTPUT[event] for hook in self._hooks[event])
 
     def hold(self, event: str, name: str, show: Callable[[], None], *, key: str = "",
@@ -253,16 +353,24 @@ class EventHooks:
             elif held.drop is not None:
                 held.drop()
 
-    def _note(self, result: EventHandlerResult, payload: dict) -> None:
-        """Note whether a `^` handler failed, and say so on stderr: for the
-        chunks of a stream once, until it works again."""
-        failure = (result.hook, payload["id"] if result.hook.event in ("tool_call", "tool_result") else "")
-        if result.error is None:
-            self._failed.discard(failure)
-            return
-        if result.hook.event != "stream" or failure not in self._failed:
-            msgs.warn(msgs.ON_HANDLER_FAILED, event=result.hook.event, command=result.hook.handler, error=msgs.words_of(result.error))
-        self._failed.add(failure)
+    def _note(self, emission: EventEmission, stopped: list[EventHook]) -> None:
+        """Note which `^` handlers of the event did their work, and say on
+        stderr that one failed: for the chunks of a stream once, until it
+        works again. One that was ``stopped`` did not fail."""
+        event, results = emission.event, {result.hook: result for result in emission.results}
+        key = emission.payload["id"] if event in ("tool_call", "tool_result") else ""
+        for hook in self._hooks[event]:
+            if not hook.suppress:
+                continue
+            result = results.get(hook)
+            failed = result is not None and result.error is not None
+            did = result is not None and not failed
+            if failed and hook not in stopped and (event != "stream" or self._done.get(key, {}).get(hook) is not False):
+                msgs.warn(msgs.ON_HANDLER_FAILED, event=event, command=hook.shown, error=msgs.words_of(result.error))
+            if failed or did is not (hook.pattern is None):
+                self._done.setdefault(key, {})[hook] = did
+            elif key in self._done:
+                self._done[key].pop(hook, None)
 
     def emit(self, event: str, **payload) -> EventEmission:
         """Announce ``event`` and run its handlers; one emitted while a
@@ -285,41 +393,70 @@ class EventHooks:
                 observer(event, payload)
             except Exception:  # noqa: BLE001 - an observer never stops the event source
                 pass
-        emission = EventEmission(event=event, payload=dict(payload), hooks=self.handlers_for(event))
         if self._dispatcher is None or current_call() is not None:
-            return emission
+            return EventEmission(event=event, payload=dict(payload), hooks=self.handlers_for(event))
+        if event == "session_end":
+            self._hurried = False
+        clean = event == "turn_end" and payload.get("reason") == "stop" and not self.says_wait()
+        rested = self._spent.copy() if clean else ()
+        emission = EventEmission(event=event, payload=dict(payload), hooks=self._chosen(event, payload))
+        stopped = []
         for hook in emission.hooks:
             call = HandlerCall(hook=hook, emission=emission, awaited=awaited)
+            if self._hurried and event not in REFUSABLE_EVENTS:
+                call.stop.set()
+            self._calls.append(call)
+            try:
+                emission.results.append(await self._answer(call))
+            finally:
+                self._calls.remove(call)
+            if call.stop.is_set():
+                stopped.append(hook)
+        self._spent.difference_update(rested)
+        if self._hooks[event]:
+            self._note(emission, stopped)
+        if self._held:
+            self._settle(event, emission.payload)
+        if event == "tool_result":
+            self.forget(payload["id"])
+        return emission
+
+    async def _answer(self, call: HandlerCall) -> EventHandlerResult:
+        """Run the commands of one handler, in order. One that fails does not
+        keep the next from running, and the first failure is the handler's."""
+        hook, emission = call.hook, call.emission
+        result = EventHandlerResult(hook=hook)
+        for command in jsrc_line.handler_commands(hook.handler):
+            if call.stop.is_set():
+                break
             token = _CURRENT_CALL.set(call)
             try:
-                result = self._dispatcher(hook, emission)
+                ran = self._dispatcher(replace(hook, handler=command), emission)
                 if call.slow is not None:
-                    result = replace(result, error=await call.slow)
+                    slow, call.slow = call.slow, None
+                    ran = replace(ran, error=await slow)
             except Exception as e:  # noqa: BLE001 - hook failures are data
-                result = EventHandlerResult(hook=hook, error=f"{type(e).__name__}: {e}")
+                ran = EventHandlerResult(hook=hook, error=f"{type(e).__name__}: {e}")
             finally:
                 _CURRENT_CALL.reset(token)
-            if not isinstance(result, EventHandlerResult):
-                result = EventHandlerResult(hook=hook, error=f"invalid event handler result: {type(result).__name__}")
-            if event in REFUSABLE_EVENTS:
-                result = replace(result, refusal=result.refusal or call.refusal,
-                                 arguments=call.arguments if result.arguments is None else result.arguments)
+            if not isinstance(ran, EventHandlerResult):
+                ran = EventHandlerResult(hook=hook, error=f"invalid event handler result: {type(ran).__name__}")
+            result = replace(result, error=result.error or ran.error)
+            if emission.event in REFUSABLE_EVENTS:
+                result = replace(result, refusal=result.refusal or ran.refusal or call.refusal,
+                                 arguments=call.arguments if ran.arguments is None else ran.arguments)
             if result.arguments is not None:
-                # The next handler reads the call as this one left it.
+                # What runs next reads the call as this one left it.
                 emission.payload["arguments"] = result.arguments
-            emission.results.append(result)
-            if hook.suppress:
-                self._note(result, emission.payload)
-        self._settle(event, emission.payload)
-        return emission
+        return result
 
     def all(self) -> dict[str, list[EventHook]]:
         return {event: list(hooks) for event, hooks in self._hooks.items() if hooks}
 
 
-def emit_recorded(hooks: EventHooks, telemetry: Any, event: str, payload: dict) -> EventEmission:
-    """Raise ``event`` to ``hooks``; each handler that failed is noted in ``telemetry``."""
-    return recorded(hooks.emit(event, **payload), telemetry)
+def was_raised(error: BaseException) -> bool:
+    """Whether a turn raised `error` for ``error`` (`TurnEvents.failed`)."""
+    return getattr(error, "js_event_raised", False)
 
 
 def recorded(emission: EventEmission, telemetry: Any) -> EventEmission:
@@ -342,6 +479,8 @@ class RefusableOnly:
     def emit(self, event: str, **payload) -> EventEmission:
         if event in REFUSABLE_EVENTS:
             return self._hooks.emit(event, **payload)
+        if event == "tool_result":
+            self._hooks.forget(payload["id"])
         return EventEmission(event=event, payload=dict(payload), hooks=[])
 
     async def emit_waiting(self, event: str, **payload) -> EventEmission:
@@ -349,8 +488,14 @@ class RefusableOnly:
             return await self._hooks.emit_waiting(event, **payload)
         return self.emit(event, **payload)
 
-    def keeps_back(self, name: str, among: Iterable[str] = REFUSABLE_EVENTS, *, key: str = "") -> bool:
-        return self._hooks.keeps_back(name, among, key=key)
+    def handlers_for(self, event: str) -> list[EventHook]:
+        return self._hooks.handlers_for(event) if event in REFUSABLE_EVENTS else []
+
+    def forget(self, call_id: str) -> None:
+        self._hooks.forget(call_id)
+
+    def keeps_back(self, name: str, among: Iterable[str] = REFUSABLE_EVENTS, *, key: str = "", before: str = "") -> bool:
+        return self._hooks.keeps_back(name, among, key=key, before=before)
 
     def hold(self, event: str, name: str, show: Callable[[], None], *, key: str = "",
              drop: Callable[[], None] | None = None) -> None:
