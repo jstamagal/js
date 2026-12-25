@@ -1,5 +1,3 @@
-"""The shell tool."""
-
 from __future__ import annotations
 
 import atexit
@@ -32,25 +30,21 @@ from .presentation import Presentation, command_counts
 from .reads import FOR_MODEL
 from .sanitize import int_or_default, text_or_default
 
-# The stock SHELL_ENV_KEEP, for a context whose own value is not a list.
 _ENV_ALLOW = tuple(_settings.default_value("SHELL_ENV_KEEP"))
-# Where rustup's cargo and rustc on PATH find their toolchains; a command
-# inherits them with PATH, since without them those binaries do not run.
+# With PARANOID_MODE on, rustup's cargo still finds toolchains kept outside ~/.rustup through
+# RUSTUP_HOME.
 _TOOLCHAIN_ENV = ("RUSTUP_HOME", "CARGO_HOME")
 
 
-# `$NAME` and `${NAME...}` references in a command's text.
 _VAR_REF_RE = re.compile(r"\$\{?[#!]?([A-Za-z_][A-Za-z0-9_]*)")
 
 
-# Shells run as login shells (`-l`), so their profile puts on PATH what a
-# terminal has there (ROCm, nix, pnpm). Other shells run the command as given.
+# With `-l` the profile files set PATH; .zshrc, and .bashrc unless sourced, are not read.
 _LOGIN_SHELLS = frozenset({"bash", "zsh"})
 
 
 def _shell_argv(shell_path: str, command: str, path_first: str = "") -> list[str]:
-    """The command line running ``command``. A login profile can put its own
-    directories ahead of PATH, so ``path_first`` is put back on top after it."""
+    """A login profile can reorder PATH, so path_first is put back on top."""
     name = Path(shell_path).name
     flags = ["-l"] if name in _LOGIN_SHELLS else []
     if name == "zsh":
@@ -60,8 +54,7 @@ def _shell_argv(shell_path: str, command: str, path_first: str = "") -> list[str
     return [shell_path, *flags, "-c", command]
 
 
-# Names the shell sets for itself at startup, whatever its environment holds;
-# keeping them out of the command's environment does not unset them.
+# Shell-set names; leaving them out of the command's environment does not unset them.
 _SHELL_OWN_NAMES = frozenset({
     "SHLVL", "PWD", "OLDPWD", "_", "PPID", "UID", "EUID", "RANDOM", "LINENO",
     "SECONDS", "HOSTNAME", "HOST", "BASHPID",
@@ -69,8 +62,6 @@ _SHELL_OWN_NAMES = frozenset({
 
 
 def _filtered_references(command: str, allowed: set[str]) -> list[str]:
-    """Names the command references that are set in js's environment but kept
-    out of the command's, and that the shell does not set on its own."""
     names = set(_VAR_REF_RE.findall(command))
     return sorted(
         name for name in names
@@ -78,15 +69,12 @@ def _filtered_references(command: str, allowed: set[str]) -> list[str]:
     )
 
 
-# Commands the shell tool started that had not exited when their call returned.
-# Keyed by handle id; one table per process, shared across turns so a poll in a
-# later turn finds the job a previous turn started.
+# Commands started, finished ones too; process-wide, so a later turn's poll finds them.
 _JOBS: dict[str, _ShellJob] = {}
 _JOB_IDS = itertools.count(1)
 _JOBS_LOCK = threading.Lock()
 KEEP_FINISHED_JOBS = 5
-# Handles of finished jobs dropped from _JOBS, and the owner that ran each, so a
-# later poll on one is told it ended instead of that it never existed.
+# Handles and owners of dropped finished jobs, so a later poll is told they ended.
 _DROPPED: dict[str, str] = {}
 
 class _ShellJob:
@@ -115,8 +103,7 @@ class _ShellJob:
 def _register_job(job: _ShellJob) -> None:
     with _JOBS_LOCK:
         _JOBS[job.id] = job
-        # Only a job whose finished result the model already has may go: one
-        # that exited on its own behind a handle still holds unread output.
+        # Only once the model has its result: an exited job can still hold unread output.
         finished = [j for j in _JOBS.values() if not j.running() and j.result_returned]
         for stale in finished[:-KEEP_FINISHED_JOBS]:
             _JOBS.pop(stale.id, None)
@@ -124,9 +111,7 @@ def _register_job(job: _ShellJob) -> None:
 
 
 def _spill_prefix(job_id: str, context: ToolContext) -> Path:
-    """Where a job's streams go whole once they pass the cap, in the chat's
-    `tool-results/`. Job ids restart at 1 in every js process, so the name
-    carries a random part too."""
+    """Job ids restart at 1 per js process, so the name adds a random part."""
     return context.tool_results_dir / f"shell-{job_id}-{secrets.token_hex(4)}"
 
 
@@ -145,9 +130,7 @@ def left_running() -> list[str]:
 
 
 def live_tail(context: ToolContext, command: Any, lines: int) -> tuple[list[str], float] | None:
-    """The last ``lines`` lines a shell call on ``context`` has printed so far
-    and how long it has run; None when no call running ``command`` is blocked
-    there or it has printed nothing."""
+    """None when no call running the command is blocked on context, or it printed nothing."""
     waits = [what for what in context.stops.waiting_on() if what is not None and what[0] == command]
     if not waits:
         return None
@@ -176,7 +159,6 @@ def _clean(raw: bytes, keep_ansi: bool) -> str:
     return clean(text, controls=True)
 
 
-# Bytes held back from the inline limit for the lines around the output.
 _FRAME_BYTES = 128
 
 
@@ -249,8 +231,6 @@ def _stored_output(path: Path, start: int, end: int, keep_ansi: bool) -> str:
 
 
 def _framed(lead: list[str], output: str, last: str) -> str:
-    """``output`` between the ``lead`` lines and the ``last`` line, which
-    stands on its own line."""
     if output and not output.endswith("\n"):
         output += "\n"
     return "".join(f"{line}\n" for line in lead) + output + last
@@ -258,8 +238,6 @@ def _framed(lead: list[str], output: str, last: str) -> str:
 
 def _report(job: _ShellJob, result: CappedProcessResult | None, context: Any, *,
             since_last: bool, preface: str = "") -> str | ToolOutput:
-    """What the model gets of ``job``: its output and how it ended, or with
-    no ``result`` that it still runs."""
     lead = [preface] if preface else []
     if result is None:
         code = None
@@ -314,15 +292,11 @@ def _wait(job: _ShellJob, seconds: int, context: ToolContext, stop: Callable[[],
 
 
 def _managed_path(context: ToolContext, allowed: set[str] | None) -> bool:
-    """Whether the managed binaries' directory leads the command's PATH."""
     return bool(context.shell_managed_path) and (allowed is None or "PATH" in allowed)
 
 
 def shell_environment(context: ToolContext, env: list[str] | None = None) -> tuple[set[str] | None, dict[str, str]]:
-    """Build the command environment shared by shell tools: the names it
-    allowed and the environment. With PARANOID_MODE off the command gets all
-    of js's environment and the names are None; on, it gets the names in
-    `SHELL_ENV_KEEP` and ``env``."""
+    """With PARANOID_MODE off the names are None and the command gets all of js's environment."""
     allowed: set[str] | None = None
     if _paranoid.filters_environment(context):
         configured_allow = context.shell_env_allow
@@ -334,11 +308,9 @@ def shell_environment(context: ToolContext, env: list[str] | None = None) -> tup
     cfg = context.config
     safe_env["JS_WORK"] = str(session_store.work_dir(getattr(cfg, "agent_id", "") or context.agent_id or "",
                                                      getattr(cfg, "session_file", None)))
-    # A subagent's commits, pushes and file changes are posted to its board.
+    # For a subagent: git hooks and (not under -C) an LD_PRELOAD shim posting its changes.
     safe_env.update(board.tool_env(getattr(context, "seat", None)))
-    # The managed binaries are downloaded for a command to call by name, so the
-    # directory holding them leads PATH. Without this fd, bat and fzf are
-    # installed and unreachable.
+    # Managed binaries are called by name, so their directory leads PATH.
     if _managed_path(context, allowed):
         managed_bin = str(TOOLS_DIR)
         inherited = safe_env.get("PATH", "")
@@ -352,7 +324,7 @@ def shell(
     timeout: int | None = None,
     keep_ansi: bool = False,
     env: list[str] | None = None,
-    description: str | None = None,  # the row's label; the screen reads it from the call
+    description: str | None = None,  # unused here; the header lists it among the other arguments
     action: str = "run",
     handle: str | None = None,
     context: ToolContext | None = None,
@@ -376,8 +348,7 @@ def shell(
     if shell_path is None:
         return f"ERROR: SHELL_PROGRAM {program!r} is not an executable on PATH"
     cap = int(context.max_bash_output_bytes)
-    # A command can create/edit/delete anything, so memoized fs_search results are
-    # no longer trustworthy once one has run.
+    # Catches an edit that keeps a file's size and mtime; fs_search's key covers others.
     context.invalidate_search_cache()
     job_id = str(next(_JOB_IDS))
     try:
@@ -423,7 +394,7 @@ def _shell_job_action(action: str, handle: str | None, timeout: int | None,
                    else f"handle {job.id} had already exited")
         return _report(job, result, context, since_last=True, preface=preface)
     wait_s = 0 if action == "poll" else int_or_default(timeout, int(context.shell_wait_seconds), minimum=1)
-    # ^C ends the wait; a job the model left running goes on, one only a message cut short does not.
+    # ^C ends the wait; a message-cut job is killed, the rest keep running.
     cut = job.process.send_kill in context.stops.cut
     return _wait(job, wait_s, context, job.process.send_kill if cut else job.process.stop_waiting, since_last=True)
 

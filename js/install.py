@@ -1,17 +1,5 @@
-"""What `just install` asks the operator: the keys js uses and a provider for
-the default model.
-
-Each key in `KEYS` that is in neither the environment nor ~/.js/etc/auth/.env is asked
-for in the terminal; an answer is saved to ~/.js/etc/auth/.env, which is kept at mode
-600, and Enter skips the key. When the `MODEL` js starts with has no
-provider to run on, the operator can add a provider through the login flow.
-A rerun asks only about what is still missing. Without a terminal nothing is
-asked: the missing keys and an unrouted model are named instead. JS_INSTALL_YES
-(install.sh --yes) also asks nothing, and saves each key set in the environment
-to ~/.js/etc/auth/.env.
-
-    uv run python -m js.install
-"""
+"""JS_INSTALL_YES, which install.sh --yes sets, asks nothing and saves environment keys to the env
+file."""
 
 from __future__ import annotations
 
@@ -33,7 +21,6 @@ from . import (
     routing,
 )
 
-# The keys js reads from the environment, and what each one is for.
 KEYS: tuple[tuple[str, str], ...] = (
     ("TYPESAFE_API_KEY", "jev"),
     ("SERPER_API_KEY", "serper_search"),
@@ -44,7 +31,6 @@ Ask = Callable[[str], "str | None"]
 
 
 def missing_keys(environ: Mapping[str, str], env_file: Path) -> list[tuple[str, str]]:
-    """The `KEYS` entries set neither in ``environ`` nor in ``env_file``."""
     try:
         saved = dotenv.parse(env_file.read_text(encoding="utf-8", errors="replace"))
     except FileNotFoundError:
@@ -54,13 +40,11 @@ def missing_keys(environ: Mapping[str, str], env_file: Path) -> list[tuple[str, 
 
 
 class Cancelled(Exception):
-    """The operator pressed Ctrl-C or closed the terminal at a prompt."""
+    pass
 
 
 def ask_keys(environ: Mapping[str, str], env_file: Path, ask: Ask) -> list[str]:
-    """Ask for each missing key and save the answers. An empty answer skips a
-    key; None, the terminal closing or Ctrl-C, raises Cancelled so the install
-    stops instead of going on to the next question. Returns the names saved."""
+    """ask returns None on EOF or Ctrl-C, which raises Cancelled; an empty answer skips."""
     saved: list[str] = []
     for name, use in missing_keys(environ, env_file):
         answer = ask(msgs.INSTALL_ASK_KEY.words(name=name, use=use))
@@ -104,8 +88,6 @@ def _say_unrouted(model_id: str | None) -> None:
 
 
 def ask_model(environ: Mapping[str, str], ask: Ask, *, add_provider: Callable[[], Any]) -> None:
-    """When the default model does not route: offer the login flow to add a
-    provider until the default model routes or the operator skips."""
     model_id, routes = default_model(environ)
     if routes:
         return
@@ -123,8 +105,6 @@ def ask_model(environ: Mapping[str, str], ask: Ask, *, add_provider: Callable[[]
             return
         if choice == "a":
             add_provider()
-            # The new login may be the default model's provider: then the
-            # default routes and there is nothing left to ask.
             if default_model(environ)[1]:
                 return
 

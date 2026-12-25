@@ -44,9 +44,7 @@ EFFORT_MEANINGS: dict[str | None, msgs.Message] = {
 
 
 class ModelFacts:
-    """What the catalog knows of each `provider/model`, looked up once. The
-    screen asks with `peek`, which never waits: what is not known yet is
-    looked up in a thread, and ``ready`` is called when it is."""
+    """ready runs once the lookup queue drains, not after each model."""
 
     def __init__(self, ready: Callable[[], None] = lambda: None) -> None:
         self._found: dict[str, tuple[int | None, int | None, tuple[float, float] | None, bool | None]] = {}
@@ -56,8 +54,6 @@ class ModelFacts:
         self.ready = ready
 
     def peek(self, choice: str) -> tuple[int | None, int | None, tuple[float, float] | None, bool | None]:
-        """`of` when it is known; else (None, None, None, None) now and the
-        lookup in the background."""
         if choice in self._found:
             return self._found[choice]
         if choice not in self._asked:
@@ -69,9 +65,6 @@ class ModelFacts:
         return (None, None, None, None)
 
     def line(self, choice: str, room: int, *, context: int | None = None) -> Line:
-        """``choice``'s facts as a description shows them (``context``: the
-        window its server states): nothing while the lookup runs, then that
-        the catalog has none."""
         known, output, price, images = self.peek(choice)
         context = context or known
         facts: list[str] = []
@@ -117,16 +110,12 @@ class ModelFacts:
 
 
 def model_choices(cache: dict[str, list[str]], saved: Sequence[str] = ()) -> list[str]:
-    """Every cached model as `provider/model`: the saved logins' first, each
-    provider's models in the order it listed them."""
     order = [pid for pid in sorted(cache) if pid in saved] + [pid for pid in sorted(cache) if pid not in saved]
     return [f"{pid}/{model}" for pid in order for model in cache[pid]]
 
 
 class ModelPicker(SearchList):
-    """Pick a model for a role or a setting. ``on_pick`` gets the model as
-    `-m` takes it; an id no login listed can be picked as typed. ``roles``
-    says which roles hold each model, for the description."""
+    """An unlisted typed id is picked unless its provider part has illegal characters."""
 
     def __init__(self, app: Any, title: str, on_pick: Callable[[str], None], *, current: str | None = None,
                  roles: Callable[[str], list[str]] = lambda _choice: []) -> None:
@@ -145,7 +134,6 @@ class ModelPicker(SearchList):
         query = query.strip()
         self.pool = [c for c in self.all if self.provider is None or c.startswith(self.provider + "/")]
         rows = [c for c in self.pool if matches(c, query)] if query else self.pool
-        # A model id no login listed goes under what matched it.
         typed = query and query not in rows and (
             " " not in query or model_roles.family_from(query) or model_roles.short_name(query))
         return [*rows, query] if typed else rows
@@ -233,7 +221,6 @@ class EffortPicker(ListView):
         return self.meanings.get(effort) or EFFORT_MEANINGS[effort].text()
 
     def _off_ladder(self, effort: str | None) -> bool:
-        """Whether the model's own efforts leave this one out."""
         return None not in (self.allowed, effort) and reasoning.ladder_stop(effort) not in self.allowed
 
     def body(self, room: int, height: int) -> Body:

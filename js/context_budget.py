@@ -1,11 +1,5 @@
-"""Canonical context-window accounting for js provider requests.
-
-This module is intentionally independent of the runtime loop.  It knows how to
-estimate model-visible request pieces and anchor estimates to the last provider
-usage report, and so answers the one question every budget decision asks: how
-many tokens does this context hold? The compaction triggers, the kept tail, a
-summary's savings and an attachment's room all count with it.
-"""
+"""Token counts for provider requests, continued from the provider's last usage report when it still
+matches."""
 
 from __future__ import annotations
 
@@ -21,8 +15,7 @@ from typing import Any
 
 from .reasoning import narrates
 
-# A token is six characters of a word or one punctuation or symbol character;
-# of a word with any letter outside ASCII, two characters.
+# Guess per token: 6 word characters, 2 if the word has non-ASCII, or 1 symbol.
 _TOKENISH_RE = re.compile(r"\w{1,6}|[^\w\s]")
 _WORD_RE = re.compile(r"\w+")
 _NOT_ASCII = re.compile(r"[^\x00-\x7f]")
@@ -54,17 +47,11 @@ class TokenUsage:
 
 @dataclass(frozen=True)
 class _UsageAnchor:
-    """What the provider counted for the last request and its reply."""
-
     usage: TokenUsage
-    # The messages the usage measured, as the objects the history held then.
     messages: list[dict]
-    # What the estimator makes of that request's system prompt and tools.
     overhead_tokens: int
 
     def measured(self, messages: list[dict]) -> bool:
-        """Whether ``messages`` still starts with the messages this usage
-        measured."""
         return messages[: len(self.messages)] == self.messages
 
 
@@ -110,12 +97,8 @@ def usage_from_provider(usage: Any) -> TokenUsage:
 
 
 def estimate_text_tokens(text: Any, *, chars_per_token: float = 4.0) -> int:
-    """A conservative no-dependency estimator.
-
-    Character/4 alone undercounts punctuation-heavy JSON and short identifiers.
-    This combines that floor with a simple lexical pass and takes the larger
-    value, while remaining deterministic and offline.
-    """
+    """Estimate: the larger of characters/ratio and a lexical count, as characters alone undercount
+    punctuation."""
     return _tokens(text, chars_per_token if chars_per_token > 0 else 4.0)
 
 
@@ -184,22 +167,16 @@ def _jsonish(value: Any) -> str:
         return str(value)
 
 
-# What providers bill for one image as js sends it (imagefit caps the long
-# edge at 2000 px): Anthropic ~1.6k after its own downscale, OpenAI high
-# detail ~1.1k, Gemini ~260. The budget takes the top so compaction runs
-# before a screenshot-heavy turn overflows the window. Text-only history is
-# not touched by this.
+# Flat guess per image; Claude 4.7 and later can charge up to 4,784.
 IMAGE_TOKENS = 1600
 # A PDF page goes in as an image plus its text.
 PDF_PAGE_TOKENS = 2000
 _PDF_PAGE = re.compile(rb"/Type\s*/Page(?![a-zA-Z])")
-# Without the bytes a PDF's pages can't be counted; ~50 KB a page is typical.
+# Pages guessed from size at 50 KB each; a PDF can be off tenfold either way.
 _PDF_BYTES_PER_PAGE = 50_000
 
 
 def media_tokens(mime: str, data: Any) -> int:
-    """Tokens one media part costs: ``data`` is its bytes, or its size when
-    only that is known."""
     mime = mime.lower()
     if mime.startswith("image/"):
         return IMAGE_TOKENS
@@ -220,7 +197,6 @@ def _part_tokens(part: Any, ratio: float) -> int:
 
 
 def estimate_message_tokens(message: dict, *, chars_per_token: float = 4.0) -> int:
-    """Estimate one history message."""
     ratio = chars_per_token if chars_per_token > 0 else 4.0
     get = message.get
     role = str(get("role", ""))
@@ -230,7 +206,6 @@ def estimate_message_tokens(message: dict, *, chars_per_token: float = 4.0) -> i
         total += sum(_part_tokens(part, ratio) for part in content)
     else:
         total += _tokens(content, ratio)
-    # Media parts (`js.media`) go to the model as file parts.
     for part in get("media") or ():
         if isinstance(part, dict):
             total += media_tokens(str(part.get("mime", "") or ""), int(part.get("size", 0) or 0))
@@ -269,20 +244,15 @@ def estimate_system_tokens(system: str | None, *, chars_per_token: float = 4.0) 
 
 
 def estimate_tools_tokens(specs: list[dict] | None, *, chars_per_token: float = 4.0) -> int:
-    """Estimate the tool list a request carries, from its OpenAI-shaped specs."""
     return sum(12 + estimate_text_tokens(_jsonish(spec["function"]), chars_per_token=chars_per_token)
                for spec in specs or ())
 
 
 class TokenState:
-    """Provider-usage anchored token accounting for one conversation context."""
-
     def __init__(self, *, chars_per_token: float = 4.0) -> None:
         self.chars_per_token = chars_per_token if chars_per_token > 0 else 4.0
         self._anchor: _UsageAnchor | None = None
-        # What `counting` keeps: a message and its tokens, by the message's id.
         self._counted: dict[int, tuple[dict, int]] | None = None
-        # The tool list a chat sends call after call, the ratio, and its tokens.
         self._listed: tuple[list[dict] | None, float, int] = None, 0.0, 0
 
     @contextlib.contextmanager
@@ -307,10 +277,7 @@ class TokenState:
 
     def record_provider_usage(self, usage: Any, *, messages: list[dict], system: str = "",
                               tools: list[dict] | None = None) -> int:
-        """Take the provider's count of the request that sent ``system``,
-        ``tools`` and ``messages`` up to its reply, the last of them. Returns
-        the tokens all of it holds: that count, or the estimate when the
-        provider gave none."""
+        """Returns the provider's count, or the estimate when it reported no prompt tokens."""
         normalized = usage_from_provider(usage)
         overhead = self._overhead(system, tools)
         if normalized.prompt_tokens <= 0:
@@ -321,15 +288,12 @@ class TokenState:
 
     @property
     def anchor(self) -> _UsageAnchor | None:
-        """The last provider usage and the request it measured; None before
-        any, or after a reply that reported no prompt tokens."""
         return self._anchor
 
     def reset(self) -> None:
         self._anchor = None
 
     def estimate(self, messages: list[dict]) -> int:
-        """What ``messages`` cost, without the provider's count."""
         counted = self._counted
         if counted is None:
             return estimate_messages_tokens(messages, chars_per_token=self.chars_per_token)
@@ -342,9 +306,7 @@ class TokenState:
 
     def current_context_tokens(self, *, system: str = "", messages: list[dict],
                                tools: list[dict] | None = None) -> tuple[int, bool]:
-        """The tokens the next request holds, and whether that is counted on
-        from the provider's own figure for the last one; the whole history is
-        estimated only when it is not."""
+        """Second value is True when the count is anchored to the provider's last usage figure."""
         overhead = self._overhead(system, tools)
         anchor = self._anchor
         if anchor is None or not anchor.measured(messages):

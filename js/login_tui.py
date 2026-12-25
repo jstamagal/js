@@ -104,7 +104,6 @@ TABS = ("providers", "keys", "roles", "settings")
 _TAB_NAMES = (msgs.LOGIN_TAB_PROVIDERS, msgs.LOGIN_TAB_KEYS, msgs.LOGIN_TAB_ROLES, msgs.LOGIN_TAB_SETTINGS)
 _KEY_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _ROLE_NAME = re.compile(r"[a-z0-9][a-z0-9-]*")
-# What each stock role is for, as its description says it.
 _ROLE_ABOUT = {
     "tiny": msgs.LOGIN_ROLE_ABOUT_TINY, "smol": msgs.LOGIN_ROLE_ABOUT_SMOL, "commit": msgs.LOGIN_ROLE_ABOUT_COMMIT,
     "vision": msgs.LOGIN_ROLE_ABOUT_VISION, "fast": msgs.LOGIN_ROLE_ABOUT_FAST,
@@ -115,15 +114,9 @@ _ROLE_ABOUT = {
 _KEY_NAMES = {"c-m": "enter", "c-j": "enter", "c-i": "tab", "c-h": "backspace", "c-?": "backspace"}
 
 
-# ---------------------------------------------------------------------------
-# Keys
-# ---------------------------------------------------------------------------
-
 @dataclass(frozen=True)
 class KeyRow:
-    """A key: what it is for, where the value js uses comes from (`file`
-    for the .env, `environment`, or `missing`), that value, and whether the
-    .env holds one too."""
+    """source is file, environment or missing; in_file is set even when the environment wins."""
 
     name: str
     use: str
@@ -134,10 +127,8 @@ class KeyRow:
 
 def key_rows(file_values: Mapping[str, str], environ: Mapping[str, str],
              keys: Sequence[tuple[str, str]] = install.KEYS) -> list[KeyRow]:
-    """``keys`` in their order, then every other name the .env sets, in the
-    file's order. ``environ`` is the environment js was started with,
-    without what it read from the .env; it wins over the .env, as
-    `dotenv.load` lets it."""
+    """A nonblank environ value wins; pass environ without what dotenv.load copied from this
+    .env."""
     known = dict(keys)
     rows: list[KeyRow] = []
     for name in [*known, *(name for name in file_values if name not in known)]:
@@ -160,14 +151,12 @@ def _read_env(path: Path) -> dict[str, str]:
 
 
 def _key_setting_help(name: str) -> str:
-    """What the Settings tab says of the setting a key feeds, if one does."""
     for entry in entries():
         if entry.spec is not None and name in (entry.spec.env, f"JS_{entry.name}"):
             return entry.help
     return ""
 
 
-# Where a key comes from: its dot, the word and colour a row has for it.
 _KEY_SOURCES = {
     "file": ("good", ON, msgs.LOGIN_KEY_IN_FILE, "quiet"),
     "environment": ("money", ON, msgs.LOGIN_KEY_IN_ENVIRONMENT, "money"),
@@ -176,8 +165,6 @@ _KEY_SOURCES = {
 
 
 class KeysView(ListView):
-    """The keys in ~/.js/etc/auth/.env and the ones js asks for."""
-
     adds = (msgs.LOGIN_ADD_KEY,)
 
     @property
@@ -191,7 +178,6 @@ class KeysView(ListView):
         rows = self.rows
         name_w = min(28, max((len(row.name) for row in rows), default=8))
         source_w = max(get_cwidth(word.text()) for _dot, _mark, word, _style in _KEY_SOURCES.values())
-        # What a key is for gives way to its value on a narrow screen.
         use_w = max(8, min(30, max((get_cwidth(row.use) for row in rows), default=0),
                            room - 2 - name_w - source_w - 6 - 22))
 
@@ -294,15 +280,9 @@ class KeysView(ListView):
         self.app.confirm(msgs.LOGIN_CONFIRM_CLEAR_KEY.text(name=row.name), clear)
 
 
-# ---------------------------------------------------------------------------
-# Roles
-# ---------------------------------------------------------------------------
-
 @dataclass(frozen=True)
 class RoleRow:
-    """A role: its own entry, None when it has none, and the route a run on it
-    takes here, by its own entry or one it borrows (`routing.resolve`), or what
-    is ``wrong`` with that entry."""
+    """here may be borrowed from the main model; wrong says why it cannot route."""
 
     name: str
     use: str
@@ -312,7 +292,6 @@ class RoleRow:
 
 
 def _route(*asks: routing.Ask) -> tuple[routing.ModelRoute, str]:
-    """Where ``asks`` lead, or nowhere and what is wrong with the model they name."""
     try:
         return routing.resolve(asks), ""
     except ValueError as exc:
@@ -328,8 +307,6 @@ def role_rows(settings: dict, asks: Iterable[routing.Ask] = ()) -> list[RoleRow]
 
 
 def role_cell(row: RoleRow) -> Line:
-    """What a role runs on: its main model, its effort and how many fallbacks
-    it has, or what it borrows."""
     if row.own is None:
         if row.here.model:
             return [("quiet", msgs.LOGIN_ROLE_AUTO.text(
@@ -346,8 +323,6 @@ def role_cell(row: RoleRow) -> Line:
 
 
 class RolesView(ListView):
-    """What each role runs on and its effort; DEFAULT first, as js's main model."""
-
     adds = (msgs.LOGIN_NEW_ROLE,)
 
     @property
@@ -439,7 +414,6 @@ class RolesView(ListView):
         return [name + (f" ({effort})" if effort else "") for name, effort in held]
 
     def open(self, role: str) -> None:
-        """Pick the role's main model, then its effort; its fallbacks stay."""
         own = model_roles.own(role, self.app.collected.settings)
         self.pick_model(role, lambda model: self.pick_effort(role, model_roles.with_main(own, model)),
                         own.model if own is not None else None)
@@ -509,8 +483,6 @@ class RolesView(ListView):
 
 
 class FallbacksView(ListView):
-    """A role's fallbacks in order, and what each is here."""
-
     adds = (msgs.LOGIN_ADD_FAMILY, msgs.LOGIN_ADD_MODEL)
 
     def __init__(self, roles: RolesView, role: str) -> None:
@@ -532,7 +504,6 @@ class FallbacksView(ListView):
                 ("label", settings_file.shown(self.app.settings_file))]
 
     def _what(self, entry: str) -> tuple[str, str]:
-        """What ``entry`` is here, and the colour that says whether it runs."""
         model = model_roles.model_of(entry)
         if model is None:
             return msgs.LOGIN_CHOICE_NOTHING.text(), "bad"
@@ -593,7 +564,6 @@ class FallbacksView(ListView):
         return True
 
     def pick_family(self) -> None:
-        """A family out of those the logins' models are of, then its lowest version."""
         newest = model_roles.families(self.app.listed)
         family_w = max(map(get_cwidth, newest), default=0) + 2
         items = [PickItem((family, version), [("value", pad(family, family_w)), ("money", pad(version, 6)), ("quiet", model)],
@@ -614,7 +584,6 @@ class FallbacksView(ListView):
                                  help_text=msgs.LOGIN_VERSION_HELP.text(family=family)))
 
     def put(self, at: int, choice: str) -> None:
-        """``choice`` in place ``at``, or under the last one."""
         rows = self.rows
         if choice == self.entry.model or choice in rows and rows.index(choice) != at:
             self.app.say(msgs.LOGIN_CHOICE_THERE.text(role=self.role, choice=choice), "bad")
@@ -626,12 +595,7 @@ class FallbacksView(ListView):
         self.cursor = max(0, min(cursor, len(rows) - 1))
 
 
-# ---------------------------------------------------------------------------
-# The screen
-# ---------------------------------------------------------------------------
-
 def key_name(press: Any) -> str:
-    """A key press as the views name it: `enter`, `up`, `c-s`, `a`."""
     key = press.key
     name = key.value if isinstance(key, Keys) else str(key)
     if name == Keys.BracketedPaste.value:
@@ -671,19 +635,13 @@ class LoginScreen:
         self.stacks: list[list[View]] = [[self.providers], [self.key_list], [self.role_list], [SettingsView(self)]]
         self.tab = TABS.index(tab) if tab in TABS else 0
 
-    # -- data ---------------------------------------------------------------------
-
     def reload_settings(self) -> None:
-        """Read every settings layer again (a theme change recolours the screen)."""
         self.collected: Collected = collect()
-        # As a run started here would: every layer, the environment and the
-        # command line's --extra.
         self.hidden = paranoid.masks(paranoid.mode())
         self.roles = role_rows(self.collected.settings, self.collected.asks)
         self.pal = palette()
 
     def refresh(self) -> None:
-        """Read the logins, the model cache and the .env again."""
         self.saved = dict(sorted(logins.load_logins().items()))
         self.known = {pid: providers.provider_for_login(pid) for pid in self.saved}
         self.cache = logins.load_model_cache()
@@ -691,8 +649,6 @@ class LoginScreen:
         self.roles = role_rows(self.collected.settings, self.collected.asks)
         self.file_values = _read_env(self.env_file)
         self.keys = key_rows(self.file_values, self.environ)
-
-    # -- views ----------------------------------------------------------------------
 
     def top(self) -> View:
         return self.stacks[self.tab][-1]
@@ -712,8 +668,6 @@ class LoginScreen:
         self.tab = TABS.index(name)
 
     def open_key(self, name: str) -> None:
-        """The Keys tab, on key ``name``; asking for its value when the
-        .env does not have it."""
         self.go_tab("keys")
         self.back_to_root()
         self.key_list.show(name)
@@ -721,7 +675,6 @@ class LoginScreen:
             self.key_list.ask_value(name)
 
     def offer_default(self) -> None:
-        """With a login saved and no main model yet, the picker for one."""
         if model_roles.main_model(self.collected.settings) is None:
             self.go_tab("roles")
             self.back_to_root()
@@ -729,7 +682,6 @@ class LoginScreen:
             self.say(msgs.LOGIN_OFFER_DEFAULT.text())
 
     def land_on(self, pid: str) -> None:
-        """The Providers list, on login ``pid``, with its details open."""
         self.providers.show(pid)
         if self.tab == 0 and len(self.stacks[0]) == 1 and pid in self.saved:
             self.push(ProviderDetail(self, pid))
@@ -759,22 +711,17 @@ class LoginScreen:
         else:
             self.push(ProviderForm(self, Draft.new(pid)))
 
-    # -- what is said ---------------------------------------------------------------
-
     def say(self, text: str, kind: str = "good") -> None:
         self.status = (kind, text)
 
     def confirm(self, question: str, on_yes: Callable[[], None]) -> None:
         self.question = (question, on_yes)
 
-    # -- background work --------------------------------------------------------------
-
     def invalidate(self) -> None:
         if self.app is not None:
             self.app.invalidate()
 
     def call_soon(self, action: Callable[[], None]) -> None:
-        """Run ``action`` on the screen's loop (from a worker thread)."""
         def run() -> None:
             action()
             self.invalidate()
@@ -785,8 +732,7 @@ class LoginScreen:
             run()
 
     def job(self, work: Callable[[], Any], done: Callable[[Any, BaseException | None], None]) -> None:
-        """Run ``work`` in a thread; ``done`` gets its result or its error
-        on the screen's loop. The screen redraws while any job runs."""
+        """done runs on the screen's loop, with the result or the error."""
         self.jobs += 1
 
         def finish(result: Any, error: BaseException | None) -> None:
@@ -809,8 +755,6 @@ class LoginScreen:
             self.invalidate()
             await asyncio.sleep(0.1)
         self.invalidate()
-
-    # -- keys and the mouse -----------------------------------------------------------
 
     def key(self, key: str, data: str = "") -> None:
         if key == "c-c":
@@ -854,8 +798,7 @@ class LoginScreen:
                 click()
 
     def _click(self, x: int, y: int) -> Callable[[], None] | None:
-        """What a click there does: the tabs are on the first line, the
-        view's body under the frame's top, four cells in."""
+        """Tabs are on row 0; body rows start at row 2 and content four cells in."""
         view, line = self.top(), y - 2
         head, total, rows = self.drawn
         if y == 0:
@@ -867,8 +810,6 @@ class LoginScreen:
         else:
             return None
         return None if click is None else lambda: click(x - 4)
-
-    # -- drawing ------------------------------------------------------------------------
 
     def tab_bar(self, room: int) -> Line:
         parts: Line = [("title", " js "), ("label", msgs.LOGIN_SCREEN_TITLE.text()), ("", "   ")]
@@ -910,7 +851,6 @@ class LoginScreen:
         return frame_line(BOTTOM, [], width)
 
     def lines(self, width: int, height: int) -> list[Line]:
-        """The whole screen, ``width`` by ``height`` cells, as lines of parts."""
         width, height = max(width, 40), max(height, 12)
         view = self.top()
         out: list[Line] = [self.tab_bar(width), frame_line(TOP, view.title(), width)]
@@ -941,7 +881,6 @@ class LoginScreen:
             selected = index == body.cursor
             row = rows[index]
             if len(row) == 1 and row[0][0] == "heading":
-                # A section title, ruled to the edge.
                 row = [row[0], ("frame", " " + fade_rule(max(0, room - get_cwidth(row[0][1]) - 3)))]
             line: Line = [("label", POINTER + " ") if selected else ("", "  "), *fit(row, room)]
             if selected:
@@ -976,10 +915,7 @@ class LoginScreen:
         return [THUMB if start <= row < start + size else TRACK for row in range(height)]
 
     def text(self, width: int, height: int) -> str:
-        """`lines` as plain text."""
         return "\n".join("".join(text for _name, text in line).rstrip() for line in self.lines(width, height))
-
-    # -- the application ----------------------------------------------------------------
 
     def style(self, name: str) -> str:
         pal = self.pal
@@ -1029,8 +965,7 @@ class LoginScreen:
 
 
 def _terminal() -> tuple[Any, Any]:
-    """The input and output the screen draws on; (None, None) is the
-    terminal js runs in. Tests put a pipe here."""
+    """None means the real terminal; tests replace this function to draw on a pipe."""
     return None, None
 
 

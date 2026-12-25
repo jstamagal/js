@@ -1,5 +1,3 @@
-"""Concrete transports for Model Context Protocol connections."""
-
 from __future__ import annotations
 
 import asyncio
@@ -32,7 +30,6 @@ def _encoded(message: dict[str, Any]) -> bytes:
 
 
 def _keep_tail(buffer: bytearray, data: bytes) -> None:
-    """Append ``data`` to ``buffer`` and keep only its last _TAIL_BYTES."""
     buffer.extend(data)
     del buffer[:-_TAIL_BYTES]
 
@@ -58,7 +55,6 @@ class StdioTransport:
                  launch: Launch | None = None) -> None:
         self.name = name
         self.protocol_version = LATEST_PROTOCOL_VERSION
-        # The server's process, once it is started.
         self.process: asyncio.subprocess.Process | None = None
         self._command = command
         self._args = tuple(args)
@@ -74,7 +70,6 @@ class StdioTransport:
         self._closed = False
 
     async def start(self) -> asyncio.subprocess.Process:
-        """The server's process, started by the first call."""
         async with self._process_lock:
             if self._closed:
                 raise self._error("is closed")
@@ -114,7 +109,6 @@ class StdioTransport:
             if isinstance(message, dict) and message.get("jsonrpc") == "2.0":
                 return message
             if line.strip():
-                # A banner or log line on stdout: skip it, keep it for errors.
                 _keep_tail(self._stdout_noise, line)
         if self._closed:
             return None
@@ -247,8 +241,7 @@ class StreamableHTTPTransport:
         self._http = httpx2.AsyncClient(
             verify=ssl.create_default_context(), timeout=timeout, follow_redirects=True, max_redirects=10,
             event_hooks={"response": [self._stay_on_origin]},
-            # A kept connection can be closed by the server just as a request
-            # goes out on it, and js never repeats a tools/call.
+            # No keep-alive: the server may close an idle connection as a tools/call goes out.
             limits=httpx2.Limits(max_keepalive_connections=0),
         )
         self._max_response_bytes = max_response_bytes
@@ -391,10 +384,8 @@ class StreamableHTTPTransport:
             await response.aclose()
 
     async def _listen(self) -> None:
-        """Hold the notification stream open. It is optional: a server without
-        one, or a connection that fails, ends this and not the session, and
-        the next send() tries again. A malformed event is a protocol error,
-        and too many in a row fail the connection."""
+        """A failed connection ends this, not the session; send() reopens it unless GET answered
+        405."""
         malformed = 0
         while True:
             resume = ("Last-Event-ID", self._last_event_id) if self._last_event_id else None

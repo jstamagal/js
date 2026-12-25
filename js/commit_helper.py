@@ -1,26 +1,4 @@
-"""Deterministic mechanics for the commit agent — survey + robust partial staging.
-
-The commit agent's flaky parts are all deterministic: surveying repo state (branch,
-porcelain status, staged/unstaged diffs, untracked files, recent log) and
-splitting one file across commits. Both belong in code, not in the model.
-
-Run against the target repo explicitly; the helper never depends on the caller's
-process cwd when ``-C``/``--repo`` is supplied:
-
-    python3 -m js.commit_helper -C /path/to/repo survey
-        One compact snapshot the agent reads once instead of probing: branch,
-        porcelain status, staged and unstaged text diffs with every hunk numbered
-        per file, untracked files, and recent log.
-
-    python3 -m js.commit_helper -C /path/to/repo stage <file> <hunks>
-        Stage exactly the named unstaged hunks of one tracked file — ``1,3`` or
-        ``all`` — via ``git apply --cached --recount``. For an untracked file,
-        only ``stage <file> all`` is valid and does ``git add <file>``.
-
-Built on git plumbing, diff and apply, which has been stable for about 20
-years. Binary diffs, pure renames and mode-only changes have no text hunks; the
-helper says so and the whole file is staged instead.
-"""
+"""Binary, pure-rename and mode-only changes have no text hunks: stage them with `all`."""
 
 from __future__ import annotations
 
@@ -36,8 +14,6 @@ from . import jailed_git, messages as msgs
 
 @dataclass(slots=True)
 class GitCommandError(RuntimeError):
-    """A checked git command failed."""
-
     argv: tuple[str, ...]
     repo: Path
     returncode: int
@@ -63,14 +39,8 @@ def _classify_failure(proc: subprocess.CompletedProcess) -> str:
     return "git-failed"
 
 
-# Every caller here parses git output, so operator config that reshapes it is
-# overridden on the command line, which outranks config files and
-# GIT_CONFIG_PARAMETERS. color.diff/color.status are more specific than
-# color.ui and win over it, so all three are pinned. diff.noprefix,
-# diff.mnemonicPrefix and diff.relative change the `a/` `b/` headers that
-# `git apply` needs; suppressBlankEmpty drops the space on blank context lines.
-# --literal-pathspecs: a path operand is a file name, never a glob or `:(magic)`,
-# so `stage '*.txt' all` cannot stage other files.
+# -c outranks config files; color.diff outranks color.ui. The diff.* ones change the a/ b/ headers
+# and blank context lines `git apply` needs. --literal-pathspecs: `*.txt` is a file name.
 _GIT_OVERRIDES = (
     "-c", "color.ui=false",
     "-c", "color.diff=false",
@@ -144,7 +114,7 @@ def git(
 
 
 def _print(text: str) -> None:
-    """``text`` on a strict UTF-8 stdout: undecodable bytes become U+FFFD."""
+    """git() output can hold surrogates, which a strict UTF-8 stdout refuses to print."""
     print(text.encode("utf-8", "surrogateescape").decode("utf-8", "replace"))
 
 
@@ -158,8 +128,6 @@ def _err(message: msgs.Message, **fields) -> None:
 
 @dataclass(frozen=True, slots=True)
 class StatusRow:
-    """One ``git status`` entry. ``orig`` is the source path of a rename or copy."""
-
     xy: str
     path: str
     orig: str | None = None
@@ -169,20 +137,14 @@ class StatusRow:
 
 
 def _toplevel(repo: str | Path | None = None) -> Path:
-    """The work tree root. Status paths are root-relative, so every git call
-    that takes them back runs from here, whatever directory ``-C`` named."""
+    """Status paths are relative to this root, so git calls that take them run here."""
     # Exactly one trailing LF is git's delimiter; anything else is the name.
     top = git("rev-parse", "--show-toplevel", repo=repo).stdout.removesuffix("\n")
     return Path(top) if top else _repo_path(repo)
 
 
 def _porcelain(repo: str | Path | None = None) -> list[StatusRow]:
-    """Rows from ``git status --porcelain=v1 -z -uall``.
-
-    ``-z`` gives raw, unquoted, root-relative paths and puts a rename's source
-    in its own field; ``-uall`` lists the files inside untracked directories
-    instead of ``newdir/``.
-    """
+    """Raw paths, rename source in its own field (-z); untracked files, not dirs (-uall)."""
     rows: list[StatusRow] = []
     fields = iter(git("status", "--porcelain=v1", "-z", "-uall", repo=repo).stdout.split("\0"))
     for entry in fields:
@@ -193,7 +155,6 @@ def _porcelain(repo: str | Path | None = None) -> list[StatusRow]:
 
 
 def _split_hunks(diff_text: str) -> tuple[str, list[str]]:
-    """Return (file header, [hunk, ...]) for a single-file diff. Hunk = one @@ block."""
     # `^` follows LF only: splitlines() also breaks on CR, U+2028, \x0c and
     # friends inside a changed line, and a fragment starting "@@" would
     # become a fake hunk.
@@ -213,7 +174,6 @@ def _branch_name(repo: str | Path | None = None) -> str:
 
 
 def _tracked_rows(rows: list[StatusRow]) -> list[StatusRow]:
-    """The first row of each path git tracks."""
     tracked: dict[str, StatusRow] = {}
     for row in rows:
         if row.xy != "??":
@@ -365,13 +325,7 @@ def cmd_stage(path: str, spec: str, repo: str | Path | None = None) -> int:
 
 
 def cmd_commit(message_file: str, repo: str | Path | None = None, *, amend: bool = False) -> int:
-    """Commit staged changes with the message read VERBATIM from a file.
-
-    The message never transits a shell. Composed as `git commit -m "..."`
-    through `bash -c`, a message body containing backticks is command
-    substitution — one that described a `yes` bug executed yes(1) and got the
-    box OOM-killed three times. Prose goes in a file; only the path rides argv.
-    """
+    """Message comes from a file: backticks in a double-quoted -m would run as shell commands."""
     repo_path = _repo_path(repo)
     msg_path = Path(message_file).expanduser()
     if not msg_path.is_absolute():
@@ -389,7 +343,7 @@ def cmd_commit(message_file: str, repo: str | Path | None = None, *, amend: bool
     if amend:
         args.append("--amend")
     try:
-        # Not jailed: a commit runs the repository's own hooks and signs with the operator's key.
+        # Not jailed: commit runs the repository's hooks, and signs if git config says so.
         proc = git(*args, repo=repo_path, jailed=False)
     except GitCommandError as exc:
         print(exc, file=sys.stderr)

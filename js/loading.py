@@ -1,6 +1,3 @@
-"""How js starts: the garbage collector out of the way, and what the first
-prompt needs loaded while the operator types it."""
-
 from __future__ import annotations
 
 import contextlib
@@ -15,10 +12,7 @@ _MANY = 10_000
 
 
 def start() -> None:
-    """Hold collections back while js makes what stays for the life of the
-    process: its modules and their classes. Looking through them as they pile
-    up finds next to nothing to free. What is there at `_START_OBJECTS` is left
-    out of every later collection."""
+    """A first collection, due at 200,000 net allocations, freezes what is alive then."""
     thresholds = gc.get_threshold()
 
     def over(_phase: str, _info: dict) -> None:

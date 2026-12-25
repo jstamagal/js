@@ -1,5 +1,3 @@
-"""Presentation-only reasoning output, separate from answers and session storage."""
-
 from __future__ import annotations
 
 from typing import Protocol
@@ -17,8 +15,6 @@ class ReasoningDisplay(Protocol):
 
 
 def grey(text: str) -> str:
-    """Reasoning text, cleaned, in COLOR_REASONING, its marks (`js.copy_rows`)
-    as they go to the screen."""
     code = fset.fg("COLOR_REASONING")
     rendered = "\n".join(f"{code}{line}{fset.RESET}" if line else line for line in text.split("\n"))
     return marked(rendered)
@@ -39,12 +35,7 @@ def whole_thought(text: str) -> str:
 
 
 def settled_rows(line: str, held: int, width: int, *, whole: bool) -> tuple[list[str], int]:
-    """The rows of ``line`` (one line, tabs expanded) from ``held``, 0 or the
-    end of a row already shown, wrapped to ``width``, that more text on the
-    line cannot change, and where the text still to wrap starts; every row
-    when the line has ended (``whole``). The spaces at a break are the
-    break: they end no row and start none. A row after the line's first
-    starts with the mark of its break (`js.copy_rows`)."""
+    """held: where the last shown row ended; without whole, the last row is left out."""
     cuts = cut_points(line[held:], width)
     rows: list[str] = []
     start = held
@@ -59,12 +50,7 @@ def settled_rows(line: str, held: int, width: int, *, whole: bool) -> tuple[list
 
 
 class StderrReasoning:
-    """Reasoning on stderr, for a run without the screen (`js -p --debug`):
-    the heading, the text, and at the end `N tok reasoning` when the provider
-    gave a count. On a terminal
-    the text is word-wrapped to its width in COLOR_REASONING, each row shown
-    once it is full; a stream that is not one gets the plain text as it
-    arrives."""
+    """Stderr reasoning for js -p --debug; word-wraps only when stderr is a terminal."""
 
     def __init__(self, stream) -> None:
         self.stream = stream
@@ -78,14 +64,10 @@ class StderrReasoning:
         self._shown = 0  # how much of it, tabs expanded, is on the stream
 
     def _write_heading(self, heading: str) -> None:
-        """A heading from its format, in COLOR_REASONING around the format's own
-        colours; plain on a stream that is not a terminal."""
         self._emit(fset.tint("COLOR_REASONING", heading) + "\n" if self.tty else fset.plain(heading) + "\n")
 
     def _write(self, text: str) -> None:
-        """Cleaned reasoning text: as it arrives off a terminal; on one,
-        word-wrapped to the window, a row shown once the text after it starts
-        the next row, so nothing more can join it."""
+        """On a terminal a row waits for overflow, a newline or the end of reasoning."""
         if not self.tty:
             self._emit(text)
             return
@@ -97,10 +79,7 @@ class StderrReasoning:
         self._show_rows(whole=False)
 
     def _show_rows(self, *, whole: bool) -> None:
-        """The held line's rows not shown yet, wrapped to the window as it is
-        now; all of them when the line has ended (``whole``), else all but
-        the last, which may grow. What is shown is never wrapped again, so a
-        resize changes only the rows still to come."""
+        """Shown rows keep their breaks after a resize; without whole, the last row waits."""
         rows, self._shown = settled_rows(self._line.expandtabs(TAB), self._shown, terminal_width() - 1, whole=whole)
         if rows:
             self._emit(grey("\n".join(rows) + "\n"))

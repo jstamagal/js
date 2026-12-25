@@ -1,24 +1,4 @@
-"""Move old chats and logs into the archive tree, compressed one file per
-original (`js.archive`), and bring them back. `js rotate` is the command
-(`js.rotate_cli`).
-
-What one rotation takes, for every chat under the project directories
-(`js.session_store.folders`: each directory holding a `session.jsonl`, a
-swarm run's members included) whose newest session file, its subagent runs'
-included, was last modified in AGE: every file of the chat's directory, the
-subagent runs inside it included, except its `images/` (hard links of the
-shared store, compressed already) and files already compressed (`.xz`,
-`.zst`, ...). They land at the same paths under `var/archive/sessions/`. The
-chat's lock files that nothing holds are removed from the lock directory.
-Then every file under `paths.logs_root()`, the logs that belong to no chat,
-whose own modification time falls in AGE. Scheduler output stays live for
-cron append redirection.
-
-Never rotated: a chat modified within `ROTATE_AGE_MIN`, a file any process
-has open, a chat any of whose sessions has a liveness record naming a live
-process (or one that cannot be read), and a chat whose record a writer has
-locked.
-"""
+"""Rotation leaves a chat's images/ live: they are usually hard links into the shared store."""
 
 from __future__ import annotations
 
@@ -42,18 +22,13 @@ from . import (
 
 _UNITS = {"h": 3600, "d": 86400, "w": 7 * 86400}
 _AGE = re.compile(r"\s*([<>])?\s*(\d+(?:\.\d+)?)\s*([hdw])\s*")
-# Files a log directory holds already compressed.
 _COMPRESSED = frozenset({".xz", ".gz", ".zst", ".bz2", ".lz4", ".zip", ".7z", ".tgz"})
-# How much of the selected files a dry run compresses to estimate the result.
 _SAMPLE_FILE_BYTES = 8 << 20
 _SAMPLE_TOTAL_BYTES = 128 << 20
 
 
 @dataclass(frozen=True)
 class Age:
-    """A window of modification times: `older` is "not modified in `seconds`
-    or more", else "modified within the last `seconds`"."""
-
     older: bool
     seconds: float
 
@@ -65,8 +40,7 @@ class Age:
 
 
 def parse_age(text: str) -> Age:
-    """`30d`, `>30d`: not modified in 30 days or more. `<7d`: modified within
-    the last 7 days. Units: h, d, w."""
+    """A bare age means not modified for that long; < means modified within it."""
     match = _AGE.fullmatch(text or "")
     if match is None:
         raise ValueError(msgs.ROTATE_BAD_AGE.said(age=text))
@@ -74,14 +48,8 @@ def parse_age(text: str) -> Age:
     return Age(older=sign != "<", seconds=float(number) * _UNITS[unit])
 
 
-# --- what a rotation takes ---------------------------------------------------
-
-
 @dataclass
 class Plan:
-    """The files one rotation takes: chats, each its record with its files,
-    and logs, and the chats left live because they are in use."""
-
     sessions: dict[Path, list[Path]] = field(default_factory=dict)
     logs: list[Path] = field(default_factory=list)
     in_use: list[Path] = field(default_factory=list)
@@ -91,19 +59,15 @@ class Plan:
 
 
 def _session_files() -> list[Path]:
-    """Records of top-level chats and swarm members with live directories."""
     return sorted(path for folder in session_store.folders() for path in session_store.chats_in(folder)
                   if not path.is_symlink() and path.parent.is_dir())
 
 
 def _records(session: Path) -> list[Path]:
-    """The session records of a chat and its subagent runs, live or rotated."""
     return session_store.with_runs(session_store.chat_of(session))
 
 
 def _files(root: Path, *kept: Path) -> list[Path]:
-    """The files under ``root`` a rotation takes: none under ``kept``, hidden
-    or already compressed, and no links."""
     found = []
     for here, dirs, files in os.walk(root):
         dirs[:] = [name for name in dirs if Path(here, name) not in kept]
@@ -118,9 +82,7 @@ def _files(root: Path, *kept: Path) -> list[Path]:
 
 
 def chat_files(session: Path) -> list[Path]:
-    """The files a rotation of the chat of ``session`` takes: every file in
-    its directory but its images, hidden files and files already compressed.
-    The record comes first: it is archived under its own lock."""
+    """The record comes first: if it cannot be archived, _rotate_session leaves the rest live."""
     chat = session_store.chat_of(session)
     return sorted(_files(chat, chat / paths.IMAGES_DIR), key=lambda path: path != session)
 
@@ -156,7 +118,7 @@ def plan(age: Age, *, floor: float = 0.0) -> Plan:
         else:
             result.sessions[session] = files
     root = paths.logs_root()
-    # Operator bundles and scheduler output written through shell redirection stay.
+    # cron would start an archived log anew, which then conflicts with its archive.
     for log in _files(root, root / "archive", root / "schedule"):
         with contextlib.suppress(OSError):
             if age.selects(log.stat().st_mtime, now, floor) and not _open_elsewhere(log):
@@ -173,10 +135,7 @@ def sizes(files: list[Path]) -> list[tuple[Path, int]]:
 
 
 def estimate(files: list[Path], fmt: str) -> int:
-    """About how many bytes `files` take once compressed in `fmt`: each of
-    the largest compressed from its first 8 MiB, up to 128 MiB in all, the
-    rest at their combined ratio. The whole of a long log compresses better
-    than its start, so this tends to be high."""
+    """Samples the largest files' first 8 MiB until about 128 MiB; the rest use that ratio."""
     sized = sorted(sizes(files), key=lambda item: -item[1])
     sampled_in = sampled_out = 0
     estimated = 0.0
@@ -199,9 +158,6 @@ def estimate(files: list[Path], fmt: str) -> int:
     if rest:
         estimated += rest * (sampled_out / sampled_in if sampled_in else 1.0)
     return int(estimated)
-
-
-# --- doing it ----------------------------------------------------------------
 
 
 @dataclass
@@ -239,8 +195,7 @@ def _archive_one(path: Path, fmt: str, tally: Tally, source=None) -> bool:
 
 
 def _rotate_session(session: Path, fmt: str, tally: Tally) -> None:
-    """Rotate one chat, holding its directory and its subagent runs' alone,
-    and each of their records, from its first file to its last."""
+    """Holds each chat's exclusive lock from its first file to its last."""
     with contextlib.ExitStack() as held:
         try:
             records = _records(session)
@@ -275,12 +230,8 @@ def rotate(age: Age, fmt: str, *, floor: float = 0.0) -> Tally:
     return tally
 
 
-# --- restoring ------------------------------------------------------------------
-
-
 def archived_files(*live_roots: Path) -> list[Path]:
-    """The live path of every file under ``live_roots``, by default the whole
-    archive tree, whose bytes are only in the archive."""
+    """Live paths of archived files that have no live file."""
     return sorted(path for root in live_roots or (paths.sessions_root(), paths.logs_root())
                   for path in archive.archived_under(root) if not path.is_file())
 

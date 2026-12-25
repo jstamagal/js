@@ -1,5 +1,3 @@
-"""Run an ACP prompt through the installed js headless entry point."""
-
 import asyncio
 import functools
 import io
@@ -17,10 +15,8 @@ from typing import Any
 
 from .capped_process import descendants, kill_pids
 
-# The exit code of a run that was interrupted, as a hold does to an idle one.
 INTERRUPTED = 130
 
-# Why a call was not run when the server is gone.
 CLOSED = "Tool approval connection closed"
 
 # What of a call's output the client is shown: its start and, since a command
@@ -29,9 +25,8 @@ OUTPUT_HEAD_CHARS = 2_048
 OUTPUT_TAIL_CHARS = 6_144
 # The same for a client that takes outputs whole.
 WHOLE_CHARS = 512 * 1024
-# A file whose two texts together are longer is shown as changed, with no diff.
+# A finished change with more characters than this, old and new, gets no diff.
 DIFF_MAX_CHARS = 1024 * 1024
-# How often the client is shown what a running command has printed.
 OUTPUT_EVERY_S = 1.0
 
 Emit = Callable[[dict], Awaitable[None]]
@@ -47,12 +42,12 @@ def shown(text: str, whole: bool = False) -> str:
     return f"{text[:head]}\n[{left_out} characters not shown]\n{text[-tail:]}"
 
 
-# Between a command and what the client put beside it in one prompt.
+# The ASCII record separator between a command and the text beside it.
 BESIDE = "\x1e"
 
 
 class TurnError(RuntimeError):
-    """The worker could not complete the turn."""
+    pass
 
 
 class LaterError(Exception):
@@ -60,11 +55,7 @@ class LaterError(Exception):
 
 
 class TurnInput:
-    """What the client says to a turn while it runs. The worker adds a steer
-    to the conversation at its next tool boundary and reports how many it
-    took; ``waiting`` holds the ones no worker has taken. After `hold` the
-    worker starts nothing more until a steer: ``held`` is set once it stands
-    still with a tool or a subagent running, and a turn with neither ends."""
+    """Untaken steers wait here; after a hold the worker starts nothing new until one comes."""
 
     def __init__(self) -> None:
         self.waiting: list[dict] = []
@@ -92,8 +83,7 @@ class TurnInput:
             await _write_input(self._stdin, self._hold_line)
 
     def take_waiting(self) -> tuple[str, list[str], str]:
-        """The steers no worker took, as the text and files of one prompt and
-        what of it was typed. A command is a prompt of its own."""
+        """A slash command starts a prompt of its own, not joined to steers before it."""
         count = next((n for n, steer in enumerate(self.waiting) if n and "/" in (
             steer["steer"].lstrip()[:1], self.waiting[0]["steer"].lstrip()[:1])), len(self.waiting))
         taken, self.waiting = self.waiting[:count], self.waiting[count:]
@@ -102,7 +92,7 @@ class TurnInput:
                 "\n\n".join(steer["typed"] for steer in taken))
 
     async def _attach(self, stdin) -> None:
-        # Steers received during drain join the same backlog.
+        # A steer that arrives while one drains is appended here and written by this loop.
         for steer in self.waiting:
             await _write_input(stdin, _json_line(steer))
         if self._hold_line:
@@ -151,7 +141,6 @@ async def _stop(process, stderr: asyncio.Task) -> None:
 
 
 async def _decide(approve: Approve, call: dict) -> dict:
-    """The answer to a worker that asks whether ``call`` may run."""
     try:
         refusal = await approve(call)
     except LaterError:
@@ -164,7 +153,6 @@ async def _decide(approve: Approve, call: dict) -> dict:
 
 
 async def _while_running(process, step: Awaitable[Any]) -> Any:
-    """What ``step`` comes to, or None when ``process`` ends before it does."""
     task, ended = asyncio.ensure_future(step), asyncio.ensure_future(process.wait())
     try:
         await asyncio.wait({task, ended}, return_when=asyncio.FIRST_COMPLETED)
@@ -303,7 +291,6 @@ class _Client:
         # Clear while held, for the threads that wait to ask again.
         self._going = threading.Event()
         self._going.set()
-        # The subagents a hold paused.
         self._paused: list[Any] = []
         self._lock = threading.Lock()
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -353,8 +340,7 @@ class _Client:
                 stream.emit(kind, **fields)
 
     def _hold(self, tools: int) -> None:
-        """Stand still. A running tool goes on, and the turn waits at the
-        boundary after it (`steer`); with none, the model's reply is cut."""
+        """A running tool finishes; with none, the model's reply is cut short."""
         if not self.held:
             return
         from .toolkit import task_jobs
@@ -384,7 +370,6 @@ class _Client:
             steer["steer"].partition(BESIDE)[0], steer["typed"], self._state.settings)[0] for steer in self.steers)
 
     def subagent_began(self, worker) -> None:
-        """One that starts while the turn is held waits with the others."""
         if self.held and not worker.paused:
             worker.pause(True)
             self._paused.append(worker)
@@ -421,7 +406,8 @@ class _Client:
         cfg, size = getattr(self._context if worker is None else worker.context, "config", None), 0
         if cfg is None:
             return
-        with suppress(Exception):  # a reply is a reply without the size of its model's window
+        # On a failed lookup size stays 0 and the client gets no usage update.
+        with suppress(Exception):
             size = context_window.configured_context_window(
                 cfg, lambda: context_window.resolve_context_window(cfg.model, cfg.provider_id, cfg.provider_base_url))
         session_file = cfg.session_file if worker is None else worker.session_file
@@ -451,9 +437,7 @@ class _Client:
             self._going.wait()
 
     async def expand(self, typed: str, text: str, state, cfg) -> str | None:
-        """The message ``text``, of which the user typed ``typed``, is for the
-        model; None for a command, which has run and whose answer the client
-        has got."""
+        """None for a command: it has run and the client has its answer."""
         from . import acp_commands, session_catalog
 
         self._state = state
@@ -528,7 +512,6 @@ class _Follower:
             self._thread.start()
 
     def _print(self) -> None:
-        """Say what each running command has printed since it was last said."""
         from .toolkit.shell import live_tail
 
         while True:
@@ -580,7 +563,6 @@ class _Follower:
                           model=worker.model, cost=usage.totals(worker.session_file).cost)
 
     def _says(self, kind: str, text: str) -> None:
-        """What a subagent says: the public stream has the main agent's words."""
         from .toolkit.task_jobs import CURRENT_WORKER
 
         if self.server.subagents and text and (worker := CURRENT_WORKER.get()) is not None:

@@ -1,34 +1,4 @@
-"""The observer: when a task worker finishes, js audits its chat.
-
-A worker of an agent `OBSERVER_AGENTS` names (default: do), at any depth,
-that ends with an answer is read once more, in the background, by a turn
-that continues its own last request: the same system prompt, the same tool
-list, its whole chat, and the stock snippet `observer` (a home's
-`etc/snippets/observer.md` replaces it) appended as one user message. On the
-worker's own model and effort, the default, the request is the worker's last
-one plus that message, so its chat is read from the prompt cache.
-`OBSERVER_MODEL` and `OBSERVER_EFFORT` run it on another instead.
-
-The turn runs on a copy of the chat in the scratch directory
-(`session_catalog.open_read_only`): the worker's chat is left byte for byte
-as it was. Every tool but jev is refused for it, as the prompt tells the
-model.
-
-Its answer is saved beside the worker's chat as ``observer-<model>.txt``,
-and its `flag:` line goes on the worker's board to the agent that started
-it, naming the report: `flag: none` as telemetry (`board.OBSERVER_CLEAN`: on
-the board log, never in that agent's context); anything else, and a turn
-that fails, delivered, waking it (`board.OBSERVER`).
-
-An agent that started observed workers does not end before their reports
-are in (`pending`, `wait`): a `-p` run waits for them as it waits for its
-background tasks, a subagent before its last read of its inbox. An
-observer still running when a REPL exits ends with it, and saves no report.
-
-Swarm agents are not observed: they report to no one (their seat has no
-parent), so a finding would wake nobody. The subagents a swarm agent starts
-are task workers, and are.
-"""
+"""Audits a finished task worker's chat in the background; its flag line goes to the board."""
 
 from __future__ import annotations
 
@@ -54,7 +24,6 @@ from . import (
     snippets,
 )
 
-# The one tool the observer's turn may call; every other is refused.
 TOOL = "jev"
 REFUSED = "ERROR: refused: this reply runs jev alone; every other tool is switched off"
 
@@ -64,8 +33,6 @@ _pending: Counter[str] = Counter()
 
 
 def wanted(cfg: Any, agent: str) -> bool:
-    """OBSERVER is on and OBSERVER_AGENTS names ``agent``, a task's agent by
-    its name within `subagents/` (`do`)."""
     store = getattr(cfg, "settings", None) or {}
     if _settings.knob(store, "OBSERVER") is not True:
         return False
@@ -74,14 +41,11 @@ def wanted(cfg: Any, agent: str) -> bool:
 
 
 def report_file(chat: Path, model: str) -> Path:
-    """Where the report of the observer on ``model`` is saved: beside the chat."""
     name = model.rstrip("/").rsplit("/", 1)[-1] or "model"
     return Path(chat) / f"observer-{name}.txt"
 
 
 def _field(report: str, name: str) -> str | None:
-    """What follows ``name:`` on the report's first line that starts with it,
-    bold marks dropped; None when no line does."""
     for line in report.splitlines():
         line = line.replace("**", "").strip()
         if line.lower().startswith(name + ":"):
@@ -90,7 +54,6 @@ def _field(report: str, name: str) -> str | None:
 
 
 def flag_line(report: str) -> str:
-    """The report's `flag:` line; "" when it has none."""
     value = _field(report, "flag")
     return "" if value is None else f"flag: {value}"
 
@@ -100,13 +63,11 @@ def clean(flag: str) -> bool:
 
 
 def pending(owner: str) -> bool:
-    """An observer is still reading a worker of the agent whose task owner is ``owner``."""
     with _lock:
         return _pending[owner] > 0
 
 
 async def wait(owner: str, poll_s: float = 0.1) -> None:
-    """Return once no observer is left for ``owner``."""
     while pending(owner):
         await asyncio.sleep(poll_s)
 

@@ -105,8 +105,6 @@ def _bench_row_line(row: dict, label: str) -> msgs.Said:
     return msgs.BENCH_ROW.said(name=label, tokens=row.get("output_tokens") or "—", tps=tps, ttft=ttft, wall=row.get("wall_s") or 0.0)
 
 
-# --- Selectors -----------------------------------------------------------------
-
 _GLOB = re.compile(r"[*?\[]")
 _PICK = re.compile(r"(\d+)(?:\.\.(\d+))?")
 _DASH_RANGE = re.compile(r"(\d+)-(\d+)")
@@ -121,8 +119,6 @@ class Block:
 
 
 def benchmark_number(bench: P.Benchmark) -> int | None:
-    """The NN a benchmark's file name starts with (`07` of
-    `07-tiny-planetarium-benchmark`), None for a file without one."""
     match = _NUMBERED.match(bench.name)
     return int(match[1]) if match else None
 
@@ -146,7 +142,6 @@ def _agent_benchmarks(agent: str) -> list[P.Benchmark]:
 
 
 def _matching_agents(pattern: str) -> list[str]:
-    """Every agent id `pattern` matches, part by part between the `/`s."""
     parts = pattern.split(paths.AGENT_SEP)
     return [name for name in paths.agent_names()
             if len(names := name.split(paths.AGENT_SEP)) == len(parts)
@@ -176,9 +171,6 @@ def _picked(item: str, agent: str, benchmarks: list[P.Benchmark],
 
 
 def select(selectors: Iterable[str]) -> list[Block]:
-    """The benchmarks `selectors` name, in the order they name them. An item
-    after one of the same agent joins its block. ValueError for an item that
-    names nothing to run (see the module docstring for the grammar)."""
     blocks: list[Block] = []
     for selector in selectors:
         for raw in selector.split(","):
@@ -211,11 +203,8 @@ def select(selectors: Iterable[str]) -> list[Block]:
 
 
 def selected_agents(selectors: Iterable[str]) -> list[str]:
-    """Each agent `selectors` run, once, in the order they first run it."""
     return list(dict.fromkeys(block.agent for block in select(selectors)))
 
-
-# --- Running -------------------------------------------------------------------
 
 def run_bench_mode(args: argparse.Namespace, sources: InvocationSources) -> int:
     """`js --bench SELECTOR`. It runs the agents it names, so --agent,
@@ -227,8 +216,6 @@ def run_bench_mode(args: argparse.Namespace, sources: InvocationSources) -> int:
 
 
 def run_agent_bench(selectors: str | Sequence[str], args: argparse.Namespace, sources: InvocationSources) -> int:
-    """Benchmark `selectors` with the model, reasoning, output cap, quiet and
-    stats flags of the command line."""
     with output.unbroken_stdio():
         return run_bench(selectors, model=args.model, reasoning=args.reasoning,
                          maxout=args.max_out, quiet=args.quiet, sources=sources,
@@ -237,7 +224,6 @@ def run_agent_bench(selectors: str | Sequence[str], args: argparse.Namespace, so
 
 
 def _enter(directory: Path, cfg: Config) -> Path:
-    """Make ``directory``, or `-2`, `-3` beside one that is there, and work in it."""
     candidate, n = directory, 1
     active = jail.active()
     while True:
@@ -258,13 +244,10 @@ def _run_dir_name(agent_id: str, model: str) -> str:
 
 
 def _has_record(session_file: Path | None) -> bool:
-    """Whether an earlier run left `session_file` with anything in it."""
     return session_file is not None and session_file.is_file() and session_file.stat().st_size > 0
 
 
 def _recorded_cwd(session_file: Path) -> Path | None:
-    """The directory a saved bench chat worked in: its last workspace mark's,
-    else its start record's."""
     mark = memory.last_workspace(session_file) or {}
     cwd = mark.get("cwd") or session_store.started_in(session_file)
     return Path(cwd) if cwd else None
@@ -275,22 +258,7 @@ def run_bench(selectors: str | Sequence[str], *, model: str | None, reasoning: s
               stats_json: str | None, stats_csv: str | None,
               save_session: bool = True, prepared: Config | None = None,
               session: str | None = None) -> int:
-    """Run the NN-benchmark.md turns `selectors` name (module docstring), each
-    on a clean slate (fresh context), measuring TTFT / tok-s / turn time. The
-    persona (NN-prompt.md + agent.yaml) is rebuilt into each benchmark's
-    head; benchmarks never see each other. An agent's setup exchange and each
-    benchmark are saved as chats of their own by default, in the run's
-    directory, kind `bench`, filed in the start directory's project: each
-    one's session is in its directory.
-    `session` names an earlier run to finish.
-
-    `BENCH_FRESH_DIR run` works in a new directory under the run's directory,
-    `benchmark` gives every benchmark a new directory of its own inside that
-    one; the system prompt is expanded in each new directory. The run's directory
-    stays the jail under `-C`, so what it holds is shared by all of them.
-
-    `prepared` is the config of a REPL window's agent: that agent's
-    benchmarks from its own directories, `selectors` its id."""
+    """Runs selected benchmarks, each in its own chat; `session` names an earlier run to finish."""
     selectors = [selectors] if isinstance(selectors, str) else list(selectors)
     start = Path.cwd()
     try:
@@ -318,8 +286,6 @@ def run_bench(selectors: str | Sequence[str], *, model: str | None, reasoning: s
 
 
 def _member_names(plan: list[Block]) -> list[tuple[str, list[str]]]:
-    """Each block's setup chat name and its benchmarks' chat names: the
-    agent's slug and the file stem, `-2`, `-3` for one named again."""
     seen: dict[str, int] = {}
 
     def name(base: str) -> str:
@@ -353,15 +319,12 @@ class _Run:
         self.setups: list[dict] = []
         self.ran: Config | None = None  # what the first block runs on
         self.interrupted = False
-        # Whether a benchmark of the plan did not finish ok: the run has more to do.
         self.unfinished = False
 
     def member_file(self, member: str) -> Path | None:
-        """Where the run keeps chat `member`, None before it has a directory."""
         return None if self.directory is None else self.directory / member / session_store.SESSION_FILE
 
     def claim_member(self, member: str) -> Path:
-        """Chat `member`'s session file, the run's directory claimed first."""
         if self.directory is None:
             self.directory = session_store.claim_dir(self.sessions, "bench")
         return session_store.named(self.directory, member)
@@ -424,8 +387,6 @@ class _Run:
         return [*words, "--session", self.directory.name]
 
     def _block(self, block: Block, setup_member: str, bench_members: list[str]) -> int | None:
-        """Run one agent's setup and benchmarks. An exit code when the run
-        stops here: the agent does not settle, or its setup fails."""
         agent_id, prepared, quiet = block.agent, self.prepared, self.quiet
         save_session = self.save_session
         os.chdir(self.start)
@@ -491,7 +452,6 @@ class _Run:
                                                              agent=agent_id, model=cfg.model,
                                                              provider=cfg.provider_id, mode="bench",
                                                              command=start.get("command"))
-                # What an earlier run saved of this chat's conversation.
                 self.history = memory.load_replay_messages(self.earlier) if self.earlier is not None else []
 
             def record_workspace(self) -> None:
@@ -513,7 +473,6 @@ class _Run:
                 return spec
 
             def system(self) -> str:
-                """The system prompt the chat was saved with, else one expanded now."""
                 recorded = memory.load_system_prompt(self.earlier) if self.earlier is not None else None
                 return recorded if recorded is not None else self.expand().system
 
@@ -542,7 +501,6 @@ class _Run:
             return options
 
         def muted():
-            """-q shows nothing of a turn; without it the turn is on the terminal."""
             return contextlib.redirect_stdout(io.StringIO()) if quiet else contextlib.nullcontext()
 
         # A benchmark no earlier run saved a message of starts from the setup.
@@ -598,8 +556,8 @@ class _Run:
                 msgs.warn(msgs.BENCH_SKIPPED, name=self.label(agent_id, bench.name), session=earlier.get("session"))
                 continue
             label = self.label(agent_id, bench.name, resumed=resumed)
-            # max_tokens: --max-out, or the open chat's cap, wins; else per-benchmark frontmatter (already
-            # -1 -> None=uncapped); else the agent default from agent.yaml.
+            # --max-out or the open chat's cap, then the benchmark's max_tokens (-1: uncapped), then
+            # agent.yaml.
             eff_max = (maxout if maxout is not None
                        else bench.max_tokens if bench.max_tokens_set else agent_default_max)
             prompt_text = (earlier or {}).get("prompt") or bench.prompt
@@ -613,7 +571,6 @@ class _Run:
             row = None
             try:
                 if resumed:
-                    # It works on in the directory its chat worked in.
                     recorded = _recorded_cwd(earlier_file)
                     if recorded is not None:
                         os.chdir(recorded)
@@ -684,8 +641,6 @@ class _Run:
         return None
 
     def _starts_over(self, member: str) -> bool:
-        """Whether benchmark chat `member` starts from the setup: no earlier
-        run of this run saved a message of it."""
         file = self.member_file(member)
         return not _has_record(file) or not memory.load_replay_messages(file)
 

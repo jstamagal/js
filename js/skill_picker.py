@@ -1,11 +1,4 @@
-"""The skill picker: `/skill` in the REPL.
-
-`SkillPicker` is the state and the keys; `application()` puts it on the
-screen with prompt_toolkit, as the session picker does. It lists every
-discovered skill with its source and description, each switched on or off.
-Enter returns the names switched off, the value of the SKILLS_DISABLED
-setting; closing returns None.
-"""
+"""Enter returns the switched-off skill names (SKILLS_DISABLED); closing returns None."""
 
 from __future__ import annotations
 
@@ -41,7 +34,6 @@ CLOSED = picker.CLOSED
 
 
 def _style() -> Style:
-    """The picker in /fset's colours."""
     c = {role: fset.hex_for(role) or "" for role in ("COLOR_ACCENT", "COLOR_OK", "COLOR_DIM")}
     return Style.from_dict(
         {
@@ -75,10 +67,7 @@ class SkillPicker:
         self.shown: list[SkillMetadata] = list(self.skills)
         self.cursor = 0
 
-    # -- state -------------------------------------------------------------------
-
     def refresh(self) -> None:
-        """Filter the list by the query: every word in the name, source or description."""
         terms = [term.casefold() for term in self.query_text.split()]
         self.shown = [
             skill for skill in self.skills
@@ -99,16 +88,10 @@ class SkillPicker:
             self.off ^= {skill.name.casefold()}
 
     def disabled(self) -> tuple[str, ...]:
-        """The SKILLS_DISABLED value: the listed skills switched off, by name,
-        then the names the list does not hold."""
         listed = tuple(skill.name for skill in self.skills if skill.name.casefold() in self.off)
         return listed + self._unlisted
 
-    # -- keys --------------------------------------------------------------------
-
     def press(self, key: str) -> tuple[str, ...] | object | None:
-        """Apply one key. A tuple (the chosen SKILLS_DISABLED) or CLOSED ends
-        the picker; None keeps it open."""
         action = keys.action_for(self.keymaps[self.screen], key)
         if self.screen == "search":
             return picker.search_key(self, key)
@@ -131,8 +114,6 @@ class SkillPicker:
             return CLOSED
         return None
 
-    # -- view --------------------------------------------------------------------
-
     def title(self) -> StyleAndTextTuples:
         on = sum(1 for skill in self.skills if skill.name.casefold() not in self.off)
         text = msgs.SKILLS_TITLE.words(on=on, total=len(self.skills))
@@ -149,7 +130,6 @@ class SkillPicker:
         return 1 if self.screen == "search" or self.query_text else 0
 
     def body(self) -> tuple[StyleAndTextTuples, int]:
-        """The body's fragments and the line the cursor is on."""
         if not self.shown:
             return [("class:columns", f"  {msgs.SKILLS_NONE.words()}")], 0
         source_width = max(len(skill.source) for skill in self.shown)
@@ -174,7 +154,5 @@ class SkillPicker:
 
 
 def pick_skills(cwd: str | Path, disabled: Iterable[str] = ()) -> tuple[str, ...] | None:
-    """Run the picker over every skill discovered from ``cwd`` and return the
-    new SKILLS_DISABLED value, or None when closed."""
     return picker.run_modal(SkillPicker(skills.discover_skills(Path(cwd)).skills, disabled).application(
         input=create_input(sys.__stdin__), output=create_output(sys.__stdout__)))

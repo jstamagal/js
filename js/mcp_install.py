@@ -1,12 +1,4 @@
-"""Add an MCP server to the home settings file, for install hooks.
-
-    python -m js.mcp_install NAME '{"command": "/path/to/server", "load": "lazy"}'
-
-A tool's install hook (defaults/etc/tools/*/NAME.sh, run by install.sh) uses this
-to register the server it brought. A server already set under that name is
-left as it is, so a rerun or the operator's own entry is never overwritten.
-The entry is checked the way a start checks MCP_SERVERS before it is written.
-"""
+"""For install hooks: python -m js.mcp_install NAME JSON; a name already set is left alone."""
 
 from __future__ import annotations
 
@@ -18,8 +10,6 @@ from . import mcp_config, paths, settings as _s, settings_file
 
 
 def add_server(path: Path, name: str, server: dict) -> bool:
-    """Add ``server`` as MCP_SERVERS[``name``] in the settings file at
-    ``path``. Whether it was added: False when ``name`` is already there."""
     spec = _s.SPEC_BY_KEY["MCP_SERVERS"]
     current = settings_file.read(path).settings.get(spec.key) or {}
     if name in current:

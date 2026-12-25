@@ -55,9 +55,6 @@ _TURN_ROWS = tuple(row for row in turn_settings.TURN_SETTINGS if row.key in KEYS
 
 
 def parse(text: str) -> dict[str, Any]:
-    """``NAME=value`` entries split by ',' as setting values, each checked as
-    `set` checks it. A name matches in any case. Raises ValueError naming
-    the first bad entry."""
     values: dict[str, Any] = {}
     # A ',' inside a JSON list or string stays, so a `DRY_SEQUENCE_BREAKERS` list is one entry.
     for entry in split_entries(text or ""):
@@ -76,12 +73,10 @@ def parse(text: str) -> dict[str, Any]:
 
 
 def render(values: dict[str, Any] | None) -> str:
-    """``values`` as `parse` reads them."""
     return ", ".join(f"{key}={setting_values.config_value_text(value)}" for key, value in (values or {}).items())
 
 
 def checked(values: Any) -> dict[str, Any]:
-    """The entries of a stored table `parse` would accept, as values."""
     if not isinstance(values, dict):
         return {}
     out: dict[str, Any] = {}
@@ -94,16 +89,10 @@ def checked(values: Any) -> dict[str, Any]:
 
 
 def session_values(settings: dict) -> dict[str, Any]:
-    """The `KEYS` values ``settings`` holds."""
     return {key: settings[key] for key in KEYS if settings.get(key) is not None}
 
 
 def login_for(provider_id: str | None, base_url: str | None) -> Any:
-    """The saved login a route to ``provider_id`` at ``base_url`` uses, or
-    None. The URL decides first: a saved login with that base URL, the
-    provider's own when several match. With no match, the provider's own
-    login only when it names no URL of its own."""
-
     own = logins.get_login(provider_id) if provider_id else None
     if not base_url:
         return own
@@ -117,7 +106,6 @@ def login_for(provider_id: str | None, base_url: str | None) -> Any:
     return None
 
 
-# The layers `resolve` merges, lowest first.
 LAYERS: tuple[str, ...] = ("agent default", "jsrc", "server", "model", "role", "agent", "chat", "asked", "env",
                            "flag", "resume", "set")
 # The layers `/save server` writes: the rest belong to this run, the agent or
@@ -135,8 +123,6 @@ def env_layer(env: Any) -> dict[str, Any]:
 
 
 def flag_layer(extras: tuple[str, ...]) -> dict[str, Any]:
-    """The `KEYS` values the --extra arguments (and the flags turned into
-    them) set; a later argument wins."""
     out: dict[str, Any] = {}
     for arg in extras:
         try:
@@ -149,7 +135,6 @@ def flag_layer(extras: tuple[str, ...]) -> dict[str, Any]:
 
 
 def agent_layers(prompt_spec: Any) -> tuple[dict[str, Any], dict[str, Any]]:
-    """The agent default and agent layers of an agent's agent.yaml."""
     if prompt_spec is None:
         return {}, {}
     default: dict[str, Any] = {}
@@ -165,9 +150,6 @@ def agent_layers(prompt_spec: Any) -> tuple[dict[str, Any], dict[str, Any]]:
 
 
 def resolve(layers: dict[str, Any]) -> tuple[dict[str, Any], dict[str, str]]:
-    """Merge ``layers`` (name -> the `KEYS` values that layer sets) in `LAYERS`
-    order. Returns each key's value and the layer it came from; a key no layer
-    sets is in neither. Pure: the same layers give the same answer."""
     values: dict[str, Any] = {}
     sources: dict[str, str] = {}
     for name in LAYERS:
@@ -181,13 +163,10 @@ def resolve(layers: dict[str, Any]) -> tuple[dict[str, Any], dict[str, str]]:
 
 
 def _layer(cfg: Any, name: str) -> dict[str, Any]:
-    """The layer ``name`` that ``cfg`` keeps itself."""
     return getattr(cfg, "layer_" + name.replace(" ", "_"), None) or {}
 
 
 def layers_of(cfg: Any) -> dict[str, Any]:
-    """Every layer for ``cfg``'s route and model: its own, and the server and
-    model layers of the login it routes to."""
     login = login_for(getattr(cfg, "provider_id", None), getattr(cfg, "provider_base_url", None))
     of_login = {
         "server": (login.defaults if login else None) or {},
@@ -197,13 +176,8 @@ def layers_of(cfg: Any) -> dict[str, Any]:
 
 
 def with_agent(cfg: Any, prompt_spec: Any, *, reasoning: bool = True, inherit: bool = False) -> Any:
-    """``cfg`` with the agent default and agent layers of ``prompt_spec``.
-    ``reasoning`` False leaves agent.yaml's reasoning out (a run that keeps
-    its pinned or resumed effort). ``inherit`` keeps ``cfg``'s own agent
-    layers for the keys ``prompt_spec`` does not set (a subagent of an agent).
-    Either way the agent layer sits below env, flag and /set in `LAYERS`;
-    a subagent whose agent.yaml names its effort has EFFORT taken out of
-    those layers by its start (`toolkit.subagents`), so its own wins."""
+    """A subagent's start takes EFFORT out of these layers (toolkit.subagents), so its own
+    agent.yaml wins."""
     default, agent = agent_layers(prompt_spec)
     if not reasoning:
         agent.pop("EFFORT", None)
@@ -214,9 +188,7 @@ def with_agent(cfg: Any, prompt_spec: Any, *, reasoning: bool = True, inherit: b
 
 
 def with_own_effort(cfg: Any) -> Any:
-    """``cfg`` with EFFORT taken out of the layers above the agent's and the
-    asked role's, for a run whose agent or role names its effort against what
-    the operator set for the chat that starts it."""
+    """Drops the operator's EFFORT, so the agent's or the asked role's applies."""
     if getattr(cfg, "layer_jsrc", None) is None:
         return cfg
     return cfg.changed(**{f"layer_{name}": {k: v for k, v in _layer(cfg, name).items() if k != "EFFORT"}
@@ -270,13 +242,10 @@ def for_turn(cfg: Any) -> Any:
 
 
 def sampling(cfg: Any) -> Sampling:
-    """The sampling a model call of ``cfg`` sends: its sampling settings
-    resolved over every layer. The one place js assembles sampling."""
     return Sampling.from_settings(resolve(layers_of(cfg))[0])
 
 
 def sources_of(cfg: Any) -> dict[str, str]:
-    """The layer each `KEYS` value of ``cfg`` comes from."""
     return resolve(layers_of(cfg))[1]
 
 

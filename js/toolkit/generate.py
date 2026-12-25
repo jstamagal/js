@@ -1,8 +1,4 @@
-"""The generate tool: images, video, speech, transcripts, music and sound
-effects through `js generate`'s own pipeline (`js.generate_cli`). Each
-parameter is one `js generate` option; a call is that command line, parsed
-and run as the command runs it, prompt writers (the agents under
-`media/`) included."""
+"""Each parameter is a `js generate` option; calls go through the same parser and run."""
 
 from __future__ import annotations
 
@@ -16,13 +12,6 @@ from .core import Tool, ToolContext
 from .descriptions import load_description, load_parameter_description
 from .presentation import Presentation
 
-# Each parameter: the `js generate` option it is, its JSON type, and how its
-# value goes on the command line: `text` as given, `texts` the option once
-# per item, `switch` the bare option
-# when true, `flag` the option or its --no- form, `file`/`files` a local
-# path resolved against the call's directory (a URL as given), `output` the
-# same for a written path, `keyframes` SEC=FILE with FILE resolved, `json`
-# one KEY=JSON per key, `writer` a name under media/.
 PARAMETERS: dict[str, tuple[str, str, str]] = {
     "prompt": ("--prompt", "string", "text"),
     "model": ("--model", "string", "text"),
@@ -85,9 +74,7 @@ def _local(value: str, context: ToolContext, *, write: bool = False) -> str:
 
 
 def argv(args: dict[str, Any], context: ToolContext) -> list[str]:
-    """The `js generate` command line a call's ``args`` are: `--OPERATION`,
-    then each option given, each value attached (`--prompt=TEXT`) so none
-    reads as an option."""
+    """Values attach with = so a value that starts with a dash is not an option."""
     line = [f"--{args['operation']}"] if args.get("operation") else []
     for name, (flag, _type, how) in PARAMETERS.items():
         value = args.get(name)
@@ -136,9 +123,6 @@ def _parser() -> tuple[Any, dict[str, set[str]]]:
 
 
 def _report(done: Any) -> str:
-    """The call's result as `js generate` reports it: the preview of a dry
-    run, the job id of a submit, the text of a transcript or voice list, or
-    each file written; then the cost the provider reported."""
     from .. import generate_cli
 
     if done.preview is not None:

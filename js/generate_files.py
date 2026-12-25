@@ -1,4 +1,3 @@
-"""Local media: the files a request sends, and the artifacts written."""
 from __future__ import annotations
 
 import base64
@@ -34,7 +33,6 @@ class Asset:
         return name, jail.named(Path(self.source)).read_bytes(), mime
 
     def wire(self, client):
-        """This file as a JSON field: its URL, or its bytes in a data: URL."""
         if self.remote:
             return self.source
         _, data, mime = self.upload(client)
@@ -50,7 +48,6 @@ class InlineImage(Asset):
 
 
 def fill(value, leaf):
-    """``value``, a request's fields, with ``leaf(asset)`` for each `Asset` in it."""
     if isinstance(value, Asset):
         return leaf(value)
     if isinstance(value, dict):

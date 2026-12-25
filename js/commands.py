@@ -37,7 +37,6 @@ START_A_RUN = frozenset({"expand"})
 
 
 def named(argv: list[str]) -> str | None:
-    """The command `argv` runs: its first word when that names one."""
     return argv[0] if argv and argv[0] in COMMANDS else None
 
 

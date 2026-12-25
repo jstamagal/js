@@ -103,7 +103,6 @@ def _cmd_exec(arg: str, state: ReplState | None, cfg: Config) -> Outcome:
         stdin_text = hookexec.event_json(call)
 
     def run(stop: threading.Event | None = None) -> hookexec.ExecOutcome | OSError:
-        """How the command ended, or what kept it from starting or stopped it."""
         try:
             return hookexec.run(
                 command,
@@ -158,7 +157,6 @@ def _exec_ended(command: str, timeout: int, call: events.HandlerCall | None, sta
             if note is not None and state is not None:
                 state.pending_notes.append(note)
             if call is None:
-                # Typed at the prompt: show what the model will read.
                 if note is None:
                     msgs.say(msgs.EXEC_NO_OUTPUT)
                 else:

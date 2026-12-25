@@ -1,23 +1,4 @@
-"""git's hooks for a worker's board: ``python -m js.board_hook ref|push|own``.
-
-`js.board.git_env` puts these in a worker's environment as hooks from config,
-so every git a worker runs, however it runs it, reports to the worker's board:
-
-- ``ref`` (reference-transaction, committed): each branch git moved, made or
-  deleted, with the git command that did it (a commit, merge, rebase, reset),
-  and each remote-tracking ref a push updated;
-- ``push URL`` (pre-push, for a push to a URL that names no remote, which
-  updates no remote-tracking ref): what it is pushing;
-- ``own`` (post-checkout of a new working tree: a `git worktree add` or a
-  `git clone`): the working tree is the worker's own folder from now on, a
-  line in its writes log (`js.board_watch`).
-
-A push is handed to the agent the worker reports to; the rest is for the
-board alone.
-
-The standard library alone, and it never fails git: whatever goes wrong, it
-exits 0.
-"""
+"""Git hooks for a worker's board; git_env's shell line hides a failure from git."""
 
 from __future__ import annotations
 
@@ -29,17 +10,13 @@ from pathlib import Path
 from .swarm import Room
 
 ZERO = "0" * 40
-# The log of the changes a worker's programs make, in its seat's directory
-# (`js.board_watch`), and the line that names a working tree it added.
+# Writes log in a seat's directory; OWN marks a working tree the worker added.
 WRITES = "writes"
 OWN = "own"
-# git's options that take the next word as their value.
 _VALUED = frozenset({"-c", "-C", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--config-env"})
 
 
 def git_command(pid: int) -> str:
-    """The subcommand of the nearest git process above ``pid`` (`commit`,
-    `push`), "" when there is none."""
     for _ in range(6):
         try:
             argv = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
@@ -70,7 +47,6 @@ def _subject(sha: str) -> str:
 
 
 def shown(path: str, home: str) -> str:
-    """``path`` as the board names it: under ``home`` as `~/…`."""
     return "~" + path[len(home):] if path == home or path.startswith(home + "/") else path
 
 
@@ -79,7 +55,6 @@ def _where() -> str:
 
 
 def ref_lines(lines: list[str], command: str) -> list[str]:
-    """What a committed reference transaction says for the board."""
     said = []
     for line in lines:
         parts = line.split()
@@ -90,7 +65,6 @@ def ref_lines(lines: list[str], command: str) -> list[str]:
             if command == "push" and new != ZERO:
                 said.append(f"pushed {new[:8]} to {ref.removeprefix('refs/remotes/')} in {_where()}")
             continue
-        # `git worktree add` resets the branch it checks out to where it already is: no move.
         if not ref.startswith("refs/heads/") or old == new:
             continue
         branch = ref.removeprefix("refs/heads/")
@@ -116,7 +90,6 @@ def main(argv: list[str]) -> int:
     try:
         root, seat, to = os.environ["JS_BOARD"], os.environ["JS_BOARD_SEAT"], os.environ["JS_BOARD_TO"]
         if argv[:1] == [OWN]:
-            # git runs post-checkout at the top of the new working tree.
             log = Path(root) / seat / WRITES
             if log.is_file():
                 with open(log, "a", encoding="utf-8") as f:

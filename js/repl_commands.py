@@ -233,7 +233,6 @@ def _help_set(name: str) -> str | None:
 
 
 def _help_fset(name: str) -> str | None:
-    """`/help fset NAME`: the /fset entry's help text, from `defaults/etc/help/fset.txt`."""
     if not name:
         return msgs.USAGE.said(usage="/help fset NAME")
     key = _fset.name_for(name) or name.upper()
@@ -245,7 +244,6 @@ def _help_fset(name: str) -> str | None:
 
 
 def _help_on() -> None:
-    """`/help on`: the command's help text, and what `on ^EVENT` keeps back."""
     command, printed = COMMANDS["on"], msgs.ON_KEEPS_BACK
     _say_help(f"/{command.usage}", command.doc.words(), None, [
         *(line for said in (msgs.HELP_ON_PATTERN, msgs.HELP_ON_BLOCK, msgs.HELP_ON)
@@ -280,8 +278,7 @@ def _cmd_help(arg: str, state: ReplState, cfg: Config) -> str | None:
                                               ("exit", msgs.HELP_EXIT.said())]))
     sections = [(heading, rows) for heading, rows in sections if rows]
     columns = max(9, text_layout.terminal_width() - 1)
-    # Two columns, two spaces apart: the row's own one and one more here, so
-    # the longest usage does not run into its text.
+    # Usage column: the longest usage, capped at half the width less 4.
     width = min(max(text_layout.cells(usage) for _heading, rows in sections for usage, _doc in rows),
                 (columns - 4) // 2)
     for number, (heading, rows) in enumerate(sections):
@@ -298,8 +295,6 @@ def _cmd_help(arg: str, state: ReplState, cfg: Config) -> str | None:
 
 
 def standalone(line: str) -> Command | None:
-    """The command ``line`` runs when it stands alone (`Command.stands_alone`);
-    None for any other line."""
     parsed = jsrc_line.split_command(line)
     command = COMMANDS.get(parsed[0]) if parsed is not None else None
     return command if command is not None and command.stands_alone else None
@@ -317,7 +312,6 @@ def waits_for_turn(command: Command, arg: str) -> bool:
 
 
 async def finished(outcome: Outcome) -> str | None:
-    """What a command returned, its slow part waited for."""
     return await outcome if inspect.iscoroutine(outcome) else outcome
 
 
@@ -397,11 +391,7 @@ def run_command(line: str, state: ReplState, cfg: Config, depth: int = 0, *,
 
 
 def _run_script_line(line: str, state: ReplState, cfg: Config) -> Outcome:
-    """One line from a file of commands, its $NAMEs expanded once: an
-    unknown verb is an error. In the startup run of the jsrc files a
-    setting's short name is that setting, as config load read it: `model X`
-    is `set MODEL X`, not the /model command, except `model list` and
-    `model refresh`, which are."""
+    """At jsrc startup, `model X` sets MODEL, except `model list` and `model refresh`."""
     line = setcmd.expand_line(line, state.settings)
     parsed = jsrc_line.split_command(line)
     if (state.rc_replay and parsed is not None and settings.alias_spec(parsed[0]) is not None
@@ -447,8 +437,8 @@ _COMMAND_WORD = re.compile(r"/[A-Za-z][A-Za-z0-9_-]*")
 
 
 def is_unknown_command(line: str) -> bool:
-    """`line` names a command that is not in the table, not an alias and not
-    a markdown command."""
+    """Checks only the word's shape and markdown commands; callers check the table and aliases
+    first."""
     word = line.split(maxsplit=1)[0]
     return (_COMMAND_WORD.fullmatch(word) is not None
             and prompt_commands.expand(line, prompt_commands.discover(Path.cwd())) is None)

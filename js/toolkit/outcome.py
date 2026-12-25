@@ -37,21 +37,17 @@ OK = "ok"
 NO = "no"
 ERROR = "error"
 
-# The last line of a finished shell command's result: its exit and how long it ran.
 SHELL_EXIT = re.compile(r"\[exit (-?\d+), \d+(?:\.\d+)?s\]\n?\Z")
-# How the result of a shell job stopped with action="kill" opens.
 KILLED = "killed handle "
 
 
 @dataclass(frozen=True)
 class Outcome:
-    state: str          # OK, NO or ERROR
-    words: str = ""     # for NO: what the exit means ("no match")
+    state: str
+    words: str = ""
 
 
 def shell_exit(text: str) -> tuple[int, str] | None:
-    """A finished shell result's exit and the text before its exit line; None
-    for text that does not end with one."""
     found = SHELL_EXIT.match(text, text.rfind("\n", 0, max(0, len(text) - 1)) + 1)
     if found is None:
         return None
@@ -59,17 +55,12 @@ def shell_exit(text: str) -> tuple[int, str] | None:
 
 
 def _answer_table() -> Any:
-    """SHELL_ANSWER_EXITS as it is set now."""
     from .. import settings as _settings, turn_settings
 
     return turn_settings.answer_exits(_settings.live_value("SHELL_ANSWER_EXITS"))
 
 
 def of_text(text: str, is_error: bool, *, command: bool, script: str = "", answers: Any = None) -> Outcome:
-    """The outcome of a result whose text is ``text``; ``is_error`` is whether
-    the result says it is an error, ``command`` whether the tool's result is
-    a command's, ``script`` the command the call ran and ``answers``
-    SHELL_ANSWER_EXITS (default: as it is set now)."""
     if is_error:
         return Outcome(ERROR)
     shell = shell_exit(text) if command else None
@@ -88,19 +79,13 @@ def of_text(text: str, is_error: bool, *, command: bool, script: str = "", answe
 _ASSIGNMENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 
 
-# Commands that run the command after them and pass its exit on, and their
-# options that take a value.
 _WRAPPERS = {"env": {"-u", "--unset", "-C", "--chdir"}, "nice": {"-n", "--adjustment"},
              "nohup": set(), "time": set(), "exec": {"-a"}, "stdbuf": {"-i", "-o", "-e"},
              "timeout": {"-s", "--signal", "-k", "--kill-after"}}
-# Options of a program that take the next word as their value, skipped when
-# finding the program's subcommand (`git -C DIR grep`).
 _SUBCOMMAND_VALUE_OPTIONS = frozenset({"-C", "-c", "--git-dir", "--work-tree", "--namespace"})
 
 
-# A conservative lexer for simple command lists. Operators are separate
-# tokens only outside quotes and escapes. Unsupported syntax leaves one
-# unmatched character and makes the result unavailable for attribution.
+# An exit after unsupported shell syntax, such as $x or (...), counts as an error.
 _SHELL_TOKEN = re.compile(
     r"""[ \t]+|(?P<comment>\#[^\n]*)"""
     r"""|(?P<operator><<<?|>&|<&|>>?|\|&|\|\||&&|[|&;<>\n])"""
@@ -117,7 +102,6 @@ _RESERVED = frozenset({
 
 
 def _simple_commands(command: str) -> list[tuple[list[str], bool, str]]:
-    """Commands paired with their redirection flag and following operator."""
     commands: list[tuple[list[str], bool, str]] = []
     words: list[str] = []
     redirected = False
@@ -148,8 +132,6 @@ def _simple_commands(command: str) -> list[tuple[list[str], bool, str]]:
 
 
 def _unwrapped(words: list[str]) -> list[str]:
-    """``words`` without leading NAME=value assignments and the wrappers that
-    run the command after them (`timeout 30 rg …` is `rg …`)."""
     while words:
         if _ASSIGNMENT_RE.match(words[0]):
             words = words[1:]
@@ -163,13 +145,11 @@ def _unwrapped(words: list[str]) -> list[str]:
                 return []
             words = words[2:] if words[0] in valued else words[1:]
         if wrapper == "timeout" and words:
-            words = words[1:]  # the duration
+            words = words[1:]
     return words
 
 
 def _command_keys(words: list[str]) -> tuple[str, ...]:
-    """How SHELL_ANSWER_EXITS can name the command ``words`` run: the
-    program and its subcommand, then the program alone."""
     program = Path(words[0]).name
     rest = iter(words[1:])
     for word in rest:
@@ -181,7 +161,6 @@ def _command_keys(words: list[str]) -> tuple[str, ...]:
 
 
 def _meaning(words: list[str], returncode: int, answers: dict) -> tuple[str, str] | None:
-    """(key, words) of the table entry for ``words`` exiting ``returncode``."""
     for key in _command_keys(words):
         exits = answers.get(key)
         meaning = exits.get(returncode) if isinstance(exits, dict) else None
@@ -191,7 +170,7 @@ def _meaning(words: list[str], returncode: int, answers: dict) -> tuple[str, str
 
 
 def _quiet_pipeline_stage(words: list[str]) -> bool:
-    """Forms whose ordinary failures write a diagnostic."""
+    """Stages that print a diagnostic when they fail, which _said_failure then finds."""
     program, *args = words
     if program in {"true", ":", "echo"}:
         return True
@@ -210,8 +189,7 @@ def _quiet_pipeline_stage(words: list[str]) -> bool:
 
 def _pipeline_answer(commands: list[tuple[list[str], bool, str]], returncode: int,
                      answers: dict) -> tuple[str, str] | None:
-    """A plain pipeline whose last stage is the candidate and whose other
-    stages are diagnostic: a pipeline exits with its last stage's status."""
+    """Without pipefail the last stage sets the exit; earlier ones print a diagnostic on failure."""
     if not 0 < returncode < 126:
         return None
     candidate = None
@@ -232,15 +210,11 @@ def _pipeline_answer(commands: list[tuple[list[str], bool, str]], returncode: in
     return candidate
 
 
-# What bash (failglob) and zsh (nomatch) print when a glob matches nothing
-# and the command after it never starts: "bash: line 1: no match: *.x",
-# "zsh:1: no matches found: *.x".
+# Unmatched globs stop the command before it starts; bash and zsh print a line.
 _SHELL_NO_MATCH = re.compile(r"^\S*sh\b[^\n]*: no match(?:es found)?: ", re.MULTILINE)
 
 
 def _said_failure(commands: list[tuple[list[str], bool, str]], output: str) -> bool:
-    """Whether ``output`` holds a diagnostic from one of ``commands``: a line
-    opening with its name ("cat: x: No such file", "bash: line 1: printf: …")."""
     names = {Path(words[0]).name for raw, _, _ in commands for words in (raw, _unwrapped(raw)) if words}
     if not names:
         return False
@@ -250,9 +224,7 @@ def _said_failure(commands: list[tuple[list[str], bool, str]], output: str) -> b
 
 
 def answer(command: str, returncode: int, output: str, answers: Any) -> tuple[str, str] | None:
-    """(key, words) of the SHELL_ANSWER_EXITS entry when a simple command
-    list explains ``returncode``; ``output`` is what it printed (stderr
-    merged in)."""
+    """output holds stdout and stderr together."""
     if not returncode or not isinstance(answers, dict):
         return None
     commands = _simple_commands(command)

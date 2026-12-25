@@ -67,7 +67,6 @@ from .login_tui_kit import (
 from .login_tui_settings import DefaultsView
 from .text_layout import elide
 
-# What each API shape is, beside it in the form.
 _SHAPE_WORDS = {
     "openai-completions": msgs.LOGIN_SHAPE_CHAT_COMPLETIONS,
     "openai-responses": msgs.LOGIN_SHAPE_RESPONSES,
@@ -77,8 +76,6 @@ _SHAPE_WORDS = {
 
 
 def provider_status(login: logins.Login, models: int, provider: providers.ProviderDef) -> str:
-    """good: a key (or none needed) and cached models; money: saved, no
-    models cached; bad: needs a key it lacks."""
     if not login.provider_api_key and not logins.keyless(provider):
         return "bad"
     return "good" if models else "money"
@@ -93,8 +90,6 @@ def _spinner(elapsed: float) -> str:
 
 
 def store(app: Any, change: Callable[[], Any]) -> str | None:
-    """Make ``change`` to the saved logins and read them again; why it could
-    not be, or None."""
     try:
         change()
     except (logins.LoginsCorruptError, OSError) as exc:
@@ -108,7 +103,6 @@ def headers_text(headers: dict[str, str]) -> str:
 
 
 def parse_headers(text: str) -> dict[str, str]:
-    """`K=V, K=V` as headers; ValueError naming a piece that is not one."""
     out: dict[str, str] = {}
     for piece in (part.strip() for part in text.split(",")):
         if not piece:
@@ -124,13 +118,7 @@ def shown_headers(headers: dict[str, str], hidden: bool) -> str:
     return ", ".join(f"{name}={logins.mask_key(value, hidden)}" for name, value in headers.items()) or msgs.NONE_VALUE.text()
 
 
-# ---------------------------------------------------------------------------
-# The list of saved logins
-# ---------------------------------------------------------------------------
-
 class ProvidersView(ListView):
-    """The saved logins, and the rows that add one."""
-
     adds = (msgs.LOGIN_ADD_PROVIDER, msgs.LOGIN_ADD_ENDPOINT)
 
     @property
@@ -196,7 +184,6 @@ class ProvidersView(ListView):
 
 
 def _name(provider: providers.ProviderDef, pid: str) -> str:
-    """What js calls the provider of login ``pid``, when that is not its id."""
     return "" if provider.display_name == pid else provider.display_name
 
 
@@ -207,7 +194,6 @@ def shown_key(login: logins.Login, hidden: bool) -> str:
 
 
 def login_summary(app: Any, login: logins.Login, room: int) -> list[Line]:
-    """What the description area says about a saved login."""
     pid = login.provider_id
     provider = app.known[pid]
     facts = [msgs.LOGIN_FACT_SHAPE.text(shape=_shape(login, provider)),
@@ -226,10 +212,6 @@ def login_summary(app: Any, login: logins.Login, room: int) -> list[Line]:
         lines.append([("good", elide(msgs.LOGIN_MAIN_MODEL_HERE.text(model=model), room))])
     return lines
 
-
-# ---------------------------------------------------------------------------
-# Rename, remove
-# ---------------------------------------------------------------------------
 
 def ask_rename(app: Any, pid: str) -> None:
     def rename(name: str) -> str | None:
@@ -267,10 +249,6 @@ def confirm_remove(app: Any, pid: str) -> None:
     app.confirm(msgs.LOGIN_CONFIRM_REMOVE.text(provider=pid, models=msgs.plural(count, "cached model")), remove)
 
 
-# ---------------------------------------------------------------------------
-# A saved login's details
-# ---------------------------------------------------------------------------
-
 def open_server_defaults(app: Any, pid: str) -> None:
     def get() -> dict:
         login = app.saved.get(pid)
@@ -285,9 +263,6 @@ def open_server_defaults(app: Any, pid: str) -> None:
 
 @dataclass(frozen=True)
 class Action:
-    """Something done with a saved login: its key, its row in the login's
-    details, and the function that starts it."""
-
     key: str
     name: msgs.Message
     help: msgs.Message
@@ -307,8 +282,6 @@ _ACTION_KEYS = {action.key: action for action in ACTIONS} | {"delete": ACTIONS[-
 
 
 class ProviderDetail(ListView):
-    """A saved login: what it holds, and what can be done with it."""
-
     rows = ACTIONS
 
     def __init__(self, app: Any, pid: str) -> None:
@@ -362,12 +335,7 @@ class ProviderDetail(ListView):
         return True
 
 
-# ---------------------------------------------------------------------------
-# Adding a provider: pick it, fill in its connection
-# ---------------------------------------------------------------------------
-
 def open_add_picker(app: Any) -> None:
-    """Every provider one can log in to, by source, to type a few letters of."""
     items: list[PickItem] = [PickItem("__custom__", [("label", msgs.LOGIN_ADD_ENDPOINT.text())],
                                       msgs.LOGIN_ADD_ENDPOINT.text(), msgs.LOGIN_ADD_ENDPOINT_HELP.text())]
     headings = {"saved": msgs.LOGIN_PICK_SECTION_SAVED, "environment": msgs.LOGIN_PICK_SECTION_ENV,
@@ -423,23 +391,17 @@ class Draft:
                    existing=login, refetch=refetch, model_defaults=dict(login.model_defaults or {}))
 
     def known(self) -> bool:
-        """Whether js knows this provider itself, not only as a saved login."""
         return self.mode != "custom" and logins.known_provider(self.provider_id) is not None
 
     def saves_first(self) -> bool:
-        """Whether this edits a saved login, rather than fetching models for one."""
         return self.mode == "update" and not self.refetch
 
     def custom_shape(self) -> bool:
-        """Whether the login speaks an API shape of its own choosing: a
-        custom endpoint, new or saved."""
         if self.mode == "custom":
             return True
         return self.mode == "update" and self.existing.shape_provider_id in logins.API_SHAPES and not self.known()
 
     def provider(self) -> providers.ProviderDef:
-        """The provider js knows this login as; for a custom endpoint, saved
-        or not, the API shape it speaks."""
         if self.custom_shape():
             return providers.provider_for_login(self.shape)
         return logins.known_provider(self.provider_id) or providers.provider_for_login(self.provider_id)
@@ -447,8 +409,6 @@ class Draft:
 
 @dataclass
 class FormField:
-    """A row of the form: a text field, a choice, a toggle or a button."""
-
     key: str
     kind: str
     label: str = ""
@@ -458,10 +418,6 @@ class FormField:
 
 
 class ProviderForm(View):
-    """A login's connection: base URL, API key, headers; for a custom
-    endpoint its id and API shape first. The buttons fetch its models (and
-    go on to the checklist) or save it as it is."""
-
     typing = True
 
     def __init__(self, app: Any, draft: Draft) -> None:
@@ -505,11 +461,9 @@ class ProviderForm(View):
 
     @property
     def env_key(self) -> tuple[str, str] | None:
-        """The provider's key variable the environment sets, and its value."""
         return logins.env_key(self.draft.provider())
 
     def visible(self) -> list[int]:
-        """The fields shown: the environment key's toggle only when there is one."""
         return [i for i, f in enumerate(self.fields) if f.kind != "toggle" or self.env_key is not None]
 
     def _step(self, step: int) -> None:
@@ -559,7 +513,7 @@ class ProviderForm(View):
             self.cursor = shown[0]
             self.use_env_key = False
         lines: list[Line] = []
-        self.on_line: dict[int, int] = {}  # the field each line is
+        self.on_line: dict[int, int] = {}
         for index in shown:
             f = self.fields[index]
             if f.kind != "button":
@@ -669,15 +623,13 @@ class ProviderForm(View):
             ids = logins.API_SHAPES
             self.draft.shape = ids[(ids.index(self.draft.shape) + (-1 if key == "left" else 1)) % len(ids)]
         elif key in ("left", "right"):
-            self.cursor = sum(self.buttons) - self.cursor  # the other of the two
+            # Flips between two buttons; correct just while there are exactly two.
+            self.cursor = sum(self.buttons) - self.cursor
         else:
             self.submit(f.key)
         return True
 
-    # -- turning the form into a login ---------------------------------------------
-
     def build(self) -> logins.Login | None:
-        """The login the form says, or None with each field's error set."""
         for f in self.fields:
             f.error = ""
         draft = self.draft
@@ -753,15 +705,7 @@ class ProviderForm(View):
             self.app.land_on(login.provider_id)
 
 
-# ---------------------------------------------------------------------------
-# Fetching models
-# ---------------------------------------------------------------------------
-
 class FetchView(View):
-    """The model list being fetched, then what came of it. Success goes on
-    to the checklist; a failure offers to try again, edit the connection or
-    save the login without models."""
-
     def __init__(self, app: Any, login: logins.Login, draft: Draft) -> None:
         super().__init__(app)
         self.login = login
@@ -834,13 +778,7 @@ class FetchView(View):
         return True
 
 
-# ---------------------------------------------------------------------------
-# Which models to keep
-# ---------------------------------------------------------------------------
-
 def open_models(app: Any, pid: str) -> None:
-    """The checklist of a saved login's cached models; with none cached, it
-    fetches them first."""
     login = app.saved.get(pid)
     if login is None:
         app.say(msgs.NOT_LOGGED_IN.text(provider=pid), "bad")
@@ -890,7 +828,6 @@ class ModelChecklist(ListView):
         return self.filter is not None
 
     def requery(self, query: str) -> None:
-        """List the models that answer ``query``."""
         self.query = query
         self.rows = [model for model in self.options if matches(model, query)]
 
@@ -898,8 +835,6 @@ class ModelChecklist(ListView):
         return [("title", msgs.LOGIN_FRAME_MODELS.text(provider=self.pid))]
 
     def tag(self, model: str) -> tuple[str, str]:
-        """The word after a model that says what is special about it, and
-        its palette name."""
         if model in self.new:
             return msgs.LOGIN_TAG_NEW.text(), "good"
         if model in self.gone:
@@ -909,12 +844,10 @@ class ModelChecklist(ListView):
         return self.dialect(model), "quiet"
 
     def dialect(self, model: str) -> str:
-        """The wire a gateway's model speaks when it is not openai's."""
         dialect = self.tags.get(model, "")
         return "" if dialect == "openai" else dialect
 
     def context(self, model: str) -> int | None:
-        """The context window the server states for ``model``."""
         return self.metadata[model].context_window if model in self.metadata else None
 
     def body(self, room: int, height: int) -> Body:
@@ -986,7 +919,6 @@ class ModelChecklist(ListView):
         elif key == "escape" and (self.query or self.filter is not None):
             self.filter = None
             self.requery("")
-            # The cursor stays on the model it was on.
             self.cursor = self.rows.index(model) if model is not None else 0
         elif self.filter is not None:
             if key == "enter":
@@ -1100,10 +1032,6 @@ class ModelChecklist(ListView):
             self.app.offer_default()
 
 
-# ---------------------------------------------------------------------------
-# Test: 1+1=
-# ---------------------------------------------------------------------------
-
 def open_test(app: Any, login: logins.Login) -> None:
     cached = app.cache.get(login.provider_id, [])
     if not cached:
@@ -1116,8 +1044,6 @@ def open_test(app: Any, login: logins.Login) -> None:
 
 
 class TestView(View):
-    """`1+1=` sent to a model through a login, and its answer as it comes."""
-
     def __init__(self, app: Any, login: logins.Login, model: str, *, choices: list[str]) -> None:
         super().__init__(app)
         self.login = login

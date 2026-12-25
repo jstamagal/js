@@ -88,17 +88,12 @@ def ui() -> dict:
 
 @dataclass(frozen=True)
 class Entry:
-    """A row of the Settings tab: a setting, or an /fset entry (``fset``),
-    with the words `settings_ui.json` has for it."""
-
     name: str
     tab: str
     section: str
     spec: _s.SettingSpec | None
     label: str
-    # What the label does not say; empty when the label is enough.
     help: str
-    # The long version, shown when asked for.
     details: str
     example: str
     when: str
@@ -137,7 +132,6 @@ def entries() -> tuple[Entry, ...]:
 
 
 def tab_names() -> list[str]:
-    """The tabs that hold a row, in order."""
     return list(dict.fromkeys(entry.tab for entry in entries()))
 
 
@@ -149,16 +143,8 @@ def section_label(tab: str, section: str) -> str:
     return ui()["sections"].get(f"{tab}/{section}", {}).get("label") or section.title()
 
 
-# ---------------------------------------------------------------------------
-# What each setting is here, and where it comes from
-# ---------------------------------------------------------------------------
-
 @dataclass
 class Collected:
-    """The settings js uses in a directory, and the layer each one came
-    from: a config file's path, `env` for the environment; a name with no
-    source is stock."""
-
     settings: dict
     fset: dict[str, str]
     sources: dict[str, Path | str] = field(default_factory=dict)
@@ -172,7 +158,6 @@ class Collected:
 
 
 def _values(settings: dict) -> dict[str, Any]:
-    """Every setting and /fset entry as it is now, by name."""
     values = {spec.key: settings.get(spec.key, REMOVE) for spec in _s.REGISTRY}
     # A layer changes a map in place.
     values = {key: copy.deepcopy(value) if isinstance(value, dict) else value for key, value in values.items()}
@@ -208,14 +193,12 @@ def collect(cwd: Path | None = None) -> Collected:
 
 
 def stock(entry: Entry) -> Any:
-    """What ``entry`` is with no layer setting it."""
     if entry.fset:
         return fset.defaults().get(entry.name, "")
     return _s.default_value(entry.name)
 
 
 def where(source: Path | str | None) -> str:
-    """A layer as a row names it: home, jsrc, project, local, env."""
     if source is None:
         return ""
     if source == "env":
@@ -234,7 +217,6 @@ def where(source: Path | str | None) -> str:
 
 
 def shown_value(entry: Entry, value: Any, hidden: bool) -> tuple[str, bool]:
-    """``value`` as a row shows it, and whether it is empty."""
     spec = entry.spec
     if entry.fset:
         return (value, False) if value else (msgs.LOGIN_VALUE_NONE.text(), True)
@@ -250,7 +232,6 @@ def shown_value(entry: Entry, value: Any, hidden: bool) -> tuple[str, bool]:
 
 
 def as_text(entry: Entry, value: Any) -> str:
-    """``value`` as it is typed back in."""
     if value is None:
         return ""
     if isinstance(value, float) and value.is_integer():
@@ -261,8 +242,8 @@ def as_text(entry: Entry, value: Any) -> str:
 
 
 def parse(entry: Entry, text: str) -> tuple[Any, str | None]:
-    """What typing ``text`` into ``entry`` sets: a value, `REMOVE` (back to
-    stock), or why it cannot be."""
+    """(value, error); blank gives REMOVE for number, JSON, map and settings without a stock
+    value."""
     if entry.fset:
         error = fset.check(entry.name, text)
         return (None, error) if error else (fset.held_value(entry.name, text), None)
@@ -277,8 +258,6 @@ def choices(entry: Entry) -> setting_choices.Choices | None:
 
 
 def editor(entry: Entry) -> str:
-    """How a row is changed: bool, choice, open (choices and any word),
-    model, roles, key, json or text."""
     if entry.name == "MODEL_ROLES":
         return "roles"
     if entry.name in _MODEL_SETTINGS:
@@ -295,27 +274,17 @@ def editor(entry: Entry) -> str:
 
 
 def key_variable(entry: Entry) -> str:
-    """The environment variable the Keys tab keeps a key setting in."""
     spec = entry.spec
     return spec.env or f"JS_{spec.key}"
 
 
-# ---------------------------------------------------------------------------
-# A list of rows and their editors
-# ---------------------------------------------------------------------------
-
 def _phrase(text: str, query: str) -> bool:
-    """Whether the words of ``query`` run on from the start of a word of
-    ``text``, its `-`, `_` and `/` read as spaces."""
     for mark in "-_/":
         text = text.replace(mark, " ")
     return typeahead_matches(text, query)
 
 
 def search_rank(entry: Entry, query: str) -> int | None:
-    """How well ``entry`` answers a search, 0 best: the words run on in the
-    label, then in the /set name, then they are anywhere in the label, the
-    name, what is said of it. None: they are not there."""
     if not matches(" ".join((entry.label, entry.name, entry.help, entry.example, entry.details)), query):
         return None
     tests = ((_phrase, entry.label), (_phrase, entry.name), (matches, entry.label), (matches, entry.name))
@@ -323,41 +292,30 @@ def search_rank(entry: Entry, query: str) -> int | None:
 
 
 class RowsView(ListView):
-    """Rows of settings, each an `Entry` or a section heading; what they
-    are and where a change goes is the subclass's (`rows`, `value`, `write`)."""
-
     def __init__(self, app: Any) -> None:
         super().__init__(app)
         self.editing: LineEdit | None = None
         self.error = ""
         self.detailed = ""  # the setting whose details show
 
-    # -- what the subclass says ------------------------------------------------
-
     def value(self, entry: Entry) -> Any:
         raise NotImplementedError
 
     def display(self, entry: Entry) -> tuple[str, bool]:
-        """The row's value as it shows, and whether it is empty."""
         return shown_value(entry, self.value(entry), self.app.hidden)
 
     def changed(self, entry: Entry) -> bool:
-        """Whether ``entry`` has a value other than its stock one here."""
+        """Can be true at the stock value: environment, later file or login table set it."""
         raise NotImplementedError
 
     def tag(self, entry: Entry) -> tuple[str, str]:
-        """A short word at the row's end and its palette name."""
         return "", "quiet"
 
     def write(self, entry: Entry, value: Any) -> str | None:
-        """Save ``value`` (`REMOVE`: back to stock) for ``entry``; why not, or None."""
         raise NotImplementedError
 
     def meta(self, entry: Entry, room: int) -> list[Line]:
-        """The description area's last lines for ``entry``, ``room`` cells wide."""
         raise NotImplementedError
-
-    # -- rows -------------------------------------------------------------------
 
     @property
     def typing(self) -> bool:  # type: ignore[override]
@@ -367,7 +325,6 @@ class RowsView(ListView):
         return isinstance(self.rows[index], str)
 
     def show_rows(self, rows: list[Entry | str], cursor: int = 0) -> None:
-        """List ``rows``, the cursor on ``cursor`` or the setting nearest it."""
         self.rows = rows
         self.label_w = max((get_cwidth(row.label) for row in rows if isinstance(row, Entry)), default=10) + 2
         self.cursor = cursor
@@ -402,7 +359,6 @@ class RowsView(ListView):
         return self.listed(self.rows, draw, head=head, foot=foot, foot_title=title, foot_max=max(4, (height - 4) // 2))
 
     def describe(self, entry: Entry, room: int) -> tuple[Line, list[Line]]:
-        """The description area for ``entry``: its title and lines."""
         lines = wrapped("bad", self.error, room) if self.error else []
         text = entry.details if self.detailed == entry.name and entry.details else entry.help
         if text:
@@ -414,19 +370,14 @@ class RowsView(ListView):
         title: Line = [("value", entry.label), ("quiet", "  " + entry.name)]
         return title, lines
 
-    # -- changing a row -----------------------------------------------------------
-
     def typed(self, entry: Entry, text: str) -> str | None:
-        """Save what ``text`` sets ``entry`` to; why not, or None."""
         value, error = parse(entry, text)
         return error or self.write(entry, value)
 
     def take(self, entry: Entry, text: str) -> None:
-        """`typed`, why not shown under the rows."""
         self.error = self.typed(entry, text) or ""
 
     def activate(self, how: str) -> None:
-        """Enter, space, ← or → on the row under the cursor."""
         entry = self.current()
         if entry is None:
             return
@@ -494,8 +445,6 @@ class RowsView(ListView):
                                    foot_title=entry.label))
 
     def rows_key(self, key: str, data: str = "") -> bool:
-        """The keys every list of settings takes; those of a value being
-        typed in place first."""
         if self.editing is not None:
             if key == "enter":
                 self.take(self.current(), self.editing.text)
@@ -529,8 +478,7 @@ class RowsView(ListView):
 
 
 class ChoicePicker(ListPicker):
-    """A `ListPicker` of a setting's choices; for a setting that takes any
-    word too (``typed``), what was typed can be used as it is."""
+    """With `typed`, a single word in the search is offered as a choice too."""
 
     def __init__(self, app: Any, title: str, items: list[PickItem], on_pick: Callable[[Any], None], *,
                  current: Any = None, typed: bool = False, foot_title: str = "") -> None:
@@ -548,10 +496,6 @@ class ChoicePicker(ListPicker):
 
 
 class JsonEditor(View):
-    """A setting's JSON value in a small editor. Ctrl-S hands the text to
-    ``on_save``, which says why it cannot take it, or None (and the editor
-    closes)."""
-
     typing = True
 
     def __init__(self, app: Any, entry: Entry, text: str, on_save: Callable[[str], str | None]) -> None:
@@ -593,14 +537,7 @@ class JsonEditor(View):
         return False
 
 
-# ---------------------------------------------------------------------------
-# The Settings tab
-# ---------------------------------------------------------------------------
-
 class SettingsView(RowsView):
-    """Every setting, a tab of `defaults/settings.json` at a time; `/`
-    searches them all."""
-
     def __init__(self, app: Any) -> None:
         super().__init__(app)
         self.tabs = tab_names()
@@ -615,7 +552,6 @@ class SettingsView(RowsView):
         return self.editing is not None or self.search is not None
 
     def show_tab(self, tab: int) -> None:
-        """List ``tab``'s settings, the cursor where it was left there."""
         self.tab = tab
         name = self.tabs[tab]
         rows: list[Entry | str] = []
@@ -629,8 +565,6 @@ class SettingsView(RowsView):
         self.show_rows(rows, self.cursors.get(tab, 0))
 
     def show_found(self) -> None:
-        """List what the search finds, best first; a section ranks as its
-        best row."""
         query = self.search.text.strip()
         groups: dict[tuple[str, str], list[tuple[int, Entry]]] = {}
         for entry in entries() if query else ():
@@ -694,7 +628,6 @@ class SettingsView(RowsView):
         kind = editor(entry)
         out = (wrapped("label", msgs.LOGIN_SETTING_IS_A_KEY.text(variable=key_variable(entry)), room)
                if kind == "key" else [])
-        # What it takes: at more length while it is being typed.
         shown = 2 if self.editing is not None else 1 if kind in ("choice", "text") else 0
         if shown:
             listing = setting_choices.fset_listing if entry.fset else setting_choices.setting_listing
@@ -702,8 +635,6 @@ class SettingsView(RowsView):
         return out + wrapped("quiet", " · ".join(parts), room)
 
     def _subtabs(self, room: int) -> tuple[Line, list[tuple[int, int, int]]]:
-        """The row of tabs, scrolled so the current one shows; and each
-        tab's columns, for a click."""
         names = [f" {tab_label(tab)} " for tab in self.tabs]
         widths = [get_cwidth(name) + 1 for name in names]
         start = 0
@@ -759,7 +690,6 @@ class SettingsView(RowsView):
         self.error = ""
 
     def show(self, name: str) -> None:
-        """Put the cursor on setting ``name``."""
         entry = next((entry for entry in entries() if entry.name == name), None)
         if entry is not None:
             self.search = None
@@ -797,13 +727,7 @@ class SettingsView(RowsView):
         return True
 
 
-# ---------------------------------------------------------------------------
-# A login's parameters
-# ---------------------------------------------------------------------------
-
 def default_entries() -> list[Entry | str]:
-    """The rows of the parameters editor: `login_defaults.KEYS`, the model's
-    own settings and then sampling."""
     by_name = {entry.name: entry for entry in entries()}
     rows = [by_name[key] for key in login_defaults.KEYS]
     return [section_label("model", "model"), *(entry for entry in rows if entry.section != "sampling"),
@@ -811,9 +735,7 @@ def default_entries() -> list[Entry | str]:
 
 
 class DefaultsView(RowsView):
-    """The values a run routed to a login takes (`js.login_defaults`): for
-    the server, or for one of its models. ``get`` reads the table and
-    ``put`` saves a new one, returning why it could not."""
+    """Edits the defaults a run routed to a login takes (`js.login_defaults`)."""
 
     def __init__(self, app: Any, title: str, get: Callable[[], Mapping[str, Any]],
                  put: Callable[[dict[str, Any]], str | None], scope_help: str) -> None:

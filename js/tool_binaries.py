@@ -40,8 +40,7 @@ RUST_BUILD = Path(__file__).with_name("rust-build")
 
 
 class DownloadError(RuntimeError):
-    """A byte transfer failed without publishing an incomplete destination.
-    ``status`` is the HTTP status that refused it, when one did."""
+    """``status`` is the HTTP status that refused the transfer, when one did."""
 
     def __init__(self, message: str, *, status: int | None = None) -> None:
         super().__init__(message)
@@ -49,7 +48,7 @@ class DownloadError(RuntimeError):
 
 
 class DownloadTimeout(DownloadError):
-    """The transfer ran out of time; what it has is kept to go on from."""
+    """The partial download stays on disk, so the next attempt resumes it."""
 
 
 class NotBuilt(RuntimeError):
@@ -75,20 +74,16 @@ def built(name: str) -> str:
 
 
 def resolve_binary(executable: str) -> str | None:
-    """Return js's managed executable, falling back to PATH before install."""
     managed = TOOLS_DIR / executable
     if managed.is_file() and os.access(managed, os.X_OK):
         return str(managed)
     return shutil.which(executable) if _settings.live_value("TOOL_BINARY_PATH_FALLBACK") else None
 
 
-# The purposes warn_urllib_fallback has reported in this process.
 _URLLIB_FALLBACK_REPORTED: set[str] = set()
 
 
 def warn_urllib_fallback(purpose: str, *, emit: Callable | None = None) -> None:
-    """Make loss of aria2c's transfer guarantees visible without changing
-    results: one output event per purpose per process."""
     if purpose in _URLLIB_FALLBACK_REPORTED:
         return
     _URLLIB_FALLBACK_REPORTED.add(purpose)
@@ -103,13 +98,8 @@ def aria2_argv(
     timeout_s: float,
     input_file: Path | None = None,
 ) -> list[str]:
-    """Build the single-file aria2c invocation for a runtime download.
-
-    `--no-conf=true`: a ~/.aria2/aria2.conf must not change what a download
-    does (check-certificate=false, all-proxy, on-download-complete hooks).
-    Headers never go on the command line, where `ps` and /proc/<pid>/cmdline
-    show them to every user: a download with headers passes `input_file` (see
-    `write_aria2_input`), and the URL and headers are read from it."""
+    """--no-conf: a user's aria2.conf could turn certificate checks off or run hooks. Headers go
+    through input_file, not argv, which other users can see in ps."""
     socket_timeout = max(1, min(30, math.ceil(timeout_s)))
     connect_timeout = max(1, min(10, math.ceil(timeout_s)))
     return [
@@ -139,10 +129,8 @@ def aria2_argv(
 
 
 def write_aria2_input(path: Path, url: str, headers: dict[str, str], partial: Path) -> None:
-    """An aria2c input file holding `url`, its headers and where it goes, mode
-    0600 from the first byte (aria2c ignores a command-line --out for input-file
-    entries). A line break in any value is refused: it would end the option and
-    start another."""
+    """aria2c ignores --out for input-file entries, so the output name goes in the file. A line
+    break in a value would start another option, so it is refused."""
     for value in (url, str(partial)):
         if any(ch in value for ch in "\r\n"):
             raise DownloadError("download URL or path contains a line break")
@@ -160,7 +148,6 @@ def write_aria2_input(path: Path, url: str, headers: dict[str, str], partial: Pa
 
 
 def _discard(partial: Path) -> None:
-    """Remove a partial download, aria2c's control file and its identity."""
     for suffix in ("", ".aria2", ".js-meta"):
         Path(f"{partial}{suffix}").unlink(missing_ok=True)
 
@@ -173,14 +160,13 @@ def _captured_tail(stream) -> str:
     return stream.read().decode("utf-8", errors="replace").strip()
 
 
-# The end of an aria2c error line says what happened, before any advice.
+# The cause sits between errorCode=N and aria2's resume advice or a timestamp.
 _ARIA2_CAUSE = re.compile(r"errorCode=\d+ (?!URI=)(.+?)(?= aria2 will resume | \d\d/\d\d |$)")
 # The statuses aria2c tells by its exit code alone.
 _ARIA2_STATUS = {3: 404, 24: 401}
 
 
 def _aria2_failure(code: int, said: str, url: str) -> DownloadError:
-    """Why aria2c exited with ``code``, from what it ``said``."""
     named = re.search(r"\bstatus=(\d{3})\b", said)
     cause = _ARIA2_CAUSE.search(said)
     return DownloadError(
@@ -199,7 +185,6 @@ def _stop_process(process: subprocess.Popen[bytes]) -> None:
 
 def _wait_for_aria2(process: subprocess.Popen[bytes], partial: Path, *, url: str, deadline: float,
                     timeout_s: float, max_bytes: int | None) -> None:
-    """Wait for aria2c to exit, stopping it on the size limit or the deadline."""
     while True:
         done = process.poll() is not None
         if max_bytes is not None and partial.exists() and partial.stat().st_size > max_bytes:
@@ -219,8 +204,6 @@ def _wait_for_aria2(process: subprocess.Popen[bytes], partial: Path, *, url: str
 
 
 def preserve_download_mode(partial_fd: int, destination: Path) -> None:
-    """Give the file at ``partial_fd`` the permissions of the regular file
-    ``destination`` names (through a symlink too), when there is one."""
     try:
         info = destination.stat()
     except FileNotFoundError:
@@ -241,13 +224,11 @@ def download_with_aria2(
     stoppable: Callable[[Callable[[], None]], AbstractContextManager] = contextlib.nullcontext,
     known_as: str | None = None,
 ) -> None:
-    """Download to a resumable hidden partial and atomically publish on success.
-    Within ``stoppable(stop)``, calling ``stop`` gives it up, the partial kept.
-    ``known_as`` names the download where ``url`` is another at each attempt."""
+    """known_as is the stable identity when url changes between attempts."""
     deadline = time.monotonic() + timeout_s
     destination.parent.mkdir(parents=True, exist_ok=True)
-    # The lock is on the directory the download is published into: it covers
-    # partials, identity metadata and publication, and is never replaced.
+    # Locks the whole destination directory, so two downloads into one directory run one after
+    # another.
     given_up = threading.Event()
     with stoppable(given_up.set):
         while True:
@@ -281,8 +262,7 @@ def download_with_aria2(
 def _fetch_partial(binary: str, url: str, partial: Path, *, deadline: float, timeout_s: float,
                    headers: dict[str, str], max_bytes: int | None,
                    stoppable: Callable[[Callable[[], None]], AbstractContextManager], known_as: str) -> None:
-    """Run aria2c until ``partial`` holds the whole response, going on from
-    what an interrupted download of the same name and headers left there."""
+    """Resumes the partial only when its identity (known_as and headers) matches."""
     metadata = Path(f"{partial}.js-meta")
     identity = hashlib.sha256(json.dumps(
         [known_as, sorted(headers.items())], ensure_ascii=False, separators=(",", ":")
@@ -309,8 +289,7 @@ def _fetch_partial(binary: str, url: str, partial: Path, *, deadline: float, tim
             with stoppable(process.terminate):
                 _wait_for_aria2(process, partial, url=url, deadline=deadline, timeout_s=timeout_s, max_bytes=max_bytes)
         except BaseException:
-            # Ctrl-C, a cancelled task, an OSError from stat racing aria2's
-            # rename: the caller gave up, so aria2c must not keep writing.
+            # Ctrl-C lands here too; a left aria2c would go on writing the partial.
             if process.poll() is None:
                 _stop_process(process)
             raise

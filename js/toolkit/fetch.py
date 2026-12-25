@@ -1,6 +1,3 @@
-"""The fetch tool: an http, https or file:// URL read into the result, or
-streamed to a file with save=."""
-
 from __future__ import annotations
 
 import codecs
@@ -52,9 +49,7 @@ _ANCHOR_RE = re.compile(r"(?is)<a\b(?P<attrs>[^>]*)>(?P<label>.*?)</a\s*>")
 _HREF_RE = (
     r"(?is)(?:^|\s)href\s*=\s*(?:\"(?P<double>[^\"]*)\"|'(?P<single>[^']*)'|(?P<bare>[^\s>]+))"
 )
-# Structural boundaries, so adjacent blocks do not fuse into one word when the
-# remaining tags are swept away below. A block ends a line; a table cell ends a
-# space, so `<td>A</td><td>B</td>` reads as "A B" rather than "AB".
+# Cell closes become a space, block closes a newline, so adjacent text does not fuse.
 _BLOCK_CLOSE_RE = (
     r"(?i)<(?:/(?:div|h[1-6]|li|tr|ul|ol|dl|dt|dd|blockquote|pre|section|article|"
     r"header|footer|aside|main|nav|figure|figcaption|form|table|title)\s*|hr\s*/?)>"
@@ -84,25 +79,20 @@ def _html_to_text(raw: str, base_url: str) -> str:
     return re.sub(r"\n\n\n+", "\n\n", lines).strip()
 
 
-# What may land in RAM for an INLINE result. A saved download is a different
-# question entirely: it streams to disk and is bounded by DOWNLOAD_MAX,
-# which defaults to unlimited. A 6GB ISO is a normal thing to fetch(save=...).
+# Inline reads are capped in RAM; save= streams to disk, unlimited unless DOWNLOAD_MAX is set.
 _DOWNLOAD_MAX_BYTES = 32 * 1024 * 1024
 _CHUNK = 256 * 1024
-# aria2c splits a body of two of its --min-split-size pieces or more.
+# From this size aria2c downloads; with --min-split-size=1M it splits bodies over 1 MiB.
 _SPLIT_MIN_BYTES = 2 * 1024 * 1024
 _SNIFF_BYTES = 4096
 
 
 def _download_limit(context: ToolContext) -> int | None:
-    """The configured save= ceiling, or None for unlimited (the default)."""
     limit = int(getattr(context, "max_download_bytes", 0) or 0)
     return limit if limit > 0 else None
 
 
 def _chunks(read: Callable[[int], bytes], sock: Any = None, deadline: float | None = None) -> Iterator[bytes]:
-    """What ``read(size)`` returns until it is empty. Past ``deadline`` it
-    raises TimeoutError, ``sock`` waiting no longer than that."""
     while True:
         if deadline is not None:
             remaining = deadline - time.monotonic()
@@ -119,7 +109,6 @@ def _chunks(read: Callable[[int], bytes], sock: Any = None, deadline: float | No
 
 
 def _body(resp: Any, deadline: float) -> Iterator[bytes]:
-    """The body of a urllib response, as it arrives."""
     raw = getattr(getattr(resp, "fp", None), "raw", None)
     return _chunks(getattr(resp, "read1", resp.read), getattr(raw, "_sock", None), deadline)
 
@@ -138,12 +127,7 @@ def _stream_download(
     context: ToolContext,
     expected_size: int | None = None,
 ) -> str:
-    """Move bytes to disk without ever holding the whole transfer in memory.
-
-    Writes to a hidden sibling and publishes with os.replace, so an interrupted
-    or over-limit transfer never leaves a half-file at the name the caller asked
-    for. This is what lets max_download_bytes default to unlimited.
-    """
+    """Writes a hidden sibling and renames it at the end; a killed js leaves the sibling."""
     limit = _download_limit(context)
     target.parent.mkdir(parents=True, exist_ok=True)
     partial = target.parent / f".{target.name}.js-partial-{secrets.token_hex(6)}"
@@ -380,15 +364,13 @@ def _fetch_file_url(
     )
 
 
-# How much of an error response the model sees: an API's own words, whole; of
-# a web page, which is mostly menus, the first line's worth.
+# API error bodies show up to 16 KiB; error pages show 300 characters, not words.
 _ERROR_BODY_MAX = 16 * 1024
 _ERROR_PAGE_READ_MAX = 256 * 1024
 _ERROR_PAGE_WORDS = 300
 # A script or style, closed or cut off, and the tags of a link.
 _ERROR_PAGE_UNSHOWN_RE = re.compile(r"(?is)<(script|style)\b.*?(?:</\1\s*>|\Z)|</?a\b[^>]*>")
 
-# What a status means to the one who asked; one not here is told by its class.
 _STATUS_MEANS = {
     304: "it has not changed since the copy you named",
     400: "the server cannot make sense of the request",
@@ -403,9 +385,7 @@ _STATUS_MEANS = {
 }
 _DOWN = frozenset({502, 503, 504, *range(520, 528), 530})  # 52x: Cloudflare cannot reach the site
 
-# A User-Agent in a browser's form, which still names js: web firewalls refuse
-# any other. It is not the stock one, because Anubis (kernel.org,
-# freedesktop.org, archlinux.org) gives a Mozilla a puzzle to run, not the page.
+# Used only for a retry: Anubis sites such as git.kernel.org give Mozilla agents a puzzle.
 _BROWSER_FORM = "Mozilla/5.0 (X11; Linux x86_64) {agent}"
 
 
@@ -414,8 +394,7 @@ def _is_page(headers: Any) -> bool:
 
 
 def _refuses_the_agent(exc: urllib.error.HTTPError) -> bool:
-    """Whether a web firewall may have refused the request for its User-Agent.
-    Cloudflare's check (`cf-mitigated`) refuses every program."""
+    """A cf-mitigated 403 is Cloudflare's challenge; another User-Agent got it too, so no retry."""
     if exc.code == 405:
         return "x-amzn-waf-action" in exc.headers
     return (exc.code == 403 and _is_page(exc.headers)
@@ -424,9 +403,8 @@ def _refuses_the_agent(exc: urllib.error.HTTPError) -> bool:
 
 def _answer(url: str, data: bytes | None, headers: dict[str, str], method: str, timeout_s: float,
             context: ToolContext, opened: Connections) -> Any:
-    """The server's answer. A firewall that refuses js's own User-Agent is
-    asked once more under `_BROWSER_FORM`; ``headers`` keeps the one that got
-    the answer."""
+    """Retries under _BROWSER_FORM if a firewall refuses js's User-Agent; headers keeps the one that
+    answered."""
     deadline = time.monotonic() + timeout_s
     try:
         return urlopen(urllib.request.Request(url, data=data, headers=headers, method=method), timeout_s, opened)
@@ -441,7 +419,6 @@ def _answer(url: str, data: bytes | None, headers: dict[str, str], method: str, 
 
 
 def _can_browse(context: ToolContext) -> bool:
-    """Whether the model can call `browse`, now or once it has loaded it."""
     registry = current_registry() or context.tool_registry
     return registry is not None and (
         "browse" in registry.by_name or '"native:browse"' in getattr(registry, "unavailable_errors", {}).get("browse", ""))
@@ -449,8 +426,7 @@ def _can_browse(context: ToolContext) -> bool:
 
 def _status_line(code: int, headers: Any, *, reason: str = "", method: str = "GET", keyed: bool = False,
                  context: ToolContext) -> str:
-    """An HTTP status in one line: what it means here, and what to do next
-    where that is known. ``keyed`` is whether the request carried a login."""
+    """`keyed` is whether the request carried a login."""
     if code in {301, 302, 303, 307, 308}:
         why = "it redirects in a circle" if "infinite loop" in reason else "it redirects where fetch cannot follow"
         reason = ""
@@ -477,9 +453,7 @@ def _status_line(code: int, headers: Any, *, reason: str = "", method: str = "GE
 
 def _http_error_text(exc: urllib.error.HTTPError, *, method: str, raw: bool, headers: dict[str, str],
                      context: ToolContext) -> str:
-    """An HTTP error as the model reads it: the status in one line, with the
-    first words of the page the server sent; or an API's body whole under it,
-    which is what says why the request failed. ``raw`` asks for a page whole."""
+    """raw shows an error page's HTML up to 16 KiB instead of its first 300 characters."""
     line = _status_line(exc.code, exc.headers, reason=str(exc.reason or ""), method=method,
                         keyed=bool(credentials(headers)), context=context)
     try:
@@ -497,7 +471,6 @@ def _http_error_text(exc: urllib.error.HTTPError, *, method: str, raw: bool, hea
 
 
 def _timeout_text(host: str, *, save: bool, answered: bool, resumes: bool, context: ToolContext) -> str:
-    """The time limit that ran out, and what waits longer or goes on."""
     seconds, name = ((context.download_timeout_s, "DOWNLOAD_TIMEOUT") if save
                      else (context.fetch_timeout_s, "FETCH_TIMEOUT"))
     what = f"{host} was not done sending after" if answered else f"{host} sent no answer in"
@@ -510,7 +483,6 @@ def _timeout_text(host: str, *, save: bool, answered: bool, resumes: bool, conte
 
 
 def _connection_text(exc: Exception, host: str, answered: bool) -> str | None:
-    """Why no whole answer came from ``host``; None when ``exc`` says something else."""
     why = exc.reason if isinstance(exc, urllib.error.URLError) else exc
     if isinstance(why, str):
         return f"ERROR: {why}"
@@ -614,10 +586,8 @@ def _fetch(
             if aria2c is None and length is not None and len(payload) != length:
                 raise DownloadError(f"incomplete response: expected {length} bytes, received {len(payload)}")
         if aria2c is not None:
-            # aria2c downloads in pieces, faster where a server limits each
-            # connection, and resumes what an earlier save left unfinished. It
-            # sends its headers wherever it is redirected, so it is given the
-            # URL that answered, and only what that server may see.
+            # aria2c resends headers on redirect, so it gets the answering URL and no foreign
+            # credentials.
             if not same_server(url, response_url):
                 for name in credentials(normalized_headers):
                     del normalized_headers[name]
@@ -665,7 +635,6 @@ def _fetch(
 
 
 def _fetch_is_read_only(args: dict[str, Any]) -> bool:
-    """A GET or HEAD that saves nothing."""
     method = (text_or_default(args.get("method"), "GET") or "GET").upper()
     return method in {"GET", "HEAD"} and not args.get("save")
 

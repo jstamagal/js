@@ -35,7 +35,6 @@ def editor_argv() -> list[str]:
 
 
 def _text(editor: InputEditor) -> str:
-    """The buffer as a file holds it: its pastes in full, its images' labels."""
     return pastes.shown(pastes.expand(editor.text))
 
 

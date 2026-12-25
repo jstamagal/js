@@ -1,4 +1,4 @@
-"""Room made without a summary: old tool results cleared in place (microcompaction), to recover from an overflow or to fit a turn's budget."""
+"""Clears old tool results in place, with no model call, for overflow or budget."""
 
 from __future__ import annotations
 
@@ -20,7 +20,6 @@ MICROCOMPACT_CLEARED_MESSAGE = M.RESULT_CLEARED
 SKILL_CONTENT_PREFIX = '<skill_content name="'
 
 
-# Tool results shorter than this are not worth clearing.
 _MICROCOMPACT_MIN_CHARS = 400
 
 
@@ -41,10 +40,8 @@ def _clearable(messages: list[dict], results: list[int], keep_recent: int, min_c
             if len(messages[i]["content"]) >= min_chars or messages[i].get(media.MEDIA_KEY)]
 
 
-# Tool results are the bulk of a long session and the cheapest thing to drop:
-# the assistant's own reasoning about them survives in its messages, and the
-# file can always be read again. Clearing them needs no model call, so unlike a
-# summary it cannot fail at the exact moment the context is too big to send.
+# Clearing old tool results needs no model call, unlike a summary, and the replies about them stay
+# in the history.
 def microcompact(
     messages: list[dict],
     *,
@@ -104,7 +101,6 @@ def _clear_and_save(attempt: CompactionAttempt, messages: list[dict], results: l
         elif earlier:
             M.persist_messages(file, messages, stamp=stamp, earlier=earlier)
     except BaseException:
-        # The session on disk did not take the clearing; neither does the live history.
         messages[:] = first
         raise
     return total, reclaimed, more
@@ -114,8 +110,6 @@ def recover_overflow(
     messages: list[dict], round_: int, *, cfg: Config,
     error: BaseException, emit: Callable[..., Any] | None = None,
 ) -> tuple[str, int, int]:
-    """Record and announce tool-result clearing after a provider overflow.
-    Notices go to ``emit``."""
     keep_recent = max(0, compaction_settings.get_nonnegative_int(cfg, "COMPACTION_OVERFLOW_KEEP_TOOL_RESULTS") // round_)
     with attempt(
         cfg, _OPERATION, emit=emit,

@@ -18,7 +18,6 @@ _colour: str | None = None
 
 
 def colour() -> str | None:
-    """The background the terminal reported, `#rrggbb`; None when it was not asked or did not say."""
     return _colour
 
 

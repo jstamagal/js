@@ -1,20 +1,4 @@
-"""The session catalog and search index: one SQLite file under ~/.js/var/cache/.
-
-For each session file it keeps the summary the picker lists (where and how
-the session started, its turns, calls and model stamps, its preview; see
-`js.session_text._Transcript.summary`), its message rows for the picker's
-message list, and one FTS5 document: every row the operator and the model
-wrote, and each tool row's label and call, one row per line. Tool output is
-not in it. js writes this file; the `js-sessions` binary (`rust/sessions`)
-reads it to list, search and pick, and its README is the layout's contract.
-
-`js.session_text.refresh` stores a session here when a turn is saved, a chat
-is named or `/model` switches, from the parse it already holds. `catch_up()` asks the binary which session files
-changed since they were stored (or are not stored, or are gone) and parses
-only those, so a file written by an older js, or while the index was
-missing, is caught up before the next listing. The file is derived; a
-missing or unreadable one is built again from the sessions.
-"""
+"""Derived from the session files; js-sessions reads it, and a damaged one is rebuilt."""
 
 from __future__ import annotations
 
@@ -42,14 +26,10 @@ from . import (
 # preview and `js session --json` fields in the summary.
 _SCHEMA = 3
 _TOKENIZER = "porter unicode61 remove_diacritics 2"
-# A catch-up of at least this many files says so on stderr first.
 _CATCH_UP_SAID = 50
 
-# Held for one use of the connection, not for a whole listing: a chat's save
-# waits for it. Never taken under a chat's lock (`session_text._lock`).
+# Held per connection use, not per listing; not taken under a chat's `_Parsed.lock`.
 _lock = threading.RLock()
-# This process's open connection: (pid, index path, connection, (st_dev,
-# st_ino) of the file it opened).
 _current: tuple[int, str, sqlite3.Connection, tuple[int, int] | None] | None = None
 
 
@@ -58,9 +38,7 @@ def db_path() -> Path:
 
 
 def _is_corrupt(exc: sqlite3.Error) -> bool:
-    """Whether `exc` says the file is damaged or not a database. Only that
-    makes the index worth deleting; a busy or locked database is another
-    process at work and passes."""
+    """A busy or locked database is another process at work, not damage."""
     code = (getattr(exc, "sqlite_errorcode", None) or 0) & 0xFF
     return code in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB)
 
@@ -75,7 +53,6 @@ def _identity(path: Path) -> tuple[int, int] | None:
 
 @contextlib.contextmanager
 def _writing(connection: sqlite3.Connection) -> Iterator[None]:
-    """The write lock, committed at the end of the block, or rolled back."""
     connection.execute("BEGIN IMMEDIATE")
     try:
         yield
@@ -134,16 +111,13 @@ def _remove(path: Path) -> None:
 
 
 def _rebuild(path: Path) -> sqlite3.Connection:
-    """A connection to a new, empty index in place of a damaged one: it is
-    derived. The lock is on the directory, which a rebuild never replaces."""
+    """Locks the directory, not the file: a rebuild deletes the file."""
     with oslock.held(path.parent, oslock.EXCLUSIVE):
         _remove(path)
         return _open(path)
 
 
 def close() -> None:
-    """Close this process's connection to the index; the next use opens it
-    again."""
     global _current
     with _lock:
         if _current is not None and _current[0] == os.getpid():
@@ -153,9 +127,7 @@ def close() -> None:
 
 @atexit.register
 def _close_at_exit() -> None:
-    """Close the index as js ends: the last one to close it folds its log into
-    the file and deletes the log. It waits for nobody: a thread still at the
-    index leaves that to the next js."""
+    """Skips the close when a thread holds the index; the next js closes it."""
     if _current is not None and _lock.acquire(blocking=False):
         try:
             close()
@@ -164,9 +136,7 @@ def _close_at_exit() -> None:
 
 
 def _connection() -> sqlite3.Connection:
-    """This process's connection to the index, created or rebuilt as needed.
-    A cached connection is used only while the path still names the file it
-    opened; after a rebuild elsewhere it would write into the deleted file."""
+    """Reuse only while the path names the file it opened; a rebuild deletes that file."""
     global _current
     path = db_path()
     key = (os.getpid(), str(path))
@@ -243,7 +213,6 @@ def stored(session_file: Path) -> _Entry | None:
 
 
 def stored_size(session_file: Path) -> int | None:
-    """The size of the session file its entry was made at, None without one."""
     with _lock, contextlib.suppress(OSError, sqlite3.Error):
         row = _connection().execute("SELECT size FROM sessions WHERE path = ?",
                                     (session_store.file_key(str(session_file)),)).fetchone()
@@ -252,7 +221,6 @@ def stored_size(session_file: Path) -> int | None:
 
 
 def store(session_file: Path, found: _Entry, *, size: int, mtime_ns: int) -> None:
-    """Keep the `entry` ``found`` of one session, as of `size` bytes."""
     key = session_store.file_key(str(session_file))
     info, rows_text, text, meta = found
     with _lock:
@@ -270,7 +238,6 @@ def store(session_file: Path, found: _Entry, *, size: int, mtime_ns: int) -> Non
 
 
 def forget(session_file: Path) -> None:
-    """Drop one session from the index."""
     key = session_store.file_key(str(session_file))
     with _lock:
         connection = _connection()
@@ -283,9 +250,6 @@ def forget(session_file: Path) -> None:
 
 
 def _changes() -> tuple[list[Path], list[Path]]:
-    """The session files whose size or mtime differs from what is stored, or
-    that are not stored, and those stored that are gone, as `js-sessions
-    stale` says."""
     with _lock:
         # Made or brought to this layout first, so the binary reads it.
         _connection()
@@ -311,9 +275,7 @@ def _catch_up(changes: tuple[list[Path], list[Path]] | None) -> None:
 
 
 def catch_up(changes: tuple[list[Path], list[Path]] | None = None) -> None:
-    """Bring the index in step with the session files: with all of them, or
-    first with ``changes``. An index that turns out damaged is built again; a
-    locked one raises."""
+    """A locked index raises; a damaged one is rebuilt."""
     try:
         _catch_up(changes)
     except sqlite3.DatabaseError as exc:
@@ -326,8 +288,7 @@ def catch_up(changes: tuple[list[Path], list[Path]] | None = None) -> None:
 
 
 def catch_up_but_grown() -> list[Path]:
-    """`catch_up`, but for the chats that have an entry and have grown past
-    it: those are the answer, for a `catch_up` while the list is on the screen."""
+    """Returns the grown chats so the caller can catch them up while the picker runs."""
     try:
         stale, gone = _changes()
         if len(stale) < _CATCH_UP_SAID:

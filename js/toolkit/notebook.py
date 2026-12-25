@@ -16,7 +16,6 @@ import re
 from typing import Any
 
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07")
-# Characters of one output's text shown per shown line.
 _CHARS_PER_LINE = 200
 # A line of more characters is numbered as several, so that a page made small by
 # many reads at once has room for one; `joined` makes them one line again. The
@@ -26,7 +25,6 @@ _PART_END = "\ufdd0"
 
 
 def _load(data: bytes) -> dict | None:
-    """The notebook ``data`` holds, None when it is not one js can show."""
     try:
         notebook = json.loads(data.decode("utf-8-sig"))
     except (UnicodeDecodeError, json.JSONDecodeError):
@@ -42,7 +40,6 @@ def _text(value: Any) -> str:
 
 
 def cell_ids(cells: list[dict]) -> list[str]:
-    """Each cell's id, with unique synthetic names reserved around native ids."""
     taken = {cell["id"] for cell in cells if isinstance(cell.get("id"), str) and cell["id"]}
     ids: list[str] = []
     for index, cell in enumerate(cells):
@@ -93,7 +90,6 @@ def _size(payload: Any, mime: str) -> str:
 
 
 def summarize_output(output: dict, max_lines: int) -> list[str]:
-    """One output as a heading line and at most ``max_lines`` indented lines of text."""
     kind = str(output.get("output_type", "output"))
     if kind == "stream":
         lines = _clip(_text(output.get("text")), max_lines)

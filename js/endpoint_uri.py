@@ -32,8 +32,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from . import messages as msgs, secret_patterns, settings as _settings
 
-# An endpoint reached this way is usually a local box that ignores the key, but
-# most OpenAI-shaped servers still require the header to exist.
+# Stand-in key: without one chat_completions falls back to OPENAI_API_KEY or refuses to send.
 DUMMY_KEY = _settings.default_value("ENDPOINT_DEFAULT_KEY")
 
 WIRES = {
@@ -49,7 +48,7 @@ _HEX_KEY = r"[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}|[0-9A-Fa-f]{32}"
 
 
 class EndpointSpecError(ValueError):
-    """An endpoint URL js cannot read one exact way, phrased for a terminal."""
+    pass
 
 
 @dataclass(frozen=True)
@@ -86,7 +85,6 @@ def is_key(word: str) -> bool:
 
 
 def split(text: str) -> EndpointURL:
-    """Read ``[wire+]scheme://model[:key]@host...`` into its parts."""
     text = (text or "").strip()
     spec = shown(text)
     if not text:
@@ -129,7 +127,6 @@ def split(text: str) -> EndpointURL:
 
 
 def is_endpoint_form(text: str) -> bool:
-    """Whether a ``JS_BASE_URL`` value carries a wire prefix or a model."""
     scheme, sep, rest = (text or "").strip().partition("://")
     return bool(sep) and ("+" in scheme or "@" in rest)
 
@@ -218,5 +215,4 @@ def _masked_url(match: re.Match[str]) -> str:
 
 
 def mask_credentials(text: str) -> str:
-    """``text`` with the logins and keys of the URLs in it masked."""
     return re.sub(_URL, _masked_url, text) if "://" in text else text

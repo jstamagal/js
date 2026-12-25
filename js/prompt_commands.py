@@ -125,7 +125,6 @@ def substitute(body: str, args: list[str], raw: str | None = None) -> str:
 
 
 def expand(line: str, commands: dict[str, PromptCommand]) -> str | None:
-    """The user message a `/NAME args` line sends; None when NAME is no command."""
     # Only the one separator after the name goes, so a pasted first line keeps its indentation.
     invocation = re.match(r"\s*/\s*(\S+)\s?(.*)", line, re.DOTALL)
     command = commands.get(invocation[1]) if invocation else None

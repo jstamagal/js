@@ -1,12 +1,6 @@
-"""What js puts off until it is used: the modules an import statement names,
-and the methods `dataclasses` writes. `js/__init__.py` sets both up before any
-other module of js loads. Every press of Tab in a shell loads this module
-(`js.complete_values`), so it does not import `dataclasses`, which costs nearly
-half as much as Python's own start: it is patched as it is first imported.
-
-A Python without the two private names of `dataclasses` patched here runs js as
-well, and starts it slower. One whose `_FuncBuilder` keeps the methods in other
-fields fails at the first dataclass of js."""
+"""Loaded at every Tab press (`js.complete_values`), so it does not import `dataclasses` itself.
+Patches private dataclasses names: without them js starts slower, with other `_FuncBuilder` fields
+it fails."""
 
 import builtins
 import os
@@ -14,8 +8,6 @@ import sys
 from importlib import import_module
 from importlib.machinery import ModuleSpec, PathFinder, SourceFileLoader
 
-# The packages whose imports wait, and those whose dataclasses do: js and what
-# it loads itself. Anybody else's class is left as Python makes it.
 IMPORTS = frozenset({
     "js", "ai", "anthropic", "anyio", "attr", "attrs", "email", "h11", "html", "http", "httpcore2", "httpx2", "jsonschema",
     "jsonschema_specifications", "markdown_it", "openai", "pygments", "referencing", "urllib",

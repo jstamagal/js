@@ -1,11 +1,4 @@
-"""Persistent terminal sessions and their screenshots.
-
-Each session is a `js-term` process: ptyd's engine (rust/term), which runs
-the program on a PTY, emulates the screen with Ghostty's VT core, answers
-terminal queries, waits until the program settles and draws the PNG. js
-builds the command (wrapped by the jail under `-C`) and its environment,
-starts the engine, and speaks JSON lines to it (rust/term/README.md).
-"""
+"""One js-term process per session runs its program on a PTY; protocol in rust/term/README.md."""
 
 from __future__ import annotations
 
@@ -41,11 +34,11 @@ _UNTIL = re.compile(r"settle|exit|gone|quiet:\d+|fg:\S+")
 
 
 class EngineError(RuntimeError):
-    """The engine died or stopped answering; the session is gone."""
+    pass
 
 
 class WaitLeft(Exception):
-    """A call left a wait the engine is still at."""
+    pass
 
 
 class _Session:
@@ -61,15 +54,14 @@ class _Session:
         self.cwd = cwd
         self.cols = cols
         self.rows = rows
-        # The jail settings it started under (`jail.shape`).
         self.jail = shape
         self.record = record
         self.pid = 0
         self.snapshot_n = 0
         self.lock = threading.Lock()
         self._pending = b""
-        self._owed = 0            # requests the engine has not answered
-        self._busy_until = 0.0    # when their waits are over, `time.monotonic()`
+        self._owed = 0
+        self._busy_until = 0.0
 
     def ask(self, request: dict[str, Any], wait_s: float, context: ToolContext) -> dict[str, Any]:
         left, listens = threading.Event(), FOR_MODEL.get()
@@ -114,7 +106,7 @@ class _Session:
         return reply
 
     def state(self) -> str:
-        """How the program stands, without waiting behind a call in flight."""
+        """Waits a second for the lock, another for the reply, then says busy."""
         if not self.lock.acquire(timeout=1):
             return "busy: a call is waiting on it"
         answered = time.monotonic() + 1
@@ -129,9 +121,7 @@ class _Session:
         return reply["text"]
 
     def close(self) -> None:
-        """Stop the program and the engine. A call waiting on the session
-        holds its lock, and the engine is still at one a call left; then the
-        engine is killed and the program's group with it."""
+        """Skips the graceful stop while a call holds the lock or a reply is unread."""
         if self.process.poll() is None and not self._owed and self.lock.acquire(timeout=0.5):
             try:
                 self._ask({"stop": {}}, 5)
@@ -148,8 +138,7 @@ class _Session:
             self.process.wait(timeout=5)
         except subprocess.TimeoutExpired:
             pass
-        # The engine stops the program before it exits; when it was killed
-        # instead, the session's group goes too. Never group 0 or js's own.
+        # Kill the program's group too, if start was answered: until then pid is 0, skipped.
         if self.pid > 1 and self.pid != os.getpgrp():
             try:
                 os.killpg(self.pid, signal.SIGKILL)
@@ -198,7 +187,6 @@ def _until(until: str, wait_for: str) -> dict[str, Any] | None | str:
 
 
 def _steps(text: str, keys: str, actions: Any) -> list[dict[str, Any]] | str:
-    """`text`, then the `keys` tokens, then `actions`, as engine actions."""
     steps: list[dict[str, Any]] = [{"text": text}] if text else []
     for token in keys.split(","):
         name = token.strip()
@@ -222,7 +210,7 @@ def _steps(text: str, keys: str, actions: Any) -> list[dict[str, Any]] | str:
 
 
 def _paused_s(steps: list[dict[str, Any]]) -> float:
-    """How long the engine spends typing `steps`: pauses and key gaps."""
+    """Estimate: pauses plus 0.2 s a step; engine gaps are 8 ms, 120 after Escape."""
     return sum(int_or_default(step.get("pause_ms"), 0, minimum=0) for step in steps) / 1000 + 0.2 * len(steps)
 
 
@@ -232,7 +220,6 @@ def _answer(reply: dict[str, Any], context: ToolContext) -> str:
 
 
 def _left(session: str, context: ToolContext) -> str:
-    """What a call that left its wait says."""
     came = f"{context.stops.message_came}\n" if context.stops.message_waits() else ""
     return f'{came}[{session}] the wait ended early and the program goes on; action="look" shows its screen'
 
@@ -309,7 +296,6 @@ def terminal_session(
     view: str | None = "",
     search: str | None = "",
 ) -> str:
-    """Start, drive, inspect, stop, or list a persistent terminal session."""
     if context is None:
         return "ERROR: missing ToolContext"
     action = text_or_default(action).strip().lower()
@@ -410,7 +396,6 @@ def terminal_snapshot(
     wait_ms: int | None = 100,
     context: ToolContext | None = None,
 ) -> str:
-    """Draw one live terminal screen to PNG and return it through js vision handling."""
     if context is None:
         return "ERROR: missing ToolContext"
     session = text_or_default(session, "main").strip() or "main"

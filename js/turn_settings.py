@@ -1,23 +1,4 @@
-"""The settings a turn reads, projected from the settings store.
-
-`TURN_SETTINGS` is the one table of them. Each `TurnSetting` row names an
-attribute and the registered setting (`js.settings.REGISTRY`) it comes from,
-with the reader that turns a stored value into the value the turn uses.
-Every row is a field of `Config`; an `on_context` row is also a field of
-`ToolContext`, copied from the Config at the start of each turn and taken
-by a subagent from its parent's context. A subagent holds what it took for
-as long as it runs, so a `/set` of a row reaches only turns and agents
-started after it. A display setting (`settings.is_display`) is read as it is
-drawn (`settings.display_value`), from the operator's store, so it is no row.
-
-- `project(settings, fallback)` reads every row out of a settings store.
-- `install(context, cfg)` copies the `on_context` rows from a Config onto a
-  ToolContext.
-- `inherit(parent)` returns the `on_context` rows of a parent ToolContext.
-- `ConfigSettings` and `ContextSettings` are the dataclass bases that
-  declare the rows as fields of Config and ToolContext. Their defaults read
-  `defaults/settings.json` when an instance is built.
-"""
+"""A /set reaches turns and subagents started later; a running subagent keeps its Config."""
 
 from __future__ import annotations
 
@@ -28,7 +9,6 @@ from typing import Any
 
 from . import setting_choices, setting_values, settings as _settings
 
-# What a reader returns for a stored value it cannot use.
 INVALID: Any = object()
 
 
@@ -66,8 +46,6 @@ _ENV_NAME = r"[A-Za-z_][A-Za-z0-9_]*"
 
 
 def choice(key: str) -> Callable[[Any], Any]:
-    """A reader for setting ``key``: the choice a stored value names
-    (`js.setting_choices.for_setting`)."""
     def read(raw: Any) -> Any:
         found = setting_choices.for_setting(key).match(str(raw or ""))
         return found if found else INVALID
@@ -84,7 +62,6 @@ def names(raw: Any) -> Any:
 
 
 def paths(raw: Any) -> Any:
-    """A list of non-empty path strings, as a tuple; null is no paths."""
     if raw is None:
         return ()
     if isinstance(raw, (list, tuple)) and all(isinstance(item, str) and item.strip() for item in raw):
@@ -93,7 +70,6 @@ def paths(raw: Any) -> Any:
 
 
 def model_policy(raw: Any) -> Any:
-    """A MODEL_POLICY object (js/model_policy.py); null is no rules."""
     if raw is None:
         return {}
     from . import model_policy as _model_policy
@@ -105,8 +81,6 @@ def model_policy(raw: Any) -> Any:
 
 
 def variable_map(raw: Any) -> Any:
-    """A JSON object of environment-variable names to environment-variable
-    names, as a sorted tuple of pairs; null is none."""
     if raw is None:
         return ()
     if isinstance(raw, dict) and all(
@@ -119,7 +93,6 @@ def variable_map(raw: Any) -> Any:
 
 
 def header_lines(raw: Any) -> Any:
-    """`Name: value` entries (`setting_values.parse_header_lines`) as a dict; unset is none."""
     if raw is None:
         return {}
     if not isinstance(raw, str):
@@ -131,7 +104,6 @@ def header_lines(raw: Any) -> Any:
 
 
 def answer_exits(raw: Any) -> Any:
-    """SHELL_ANSWER_EXITS (`setting_values.parse_answer_exits`); null is none."""
     if raw is None:
         return {}
     try:
@@ -142,13 +114,12 @@ def answer_exits(raw: Any) -> Any:
 
 @dataclass(frozen=True)
 class TurnSetting:
-    attr: str                    # attribute on Config, and on ToolContext when on_context
-    key: str                     # registered setting key
-    read: Callable[[Any], Any]   # stored value -> effective value, or INVALID
+    attr: str
+    key: str
+    read: Callable[[Any], Any]
     on_context: bool = False     # also a ToolContext field; a subagent takes it from its parent
 
     def default(self) -> Any:
-        """The effective value of this setting's stock value."""
         return self.read(_settings.default_value(self.key))
 
 
@@ -176,7 +147,6 @@ TURN_SETTINGS: tuple[TurnSetting, ...] = (
     TurnSetting("edit_read_bypass_characters", "EDIT_READ_BYPASS_CHARACTERS", integer, on_context=True),
     TurnSetting("template_kwargs", "TEMPLATE_KWARGS", optional_text),
     TurnSetting("attachment_inline_max", "ATTACHMENT_INLINE_MAX", integer),
-    # --- on the ToolContext ---
     TurnSetting("max_read_lines", "READ_LINES_MAX", integer, on_context=True),
     TurnSetting("max_file_bytes", "FILE_BYTES_MAX", integer, on_context=True),
     TurnSetting("max_tool_result_bytes", "TOOL_RESULT_MAX", integer, on_context=True),
@@ -205,7 +175,6 @@ TURN_SETTINGS: tuple[TurnSetting, ...] = (
     TurnSetting("jev_model", "JEV_MODEL", optional_text, on_context=True),
     TurnSetting("paranoid_mode", "PARANOID_MODE", choice("PARANOID_MODE"), on_context=True),
     TurnSetting("skills_disabled", "SKILLS_DISABLED", names, on_context=True),
-    # --- on the Config only ---
     TurnSetting("silent_overflow_recovery", "SILENT_OVERFLOW_RECOVERY", flag),
     TurnSetting("signed_reasoning_recovery", "SIGNED_REASONING_RECOVERY", flag),
     TurnSetting("max_tool_results_per_turn_bytes", "PARALLEL_RESULTS_MAX", integer),
@@ -223,10 +192,7 @@ _MISSING = object()
 
 
 def _in_range(row: TurnSetting, value: Any) -> Any:
-    """``value``, or INVALID when `set` would refuse it for this knob (a
-    negative or zero where the knob needs more): one range rule, the one
-    setting_values.coerce_value keeps, for values that skipped it (a JSON store,
-    an agent.yaml)."""
+    """Values a JSON store or agent.yaml wrote skip set's range check; this applies it."""
     if isinstance(value, bool) or not isinstance(value, int):
         return value
     spec = _settings.SPEC_BY_KEY.get(row.key)
@@ -238,9 +204,7 @@ def _in_range(row: TurnSetting, value: Any) -> Any:
 
 def project(settings: dict | None, fallback: object | None = None,
             rows: tuple[TurnSetting, ...] = TURN_SETTINGS) -> dict[str, Any]:
-    """attr -> effective value for each of ``rows``, read from ``settings``. A value
-    the store does not hold, or holds in a form the row cannot read, is
-    ``fallback``'s attribute when a fallback is given, else the stock value."""
+    """Unreadable or missing values fall back to the fallback's value, else to the stock value."""
     store = settings if isinstance(settings, dict) else {}
     stock = _settings.package_settings()
     values: dict[str, Any] = {}
@@ -258,15 +222,12 @@ def project(settings: dict | None, fallback: object | None = None,
 
 
 def install(context: Any, cfg: Any) -> None:
-    """Copy the ``on_context`` rows from ``cfg`` onto ``context``. An attribute
-    ``cfg`` does not have leaves the context's value as it is."""
     for row in TURN_SETTINGS:
         if row.on_context and hasattr(cfg, row.attr):
             setattr(context, row.attr, getattr(cfg, row.attr))
 
 
 def inherit(parent: Any) -> dict[str, Any]:
-    """The ``on_context`` rows of ``parent``, as ToolContext keyword arguments."""
     return {
         row.attr: getattr(parent, row.attr)
         for row in TURN_SETTINGS
@@ -278,7 +239,7 @@ def _fields(rows) -> list[tuple[str, Any, Any]]:
     return [(row.attr, Any, field(default_factory=row.default)) for row in rows]
 
 
-# Bases only: `Config` and `ToolContext` write the methods over all their fields.
+# Bases only: Config and ToolContext write the methods over these fields.
 ConfigSettings = make_dataclass(
     "ConfigSettings", _fields(TURN_SETTINGS), frozen=True, kw_only=True, module=__name__,
     init=False, repr=False, eq=False,

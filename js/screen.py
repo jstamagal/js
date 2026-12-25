@@ -1,9 +1,4 @@
-"""The async REPL's full-screen layout, built around its scrollback and input line.
-
-Output never touches the input line because it is a different window. Every
-`sys.stdout`/`sys.stderr` write during the REPL is marshalled onto the loop and
-appended to the scrollback buffer; the input buffer is untouched.
-"""
+"""The REPL's full-screen layout; stdout and stderr writes land in the writing context's window."""
 from __future__ import annotations
 
 import asyncio
@@ -73,11 +68,9 @@ from . import (
     text_layout,
 )
 
-# How long after a key SCREEN_REDRAWS_MAX holds no frame back, in seconds:
-# what a key does (a turn stopped, a tool ended) shows a few ms after it.
+# Seconds after a key during which SCREEN_REDRAWS_MAX does not hold a frame back.
 KEY_CAUSES_S = 0.03
-# How long what the bars read stands while a turn prints, in seconds: longer
-# than from one tick to the next, which reads them then.
+# Seconds a bar reading may stand during a turn before it is read again.
 BARS_OLD_S = 2 * status_bar.TICK_BUSY_S
 
 
@@ -100,8 +93,6 @@ class _Drawn:
 
 
 class _Answer(_Drawn):
-    """`display.LiveSurface` over an open reply (`screen_scrollback.Reply`)."""
-
     def __init__(self, pane: Pane, thought: screen_scrollback.Whole | None) -> None:
         super().__init__(pane.loop, lambda: pane.scrollback.reply(thought))
         self.width, self.shown = pane.width, pane.scrollback.on_screen
@@ -118,7 +109,6 @@ class Pane:
         self.loop, self.scrollback, self._app = loop, scrollback, app
 
     def width(self) -> int:
-        """The columns a line drawn in it may fill."""
         return max(20, self._app.output.get_size().columns - 1)
 
     def print(self, text: str) -> None:
@@ -128,8 +118,6 @@ class Pane:
         self.loop.call_soon_threadsafe(self.scrollback.flush)
 
     def folded(self, folded: str, whole: str) -> None:
-        """A block shown as ``folded`` that the fold keys unfold to ``whole``,
-        as a folded tool row is."""
         self.exchange().close(folded, whole)
 
     def reply(self, markdown: bool, thought: screen_scrollback.Whole | None = None) -> display.Display:
@@ -140,12 +128,9 @@ class Pane:
         return display.Display(answer.commit, live=answer if markdown else None, on_end=answer.end)
 
     def reasoning(self) -> _Drawn:
-        """One stretch of reasoning (`screen_scrollback.ReasoningBlock`)."""
         return _Drawn(self.loop, lambda: self.scrollback.reasoning())
 
     def exchange(self) -> _Drawn:
-        """One tool exchange (`screen_scrollback.Exchange`): opened when the
-        call starts, redrawn in place while it runs, closed when it ends."""
         return _Drawn(self.loop, self.scrollback.exchange)
 
 
@@ -157,7 +142,6 @@ writing_to: ContextVar[Pane | None] = ContextVar("js_screen_writing_to", default
 
 @contextlib.contextmanager
 def writing(pane: Pane):
-    """Send this context's ``sys.stdout`` writes to ``pane``."""
     token = writing_to.set(pane)
     try:
         yield
@@ -184,7 +168,6 @@ class View:
         self.label_row: frames.Text | None = None
 
     def rows(self) -> int | None:
-        """The rows it filled at the last paint; None before its first."""
         return self.window.rows or None
 
 
@@ -213,21 +196,14 @@ class Windows:
         self._screen: tuple | None = None
         self.visible: list[int] = []
         self.current = 1
-        # The window that was current before this one, for `back`.
         self.previous: int | None = None
         self.invalidate: Callable[[], None] = lambda: None
-        # Redraw for output in a window on screen.
         self.grown: Callable[[], None] = lambda: self.invalidate()
         # Redraw if a line with a clock of its own would now read otherwise.
         self.refresh: Callable[[], None] = lambda: None
-        # Says something in the row under the input line for EXIT_ARM_TIMEOUT.
         self.hint: Callable[[str], None] = lambda text: None
-        # The line under each window of a split screen.
         self.label: Callable[[View], str] = lambda view: f"[{view.number}] {view.name}"
-        # The sixel pictures drawn on the terminal: the terminal's size, and
-        # each picture's number and screen row and column (`place_sixels`).
         self.sixels_drawn: tuple[Size | None, frozenset[tuple[int, int, int]]] = (None, frozenset())
-        # What killing a window stops besides closing it (`kill`).
         self.stop: Callable[[View], None] = lambda view: None
         # The number of the open window whose owner started this one's; None
         # when there is none open.
@@ -235,7 +211,6 @@ class Windows:
         self.entered: Callable[[View], None] = lambda view: None
         self.left: Callable[[View], None] = lambda view: None
         self.closed: Callable[[View], None] = lambda view: None
-        # The mouse over them, once they are on a screen (`build_app`).
         self.mouse: mouse.Mouse | None = None
 
     @staticmethod
@@ -243,7 +218,6 @@ class Windows:
         return max(1, int(fset.setting_value("WINDOW_MAX")))
 
     def set_main(self, scrollback: screen_scrollback.Scrollback) -> None:
-        """Window 1 shows ``scrollback``."""
         if self.main is None:
             self.main = self._new(1, scrollback)
             self.visible = [1]
@@ -257,7 +231,6 @@ class Windows:
         return view
 
     def attach(self, loop, app: Application) -> None:
-        """The windows are on ``app``'s screen, which runs on ``loop``."""
         self._screen = loop, app
         for view in self._views.values():
             view.pane = Pane(loop, view.scrollback, app)
@@ -266,21 +239,17 @@ class Windows:
         return self._views.get(self.current if number is None else number)
 
     def find(self, word: str) -> View | None:
-        """The window ``word`` names: its number, else its name."""
         if word.isdigit():
             return self._views.get(int(word))
         return next((view for view in self._views.values() if view.name and view.name == word), None)
 
     def scrollback(self) -> screen_scrollback.Scrollback:
-        """The scrollback of the current window."""
         return self._views[self.current].scrollback
 
     def numbers(self) -> list[int]:
         return sorted(self._views)
 
     def open(self, owner=None) -> View | None:
-        """A new hidden window numbered with the lowest free positive number,
-        its output marking it active; None when `WINDOW_MAX` are open."""
         if len(self._views) >= self.limit():
             return None
         view = self._new(self._free(), screen_scrollback.Scrollback(), owner)
@@ -296,8 +265,6 @@ class Windows:
         return next(n for n in range(1, len(self._views) + 2) if n not in self._views)
 
     def reopen(self, view: View) -> bool:
-        """Open a closed window's ``view`` again, hidden, numbered with the
-        lowest free positive number; False when `WINDOW_MAX` are open."""
         if len(self._views) >= self.limit():
             return False
         view.number, view.active = self._free(), False
@@ -306,8 +273,6 @@ class Windows:
         return True
 
     def _leaving(self, before: list[int]) -> None:
-        """Tell ``left`` of each window that was on screen in ``before``
-        and is open but off screen now."""
         for number in before:
             if number not in self.visible:
                 view = self._views[number]
@@ -333,8 +298,6 @@ class Windows:
         self.invalidate()
 
     def switch(self, number: int) -> bool:
-        """Make window ``number`` current: a hidden one takes the current
-        window's place on screen. False when there is no such window."""
         if number not in self._views:
             return False
         before = list(self.visible)
@@ -345,8 +308,6 @@ class Windows:
         return True
 
     def show(self, number: int) -> bool:
-        """Put window ``number`` on screen, under the current window, and make
-        it current. False when there is no such window."""
         if number not in self._views:
             return False
         if number not in self.visible:
@@ -355,10 +316,6 @@ class Windows:
         return True
 
     def swap(self, number: int) -> bool:
-        """Trade places on screen with window ``number`` and make it current:
-        a hidden one takes the current window's place and the current window
-        is hidden; a visible one swaps rows with it. False when there is no
-        such window."""
         if number not in self._views:
             return False
         if number in self.visible:
@@ -369,11 +326,6 @@ class Windows:
         return self.switch(number)
 
     def _hand_over(self, number: int) -> None:
-        """Before window ``number`` leaves the screen, make another window
-        current if it is the current one: the previous window when it is on
-        screen, else the one above it, else the one below. When it is the
-        only window on screen, the previous window (else the main window) takes its
-        place."""
         if number != self.current:
             return
         rest = [n for n in self.visible if n != number]
@@ -387,8 +339,6 @@ class Windows:
             self._make_current(heir)
 
     def hide(self, number: int | None = None) -> bool:
-        """Take window ``number`` (the current one without it) off the
-        screen. False when it is not on screen or is the last one there."""
         number = self.current if number is None else number
         if number not in self.visible or len(self.visible) == 1:
             return False
@@ -400,14 +350,11 @@ class Windows:
         return True
 
     def hide_others(self) -> None:
-        """Leave only the current window on screen."""
         before, self.visible = self.visible, [self.current]
         self.invalidate()
         self._leaving(before)
 
     def close(self, number: int) -> View | None:
-        """Close window ``number``; the main window stays. The view closed, or None
-        when there was none to close."""
         if number not in self._views or self._views[number] is self.main:
             return None
         if number in self.visible:
@@ -422,8 +369,6 @@ class Windows:
         return view
 
     def kill(self, number: int) -> View | None:
-        """Stop what runs in window ``number`` (`stop`) and close it; the main window
-        stays. The view killed, or None when there was none to kill."""
         view = self._views.get(number)
         if view is None or view is self.main:
             return None
@@ -431,35 +376,26 @@ class Windows:
         return self.close(number)
 
     def focus_next(self) -> None:
-        """Focus the next visible pane in screen order, wrapping to the top."""
         self._make_current(self.visible[(self.visible.index(self.current) + 1) % len(self.visible)])
 
     def cycle(self, step: int) -> int:
-        """Make the window ``step`` places on in number order current (wrapping),
-        as `switch` does; the number it made current."""
         numbers = self.numbers()
         number = numbers[(numbers.index(self.current) + step) % len(numbers)]
         self.switch(number)
         return number
 
     def next_active(self) -> int | None:
-        """The first hidden window with output not yet seen after the
-        current one in number order, wrapping; None when there is none."""
         active = self.activity()
         if not active:
             return None
         return next((n for n in active if n > self.current), active[0])
 
     def up(self) -> bool:
-        """Make the window whose owner started the current one's current, as
-        `switch` does. False when it has none open."""
         view = self._views.get(self.current)
         parent = self.parent_of(view) if view is not None and view is not self.main else None
         return parent is not None and self.switch(parent)
 
     def renumber(self, number: int) -> bool:
-        """Give the current window ``number``, trading numbers with the
-        window that has it. False for a nonpositive number."""
         old = self.current
         if number < 1:
             return False
@@ -480,16 +416,12 @@ class Windows:
         return True
 
     def move(self, step: int) -> None:
-        """Move the current window ``step`` rows of windows down the screen
-        (up when negative), stopping at the top and bottom."""
         here = self.visible.index(self.current)
         there = max(0, min(len(self.visible) - 1, here + step))
         self.visible.insert(there, self.visible.pop(here))
         self.invalidate()
 
     def resize(self, rows: int | None = None, *, by: int = 0) -> None:
-        """Ask for ``rows`` rows for the current window, or ``by`` more than it
-        has now; at least one. None with no ``by`` shares the rows again."""
         view = self._views[self.current]
         if rows is None and not by:
             view.height = None
@@ -499,19 +431,15 @@ class Windows:
         self.invalidate()
 
     def balance(self) -> None:
-        """Share the rows evenly among the windows on screen."""
         for number in self.visible:
             self._views[number].height = None
         self.invalidate()
 
     def activity(self) -> list[int]:
-        """The hidden windows with output not yet seen, in number order."""
         return [n for n in self.numbers() if self._views[n].active and n not in self.visible]
 
     def below(self) -> bool:
-        """Whether output has landed under the current window's view since it
-        last followed the tail, and its last line was not on screen at the
-        last paint."""
+        """Output has come in below the view since it last followed the tail."""
         view = self._views[self.current]
         scrollback = view.scrollback
         if scrollback.following() or not scrollback.below:
@@ -520,46 +448,32 @@ class Windows:
         return not lines or lines[-1] < scrollback.line_count - 1
 
     def page(self) -> int:
-        """Rows a scroll key moves the current window: its height less two."""
         rows = self._views[self.current].rows()
         return max(1, (rows or 3) - 2)
 
-    # --- the screen's view of a scrollback: scrolling and folds ---------
-
     def shown_lines(self, view: View) -> tuple[int, int] | None:
-        """The first and last line of its scrollback ``view`` shows; None when
-        it is off the screen or not painted yet."""
         lines = view.window.lines
         return (lines[0], lines[-1]) if lines and self._on_screen(view) else None
 
     def _moved(self, view: View) -> None:
-        """A key moved ``view``: lay it out there now, so that a key read
-        before the next frame acts on what it shows. The frame draws the same
-        rows, and what the bars say of the view, also when the input line
-        changes in the same frame."""
+        """Lays the view out now, so a key before the next frame acts on its rows."""
         if self.shown_lines(view) is not None:
             view.window.place()
             self._mark_fold(view)
             self.invalidate()
 
     def scroll(self, rows: int) -> None:
-        """Move the current window's view ``rows`` lines down (up when negative)."""
         view = self._views[self.current]
         view.scrollback.scroll(rows, *(self.shown_lines(view) or (None, None)))
         self._moved(view)
 
     def turn(self, rows: int, view: View | None = None) -> None:
-        """Move ``view``, else the current window's view, ``rows`` rows down
-        (up when negative), as the wheel does."""
         view = view or self._views[self.current]
         if self.shown_lines(view) is not None:
             view.window.turn(rows)
             self._moved(view)
 
     def show_reply(self) -> None:
-        """Put the first line of the last reply at the top of the current
-        window. One that the end of the output shows whole stays there, and
-        the view with it while more of the reply comes."""
         view = self._views[self.current]
         scrollback = view.scrollback
         top = scrollback.reply_line()
@@ -571,7 +485,6 @@ class Windows:
             self._moved(view)
 
     def mark_folds(self) -> None:
-        """Place the fold mark of each window on screen for the lines it shows."""
         for number in self.visible:
             self._mark_fold(self._views[number])
 
@@ -581,8 +494,6 @@ class Windows:
             view.scrollback.mark_on_screen(*shown)
 
     def _sixels_shown(self) -> set[tuple[int, int, int]]:
-        """Each sixel picture a window on screen shows whole: its number and
-        the screen row and column of its first cell."""
         shown: set[tuple[int, int, int]] = set()
         for number in self.visible:
             view = self._views[number]
@@ -602,11 +513,7 @@ class Windows:
         return shown
 
     def place_sixels(self, app: Application, erased: bool) -> None:
-        """Draw each sixel picture a window on screen shows whole over its
-        blank rows (`media_preview.sixel_marks`), when it was not drawn there
-        already. ``erased``: the frame drawn was drawn on a clean screen. The
-        frame that moves a picture writes over the cells it was drawn on,
-        which takes it off the terminal."""
+        """A frame drawn over a picture's cells erases it, so the picture is drawn again."""
         if not media_preview.has_sixels():
             return
         size = app.output.get_size()
@@ -623,8 +530,6 @@ class Windows:
         self.sixels_drawn = (size, shown)
 
     def fold_toggle(self) -> bool:
-        """Unfold or fold the marked block of the current window, its first
-        row kept on the screen row it was on. False when nothing there folds."""
         view = self._views[self.current]
         shown = self.shown_lines(view)
         block = view.scrollback.fold_target(*(shown or (None, None)))
@@ -637,15 +542,10 @@ class Windows:
         return True
 
     def fold_step(self, step: int) -> bool:
-        """Move the current window's fold mark ``step`` blocks down (up when
-        negative) among those on screen. False when none there folds."""
         view = self._views[self.current]
         return view.scrollback.step_mark(step, *(self.shown_lines(view) or (None, None)))
 
     def fold_all(self, collapse: bool | None = None) -> bool:
-        """`Scrollback.toggle_all` on the current window, the marked block's
-        first row kept on the screen row it was on, or the top line kept
-        when the scrolled view shows no fold. False when nothing folds."""
         view = self._views[self.current]
         shown = self.shown_lines(view)
         block = view.scrollback.marked
@@ -662,8 +562,6 @@ class Windows:
         return True
 
     def _row_of(self, view: View, block) -> int | None:
-        """The screen row ``block``'s first line was on at the last paint: 0
-        when it starts above the screen, None when it is not on screen."""
         shown = self.shown_lines(view)
         start = view.scrollback.first_line(block)
         if shown is None or start is None or start > shown[1]:
@@ -673,20 +571,12 @@ class Windows:
         return view.window.lines.index(start)
 
     def _keep(self, view: View, block, row: int | None) -> None:
-        """Scroll ``view`` so ``block``'s first line is on screen row ``row``,
-        the cursor on the last line that fits under it; the view follows
-        the tail when that is the last line. Nothing when ``row`` is None."""
         start = view.scrollback.first_line(block)
         if row is not None and start is not None:
             view.window.keep(start, row)
 
     def keep_bottom(self, rows: int) -> None:
-        """``rows`` rows are taken from the top of the scrollback region (given
-        back when negative), as the board panel above it grows: the window on
-        screen keeps each line on its screen row, the top ones going under the
-        panel. A window that follows the tail keeps its bottom anyway; with
-        more than one window on screen, which one gives up the rows is the
-        layout's, and nothing is moved."""
+        """A lone window keeps its lines on their rows; one following the tail stays put."""
         views = [self._views[n] for n in self.visible]
         if len(views) != 1 or not rows:
             return
@@ -695,12 +585,6 @@ class Windows:
             window.shift(rows)
 
     def container(self, watched: Callable[..., Callable], panels: Callable[[int], int]) -> DynamicContainer:
-        """The scrollback region: the windows on screen stacked top to bottom,
-        each over a line naming it when there is more than one, each view
-        keeping its own window (and so its own scroll position). Only the
-        windows drawn read rows of their scrollback. ``watched`` wraps the
-        text of a line whose clock runs by itself; ``panels`` is the rows the
-        panels around the region need of a screen so many rows tall."""
         def pane(view: View, *, split: bool = True) -> screen_scrollback.ScrollbackWindow:
             view.window.height = view.height if split else None
             return view.window
@@ -731,9 +615,6 @@ class Windows:
 
 
 class _ScreenStdout:
-    """`sys.stdout` for the life of the app: what is written lands in the pane
-    of the context it is written in, else in ``pane``."""
-
     def __init__(self, pane: Pane, real) -> None:
         self._pane = pane
         self._real = real
@@ -758,8 +639,6 @@ class _ScreenStdout:
 
 
 class InputEditor:
-    """The input line as a buffer the `:` ex line acts on."""
-
     def __init__(self, buffer: Buffer, submit: Callable[[], None]) -> None:
         self._buffer = buffer
         self.submit = submit
@@ -777,16 +656,12 @@ class InputEditor:
 
     @staticmethod
     async def run(argv: list[str]) -> int:
-        """Run a program on the real terminal, the screen suspended until it
-        exits; its exit status."""
         env = paranoid.operator_environment()
         return await run_in_terminal(lambda: subprocess.call(argv, env=env), in_executor=True)
 
 
 @dataclass(frozen=True)
 class Handler:
-    """What an action runs, and where: prompt_toolkit's handler, filter and eager flag."""
-
     fn: Callable
     filter: FilterOrBool = True
     eager: FilterOrBool = False
@@ -797,8 +672,6 @@ _esc_alone = Condition(lambda: not get_app().key_processor.input_queue)
 
 
 def bind_actions(kb: KeyBindings, keymap: keys.Keymap, handlers: dict[str, Handler]) -> None:
-    """Add each key sequence ``keymap`` gives an action to ``kb``, running that
-    action's handler. Every action in ``keymap`` has one in ``handlers``."""
     for name, sequences in keymap.items():
         handler = handlers[name]
         for sequence in sequences:
@@ -891,7 +764,6 @@ def build_app(
     ex_buffer = Buffer(multiline=False)
     search_toolbar = SearchToolbar(ignore_case=True)
     kb = KeyBindings()
-    # The focusable panes that put their keys on the status bar.
     panes: list[KeysPane] = []
 
     hint = second_press.SecondPress(lambda: app.invalidate())
@@ -998,7 +870,6 @@ def build_app(
         return None
 
     def _act(act: Callable[..., object], *args) -> Callable:
-        # A frame follows every key's handler: prompt_toolkit asks for it.
         return lambda event: act(*args)
 
     def _window_goto(event) -> None:
@@ -1019,8 +890,6 @@ def build_app(
             windows.switch(windows.previous)
 
     def _tab(event) -> None:
-        # The first Tab fills in what every match shares and lists them all;
-        # each Tab after that selects the next one.
         b = event.current_buffer
         if b.complete_state:
             b.complete_next()
@@ -1067,7 +936,6 @@ def build_app(
         "window_keys": Handler(_act(on_line, "/window keys")),
         "window_hide": Handler(_act(windows.hide)),
         "window_kill": Handler(lambda event: windows.kill(windows.current)),
-        # Without an agents pane the agents key does nothing.
         "agents": Handler(lambda event: None),
     }
     # What each text that changes by itself (a clock, a spinner, a setting)
@@ -1090,8 +958,6 @@ def build_app(
         return draw
 
     def _refresh() -> None:
-        """Ask for a frame when one of those texts reads otherwise now. It
-        draws what was read here."""
         frame["ticked_at"] = time.monotonic()
         now = {text: text() for text in list(drawn)}
         if now != drawn:
@@ -1109,7 +975,6 @@ def build_app(
         columns = _screen_size().columns
         focused = next((pane for pane in panes if get_app().layout.has_focus(pane.window)), None)
         if focused is not None:
-            # The pane's keys stand in for the bar while it has the focus.
             return text_layout.elide(focused.keys(columns), columns)
         return status(columns)
 
@@ -1118,8 +983,6 @@ def build_app(
         line = topbar(_screen_size().columns) if topbar is not None else None
         return line or " "
 
-    # What the settings say of a frame: its style sheet, whether it has a top
-    # bar, the editing mode and the redraw cap.
     frame: dict = {"ticked_at": 0.0}
 
     def _settings() -> dict:
@@ -1129,12 +992,10 @@ def build_app(
                 "editing": EditingMode.VI if editing_mode() == "vi" else EditingMode.EMACS,
                 "interval": 1.0 / cap if cap > 0 else None}
 
-    # Settings it cannot read leave the frame as it was.
     _frame_settings = _watched(_settings, {})
     frame.update(_frame_settings())
 
     def _panel_rows(rows: int) -> int:
-        # The agents pane gives way down to its title and a row.
         return (board.rows(rows) if board is not None else 0) + (2 if agents is not None and agents.shown else 0)
 
     def _input_height() -> Dimension:
@@ -1160,7 +1021,6 @@ def build_app(
                                            input_processors=[HighlightIncrementalSearchProcessor(), pastes.PartLabels()],
                                            search_buffer_control=search_toolbar.control,
                                            lexer=None),
-                             # A long line wraps; the box grows to half the screen before it scrolls.
                              height=_input_height, dont_extend_height=True, wrap_lines=True,
                              get_line_prefix=_before_input),
                 ConditionalContainer(frames.Text(lambda: fset.tint("COLOR_WARN", hint.text)),
@@ -1179,7 +1039,6 @@ def build_app(
         ),
         focused_element=input_buffer,
     )
-    # Whether the frame being drawn starts from a clean screen.
     erased = [False]
 
     def _ask() -> None:
@@ -1187,10 +1046,7 @@ def build_app(
         app.invalidate()
 
     def _grown() -> None:
-        """Ask for a frame of a window's new output. What it says of the turn
-        the bars say too, but a turn may print a hundred times a second: while
-        one runs they are read every TICK_BUSY_S (`status_bar.tick`), or here
-        when that sleeps still."""
+        """A running turn's output rereads the bars when their last read is BARS_OLD_S old."""
         running = turn_active()
         if not running or not frame.get("running") or time.monotonic() - frame["ticked_at"] >= BARS_OLD_S:
             frame["running"] = running
@@ -1221,15 +1077,12 @@ def build_app(
         frame.update(_frame_settings())
         app.editing_mode, app.min_redraw_interval = frame["editing"], frame["interval"]
         if board is not None:
-            # The board panel grew or shrank: what the window shows stays on its rows.
             rows = board.rows(app.output.get_size().rows)
             moved, frame["board_rows"] = rows - frame.get("board_rows", 0), rows
             if moved:
                 windows.keep_bottom(moved)
 
     def _after_render(app: Application) -> None:
-        # The mark follows what the frame showed; moving it redraws two
-        # blocks and asks for the next frame.
         if time.monotonic() - frame.get("key", 0.0) < KEY_CAUSES_S:
             # The next frame may show what the key did: it is not held back either.
             app._last_redraw_time = 0.0
@@ -1289,33 +1142,20 @@ def build_app(
 
 @dataclass(eq=False)
 class KeysPane:
-    """A pane on the screen that takes the focus and, while it has it, puts
-    its own keys on the status bar in place of the bar (`build_app`).
-    ``window`` is what takes the focus, ``keys`` the line the bar shows on
-    a terminal so many columns wide (`msgs.PANE_KEYS`), ``shown`` whether
-    the pane is on screen, ``wheel`` what a notch of the wheel over it does."""
-
     window: Window
     keys: Callable[[int], str]
     shown: Callable[[], bool]
     wheel: Callable[[int], None]
 
 
-# How a pane's keys line names a key.
 _KEY_GLYPHS = {"up": "↑", "down": "↓", "left": "←", "right": "→", "escape": "esc"}
 
 
-# The entries at the end of a pane's key table that its keys line always
-# names: the keys that close the pane and that list all its keys.
+# Close and help, last in the table, stay when the line runs out of room.
 _PANE_KEYS_KEPT = 2
 
 
 def pane_keys(pane: msgs.Message, table, columns: int) -> str:
-    """The status bar's line for a pane on a terminal ``columns`` wide: its
-    name, then each entry of ``table`` (label, ((sequences, act), ...)) as
-    the first key of each of its bindings and the label, `↑↓ move`. The
-    last two entries (close, and the key that lists them all) are always
-    named; the others, in order, as many as fit."""
     entries = ["".join(" ".join(_KEY_GLYPHS.get(key, key) for key in sequences[0]) for sequences, _act in bindings)
                + " " + label.words() for label, bindings in table]
     optional, kept = entries[:-_PANE_KEYS_KEPT], entries[-_PANE_KEYS_KEPT:]
@@ -1336,10 +1176,6 @@ def _screen_size() -> Size:
 
 
 def _board_panel(board, watched: Callable[..., Callable], style: Callable[[], str]) -> ConditionalContainer:
-    """The board panel at the top of the screen: ``board``'s rows on
-    ``style`` (COLOR_BOARD_TEXT on COLOR_BOARD_BACKGROUND), the full width,
-    one row a subagent; hidden while it has none to show."""
-
     def _lines() -> list[str]:
         size = _screen_size()
         return board.lines(size.columns, size.rows)
@@ -1351,16 +1187,8 @@ def _board_panel(board, watched: Callable[..., Callable], style: Callable[[], st
 
 def _agents_pane(agents, input_buffer: Buffer, handlers: dict[str, Handler], panes: list[KeysPane],
                  watched: Callable[..., Callable], style: Callable[[], str]) -> ConditionalContainer:
-    """The agents pane: a title rule over ``agents`` rendered to fit, half
-    the screen at most, or all but a few rows of it while its keys' help or
-    an opened row needs them, every row of it on ``style`` (COLOR_PANE_BG), with
-    the keys it takes while it has the focus; the status bar names those
-    keys meanwhile. Adds the agents key's handler to ``handlers`` and the
-    pane to ``panes``."""
-
     def _most(rows: int) -> int:
-        # What the screen spares it: its title, the status bar, the input
-        # line and a row of the window above it stay on screen.
+        # Four rows stay for the title, status bar, input line and a window row.
         return max(3, rows - 4)
 
     def _lines() -> list[frames.Line]:
@@ -1370,8 +1198,6 @@ def _agents_pane(agents, input_buffer: Buffer, handlers: dict[str, Handler], pan
     lines = watched(_lines, [])
 
     def _title() -> str:
-        # A rule across the pane's top naming it, as a window's label names
-        # the window under it.
         lead = f"── {msgs.AGENTS_TITLE.words()} "
         return lead + "─" * max(0, _screen_size().columns - text_layout.cells(lead))
 
@@ -1397,13 +1223,11 @@ def _agents_pane(agents, input_buffer: Buffer, handlers: dict[str, Handler], pan
         focus_input()
 
     def _press(act: Callable[[], object]) -> None:
-        # Any key but x calls off a stop x asked for once.
         if act != agents.stop:
             agents.disarm()
         act()
 
     agents.focus_pane, agents.focus_input = focus_pane, focus_input
-    # Each key the pane takes, under the label the status bar gives it.
     table = (
         (msgs.AGENTS_KEY_MOVE, (((("up",), ("k",)), lambda: agents.move(-1)),
                                 ((("down",), ("j",)), lambda: agents.move(1)))),
@@ -1435,8 +1259,7 @@ def _agents_pane(agents, input_buffer: Buffer, handlers: dict[str, Handler], pan
 
 
 def give_back(app: Application, text: str) -> None:
-    """Put ``text``, sent lines that no turn took, ahead of what is in the
-    input line; the cursor stays where it was in that."""
+    """Lines no turn took go back ahead of the input line; cursor keeps its place."""
     buffer = app.layout.get_buffer_by_name(DEFAULT_BUFFER)
     typed = buffer.document
     text = "\n".join(filter(None, (pastes.collapse(text), typed.text)))
@@ -1445,9 +1268,6 @@ def give_back(app: Application, text: str) -> None:
 
 
 class FixedOutput(DummyOutput):
-    """An output that writes nothing, ``columns`` by ``rows`` cells: what
-    `snapshot` paints an application on."""
-
     def __init__(self, columns: int, rows: int) -> None:
         self._size = Size(rows=rows, columns=columns)
 
@@ -1456,17 +1276,12 @@ class FixedOutput(DummyOutput):
 
 
 def snapshot(app: Application) -> str:
-    """What ``app`` paints on its output's cells (a `FixedOutput`), as text
-    with the escapes a 24-bit terminal gets, a line a row, blank rows at
-    the bottom dropped. The picker or the REPL screen itself, drawn into a
-    scrollback or a file. It paints on an event loop of its own, which the
-    background work a paint starts (a buffer loading its history) runs on,
-    so it is called from a thread that runs no loop."""
+    """Calls asyncio.run, so call it from a thread with no running loop."""
     size = app.output.get_size()
     painted = Screen()
 
     async def paint() -> None:
-        # A session of its own: the one it would share is where the REPL's thread looks up which app a key is for.
+        # Needs its own app session, else the REPL thread's key lookup finds the wrong app.
         with create_app_session(), set_app(app):
             app.layout.container.write_to_screen(
                 painted, MouseHandlers(), WritePosition(0, 0, size.columns, size.rows), "", False, None)
@@ -1496,7 +1311,6 @@ def snapshot(app: Application) -> str:
 
 @contextlib.contextmanager
 def capture_stdio(pane: Pane):
-    """Route sys.stdout/sys.stderr into ``pane`` while the app runs."""
     proxy = _ScreenStdout(pane, sys.__stdout__)
     with contextlib.redirect_stdout(proxy), contextlib.redirect_stderr(proxy):
         yield

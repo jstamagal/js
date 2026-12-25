@@ -1,29 +1,4 @@
-"""REPL Tab completion — prefix match, rotating menu. No fuzzyfind.
-
-Routed by where the word under the cursor sits (a port of an ircII `bind ^I`).
-First word of the line is always command completion from the command table
-(a bare word gets an implicit leading ``/`` — ``comp`` -> ``/compact``). For
-every other word, path detection runs FIRST — a token that looks like a path
-(``/a/b`` or ``@/a/b``) always wins filesystem completion regardless of which
-command it's an argument to, but for ``agents`` and ``models``, whose names
-have slashes — then the command's ``complete`` source decides:
-
-- ``set``    -> setting keys; the word after the key completes the setting's
-  choices (`js.setting_choices`), e.g. ``EFFORT``.
-- ``fset``   -> /fset entries; the word after the name completes the
-  entry's choices, e.g. ``CODE_STYLE`` and ``THEME``.
-- ``agents``, ``models`` -> the names `js.complete_values` finds.
-- ``events`` -> event names.
-- ``path``   -> filesystem.
-- none       -> no completion (a command argument never reaches the
-  spellchecker).
-
-A first word that is not a command is prose -> spellcheck (backend injected
-via ``spell``).
-
-Always PREFIX match (``startswith``), never fuzzy subsequence. Tab-triggered,
-rotating menu is configured on the screen, not here.
-"""
+"""Path tokens beat a command's source, except agents and models, whose names have slashes."""
 
 from __future__ import annotations
 
@@ -36,7 +11,7 @@ from prompt_toolkit.completion import Completer, Completion
 
 from . import complete_values, events, fset, setting_choices, spelling
 
-_TRAILING_TOKEN = re.compile(r"\S*$")  # run of non-space chars before the cursor
+_TRAILING_TOKEN = re.compile(r"\S*$")
 
 
 def _prefix(pool: Iterable[str], token: str) -> list[str]:
@@ -44,23 +19,16 @@ def _prefix(pool: Iterable[str], token: str) -> list[str]:
 
 
 def value_candidates(key: str, token: str) -> list[str]:
-    """The choices of setting `key` (`js.setting_choices`, any case and
-    spelling) that `token` starts."""
     choices = setting_choices.for_setting(key)
     return [] if choices is None else choices.completions(token)
 
 
 def fset_value_candidates(name: str, token: str) -> list[str]:
-    """The choices of /fset entry `name` that `token` starts."""
     choices = setting_choices.for_fset(name)
     return [] if choices is None else choices.completions(token)
 
 
 def command_candidates(token: str, verbs: Iterable[str], bare_words: Iterable[str] = ()) -> list[str]:
-    """First-word completion over the table's verbs. Prefix match; a slashless
-    word gets an implicit ``/`` so ``comp`` completes to ``/compact``.
-    ``bare_words`` are commands typed without the ``/`` (``exit``); they
-    complete as themselves."""
     word = token.removeprefix("/")
     found = {"/" + verb for verb in verbs if verb.startswith(word)}
     found.update(bare for bare in bare_words if bare.startswith(token))
@@ -68,12 +36,10 @@ def command_candidates(token: str, verbs: Iterable[str], bare_words: Iterable[st
 
 
 def looks_like_path(token: str) -> bool:
-    """A mid-line token is a path if it starts with @ or contains a slash."""
     return token.startswith("@") or "/" in token
 
 
 def path_candidates(token: str) -> list[str]:
-    """Filesystem completion for a path-like token; preserves a leading @."""
     at = token.startswith("@")
     raw = token[1:] if at else token
     base = os.path.expanduser(raw)
@@ -99,9 +65,7 @@ def event_candidates(token: str) -> list[str]:
 
 
 def hunspell_suggest(word: str, *, lang: str | None = None) -> list[str]:
-    """Spelling suggestions for one word via ``hunspell -a``. Returns [] for a
-    correct word, an empty/non-alpha token, or if hunspell/the dict is missing
-    (so the REPL never breaks when ``hunspell-<lang>`` isn't installed)."""
+    """Returns [] when hunspell or its dictionary is missing, so spellcheck is optional."""
     if not word or not word.isalpha():
         return []
     try:
@@ -123,14 +87,7 @@ def hunspell_suggest(word: str, *, lang: str | None = None) -> list[str]:
 
 
 class JsCompleter(Completer):
-    """Routes the cursor word to command / arg / path / spell candidates.
-
-    ``commands`` returns the command table as verb -> argument completion
-    source (read per keystroke, so aliases defined mid-session complete);
-    ``setting_keys`` is the static setting list; ``fset_names`` the /fset entries; ``spell`` is an injected
-    ``str -> list[str]`` suggester; ``bare_words`` are the slashless commands. Keeps this module dependency-free
-    and unit-testable.
-    """
+    """commands is called for each completion, so aliases defined mid-session complete."""
 
     def __init__(
         self,
@@ -147,11 +104,10 @@ class JsCompleter(Completer):
         self._spell = spell
 
     def candidates(self, text_before_cursor: str) -> tuple[list[str], int]:
-        """Pure-ish: (candidate list, token length) for the text left of cursor."""
         token = _TRAILING_TOKEN.search(text_before_cursor).group(0)
         before = text_before_cursor[: len(text_before_cursor) - len(token)]
         table = self._commands()
-        if before.strip() == "":  # nothing but whitespace before -> first word
+        if before.strip() == "":
             found = command_candidates(token, table, self._bare_words)
             if not found and looks_like_path(token):
                 # A line may open with a path (`~/notes.md what is this`).

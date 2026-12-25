@@ -70,5 +70,4 @@ def read_regular_bytes(path: Path, limit: int | None = None) -> bytes:
 
 
 def lf(text: str) -> str:
-    """``text`` with every line ending, CRLF or CR, made LF."""
     return text.replace("\r\n", "\n").replace("\r", "\n") if "\r" in text else text

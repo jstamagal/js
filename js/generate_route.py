@@ -1,4 +1,3 @@
-"""Resolve media and writer routes from their respective CLI and setting values."""
 from __future__ import annotations
 
 import os

@@ -1,6 +1,3 @@
-"""The commands and skills a prompt from an ACP client can name: what the
-client is told of them, and what the worker does with a prompt that names one."""
-
 from __future__ import annotations
 
 import contextlib
@@ -23,7 +20,7 @@ OFFERED = {"compact": (msgs.ACP_COMPACT, ""), "rewind": (msgs.ACP_REWIND, "N or 
            "name": (msgs.ACP_NAME, "the new title")}
 # A client may cut a longer description in the middle of a word.
 DESCRIPTION_CHARS = 1_000
-# `$NAME` anywhere in a prompt names a skill; `/skill NAME` and `/NAME` start one.
+# `$NAME` is not read in a prompt starting with `/`; commands win over a skill's `/NAME`.
 _MENTION = re.compile(r"(?<![\w$])\$([A-Za-z0-9][\w:.-]*)")
 
 
@@ -32,8 +29,6 @@ def _catalog(cwd: Path, values: dict) -> skills.SkillCatalog:
 
 
 def available(cwd: Path, values: dict) -> list[dict[str, str]]:
-    """The commands a session in ``cwd`` has, each with its name, description
-    and hint: js's own, the user's command files, and each skill as `$NAME`."""
     from .repl_commands import COMMANDS
 
     found = [{"name": name, "description": words.words(), "hint": hint} for name, (words, hint) in OFFERED.items()]
@@ -86,7 +81,6 @@ def for_model(text: str, typed: str, values: dict) -> tuple[str | None, str | No
 
 
 def _with_skills(text: str, typed: str, catalog: skills.SkillCatalog) -> str:
-    """``text`` after the instructions of each skill ``typed`` names."""
     named: dict[str, str] = {}
     for word in _MENTION.findall(typed):
         name = word.rstrip(".:-")
@@ -97,7 +91,6 @@ def _with_skills(text: str, typed: str, catalog: skills.SkillCatalog) -> str:
 
 
 async def _ran(line: str, state: ReplState, cfg: Config, turn_running: bool) -> str:
-    """What the command ``line`` printed, or why it was refused."""
     from . import repl_commands
 
     verb, _, arg = line[1:].partition(" ")
@@ -106,7 +99,7 @@ async def _ran(line: str, state: ReplState, cfg: Config, turn_running: bool) -> 
     printed = io.StringIO()
     with contextlib.redirect_stdout(printed):
         if verb == "stats":
-            # The chat's: the run is this command.
+            # Stats reads the chat's own run, so it skips the REPL dispatch.
             outcome = repl_commands.COMMANDS[verb].handler()(arg, None, cfg)
         else:
             _handled, outcome = repl_commands.run_command(line, state, cfg)

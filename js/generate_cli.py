@@ -1,4 +1,3 @@
-"""Standalone command line for media generation."""
 from __future__ import annotations
 
 import argparse
@@ -247,9 +246,7 @@ def error_line(exc):
 
 @dataclass
 class Generated:
-    """What a run made: the files it wrote, the artifact for stdout (`-o -`),
-    the job id of a --submit-only run, the --dry-run preview, and the cost
-    the provider reported, in ticks (None when it reported none)."""
+    """Cost is in ticks, 10**10 to the dollar; None when the provider reported none."""
     outputs: list[Path] = field(default_factory=list)
     data: bytes | None = None
     job: str | None = None
@@ -306,20 +303,15 @@ def run(a, values, asks):
 
 
 def cost_line(ticks):
-    """How a run reports the cost the provider reported, "" for none."""
     return "" if ticks is None else f"cost {generate_http.dollars(ticks)}"
 
 
 def report_cost(a):
-    """Print the cost the provider reported for this run, if it reported one."""
     if a is not None and (line := cost_line(a.cost_ticks)):
         _stderr(line)
 
 
 def show_picture(path, values):
-    """Draw the image or video at ``path`` on the terminal stdout is, the
-    way GENERATE_PREVIEW picks (`media_preview`), as wide as the terminal and
-    at most GENERATE_PREVIEW_ROWS_MAX rows tall."""
     drawn = media_preview.way(settings.knob(values, "GENERATE_PREVIEW"))
     if drawn is None or not sys.stdout.isatty():
         return

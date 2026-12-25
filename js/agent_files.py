@@ -1,5 +1,3 @@
-"""Filename conventions shared by agent discovery and prompt loading."""
-
 import re
 from collections.abc import Callable, Iterable
 from pathlib import Path
@@ -24,7 +22,6 @@ def is_zero_file(path: Path) -> bool:
 
 
 def _last_word(path: Path) -> str:
-    """What the stem ends in after its last `-` or `_`: `env` of `02-my_env.md`."""
     return path.stem.replace("_", "-").rpartition("-")[2]
 
 
@@ -35,13 +32,11 @@ def is_benchmark_file(path: Path) -> bool:
 
 
 def system_kind(path: Path) -> str | None:
-    """`prompt` or `env` for a file that is system-prompt text, else None."""
     word = _last_word(path)
     return word if word in (PROMPT_KIND, ENV_KIND) else None
 
 
 def _is_agent_filename(path: Path) -> bool:
-    """Whether the filename identifies an agent source, including legacy manifests."""
     if path.name == AGENT_MANIFEST or (path.suffix == ".yaml" and is_zero_file(path)):
         return True
     return path.suffix == ".md" and (

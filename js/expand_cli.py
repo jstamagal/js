@@ -1,14 +1,3 @@
-"""`js expand [FILE...]`: prompt text expanded the way a run expands it, and
-printed, with no model called and nothing saved.
-
-The run's setup is the one `js.cli` gives a run (setting sources, .env and the
--C jail, the environment flags, the prompt options), the agent settles through
-`run_assembly.settle_for` as the REPL or a -p run settles it, and every text is
-expanded by `persona.expand_agent_text`: a file read as its name makes it
-(`persona.agent_file_text`), the system prompt as `settle` expands it, message
-files through `agent_messages`. --trace and --json keep the directives each
-expansion met (`promptexpand.Directive`) and the part of the prompt each stands
-in (`persona.PromptPart`)."""
 from __future__ import annotations
 
 import argparse
@@ -37,7 +26,6 @@ from . import (
 from .cli_options import invocation
 from .text_bytes import elide
 
-# A traced directive's source is shown on one line, cut to this many characters.
 _SOURCE_WIDTH = 60
 
 
@@ -61,13 +49,11 @@ def parser() -> argparse.ArgumentParser:
 
 @dataclass
 class Section:
-    """One piece of what is printed: a part of the system prompt, a file, or a
-    turn, expanded, with the directives that stand in it."""
     role: str                   # system, file, user or assistant
     origin: str                 # the file it came from, or the option that gave it
     text: str
     directives: list[promptexpand.Directive] = field(default_factory=list)
-    lines: list[int] = field(default_factory=list)  # each directive's line in its file
+    lines: list[int] = field(default_factory=list)
     note: str = ""
     # A turn whose text reaches the model; a user file ending on a control
     # word sends nothing.
@@ -133,8 +119,6 @@ def main(argv: list[str]) -> int:
 
 
 def _stdin(args: argparse.Namespace) -> str | None:
-    """The text piped in to expand: stdin when FILE is -, or when no FILE is
-    named and stdin brings any text; None otherwise."""
     if "-" in args.files:
         return sys.stdin.read()
     if args.files or sys.stdin is None or sys.stdin.isatty():
@@ -144,8 +128,6 @@ def _stdin(args: argparse.Namespace) -> str | None:
 
 
 def _agent_of(path: Path) -> str | None:
-    """The agent whose prompt directory holds ``path``, in any layer; None
-    for a file in no agent's directory."""
     directory = path.resolve().parent
     for root in reversed(paths.agent_roots()):
         try:
@@ -165,7 +147,6 @@ def _agent_of(path: Path) -> str | None:
 
 
 def _files(args: argparse.Namespace, stdin_text: str | None, cfg, traced: bool) -> list[Section]:
-    """Each FILE (and stdin) expanded as the run's agent would expand it."""
     sections = []
     for name in args.files or ["-"]:
         if name == "-":
@@ -174,7 +155,7 @@ def _files(args: argparse.Namespace, stdin_text: str | None, cfg, traced: bool) 
             path = Path(name)
             text, origin = P.agent_file_text(path), str(path)
             user = agent_files.is_message_file(path) and agent_files.MESSAGE_FILE.fullmatch(path.stem)[2] == "user"
-        # A user file always has PROMPT, empty with no -p; -p gives any file it.
+        # Runs give PROMPT to user files alone; here -p gives it to any FILE.
         variables = {"PROMPT": args.prompt or ""} if user or args.prompt is not None else None
         trace: list | None = [] if traced else None
         parts = (P.PromptPart(origin, text),)
@@ -184,7 +165,6 @@ def _files(args: argparse.Namespace, stdin_text: str | None, cfg, traced: bool) 
 
 
 def _system(settled: run_assembly.SettledRun, trace: list | None) -> list[Section]:
-    """The system prompt the settled run sends, one section per part."""
     if settled.recorded_system is not None and settled.system is settled.recorded_system:
         session = session_store.display_name(settled.config.session_file)
         origin = msgs.EXPAND_RECORDED_ORIGIN.text(session=session)
@@ -194,9 +174,7 @@ def _system(settled: run_assembly.SettledRun, trace: list | None) -> list[Sectio
 
 
 def _turns(args: argparse.Namespace, settled: run_assembly.SettledRun, traced: bool) -> list[Section]:
-    """The turns a run sends after the system prompt: each message file as
-    `agent_messages.initialize` expands it, up to a control word that ends
-    the exchanges, then the -p prompt unless a user file took it."""
+    """LOOP or HALT ends the turns, -p included; a user file may carry -p itself."""
     cfg, spec = settled.config, settled.prompt_spec
     sections: list[Section] = []
     if spec.exchanges and M.load_replay_messages(cfg.session_file):
@@ -236,10 +214,7 @@ def _turns(args: argparse.Namespace, settled: run_assembly.SettledRun, traced: b
 
 
 def _sections(role: str, source: str, parts, directives: list | None, expanded: str) -> list[Section]:
-    """``expanded``, the expansion of ``source``, cut into one section per
-    part of ``parts`` that stands in ``source``, each with its directives.
-    With no ``directives`` traced, where a part's expansion ends is not
-    known: the text is one section, named for its first part."""
+    """Untraced, the expansion stays one section named for its first part: part ends are unknown."""
     if directives is None:
         return [Section(role, parts[0].origin if parts else "", expanded)]
     spans: list[tuple[str, int, int]] = []
@@ -278,8 +253,7 @@ def _out(position: int, directives: list) -> int:
 
 
 def _first_line(origin: str, text: str) -> int:
-    """The line of its file that ``text`` starts on: 1 unless the file reads
-    with more ahead of it, as a benchmark's frontmatter is."""
+    """Finds the text's first match in the file, which may be in the frontmatter; else 1."""
     path = Path(origin)
     try:
         raw = path.read_text(encoding="utf-8-sig") if path.is_absolute() and path.is_file() else ""
@@ -316,9 +290,6 @@ def _detail(d: promptexpand.Directive) -> str:
 
 
 def _print_plain(agent: str, system: str | None, sections: list[Section]) -> None:
-    """The expanded text as it is sent: the system prompt whole, or the one
-    file. With turns or more than one file, each piece is under a line naming
-    its role and origin."""
     out = sys.stdout
     pieces = [("system", agent, system)] if system is not None else []
     pieces += [(section.role, settings_file.shown(section.origin), section.text)

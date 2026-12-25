@@ -1,7 +1,3 @@
-"""The bus as tools a model calls: a swarm agent's send, who, claim and
-release, subscribe, wake_me, retire, recruit and the work board's tasks; a
-subagent's post and ask, to the agent that started it (`js.board`)."""
-
 from __future__ import annotations
 
 import functools
@@ -226,7 +222,6 @@ BOARD_TOOLS = frozenset({"post", "ask"})
 
 
 def _on_bus(handler: Callable) -> Callable:
-    """`handler`, answering an agent that has no seat with that."""
     @functools.wraps(handler)
     def call(*, context: Any = None, **args: Any) -> str:
         return _OFF_BUS if getattr(context, "seat", None) is None else handler(**args, context=context)
@@ -236,8 +231,6 @@ def _on_bus(handler: Callable) -> Callable:
 def _tool(name: str, handler: Callable, params: dict[str, dict], *, source: str = "swarm",
           presentation: Presentation | None = None, read_only: bool = False, optional: tuple[str, ...] = (),
           **values: str) -> Tool:
-    """The tool `name`, its words from its contract with `values` filled in;
-    a parameter is required unless it has a default or is ``optional``."""
     described = {param: {**schema, "description": load_parameter_description(name, param, **values)}
                  for param, schema in params.items()}
     return Tool(name, load_description(name), handler, described, source=source, read_only=read_only,
@@ -249,7 +242,6 @@ _TEXT = {"type": "string"}
 
 
 def board_tools() -> tuple:
-    """A subagent's tools for its board: post and ask, to the agent that started it."""
     return (
         _tool("post", _post, {"text": _TEXT}, source="board", presentation=Presentation(said="text", counts="message")),
         _tool("ask", _ask, {"question": _TEXT}, source="board", presentation=Presentation(said="question", counts="message")),
@@ -285,12 +277,10 @@ def _with(registry, added: tuple):
 
 
 def with_board_tools(registry):
-    """`registry` plus post and ask: what every subagent's surface carries."""
     return _with(registry, board_tools())
 
 
 def with_bus_tools(registry):
-    """`registry` plus the bus tools: what the runner puts on every agent's surface."""
     extended = _with(registry, tools())
     for canonical, public in registry.public_aliases.items():
         owner = extended.aliases.get(public.lower())

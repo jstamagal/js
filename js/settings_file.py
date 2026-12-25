@@ -1,35 +1,4 @@
-"""A settings file: `settings.json`, one per layer, laid out in sections.
-
-The stock layer is `defaults/settings.json`; over it the home's
-`~/.js/settings.json`, then each project `.js/settings.json` and
-`.js/settings.local.json` (`js.config.config_files`). A file is one JSON
-object:
-
-    {
-      "_comment": "what the file is",
-      "subagents": {                      a tab: a group of sections
-        "_comment": "what the tab holds",
-        "limits": {                       a section of the tab
-          "_comment": "what the section holds",
-          "_SUBAGENT_WORKERS_MAX": "what the setting does",
-          "SUBAGENT_WORKERS_MAX": 16
-        }
-      }
-    }
-
-A key in UPPER_SNAKE is a setting (`js.settings.REGISTRY`) or an /fset entry
-(`js.fset`), spelled exactly as registered; its value is real JSON: a string,
-a number, true/false, a list or an object, as the setting's type takes, and
-`null` for nothing set. A lowercase key is a section holding more keys, at
-any depth; js reads a setting wherever it sits, and `/save` writes it where
-`defaults/settings.json` has it. A key starting with `_` is a comment.
-
-A file is read whole (`read`): any problem in it, its first one named in one
-line (`SettingsFileError`), and none of it is used. Every value goes through
-the same check `set` gives it (`js.setting_values.coerce_value`).
-`write` edits a file in place (`update`): the keys it is given change, every
-other key, comment and section stays.
-"""
+"""Later layers win: stock, home, then project files; an unusable file is skipped whole."""
 
 from __future__ import annotations
 
@@ -46,27 +15,21 @@ from . import atomic, fset, jail, jsrc_line, messages as msgs, oslock, settings 
 from .text_bytes import elide
 
 FILE_NAME = "settings.json"
-# A key holding a comment, and the comment key of a setting or entry NAME: `_NAME`.
 COMMENT = "_"
 SECTION_COMMENT = "_comment"
 # `update`'s value for a key the file is to lose.
 REMOVE = object()
 
-# The tab the /fset entries are written in (`place`).
 LOOK = "look"
 
 
 class SettingsFileError(ValueError):
-    """A settings file js cannot use: the one line that says where and why."""
+    pass
 
 
 @dataclass
 class Layer:
-    """What one settings file sets: ``settings``, a store as every one is,
-    value by setting, None for a `null`; ``fset``, the
-    /fset entries, None for one the file clears; ``unknown``, a line for each
-    name in it that js does not have, which sets nothing; ``document``, the
-    JSON object as it is, comments and all."""
+    """fset values of None mean the file clears that /fset entry."""
 
     document: dict = field(default_factory=dict)
     settings: dict = field(default_factory=dict)
@@ -75,19 +38,16 @@ class Layer:
 
 
 def is_settings_file(path: Path) -> bool:
-    """Whether ``path`` is a settings file rather than a jsrc."""
     return Path(path).suffix == ".json"
 
 
 def shown(path: Path | str) -> str:
-    """``path`` as a message names it: under the home directory as `~/…`."""
     text = str(path)
     home = str(Path.home())
     return "~" + text[len(home):] if text == home or text.startswith(home + "/") else text
 
 
 def _key_line(text: str, key: str) -> int | None:
-    """The line of ``text`` key ``key`` is first written on, or None."""
     match = re.search('"' + re.escape(key) + r'"\s*:', text)
     return None if match is None else text.count("\n", 0, match.start()) + 1
 
@@ -111,16 +71,12 @@ _JSON_TYPES = {"str": (str, "a string"), "int": (int, "a whole number"), "float"
 
 
 def _typed(spec: _s.SettingSpec, value: Any) -> str | None:
-    """The JSON type ``spec`` takes, when ``value`` is not of it; else None."""
     wanted, words = _JSON_TYPES.get(spec.type, (object, None))
-    # True and False are ints to Python.
     return None if isinstance(value, wanted) and isinstance(value, bool) == (wanted is bool) else words
 
 
 def coerce(spec: _s.SettingSpec, value: Any) -> tuple[Any, str | None]:
-    """``value``, as a settings file gives it, as setting ``spec`` holds it,
-    through the check `set` gives the same value (`coerce_value`); or the
-    reason it cannot be. `null` is None: nothing set."""
+    """Checks value as set would (coerce_value); a reason string when it fails."""
     from .setting_values import coerce_value, config_value_text
 
     if value is None:
@@ -139,8 +95,6 @@ def _brief(value: Any, spec: _s.SettingSpec | None = None) -> str:
 
 
 def _entry_value(name: str, value: Any) -> tuple[str | None, str | None]:
-    """An /fset entry's value as a file gives it: a string (or a number, as
-    text), checked as `fset` checks it."""
     if value is None:
         return None, None
     if isinstance(value, bool) or not isinstance(value, (str, int)):
@@ -151,8 +105,6 @@ def _entry_value(name: str, value: Any) -> tuple[str | None, str | None]:
 
 
 def parse(text: str, path: Path) -> Layer:
-    """The layer settings file ``text`` (read from ``path``) sets. Raises
-    `SettingsFileError` naming the first problem in it."""
     where = shown(path)
     try:
         data = json.loads(text, object_pairs_hook=_no_duplicates)
@@ -202,8 +154,6 @@ def _read_section(section: Mapping, layer: Layer, text: str, where: str) -> None
 
 
 def read(path: Path) -> Layer:
-    """The layer the settings file at ``path`` sets; an empty layer for no
-    file. Raises `SettingsFileError` for a file js cannot read or use."""
     try:
         text = Path(path).read_text(encoding="utf-8-sig")
     except FileNotFoundError:
@@ -215,9 +165,7 @@ def read(path: Path) -> Layer:
 
 
 def apply(layer: Layer, settings: dict) -> None:
-    """Lay ``layer`` over ``settings`` and the live /fset entries. A `null`
-    of a setting whose stock value is none leaves it out of ``settings``, as
-    the stock layer does."""
+    """A null for a setting with no stock value removes it from settings."""
     for key, value in layer.settings.items():
         if value is None and _s.default_value(key) is None:
             settings.pop(key, None)
@@ -231,9 +179,7 @@ def apply(layer: Layer, settings: dict) -> None:
 
 
 def apply_file(path: Path, settings: dict, warnings: list[str]) -> bool:
-    """Lay the settings file at ``path`` over ``settings`` and the /fset
-    entries. A file js cannot use is left out whole, its one line in
-    ``warnings``; a name js does not have costs only itself. Whether it was used."""
+    """A broken file is skipped whole; an unknown name skips just itself."""
     try:
         layer = read(path)
     except SettingsFileError as exc:
@@ -244,12 +190,7 @@ def apply_file(path: Path, settings: dict, warnings: list[str]) -> bool:
     return True
 
 
-# ---------------------------------------------------------------------------
-# Writing
-# ---------------------------------------------------------------------------
-
 def place(key: str) -> tuple[str, str]:
-    """The tab and section setting or /fset entry ``key`` is written in."""
     spec = _s.SPEC_BY_KEY.get(key)
     if spec is not None:
         return spec.tab, spec.section
@@ -263,7 +204,6 @@ def place(key: str) -> tuple[str, str]:
 
 
 def help_of(key: str) -> str:
-    """The comment a file writes above ``key``: its help."""
     spec = _s.SPEC_BY_KEY.get(key)
     if spec is not None:
         return spec.doc
@@ -278,9 +218,6 @@ def help_of(key: str) -> str:
 
 
 def _order(key: str) -> tuple[int, int] | None:
-    """Where setting or /fset entry ``key`` sits in the stock order: settings
-    in the layout's order, entries after them in `fset.names` order; None for
-    any other key."""
     index = _s.layout_index(key)
     if index is not None:
         return (0, index)
@@ -289,15 +226,11 @@ def _order(key: str) -> tuple[int, int] | None:
 
 
 def _find(container: dict, key: str) -> dict | None:
-    """The section of ``container``, at any depth, ``key`` is written in."""
     return next((section for section in (container, *_sections(container)) if key in section), None)
 
 
 def _insert(container: dict, key: str, entries: list[tuple[str, Any]], rank) -> None:
-    """``entries`` (``key`` and the comment keys above it) into ``container``
-    before the first key ``rank`` puts after ``key``, above that key's
-    comments; at the end when none does. A key ``rank`` knows nothing of
-    (None), the operator's own, is passed over."""
+    """Keys rank does not know (the operator's own) are skipped."""
     items = list(container.items())
     mine = rank(key)
     at = len(items)
@@ -318,8 +251,6 @@ def _index(names: list[str], name: str) -> int | None:
 
 
 def _section(document: dict, tab: str, section: str) -> dict:
-    """The document's ``tab`` / ``section`` object, made with its stock
-    comment when it has none."""
     holder = document.get(tab)
     if not isinstance(holder, dict):
         holder = {SECTION_COMMENT: _s.tab_comment(tab)}
@@ -343,9 +274,7 @@ def _bare(section: dict) -> bool:
 
 
 def _prune(container: dict, keep: set[int]) -> None:
-    """Drop each section of ``container`` that holds nothing but its
-    `_comment`, unless its id is in ``keep``: one that held nothing before
-    the edit."""
+    """Sections that were bare before the edit are kept."""
     for name in list(container):
         value = container[name]
         if not name.startswith(COMMENT) and name == name.lower() and isinstance(value, dict):
@@ -355,7 +284,6 @@ def _prune(container: dict, keep: set[int]) -> None:
 
 
 def _as_written(key: str, value: Any) -> Any:
-    """``value`` as a file writes it: a whole number held as a float as the number."""
     spec = _s.SPEC_BY_KEY.get(key)
     if spec is not None and spec.type == "float" and isinstance(value, float) and value.is_integer():
         return int(value)
@@ -363,9 +291,6 @@ def _as_written(key: str, value: Any) -> Any:
 
 
 def edited(document: dict, values: Mapping[str, Any]) -> dict:
-    """``document`` with each key of ``values`` set to its value, or taken
-    out with its comment for `REMOVE`; a key it lacks goes into its stock
-    tab and section (`place`), its help above it."""
     document = copy.deepcopy(document)
     bare = {id(section) for section in _sections(document) if _bare(section)}
     for key, value in values.items():
@@ -386,13 +311,10 @@ def edited(document: dict, values: Mapping[str, Any]) -> dict:
     return document
 
 
-# A list or object of plain values this short stays on one line (`dumps`).
 _INLINE_MAX = 60
 
 
 def _inline(value: Any) -> str | None:
-    """``value`` on one line, when it is a list or object of plain values
-    short enough to read that way; else None."""
     items = value.values() if isinstance(value, dict) else value
     if any(isinstance(item, (dict, list)) for item in items):
         return None
@@ -415,20 +337,15 @@ def _dump(value: Any, indent: int) -> str:
 
 
 def dumps(document: dict) -> str:
-    """A settings document as its file holds it: two-space indents, UTF-8, a
-    short list or object of plain values on one line."""
     return _dump(document, 0) + "\n"
 
 
 def new_file_text() -> str:
-    """A new settings file: its one comment, no setting yet."""
     return dumps({SECTION_COMMENT: msgs.SETTINGS_FILE_NEW_COMMENT.words()})
 
 
 def load_document(path: Path) -> dict:
-    """The JSON object at ``path`` as it is, comments and all; a new file's
-    one comment line when there is none. Raises `SettingsFileError` for a
-    file js cannot use, so it is never written over."""
+    """Raises on an unusable file, so an edit cannot overwrite it."""
     if not Path(path).exists():
         return {SECTION_COMMENT: msgs.SETTINGS_FILE_NEW_COMMENT.words()}
     text = Path(path).read_text(encoding="utf-8-sig")
@@ -437,7 +354,6 @@ def load_document(path: Path) -> dict:
 
 @contextmanager
 def locked(path: Path) -> Iterator[None]:
-    """Hold the directory of ``path`` across a read, an edit and a write."""
     directory = Path(path).resolve(strict=False).parent
     directory.mkdir(parents=True, exist_ok=True)
     with oslock.held(directory, oslock.EXCLUSIVE):
@@ -456,8 +372,6 @@ def write_text(path: Path | str, text: str, *, mode: int | None = 0o600) -> None
 
 
 def update(path: Path, values: Mapping[str, Any]) -> bool:
-    """Edit the settings file at ``path`` in place (`edited`), made when
-    there is none and something to write. Whether the file changed."""
     with locked(path):
         document = load_document(path)
         after = edited(document, values)

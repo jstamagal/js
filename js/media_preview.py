@@ -1,20 +1,5 @@
-"""Pictures of the media `generate` writes, drawn in the terminal, each the
-image itself or a video's first frame (ffmpeg takes it out). Three ways, the
-best the terminal takes first (`way`):
-
-kitty   The kitty graphics protocol's Unicode placeholders (kitty, ghostty).
-        The image goes to the terminal once (`a=T,U=1`); its rows are text,
-        cells of U+10EEEE whose foreground colour is the image's id and whose
-        diacritics number the row and column. The terminal draws the picture
-        wherever those cells are, so a redraw, a scroll or a fold moves it
-        with the text around it.
-sixel   (foot) The rows are blank cells marked with the picture's number and
-        row (`sixel_marks`); the screen draws the sixel over them after each
-        frame that shows them whole (`js.screen`). chafa encodes it.
-symbols chafa's coloured character cells, for any other terminal.
-
-Without Pillow, chafa where the way needs it, or ffmpeg for a video, or when
-one of them fails, there is no picture."""
+"""Kitty and ghostty use Unicode placeholders, foot sixels, others chafa symbols; no Pillow, no
+picture."""
 
 from __future__ import annotations
 
@@ -67,7 +52,6 @@ DIACRITICS = (
 # would land in the REPL's input), no cursor moves, no repeat escapes.
 _QUIET = ("--probe=off", "--polite=on", "--relative=off", "--optimize=0", "--animate=off")
 
-# A cell's size in pixels when the terminal does not say.
 _CELL = (10, 20)
 
 _lock = threading.Lock()
@@ -84,8 +68,6 @@ _terminal: Callable[[str], None] | None = None
 
 
 def bind_terminal(write: Callable[[str], None] | None) -> None:
-    """Send what the terminal is told outside the screen's text (a kitty
-    image) through ``write``."""
     global _terminal
     _terminal = write
 
@@ -110,8 +92,6 @@ def way(choice: Any, environ: Any = None) -> str | None:
 
 
 def cell_pixels() -> tuple[int, int] | None:
-    """The terminal's cell in pixels, width and height, as it reports them
-    (TIOCGWINSZ); None when it does not."""
     for stream in (sys.__stdout__, sys.__stderr__):
         try:
             rows, columns, width, height = struct.unpack(
@@ -124,7 +104,6 @@ def cell_pixels() -> tuple[int, int] | None:
 
 
 def _frame(path: str) -> bytes | None:
-    """A video's first frame as PNG bytes; None without ffmpeg or when it fails."""
     try:
         done = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-frames:v", "1",
                                "-f", "image2pipe", "-c:v", "png", "-"],
@@ -135,8 +114,6 @@ def _frame(path: str) -> bytes | None:
 
 
 def _image(path: str) -> Any:
-    """The picture of ``path`` as an RGB(A) Pillow image: the image, a
-    video's first frame; None for anything else or what cannot be read."""
     suffix = Path(path).suffix.lower()
     source: Any = path
     if suffix in VIDEO_SUFFIXES:
@@ -157,9 +134,7 @@ def _image(path: str) -> Any:
 
 
 def _fit(size: tuple[int, int], columns: int, rows: int, cell: tuple[int, int]) -> tuple[int, int, int, int]:
-    """An image of ``size`` pixels fitted in ``columns`` by ``rows`` cells of
-    ``cell`` pixels, never enlarged: its cells and its pixels, each (wide, high).
-    The height is whole sixel bands of six pixels."""
+    """Pixel height rounds down to whole six-pixel sixel bands, at least one, for kitty too."""
     width, height = size
     scale = min(columns * cell[0] / width, rows * cell[1] / height, 1.0)
     pixels_wide = max(1, int(width * scale))
@@ -175,9 +150,7 @@ def _png(image: Any, size: tuple[int, int]) -> bytes:
 
 
 def kitty_send(png: bytes, image_id: int, columns: int, rows: int) -> str:
-    """The escapes that send ``png`` to the terminal as image ``image_id``
-    with a virtual placement of ``columns`` by ``rows`` cells for Unicode
-    placeholders, the terminal answering nothing (`q=2`)."""
+    """q=2 stops the terminal answering, which would otherwise land in the REPL's input."""
     data = base64.standard_b64encode(png).decode("ascii")
     chunks = [data[start:start + 4096] for start in range(0, len(data), 4096)] or [""]
     parts = []
@@ -189,9 +162,6 @@ def kitty_send(png: bytes, image_id: int, columns: int, rows: int) -> str:
 
 
 def placeholder_rows(image_id: int, columns: int, rows: int) -> list[str]:
-    """The rows of Unicode placeholder cells that show image ``image_id``:
-    its id the foreground colour, each row's first cell numbering its row and
-    column 0, the cells after it taking the next columns."""
     colour = f"\x1b[38;2;{image_id >> 16 & 255};{image_id >> 8 & 255};{image_id & 255}m"
     return [f"{colour}{PLACEHOLDER}{DIACRITICS[row]}{DIACRITICS[0]}{PLACEHOLDER * (columns - 1)}\x1b[39m"
             for row in range(rows)]
@@ -209,7 +179,6 @@ def _kitty(path: str, columns: int, rows: int) -> tuple[str, list[str]] | None:
 
 
 def _sixel_text(image: Any, size: tuple[int, int]) -> str | None:
-    """``image`` at ``size`` pixels as chafa's sixel escape; None when chafa fails."""
     try:
         done = subprocess.run(["chafa", "--format=sixels", "--exact-size=on", *_QUIET, "-"],
                               input=_png(image, size), capture_output=True, check=False)
@@ -241,12 +210,10 @@ def sixel_marks(fragments: list[tuple[str, str]]) -> list[tuple[int, int, int]]:
 
 
 def sixel(number: int) -> str:
-    """The sixel escape of picture ``number``; "" for none."""
     return zlib.decompress(_sixels[number][0]).decode() if number in _sixels else ""
 
 
 def sixel_rows(number: int) -> int:
-    """The rows sixel picture ``number`` takes on the screen."""
     return _sixels[number][1] if number in _sixels else 0
 
 
@@ -323,9 +290,6 @@ def screen_rows(path: str, columns: int, rows: int, drawn: str) -> list[str]:
 
 
 def show(path: str, columns: int, rows: int, drawn: str, write: Callable[[str], None]) -> None:
-    """Write the picture of ``path`` through ``write`` to the terminal at its
-    cursor, at most ``columns`` by ``rows`` cells, drawn ``drawn`` way (`way`),
-    and end on the line under it. Nothing when there is no picture."""
     picture = _picture(drawn, path, columns, rows)
     if picture is None:
         return

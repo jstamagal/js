@@ -1,5 +1,4 @@
-"""The ACP library, imported without building its 240 message types: pydantic
-builds each at its first use, and a session uses about thirty."""
+"""Imports the ACP library with pydantic's defer_build, so a message type is built at first use."""
 
 from contextlib import suppress
 
@@ -9,9 +8,7 @@ import pydantic
 def _import() -> None:
     config, pydantic.BaseModel.model_config = pydantic.BaseModel.model_config, pydantic.ConfigDict(defer_build=True)
     reads = None
-    # Each type's source is parsed for the descriptions of its fields, which
-    # only a JSON schema shows. Private: under another name the import works
-    # and is slower.
+    # Private pydantic function, skipped to save import time; if it is renamed, import is slower.
     with suppress(ImportError, AttributeError):
         from pydantic._internal import _fields
 

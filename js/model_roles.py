@@ -54,17 +54,12 @@ DEFAULT = "default"
 
 
 def family_from(text: str) -> re.Match[str] | None:
-    """`FAMILY>=VERSION` as (family, version); None for any other text."""
     return re.fullmatch(r"([a-z][a-z0-9-]*)\s*>=\s*(\d+(?:\.\d+)*)", text, re.IGNORECASE)
 
 
 @dataclass(frozen=True)
 class Role:
-    """A role js knows: its name, what it is for, and the roles whose entries
-    it takes, the first that has some, when it has none. ``wired`` says
-    whether anything in js asks for it yet; ``subagent`` that the stock
-    subagent of its name does, which with nothing set runs on the model of
-    the agent that starts it (`subagents.choose_model`)."""
+    """Subagent roles with no entry run on the starting agent's model."""
 
     name: str
     use: str
@@ -89,11 +84,7 @@ ROLES: tuple[Role, ...] = (
 )
 BY_NAME: dict[str, Role] = {role.name: role for role in ROLES}
 
-# What each short name means: families as `model_matching.family_version`
-# names them, the first ahead of the next at the same version. A maker's name
-# is its flagship line, whose name can change from one generation to the next;
-# a smaller line has a name of its own here. DeepSeek numbers Pro and Flash
-# together and brings them out in turn, so its name is the newest of both.
+# DeepSeek's name takes the newer of Pro and Flash; earlier families win ties.
 SHORT_NAMES: dict[str, tuple[str, ...]] = {
     "opus": ("claude-opus",),
     "sonnet": ("claude-sonnet",),
@@ -119,21 +110,16 @@ SHORT_NAMES: dict[str, tuple[str, ...]] = {
 
 
 def short_names_line() -> str:
-    """Every short name, for a line that lists them."""
     return ", ".join(SHORT_NAMES)
 
 
 def short_name(text: str | None) -> str | None:
-    """The short name ``text`` is, in any case and with spaces for its dashes."""
     name = "-".join((text or "").lower().split())
     return name if name in SHORT_NAMES else None
 
 
 @dataclass(frozen=True)
 class Entry:
-    """What MODEL_ROLES says of a role: its main model and its fallbacks, as
-    written, and its effort (None: the model's own)."""
-
     model: str
     fallback: tuple[str, ...] = ()
     effort: str | None = None
@@ -157,7 +143,6 @@ class Pick:
     short: bool = False
 
     def refusal(self) -> msgs.Said:
-        """Why a pick with no entry runs nothing."""
         from . import logins
 
         here = bool(logins.load_logins())
@@ -176,7 +161,6 @@ class Pick:
 
 
 def reasons(passed: Iterable[tuple[str, str]]) -> str:
-    """Each of ``passed`` with why, on one line."""
     return "; ".join(f"{name}: {why}" for name, why in passed)
 
 
@@ -193,15 +177,12 @@ def table(settings: Mapping | None) -> dict[str, Any]:
 
 
 def with_main(entry: Entry | None, model: str) -> Entry:
-    """``entry`` with ``model`` as its main model."""
     if entry is None:
         return Entry(model)
     return replace(entry, model=model, fallback=tuple(one for one in entry.fallback if one != model))
 
 
 def role_name(name: str | None, roles: Mapping[str, Any] | None) -> str | None:
-    """The role ``name`` names in the `table` ``roles``, None for no role. A
-    short name is one only where MODEL_ROLES sets it."""
     roles = roles or {}
     if (short := short_name(name)) is not None:
         return short if _entry(roles.get(short)) is not None else None
@@ -213,7 +194,6 @@ def is_role(name: str | None, roles: Mapping[str, Any] | None) -> bool:
 
 
 def _entry(value: Any) -> Entry | None:
-    """One MODEL_ROLES value; None when it sets nothing."""
     if isinstance(value, str):
         value = {"model": value}
     if not isinstance(value, dict) or not (model := str(value.get("model") or "").strip()):
@@ -222,7 +202,6 @@ def _entry(value: Any) -> Entry | None:
 
 
 def check(value: dict[str, Any]) -> None:
-    """MODEL_ROLES's value checked. Raises ValueError with one line."""
     for role, given in value.items():
         if not given:
             continue
@@ -237,12 +216,10 @@ def check(value: dict[str, Any]) -> None:
 
 
 def own(role: str, settings: Mapping | None) -> Entry | None:
-    """What a role has of its own."""
     return _entry(table(settings).get(role))
 
 
 def main_model(settings: Mapping | None) -> str | None:
-    """The main chat's model as written: MODEL's, or the main one of the role it names."""
     model, roles = str(_settings.knob(settings or {}, "MODEL") or "").strip(), table(settings)
     role = role_name(model or DEFAULT, roles)
     if role is None:
@@ -252,13 +229,10 @@ def main_model(settings: Mapping | None) -> str | None:
 
 
 def names(settings: Mapping | None) -> list[str]:
-    """Every role: the ones js knows, in their order, then any other name
-    MODEL_ROLES sets."""
     return [role.name for role in ROLES] + sorted(name for name in table(settings) if name not in BY_NAME)
 
 
 def chain(role: str) -> tuple[str, ...]:
-    """The roles ``role`` is looked up in, itself first."""
     seen: list[str] = []
     pending = [role]
     while pending:
@@ -270,8 +244,6 @@ def chain(role: str) -> tuple[str, ...]:
 
 
 def lookup(role: str, roles: Mapping[str, Any] | None) -> Entry | None:
-    """What ``role`` runs on by the MODEL_ROLES table ``roles``: its own, else
-    the first along its `chain`."""
     for name in chain(role):
         if (found := _entry((roles or {}).get(name))) is not None:
             return replace(found, effort=None) if name == DEFAULT != role else found
@@ -279,8 +251,7 @@ def lookup(role: str, roles: Mapping[str, Any] | None) -> Entry | None:
 
 
 def entries(role: str, roles: Mapping[str, Any] | None) -> tuple[str, ...]:
-    """The models ``role`` runs on in order, a short name among them that is a
-    role itself given as that role's own. `"opus": "opus"` is the stock one."""
+    """An entry that is a short name set in MODEL_ROLES gives that role's entries."""
     def models(name: str, inside: tuple[str, ...]) -> list[str]:
         found = lookup(name, roles)
         return [model for entry in (found.models if found is not None else ())
@@ -296,10 +267,7 @@ def changed_role(name: str | None, before: Mapping[str, Any] | None, now: Mappin
     return before != now and is_role(name, now) and entries(name, before) != entries(name, now)
 
 
-# --- the models here ----------------------------------------------------------
-
 def cached_lists(provider_id: str | None = None) -> dict[str, list[str]]:
-    """The cached model lists of the logins and of ``provider_id``."""
     from . import logins
 
     here = {*logins.load_logins(), provider_id}
@@ -313,10 +281,7 @@ def listed(provider_id: str | None = None) -> list[str]:
 
 
 def _newest(families: Sequence[str], models: Iterable[str], least: tuple[int, ...] = ()) -> list[str]:
-    """Those of ``models`` that are of ``families`` at version ``least`` or
-    newer, the newest first. At one version: the earlier family, the plain name
-    before a dated one and a `-latest`, the later of two such by its release,
-    the fewest `/`, `free` routes last, then by name."""
+    """Ties at one version: the earlier family, then the plain name, then the later release."""
     found = [(model, family, version) for model in models
              for family, version in [model_matching.family_version(model)] if family in families and version >= least]
 
@@ -333,8 +298,6 @@ def _newest(families: Sequence[str], models: Iterable[str], least: tuple[int, ..
 
 
 def families(models: Sequence[str]) -> dict[str, tuple[str, str]]:
-    """Every family among ``models`` by name, with its newest version and the
-    model that comes first at it."""
     members: dict[str, list[str]] = {}
     for model in models:
         family, version = model_matching.family_version(model)
@@ -423,7 +386,6 @@ def short_models(name: str, lists: Mapping[str, Sequence[str]], login: str | Non
     return own + [model for group in _by_login(models, login, typed=typed) for model in _newest(SHORT_NAMES[short_name(name)], group)]
 
 
-# Seconds the servers have to list their models while a short name waits.
 _FETCH_S = 5.0
 
 
@@ -463,10 +425,7 @@ def fetch_lists(asked: Iterable[Login]) -> tuple[dict[str, list[str]], list[tupl
     return lists, unread
 
 
-# --- what failed in this run --------------------------------------------------
-
-# Why each (role, entry) is passed over for the rest of the run. Every chat of
-# the process reads it, so the next subagent of a role starts where the last ended.
+# Why a (role, entry) is passed over by any chat of this process, until `forget`.
 _failed: dict[tuple[str, str], str] = {}
 # How often each role started at its main model again: an entry passed over
 # after that is news to a chat that heard of it before.
@@ -482,7 +441,6 @@ def why_failed(role: str, entry: str) -> str | None:
 
 
 def _why(error: BaseException) -> str:
-    """``error`` as the few words a line about it has room for."""
     from . import network_display
 
     text = str(error) if isinstance(error, NothingSaidError) else msgs.words_of(network_display.failure_text(error))
@@ -490,7 +448,6 @@ def _why(error: BaseException) -> str:
 
 
 def fail(pick: Pick, error: BaseException) -> None:
-    """``pick``'s entry failed for good: its role goes on without it."""
     from . import provider_errors
 
     error = provider_errors.judged(error)
@@ -525,19 +482,13 @@ def say_moved(before: Pick, route: ModelRoute) -> None:
 
 
 def forget(role: str) -> None:
-    """``role`` starts at its main model again."""
     _starts[role] = _starts.get(role, 0) + 1
     for key in [key for key in _failed if key[0] == role]:
         del _failed[key]
 
 
-# --- writing ------------------------------------------------------------------
-
 def set_role(settings_path: Path, role: str, entry: Entry | None) -> None:
-    """Write ``role``'s ``entry`` (None clears it) into the MODEL_ROLES of the
-    settings file at ``settings_path``, keeping every other role. Setting
-    `default` takes a plain MODEL out of the file: the main chat runs on the
-    role then."""
+    """Also removes MODEL from the file for `default`, as MODEL outranks that role."""
     from . import settings_file
 
     current = settings_file.read(settings_path).settings
@@ -552,25 +503,17 @@ def set_role(settings_path: Path, role: str, entry: Entry | None) -> None:
     settings_file.update(settings_path, changes)
 
 
-# --- asking -------------------------------------------------------------------
-
 class NothingSaidError(RuntimeError):
-    """A model answered a request with no text."""
+    pass
 
 
 class NoAnswerError(RuntimeError):
-    """No entry of a role answered: none is here, or how many failed and why
-    the first did. ``brief`` says it in a few words, without the why."""
-
     def __init__(self, reason: str, brief: str) -> None:
         super().__init__(reason)
         self.brief = brief
 
 
 async def run[T](asks: Iterable[Ask], request: Callable[[ModelRoute], Awaitable[T]]) -> T:
-    """What ``request`` gives on the route ``asks`` lead to. When that is a
-    role's, one that fails for good goes to the role's next entry, and the
-    last one's error is raised."""
     from . import routing
 
     asks = tuple(asks)
@@ -634,7 +577,6 @@ async def ask(role: str, prompt: str, cfg: Any, *, system: str | None = None,
 
 async def _ask(route: ModelRoute, prompt: str, cfg: Any, system: str | None, max_output_tokens: int | None,
                effort: str | None) -> str:
-    """`ask` of one model."""
     import ai
 
     from . import model_client, retry, usage as usage_mod

@@ -1,21 +1,4 @@
-"""The history record of a message, and the SDK message it becomes.
-
-A turn keeps its conversation as records: OpenAI-shaped dicts (role,
-content, tool_calls, tool_call_id, name) with js's own fields. An assistant
-record may carry ``reasoning_content``; signed reasoning as
-``reasoning_parts``, with the ``reasoning_layout`` and ``part_metadata`` of the
-reply it came in; Claude's ``reasoning_blocks``; ``reasoning_from``, the
-provider and model its signed reasoning came from; the reply's
-``provider_metadata``; and an ``incomplete_reason``. A user record the user
-did not write names its ``author`` (`js_message`), and so may a reply
-(`credit_reply`); a user record may be ``steered`` or a ``resume_nudge``, and a
-user or tool record may list media (`media.MEDIA_KEY`).
-
-`assistant_record` writes the record of a model reply, `history_to_ai_messages`
-turns records into the SDK messages every request sends, and
-`drop_signed_reasoning` and `restart_thinking_turn` edit records whose signed
-reasoning can no longer be replayed.
-"""
+"""Signed reasoning replays when reasoning_from matches the provider and model."""
 
 from __future__ import annotations
 
@@ -29,14 +12,12 @@ from typing import TYPE_CHECKING, Any
 import ai
 import ai.types.messages
 
-# reasoning imports only after settings, which tool_args loads.
 from . import media, message_times, reasoning, routing, snippets, tool_args
 from .text_bytes import byte_prefix, byte_size, byte_suffix
 
 if TYPE_CHECKING:
     from .tool_calls import PendingToolCall
 
-# Where js keeps an assistant message's `reasoning_blocks` on the SDK message.
 JS_METADATA_KEY = "js"
 _REASONING_BLOCK_TYPES = frozenset({"thinking", "redacted_thinking"})
 
@@ -50,7 +31,6 @@ def _command_error(name: str, content: str) -> bool:
 
 
 def valid_reasoning_blocks(blocks: Any) -> list[dict[str, Any]] | None:
-    """``blocks`` when it is a non-empty list of thinking blocks, else None."""
     valid = isinstance(blocks, list) and all(
         isinstance(b, dict) and b.get("type") in _REASONING_BLOCK_TYPES for b in blocks)
     return blocks if valid and blocks else None
@@ -76,17 +56,7 @@ def assistant_record(message: ai.messages.Message, calls: Sequence[PendingToolCa
                      reasoning_content: str, reasoning_blocks: list[dict[str, Any]] | None,
                      provider_metadata: Any, incomplete_reason: str | None,
                      provider_id: str | None, model_id: str | None) -> dict:
-    """The history record of the model reply ``message``, its parts in the
-    order they came. ``calls`` are the calls it makes, normalized: each
-    stands for the tool call part at its ``source_index``, and a part none
-    stands for was dropped. ``reasoning_blocks`` are Claude's thinking blocks
-    from a chat-completions reply.
-
-    A reply with provider metadata on a part (an Anthropic signature, an
-    OpenAI Responses item) also keeps its layout: the length of each text, and
-    "reasoning" or "tool_call" for each part `reasoning_parts` and
-    `tool_calls` hold, in order. Metadata after a dropped or renamed call is
-    left out, and signed reasoning with it: it covers the parts before it."""
+    """Metadata after a dropped or renamed call goes, and signed reasoning with it."""
     kept = {call.source_index: call for call in calls}
     texts: list[str] = []
     layout: list[int | str] = []
@@ -143,9 +113,7 @@ def assistant_record(message: ai.messages.Message, calls: Sequence[PendingToolCa
 
 
 def said(message: dict) -> Any:
-    """What an assistant record says: its content, with Claude's narration
-    (`reasoning.is_narration`) where it stood. The record keeps that among its
-    reasoning, as the provider gets it back."""
+    """Claude's narration is kept among the reasoning and put back where it stood."""
     content = message.get("content")
     if not (message.get("reasoning_parts") or message.get("reasoning_blocks")):
         return content
@@ -163,7 +131,6 @@ def said(message: dict) -> Any:
 
 
 def _coerce_parts(content: Any) -> list[Any]:
-    """Build ``ai`` message parts from string content or mixed values."""
     if isinstance(content, str):
         return [ai.types.messages.TextPart(text=content)]
     if isinstance(content, (list, tuple)):
@@ -184,9 +151,6 @@ def _coerce_parts(content: Any) -> list[Any]:
 
 
 def _reply_parts(msg: dict) -> list[Any] | None:
-    """The parts of the reply an assistant record was written from, in their
-    order; None when the record holds no layout, or one its content, calls
-    and reasoning no longer fill."""
     layout, content = msg.get("reasoning_layout"), msg.get("content")
     calls, thoughts = msg.get("tool_calls") or [], msg.get("reasoning_parts") or []
     metadata = msg.get("part_metadata")
@@ -233,8 +197,6 @@ def _tool_call_part(tc: dict) -> ai.types.messages.ToolCallPart:
 
 
 def _file_parts(record: dict, vision: bool) -> list[ai.types.messages.FilePart]:
-    """The file parts for the media a history record lists; none without
-    ``vision``. A part whose bytes the store no longer has is left out."""
     if not vision:
         return []
     parts = []
@@ -246,21 +208,18 @@ def _file_parts(record: dict, vision: bool) -> list[ai.types.messages.FilePart]:
 
 
 def _told_of_media(content: Any, record: dict, vision: bool) -> Any:
-    """``content``, saying so when ``record`` lists media the model is not sent."""
     if not vision and record.get(media.MEDIA_KEY) and isinstance(content, str):
         return f"{content}\n[Not shown to you: this model accepts text only, so the attached image was dropped.]"
     return content
 
 
-# The longest tool call id a media label names; the text budgets count every
-# label at this width.
+# Bytes of the call id in a media label; result_caps counts labels at this width.
 MEDIA_LABEL_ID_MAX = 64
-# The most bytes of a result's first line a media label repeats.
+# Bytes, not characters, of a result's first line that a media label repeats.
 MEDIA_LABEL_HEAD_MAX = 120
 
 
 def _middle_cap(text: str, budget: int) -> str:
-    """``text`` in at most ``budget`` bytes, its middle elided."""
     if byte_size(text) <= budget:
         return text
     remaining = budget - byte_size("…")
@@ -269,9 +228,7 @@ def _middle_cap(text: str, budget: int) -> str:
 
 
 def _media_label_head(text: str) -> str:
-    """The first line of ``text`` in MEDIA_LABEL_HEAD_MAX bytes. A long
-    VISUAL_FILE line keeps its file's name, which tells one result's media
-    from another's, before its directory and then its mime and size."""
+    """A long VISUAL_FILE line keeps its file name, then its mime and size when they fit."""
     head = text.split("\n", 1)[0]
     if byte_size(head) <= MEDIA_LABEL_HEAD_MAX:
         return head
@@ -286,9 +243,7 @@ def _media_label_head(text: str) -> str:
 
 
 def media_label(tool_call_id: str, text: str) -> str:
-    """The text of the user message that carries a tool result's media. A
-    batch's media messages all follow its tool messages, so the label names
-    the call and the first line of the result's text."""
+    """A batch's media follow all its tool messages, so the label names the call."""
     head = _media_label_head(text)
     return f'[media of tool result {byte_prefix(tool_call_id, MEDIA_LABEL_ID_MAX)}: {head}]'
 
@@ -347,7 +302,6 @@ def history_to_ai_messages(
             out.extend(batch_media)
             batch_media = []
         if role == "system":
-            # History system entries are rare; treat like explicit system text.
             out.append(ai.system_message(str(msg.get("content", ""))))
         elif role == "user":
             content = _told_of_media(msg.get("content", ""), msg, vision)
@@ -378,8 +332,6 @@ def history_to_ai_messages(
             # The record's top-level reasoning_blocks is the one copy js
             # replays; a js entry here is never read.
             metadata = ({k: v for k, v in metadata.items() if k != JS_METADATA_KEY} if isinstance(metadata, dict) else {})
-            # Claude's thinking blocks are signed: they go back only to the
-            # provider and model that wrote them, as signed reasoning parts do.
             if own and (blocks := valid_reasoning_blocks(msg.get("reasoning_blocks"))) is not None:
                 metadata[JS_METADATA_KEY] = {"reasoning_blocks": blocks}
             out.append(_message("assistant", parts, metadata or None))
@@ -418,14 +370,11 @@ def drop_signed_reasoning(messages: list[dict], start: int = 0) -> int:
 
 
 def js_message(content: str, *, author: str = "js", **flags: bool) -> dict:
-    """A user message the user did not write: ``author`` is `js`, or the name
-    of the agent it is from. ``flags`` are the record's own (``steered``). A
-    message with no author is the user's; no provider is sent the field."""
+    """The author field stays in the record; history_to_ai_messages does not send it."""
     return {"role": "user", "content": content, "author": author, **flags}
 
 
 def newest_reply(messages: list[dict]) -> int | None:
-    """Where the newest reply in ``messages`` is."""
     return next((at for at in reversed(range(len(messages))) if messages[at].get("role") == "assistant"), None)
 
 
@@ -444,8 +393,6 @@ def author(message: dict) -> str | None:
 
 
 def opens_turn(message: dict) -> bool:
-    """Whether a user message opened a turn. A ``steered`` one or a
-    ``resume_nudge`` joined a turn already running."""
     return message.get("role") == "user" and not message.get("steered") and not message.get("resume_nudge")
 
 
@@ -469,11 +416,7 @@ def turn_answer(messages: list[dict]) -> str:
 
 
 def restart_thinking_turn(messages: list[dict], *, require_tool_calls: bool) -> int:
-    """Recast an unrestorable assistant turn as user context with completed results.
-
-    Earlier turns keep their signed blocks. The new user context contains the
-    visible replies, calls and results so the next reply can use work already done.
-    """
+    """Earlier turns keep their signed blocks; only the latest turn's replies become context."""
 
     latest = newest_reply(messages)
     if latest is None or (require_tool_calls and not messages[latest].get("tool_calls")):

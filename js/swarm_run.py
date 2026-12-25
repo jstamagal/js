@@ -1,50 +1,4 @@
-"""The agents of a swarm on one loop per runner process: ``python -m js.swarm run SPEC.json``.
-
-SPEC = {"root": ROOT, "slots": 0, "processes": 0,
-        "agents": [{"name": "kivu", "agent": "troop", "model": "cpa/deepseek-v4.1-flash",
-                    "effort": "low", "opener": "You are kivu ...", "session": "troop-1-kivu",
-                    "cwd": "/path", "seat_file": "/path/kivu.seat.md", "opts": {"limits.x": "1"},
-                    "tools": ["read:eager", "fs_search:eager"]}]}
-
-Each agent is the task tool's child turn made long-lived: its own config, prompt,
-session and tool context, the bus tools on its surface, its inbox drained at
-every tool boundary, the turn persisted and the compaction trigger run before
-every sleep, and the sleep an await on the inbox. ``slots`` caps how many agents
-are mid-turn at once; 0 is no cap. ``recruit`` adds an agent to this loop.
-An agent's ``tools``, entries as in agent.yaml ``tools:``, is its whole tool
-surface with the bus tools added (``[]``: the bus tools alone): no ``models:``
-profile, TOOL_PROFILES entry or core entry changes it, it has no MCP servers,
-and its subagents run within it. An entry, other than a tag, that matches no
-tool ends that agent at start. A recruit and a ``restart`` keep it; absent or
-null, the agent's chain is its surface.
-An agent's claims, the tasks it took included, are released when its run
-ends, however it ends, and when it starts: a task opens again when its holder
-is gone, and a revived agent takes its task again.
-``processes`` (else SWARM_PROCESSES) spreads the agents over that many runner
-processes (`run_sharded`); 0 is one per AGENTS_PER_PROCESS, up to the CPUs.
-``jail``, a directory, puts every runner's tools in the jail `js -C` makes
-there, and makes it the working directory.
-``control``, which `run_sharded` writes into each runner's share, is the file
-descriptor of the pipe that runner reads its launcher's lines from.
-
-Two message kinds are the runner's, not the agent's (``swarm.RUNNER_KINDS``):
-``cancel`` sent to an agent cancels its current turn, saved as it stands, and
-the agent goes on as after any turn (it ends there when it has seen a
-``stop``); ``restart`` sent to an agent that has ended starts it again from its
-spec, continuing its session, with the message's body as its first message (its
-opener when the body is empty). Sent to an agent that is not in that state,
-either is dropped.
-
-Events go to stdout as JSON lines, every one carrying ``agent``; ``agent_start``,
-``agent_end``, ``turn_cancelled``, ``restart``, ``dropped`` and ``run_end`` are
-the runner's own; a runner with ``control`` also writes ``runner_idle``,
-``runner_busy`` and ``runner_ready``, which its launcher reads and does not
-pass on. What an agent writes to stderr goes to stderr as
-``[name] line`` and to ROOT/<name>/stderr (`AgentStderr`). A runner ends
-when every agent has stopped or retired; one runner of a sharded run, when
-every agent of the swarm, in every runner, has (`run_sharded`). SIGTERM and
-SIGINT end it like ^C: every session is persisted and the exit code is 130.
-"""
+"""Runs a swarm's agents, `python -m js.swarm run SPEC.json`; docs/swarm.md has the spec format."""
 
 from __future__ import annotations
 
@@ -126,16 +80,10 @@ class AgentSpec:
         )
 
 
-# The agent whose task is running: what it writes to stderr is tagged with it.
 _AGENT: ContextVar[str | None] = ContextVar("js_swarm_agent", default=None)
 
 
 class AgentStderr:
-    """``sys.stderr`` while the runner runs. A line an agent's task writes
-    (a warning, an `on` handler's output, a traceback) goes to the process's
-    stderr as ``[name] line`` and is appended to ROOT/<name>/stderr; what no
-    agent writes passes through as it is."""
-
     def __init__(self, real: TextIO, root: Path) -> None:
         self._real, self._root = real, root
         self._partial: dict[str, str] = {}
@@ -152,7 +100,6 @@ class AgentStderr:
         return len(text)
 
     def finish(self, name: str) -> None:
-        """Write out a line the agent left unended."""
         with self._lock:
             rest = self._partial.pop(name, "")
             if rest:
@@ -202,8 +149,6 @@ def _hangup(out: TextIO) -> select.epoll | None:
 
 
 class AgentEvents(headless.JsonEvents):
-    """One agent's events, stamped with its name and sent to the runner."""
-
     def __init__(self, runner: Runner, agent: str) -> None:
         super().__init__(runner.out)
         self.runner = runner
@@ -231,18 +176,12 @@ def _slots(cfg: Any, spec_slots: Any) -> int:
 
 
 def _member_session(spec: AgentSpec, swarm_chat: Path) -> str:
-    """The session file of member ``spec``: the chat named by its spec's
-    `session`, as given, else by its name, in the swarm run's directory
-    ``swarm_chat``; an absolute session path as it is."""
     if spec.session and Path(spec.session).is_absolute():
         return spec.session
     return str(session_store.named(swarm_chat, spec.session or spec.name))
 
 
 def _agent_config(spec: AgentSpec, *, save_session: bool = True, swarm_chat: Path | None = None) -> Any:
-    """The config one agent's run starts from: its opts, its agent, its
-    directory and its session, a chat in the swarm run's directory
-    ``swarm_chat``. ``save_session`` off makes no session file."""
     extras = tuple(f"{k}={v}" for k, v in spec.opts.items())
     cwd = Path(spec.cwd).expanduser() if spec.cwd else Path.cwd()
     session = _member_session(spec, swarm_chat) if save_session and swarm_chat is not None else spec.session
@@ -251,8 +190,6 @@ def _agent_config(spec: AgentSpec, *, save_session: bool = True, swarm_chat: Pat
 
 
 def _configure(spec: AgentSpec, swarm_chat: Path | None = None) -> run_assembly.SettledRun:
-    """The settled run of one agent: the bus tools on its surface and its
-    seat file after its system prompt."""
     cfg = _agent_config(spec, swarm_chat=swarm_chat)
     if spec.effort is not None:
         # The spec's own effort is set for this run like a flag; agent.yaml's
@@ -273,14 +210,11 @@ def _configure(spec: AgentSpec, swarm_chat: Path | None = None) -> run_assembly.
     ))
 
 
-# The file in a bus's ROOT naming the swarm run's directory in the sessions.
 SWARM_CHAT_FILE = ".swarm-chat"
 
 
 def swarm_chat(root: Path) -> Path:
-    """The directory of the swarm run on the bus ``root``: the one its
-    `SWARM_CHAT_FILE` names, else a new one of kind `swarm` in the project's
-    directory, recorded there. Every runner of the bus takes the same one."""
+    """Runners on a bus share one directory, made by the first to ask."""
     with _recruiting(root):
         pointer = root / SWARM_CHAT_FILE
         with contextlib.suppress(OSError):
@@ -294,8 +228,7 @@ def swarm_chat(root: Path) -> Path:
 
 @contextlib.contextmanager
 def _recruiting(root: Path):
-    """Hold the bus's recruit lock: one recruit at a time over every runner
-    process and tool thread on ``root``."""
+    """The bus's recruit lock, held across threads too: each call opens the file anew."""
     root.mkdir(parents=True, exist_ok=True)
     with open(root / ".recruit.lock", "a", encoding="utf-8") as held:
         fcntl.flock(held, fcntl.LOCK_EX)
@@ -327,7 +260,6 @@ class Runner:
         self.delta_flush: asyncio.TimerHandle | None = None
         self.output_closed = False
         self.tasks: dict[str, asyncio.Task] = {}
-        # Each agent's turn in flight, which `cancel` cancels.
         self.turns: dict[str, asyncio.Task] = {}
         # The turns a `cancel` ended: only those end alone.
         self.cancelled: set[asyncio.Task] = set()
@@ -433,7 +365,6 @@ class Runner:
             await swarm.next_look()
 
     def sweep(self) -> None:
-        """Act on the runner's message kinds waiting for its agents."""
         for name, inbox in list(self.inboxes.items()):
             for msg in inbox.take(swarm.RUNNER_KINDS):
                 try:
@@ -443,10 +374,6 @@ class Runner:
                         "error", message=f"{type(exc).__name__}: {exc}", retryable=False)
 
     def heard(self) -> None:
-        """Read the launcher's control lines. ``query N`` sweeps the inboxes
-        and, when that leaves the runner with no agent, answers
-        ``runner_ready`` for round N; ``finish`` ends a runner with no agent
-        and is ignored by one that has any. End of file is the launcher gone."""
         try:
             data = os.read(self.control, 4096)
         except OSError:
@@ -483,7 +410,6 @@ class Runner:
         events.emit("dropped", seq=msg.seq, message_kind=msg.kind, sender=msg.sender)
 
     async def turn(self, name: str, events: AgentEvents, turn: Any) -> None:
-        """Run one turn as a task of its own, which `cancel` can end alone."""
         task = asyncio.ensure_future(turn)
         self.turns[name] = task
         try:
@@ -506,8 +432,6 @@ class Runner:
         self.wake.set()
 
     def recruiter(self, parent: AgentSpec, agent: swarm.Agent):
-        """What `recruit` calls on this runner, from a tool thread: a sibling
-        coroutine with the parent's shape, scheduled onto the loop."""
         loop = asyncio.get_running_loop()
 
         def recruit(name: str, opener: str) -> None:
@@ -524,7 +448,7 @@ class Runner:
                 maximum = int(_settings.live_value("SWARM_SPAWN_MAX"))
                 if len(recruited) >= maximum:
                     raise ValueError(f"this bus already has {len(recruited)} recruited agents; the cap is {maximum}")
-                # The seat file says who its parent is.
+                # The parent's seat file says who the parent is, so the child gets none.
                 child = replace(parent, name=name, opener=opener, seat_file="", seat=room.take_seat(name),
                                 session=f"{parent.session}-{name}" if parent.session else None)
                 (self.root / name / "spawned").write_text(
@@ -657,8 +581,6 @@ def _read_spec(path: str | os.PathLike[str]) -> dict:
 
 
 def _bus_and_agents(raw: dict) -> tuple[Path, list[AgentSpec]]:
-    """The bus directory and the agents a spec names; a ValueError for a spec
-    that cannot run."""
     root = Path(str(raw.get("root") or "")).expanduser()
     if not str(raw.get("root") or ""):
         raise ValueError(msgs.SWARM_RUN_THE_SPEC_NEEDS_A_ROOT_THE_BUS.format())
@@ -682,15 +604,11 @@ def run(path: str | os.PathLike[str], out: TextIO | None = None, *, configure=No
     return owning_loop.run_owning_loop(runner.run())
 
 
-# Agents per runner process when SWARM_PROCESSES is 0.
 AGENTS_PER_PROCESS = 16
 
 
 def processes_for(agents: int, setting: Any, slots: int = 0) -> int:
-    """How many runner processes a swarm of ``agents`` is spread over:
-    SWARM_PROCESSES, or with 0 one per AGENTS_PER_PROCESS agents up to a
-    process per CPU; never more than one per agent, nor than ``slots`` when
-    the swarm has a cap, so each process holds a slot of it."""
+    """At most ``slots`` runners: a share dealt 0 slots would run with no cap."""
     try:
         wanted = max(0, int(setting))
     except (TypeError, ValueError):
@@ -702,15 +620,11 @@ def processes_for(agents: int, setting: Any, slots: int = 0) -> int:
     return max(1, min(agents, wanted))
 
 
-# Seconds a runner whose launch is abandoned has to end before it is killed.
 RUNNER_END_WAIT = 5.0
 
 
 def _first_agent_slots(raw: dict) -> int:
-    """The cap a spec with no ``slots`` runs under: SWARM_ACTIVE_MAX in its
-    first agent's config, which is the cap one runner takes; the live
-    setting when that config cannot be read. Settling a run leaves that
-    setting as the config has it, so the agent's prompt is not loaded here."""
+    """Falls back to the live setting when the first agent's config cannot be read."""
     try:
         # Without its session: one the run has yet to make is not there to read.
         first = replace(AgentSpec.from_dict((raw.get("agents") or [{}])[0]), session=None)
@@ -720,8 +634,6 @@ def _first_agent_slots(raw: dict) -> int:
 
 
 def _shard_specs(raw: dict, count: int) -> list[dict]:
-    """The spec split into ``count`` specs that each run in one process:
-    the agents dealt out in turn, and a ``slots`` cap dealt out the same way."""
     agents = list(raw.get("agents") or [])
     slots = int(raw.get("slots") or 0)
     specs = []
@@ -740,8 +652,6 @@ _READ = re.compile(rb'"(?:run_end|agent_start|runner_idle|runner_busy|runner_rea
 
 @dataclass(eq=False)
 class _Share:
-    """One runner of a sharded run, as its launcher sees it."""
-
     process: subprocess.Popen
     control: int                  # the write end of its control pipe
     spec: Path
@@ -752,8 +662,6 @@ class _Share:
 
 
 class _Launcher:
-    """The runners of one sharded run, read on one loop until each has closed its stdout."""
-
     def __init__(self, room: swarm.Room, out: TextIO) -> None:
         self.room, self.out = room, out
         self.shares: list[_Share] = []
@@ -784,13 +692,11 @@ class _Launcher:
                 share.process.send_signal(signum)
 
     def end(self) -> None:
-        """Terminate the runners; one still running RUNNER_END_WAIT later is killed."""
         if self.kill_at is None:
             self.kill_at = time.monotonic() + RUNNER_END_WAIT
             self.signal(signal.SIGTERM)
 
     def relay(self) -> list[int]:
-        """Pass the runners' events on until all have ended. Returns their exit codes."""
         with selectors.DefaultSelector() as watched:
             for share in self.live:
                 watched.register(share.process.stdout, selectors.EVENT_READ, share)
@@ -831,7 +737,6 @@ class _Launcher:
                 self.end()
 
     def read(self, share: _Share, line: bytes) -> bool:
-        """Take in what a runner says about itself; whether the line is for its launcher alone."""
         event = None
         with contextlib.suppress(ValueError):
             event = json.loads(line)
@@ -851,8 +756,6 @@ class _Launcher:
         return kind == "run_end" or str(kind).startswith("runner_")
 
     def settle(self) -> None:
-        """Once every runner still up has no agent, ask each to sweep; once
-        each has answered ready, tell them all to finish."""
         states = {share.state for share in self.live}
         if states == {"idle"}:
             self.round += 1
@@ -881,22 +784,7 @@ class _Launcher:
 
 def run_sharded(path: str | os.PathLike[str], count: int, out: TextIO | None = None, *,
                 raw: dict | None = None) -> int:
-    """Run the spec's agents over ``count`` runner processes, each one
-    ``python -m js.swarm run`` on its share. Their events come out on this
-    process's stdout as they are written, and one ``run_end`` for the whole
-    swarm; their stderr is this process's. SIGINT, SIGTERM and SIGHUP go to
-    every runner. The exit code is 130 when any runner was interrupted, else the
-    highest a runner returned. ``raw`` is the spec to split; None reads it
-    from ``path``.
-
-    Every spec agent has its seat on the bus before any runner starts: the
-    launcher takes each one's lock and the runner inherits it. Each runner
-    reads a control pipe (`Runner.heard`): a runner with no agent left
-    stays up, so another runner's agent can restart one of its agents, and
-    once every runner has none, a round asks each to sweep its inboxes and
-    the runners are told to finish when every one answers ready. When
-    stdout can no longer be written, the runners are ended and the run ends
-    with no ``run_end``."""
+    """The launcher takes each spec agent's seat before starting runners; they inherit the lock."""
     out = out or sys.stdout
     if raw is None:
         raw = _read_spec(path)
@@ -912,7 +800,6 @@ def run_sharded(path: str | os.PathLike[str], count: int, out: TextIO | None = N
         for i, spec in enumerate(_shard_specs({**raw, "agents": seated}, count)):
             launcher.start(spec, shards / f"{os.getpid()}-{i}.json")
     except BaseException:
-        # A runner that could not start ends the ones already started.
         launcher.end()
         launcher.relay()
         raise
@@ -927,7 +814,6 @@ def run_sharded(path: str | os.PathLike[str], count: int, out: TextIO | None = N
             signal.signal(sig, handler)
     code = 130 if 130 in codes or any(c < 0 for c in codes) else max(codes)
     if launcher.kill_at is None:
-        # The spec's agents and every one a runner started besides (a recruit).
         names = [agent.name for agent in agents] + [name for share in launcher.shares for name in share.started]
         with contextlib.suppress(OSError, ValueError):
             headless.JsonEvents(out).emit("run_end", agent="", agents=list(dict.fromkeys(names)), exit_code=code)

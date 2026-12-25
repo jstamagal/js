@@ -1,4 +1,3 @@
-"""Call a Gradio Space's named-argument API and retrieve its event by ID."""
 from __future__ import annotations
 
 import json

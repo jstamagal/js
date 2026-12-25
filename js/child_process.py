@@ -16,8 +16,6 @@ from .capped_process import descendants, kill_pids
 
 
 def environment() -> dict[str, str]:
-    """This process's environment for such a js: without the chat it is in and
-    its mode, and with the width of the window."""
     env = {**os.environ, "COLUMNS": str(text_layout.terminal_width())}
     env.pop("JS_SESSION", None)
     env.pop("JS_MODE", None)
@@ -26,9 +24,7 @@ def environment() -> dict[str, str]:
 
 async def run(module: str, *argv: str, cwd: Path, env: dict[str, str], write: Callable[[str], object],
               stdin: bytes) -> int:
-    """Run ``python -m module argv`` on ``stdin``, each piece of its output
-    handed to ``write``; its exit status. Its stdin stays open as long as this
-    process runs. Cancelled, it and all it started are stopped first."""
+    """Stdin stays open until output ends: the child ends itself when stdin closes."""
     launch = asyncio.create_task(asyncio.create_subprocess_exec(
         sys.executable, "-I", "-u", "-m", module, *argv, cwd=cwd, env=env, start_new_session=True,
         stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,

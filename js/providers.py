@@ -1,8 +1,5 @@
-"""Provider registry and runtime resolution for js.
-
-This is the one place that knows user-facing provider ids, aliases, default
-endpoints, environment variables, API shapes, and model prefix parsing.
-"""
+"""Built-in providers and their env variables; saved logins and the models.dev catalog add to
+them."""
 
 from __future__ import annotations
 
@@ -52,11 +49,7 @@ class ProviderDef:
     requires_api_key: bool = True
     established: bool = True
     models_list_validates_auth: bool = True
-    # A locally-run endpoint (llama.cpp, ollama, a local proxy) whose real
-    # address varies per box. Any ``default_base_url`` on one of these is only
-    # ever a seed for the login prompt, never a value to route on unasked —
-    # skipping the prompt here is the catch-22 that silently aims a fresh
-    # login at 127.0.0.1 on a box where nothing is listening there.
+    # Login asks for the URL, offering default_base_url; without a login, routing uses that default.
     local: bool = False
     env_key_routes_prefix: bool = False
     # The provider this one is another login to, under its own name: `go01`
@@ -418,16 +411,7 @@ def _modelsdev_provider_def(provider: modelsdotdev.Provider) -> ProviderDef:
 
 
 def _catalog_providers() -> dict[str, ProviderDef]:
-    """The models.dev providers js can log in to, by lower-case id, read from
-    the catalog once per version of it.
-
-    This runs on every routing lookup, several times per model call, and the
-    catalog is a SQLite file that only changes when a refresh replaces it. The
-    rows are kept with the file's identity (path, size, mtime) and
-    returned again while it is unchanged; the full read, including the
-    staleness check that can refresh the catalog, runs again when it changes
-    or after `_CATALOG_RECHECK_S`.
-    """
+    """Cached by catalog path, size and mtime; re-read on change or after _CATALOG_RECHECK_S."""
     global _dynamic
     key = _catalog_identity()
     now = time.monotonic()
@@ -445,8 +429,7 @@ def _catalog_providers() -> dict[str, ProviderDef]:
                 continue
             rows[provider.id.lower()] = _modelsdev_provider_def(provider)
     except Exception:  # noqa: BLE001 - routing works without a catalog
-        # No catalog to read (broken catalog path): routing must still work for builtins and saved logins. Nothing
-        # is cached, so the next lookup tries the catalog again.
+        # Not cached, so the next lookup tries the catalog again.
         return {}
     _dynamic = (_catalog_identity(), now, rows)
     return _dynamic[2]
@@ -457,7 +440,6 @@ _dynamic: tuple[tuple, float, dict[str, ProviderDef]] | None = None
 
 
 def _catalog_identity() -> tuple:
-    """What a change to the catalog changes."""
     path = str(paths.model_catalog_db_path())
     return path, paths.file_stamp(path)
 
@@ -467,14 +449,11 @@ def login_providers() -> tuple[ProviderDef, ...]:
 
 
 def normalize_provider_id(provider_id: str | None) -> str | None:
-    """``provider_id`` as the provider it names spells it; an unknown one as given."""
     name = (provider_id or "").strip()
     return _known_id(name) or name or None
 
 
 def _known_id(name: str) -> str | None:
-    """The id of the built-in or catalog provider ``name`` is, in any case or
-    by an alias."""
     lowered = name.lower()
     if lowered in _ALIAS:
         return _ALIAS[lowered]
@@ -519,8 +498,8 @@ def _saved_login_provider_def(provider_id: str) -> ProviderDef | None:
             aliases=(),
             requires_api_key=False,
             env_key_routes_prefix=False,
-            # Still an operator's own login: its chat history replays
-            # `reasoning_content`, as every saved login's always has.
+            # established=False makes routing send replayed thinking as reasoning_content on chat
+            # completions.
             established=False,
             kind=shape.kind_id,
         )
@@ -538,8 +517,6 @@ def _saved_login_provider_def(provider_id: str) -> ProviderDef | None:
 
 
 def _login_shape(login: Any, sdk: str) -> ProviderDef | None:
-    """The known provider a saved login is another key to: the shape it was
-    stored with, else the one provider whose own endpoint its base URL is."""
     builtin = _BUILTIN_BY_ID
     catalog = _catalog_providers()
     shape_id = getattr(login, "shape_provider_id", None)
@@ -562,8 +539,6 @@ def _login_shape(login: Any, sdk: str) -> ProviderDef | None:
 
 
 def get_provider(provider_id: str | None) -> ProviderDef | None:
-    """The provider ``provider_id`` names, in any case or by an alias: a
-    built-in one, one of the catalog's, or a saved login's own."""
     name = (provider_id or "").strip()
     if not name:
         return None
@@ -594,8 +569,6 @@ def parse_model_prefix(model: str | None) -> tuple[str | None, str | None]:
 
 
 def qualified_model_id(provider_id: str | None, model: str) -> str:
-    """`provider/model`, the form `MODEL` takes; `model` alone without a
-    provider, and unchanged when it already carries that provider's prefix."""
     if not provider_id:
         return model
     with contextlib.suppress(ValueError):  # `(new)/model` carries no provider's prefix
@@ -654,7 +627,6 @@ def at_home(provider: ProviderDef | None, base_url: str | None, own: str | None 
 
 
 def is_custom_base_url(provider: ProviderDef | None, base_url: str | None) -> bool:
-    """Whether an explicit endpoint differs from the provider's default."""
     return bool(base_url) and not same_url(base_url, _default_url(provider))
 
 
@@ -679,7 +651,6 @@ def sdk_provider(sdk: str, *, base_url: str | None, **settings: Any) -> Any:
 
 
 def sdk_keyless_headers(sdk: str, configured_names: Iterable[str]) -> dict[str, Any]:
-    """Tell the SDK to omit its auth header on a keyless request."""
     names = {name.lower() for name in configured_names}
     if sdk == "openai" and "authorization" not in names:
         from openai import omit
@@ -697,17 +668,7 @@ def provider_api_key(provider: ProviderDef, explicit: str | None, env: Mapping[s
 
 
 def assert_endpoint_configured(provider: ProviderDef, base_url: str | None) -> None:
-    """Refuse to route a borrowed-SDK provider with no base URL.
-
-    A provider whose ``effective_sdk_provider_id`` differs from its own ``id``
-    (e.g. ``omp``/``cliproxyapi`` riding the OpenAI SDK, or the custom-endpoint
-    providers) is only a thin shape over another vendor's SDK. With ``base_url``
-    unset that SDK silently falls back to its *own* default endpoint and the
-    matching environment credentials (``OPENAI_API_KEY`` against
-    ``api.openai.com``, ``ANTHROPIC_API_KEY`` against ``api.anthropic.com``),
-    sending the prompt — and that key — to the wrong service. Fail loudly so the
-    misconfiguration is visible instead of leaking traffic.
-    """
+    """Without a base URL, the borrowed SDK sends prompt and env key to its vendor."""
     if base_url:
         return
     sdk = provider.effective_sdk_provider_id

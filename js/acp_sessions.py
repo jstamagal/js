@@ -1,5 +1,3 @@
-"""The saved chats an ACP client can list, open and take off its list."""
-
 from __future__ import annotations
 
 import json
@@ -30,14 +28,14 @@ from .acp_updates import TurnUpdates, update
 from .toolkit.discovery import DISCOVERY_TOOL_NAME
 from .toolkit.task_jobs import task_label
 
-# The name `session/new` gives a chat.
+# A uuid4 hex name, as session/new makes.
 ACP_NAME = re.compile(r"[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15}")
 # In a chat's directory: a client deleted it. Its record stays, and js itself
 # still lists it.
 HIDDEN = "acp-deleted"
 PAGE = 50
 TITLE_CHARS = 80
-# The user's own words in a prompt a client wrote around them, and what js puts in front.
+# Clients wrap the user's words in user tags; js puts skill content before the prompt.
 _USER = re.compile(r"<(user[\w-]*)>(.*?)</\1>", re.DOTALL)
 _SKILL = re.compile(r'\s*<skill_content name="[^"]+">.*?</skill_content>\s*', re.DOTALL)
 
@@ -63,8 +61,7 @@ def marker(cwd: Path | None, session_id: str) -> Path:
 
 
 def find(session_id: str) -> Path | None:
-    """The chat of a session this process has not opened. A `session/new` name
-    is in one project only, whichever it is."""
+    """A session/new name is a random UUID, so any project folder that holds it is right."""
     if "/" in session_id:
         return marker(None, session_id)
     return next((chat for folder in session_store.folders()
@@ -83,8 +80,6 @@ def last_in(chat: Path, cwd: Path) -> bool:
 
 
 def _shown(row: dict) -> bool:
-    """Whether ``row`` of the index is a chat the user had, here or in the
-    REPL, rather than a subagent's or a script's."""
     name = row["name"]
     return (bool(row.get("user_turns") and row.get("cwd")) and not row.get("archived")
             and Path(row["path"]).parent.parent.name == row["folder"]
@@ -120,7 +115,6 @@ def listed(cwd: str | None, cursor: str | None, query: str | None = None, tell_o
 
 
 def _first_words(session_file: Path) -> str | None:
-    """The first line the user wrote in a chat with no title."""
     text = next((words for message in memory.retained_messages(session_file)
                  if message.get("role") == "user" and (words := _words(message))), "")
     if (inside := _USER.search(text)) is not None:
@@ -130,7 +124,6 @@ def _first_words(session_file: Path) -> str | None:
 
 
 def _words(message: dict) -> str:
-    """What the user or the model says in ``message``, without what js added."""
     if history_record.author(message):
         return ""
     text, attached = chat_title._content_text(history_record.said(message))
@@ -172,8 +165,7 @@ def fork(chat: Path, copy: Path, cwd: Path) -> None:
 
 
 def _own_attachments(chat: Path, copy: Path, branch: Path) -> None:
-    """Give ``branch``, which becomes ``copy``, the files attached in ``chat``.
-    A message names one by its whole path, so the branch's names its own."""
+    """Messages name attachments by absolute path, so rewrite the branch's paths to copy's."""
     if not (chat / "attachments").is_dir():
         return
     theirs, ours = (json.dumps(f"{each.resolve()}/attachments/")[1:-1] for each in (chat, copy))

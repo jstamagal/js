@@ -1,4 +1,4 @@
-"""The process-wide subagent gate: how many subagents run at once (SUBAGENT_WORKERS_MAX), and the slot a subagent lends its own subagents while it waits on them."""
+"""Process-wide subagent gate; the limit is SUBAGENT_WORKERS_MAX, passed in per acquire."""
 
 from __future__ import annotations
 
@@ -10,9 +10,7 @@ from dataclasses import dataclass
 
 
 class SubagentGate:
-    """How many subagents run at once, held to SUBAGENT_WORKERS_MAX. Waiters
-    are served in arrival order. Each acquire carries the limit its caller's
-    settings give."""
+    """Runs at most SUBAGENT_WORKERS_MAX subagents at once; each acquire passes its own limit."""
 
     def __init__(self) -> None:
         self.running = 0
@@ -20,7 +18,6 @@ class SubagentGate:
 
     @property
     def waiting(self) -> int:
-        """Subagents waiting for a slot."""
         return len(self._waiters)
 
     async def acquire(self, limit: int) -> None:
@@ -57,9 +54,7 @@ GATE = SubagentGate()
 
 @dataclass
 class Slot:
-    """The gate slot one running subagent holds. While it waits on its own
-    subagents it lends the slot to them, so a parent blocked on its children
-    never holds a place they need."""
+    """Released while it waits on its subagents; the next waiter takes it, child or not."""
 
     limit: int
     held: bool = True
@@ -70,7 +65,6 @@ class Slot:
 
     @asynccontextmanager
     async def lend(self):
-        """Give up this slot while the body runs; take it back after."""
         if not self.active:
             yield
             return
@@ -100,21 +94,16 @@ class Slot:
                 self.held = True
 
 
-# The slot of the subagent this coroutine runs in; None in the main agent.
 SLOT: ContextVar[Slot | None] = ContextVar("js_subagent_slot", default=None)
 
 
 def lend_slot():
-    """Give up this subagent's slot while it waits on subagents it started:
-    the async context of its slot's own `lend`, an empty one in the main agent."""
     slot = SLOT.get()
     return nullcontext() if slot is None else slot.lend()
 
 
 @asynccontextmanager
 async def slot(limit: int):
-    """Wait for a slot of the gate, held to ``limit``, and run the body as the
-    subagent that has it."""
     await GATE.acquire(limit)
     mine = Slot(limit)
     SLOT.set(mine)

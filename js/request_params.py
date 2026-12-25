@@ -1,5 +1,3 @@
-"""A model request's parameters: sampling as each wire takes it, output and reasoning budgets, the prompt-cache key where the endpoint accepts one, and the fields a request sends."""
-
 from __future__ import annotations
 
 import re
@@ -36,10 +34,7 @@ def _build_inference_params(
     cache: ai_params.CacheParams | None = None,
     provider_params: dict[type, Any] | None = None,
 ) -> ai_params.InferenceRequestParams | None:
-    """Assemble an ``InferenceRequestParams`` from the parts, or None when there
-    is nothing to send (so the provider keeps every default). The ``standard``
-    sampling fields go as the wire's own parameters, every other set one in
-    ``extra_body``; EXTRA_PARAMS (``extra_body``) wins a clash."""
+    """EXTRA_PARAMS (extra_body) wins over a sampling field of the same name."""
     top, sampler_extra = sampling.split(standard)
     parts = {"sampling": _sampler_map(top) or None, "reasoning": reasoning, "output": output, "cache": cache,
              "provider_params": provider_params, "extra_body": {**sampler_extra, **(extra_body or {})} or None}
@@ -47,11 +42,7 @@ def _build_inference_params(
     return ai_params.InferenceRequestParams(**kwargs) if kwargs else None
 
 
-# The sampling fields each wire's SDK takes as its own parameters; every other
-# set field goes in ``extra_body`` under its own name, which puts it at the top
-# of the request body all the same. The anthropic SDK's messages.stream() takes
-# no sampling parameter at all (a TypeError before anything is sent), so the
-# Anthropic wire sends every one through ``extra_body``.
+# The Anthropic SDK's stream call takes no sampling parameter, so sampling fields go in extra_body.
 _ANTHROPIC_SAMPLING: frozenset[str] = frozenset()
 
 
@@ -66,7 +57,6 @@ _NO_REASONING = re.compile(r"gpt-[34]|chat-latest")
 
 
 def effective_extra_body(provider_extra: dict[str, Any] | None) -> dict[str, Any]:
-    """Flatten EXTRA_PARAMS, with top-level overrides winning nested values."""
     extra = dict(provider_extra or {})
     nested = extra.pop("extra_body", None)
     return {**nested, **extra} if isinstance(nested, dict) else extra
@@ -224,11 +214,6 @@ def build_request_params(
 
 
 def wire_fields(params: ai_params.InferenceRequestParams | None) -> dict[str, Any]:
-    """What a request built by `build_request_params` carries for its output
-    cap and thinking, read back from it: ``max_out``, ``effort`` (the word
-    sent), ``thinking`` (a disabled or budgeted ``thinking`` object), and
-    ``DEEPSEEK_REASONING_TOKENS_MAX``. A field the request does not carry is
-    absent."""
     out: dict[str, Any] = {}
     if params is None:
         return out
@@ -250,9 +235,7 @@ def wire_fields(params: ai_params.InferenceRequestParams | None) -> dict[str, An
     return out
 
 
-# The two vendors that document `prompt_cache_key`: OpenAI, and DeepSeek, whose
-# automatic disk cache takes the key harmlessly. Hosts, because that is the only
-# thing that stays true when a provider id is pointed at somebody else's server.
+# Matched by host, since a provider id can point at another server.
 _CACHE_KEY_HOSTS = frozenset({"api.openai.com", "api.deepseek.com"})
 
 
@@ -262,11 +245,7 @@ _CACHE_KEY_HOSTS = frozenset({"api.openai.com", "api.deepseek.com"})
 _CACHE_KEY_VENDORS = frozenset({"openai", "openai-completions", "openai-responses", "deepseek"})
 
 
-# opencode-go routes and caches by conversation, keyed on this header. Both of
-# its endpoints refuse a request without it: 400 "Request is missing
-# x-opencode-session and cannot be routed efficiently". It also asks a client to
-# name itself in User-Agent rather than send the SDK's. A request with no
-# session key (a session-less run, a compaction summary) gets a one-off id.
+# opencode-go asks for x-opencode-session per conversation and a User-Agent other than the SDK's.
 OPENCODE_GO_PROVIDERS = frozenset({"opencode-go", "opencode-go-anthropic"})
 
 
@@ -280,7 +259,6 @@ _OPENCODE_GO_PATHS = ("/zen/go", "/inference/go")
 
 
 def is_opencode_go(provider_id: str | None, base_url: str | None) -> bool:
-    """Is this request going to opencode-go, under whatever name the login has?"""
     if (provider_id or "") in OPENCODE_GO_PROVIDERS:
         return True
     if not base_url:
@@ -295,8 +273,6 @@ def is_opencode_go(provider_id: str | None, base_url: str | None) -> bool:
 
 
 def opencode_go_headers(cache_key: str | None, session_id: str) -> dict[str, str]:
-    """The per-request headers opencode-go asks of a client: a stable session id
-    per conversation, and a User-Agent naming js."""
     try:
         from importlib.metadata import version
         agent = f"js/{version('js')}"

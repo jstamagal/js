@@ -1,12 +1,5 @@
-"""`js cleanup [DIR ...]`: run the rules of `js.cleanup` over each workspace,
-then, only where something needs reading, the stock `util/cleanup` agent: it
-describes the pieces of work archived without a description, and settles
-the source checkouts the rules could not. The agent runs as `js -C DIR`,
-kept in the workspace, with the workspace's archive area shown read-write
-and nothing else of the home.
-
-The workspaces are DIR, else the `CLEANUP_DIRS` setting, else the home's
-work directory."""
+"""The agent's jail adds the archive area, the log and unsettled checkouts' repositories to the
+workspace."""
 
 from __future__ import annotations
 
@@ -40,15 +33,9 @@ def _ages(live: dict) -> cleanup.Ages:
     )
 
 
-# --- the jail of the agent's run ------------------------------------------
-
-
 def worktree_binds(directories: list[Path], workspace: Path) -> list[str]:
-    """`JAIL_BIND` entries that let git work in the linked worktrees under
-    ``directories`` whose repository is outside ``workspace``: the
-    repository (its working tree when it has one) read-only, so the agent can
-    compare a checkout with the owner's copy, and its `.git/worktrees`
-    directory read-write, so `git worktree remove` can retire it."""
+    """The owner repository is bound read-only; the worktrees directory read-write so git can retire
+    entries."""
     root = jail.real_path(workspace)
     binds: dict[str, None] = {}
     for directory in directories:
@@ -66,9 +53,7 @@ def worktree_binds(directories: list[Path], workspace: Path) -> list[str]:
                 common = gitdir
             repository = common.parent if common.name == ".git" else common
             binds[str(repository)] = None
-            # The directory of worktree entries, not the entry itself: a bind
-            # mount point cannot be removed from inside the jail, and
-            # `git worktree remove` removes the entry.
+            # Bind the worktrees directory, since a mount point cannot be removed from inside.
             admin = gitdir.parent if gitdir.parent.name == "worktrees" else gitdir
             binds[f"{admin}:rw"] = None
     return list(binds)
@@ -84,11 +69,7 @@ def _hides_js_home(entry: object) -> bool:
 
 
 def jail_extras(workspace: Path, area: Path, hide: object, bind: object, *, checkouts: list[Path]) -> list[str]:
-    """The `--extra` values that set the agent's jail: the js home's
-    `JAIL_HIDE` entry left out (the archive area is inside the js home, and
-    the work directory may be), the archive area and the one log shown
-    read-write, and the repositories of the unsettled checkouts shown as
-    `worktree_binds` says."""
+    """The js home hide is dropped, since the archive area sits inside the home."""
     hides = [entry for entry in (hide if isinstance(hide, (list, tuple)) else []) if not _hides_js_home(entry)]
     binds = list(bind if isinstance(bind, (list, tuple)) else [])
     for entry in [f"{area}:rw", f"{cleanup.log_file()}:rw", *worktree_binds(checkouts, workspace)]:
@@ -98,7 +79,6 @@ def jail_extras(workspace: Path, area: Path, hide: object, bind: object, *, chec
 
 
 def task(run: cleanup.Cleanup, undescribed: list[Path]) -> str:
-    """The agent's prompt: the pieces to describe and the checkouts to settle."""
     pieces = "\n".join(f"- {path} ({run.stage(path)})" for path in undescribed) or "- none"
     checkouts = "\n".join(f"- {path}" for path in run.report.checkouts) or "- none"
     return snippets.render("cleanup-task", WORKSPACE=run.workspace, ARCHIVE=run.area,
@@ -108,7 +88,6 @@ def task(run: cleanup.Cleanup, undescribed: list[Path]) -> str:
 
 def agent_argv(run: cleanup.Cleanup, prompt: str, extras: list[str], *, model: str | None,
                reasoning: str | None) -> list[str]:
-    """The `js` command line of the agent's run over ``run``'s workspace."""
     argv = [sys.executable, "-P", "-m", "js", "--home", str(_paths.home()), "-C", str(run.workspace),
             "-a", AGENT, "--no-agents-md", "--no-local-config", "-q", "-p", prompt]
     for extra in extras:
@@ -120,11 +99,7 @@ def agent_argv(run: cleanup.Cleanup, prompt: str, extras: list[str], *, model: s
     return argv
 
 
-# --- the command -----------------------------------------------------------
-
-
 def _run_agent(argv: list[str]) -> int:
-    """Run the agent's `js` command line; its exit code."""
     try:
         return subprocess.run(argv, check=False, stdin=subprocess.DEVNULL).returncode
     except OSError:
@@ -147,12 +122,10 @@ def _say_report(report: cleanup.Report, *, dry: bool) -> None:
 
 
 def _describe(run: cleanup.Cleanup, live: dict, args) -> None:
-    """Run the agent where something needs reading; say what it left when it
-    could not run."""
     undescribed = run.undescribed()
     if not undescribed and not run.report.checkouts:
         return
-    # The agent's jail shows the log only when it is there to bind.
+    # The jail skips a bind whose path is missing, so create the log first.
     run.log.parent.mkdir(parents=True, exist_ok=True)
     run.log.touch()
     extras = jail_extras(run.workspace, run.area, settings.knob(live, "JAIL_HIDE"), settings.knob(live, "JAIL_BIND"),

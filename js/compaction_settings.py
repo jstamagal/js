@@ -12,12 +12,10 @@ from .setting_values import parse_bool
 
 
 def get(cfg: Config, key: str) -> Any:
-    """Setting ``key`` (`COMPACTION_AUTO`) from ``cfg.settings``."""
     return _settings.knob(getattr(cfg, "settings", None), key)
 
 
 def get_bool(cfg: Config, key: str) -> bool:
-    """A boolean knob; garbage reads as the default."""
     value = get(cfg, key)
     if isinstance(value, str):
         value = parse_bool(value)
@@ -39,8 +37,7 @@ def get_int(cfg: Config, key: str) -> int:
 
 
 def get_nonnegative_int(cfg: Config, key: str) -> int:
-    """Like get_int but 0 is a legal value, not a request for the default —
-    a buffer of 0 is a real choice."""
+    """Like get_int, but 0 is kept rather than replaced by the default."""
     return _number(cfg, key, int, lambda value: value >= 0)
 
 

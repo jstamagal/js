@@ -1,6 +1,3 @@
-"""The REPL's settings commands: /set, /fset and /save, the effective /set
-view, and live state following a changed setting (`apply_settings_result`)."""
-
 from __future__ import annotations
 
 import copy
@@ -35,14 +32,8 @@ from .repl_state import Outcome, ReplState
 from .subagent_windows import SubagentWindow
 from .toolkit import subagents
 
-# ---------------------------------------------------------------------------
-# Effective /set view — annotate knobs whose live value bypasses the store
-# ---------------------------------------------------------------------------
 
 def _route_overlay(store: dict, route: routing.ModelRoute, live: Callable) -> dict[str, setcmd.LiveValue]:
-    """The route settings whose value the next turn takes from somewhere else
-    than the store: another source asked for it, or the login or the provider
-    filled it in."""
     login = routing._saved_login(route.provider_id)
     provider = providers.get_provider(route.provider_id)
     session = msgs.SETTING_SOURCE_SESSION.words()
@@ -66,7 +57,6 @@ def _route_overlay(store: dict, route: routing.ModelRoute, live: Callable) -> di
 
 
 def _sampling_overlay(store: dict, turn: Config, live: Callable) -> dict[str, setcmd.LiveValue]:
-    """The sampling settings a JS_* variable or the agent sets for the next turn."""
     sent = login_defaults.sampling(turn)
     env = sampling_mod.Sampling.from_settings(turn.layer_env)
     agent = sampling_mod.Sampling.from_settings(turn.layer_agent)
@@ -95,8 +85,6 @@ def _same_number(a, b) -> bool:
 
 
 def _live_overlay(cfg: Config, state: ReplState) -> dict[str, setcmd.LiveValue]:
-    """Each setting whose value in the next turn is not the store's, with
-    that value and where it comes from."""
     turn_cfg = state.config_for_turn(cfg)
     masked = setcmd.masks_secrets(state.settings)
 
@@ -106,7 +94,6 @@ def _live_overlay(cfg: Config, state: ReplState) -> dict[str, setcmd.LiveValue]:
 
     overlay = (_route_overlay(state.settings, state.route(cfg), live)
                | _sampling_overlay(state.settings, turn_cfg, live))
-    # The login-default settings show their resolved value and its layer.
     login = login_defaults.login_for(turn_cfg.provider_id, turn_cfg.provider_base_url)
     values, sources = login_defaults.resolve(login_defaults.layers_of(turn_cfg))
     for key in login_defaults.KEYS:
@@ -123,22 +110,16 @@ def _live_overlay(cfg: Config, state: ReplState) -> dict[str, setcmd.LiveValue]:
 
 
 def _rc_lines(state: ReplState) -> list[str]:
-    """The session's `on` and `alias` lines, as a jsrc writes them."""
     return setcmd.event_lines(state.events) + [f"alias {name} {body}" for name, body in state.aliases.items()]
 
 
 def _model_said(route: routing.ModelRoute | Config) -> str:
-    """The model of ``route`` (a route or a Config) as MODEL takes it: its
-    role's or its short name, else `provider/model`."""
     if route.pick is not None:
         return route.pick.role
     return route.short or providers.qualified_model_id(route.provider_id, route.model)
 
 
 def mark_saved(state: ReplState, cfg: Config) -> None:
-    """Record the settings, /fset entries, `on` and `alias` lines and model as
-    they stand now: what `/save` compares against, so it writes only what
-    the operator changed after this."""
     route = state.route(cfg)
     state.saved = {
         "settings": copy.deepcopy(state.settings),
@@ -149,8 +130,7 @@ def mark_saved(state: ReplState, cfg: Config) -> None:
 
 
 def mark_brought(state: ReplState, cfg: Config, *, model: bool, effort: bool) -> None:
-    """A change of agent brought the model or the effort there is now: `/save`
-    compares with it, as it does with those of the agent js started on."""
+    """Agent-brought model and effort become the /save baseline, so they are not written."""
     if state.saved is None:
         return
     if model:
@@ -161,8 +141,6 @@ def mark_brought(state: ReplState, cfg: Config, *, model: bool, effort: bool) ->
 
 def apply_settings_result(result: setcmd.CommandResult, state: ReplState, cfg: Config, *,
                           route: Callable[[], None] | None = None) -> str | None:
-    """Print a settings verb's output and carry changed keys into live state.
-    ``route`` carries them into the route, when one of them is a part of it."""
     keys = result.changed_keys
     if route is not None and result.error is None:
         repl_model_commands.switch(state, cfg, route)
@@ -175,7 +153,6 @@ def apply_settings_result(result: setcmd.CommandResult, state: ReplState, cfg: C
     if result.changed:
         from . import demo
 
-        # An open demo shows what the change looks like.
         demo.redraw(state)
     if result.error:
         return result.error
@@ -195,11 +172,6 @@ def apply_reloaded(result: setcmd.CommandResult, state: ReplState, cfg: Config,
 
 
 def apply_reload(reload, state: ReplState, cfg: Config) -> None:
-    """Take a change of the settings files (`settings_watch.Reload`) into the
-    live state: each setting and /fset entry it changed gets its new value in
-    the live settings, in the values `set -KEY` goes back to and in what
-    `/save` compares against, then follows as a `/set` of it does, but says
-    nothing. A file js cannot use is named in one line and nothing changes."""
     if reload.error is not None:
         msgs.say_said(reload.error)
         return
@@ -235,8 +207,6 @@ def apply_reload(reload, state: ReplState, cfg: Config) -> None:
 
 
 def _show_settings(state: ReplState, cfg: Config, key: str | None) -> str | None:
-    """Render the values the NEXT turn uses, annotating knobs whose live source
-    bypasses the store."""
     overlay = _live_overlay(cfg, state)
     result = setcmd.show_lines(state.settings, key, overlay, columns=text_layout.block_width())
     for out in result.lines:
@@ -301,8 +271,6 @@ def _say_model_scope(state: ReplState, cfg: Config) -> None:
 
 
 def _say_reach(keys: list[str]) -> None:
-    """Say how each changed setting reaches the subagents running now, when
-    it does not reach them at once (`settings.reach`)."""
     running = subagents.running_count()
     for key in keys:
         if running and settings.reach(key) == settings.REACH_LATER_AGENTS:
@@ -310,10 +278,7 @@ def _say_reach(keys: list[str]) -> None:
 
 
 def _note_live_set(state: ReplState, name: str, *, unset: bool) -> None:
-    """Record one `set` (a typed `/set`, a script or `on` handler line) in the
-    `/set` layer of the login-default settings, as it runs: a new dict per
-    change. `set -KEY` takes the key out of the layer; any value, even one
-    equal to what the session already has, goes in."""
+    """Each set is recorded, even one equal to the session's value; set -KEY removes it."""
     spec = settings.spec_for(name)
     if spec is None or spec.key not in login_defaults.KEYS:
         return
@@ -324,22 +289,19 @@ def _note_live_set(state: ReplState, name: str, *, unset: bool) -> None:
     else:
         live[spec.key] = value
     state.live_set = live
-    # A set or unset of the key ends a resumed session's value for it.
     if spec.key in state.live_resume:
         state.live_resume = {k: v for k, v in state.live_resume.items() if k != spec.key}
 
 
 def _replayed(result: setcmd.CommandResult) -> str | None:
-    """A settings verb's output in the startup run of the jsrc files: printed,
-    its keys left in the jsrc layer. `run_rc_commands` carries what the run
-    changed into live state when it ends."""
+    """The startup run drops this output; `run_rc_commands` later carries changed keys into live
+    state."""
     for out in result.lines:
         print(out)
     return result.error
 
 
 def _cmd_debug(arg: str, state: ReplState, cfg: Config) -> Outcome:
-    """`/debug`: DEBUG the other way, or as ``arg`` says."""
     return cmd_set(f"DEBUG {arg.strip() or ('off' if display.debugging(state.settings) else 'on')}", state, cfg)
 
 
@@ -349,12 +311,6 @@ def _cmd_fset(arg: str, state: ReplState, cfg: Config) -> str | None:
 
 
 def _cmd_save(arg: str, state: ReplState, cfg: Config) -> str | None:
-    """Write what the operator changed this session into the settings file
-    of the layer `/save` writes (`paths.save_layer`), editing it in place:
-    the settings `/set` changed, the model `/model` picked and the /fset
-    entries changed; new `on` and `alias` lines go into that layer's jsrc.
-    Nothing else goes in. `/save server` writes this session's model
-    settings into the saved login as the active model's defaults."""
     if arg.strip().lower() == "server":
         return _save_server(cfg, state)
     if arg.strip():
@@ -397,8 +353,6 @@ def _cmd_save(arg: str, state: ReplState, cfg: Config) -> str | None:
 
 
 def _save_server(cfg: Config, state: ReplState) -> str | None:
-    """Write the session's server and model layer values for the active
-    model into the login the session routes to."""
     turn = state.config_for_turn(cfg)
     login = login_defaults.login_for(turn.provider_id, turn.provider_base_url)
     if login is None:
