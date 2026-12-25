@@ -47,6 +47,7 @@ from typing import Any
 
 from . import (
     agents_view,
+    board,
     compaction,
     console,
     fset,
@@ -386,7 +387,7 @@ class SubagentWindow(_Launched):
         try:
             with self.writing():
                 # The operator picked this window's agent: any agent runs here.
-                result = await subagents.task_async(tasks=[text], agent_id=self.agent,
+                result = await subagents.task_async(tasks=[text], agent_id=self.agent, sender=board.OWNER,
                                                     context=self._owner.parent_context(), any_agent=True,
                                                     **({"model_route": self.picked_route} if self.picked_route else {}))
                 if not adopted:
