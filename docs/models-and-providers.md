@@ -223,10 +223,11 @@ model, so `claude-opus-5-6` goes before `claude-opus-5.5` and neither
 `-fast` nor a dated twin is taken while the plain one is there. `SHORT_NAMES` in
 `js/model_roles.py` says what each name covers. The provider your chat runs on
 comes first, then your other logins, and a maker's own API, which bills by the
-token, last. js reads the saved lists that `js --list-models` prints, and asks for one
-it has never read, for 5 seconds at most; `js auth login NAME --all-models` fetches
-a list again when a new model is out. A provider that lists a model called exactly
-`opus` gets that one.
+token, last; an entry of `MODEL_ROLES` goes there only by the rule under
+[Model Roles](#model-roles). js reads the saved lists that `js --list-models`
+prints, and asks for one it has never read, for 5 seconds at most;
+`js auth login NAME --all-models` fetches a list again when a new model is out.
+A provider that lists a model called exactly `opus` gets that one.
 
 **When it is looked up.** When you ask for it: at the start of a chat, with
 `/model opus`, or when a setting that names it changes. The chat then stays on that
@@ -284,10 +285,10 @@ that names the role. `routing.resolve` is the one place that reads it.
 the model's name without its version and date: `gpt-6.1-terra` is `gpt-terra`,
 `claude-haiku-4-5-20251001` is `claude-haiku` 4.5. It stands for the newest one
 among the models `js --list-models` prints, read from the cached lists: nothing is
-fetched for it. The login your chat runs on comes first, then your other logins,
-and a maker's own API (api.anthropic.com, api.openai.com), which bills by the
-token, only when your chat runs on it or no other login has the family and the
-chat is on nothing yet. Of one version the fewest `/` in the name goes first,
+fetched for it. The login your chat runs on comes first, then your other logins.
+A maker's own API (api.anthropic.com, api.openai.com) bills by the token: a
+family or a short name in a role goes there only when your chat runs on it, or
+when the chat is on nothing yet and no other login has the model. Of one version the fewest `/` in the name goes first,
 `free` routes last, then by name.
 
 **The next entry is used** when the one before has no login here or is on no

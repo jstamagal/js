@@ -80,6 +80,19 @@ def test_a_makers_own_api_is_asked_only_when_the_chat_runs_on_it():
     assert _models(HAIKU) == ["cpa/claude-haiku-5-5"]
     assert _models(HAIKU, MODEL="anthropic/claude-opus-5-6") == ["anthropic/claude-haiku-6"]
     assert _models("anthropic/claude-haiku-5-5") == ["anthropic/claude-haiku-5-5"]  # written by hand
+    # A short name in a role goes by the same rule, as main or fallback; one that is typed may go there.
+    logins.cache_models("anthropic", ["claude-sonnet-5-6"])
+    assert _models("sonnet") == []
+    assert _models("cpa/x", "sonnet") == ["cpa/x"]
+    assert _models("sonnet", MODEL="anthropic/x") == ["anthropic/claude-sonnet-5-6"]
+    assert _route("sonnet").provider_id == "anthropic"
+    # Nor does the main chat's role, once its first model has run elsewhere.
+    for first, then in (("haiku", "sonnet"), (HAIKU, "claude-sonnet >= 5")):
+        table = {"default": {"model": first, "fallback": [then]}}
+        asks = [routing.Ask("config", model="default", roles=table)]
+        route = routing.resolve(asks)
+        assert route.provider_id == "cpa"
+        assert routing.after_failure(asks, route.pick, RuntimeError("no")) is None
 
 
 def test_a_title_that_keeps_failing_is_not_asked_for_every_turn(monkeypatch, tmp_path):

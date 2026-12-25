@@ -312,13 +312,14 @@ def _step(at: _Point, ask: Ask, lookup: _Lookup, sources: Mapping[str, str]) -> 
     if role is None:
         if ask.whole or model_roles.short_name(ask.model) is None:
             return _named(at, ask, env, sources)
-        to, unread = _meant(at, ask, None, lookup, sources)
+        to, unread = _meant(at, ask, None, lookup, sources, typed=True)
         if not to.model:
             return changed(to, pick=model_roles.Pick(model_roles.short_name(ask.model), passed=unread, short=True))
         return to
     written = model_roles.lookup(role, at.roles)
     models = model_roles.entries(role, at.roles)
-    login = providers.normalize_provider_id(ask.provider_id) or at.provider_id or _first_login(models, env)
+    login = (providers.normalize_provider_id(ask.provider_id) or at.provider_id or _first_login(models, env)
+             or ("" if at.base_url else None))
     # Each entry as written, and what is asked for it: a stamp's own model
     # first, then the role's. `here` would send a provider/model with no login
     # to the provider in use.
@@ -329,14 +330,15 @@ def _step(at: _Point, ask: Ask, lookup: _Lookup, sources: Mapping[str, str]) -> 
     ways += [(entry, changed(ask, model=entry, here=False)) for entry in models if entry != lead]
     effort, passed = written.effort if written is not None else None, []
     for entry, asked in ways:
-        why = model_roles.why_failed(role, entry)
-        if why is None:
-            to, why = _entry(at, asked, login, lookup, sources)
-            if to is not None:
-                if lead and entry != lead and providers.qualified_model_id(to.provider_id, to.model) == lead:
-                    continue
-                return changed(to, pick=model_roles.Pick(role, entry, effort, tuple(passed)))
-        passed.append((entry, why))
+        to, why = _entry(at, asked, login, lookup, sources)
+        if (failed := model_roles.why_failed(role, entry)) is not None:
+            if to is not None and login is None:
+                login = to.provider_id  # the chat ran there: it is no longer on nothing
+        elif to is not None:
+            if lead and entry != lead and providers.qualified_model_id(to.provider_id, to.model) == lead:
+                continue
+            return changed(to, pick=model_roles.Pick(role, entry, effort, tuple(passed)))
+        passed.append((entry, failed or why))
     at = _named(at, changed(ask, model=None), env, sources)
     if not passed and role == model_roles.DEFAULT and (provider := providers.get_provider(at.provider_id)) is not None:
         # PROVIDER with its own model variable (OLLAMA_MODEL) names a model too.
@@ -364,12 +366,13 @@ def _entry(at: _Point, ask: Ask, login: str | None, lookup: _Lookup,
 
 
 def _meant(at: _Point, ask: Ask, login: str | None, lookup: _Lookup,
-           sources: Mapping[str, str]) -> tuple[_Point, tuple[tuple[str, str], ...]]:
+           sources: Mapping[str, str], *, typed: bool = False) -> tuple[_Point, tuple[tuple[str, str], ...]]:
     """`_step` for an ask that names its model by a short name or a family:
     the one it meant when it was asked for (`Ask.found`), as long as its login
     is here, else the newest one on the provider in use, or on ``login`` with
-    none in use, else on the other logins. With no such model the point has
-    none, and the lists that js could not read come with it."""
+    none in use, else on the other logins (`model_roles._by_login`, which
+    reads ``typed``). With no such model the point has none, and the lists that
+    js could not read come with it."""
     at = _named(at, changed(ask, model=None), lookup.env, sources)
     at = changed(at, model="", unlogged=None, pick=None, short=None)
     key = ask.model, at.own.provider_id, at.own.base_url
@@ -384,7 +387,7 @@ def _meant(at: _Point, ask: Ask, login: str | None, lookup: _Lookup,
     here = "" if url else at.provider_id or login
     if model_roles.short_name(ask.model):
         models, left = _short_models(at, here, [ask.model], lookup.env,
-                                     fetch=lookup.fetch and lookup.last and known is None)
+                                     fetch=lookup.fetch and lookup.last and known is None, typed=typed)
         model = next(iter(models[ask.model]), "")
         if url and at.base_url in dict(left):
             model = f"/{ask.model}"  # only that server can say whether it has a model of that name itself
@@ -430,7 +433,7 @@ def _other_url(at: _Point) -> bool:
 
 
 def _short_models(at: _Point, here: str | None, names: Sequence[str], env: Mapping[str, str],
-                  *, fetch: bool) -> tuple[dict[str, list[str]], list[tuple[str, str]]]:
+                  *, fetch: bool, typed: bool) -> tuple[dict[str, list[str]], list[tuple[str, str]]]:
     """What each of the short ``names`` can mean at ``at``, the one it means
     first (`model_roles.short_models`), by the lists of the logins and of the
     provider in use, ``here`` ("": the URL ``at`` is at, whose models start
@@ -439,7 +442,7 @@ def _short_models(at: _Point, here: str | None, names: Sequence[str], env: Mappi
     lists = model_roles.cached_lists(here)
 
     def found() -> dict[str, list[str]]:
-        return {name: model_roles.short_models(name, lists, here) for name in names}
+        return {name: model_roles.short_models(name, lists, here, typed=typed) for name in names}
 
     models = found()
     missing = sorted({*_logins.load_logins(), *([] if here is None else [here])} - lists.keys())
@@ -464,7 +467,7 @@ def short_names(asks: Iterable[Ask], names: Sequence[str]) -> dict[str, list[str
     """The `provider/model`s each of the short ``names`` can mean for a run
     on ``asks``, in the order js takes them. Lists not cached are fetched."""
     at = _fold(tuple(asks), _Lookup(os.environ))[0]
-    return _short_models(at, "" if _other_url(at) else at.provider_id, names, os.environ, fetch=True)[0]
+    return _short_models(at, "" if _other_url(at) else at.provider_id, names, os.environ, fetch=True, typed=True)[0]
 
 
 def _stray(at: _Point, model: str, sources: Mapping[str, str]) -> bool:

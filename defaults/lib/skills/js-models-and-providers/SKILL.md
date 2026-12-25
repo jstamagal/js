@@ -58,7 +58,9 @@ A provider's own API key in the environment alone does **not** make `anthropic/.
 Write these, not an exact version from memory.
 
 - Each is the newest plain model of its line in the logins' cached lists: the provider in use first,
-  then the other logins, a maker's own API last.
+  then the other logins, a maker's own API last. Inside `MODEL_ROLES` a short name or a family goes to
+  a maker's own API (billed by the token) only when the chat runs there, or runs on nothing yet and no
+  other login has it.
 - `"MODEL_ROLES": {"opus": "cpa/claude-opus-5-5"}` pins one.
 - With no such model js refuses and names the short name. It never runs on `default` instead.
 - Looked up when asked for (chat start, `/model opus`, a changed setting); the chat then stays on that model.
