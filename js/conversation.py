@@ -102,12 +102,18 @@ class Conversation:
 
     def rest(self) -> None:
         """Hold nothing of the chat that its file has, until `catch_up` takes
-        it up again for the next turn. An unsaved chat has no file to read."""
-        if str(self.cfg.session_file) != os.devnull:
-            self._messages = None
-            self.context.rest()
-            session_text.refresh_soon(self.cfg.session_file, keep=False)
-            allocator.trim()
+        it up again for the next turn. A chat whose file lacks some of it (a
+        full disk, or a chat that is not saved) stays held as it is."""
+        if str(self.cfg.session_file) == os.devnull:
+            return
+        try:
+            self.save(refresh_text=False)
+        except Exception:  # noqa: BLE001 - the turn's own save has said why
+            return
+        self._messages = None
+        self.context.rest()
+        session_text.refresh_soon(self.cfg.session_file, keep=False)
+        allocator.trim()
 
     def catch_up(self) -> None:
         """Take up what others wrote to the chat since this Conversation last
