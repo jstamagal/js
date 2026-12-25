@@ -7,6 +7,7 @@ from __future__ import annotations
 import contextlib
 import contextvars
 import json
+import math
 import threading
 from pathlib import Path
 
@@ -23,8 +24,8 @@ FOR_MODEL: contextvars.ContextVar[bool] = contextvars.ContextVar("js_tool_call_f
 _KEPT_MAX_BYTES = 64 * 1024 * 1024
 
 
-def shared_prefix(one: str, other: str) -> int:
-    """How many characters ``one`` and ``other`` start with in common."""
+def shared_prefix[Text: (str, bytes)](one: Text, other: Text) -> int:
+    """How many characters or bytes ``one`` and ``other`` start with in common."""
     low, high = 0, min(len(one), len(other))
     while low < high:
         middle = (low + high + 1) // 2
@@ -35,8 +36,8 @@ def shared_prefix(one: str, other: str) -> int:
     return low
 
 
-def shared_suffix(one: str, other: str, most: int) -> int:
-    """How many characters, ``most`` at the most, ``one`` and ``other`` end
+def shared_suffix[Text: (str, bytes)](one: Text, other: Text, most: int) -> int:
+    """How many characters or bytes, ``most`` at the most, ``one`` and ``other`` end
     with in common."""
     low = 0
     while low < most:
@@ -46,6 +47,14 @@ def shared_suffix(one: str, other: str, most: int) -> int:
         else:
             most = middle - 1
     return low
+
+
+def _changed_within(known: bytes, data: bytes, first: float, last: float) -> bool:
+    """Whether every line in which ``data`` differs from ``known`` is one of
+    its lines ``first`` to ``last``."""
+    same = shared_prefix(known, data)
+    end = len(data) - shared_suffix(known, data, min(len(known), len(data)) - same)
+    return first <= data.count(b"\n", 0, same) + 1 and data.count(b"\n", 0, max(same, end - 1)) < last
 
 
 class ReadLedger:
@@ -58,18 +67,25 @@ class ReadLedger:
         self._hashes: dict[Path, str] = {}
         self._kept: dict[Path, bytes] = {}
 
-    def saw(self, path: Path, data: bytes) -> None:
-        """The model has seen ``path``, which holds ``data``."""
+    def saw(self, path: Path, data: bytes, first: float = 1, last: float = math.inf) -> None:
+        """The model has seen lines ``first`` to ``last`` of ``path``, which
+        holds ``data``. What it saw before stays when the file has changed
+        outside of them since: the model does not know of that change."""
         with self._lock:
-            known = self._kept.pop(path, None)
-            self._kept[path] = data
+            known = self._kept.get(path)
             if known == data:
+                self._kept[path] = self._kept.pop(path)
                 return
+            known_hash, content_hash = self._hashes.get(path), hash_bytes(data)
+            if known_hash not in (None, content_hash) and (first > 1 or last < math.inf) and (
+                    known is None or not _changed_within(known, data, first, last)):
+                return
+            self._kept.pop(path, None)
+            self._kept[path] = data
             size = sum(map(len, self._kept.values()))
             while size > _KEPT_MAX_BYTES and len(self._kept) > 1:
                 size -= len(self._kept.pop(next(iter(self._kept))))
-            content_hash = hash_bytes(data)
-            if self._hashes.get(path) != content_hash:
+            if known_hash != content_hash:
                 self._hashes[path] = content_hash
                 self._save()
 

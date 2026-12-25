@@ -117,10 +117,12 @@ js keeps what a file held when the model last read or wrote it
 after a restart). A `write` or `edit` of a file that holds something else now
 writes nothing and answers with the diff from the one to the other, or with the
 numbers of the changed lines when the diff is larger than half a page. The model
-has then seen the file as it is, and the same call goes through. An `edit` whose
-old texts are all at least `EDIT_READ_BYPASS_CHARACTERS` long and exactly in the
-file goes through at once. A file the model never read is written and edited
-without a question, and one over `FILE_BYTES_MAX` is not followed.
+has then seen the file as it is, and the same call goes through. A `read` of some
+lines shows a change only when it holds all the lines that changed. An `edit`
+whose old texts are all at least `EDIT_READ_BYPASS_CHARACTERS` long and exactly
+in the file goes through at once, and the change stays unseen. A file the model
+never read is written and edited without a question, and one over
+`FILE_BYTES_MAX` is not followed.
 
 ### `remove`
 

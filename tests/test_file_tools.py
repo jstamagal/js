@@ -243,6 +243,18 @@ def test_a_change_too_large_to_show_is_named_by_its_lines(tmp_path):
     assert refused.startswith("ERROR: ") and "100-179" in refused and "written outside" not in refused
 
 
+@pytest.mark.parametrize("page, refused", [((30, 5), True), ((3, 5), False), ((None, None), False), ((1, 40), False)])
+def test_a_page_without_the_change_leaves_it_unseen(tmp_path, page, refused):
+    target = tmp_path / "f"
+    target.write_text(_lines(40))
+    context = ToolContext(cwd=tmp_path)
+    fs.read("f", 1, 20, context=context)
+    fs.read("f", 21, context=context)
+    target.write_text(_lines(40).replace("line 5\n", "line five\n"))
+    fs.read("f", *page, context=context)
+    assert fs.write("f", _lines(39), context=context).startswith("ERROR: ") is refused
+
+
 def test_a_long_exact_text_needs_no_second_try(tmp_path):
     target = tmp_path / "f"
     target.write_text("a line long enough to prove what it replaces\nb\n")
@@ -251,6 +263,8 @@ def test_a_long_exact_text_needs_no_second_try(tmp_path):
     target.write_text("a line long enough to prove what it replaces\nc\n")
     assert not _edit("f", "a line long enough to prove what it replaces", "short", context).startswith("ERROR")
     assert target.read_text() == "short\nc\n"
+    # It told the model nothing of the other line.
+    assert fs.write("f", "short\nb\n", context=context).startswith("ERROR: ")
 
 
 def test_what_a_chat_has_read_is_known_after_a_restart_and_in_no_other_chat(tmp_path):

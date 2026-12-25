@@ -10,6 +10,7 @@ import difflib
 import errno
 import functools
 import io
+import math
 import os
 import re
 import shutil
@@ -161,13 +162,16 @@ def read(path: str, offset: float | None = None, limit: float | None = None, *, 
         else:
             page = page.within(most + pi_text.NOTICE_BYTES)
             result = Page(page)
-    if data is not None:
-        context.reads.saw(target, data)
-    if isinstance(page, pi_text.Page) and not before:
+    first, last = 1.0, math.inf
+    if isinstance(page, pi_text.Page):
         lines = page.body.removesuffix("\n").split("\n") if page.body else []
-        first = int(page.first)
-        _view(path=str(target), start_line=first, end_line=first + len(lines) - 1, total_lines=int(page.total),
-              lines=lines)
+        start, end = int(page.first), int(page.first) + len(lines) - 1
+        if not before:
+            _view(path=str(target), start_line=start, end_line=end, total_lines=int(page.total), lines=lines)
+        if start > before + 1 or page.notice:
+            first, last = start, end if page.notice else math.inf
+    if data is not None:
+        context.reads.saw(target, data, first, last)
     return result
 
 
@@ -226,15 +230,18 @@ def _image(target: Path, mime: str, shown: str, data: bytes, context: ToolContex
 
 
 def _check_unchanged(context: ToolContext, target: Path, now: bytes, action: str,
-                     unless: Callable[[], bool] = lambda: False) -> None:
+                     unless: Callable[[], bool] = lambda: False) -> bool:
     """Refuse to ``action`` a file that holds something else, ``now``, than
     when the model last saw it, and hand the model what changed. With that it
-    has seen the file as it is, so a second try goes through."""
+    has seen the file as it is, so a second try goes through. False when it
+    has not and ``unless`` lets the call go on."""
     from . import pi_text
 
     seen = context.reads.as_seen(target)
-    if seen is None or (seen[0] == file_bytes.hash_bytes(now) if seen[1] is None else seen[1] == now) or unless():
-        return
+    if seen is None or (seen[0] == file_bytes.hash_bytes(now) if seen[1] is None else seen[1] == now):
+        return True
+    if unless():
+        return False
     context.reads.saw(target, now)
     how = "Read it again, then retry if you still want"
     try:
@@ -338,7 +345,7 @@ def edit(path: str, edits: list[dict[str, str]], *, context: ToolContext) -> Too
         before = old.decode()
         pairs = [(each["oldText"], each["newText"]) for each in edits]
         # Text this long that is there exactly tells that the model knows it.
-        _check_unchanged(context, target, old, "edit it", lambda: all(
+        known = _check_unchanged(context, target, old, "edit it", lambda: all(
             len(text) >= context.edit_read_bypass_characters and file_bytes.lf(text) in file_bytes.lf(before)
             for text, _ in pairs))
         new = pi_text.edit(old, pairs, shown, context.edit_fuzzy)
@@ -346,7 +353,8 @@ def edit(path: str, edits: list[dict[str, str]], *, context: ToolContext) -> Too
         raise pi_text.Failed(f"{shown} is not UTF-8 text, and an edit would damage it; "
                              "nothing was written.") from None
     _save(context, target, str(target), new)
-    context.reads.saw(target, new)
+    if known:
+        context.reads.saw(target, new)
     after = new.decode()
     _view(path=str(target), before=before, after=after, edits=len(edits), replacements=len(edits))
     said = f"Successfully replaced {len(edits)} block(s) in {shown}."
