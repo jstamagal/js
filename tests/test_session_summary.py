@@ -408,3 +408,13 @@ def test_js_commit_under_d_prints_no_summary(monkeypatch, tmp_path, capsys):
     charged = [path for path in tmp_path.rglob("session.jsonl") if usage.load(path).calls]
     assert charged
     assert not _run_lines(captured.out + "\n" + captured.err)
+
+
+def test_a_model_call_a_tool_made_is_api_time_only(tmp_path):
+    session = tmp_path / "s" / "session.jsonl"
+    _tool_batch(session, START + 10, [("ok", OK)], took=10)
+    usage.charge(session, _call(), ts=START + 18, seconds=6)
+    usage.charge(session, _call(), ts=START + 17, seconds=4)
+
+    summary = session_summary.collect(session, START)
+    assert (summary.api_s, summary.tool_s) == (pytest.approx(6.0), pytest.approx(4.0))
