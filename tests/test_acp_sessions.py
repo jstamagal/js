@@ -9,7 +9,7 @@ from test_acp_stdio import model_server
 from test_acp_turn import _call, _Client, _said, _script, _workspace
 from test_read_only_chat import _hold, _release
 
-from js import acp_agent, messages as msgs, paths, session_store
+from js import acp_agent, messages as msgs, paths, session_catalog, session_store
 
 
 def _agent():
@@ -176,6 +176,7 @@ def test_a_prompt_to_a_chat_another_js_has_open_is_answered_in_a_copy(tmp_path, 
             session = (await agent.new_session(str(workspace))).session_id
             await agent.prompt(session, _said("first"))
             chat = session_store.project_folder(workspace) / session
+            session_catalog.record_session_start(chat / "session.jsonl", cwd=workspace, mode="repl")
             before = (chat / "session.jsonl").read_bytes()
             other = _hold(chat)
             try:
