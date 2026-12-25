@@ -16,8 +16,8 @@ Under `-C`:
   to this js process. DIR is bound read-write at its real path. The PATH
   directories, rustup's toolchains and js's interpreter under a hidden
   tree or the host's `/tmp`, the `JAIL_BIND` entries and the `/jail add`
-  binds are bound back, but nothing that a link in DIR leads to: a command
-  can have made the link.
+  binds are bound back, but no PATH directory that a link in DIR leads to: a
+  command can have made the link.
   Each `JAIL_HIDE` path (~/.js, ~/.ssh and the like) those binds would show
   is mounted empty, so a jail rooted at $HOME still shows no keys. The
   writable directories above such a path are mounts too, so that no command
@@ -42,15 +42,13 @@ Under `-C`:
   settings.json, jsrc,
   hooks, agents and tools.yaml) is bound read-only on top of DIR
   (`Jail.guarded`), unless a `JAIL_BIND` or `/jail add` entry opens it.
-- no file in DIR opens the jail, since an earlier jailed run can have left it
-  there (`distrust`): the settings marked ``host`` come from outside DIR, and
-  what a jsrc or a prompt there runs, runs in the jail.
+- js starts no program of its own from a PATH directory in DIR (`distrust`).
 - what js reads by name for the model (a skill, an agent, AGENTS.md, an
   attachment) it does not read through a link in DIR that leads out (`named`).
 
 The stock jail is process-wide; assemblies can scope their own jail state.
-The operator's own `exec` commands (js/hookexec.py) are not tools and run on
-the host.
+The operator's `exec` commands (js/hookexec.py) are not tools and run on the
+host.
 """
 
 from __future__ import annotations
@@ -417,7 +415,7 @@ def unshown_roots(view: str) -> list[str]:
 # symlink, its target) when there is one, and the path in the jail, which is
 # last. The rows apply in order: a later one covers what it is mounted on.
 _Row = tuple[str, ...]
-_COVERS = {"--tmpfs", "--bind", "--bind-try", "--ro-bind", "--ro-bind-try", "--overlay-src"}
+_COVERS = {"--tmpfs", "--bind", "--bind-try", "--ro-bind", "--ro-bind-try"}
 
 
 def _as_it_is(path: str, at: str, link: bool) -> _Row:
@@ -673,21 +671,8 @@ class _Layout:
 
     @cached_property
     def binds(self) -> dict[_Bound, str]:
-        """The operator's binds (`Jail.binds`), each with its real path. Where
-        DIR holds uv's cache, what a command writes there stays, as in all of DIR."""
-        found = {(str(bind.path), bind.rw): at for bind, at in self.jail.binds(self.setting, self.real).items()
-                 if not self.led_out(str(bind.path))}
-        uv = f"{paths.user_home()}/.cache/uv", False
-        if uv in found and _in(found[uv], self.dir):
-            del found[uv]
-        return found
-
-    @cached_property
-    def uv_cache(self) -> str:
-        """uv's cache where a bind shows it read-only. uv has to write there, so a
-        command does, in a layer that ends with it: other programs install from it."""
-        path = f"{paths.user_home()}/.cache/uv"
-        return path if (path, False) in self.binds and os.path.isdir(path) else ""
+        """The operator's binds (`Jail.binds`), each with its real path."""
+        return {(str(bind.path), bind.rw): at for bind, at in self.jail.binds(self.setting, self.real).items()}
 
     @cached_property
     def explicit(self) -> dict[_Bound, str]:
@@ -1065,9 +1050,6 @@ class Jail:
         self.tmp_covered = bool(over_tmp) and not max(over_tmp, key=lambda over: over[0])[1]
         if self.tmp_covered:
             out += ["--setenv", "TMPDIR", str(self.tmp)]
-        if layout.uv_cache and "UV_LINK_MODE" not in os.environ:
-            # Nothing links or clones out of an overlay; uv says so at each install.
-            out += ["--setenv", "UV_LINK_MODE", "copy"]
         if view == "system" or not _binds_whole_root(network):
             out += ["--remount-ro", "/"]
         if read_only:
@@ -1155,10 +1137,7 @@ class Jail:
             if at != path and any(_under(at, other) and (other_rw or not rw)
                                   for (other, other_rw), own_real in binds.items() if other == own_real):
                 continue  # another bind shows what the link names
-            if path == layout.uv_cache and not rw:
-                shown.append(("--overlay-src", at, "--tmp-overlay", at))
-            else:
-                shown.append(("--bind-try" if rw else "--ro-bind-try", at, at))
+            shown.append(("--bind-try" if rw else "--ro-bind-try", at, at))
 
         # The binds mounted at a path reached through a symlink.
         linked = {(path, rw): at for (path, rw), at in binds.items() if path != at and spot(path) == path}
@@ -1373,21 +1352,6 @@ def follows(*found: Path) -> bool:
     return True
 
 
-def left_out(setting: object) -> list[msgs.Said]:
-    """What to say of each bind, with `JAIL_BIND` as ``setting``, that goes through a
-    link in DIR: what it leads to, which the jail does not show (`_Layout.led_out`)."""
-    said: list[msgs.Said] = []
-    if (jail := active()) is not None:
-        layout = _Layout(jail)
-        for bind in jail.binds(setting):
-            if layout.led_out(str(bind.path)):
-                try:
-                    named(bind.path)
-                except PermissionError as exc:
-                    said.append(msgs.JAIL_LEFT_OUT.said(error=exc))
-    return said
-
-
 def root_view(source: object) -> str:
     """The jail's root view for ``source``, a tool context or a jailed
     process's record: its `JAIL_ROOT`, or with `auto` its model's
@@ -1599,9 +1563,8 @@ def _linked_hides(layout: _Layout) -> tuple[str, ...]:
 
 
 def distrust(directory: Path | str) -> None:
-    """Take ``directory`` as DIR before anything in it is read: from here on
-    its files do not open the jail (`paths.in_jail_dir`), and js's own PATH
-    leaves out its directories, where a jailed command can have put a `git`."""
+    """Leave the directories in ``directory``, as DIR, out of js's own PATH: a
+    jailed command, of this run or an earlier one, can have put a `git` there."""
     if paths.jail_dir == (root := real_path(Path(directory))):
         return
     paths.jail_dir = root

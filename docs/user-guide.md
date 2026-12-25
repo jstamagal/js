@@ -316,7 +316,7 @@ REPL commands:
 /stats                         this run's summary box, the chat's tokens and cost by model, the messages in context
 /compact auto on|off           turn auto-compaction on or off
 /cd [dir]                      print or change the session's working directory
-/jail add <path>[:ro|:rw]  under -C, show a path in the jail (read-only by default)
+/jail add <path>[:ro|:rw]      under -C, show a path in the jail (read-only, or :rw)
 /jail drop <path>              under -C, stop showing a path added with /jail add
 /new                           leave this chat as it is and continue in a new one
 exit
@@ -1351,29 +1351,21 @@ see `<dir>`, and it puts the tools in a jail:
   paths it needs. An HTTP server is not a process js starts: it runs where
   you put it, and a jailed agent whose tool list names it reaches it over
   the network the jail shares.
-- `exec` commands (typed, or run by an `on` handler of yours) are not tools:
-  they run on the host with js's environment. A program is looked for in the
-  `PATH` directories inside `<dir>` last. Those of a jsrc inside `<dir>` run in
-  the jail.
+- `exec` commands (typed, or run by an `on` handler) are not tools: they run
+  on the host with js's environment. A program is looked for in the `PATH`
+  directories inside `<dir>` last.
 - A prompt directive (`!{sh …}`, `!{file …}`) in your own agents runs on the
-  host as ever. One in a file inside `<dir>`, such as the project's
-  `AGENTS.md` or an agent in its `.js/`, is resolved inside the jail
+  host as ever. One in a file the jail lets tools write, such as the
+  project's `AGENTS.md`, is resolved inside the jail
   ([inline-directives.md](inline-directives.md)).
 - `toolbox` saves go to the jail's own toolbox (`~/.js/bin/.jails/`), which
   only runs jailed at the same `<dir>` load: a jailed save never changes a
   tool another session loads.
 - What configures the run from inside `<dir>` is not the jailed agent's to
   change. A project `.js/` that is there when js starts (its `settings.json`, `jsrc`, `on`
-  handlers, agents, `tools.yaml`) is read and is read-only in the
+  handlers, agents, `tools.yaml`) is read as ever and is read-only in the
   jail, for commands and file tools alike; a `JAIL_BIND` or `/jail add` entry
-  that names it (`"<dir>/.js:rw"`) opens it. But no file inside `<dir>` opens
-  the jail, since an earlier jailed run can have left it there: its
-  `JAIL_BIND`, `JAIL_HIDE` and the other settings that shape the jail or name
-  a program or file js uses on the host are not taken, and a line at the start
-  names them. Give them on the command line
-  (`--extra 'JAIL_BIND=["/srv/data:rw"]'`), as `JS_JAIL_BIND`, or in your
-  `~/.js`. Its jsrc runs settings, `load`, `exec` and `on … exec`; any other
-  command in it is refused. Directories inside `<dir>` are left out of the
+  that names it (`"<dir>/.js:rw"`) opens it. Directories inside `<dir>` are left out of the
   `PATH` js itself starts programs from; jailed commands keep them. `<dir>/.env` fills only the
   environment of the commands the tools start, never js's own: no setting
   (`JS_JAIL_BIND`), and nothing a program js starts on the host reads, comes
@@ -1381,12 +1373,8 @@ see `<dir>`, and it puts the tools in a jail:
   environment as before.
 - The `JAIL_BIND` setting shows more paths: a JSON list of `"path"`
   (read-only) or `"path:rw"` entries. The default binds `~/.gitconfig`,
-  `~/.config/git`, `~/.local/share/uv` and `~/.cache/uv`, so git and uv work
-  in the jail. What a command writes in a read-only `~/.cache/uv` is gone when
-  it ends, so nothing in the jail changes the packages other programs install;
-  where `<dir>` holds the cache (`js -C ~`) it stays. An entry
-  that goes through a link inside `<dir>` is left out, and a line says what the
-  link leads to: name that. Tools installed as symlinks into another tree (Homebrew,
+  `~/.config/git`, `~/.local/share/uv` and `~/.cache/uv:rw`, so git and uv
+  work in the jail. Tools installed as symlinks into another tree (Homebrew,
   `uv tool`) need that tree bound: `set JAIL_BIND [..., "/home/linuxbrew"]`.
 - The `JAIL_HIDE` setting lists paths that are always empty in the jail,
   whatever DIR and `JAIL_BIND` show, and that the file tools refuse. The

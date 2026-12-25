@@ -17,9 +17,8 @@ import subprocess
 import threading
 import time
 from dataclasses import dataclass
-from pathlib import Path
 
-from . import events, jail, settings as _settings
+from . import events, settings as _settings
 from .capped_process import _signal_tree, utf8_end
 from .control_sequences import clean
 
@@ -53,7 +52,7 @@ def _clip(data: bytes, cap: int) -> str:
 
 
 def run(command: str, *, cwd: str, timeout: float, cap: int,
-        stdin_text: str = "", env: dict[str, str] | None = None, jail_for: object = None,
+        stdin_text: str = "", env: dict[str, str] | None = None,
         stop: threading.Event | None = None) -> ExecOutcome:
     """Run ``command`` under HOOK_SHELL_PROGRAM, falling back to ``$SHELL``
     or ``/bin/sh``, in its own
@@ -62,15 +61,11 @@ def run(command: str, *, cwd: str, timeout: float, cap: int,
     ``stop`` is set, which raises InterruptedError. Once the shell
     exits, what it left in the background keeps running and its output stops
     being read after DRAIN_S. Each stream keeps its first ``cap`` bytes; 0
-    keeps all. With ``jail_for``, whose jail settings apply, it runs in the
-    jail as a tool's command does (`jail.wrap`)."""
+    keeps all."""
     shell = _settings.live_value("HOOK_SHELL_PROGRAM") or os.environ.get("SHELL") or "/bin/sh"
     stdin_bytes = stdin_text.encode("utf-8", errors="replace")
-    argv = [shell, "-c", command]
-    if jail_for is not None:
-        argv = jail.wrap(argv, jail_for, cwd=cwd, env=env, extra_ro=(Path(shell),))
     proc = subprocess.Popen(
-        argv,
+        [shell, "-c", command],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,

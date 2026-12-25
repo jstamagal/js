@@ -52,7 +52,6 @@ class SettingSpec:
     empty: str = EMPTY_NONE     # how an unset value renders
     secret: bool = False        # mask the value `/set` shows
     aliases: tuple[str, ...] = ()  # jsrc verbs that set ``key``: `model X` is `set MODEL X`
-    host: bool = False          # shapes the jail or acts outside it: under `js -C DIR` no file in DIR sets it
 
     @property
     def default(self) -> Any:
@@ -104,13 +103,13 @@ def read_help(path: Path) -> dict[str, str]:
 # Every setting. `/set` lists them in the order of `defaults/settings.json` (`in_layout_order`).
 REGISTRY: tuple[SettingSpec, ...] = (
     SettingSpec("TOOL_ARGUMENT_STRICT", "bool"),
-    SettingSpec("JAIL_CLEAN_PRIVATE_DIRS", "bool", host=True),
-    SettingSpec("JAIL_HIDE_NETWORK_FILESYSTEMS", "bool", host=True),
-    SettingSpec("JAIL_HIDE_OPERATOR_HOME", "bool", host=True),
-    SettingSpec("JAIL_BASE_HIDDEN_DIRS", "json", host=True),
-    SettingSpec("JAIL_ROOT", "str", host=True),
-    SettingSpec("JAIL_SYSTEM_DIRS", "json", host=True),
-    SettingSpec("HOOK_SHELL_PROGRAM", "str", host=True),
+    SettingSpec("JAIL_CLEAN_PRIVATE_DIRS", "bool"),
+    SettingSpec("JAIL_HIDE_NETWORK_FILESYSTEMS", "bool"),
+    SettingSpec("JAIL_HIDE_OPERATOR_HOME", "bool"),
+    SettingSpec("JAIL_BASE_HIDDEN_DIRS", "json"),
+    SettingSpec("JAIL_ROOT", "str"),
+    SettingSpec("JAIL_SYSTEM_DIRS", "json"),
+    SettingSpec("HOOK_SHELL_PROGRAM", "str"),
     SettingSpec("SWARM_SPAWN_MAX", "int"),
     SettingSpec("SESSION_TEXT_AUTO_REFRESH", "bool"),
     SettingSpec("ROTATE_AGE", "str"),
@@ -129,7 +128,7 @@ REGISTRY: tuple[SettingSpec, ...] = (
     SettingSpec("DOWNLOAD_SPLITS_MAX", "int"),
     SettingSpec("TOOL_BINARY_PATH_FALLBACK", "bool"),
     SettingSpec("TMP_AGE_MAX", "float"),
-    SettingSpec("CLEANUP_DIRS", "json", host=True),
+    SettingSpec("CLEANUP_DIRS", "json"),
     SettingSpec("CLEANUP_ARCHIVE_AGE_MAX", "float"),
     SettingSpec("CLEANUP_GZIP_AGE_MAX", "float"),
     SettingSpec("CLEANUP_TAR_AGE_MAX", "float"),
@@ -140,10 +139,10 @@ REGISTRY: tuple[SettingSpec, ...] = (
     SettingSpec("MODEL_CATALOG_AGE_MAX", "float"),
     SettingSpec("MODEL_CATALOG_AUTO_REFRESH", "bool"),
     SettingSpec("LOCAL_API_KEY_PLACEHOLDER", "str"),
-    SettingSpec("PROJECT_INSTRUCTION_FILES", "json", host=True),
-    SettingSpec("GLOBAL_INSTRUCTION_FILES", "json", host=True),
+    SettingSpec("PROJECT_INSTRUCTION_FILES", "json"),
+    SettingSpec("GLOBAL_INSTRUCTION_FILES", "json"),
     SettingSpec("PASTE_IMAGE_TIMEOUT", "float"),
-    SettingSpec("PASTE_IMAGE_BACKENDS", "json", host=True),
+    SettingSpec("PASTE_IMAGE_BACKENDS", "json"),
     SettingSpec("NOTE_TIMESTAMP_FORMAT", "str"),
     SettingSpec("SPELLCHECK_TIMEOUT", "float"),
     SettingSpec("SPELLCHECK_LANGUAGE", "str"),
@@ -190,7 +189,7 @@ REGISTRY: tuple[SettingSpec, ...] = (
     SettingSpec("GROK_SEARCH_MODEL", "str"),
     SettingSpec("GROK_SEARCH_TIMEOUT", "int"),
     SettingSpec("SHELL_KILL_UNFINISHED", "bool"),
-    SettingSpec("KILL_LOG_FILE", "str", host=True),
+    SettingSpec("KILL_LOG_FILE", "str"),
     SettingSpec("SHELL_MANAGED_PATH", "bool"),
     SettingSpec("SHELL_ANSWER_EXITS", "map"),
     SettingSpec("SEARCH_ONE_FILE_SYSTEM", "bool"),
@@ -212,7 +211,7 @@ REGISTRY: tuple[SettingSpec, ...] = (
     SettingSpec("COMPACTION_CONSECUTIVE_MAX", "int"),
     SettingSpec("COMPACTION_SUMMARY_REQUEST_TOKENS_MAX", "int"),
     SettingSpec("COMPACTION_HINT_TIMEOUT", "int"),
-    SettingSpec("COMPACTION_HINT_SHELL_PROGRAM", "str", host=True),
+    SettingSpec("COMPACTION_HINT_SHELL_PROGRAM", "str"),
     SettingSpec("COMPACTION_OVERFLOW_KEEP_TOOL_RESULTS", "int"),
     SettingSpec("COMPACTION_OVERFLOW_ROUNDS_MAX", "int"),
     SettingSpec("RETRY_BACKOFF_JITTER", "float"),
@@ -239,8 +238,8 @@ REGISTRY: tuple[SettingSpec, ...] = (
     SettingSpec("VISION", "bool"),
     # --- banner ---
     SettingSpec("BANNER", "str"),
-    SettingSpec("MOTD_FILE", "str", host=True),
-    SettingSpec("MOTD_DIR", "str", host=True),
+    SettingSpec("MOTD_FILE", "str"),
+    SettingSpec("MOTD_DIR", "str"),
     # --- display: /fset entries ---
     SettingSpec("DEBUG", "bool"),
     SettingSpec("GENERATE_PREVIEW", "str"),
@@ -248,25 +247,25 @@ REGISTRY: tuple[SettingSpec, ...] = (
     SettingSpec("MARKDOWN", "bool"),
     SettingSpec("RESUME_EXCHANGES", "int"),
     SettingSpec("EDITING_MODE", "str"),
-    SettingSpec("EDITOR_PROGRAM", "str", host=True),
+    SettingSpec("EDITOR_PROGRAM", "str"),
     SettingSpec("EXIT_ARM_TIMEOUT", "float"),
     SettingSpec("PASTE_IMAGE_KEY", "str"),
     SettingSpec("PASTE_COLLAPSE_LINES", "int"),
     SettingSpec("PASTE_COLLAPSE_CHARS", "int"),
-    SettingSpec("PASTE_IMAGE_COMMAND", "str", host=True),
-    SettingSpec("COPY_COMMAND", "str", host=True),
+    SettingSpec("PASTE_IMAGE_COMMAND", "str"),
+    SettingSpec("COPY_COMMAND", "str"),
     # --- history ---
-    SettingSpec("HISTORY_FILE", "str", host=True),
+    SettingSpec("HISTORY_FILE", "str"),
     SettingSpec("HISTORY_ORDER", "str"),
     SettingSpec("HISTORY_SIZE", "int"),
     # --- keys ---
-    SettingSpec("KEYBINDS_FILE", "str", host=True),
+    SettingSpec("KEYBINDS_FILE", "str"),
     # --- provider ---
     SettingSpec("PROVIDER", "str", aliases=("provider",)),
     SettingSpec("BASE_URL", "str", aliases=("baseurl",)),
     SettingSpec("API_KEY", "str", secret=True, aliases=("apikey",)),
     SettingSpec("EXTRA_HEADERS", "str", secret=True),
-    SettingSpec("PARANOID_MODE", "str", host=True),
+    SettingSpec("PARANOID_MODE", "str"),
     SettingSpec("EXTRA_PARAMS", "map", secret=True),
     # --- limits ---
     SettingSpec("SHELL_OUTPUT_MAX", "int"),
@@ -274,7 +273,7 @@ REGISTRY: tuple[SettingSpec, ...] = (
     SettingSpec("TOOL_RESULT_MAX", "int"),
     SettingSpec("TOOL_MEDIA_MAX", "int"),
     SettingSpec("FETCH_TIMEOUT", "int"),
-    SettingSpec("SHELL_ENV_KEEP", "json", host=True),
+    SettingSpec("SHELL_ENV_KEEP", "json"),
     SettingSpec("BROWSE_TIMEOUT", "int"),
     SettingSpec("DOWNLOAD_TIMEOUT", "int"),
     SettingSpec("DOWNLOAD_MAX", "int"),
@@ -298,9 +297,9 @@ REGISTRY: tuple[SettingSpec, ...] = (
     SettingSpec("SHELL_WAIT", "int"),
     SettingSpec("PYTHON_KERNEL_WAIT", "int"),
     # --- jail ---
-    SettingSpec("JAIL_BIND", "json", host=True),
-    SettingSpec("JAIL_HIDE", "json", host=True),
-    SettingSpec("JAIL_ENV", "json", host=True),
+    SettingSpec("JAIL_BIND", "json"),
+    SettingSpec("JAIL_HIDE", "json"),
+    SettingSpec("JAIL_ENV", "json"),
     SettingSpec("SILENT_OVERFLOW_RECOVERY", "bool"),
     SettingSpec("SIGNED_REASONING_RECOVERY", "bool"),
     # --- runtime ---
@@ -314,7 +313,7 @@ REGISTRY: tuple[SettingSpec, ...] = (
     SettingSpec("OUTPUT_RESUMES_MAX", "int"),
     SettingSpec("STEER_MODE", "str"),
     SettingSpec("INLINE_CODE", "bool", empty=EMPTY_OFF),
-    SettingSpec("BENCH_FRESH_DIR", "str", host=True),
+    SettingSpec("BENCH_FRESH_DIR", "str"),
     # --- events ---
     SettingSpec("EXEC_TIMEOUT", "int"),
     SettingSpec("EXEC_OUTPUT_MAX", "int"),
@@ -346,7 +345,7 @@ REGISTRY: tuple[SettingSpec, ...] = (
     SettingSpec("CACHE_KEEPALIVE_IDLE_MAX", "int"),
     SettingSpec("CACHE_KEEPALIVE_COMPACTION", "bool"),
     SettingSpec("CACHE_KEEPALIVE_COMPACTION_TOKENS_MIN", "int"),
-    SettingSpec("COMPACTION_HINT_COMMAND", "str", host=True),
+    SettingSpec("COMPACTION_HINT_COMMAND", "str"),
     # --- subagents ---
     SettingSpec("SUBAGENT_INHERIT_MODEL", "bool", empty=EMPTY_OFF),
     SettingSpec("SUBAGENT_MODEL_LOCK", "bool", empty=EMPTY_OFF),
@@ -357,7 +356,7 @@ REGISTRY: tuple[SettingSpec, ...] = (
     # --- tools ---
     SettingSpec("TOOL_ALIASES", "json"),
     SettingSpec("TOOL_PROFILES", "json"),
-    SettingSpec("MODEL_POLICY", "json", host=True),
+    SettingSpec("MODEL_POLICY", "json"),
     SettingSpec("HTTP_USER_AGENT", "str"),
     SettingSpec("JEV_MODEL", "str"),
     SettingSpec("SKILLS_DISABLED", "json"),

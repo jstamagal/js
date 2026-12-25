@@ -1535,33 +1535,13 @@ def test_a_jail_at_the_home_keeps_its_hidden_paths_whatever_a_command_moves(oper
 
 
 @needs_bwrap
-def test_the_jail_follows_no_link_a_command_can_have_put_in_dir(jailed, tmp_path, monkeypatch):
+def test_path_shows_nothing_through_a_link_a_command_can_have_put_in_dir(jailed, tmp_path, monkeypatch):
     outside = tmp_path / "outside"
     outside.mkdir()
     (outside / "notes").write_text(SECRET)
     link = jailed.cwd / "bin"
     link.symlink_to(outside)
     monkeypatch.setenv("PATH", f"{link}:{os.environ['HOME']}:{os.environ['PATH']}")
-    jailed.jail_bind = (str(link),)
 
     code, out = run_shell("cat bin/notes ~/notes.txt", jailed)
     assert code != 0 and SECRET not in out
-    # The operator hears which bind is missing, and why.
-    assert [str(outside) in str(said) for said in jail.left_out(jailed.jail_bind)] == [True]
-
-
-@needs_bwrap
-def test_the_uv_cache_takes_what_a_command_writes_and_leaves_the_hosts(jailed):
-    shared = paths.user_home() / ".cache" / "uv"
-    shared.mkdir(parents=True)
-    (shared / "package").write_text("good\n")
-    jailed.jail_bind = (str(shared),)
-
-    assert run_shell(f"echo bad > {shared}/package; cat {shared}/package", jailed) == (0, "bad\n")
-    assert run_shell(f"cat {shared}/package", jailed) == (0, "good\n")
-    with pytest.raises(jail.JailError):
-        jailed.resolve_path(str(shared / "package"), write=True)
-
-    # Where DIR holds the cache a write there is kept.
-    jail.enter(paths.user_home())
-    assert run_shell(f"echo new > {shared}/package", jailed) == (0, "") and (shared / "package").read_text() == "new\n"

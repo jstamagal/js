@@ -25,7 +25,7 @@ def jailed(tmp_path, monkeypatch):
         pytest.skip("bubblewrap cannot start a jail here")
     (Path(os.environ["HOME"]) / "notes.txt").write_text("operator's notes")
     root = tmp_path / "foo"
-    (root / ".js").mkdir(parents=True)
+    root.mkdir()
     (root / "inside.txt").write_text("in the jail")
     monkeypatch.chdir(root)
     jail.enter(root)
@@ -36,12 +36,11 @@ def expand(text: str, cfg, origin: Path) -> str:
     return persona.expand_agent_text(text, cfg, parts=(PromptPart(str(origin), text),))
 
 
-@pytest.mark.parametrize("name", ["AGENTS.md", ".js/etc/agents/a/01-prompt.md"])
-def test_code_in_a_file_in_dir_runs_in_the_jail(jailed, tmp_path, name):
+def test_code_in_a_file_the_jail_can_write_runs_in_the_jail(jailed, tmp_path):
     outside = tmp_path / "outside.txt"
     text = f"!{{sh echo x > {outside}; ls ~; pwd}}"
 
-    out = expand(text, jailed, Path.cwd() / name)
+    out = expand(text, jailed, Path.cwd() / "AGENTS.md")
 
     # It wrote the jail's own empty home, not the host's.
     assert not outside.exists()

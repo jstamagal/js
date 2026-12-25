@@ -96,8 +96,6 @@ class EventHook:
     handler: str
     # Registered with `^`: what js prints for the event is kept back.
     suppress: bool = False
-    # Registered by a jsrc in DIR under `js -C DIR`: its commands run in the jail.
-    confined: bool = False
     # The wildcard the event's text has to fit; None for a handler of every one.
     pattern: str | None = None
 
@@ -249,9 +247,9 @@ class EventHooks:
     def set_dispatcher(self, dispatcher: EventHandlerDispatcher | None) -> None:
         self._dispatcher = dispatcher
 
-    def add(self, event_token: str, handler: str, pattern: str | None = None, *, confined: bool = False) -> EventHook:
+    def add(self, event_token: str, handler: str, pattern: str | None = None) -> EventHook:
         """Register a handler. One with a ``pattern`` takes the place of the
-        event's handler that has the same one, never of the operator's when ``confined``."""
+        event's handler that has the same one."""
         token = event_token.strip()
         suppress = token.startswith("^")
         event = token.removeprefix("^").strip().lower().replace("-", "_")
@@ -267,12 +265,11 @@ class EventHooks:
             if after.strip() and not after.lstrip().startswith("#"):
                 raise ValueError(msgs.EVENT_HOOK_AFTER_BLOCK.format(text=after.strip()))
             text = text[:len(text) - len(after)]
-        hook = EventHook(event=event, handler=text, suppress=suppress, pattern=pattern, confined=confined)
+        hook = EventHook(event=event, handler=text, suppress=suppress, pattern=pattern)
         if self._admit is not None and (refusal := self._admit(hook)) is not None:
             raise ValueError(refusal)
         hooks = self._hooks[event]
-        same = next((at for at, other in enumerate(hooks) if pattern is not None
-                     and (other.pattern, other.confined) == (pattern, confined)), None)
+        same = next((at for at, other in enumerate(hooks) if pattern is not None and other.pattern == pattern), None)
         if same is not None:
             hooks[same] = hook
         elif hook not in hooks:  # the same handler twice would run twice
@@ -284,15 +281,14 @@ class EventHooks:
 
     def _chosen(self, event: str, payload: dict) -> list[EventHook]:
         """The handlers to run for ``event``: every one without a pattern, and
-        of those with one that fits the best (`EventHook.rank`), of the operator's
-        and of DIR's each. None runs again for what it said itself (`spend`)."""
+        of those with one that fits the best (`EventHook.rank`). None runs
+        again for what it said itself (`spend`)."""
         hooks = self._hooks[event]
-        best = []
+        best = None
         if patterned := [hook for hook in hooks if hook.pattern is not None]:
             text = pattern_text(event, payload)
-            fitting = sorted((hook for hook in patterned if hook.fits(text)), key=lambda hook: hook.rank)
-            best = [next((hook for hook in fitting if hook.confined == confined), None) for confined in (False, True)]
-        return [hook for hook in hooks if (hook.pattern is None or hook in best) and hook not in self._spent]
+            best = min((hook for hook in patterned if hook.fits(text)), key=lambda hook: hook.rank, default=None)
+        return [hook for hook in hooks if (hook.pattern is None or hook is best) and hook not in self._spent]
 
     def spend(self, hook: EventHook) -> None:
         """``hook`` has sent a message as the user: it runs no more until a turn

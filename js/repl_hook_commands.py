@@ -26,7 +26,7 @@ from .repl_state import Outcome, ReplState
 
 
 def _cmd_on(arg: str, state: ReplState, cfg: Config) -> str | None:
-    result = setcmd.on_command(state.events, arg, confined=state.rc_confined)
+    result = setcmd.on_command(state.events, arg)
     for out in result.lines:
         print(out)
     return result.error
@@ -89,16 +89,14 @@ def _cmd_exec(arg: str, state: ReplState | None, cfg: Config) -> Outcome:
     with no ``state`` there is no next message and the stdout goes nowhere.
     Run by an `on` handler, the command reads the event as JSON on stdin with
     JS_EVENT naming it. Exit status 2 or a timeout under tool_call refuses the call;
-    exit status 3 under tool_call runs it with the JSON object on stdout as its arguments.
-    A command a jsrc in DIR gives under `js -C DIR` runs in the jail."""
+    exit status 3 under tool_call runs it with the JSON object on stdout as its arguments."""
     command = arg.strip()
     if not command:
         return msgs.USAGE.said(usage="/exec <command>")
     call = events.current_call()
     live = state.settings if state is not None else cfg.settings
     timeout = int(settings.knob(live, "EXEC_TIMEOUT"))
-    confined = state is not None and state.rc_confined if call is None else call.hook.confined
-    env = paranoid.tool_environment(cfg, cfg.shell_env_allow) if confined else paranoid.operator_environment()
+    env = paranoid.operator_environment()
     stdin_text = ""
     if call is not None:
         env["JS_EVENT"] = call.emission.event
@@ -114,7 +112,6 @@ def _cmd_exec(arg: str, state: ReplState | None, cfg: Config) -> Outcome:
                 cap=int(settings.knob(live, "EXEC_OUTPUT_MAX") or 0),
                 stdin_text=stdin_text,
                 env=env,
-                jail_for=cfg if confined else None,
                 stop=stop,
             )
         except OSError as error:

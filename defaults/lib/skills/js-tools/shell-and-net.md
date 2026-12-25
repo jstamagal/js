@@ -198,7 +198,7 @@ Asks TypeSafe's judgment model (`JEV_MODEL`, unset: the SDK's own default, throu
 **How it runs**
 - The hook runs `HOOK_SHELL_PROGRAM`, else `$SHELL`, else `/bin/sh`, as `-c CMD`.
 - It gets js's full environment plus `JS_EVENT=tool_call`.
-- It runs **on the host, outside any jail**, but one from a jsrc in DIR of `js -C DIR` runs in the jail.
+- It runs **on the host, outside any jail**.
 
 **Payload.** stdin receives:
 ```json

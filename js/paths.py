@@ -335,7 +335,7 @@ def _dirs_with(names: tuple[str, ...], current: Path) -> list[Path]:
             and directory not in homes and (directory / ".js").resolve(strict=False) not in homes]
 
 
-# DIR of a `js -C DIR` run, set before js reads anything in it (`jail.distrust`).
+# DIR of a `js -C DIR` run (`jail.distrust`).
 jail_dir: Path | None = None
 
 

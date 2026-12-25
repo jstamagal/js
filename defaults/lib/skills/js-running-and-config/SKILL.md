@@ -114,11 +114,9 @@ js -C ~/benchmarks/pelican/qwen3-27b -n -p "Draw a pelican on a bicycle as pelic
   docker, containerd, podman, libvirt, incus and lxd sockets, to a socket
   inside a `JAIL_BIND` path, or to a host abstract socket (X11) is refused
   (Landlock), and so is `sudo` (`no_new_privs`).
-- Settings, agents and `.env` come from **DIR's** project chain, but no file
-  in DIR sets `JAIL_BIND`, `JAIL_HIDE` or anything else that opens the jail:
-  give those with `--extra`, `JS_JAIL_BIND` or in the home.
+- Settings, agents and `.env` come from **DIR's** project chain.
 - **`$JS_WORK` is invisible inside the jail.** Anything to keep must go in DIR.
-- More paths: `--extra 'JAIL_BIND=["~/.gitconfig","~/.config/git","~/.local/share/uv","~/.cache/uv","~/inbox:rw"]'`.
+- More paths: `--extra 'JAIL_BIND=["~/.gitconfig","~/.config/git","~/.local/share/uv","~/.cache/uv:rw","~/inbox:rw"]'`.
   This *replaces* the stock list, so carry the stock entries along.
 - In prompts, `%%CURRENT_DIR%%` is DIR; `{{PWD}}` is where js was
   *launched*, not DIR.
