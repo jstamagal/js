@@ -30,7 +30,7 @@ def _image_mime(header: bytes) -> str | None:
     return mime if mime and mime.startswith("image/") else None
 
 
-class AttachmentError(ValueError):
+class AttachmentError(msgs.AskedWrong):
     """Raised when a requested attachment cannot be prepared."""
 
 

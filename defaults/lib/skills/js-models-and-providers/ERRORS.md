@@ -83,6 +83,7 @@ The model-output-limit nudge text is the snippet `output-limit-resume` ("Output 
 | --- | --- | --- |
 | `Provider 'x' is not logged in. Run `js --login x`.` | known prefix, no saved login, no pin (env key alone routes only `openrouter`) | `js --login x`; or `JS_PROVIDER=x` and a bare id |
 | `model: none is set; run js --login` | fresh home: js ships no model | `js --login`, Roles, Enter on DEFAULT |
+| `model: none is set; pick one with /model or -m` | there is a login, and the role `default` is empty | the same, or `js auth login NAME --default-model ID` |
 | `Model 'box/m' has no provider and no login.` | `MODEL` names a login that is not here | `js auth login box ...`, or name another model |
 | `NAME: no login lists a model of that name` | a short name (`opus`) none of the lists js read has a model for; a paid API it did not ask is named with the `anthropic/…` that goes there | `js --list-models names`; `js auth login`; or pin the name in `MODEL_ROLES` |
 | `NAME: you have no login yet.` | a short name with no saved login; a key in the environment is none | `js auth login` |

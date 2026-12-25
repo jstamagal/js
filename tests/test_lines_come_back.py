@@ -212,10 +212,10 @@ def test_ctrl_c_in_a_subagents_window_gives_its_queued_lines_back(monkeypatch, c
         window = live.session.windows.on_screen()
         assert isinstance(window, subagent_windows.SubagentWindow)
         window.task = asyncio.create_task(asyncio.sleep(60))
-        window.send("one")
-        window.send("two")
+        window.send("/greet one", "Say hello to one.")
+        window.send("two", "two")
         live.press("interrupt")
-        assert input_of(live).text == "one\ntwo"
+        assert input_of(live).text == "/greet one\ntwo"
         assert window.inbox == []
         input_of(live).reset()
 

@@ -647,13 +647,17 @@ async def _run_turn(cfg: Config, system: str, messages: list[dict], telemetry: T
         # A tool that cannot run here is left off the surface the model sees,
         # judged by this turn's settings (a keyed search tool by its API key).
         _turn_settings.install(active_context, cfg)
+        active_context.config = cfg  # GROK_SEARCH_MODEL can name one of its roles
+        lookup = base_registry.grok_lookup(active_context, model)
+        if lookup is not None and lookup.offered is None:
+            await asyncio.to_thread(lookup.settle)
         runnable_registry, left_out = base_registry.runnable(active_context, model)
         for name, reason in left_out.items():
             telemetry.event("tool_unpublished", tool=name, reason=reason)
-        def pool() -> ToolRegistry:
-            # Every tool js has, for the operator's `/tools session NAME`.
+        def pool(name: str) -> Any:
+            # Any tool js has, for the operator's `/tools session NAME`.
             everything = registry_for_roots(getattr(cfg, "prompt_roots", ()) or (), flags=tool_policy.schema_flags(cfg))
-            return everything.runnable(active_context, model)[0]
+            return everything.runnable_tool(name, active_context, model)
 
         active_registry = runnable_registry.lazy_surface(
             active_context.cwd, mcp_host=mcp_host, disabled_skills=cfg.skills_disabled,

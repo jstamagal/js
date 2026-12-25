@@ -505,7 +505,10 @@ argument N or `text`; `${@:-text}` all of them or `text`; `${@:N}` and
 `${@:N:L}` the arguments from the Nth on, or L of them. Text an argument
 brings in is not substituted again. YAML frontmatter may give a
 `description`, which `/help` shows; without one the first line is shown. Tab
-completes the names. A built-in command or an alias of the same name wins.
+completes the names. In the REPL a built-in command or an alias of the same
+name wins. `js -p "/NAME args"` and `js -p "/skill NAME request"` send the same
+message the REPL sends for that line; a prompt whose first word names neither
+goes as it is.
 
 ```text
 $ cat ~/.js/etc/commands/review.md
@@ -1042,7 +1045,9 @@ current directory first, newest first, then the rest. **Ctrl-R** opens an
 incremental search over all of them: type to narrow, Ctrl-R again for the next
 older match, Enter or Esc to take it into the input line, Ctrl-G to give up.
 The newest `HISTORY_SIZE` prompts are loaded. A collapsed paste is
-written out whole.
+written out whole. A command with a secret in it is not kept: `/set` of a key,
+`/auth login` with `--api-key` or `--header`, a URL with `name:password@`, or a
+word that looks like a key.
 
 The mouse wheel scrolls the window it is over, three rows a notch, also while
 a reply streams; over the agents pane it moves the row, and it never touches

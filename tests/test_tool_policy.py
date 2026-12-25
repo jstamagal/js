@@ -21,14 +21,14 @@ tags:
     - read:eager
     - write:eager
     - patch:eager
-    - docs_search:lazy
+    - context7:lazy
   code_hacker:
     - shell:eager
     - tag:code_editor
   code_warrior:
     - tag:code_hacker
     - fs_search:eager
-    - docs_search:eager
+    - context7:eager
 
 ban:
   shell:
@@ -59,7 +59,7 @@ def test_spec_example_code_hacker_has_shell_eager_above_the_editor_drop(tmp_path
 
     assert states["shell"] == "eager"
     assert {states[name] for name in ("read", "write", "patch")} == {"eager"}
-    assert states["docs_search"] == "lazy"
+    assert states["context7"] == "lazy"
     assert states["fetch"] == "ban"
     assert states["task"] == "ban"
 
@@ -76,8 +76,8 @@ def test_a_name_allows_past_a_glob_drop_and_names_resolve_by_position(tmp_path):
 
     assert states["fs_search"] == "eager"
     assert states["shell"] == "eager"
-    # code_editor's docs_search:lazy names it before code_warrior's eager does.
-    assert states["docs_search"] == "lazy"
+    # code_editor's context7:lazy names it before code_warrior's eager does.
+    assert states["context7"] == "lazy"
     assert states["fetch"] == "ban"
 
 
@@ -98,8 +98,8 @@ def test_select_splits_eager_lazy_and_leaves_banned_and_unnamed_tools_off(tmp_pa
     selected = full.select(["tag:code_hacker"], config=config)
 
     names = {tool.name for tool in selected.tools}
-    assert names == {"shell", "read", "write", "patch", "docs_search"}
-    assert selected.lazy == {"docs_search"}
+    assert names == {"shell", "read", "write", "patch", "context7"}
+    assert selected.lazy == {"context7"}
 
     unnamed = full.select(["read:eager"], config=config)
     assert {tool.name for tool in unnamed.tools} == {"read"}
@@ -232,11 +232,11 @@ def test_tools_command_prints_each_tool_with_its_deciding_entry(tmp_path, monkey
 
     assert turns == []
     rows = {tool: next(line for line in printed[0].splitlines() if tool in line.split())
-            for tool in ("shell", "fetch", "docs_search")}
+            for tool in ("shell", "fetch", "context7")}
     assert "eager" in rows["shell"].split() and "shell:eager" in rows["shell"]
     assert "ban" in rows["fetch"].split() and '*:ban' in rows["fetch"]
     assert "tag:code_editor" in rows["fetch"]
-    assert "lazy" in rows["docs_search"].split()
+    assert "lazy" in rows["context7"].split()
 
 
 def _run_shell_rm(monkeypatch, tmp_path, registry) -> tuple[Path, list[str]]:

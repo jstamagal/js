@@ -30,6 +30,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **The Python kernel is written new, and the model sees the pictures a cell shows**: a matplotlib figure, a PIL image, `display(...)`, the bytes of an image file. A model that takes no pictures is told so and gets the file's name. Tools, settings and saved functions keep their names. What a cell started ends with js, also when js is killed with `kill -9`. The `kernel` extra needs IPython alone; ipykernel, pyzmq, tornado and eleven more packages are gone.
 - **In an editor, a prompt sent while a command or a cell runs is answered at once**, and `/stats` and js's other commands leave the command alone.
+- **`js -p "/skill NAME ..."` and `js -p "/COMMAND ..."` send the skill's or the command file's text**, as the REPL does; js sent the line itself. They work in a subagent's window too.
+- **The prompt history keeps no key**: a command with a key, a login's header or a password in a URL is left out, whatever the command. Long model names, folders and digests stay.
+- **`js auth list --json` shows a key and a header's value by their ends**, as the plain list does. `js --list-logins --json` is as it was.
+- `/exec` shows a command's output without its escape sequences, `/jail drop` reads `PATH:rw` as `/jail add` does, `-u` takes a key of 32 hex digits, and `SUBAGENT_DEPTH_MAX` refuses 0, which meant 2. `logins.toml` may be a link.
+- **`grok_search` works through any login that lists `GROK_SEARCH_MODEL`** (stock `grok-4.7-build-fast`), not only one named `cpa`; when none does, js says so once as it starts. Empty turns it off. Its errors name what broke: the proxy, the Grok login or the model.
+- **`docs_search` is now `context7`**: change it in your agent.yaml files. It finds a library by its whole id too, like `vercel/next.js`.
+- With no model set, js says so as it starts, and how to pick one.
+- The login screen keeps a finished model list that came while another tab was open.
 - **What you type in a subagent's window stays with that subagent.** When the main agent killed it, your unsent lines landed in what you were typing to the main agent; they come back in the subagent's window. A line typed while the main agent's own message to it waited started a second run that failed without a word. `/model` and `/set EFFORT` typed there reach its next request, also after the window was closed and opened again, and a typed line that fails says why. A subagent's lines no longer land in the middle of the main agent's sentence under `js -p --debug`.
 - **A swarm agent hears its own subagents**: their questions and their results, and those still running when it ends are stopped.
 - **A restarted subagent that has ended is not listed as interrupted again** at every resume.
