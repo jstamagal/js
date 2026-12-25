@@ -232,8 +232,9 @@ its task; operations include `show`, `hide`, `goto`, `next`, `previous`,
 launches the current agent) and `agent ID`; `/window help [OP]` lists them.
 Typing in a worker's window steers it while it runs, or runs it again on its
 session after it ends: a job of the tree with a handle and a gate slot of its
-own, whose result the parent is not told. Older handles of the chat reach that
-run too. A session has one window, whoever continues it. A window closes by itself once its agent has ended, as
+own, whose result the parent is not told, unless the main agent sends to it
+while it runs. Older handles of the chat reach that run too. A session has one
+window, whoever continues it. A window closes by itself once its agent has ended, as
 `WINDOW_CLOSE` says (`ended`, the default: at once off screen; `seen`: once
 its output was on screen; `never`); a named window stays. `/jobs open` (Ctrl-W
 a) is the agents pane: every subagent of the main agent's tasks at every

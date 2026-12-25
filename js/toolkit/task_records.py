@@ -7,8 +7,10 @@ with it. What they were is still on disk: the chat's `session.jsonl` holds
 each `task` call (its agent, labels, task text, model, effort and
 `session_id`), the line that started it (``task tN started ... (tN.1, ...)``)
 and whatever said it ended (the result's reminder, a poll or wait that
-returned it, a kill). Each subagent's own chat, `agents/<name>-NN/`, records
-at every start the handle it ran as (``job_id``) and when.
+returned it, a kill). A line typed in a subagent's window is no call: the
+chat notes the start and the end of its run (`subagents.start_typed`). Each
+subagent's own chat, `agents/<name>-NN/`, records at every start the handle
+it ran as (``job_id``) and when.
 
 Handles count from t1 in each process, so the records are read per start of
 the chat (one ``session_metadata`` record each): an end names a job of the
@@ -26,7 +28,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from .. import messages as msgs, paths, resume_view, session_store, snippets
+from .. import memory, messages as msgs, paths, resume_view, session_store, snippets
 from .task_jobs import task_label
 
 if TYPE_CHECKING:
@@ -147,18 +149,26 @@ class _Reader:
             for job_id in _NOTE_ENDED.findall(resume_view.content_text(message.get("content"))):
                 self.end_job(job_id)
 
+    def event(self, event: dict, ts: float) -> None:
+        kind = event.pop("kind")
+        if kind == "task_typed":
+            handle = event["handle"]
+            self.jobs.append((handle.partition(".")[0], {handle: Interrupted(**event, started=ts, run=self.run)}))
+        elif kind == "task_ended":
+            self.end_worker(event["handle"])
+
 
 _MESSAGE_TS = re.compile(r'"kind":\s*"message".*?"ts":\s*([0-9.]+)|"ts":\s*([0-9.]+).*?"kind":\s*"message"')
 
 
-def _starts(chat: Path, since: float) -> tuple[dict[Path, list[dict]], dict[Path, list[float]]]:
-    """Each subagent chat of ``chat`` written since ``since``, with its start
-    records (their ``ts``, ``job_id`` and ``agent``), oldest first; and when
-    each wrote its messages."""
+def _starts(chat: Path, since: float, named: set[Path]) -> tuple[dict[Path, list[dict]], dict[Path, list[float]]]:
+    """Each subagent chat of ``chat``, and each ``named``, written since
+    ``since``, with its start records (their ``ts``, ``job_id`` and ``agent``),
+    oldest first; and when each wrote its messages."""
     found: dict[Path, list[dict]] = {}
     written: dict[Path, list[float]] = {}
     try:
-        folders = sorted((chat / paths.AGENTS_DIR).iterdir())
+        folders = sorted({*(chat / paths.AGENTS_DIR).iterdir(), *named})
     except OSError:
         return found, written
     for folder in folders:
@@ -209,11 +219,14 @@ def interrupted(session_file: Path) -> list[Interrupted]:
             reader.run += 1
         elif kind == "message" and isinstance(record.get("message"), dict):
             reader.message(record["message"], float(record.get("ts") or 0))
+        elif kind == "mark" and str(record.get("marker")).startswith(memory.EVENT_MARK):
+            reader.event(json.loads(record["marker"].removeprefix(memory.EVENT_MARK)), float(record["ts"]))
     found = sorted((w for _, workers in reader.jobs for w in workers.values()), key=lambda w: w.started)
     if not found:
         return []
     chat = session_store.chat_of(Path(session_file))
-    starts, written = _starts(chat, min(w.started for w in found))
+    starts, written = _starts(chat, min(w.started for w in found),
+                              {_named_folder(chat, w.session_id) for w in found if w.session_id})
     claimed: set[tuple[Path, float]] = set()
     kept = []
     for worker in found:

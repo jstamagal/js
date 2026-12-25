@@ -534,8 +534,7 @@ has its result. The panel shows the `BOARD_LINES_MAX` subagents heard from last
 (default 4, at most a quarter of the screen); `/set BOARD_LINES_MAX 0` hides
 it. It reads the board's log, so the agent still gets every message. A question
 of a subagent you started with a line of your own shows there too: answer it in
-its window. Its
-colours are `/fset COLOR_BOARD_TEXT` (white) and `/fset COLOR_BOARD_BACKGROUND`
+its window, or let the main agent send to it. Its colours are `/fset COLOR_BOARD_TEXT` (white) and `/fset COLOR_BOARD_BACKGROUND`
 (teal); `/fset BOARD_PANEL_LINE` is the row's format.
 
 Each turn ends with a line across the scrollback, drawn when the turn is done,
@@ -574,7 +573,10 @@ mode. A closed window is still there to read: `/window closed` lists the
 closed windows, newest first, with each agent's session file, and
 `/window reopen N` opens one again with its output; a line typed there goes
 on with its agent. `/jobs` lists that run with a handle of its own, and it waits
-for a slot like any other (`SUBAGENT_WORKERS_MAX`). As many closed windows are kept as `WINDOW_MAX`.
+for a slot like any other (`SUBAGENT_WORKERS_MAX`). Stop it before it started
+(`/jobs kill`, Ctrl-C) and the lines come back to your input. `/set EFFORT`
+typed in the window holds for its conversation too, from the next turn on. As
+many closed windows are kept as `WINDOW_MAX`.
 `/window kill_finished` clears every ended window now, on screen or not.
 
 `/window` is ircII's: a chain of ops run in order on the current window,

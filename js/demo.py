@@ -765,7 +765,7 @@ def _agents() -> Any:
             worker.model, worker.fate = "claude-haiku-4-5", "running" if state in ("tool", "paused") else state
             worker.created = worker.started = now - 60 * index
             worker.session_file = Path(f"~/.js/var/sessions/js/me-01/{agent}-{index:02d}/session.jsonl")
-            worker.messages = [{"role": "assistant", "content": f"{prompt}: three of them so far."}]
+            worker.chat = SimpleNamespace(messages=[{"role": "assistant", "content": f"{prompt}: three of them so far."}])
             worker._usage_final = task_jobs.Usage(calls=3 * index, input_tokens=18234 * index,
                                                    output_tokens=2210 * index, cost=0.0123 * index)
             if state in ("done", "error"):

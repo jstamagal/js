@@ -200,8 +200,6 @@ class Worker:
         # a later run of it goes on with when nothing of it is saved.
         self.chat: Any = None
         self.session_file: Path | None = None
-        self.messages: list[dict] | None = None
-        self.system = ""
         # The finished run whose chat this one goes on with, until it has that
         # chat; and the run that went on with this one's (`latest`).
         self.resumes: Worker | None = None
@@ -372,13 +370,17 @@ class Worker:
         """What it and every subagent beneath it used, those still running included."""
         return self.usage_breakdown()[1]
 
+    @property
+    def messages(self) -> list[dict]:
+        return list(self.chat.messages) if self.chat is not None else []
+
     def tool_calls(self) -> list[dict]:
-        return [call for message in list(self.messages or ()) if message.get("role") == "assistant"
+        return [call for message in self.messages if message.get("role") == "assistant"
                 for call in (message.get("tool_calls") or ())]
 
     def latest_text(self) -> str:
         """The text it last wrote, stripped; "" before it wrote any."""
-        return next((text.strip() for m in reversed(list(self.messages or ())) if m.get("role") == "assistant"
+        return next((text.strip() for m in reversed(self.messages) if m.get("role") == "assistant"
                      and isinstance(text := history_record.said(m), str) and text.strip()), "")
 
     def detail(self) -> list[str]:

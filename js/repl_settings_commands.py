@@ -31,6 +31,7 @@ from . import (
 )
 from .config import Config
 from .repl_state import Outcome, ReplState
+from .subagent_windows import SubagentWindow
 from .toolkit import subagents
 
 # ---------------------------------------------------------------------------
@@ -276,6 +277,9 @@ def cmd_set(arg: str, state: ReplState, cfg: Config) -> Outcome:
 
     if error is not None:
         return error
+    shown = state.windows.on_screen() if state.windows is not None else None
+    if spec is not None and spec.key == "EFFORT" and isinstance(shown, SubagentWindow):
+        shown.set_effort(state.config_for_turn(cfg).reasoning_effort)
     names_model = any(key.partition(".")[0] in ("MODEL", model_roles.SETTING) for key in result.changed_keys)
     if names_model and state.route(cfg).unread:
         return read()

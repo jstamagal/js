@@ -811,9 +811,9 @@ class Chatty:
             return f"resumed {session_id}: {item}"
         worker = task_jobs.CURRENT_WORKER.get()
         worker.session_file = session_store.session_file_of(self.tmp_path / f"worker-{idx}")
-        worker.messages = [{"role": "user", "content": item},
-                           {"role": "assistant", "content": f"working on {item}",
-                            "tool_calls": [{"function": {"name": "read"}}]}]
+        worker.chat = types.SimpleNamespace(messages=[
+            {"role": "user", "content": item},
+            {"role": "assistant", "content": f"working on {item}", "tool_calls": [{"function": {"name": "read"}}]}])
         try:
             while True:
                 sent = worker.take_inbox()

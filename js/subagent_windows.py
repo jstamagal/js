@@ -54,6 +54,7 @@ from . import (
     compaction,
     console,
     fset,
+    login_defaults,
     memory,
     messages as msgs,
     output,
@@ -120,6 +121,8 @@ class SubagentWindow(_Launched):
         super().__init__("", parent)
         # Lines typed while a turn runs, delivered at its next tool boundary.
         self.inbox: list[str] = []
+        # The line a run was started for that has not got to it yet.
+        self.starting = ""
         # The child's ToolContext, for the status bar.
         self.context: Any = None
         # The run it shows, the newest of its chat.
@@ -204,11 +207,13 @@ class SubagentWindow(_Launched):
         worker.task.add_done_callback(lambda _done: self._over(worker, typed))
 
     def _over(self, worker: task_jobs.Worker, typed: bool) -> None:
-        if self.worker is not worker or self.task is not worker.task:
-            return
         if worker.state == "error" and typed:
             with self.writing():
                 msgs.warn(msgs.FAILED, error=worker.answer().removeprefix("ERROR ").partition("\n\n")[0])
+        if self.worker is not worker or self.task is not worker.task:
+            return
+        if self.starting or worker.state == "stopped" and self.outcome is None:
+            self._give_back()
         if worker.chat is None:
             # It ended before it had its chat.
             self.worker = worker.resumes
@@ -220,7 +225,7 @@ class SubagentWindow(_Launched):
 
     def running(self, context: Any, task: str = "") -> None:
         """The run has its chat and starts on ``task``."""
-        self.context = context
+        self.context, self.starting = context, ""
         self.task_text = self.task_text or task
 
     def steer(self) -> dict | None:
@@ -240,15 +245,23 @@ class SubagentWindow(_Launched):
         self._go_on_or_settle()
 
     def _go_on_or_settle(self) -> None:
-        """Lines still queued run now."""
+        """Lines still queued run now, or go to the run that waits to go on here."""
         self.task = None
-        if self.inbox:
+        if self.inbox and not self.busy():
             self._start(self._typed())
         else:
             self._owner.settle(self)
 
     def busy(self) -> bool:
-        return self.task is not None and not self.task.done()
+        """Something runs here. A run somebody else started on this chat holds
+        the window from when it waits for its slot (`follow`)."""
+        if self.task is not None and not self.task.done():
+            return True
+        run = self.worker.latest() if self.worker is not None else None
+        if run is self.worker or not run.running():
+            return False
+        self.follow(run)
+        return True
 
     @property
     def chat(self) -> Conversation | None:
@@ -284,8 +297,19 @@ class SubagentWindow(_Launched):
 
     def set_model_config(self, cfg: Config) -> None:
         """Apply a selected route to an idle window without changing its chat."""
-        chat = self.chat
         self.picked_route = route_of(cfg)
+        self._run_on(cfg)
+
+    def set_effort(self, effort: str | None) -> None:
+        """The conversation here has ``effort`` from its next turn on; one
+        that has not begun takes it from the settings."""
+        if self.chat is not None:
+            cfg = self.chat.cfg
+            cfg = cfg.changed(layer_asked={**(cfg.layer_asked or {}), "EFFORT": effort}, reasoning_effort=effort)
+            self._run_on(login_defaults.for_turn(login_defaults.with_own_effort(cfg)))
+
+    def _run_on(self, cfg: Config) -> None:
+        chat = self.chat
         if chat is not None:
             before = chat.stamp
             chat.cfg = chat.context.config = cfg
@@ -307,15 +331,13 @@ class SubagentWindow(_Launched):
                                                      label=f"window {self.number}").task
 
     async def _go_on_as(self, chat: Conversation, agent: str) -> None:
-        worker = self.worker
         with self.writing():
             try:
                 with subagents.worker_session(chat.cfg.session_file):
                     chat.catch_up()
-                    worker.messages = chat.messages
                     await subagents.go_on_as(chat, self._starter(), agent, self.picked_route)
                 self.agent = agent
-                msgs.say(msgs.CHAT_AGENT_SET, number=self.number, agent=agent, model=worker.model)
+                msgs.say(msgs.CHAT_AGENT_SET, number=self.number, agent=agent, model=self.worker.model)
             except Exception as exc:  # noqa: BLE001 - shown in this window, like errors from its turns
                 msgs.say(msgs.FAILED, error=exc)
             finally:
@@ -340,7 +362,6 @@ class SubagentWindow(_Launched):
                 with subagents.worker_session(cfg.session_file):
                     # The journal may have advanced since this window's last turn.
                     chat.messages = memory.load_replay_messages(cfg.session_file)
-                    self.worker.messages = chat.messages
                     await compact_and_say(
                         cfg, chat.system, chat.messages, model=model, focus=focus, forced=forced,
                         context=chat.context, emit=compaction.printing())
@@ -376,29 +397,36 @@ class SubagentWindow(_Launched):
     def _start(self, text: str) -> None:
         """Run ``text`` here: the chat goes on, or this window's agent gets its
         first task. The subagents it launches open windows of their own."""
+        self.starting = text
         with self.writing():
             try:
                 self.follow(subagents.start_typed(text, self._starter(), ran=self.worker, agent=self.agent,
                                                   model_route=self.picked_route), typed=True)
             except Exception as exc:  # noqa: BLE001 - shown in its window like a REPL turn's
                 msgs.warn(msgs.FAILED, error=msgs.of_error(exc).removeprefix("ERROR "))
+                self._give_back()
                 self._owner.settle(self)
 
     def cancel(self) -> bool:
         """Cancel what runs in the window and give its queued lines back;
         False when nothing ran and nothing was queued."""
+        busy = self.busy()
+        if busy and self.worker is not None and self.task is self.worker.task:
+            # Its lines are back below: one typed while it winds down runs.
+            self.outcome = CANCELLED
+            self.worker.stop()
+        elif busy and not (self.benchmark and self.task.cancelling()):
+            self.task.cancel()
+        return self._give_back() or busy
+
+    def _give_back(self) -> bool:
+        """The lines that will not run go back to the input line; whether there were any."""
+        self.inbox[:0], self.starting = filter(None, [self.starting]), ""
         typed = self._typed()
-        if self.busy():
-            if self.worker is not None and self.task is self.worker.task:
-                self.worker.stop()
-            elif not self.benchmark or not self.task.cancelling():
-                self.task.cancel()
-        elif not typed:
-            return False
         if typed:
             with self.writing():
                 self._owner.give_back(typed)
-        return True
+        return bool(typed)
 
     def ended_here(self) -> bool:
         """What ran here has ended and nothing waits to run: the window may
@@ -443,7 +471,7 @@ class SubagentWindows:
         screen. Called in the launched subagent's own context, which it
         marks as that subagent's either way."""
         parent, worker = _running_in.get(), task_jobs.CURRENT_WORKER.get()
-        window = self._window_of_chat(worker, launch)
+        window = self._window_of_chat(worker) if worker is not None else None
         if window is not None:
             window.launch, window.agent = dict(launch), launch["agent"]
         elif self.app is not None and (view := self._view()) is not None:
@@ -453,24 +481,19 @@ class SubagentWindows:
             window.follow(worker)
         return window
 
-    def _window_of_chat(self, worker: task_jobs.Worker | None, launch: dict) -> SubagentWindow | None:
+    def _window_of_chat(self, worker: task_jobs.Worker) -> SubagentWindow | None:
         """The window that shows the chat the run of ``worker`` goes on with,
         a closed one opened again; None when it has none."""
-        if worker is None:
-            return None
-        open_ones = [self.windows.view(number).owner for number in self.windows.numbers()]
-        for owner in (*open_ones, *self.closed_windows):
-            shown = getattr(owner, "worker", None)
-            if shown is None or shown.latest() is not worker and not (
-                    launch["session_file"] and (owner.launch or {}).get("session_file") == launch["session_file"]):
-                continue
-            if owner in self.closed_windows:
-                self.reclaim()
-                if not self.windows.reopen(owner.view):
-                    return None
-                self.closed_windows.remove(owner)
-            return owner
-        return None
+        closed = next((owner for owner in self.closed_windows if self._shows(owner, worker)), None)
+        return self._open_window_of(worker) or (closed if closed is not None and self._reopened(closed) else None)
+
+    def _reopened(self, owner: SubagentWindow) -> bool:
+        """Open the closed window of ``owner`` again; False when there is no place for it."""
+        self.reclaim()
+        if not self.windows.reopen(owner.view):
+            return False
+        self.closed_windows.remove(owner)
+        return True
 
     def _view(self) -> screen.View | None:
         """A new window, closing one for it when `WINDOW_MAX` are open."""
@@ -545,10 +568,8 @@ class SubagentWindows:
         owner = self.find_closed(word)
         if owner is None:
             return msgs.WINDOW_NOT_CLOSED.said(window=word)
-        self.reclaim()
-        if not self.windows.reopen(owner.view):
+        if not self._reopened(owner):
             return msgs.WINDOW_FULL.said(max=self.windows.limit())
-        self.closed_windows.remove(owner)
         self.windows.switch(owner.number)
         return None
 
@@ -634,7 +655,9 @@ class SubagentWindows:
     def _shows(owner: Any, worker: task_jobs.Worker | task_jobs.TaskJob) -> bool:
         """``owner``'s window has the chat of ``worker``'s run, or of a later one of it."""
         shown = getattr(owner, "worker", None)
-        return shown is not None and isinstance(worker, task_jobs.Worker) and shown.latest() is worker.latest()
+        return shown is not None and isinstance(worker, task_jobs.Worker) and (
+            shown.latest() is worker.latest()
+            or shown.session_file is not None and shown.session_file == worker.session_file)
 
     def _open_window_of(self, worker: task_jobs.Worker | task_jobs.TaskJob) -> SubagentWindow | None:
         owners = (self.windows.view(number).owner for number in self.windows.numbers())

@@ -12,6 +12,7 @@ import re
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
 from prompt_toolkit.application import create_app_session
 from prompt_toolkit.history import InMemoryHistory
 from prompt_toolkit.input import create_pipe_input
@@ -652,6 +653,45 @@ def test_agents_open_tracks_the_conversation_through_renumber_close_and_reuse(mo
 
     monkeypatch.setenv("JS_WINDOW_CLOSE", "never")
     _repl(monkeypatch, tmp_path, script, child)
+
+
+@pytest.mark.parametrize("stop", ["/jobs kill", "^C"])
+def test_lines_whose_run_has_not_started_come_back_when_it_is_stopped(monkeypatch, tmp_path, stop):
+    release, ran, back = asyncio.Event(), [], []
+
+    async def child(cfg, messages):
+        ran.append(messages[-1]["content"])
+        if ran[-1] == "holds the only slot":
+            await release.wait()
+        messages.append({"role": "assistant", "content": "done"})
+
+    async def script(on_line, owner):
+        await on_line("/window new agent subagents/worker")
+        window = owner.windows.view().owner
+        await on_line("first")
+        await _until(window.ended_here)
+        await on_line("/window new agent subagents/helper")
+        await on_line("holds the only slot")
+        await _until(lambda: len(ran) == 2)
+        await on_line(f"/window {window.number}")
+        owner.give_back = back.append
+        await on_line("one")
+        await on_line("two")
+        assert window.worker.state == "queued"
+        if stop == "^C":
+            window.cancel()
+        else:
+            await on_line(f"/jobs kill {window.worker.handle}")
+        await _until(window.ended_here)
+        release.set()
+        await on_line("three")
+        await _until(lambda: "three" in ran and window.ended_here())
+
+    monkeypatch.setenv("JS_WINDOW_CLOSE", "never")
+    monkeypatch.setenv("JS_SUBAGENT_WORKERS_MAX", "1")
+    _repl(monkeypatch, tmp_path, script, child)
+    assert "\n".join(back).splitlines() == ["one", "two"]
+    assert ran == ["first", "holds the only slot", "three"]
 
 
 def test_an_opened_finished_agent_names_its_window_only_while_o_can_show_it(monkeypatch, tmp_path):

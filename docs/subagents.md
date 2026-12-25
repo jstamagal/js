@@ -384,8 +384,10 @@ for its worker, finished or not.
 A line the operator types in a finished worker's window goes the same way
 (`subagents.start_typed`): a job in the tree with a handle of its own, which
 takes a slot at the gate like any other. The agent that started the worker is
-not told its result, unless it sends to it while it runs. Each run that goes on
-with a chat is linked to the one before it (`Worker.latest`), so `send`, `kill`,
+not told its result, and a question that run asks is the operator's to answer,
+until the main agent sends to it while it runs: from then on both are the main
+agent's. A run js took with it when it ended is reported at the next resume of
+the chat, as an interrupted worker is. Each run that goes on with a chat is linked to the one before it (`Worker.latest`), so `send`, `kill`,
 `pause` and `resume` on an older handle reach the run that is going now.
 
 Each job belongs to the context that started it (`ToolContext.task_owner`):

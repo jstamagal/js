@@ -1231,9 +1231,10 @@ class Repl:
         )
 
     def _on_interrupt(self) -> bool:
-        """^C: in a subagent's window it stops what runs there."""
+        """^C: in a subagent's window it stops what runs there. A js that ends
+        cuts that off (`_stop_work`), and says so when the chat is resumed."""
         shown, turning = self.windows.on_screen(), _bar_turning(self.turns.sup, self.windows)
-        stopped = shown.cancel() if shown is not None else self.turns.interrupt()
+        stopped = shown.cancel() if shown is not None and self._closing is None else self.turns.interrupt()
         if turning:
             tool = self._context_on_screen().turn_status.tool
             message = (msgs.TURN_STOPPING if stopped else msgs.TURN_STILL_STOPPING_TOOL if tool
