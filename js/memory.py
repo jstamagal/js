@@ -943,7 +943,7 @@ _BENCH_RESULT_MARK = "bench_result:"
 
 
 def record_bench_result(memory_file: Path, row: dict) -> None:
-    """Record the stats row a `js bench` benchmark or setup chat ended a run with."""
+    """Record the stats row a `js --bench` benchmark or setup chat ended a run with."""
     append_mark(memory_file, _BENCH_RESULT_MARK + json.dumps(row, separators=(",", ":"), default=str))
 
 

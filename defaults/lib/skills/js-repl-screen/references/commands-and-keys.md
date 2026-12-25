@@ -2,15 +2,14 @@
 
 ## How a slash command is dispatched
 
-- **The table** is `commands.COMMANDS` (`js/commands.py`), one row per command for the shell (`js NAME`) and the REPL (`/NAME`). `js --help`, `/help` and both completions read it. A row is `Command(usage, doc, group, shell=None, repl=None, why=None, complete=None, turn_state=False, stands_alone=False, in_window=False)`.
-  - `doc` is a `msgs.Message` (`CMD_*` or `COMMAND_*` in `js/messages.py`); `group` is its heading in /help.
-  - `shell` is the module under js whose `main(argv)` the shell runs. With no `repl`, the REPL runs the same `main`, in a child process (`repl_shell_commands.run`, `js.repl_child`): a `command` job that `/jobs` lists and `/cancel ID` stops; a line of a `/load` file waits for it and stops the file when it fails. With `of_chat` (bench, commit, expand, models, agents) the child gets the window's chat on its stdin (`config.OpenChat`: route, key, live settings, presets, jail). `/new` and `/quit` stop these jobs and name them; the child stops itself and what it started when its stdin ends, so a closed window or a killed REPL leaves none running.
-  - `repl` is `"module._function"`, resolved when the command runs. The function is `(arg, state, cfg)`, runs on the event loop and returns an error (`str` or `msgs.…said(...)`) or `None`. It prints with `msgs.say`. Anything slow it returns as a coroutine that gives the error or `None` once it is over. A row with both runs `shell` when a word of the line is an option (`/demo --theme x`, `/auth login --help`).
-  - `why` is the one line the other side prints for a command only one side can run.
+- **The row type** is `repl_commands.Command(usage, doc, group, run, complete=None, turn_state=False, stands_alone=False, in_window=False)`.
+  - `run` is `"module._function"`, loaded when the command runs. The function is `(arg, state, cfg)`, runs on the event loop and returns an error (`str` or `msgs.…said(...)`) or `None`. It prints with `msgs.say`. Anything slow it returns as a coroutine that gives the error or `None` once it is over.
+  - `doc` is a `msgs.Message` (`CMD_*` in `js/messages.py`); `group` is its heading in /help.
   - `complete` names where Tab completion of the arguments comes from: `set`, `fset`, `events`, `path`, `demo`, `agents`, `models` or `None`.
   - `turn_state=True` means the command clears, rewinds or compacts `state.messages`, so it is refused while a turn runs (`repl_commands.waits_for_turn`; `/compact auto on|off` only sets a setting and goes through, and an `on` handler's `/rewind` waits for the turn to end).
   - `stands_alone=True` means it can run with `state=None`, for example as an `on` handler outside the REPL (`repl_commands.standalone`).
   - `in_window=True` means the command acts on the chat of the window it is typed in: there it is called as `(arg, state, cfg, window)`.
+- **The table** is `repl_commands.COMMANDS`, in /help's order: plain headings (settings, model, this chat, agent and tools, subagents and windows, directories), each group listed alphabetically. Each verb has its own /help row.
 - **`repl_commands.handle_command(line, state, cfg)`**:
   1. A quit word (`exit`, `quit`, `:q`, written without a slash) sets `state.running = False`.
   2. A line that does not start with `/`, or is `/skill <name> …`, returns False, so the line becomes a turn.
@@ -20,11 +19,11 @@
 - **The order of precedence** is: `/skill <name>`, then table commands, then aliases, then markdown commands. A markdown command that has the name of a table command can never run, and /help hides it. An alias cannot take a command's name.
 - **Echo.** A line the table takes is not echoed into the scrollback (`repl._echoes`). Prose, `/skill` and markdown commands are echoed.
 
-## The REPL's own commands
+## Every command
 
 | Command | Usage | What it does | Implementation |
 |---|---|---|---|
-| `/help` | `help [COMMAND \| set\|fset NAME \| on \| window]` | lists commands, aliases, markdown commands, `@path`, `exit`; a command's name prints its help, `set NAME`/`fset NAME` that entry's, `on` what `on ^EVENT` keeps back | `repl_commands._cmd_help` |
+| `/help` | `help [set NAME]`, also `help fset NAME`, `help on` | lists commands, aliases, markdown commands, `@path`, `exit`; `set NAME`/`fset NAME` print that entry's help, `on` what `on ^EVENT` keeps back | `repl_commands._cmd_help` |
 | `/set` | `set [key [value]]`, `set -KEY` | bare: every effective value; one word: a setting, group or wildcard (`*_FILE`); two: set; `-KEY`: back to the session-start value | `repl_settings_commands.cmd_set` → `setcmd.set_command` |
 | `/debug` | `debug [on\|off]` | shows everything (every call whole, the reasoning, every request), or the calm look again: `/set DEBUG` | `repl_settings_commands._cmd_debug` |
 | `/fset` | `fset [name [value]]`, `fset -NAME` | list, show (wildcards), set, clear an fset entry | `repl_settings_commands._cmd_fset` → `setcmd.fset_command` |
@@ -34,7 +33,7 @@
 | `/alias` | `alias [name [command]]`, `alias -name` | list, show, define or remove. `$*` is the arguments (appended when absent); the body's `$NAME`s expand at run time; nesting is limited to 16 | `repl_commands._cmd_alias` |
 | `/model` | `model [[provider/]name \| list [N] \| refresh]` | switch the focused chat through the saved-login gate, or to a model role by its name; bare opens the picker in any window; `list` the provider's models (default 50); `refresh` force-refreshes the models.dev catalog; both the same in every window | `repl_window_commands.window_model`, `repl_model_commands._cmd_model` |
 | `/new` | `new` | claims a new chat of the same kind and re-execs js into it; an unsaved session is only cleared | `repl_session_commands._cmd_new` |
-| `/sessions` | `sessions [WORD... \| search [WORD...] \| show NAME \| rename NAME TITLE]` | the saved chats, as `js sessions`; `search` is the session picker, and choosing one re-execs js there (`repl.exec_session`) | `repl_session_commands.cmd_sessions` |
+| `/session` | `session [query]` | session picker; choosing one re-execs js there (`repl.exec_session`) | `repl_session_commands._cmd_session` |
 | `/name` | `name [title]` | set or print the session title | `repl_session_commands._cmd_name` |
 | `/stats` | `stats` | this run's summary box, then the chat's tokens and cost, total and per model, then the message count in context; outside the REPL the cost alone | `repl_session_commands._cmd_stats` |
 | `/copy` | `copy [N]` | Nth-last answer to the clipboard: `COPY_COMMAND`, else `wl-copy` (Wayland), else `xclip` (X11), else the terminal (OSC 52) | `repl_session_commands._cmd_copy` |
@@ -44,7 +43,7 @@
 | `/quit` | `quit [note]` | quit; a note is appended to the last user message for the next launch | `repl_session_commands._cmd_quit` |
 | `/tools` | `tools [session ENTRY... \| show NAME \| edit NAME \| reset \| rules]` | bare: the verbs and the model's tools now; `session` changes this chat's tools with agent.yaml's entries (`NAME`, `NAME:lazy`, `NAME:ban`, globs, `tag:NAME`, commas and/or spaces), applied in order over the tools now, a later entry winning (`*:ban, shell` keeps only shell), printing what was removed, added and made lazy, journaled and told to the model; `show` what the model is sent for a tool; `edit` the home copy of its description; `reset` the agent's own set; `rules` each tool's state and the rule that decided it | `repl_agent_commands._cmd_tools` |
 | `/skill` | `skill [name [request]]` | bare opens the skill picker, where Enter sets `SKILLS_DISABLED`; with a name, typed at the prompt, it becomes a turn | `repl_agent_commands._cmd_skill` |
-| `/jobs` | `jobs [op [handle [text]]]` | supervisor jobs, then the main agent's subagent tree; or an action on a subagent by handle (`stop pause resume restart send open new`); bare `open` gives the agents pane the focus | `repl_job_commands._cmd_jobs` |
+| `/jobs` | `jobs` | supervisor jobs plus the main agent's task handles | `repl_job_commands._cmd_jobs` |
 | `/cancel` | `cancel [id \| queued]` | cancel job `id`, or the background task of that handle; bare cancels the active turn's jobs; `queued` drops the queued prompts and steering lines and leaves the turn running (`Turns.drop`) | `repl_job_commands._cmd_cancel` |
 | `/window` | `window [op [arg]]...` | ircII window ops, chained; bare is `list` | `repl_window_commands._cmd_window` |
 | `/agent` | `agent [NAME \| prompt]` | bare: the agent of the window you are in; NAME: the chat in that window goes on with NAME, refused while a turn runs there (an empty window: the next line starts one; a benchmark agent: its suite, in a window of its own); `prompt`: the system prompt of the window's chat | `repl_window_commands._cmd_agent` |
@@ -55,10 +54,10 @@
 | `/exec` | `exec <command>` | run a shell command (`EXEC_TIMEOUT`, `EXEC_OUTPUT_MAX`); its stdout is queued for the next user message. Typed, it is killed when js ends or its window is killed. As an `on` handler it gets the event JSON on stdin; under `tool_call`, exit 2 refuses the call and exit 3 rewrites its arguments | `repl_hook_commands._cmd_exec` |
 
 Flags on the rows:
-- `turn_state`: new, sessions (only `search`), compact (but not `compact auto`), cd. `/jail` is not one: `/jail drop` itself refuses while a turn runs, `/jail add` does not.
+- `turn_state`: new, session, compact (but not `compact auto`), cd. `/jail` is not one: `/jail drop` itself refuses while a turn runs, `/jail add` does not.
 - `stands_alone`: exec, name, stats.
 - `in_window`: model, stats, copy, view, compact.
-- `/cancel`, `/window` and bare `/jobs open` print "… is unavailable outside the REPL." when there is no screen.
+- `/jobs`, `/cancel` and `/window` print "… is unavailable outside the REPL." when there is no screen.
 
 Lines handled outside the table:
 - bare `exit`, `quit`, `:q`;
@@ -69,8 +68,8 @@ Lines handled outside the table:
 
 1. Write `def _cmd_x(arg: str, state: ReplState, cfg: Config) -> str | None` in the right `js/repl_<area>_commands.py`.
 2. Add `CMD_X = Message("…")` beside the other `CMD_*` entries in `js/messages.py`.
-3. Add `"x": Command("x [arg]", msgs.CMD_X, msgs.HELP_GROUP_…, repl="repl_<area>_commands._cmd_x", why=msgs.WHY_REPL)` to `commands.COMMANDS`. A command that also makes sense in a shell gets a module with `parser()` and `main(argv)`, named by `shell`, and mostly needs no `repl`.
-4. Completion and both helps pick it up on their own.
+3. Add `"x": Command("x [arg]", msgs.CMD_X, msgs.HELP_GROUP_…, "repl_<area>_commands._cmd_x", complete=…, turn_state=…, stands_alone=…)` to `repl_commands.COMMANDS`, at its place in its group.
+4. Completion picks it up on its own: `repl._command_completions` reads the table on every Tab.
 
 A command that changes `state.messages` must be `turn_state=True`.
 

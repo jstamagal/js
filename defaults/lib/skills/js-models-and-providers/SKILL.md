@@ -1,6 +1,6 @@
 ---
 name: js-models-and-providers
-description: js model routing and providers: the model string, `-m` `-u` `-r`, `js auth login` and saved logins, endpoint URLs for llama-server, vLLM or OpenRouter, API keys, reasoning effort, sampling, max tokens, context window, retries and provider errors (401, 404, 429, empty answer), and `js generate` for images, audio and video. Load when a model will not answer, routes to the wrong place, or must be pointed at an endpoint.
+description: js model routing and providers: the model string, `-m` `-u` `-r`, `--login` and saved logins, endpoint URLs for llama-server, vLLM or OpenRouter, API keys, reasoning effort, sampling, max tokens, context window, retries and provider errors (401, 404, 429, empty answer), and `js generate` for images, audio and video. Load when a model will not answer, routes to the wrong place, or must be pointed at an endpoint.
 paths:
   - js/{providers,routing,model_client,model_matching,model_metadata,model_profiles,logins,login_cli,auth_cli,login_defaults,reasoning,sampling,request_params,retry,provider_errors,served_limits,endpoint_uri,stream_transport,stream_protocols,chat_completions,media}.py
   - js/generate*.py
@@ -20,7 +20,7 @@ Reference files beside this one:
 
 | File | What it holds |
 | --- | --- |
-| `ROUTING-AND-LOGINS.md` | Model strings, prefix rules, `-u` grammar, logins on disk, the `js auth login` flow, the listings' JSON shapes, every API-key env var, dotenv, adding a provider |
+| `ROUTING-AND-LOGINS.md` | Model strings, prefix rules, `-u` grammar, logins on disk, the `--login` flow, `--list-*` JSON shapes, every API-key env var, dotenv, adding a provider |
 | `REQUESTS.md` | Effort/reasoning per wire, sampling precedence and wire names, output cap, context window, models.dev matching and fallbacks, vision, prompt caching, parallel tool calls, headers |
 | `ERRORS.md` | Retry budget, error classes and what js does for each, the "no answer" paths, the full troubleshooting table |
 | `GENERATE.md` | `js generate` in brief: operations, `*_MODEL` settings, endpoints, `--enhance` |
@@ -41,7 +41,7 @@ provider: a builtin id or alias, a models.dev provider, or a saved login id.
 
 A known prefix **routes only when it is authorized** (`routing.resolve`):
 
-1. a saved login exists for it (`js auth login <id>`). This beats a pinned `PROVIDER`;
+1. a saved login exists for it (`js --login <id>`). This beats a pinned `PROVIDER`;
 2. or it equals the pinned `PROVIDER` / `JS_PROVIDER`;
 3. or an `API_KEY` is set with no `PROVIDER` or `BASE_URL`: that general key goes to the provider the id names;
 4. or no `PROVIDER` is pinned, it is `openrouter` and `OPENROUTER_API_KEY` is set (the only provider with `env_key_routes_prefix`).
@@ -68,8 +68,8 @@ Write these, not an exact version from memory.
 
 js ships no model. Stock `MODEL` is `default`, a **role** (`js/model_roles.py`):
 a main model, fallbacks in order and an effort, in `MODEL_ROLES`, which is empty
-until the user fills it (`js auth login`, Roles). A fresh home says
-`model: none is set; run js auth login`.
+until the user fills it (`js --login`, Roles). A fresh home says
+`model: none is set; run js --login`.
 
 ```json
 "MODEL_ROLES": {"tiny": {"model": "cpa/gpt-6-luna", "fallback": ["claude-haiku >= 5.5"], "effort": "low"},
@@ -97,7 +97,7 @@ js -u responses+https://gpt-6:sk-proj-xxxx@api.openai.com/v1 -p "hi"
 
 # 2. Saved login (prefix routing, cached model list, per-server parameters).
 js auth login mybox --api openai-completions --base-url http://gpubox:8080/v1 \
-  --api-key-env BOX_KEY --all-models --non-interactive   # no screen; js auth login alone opens one
+  --api-key-env BOX_KEY --all-models --non-interactive   # no screen; js --login alone opens one
 js -m mybox/qwen3.8-27b -p "hi"
 
 # 3. Pin a builtin provider through settings or env.
@@ -122,28 +122,29 @@ model id. With no key, js uses `JS_API_KEY`, then `ENDPOINT_DEFAULT_KEY`
   `--remove-model ID`, `--default-model ID`, `--offline`, `--test`, `--non-interactive`,
   `--json`. Exit 0 ok, 1 something asked for failed (the login may still be saved), 2 usage.
   `js auth login --help` is the full manual. `js auth logout <id>`, `js auth list [--json]`.
-- With no flags `js auth login [id]` opens the login screen, which needs a TTY.
+- `js --login`, `js --logout`, `js --models-edit` are the same commands under short names and take the
+  same flags; with no flags `js --login [id]` opens the login screen, which needs a TTY.
 - Custom API shapes: `openai-completions`, `openai-responses`, `anthropic-custom`, `cliproxyapi`.
 - **There is no OAuth login of any kind.** `xai` takes `XAI_API_KEY`.
 - **`js rotate` does not rotate keys.** It archives old chats and logs into
   `var/archive/`. To change a key: `js auth login <id> --api-key-env VAR --offline`.
-- In the REPL the same commands are `/auth login`, `/auth logout <id>`, `/auth list`.
+- The REPL has no login or logout command. Deleting a saved login takes `js auth logout <id>`.
 
 ## Listing
 
 ```sh
-js models                        # text: one provider/model per line (cache first, live fetch if no cache, then cached)
-js models mybox --json           # {"models": ["mybox/...", ...]}
-js models ^cpa sub               # only lines containing every word, case-insensitive; ^ anchors, * ? glob
-js models flash '<1.00'          # and blended price (3 x input + output) / 4 per M tokens under $1; < <= > >=
-js models names                  # each short name, the model it means now, the next two; --json too
-js providers --json             # [{"id","name","source": login|env|registry|custom}]; without --json, a table
-js auth list --json             # [{provider_id, sdk_provider_id, shape_provider_id, provider_base_url,
+js --list-models                        # text: one provider/model per line (cache first, live fetch if no cache, then cached)
+js --list-models mybox --json           # {"models": ["mybox/...", ...]}
+js --list-models ^cpa sub               # only lines containing every word, case-insensitive; ^ anchors, * ? glob
+js --list-models flash '<1.00'          # and blended price (3 x input + output) / 4 per M tokens under $1; < <= > >=
+js --list-models names                  # each short name, the model it means now, the next two; --json too
+js --list-providers --json              # [{"id","name","source": login|env|registry|custom}]  (--json required)
+js --list-logins --json          # [{provider_id, sdk_provider_id, shape_provider_id, provider_base_url,
                                  #   provider_api_key, api_key_link, provider_headers, defaults, model_defaults,
                                  #   has_api_key, cached_models, default}]
 ```
 
-`js auth list --json` prints **raw API keys** unless `PARANOID_MODE` is not
+`--list-logins --json` prints **raw API keys** unless `PARANOID_MODE` is not
 `off` (the default is `off`); a login with a key link shows the link instead. Never paste that output into a file or chat.
 
 ## Effort (`-r`)
@@ -183,7 +184,7 @@ A sampling flag beats an `--extra` naming the same setting, because flags are
 appended after the `--extra` entries. Settings in general:
 `defaults/settings.json < ~/.js/settings.json < ~/.js/jsrc < .js/settings.json < .js/jsrc < .js/settings.local.json < .js/jsrc.local < presets < env < --extra`.
 
-## The run banner tells you the route
+## Under `--debug` the run banner tells you the route
 
 ```
 *** run  host=gpubox  model=qwen  key=none  wire=anthropic
@@ -206,6 +207,7 @@ appended after the `--extra` entries. Settings in general:
 | `-u http://model:x@box/v1` expecting key `x` | `x` is not a secret, so it stays in the model (`model:x`). Use a real-looking key, or `JS_API_KEY=x` |
 | Looking for an OAuth login or token refresh | There is none. Codex-style models come through CLIProxyAPI (`cpa` login, `cliproxyapi` shape) |
 | `js rotate` to rotate a key | `js auth login <id> --api-key-env VAR` |
+| `js --list-logins` / `--list-providers` without `--json` | Both require `--json` |
 | Setting `parallel_tool_calls` somewhere in js | js never sends it. Add `EXTRA_PARAMS {"parallel_tool_calls": false}`. `PARALLEL_TOOLS_MAX` (8) is how many js *runs* at once |
 | `MAX_OUTPUT_TOKENS` | The setting is `OUTPUT_TOKENS_MAX` (`--max-out`, env `JS_OUTPUT_TOKENS_MAX` or `JS_MAX_OUTPUT_TOKENS`) |
 | Assuming a model with no models.dev row is broken | It runs. Context falls back to the probe/cache/`CONTEXT_SIZE_UNKNOWN`, vision to name hints |
@@ -215,7 +217,7 @@ appended after the `--extra` entries. Settings in general:
 
 | Symptom | Cause | Fix |
 | --- | --- | --- |
-| `model: none is set; run js auth login` | The role `default` is empty and nothing else names a model | `js auth login`, Roles, Enter on DEFAULT; or `-m provider/model` |
+| `model: none is set; run js --login` | The role `default` is empty and nothing else names a model | `js --login`, Roles, Enter on DEFAULT; or `-m provider/model` |
 | `ROLE: no model to run on: ...` | No entry of the role has a login, or its family is on no list | Add the login, or an entry that is here |
 | `Provider 'x' is not logged in` | Known prefix with no login and no pin | `js auth login x --api-key-env VAR`, or pin `PROVIDER x` |
 | `Model '...' has no provider and no login` | Bare or unknown-prefix id with no `PROVIDER` and no `BASE_URL` | Prefix a logged-in provider, use `-u`, or set `PROVIDER` |
@@ -231,7 +233,7 @@ The full table is in `ERRORS.md`.
 ## Check things yourself
 
 ```sh
-js --home "$(mktemp -d)" providers --json      # clean home: registry + models.dev only
+js --home "$(mktemp -d)" --list-providers --json      # clean home: registry + models.dev only
 uv run python -c "from js import model_metadata as m; print(m.lookup_limits('qwen3.8-27b', None))"
 uv run python -c "from js import endpoint_uri as e; print(e.parse('http://qwen3:27b@box:11434/v1'))"
 uv run python -c "from js import config; print(config.vision_enabled_for_model('qwen3-vl-32b'))"

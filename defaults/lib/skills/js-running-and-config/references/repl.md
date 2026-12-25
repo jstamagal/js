@@ -35,10 +35,10 @@ blocked.
 | `/alias [name [body]] \| -name` | Aliases; `$*` takes the arguments. |
 | `/exec CMD` | Run a shell command (host, not jail); stdout reaches the model with your next message. There is no `!cmd` escape. |
 | `/model [name]` | Switch the focused chat's model; bare opens the picker for it, in any window. `/window N model [name]` selects window N and shows or switches its model. `/set MODEL` remains main/default. |
-| `/model list [N]`, `/model refresh` | List the provider's models / refresh models.dev. Logins are `js auth` / `js auth login`'s; `/set PROVIDER`, `BASE_URL` and `API_KEY` change this session's endpoint. |
+| `/model list [N]`, `/model refresh` | List the provider's models / refresh models.dev. Logins are `js auth` / `js --login`'s; `/set PROVIDER`, `BASE_URL` and `API_KEY` change this session's endpoint. |
 | `/new` | Keep this chat, start a new one of the same kind, re-exec into it with this run's options (`-m`, `--extra`, `--preset`, ...). |
-| `/agent [NAME]`, `/agent prompt` | The agent of the window you are in; with NAME its chat goes on with NAME: prompt, tools, settings, subagents, and its model unless you chose one. `prompt`: that agent's system prompt. |
-| `/sessions [WORD...]` | The saved chats, as `js sessions` prints them; `show NAME`, `rename NAME TITLE`; `search [WORD...]` is the picker, and choosing re-execs js there (restoring its `-C`). |
+| `/agent [NAME]`, `/agent prompt` | The agent of the window you are in; with NAME it goes on in a new conversation with NAME (window 1: a new chat, re-exec'd as `/new` is). `prompt`: first 2048 chars of the system prompt. |
+| `/session [query]` | Picker; choosing re-execs js there (restoring its `-C`). |
 | `/name [title]` | Session title. |
 | `/rewind [N \| tool]` | Move the focused chat back to before your Nth-last message (default 1), which returns to the input line; `tool` drops only the last tool call. The session file keeps everything; files stay as they are. |
 | `/compact [-m model] [focus]` | Compact the focused idle chat (workers need a saved chat); focus `up to here` forces it. |
@@ -48,8 +48,7 @@ blocked.
 | `/view [N]` | That answer opened in the editor; nothing is sent or saved. |
 | `/tools [verb [NAME...]]` | Bare: the verbs and the model's tools now (and each MCP server, eager or lazy). `session ENTRY...` changes this chat's tools with agent.yaml's entries, matched as the agent's tool policy matches them (name, aliases, or the name the model sees); `show NAME` prints what the model is sent; `edit NAME` edits a description; `reset` goes back to the agent's own; `rules` prints the policy table. |
 | `/skill [name [request]]` | Bare: the skill picker (`SKILLS_DISABLED`); with a name, run it as a turn. |
-| `/jobs [op [handle [text]]]` | The running jobs, then the subagent tree; `stop\|pause\|resume\|send\|open HANDLE`, `restart [HANDLE]`, `new AGENT TASK`; bare `open` (or Ctrl-W a) is the agents pane. |
-| `/cancel [id \| queued]` | Cancel the turn, a job or a task by its handle; `queued` drops the queued and steering lines and leaves the turn running, also from an alias or an `on` handler. |
+| `/jobs`, `/cancel [id \| queued]` | Background jobs and task handles; cancel the turn, a job or a task by its handle; `queued` drops the queued and steering lines and leaves the turn running, also from an alias or an `on` handler. |
 | `/window …` | ircII window ops (`list new agent kill kill_finished closed reopen hide show swap goto next previous back up name size keys help …`), each its whole word. |
 | `/demo [group]...` | A window drawing one of everything js shows, in the theme in force; `/set` and `/fset` redraw it, `q` closes it. |
 | `/cd [dir]`, `/jail add PATH[:rw]`, `/jail drop PATH` | Working dir; jail binds (`-C` only). |

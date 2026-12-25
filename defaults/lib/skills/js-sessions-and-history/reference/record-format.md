@@ -29,7 +29,7 @@ last line from a crashed writer is closed with `\n` before the next record.
 `{"id","parent","kind":"session_metadata","version":3,"ts","cwd","home","caller_key","job_id","agent","model", "provider"?, "mode"?, "command"?, "chat"?, "parent_session"?, "branched_from"?}`
 
 - `cwd`: resolved start directory. The **first** start record is the chat's
-  origin; `js sessions --json` reports the **last** one's fields.
+  origin; `js session --json` reports the **last** one's fields.
 - `agent`: agent id, `"none"` for `--chat` without `--agent`.
 - `model`: bare model id at launch. Not necessarily the model a resume uses (see
   `last stamp` below).
@@ -57,7 +57,7 @@ last line from a crashed writer is closed with `\n` before the next record.
 
 | `marker` | written when | effect on replay |
 |---|---|---|
-| `session_reset` | `js bench` starts an unfinished setup over; chats from before `/new` also have it from the old `/reset` | **clears** the history |
+| `session_reset` | `js --bench` starts an unfinished setup over; chats from before `/new` also have it from the old `/reset` | **clears** the history |
 | `rollback_to:N` | any save whose live list no longer matches the replay (aborted turn, failed unstarted turn, edit of the last message, microcompact rewriting tool results), and `/rewind` | heals tool pairs, then **keeps the first N** messages |
 | `rollback_to:N:K` | `/rewind` to a message from before the last K compactions | puts back the messages the first of those K summarized, then **keeps the first N** of them; inert when there were fewer compactions |
 | `compaction:{json}` | `/compact`, `js --compact`, auto/in-turn/idle compaction | **replaces** the history (below) |
