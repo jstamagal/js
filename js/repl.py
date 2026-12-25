@@ -1452,6 +1452,8 @@ class Repl:
         agents += [(window.agent, window.label()) for window in self.windows.suites()]
         work = [msgs.QUIT_WORK_AGENT.words(handle=handle, label=label) for handle, label in agents]
         work += [msgs.QUIT_WORK_SHELL.words(command=" ".join(command.split())) for command in shell.left_running()]
+        if main.kernel is not None and (cell := main.kernel.running) is not None and cell.left:
+            work.append(msgs.QUIT_WORK_CELL.words(code=" ".join(cell.code.split())))
         work += [msgs.QUIT_WORK_TERMINAL.words(name=name) for name in main.terminal_sessions]
         if work and await asyncio.to_thread(picker.ask, msgs.QUIT_WORK.words(), [msgs.QUIT_WORK_STOPS.words(), *work],
                                             [msgs.QUIT_WORK_EXIT.words(), msgs.QUIT_WORK_STAY.words()]) != 0:

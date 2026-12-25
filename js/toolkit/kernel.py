@@ -100,6 +100,7 @@ class Cell:
     delivered: int = 0        # bytes of its output the model has
     begun: bool = False       # it runs, and a SIGINT stops it
     unwanted: bool = False    # it is interrupted as soon as it begins
+    left: bool = False        # a call has returned with it still running
     died: bool = False
     error: str = ""
     value: Any = None         # the answer to a question
@@ -266,6 +267,7 @@ class Kernel:
             while cell.ended is None and (left := until - time.monotonic()) > 0:
                 self.changed.wait(left)
         told = listens and cell.ended is None and time.monotonic() < deadline and stops.message_waits()
+        cell.left = cell.ended is None
         if told:
             stops.cut.append(functools.partial(self.interrupt, cell))
         return told
