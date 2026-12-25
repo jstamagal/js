@@ -17,13 +17,14 @@ A `Message` is in one register:
            setting, a space, then the text.
   plain    content: tables, lists, headings, prompts the operator answers.
 
-Colour is the format's: `js/fset` gives some entries a coloured glyph.
+Colour is the format's: `defaults/etc/fset` gives some entries a coloured glyph.
 `say` draws colour only on a stream that is a terminal.
 """
 
 from __future__ import annotations
 
 import argparse
+import functools
 import re
 import sys
 from collections.abc import Callable
@@ -43,12 +44,20 @@ BANNER = "***"
 _FORMATTER = Formatter()
 
 
+@functools.cache  # as many as there are messages
+def _fields_of(template: str) -> tuple[tuple[str, str, str | None], ...]:
+    return tuple(dict.fromkeys((name, spec or "", conversion)
+                              for _literal, name, spec, conversion in _FORMATTER.parse(template) if name is not None))
+
+
 def _replace_key_labels(text: str, replacements: dict[str, str]) -> str:
     pattern = r"(?<![A-Za-z0-9/])(?:" + "|".join(re.escape(label) for label in sorted(replacements, key=len, reverse=True)) + r")(?![A-Za-z0-9/])"
     return re.sub(pattern, lambda match: replacements[match[0]], text)
 
 
-@dataclass(frozen=True)
+# Not frozen, although nothing changes one: js makes a thousand of them as it
+# starts, and a frozen one takes three times as long.
+@dataclass(unsafe_hash=True)
 class Message:
     template: str
     banner: bool = True
@@ -63,7 +72,7 @@ class Message:
         Operator /fset formats retain their own wording.
         """
         replacements = {}
-        for label, actions in _HINT_ACTIONS.get(self.name, {}).items():
+        for label, actions in _HINT_ACTIONS[self.name].items():
             if any(keymap.get(action, ()) != defaults.get(action, ()) for action in actions):
                 sequences = dict.fromkeys(seq for action in actions for seq in keymap.get(action, ()))
                 replacements[label] = "/".join(describe_keys(seq) for seq in sequences) or KEY_UNBOUND
@@ -77,14 +86,10 @@ class Message:
         channel that is not the screen, or that adds the slot itself."""
         return self.template.format(**fields)
 
-    def fields(self) -> list[tuple[str, str, str | None]]:
+    def fields(self) -> tuple[tuple[str, str, str | None], ...]:
         """The entry's fields: each distinct hole of its text, as (name,
         spec, conversion), in the order the text first uses it."""
-        found: list[tuple[str, str, str | None]] = []
-        for _literal, name, spec, conversion in _FORMATTER.parse(self.template):
-            if name is not None and (name, spec or "", conversion) not in found:
-                found.append((name, spec or "", conversion))
-        return found
+        return _fields_of(self.template)
 
     def default_format(self) -> str:
         """The /fset format this entry has when nothing sets one: `%G ` for a
@@ -103,12 +108,12 @@ class Message:
 
     def format(self) -> str:
         """The entry's /fset format: the one set, else `default_format`."""
-        if self.key_labels:
-            labels = {label: fset.escape(text) for label, text in self.key_labels}
-            found = fset.lookup(self.name, transform_default=lambda text: _replace_key_labels(text, labels)) if self.name else None
-        else:
-            found = fset.lookup(self.name) if self.name else None
-        return self.default_format() if found is None else found
+        found = fset.lookup(self.name) if self.name else None
+        if found is None:
+            return self.default_format()
+        if self.key_labels and self.name not in fset.overrides():
+            return _replace_key_labels(found, {label: fset.escape(text) for label, text in self.key_labels})
+        return found
 
     def runs(self, **fields: Any) -> list[fset.Run]:
         """The message through its /fset format as colour runs (`js.fset.runs`).
@@ -207,14 +212,16 @@ def _holes(message: Message, fields: dict[str, Any]) -> list[fset.Word]:
     target (`fset.runs`)."""
     values: list[fset.Word] = []
     for name, spec, conversion in message.fields():
-        value = _FORMATTER.get_field(name, (), fields)[0]
+        value = fields[name] if name in fields else _FORMATTER.get_field(name, (), fields)[0]
         if isinstance(value, BaseException) and len(value.args) == 1 and isinstance(value.args[0], Said):
             value = value.args[0]
-        spec = _FORMATTER.vformat(spec, (), fields)
+        if "{" in spec:
+            spec = _FORMATTER.vformat(spec, (), fields)
         if isinstance(value, Said) and conversion is None:
             values.append(_said_runs(value, spec))
             continue
-        value = _FORMATTER.convert_field(value, conversion)
+        if conversion:
+            value = _FORMATTER.convert_field(value, conversion)
         values.append(format(value, spec))
     return values
 
@@ -261,8 +268,7 @@ def line_for(message: Message, /, *, file: Any = None, **fields: Any) -> str:
 
 def say(message: Message, /, *, file: Any = None, flush: bool = False, **fields: Any) -> None:
     """Print `message` to stdout, or to `file`."""
-    stream = file if file is not None else sys.stdout
-    print(line_for(message, file=stream, **fields), file=stream, flush=flush)
+    print(line_for(message, file=file, **fields), file=file, flush=flush)
 
 
 def words_of(text: str) -> str:
@@ -340,6 +346,14 @@ def duration(seconds: float) -> str:
     if minutes:
         return DURATION_MINUTES.words(m=minutes, s=secs)
     return DURATION_SECONDS.words(s=secs)
+
+
+def size(count: float) -> str:
+    """Bytes in the largest unit they fill: `512 B`, `1.5 KB`, `2.0 GB`."""
+    unit = 0
+    while count >= 1024 and unit < 3:
+        count, unit = count / 1024, unit + 1
+    return (TOOL_SIZE_BYTES, TOOL_SIZE_KILOBYTES, TOOL_SIZE_MEGABYTES, TOOL_SIZE_GIGABYTES)[unit].words(value=count)
 
 
 # ---------------------------------------------------------------------------
@@ -795,15 +809,6 @@ ALIAS_TOO_DEEP = Message("alias {name}: expands more than {max} aliases deep, so
 ALIAS_UNKNOWN_COMMAND = Message("alias {name}: unknown command {verb}")
 KEY_UNBOUND = "unbound"
 _HINT_ACTIONS = {
-    "TURN_RUNNING": {"^C": ("interrupt",)},
-    "PICKER_KEYS": {"↑↓/jk": ("up", "down"), "pgup/pgdn": ("page_up", "page_down"),
-                    "/": ("search",), "enter": ("choose",), "q/esc": ("quit",)},
-    "PICKER_KEYS_CHECKLIST": {"↑↓/jk": ("up", "down"), "/": ("search",), "space": ("toggle",),
-                              "a": ("all",), "n": ("none",), "enter": ("choose",), "q": ("quit",)},
-    "PICKER_KEYS_CHECKLIST_EDIT": {"↑↓/jk": ("up", "down"), "/": ("search",), "space": ("toggle",),
-                                   "a": ("all",), "n": ("none",), "e": ("edit",),
-                                   "enter": ("choose",), "q": ("quit",)},
-    "PICKER_KEYS_SEARCH": {"enter": ("choose",), "esc": ("back",)},
     "PICK_HELP": {"tab": ("focus",), "↑↓": ("up", "down"), "enter": ("choose",),
                   "f": ("fetch",), "esc/q": ("quit",)},
     "SKILLS_KEYS": {"space": ("toggle",), "enter": ("choose",), "/": ("search",), "esc": ("back",)},
@@ -1525,7 +1530,7 @@ NOT_SAVED_NO_RESUME = Message("-n: not saved, so this run cannot be resumed.")
 
 # --- REPL startup ------------------------------------------------------------
 
-# Each a line of the REPL's opening lines; js/fset gives them their colours.
+# Each a line of the REPL's opening lines; defaults/etc/fset gives them their colours.
 STARTUP_TITLE = Message("js · {model} · {agent} · /help", banner=False)
 STARTUP_ISOLATED = Message("Config: isolated at {layer} ({by})", banner=False)
 RESUMED_MODEL = Message("Model: {model}")
@@ -2169,8 +2174,6 @@ CHAT_OPEN_ELSEWHERE = Message("This chat is open in pid {pid}. Close that js fir
 CHAT_READ_ONLY = Message("This chat is open read-only because pid {pid} holds it: nothing from this run is saved to it · chat {path}")
 ROTATE_BAD_AGE = Message("Not an age: {age!r}. Use 30d, >30d, <7d, 12h or 2w.")
 ROTATE_BAD_FORMAT = Message("ROTATE_FORMAT is {format!r}; it takes one of: {formats}.")
-ROTATE_SIZE_BYTES = Message("{count} B", banner=False)
-ROTATE_SIZE = Message("{value:.1f} {unit}", banner=False)
 ROTATE_WOULD = Message("{size:>10}  {path}", banner=False)
 ROTATE_WOULD_SKIP = Message("    in use  {path}", banner=False)
 ROTATE_DRY_SUMMARY = Message("Would rotate {files} files: {before} now, about {after} as {format}, freeing about {freed}.")
@@ -2445,7 +2448,7 @@ CHOICES_FROM_PYGMENTS = Message("the Pygments styles installed, by the style's b
 CHOICES_FROM_THEMES = Message("the theme files in {searched}", banner=False)
 CHOICES_FROM_PROVIDERS = Message("the provider table and the saved logins", banner=False)
 # What each value of a setting does.
-CHOICE_NO_THEME = Message("no theme: the palette is js/fset's", banner=False)
+CHOICE_NO_THEME = Message("no theme: the palette is defaults/etc/fset's", banner=False)
 CHOICE_STEER_NOW = Message("joins the running turn at its next tool boundary", banner=False)
 CHOICE_STEER_BATCH = Message("every line typed during the turn is one message after it", banner=False)
 CHOICE_STEER_ONE = Message("each line is its own turn, in order", banner=False)
@@ -2861,13 +2864,7 @@ CONNECT_TIMED_OUT = "no connection after {seconds:g}s (CONNECT_TIMEOUT)"
 
 RESPONSES_STREAM_FAILED = Message("OpenAI Responses stream failed", banner=False)
 
-SAMPLING_SAMPLING_MUST_BE_A_NUMBER = Message("sampling.{key} must be a number", banner=False)
-
 SAMPLING_SAMPLING_MUST_BE_A_FINITE_NUMBER = Message("sampling.{key} must be a finite number", banner=False)
-
-SAMPLING_SAMPLING_MUST_BE_AN_INTEGER = Message("sampling.{key} must be an integer", banner=False)
-
-SAMPLING_MUST_BE_A_LIST_OF_STRINGS = Message("sampling.{key} must be a JSON list of strings", banner=False)
 
 EVENT_HANDLER_COMMAND_UNSUPPORTED = Message("unsupported event handler command: {value}", banner=False)
 
@@ -2923,11 +2920,13 @@ SETTING_VALUE_SECRET = Message("<set>", banner=False)
 
 EVENT_HANDLER_REGISTERED = Message("on {prefix}{event} = {handler}", banner=False)
 
-TOOL_SIZE_BYTES = Message("{count} B", banner=False)
+TOOL_SIZE_BYTES = Message("{value} B", banner=False)
 
 TOOL_SIZE_KILOBYTES = Message("{value:.1f} KB", banner=False)
 
 TOOL_SIZE_MEGABYTES = Message("{value:.1f} MB", banner=False)
+
+TOOL_SIZE_GIGABYTES = Message("{value:.1f} GB", banner=False)
 
 COUNT_ONE = Message("{number} {noun}", banner=False)
 
@@ -3388,4 +3387,4 @@ MCP_CONFIG_MCP_TIMEOUT_MUST_BE_A_POSITIVE_NUMBER = "MCP_TIMEOUT must be a positi
 # Every entry by name; each knows its own, for its /fset format.
 ENTRIES: dict[str, Message] = {name: value for name, value in globals().items() if isinstance(value, Message)}
 for _name, _entry in ENTRIES.items():
-    object.__setattr__(_entry, "name", _name)
+    _entry.name = _name

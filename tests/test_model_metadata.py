@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from js import model_catalog, model_metadata, paths
+from js import config, model_catalog, model_metadata, paths, providers, settings
 
 
 @pytest.mark.parametrize("model_name,expected", [
@@ -133,7 +133,7 @@ def _stale_bundle(monkeypatch, tmp_path: Path, new_time: datetime):
 def test_a_stale_catalog_is_used_as_it_is_while_one_refresher_is_started(monkeypatch, tmp_path: Path):
     bundled, custom, _status_path = _stale_bundle(monkeypatch, tmp_path, datetime.now(tz=UTC))
     started: list[float] = []
-    monkeypatch.setattr(model_catalog, "_start_refresher", started.append)
+    monkeypatch.setattr(model_catalog, "_start_refresher", lambda _module, age_max: started.append(age_max))
 
     statuses = [model_metadata.ensure_fresh_catalog() for _ in range(3)]
     model_metadata._checked.clear()
@@ -169,7 +169,7 @@ def test_a_cached_lookup_sees_the_new_catalog_on_its_next_call(monkeypatch, tmp_
     _bundled, custom, _status_path = _stale_bundle(monkeypatch, tmp_path, now)
     model_metadata.reset_caches()
     started = []
-    monkeypatch.setattr(model_catalog, "_start_refresher", started.append)
+    monkeypatch.setattr(model_catalog, "_start_refresher", lambda _module, age_max: started.append(age_max))
 
     def using_custom_db():
         return os.environ["MODELDOTDEV_DATABASE_PATH"] == str(custom)
@@ -208,7 +208,7 @@ def test_the_worker_repairs_a_recent_catalog_without_release_dates(monkeypatch, 
         connection.execute("DROP TABLE model_release_dates")
     model_catalog.record_refreshed(custom, refreshed_at=now)
     started = []
-    monkeypatch.setattr(model_catalog, "_start_refresher", started.append)
+    monkeypatch.setattr(model_catalog, "_start_refresher", lambda _module, age_max: started.append(age_max))
 
     assert model_metadata.ensure_fresh_catalog().db_path == custom
     assert len(started) == 1
@@ -267,7 +267,7 @@ def test_concurrent_launchers_share_one_refresh_claim(monkeypatch, tmp_path):
     claim = tmp_path / "refresh.claim"
     monkeypatch.setattr(model_catalog, "_claim_path", lambda: claim)
     started = []
-    monkeypatch.setattr(model_catalog, "_start_refresher", started.append)
+    monkeypatch.setattr(model_catalog, "_start_refresher", lambda _module, age_max: started.append(age_max))
     first_touch, proceed = Event(), Event()
     touch = Path.touch
 
@@ -322,7 +322,7 @@ def test_ensure_fresh_catalog_keeps_recent_custom_db_without_refresh(monkeypatch
     monkeypatch.delenv("MODELDOTDEV_DATABASE_PATH", raising=False)
     monkeypatch.setattr(paths, "model_catalog_db_path", lambda: custom)
     monkeypatch.setattr(paths, "model_catalog_status_path", lambda: status_path)
-    monkeypatch.setattr(model_catalog, "_start_refresher", lambda _age_max: pytest.fail("should not refresh"))
+    monkeypatch.setattr(model_catalog, "_start_refresher", lambda *_: pytest.fail("should not refresh"))
 
     status = model_metadata.ensure_fresh_catalog()
 
@@ -446,22 +446,36 @@ def test_a_pinned_latest_id_takes_its_own_catalog_row(monkeypatch):
     assert "openai:gpt-5.2-chat-latest" in seen
 
 
-def test_registered_setting_can_disable_catalog_refresh(monkeypatch):
-    from contextvars import ContextVar
-
-    monkeypatch.setattr(model_metadata, "_policy_settings", ContextVar("test_metadata_policy", default=None), raising=False)
-    model_metadata.bind_settings({"MODEL_CATALOG_AUTO_REFRESH": False})
-    current = model_catalog.current_catalog_status()
-    calls = []
+def test_a_command_that_loads_no_config_leaves_a_stale_catalog_alone_with_auto_refresh_off(monkeypatch, tmp_path):
+    """`js providers` reads the catalog without `config.from_env`."""
+    settings_file = paths.global_settings_file()
+    settings_file.parent.mkdir(parents=True, exist_ok=True)
+    settings_file.write_text('{"MODEL_CATALOG_AUTO_REFRESH": false}', encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    started = []
     monkeypatch.setattr(model_catalog, "catalog_is_stale", lambda *_: True)
+    monkeypatch.setattr(model_catalog, "refresh_in_background", lambda *args, **_: started.append(args))
+    model_metadata.ensure_fresh_catalog()
+    assert started == []
 
-    def refresh(**kwargs):
-        calls.append(kwargs)
-        return current
 
-    monkeypatch.setattr(model_metadata, "refresh_catalog", refresh)
-    assert model_metadata.ensure_fresh_catalog() == current
-    assert calls == []
+def test_a_provider_in_the_settings_is_checked_in_one_reading_of_them(monkeypatch, tmp_path):
+    """The check opens the catalog, which asks for settings: `--extra PROVIDER=nope` read them for ever."""
+    settings_file = paths.global_settings_file()
+    settings_file.parent.mkdir(parents=True, exist_ok=True)
+    settings_file.write_text('{"PROVIDER": "moonshotai"}', encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(providers, "_dynamic", None)
+    reads, run_settings = [], config.run_settings
+
+    def counted(**kwargs):
+        reads.append(1)
+        assert len(reads) < 4  # the catalog's reader swallows this, which ends the loop
+        return run_settings(**kwargs)
+
+    monkeypatch.setattr(config, "run_settings", counted)
+    assert settings.live_value("PROVIDER") == "moonshotai"
+    assert reads == [1]
 
 
 def test_the_catalog_check_is_reused_until_its_files_change(monkeypatch, tmp_path: Path):

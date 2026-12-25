@@ -30,7 +30,7 @@ How the table is wired:
   `toolkit.core.ToolContext`. Each field defaults to `row.default()`, the
   `defaults/settings.json` value run through the reader.
 - **Readers.** `integer`, `at_least_one`, `optional_integer`, `flag`
-  (bool only), `text`, `optional_text`, `choice(*allowed)`, `names` (tuple
+  (bool only), `text`, `optional_text`, `choice(key)`, `names` (tuple
   of stripped strings), `paths`, `variable_map`, `header_lines`, `entries`.
   A reader returns `INVALID` for a value it cannot use. `_in_range` also
   enforces the int range rules that `set` enforces.
@@ -287,8 +287,8 @@ calls `loop_controller.run(argv, limit, ...)` instead of running.
     retries with backoff `min(2**(failures-1), LOOP_BACKOFF_MAX)` up to
     `LOOP_FAILURES_MAX` in a row.
   - attempts are capped at `N × LOOP_ATTEMPTS_MULTIPLIER`
-- ^C in the controller stops the child's process group and the groups it
-  detached (SIGINT, SIGTERM, then SIGKILL) and exits 130.
+- ^C, SIGTERM or SIGHUP in the controller stops the child's process group and
+  the groups it detached (SIGINT, SIGTERM, then SIGKILL) and exits 130.
 
 Tests: `tests/test_loop_controller.py`, `tests/test_loop_events.py`,
 `tests/test_loop_signal_status.py`.

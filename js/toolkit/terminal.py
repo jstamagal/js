@@ -242,6 +242,10 @@ def _left(session: str, context: ToolContext) -> str:
     return f'{came}[{session}] the wait ended early and the program goes on; action="look" shows its screen'
 
 
+def _file_name(session: str) -> str:
+    return re.sub(r"[^a-zA-Z0-9_.-]+", "-", session).strip("-") or "main"
+
+
 def _start(context: ToolContext, sessions: dict[str, _Session], session: str, command: str,
            cwd: str, width: int, height: int, until: dict | None, wait: int) -> str:
     engine = engine_path()
@@ -265,8 +269,7 @@ def _start(context: ToolContext, sessions: dict[str, _Session], session: str, co
                      tty=True)
     recordings = paths.terminal_snapshots_dir(context.chat_dir)
     recordings.mkdir(parents=True, exist_ok=True)
-    safe_session = re.sub(r"[^a-zA-Z0-9_.-]+", "-", session).strip("-") or "main"
-    record = Path(tempfile.mkdtemp(prefix=f"{safe_session}-", dir=recordings))
+    record = Path(tempfile.mkdtemp(prefix=f"{_file_name(session)}-", dir=recordings))
     try:
         with (record / "engine.log").open("wb") as log:
             # Its own session: ^C at js's terminal is not for the engine.
@@ -429,16 +432,17 @@ def terminal_snapshot(
     snapshot_n = state.snapshot_n + 1
     if raw_output_path:
         target = context.resolve_path(raw_output_path, write=True)
+        # The engine writes by name, outside the jail: there only where no jailed program can put a link.
+        drawn = target if jail.active() is None else jail.scratch_dir() / f"{id(state)}.png"
     else:
-        safe_session = re.sub(r"[^a-zA-Z0-9_.-]+", "-", session).strip("-") or "main"
         snapshots = jail.shown_dir(paths.terminal_snapshots_dir(context.chat_dir), context.chat_dir)
-        target = snapshots / f"{safe_session}-{snapshot_n:02d}.png"
+        drawn = target = snapshots / f"{_file_name(session)}-{snapshot_n:02d}.png"
     try:
         context.changed(target)
         target.parent.mkdir(parents=True, exist_ok=True)
         if wait:
             state.ask({"wait": {"timeout_ms": wait, "view": "none"}}, wait / 1000, context)
-        reply = state.ask({"screenshot": {"path": str(target)}}, 0, context)
+        reply = state.ask({"screenshot": {"path": str(drawn)}}, 0, context)
     except EngineError as exc:
         context.terminal_sessions.pop(session, None)
         state.kill()
@@ -448,6 +452,13 @@ def terminal_snapshot(
     if not reply.get("ok"):
         return f"ERROR: could not render terminal snapshot: {reply.get('text', '')}"
     state.snapshot_n = snapshot_n
+    if drawn != target:
+        png = drawn.read_bytes()
+        drawn.unlink()
+        try:
+            target.write_bytes(png)
+        except OSError as exc:
+            return f"ERROR: could not write terminal snapshot: {exc}"
     return fs.fs_read(file_path=str(target), context=context)
 
 

@@ -211,8 +211,7 @@ def _turns(args: argparse.Namespace, settled: run_assembly.SettledRun, traced: b
                                 trace, text)[0]
             sections.append(section)
             word = agent_messages.control_word(exchange.user, text, prompt)
-            if word is not None:
-                section.sent = False
+            section.sent = word is None
             if word == agent_messages.PASS:
                 section.note = msgs.EXPAND_TURN_PASS.text()
                 continue

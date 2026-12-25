@@ -42,6 +42,9 @@ class _Recorder:
         self.events.append((event, payload))
         return SimpleNamespace(results=[], hooks=[])
 
+    async def emit_waiting(self, event, **payload):
+        return self.emit(event, **payload)
+
 
 def test_reused_context_clears_subagent_hooks_when_turn_has_none(tmp_path, monkeypatch):
     context = ToolContext(cwd=tmp_path)

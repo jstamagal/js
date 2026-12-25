@@ -14,12 +14,11 @@ import ipaddress
 import json
 import re
 import time
-from contextvars import ContextVar
 from dataclasses import dataclass
 from functools import lru_cache, wraps
 from threading import RLock
 from typing import Any
-from urllib.parse import quote, urlsplit, urlunsplit
+from urllib.parse import quote, urlsplit
 
 import httpx2
 import modelsdotdev
@@ -34,18 +33,6 @@ from . import (
     settings as _settings,
 )
 from .model_catalog import CatalogStatus, ModelRow
-
-_policy_settings: ContextVar[dict | None] = ContextVar("js_metadata_settings", default=None)
-
-
-def bind_settings(settings: dict | None) -> None:
-    """Use this invocation or turn's live store for metadata policy."""
-    _policy_settings.set(settings)
-    _settings.bind_live_settings(settings)
-
-
-def _policy(key: str):
-    return _settings.knob(_policy_settings.get(), key)
 
 # A local server that has not answered in this many seconds is not up.
 _LOCAL_PROBE_MAX_S = 3.0
@@ -188,15 +175,15 @@ def _served_context_window(payload: Any) -> int | None:
 
 
 def _join_url(base_url: str, suffix: str) -> str:
-    return f"{base_url.rstrip('/')}/{suffix.lstrip('/')}"
+    """``suffix`` under ``base_url``, whose query stays at the end, as in the chat's own requests."""
+    base, _mark, query = base_url.partition("?")
+    url = f"{base.rstrip('/')}/{suffix.lstrip('/')}"
+    return f"{url}{'&' if '?' in url else '?'}{query}" if query else url
 
 
 def _server_root_url(base_url: str) -> str:
-    split = urlsplit(base_url.rstrip("/"))
-    path = split.path.rstrip("/")
-    if path.endswith("/v1"):
-        path = path[:-3].rstrip("/")
-    return urlunsplit((split.scheme, split.netloc, path, "", ""))
+    base, mark, query = base_url.partition("?")
+    return base.rstrip("/").removesuffix("/v1").rstrip("/") + mark + query
 
 
 def _request_json(method: str, url: str, *, json_body: dict[str, Any] | None = None) -> Any:
@@ -282,15 +269,10 @@ def _listed_entry(payload: Any, model_id: str) -> dict | None:
     return entries[0] if len(entries) == 1 else None
 
 
-def _models_payload_for_model(payload: Any, model_id: str) -> Any:
-    if _listing_entries(payload) is None:
-        return payload
-    return _listed_entry(payload, model_id)
-
-
 def _probe_openai_context_window(base_url: str, model_id: str) -> int | None:
     payload = _served_json("GET", _join_url(base_url, "models"))
-    parsed = _served_context_window(_models_payload_for_model(payload, model_id))
+    listed = payload if _listing_entries(payload) is None else _listed_entry(payload, model_id)
+    parsed = _served_context_window(listed)
     if parsed is not None:
         return parsed
 
@@ -328,7 +310,7 @@ def probe_local_context_window(
     An explicit ``provider_id`` is the route's provider and wins over a
     provider-like prefix in the model name: ``Alibaba/Qwen3.8-27B`` behind a
     local openai-compatible server is probed at that server, not at Alibaba."""
-    if not _policy("MODEL_CONTEXT_PROBE"):
+    if not _settings.live_value("MODEL_CONTEXT_PROBE"):
         return None
     target = _probe_target(model_id, provider_id, base_url)
     if target is None:
@@ -441,7 +423,7 @@ def _reported_image(payload: Any) -> bool | None:
     return None
 
 
-_WEIGHTS_FILE = re.compile(r"\.(gguf|rad|safetensors|bin|pt|pth|onnx)$", re.IGNORECASE)
+_WEIGHTS_FILE = r"(?i)\.(gguf|rad|safetensors|bin|pt|pth|onnx)$"
 _SNAPSHOT = re.compile(r"[0-9a-f]{40}")
 
 
@@ -457,8 +439,8 @@ def _loaded_names(value: Any) -> list[str]:
         return []
     parts = [part for part in re.split(r"[\\/]+", value.strip()) if part]
     names = []
-    if parts and _WEIGHTS_FILE.search(parts[-1]):
-        names.append(_WEIGHTS_FILE.sub("", parts.pop()))
+    if parts and re.search(_WEIGHTS_FILE, parts[-1]):
+        names.append(re.sub(_WEIGHTS_FILE, "", parts.pop()))
     cached = [part.split("--", 2)[-1] for part in parts if part.startswith("models--")]
     names += cached
     if parts and not cached and not _SNAPSHOT.fullmatch(parts[-1]):
@@ -568,7 +550,7 @@ def ensure_fresh_catalog() -> CatalogStatus | None:
     with _catalog_lock:
         path = paths.model_catalog_db_path()
         db = (path, paths.file_stamp(path))
-        auto, age_max = _policy("MODEL_CATALOG_AUTO_REFRESH"), float(_policy("MODEL_CATALOG_AGE_MAX"))
+        auto, age_max = _settings.live_value("MODEL_CATALOG_AUTO_REFRESH"), float(_settings.live_value("MODEL_CATALOG_AGE_MAX"))
         key = (db, paths.file_stamp(paths.model_catalog_status_path()), auto, age_max)
         checked = _checked.get(key)
         if checked is not None and time.monotonic() - checked[0] < CATALOG_CHECK_S:
@@ -593,14 +575,8 @@ def run_refresh_model_catalog(args: argparse.Namespace) -> int | None:
     the mode beside it run."""
     if not force_refresh_model_catalog():
         return 1
-    if (
-        args.prompt is None
-        and not args.commit
-        and args.compact is None
-        and args.bench is None
-    ):
-        return 0
-    return None
+    alone = args.prompt is None and not args.commit and args.compact is None and args.bench is None
+    return 0 if alone else None
 
 
 def force_refresh_model_catalog() -> bool:
@@ -650,13 +626,8 @@ def lookup_limits(model_id: str, provider_id: str | None = None) -> ModelLimits 
         model = modelsdotdev.get_model_by_id(f"{candidate}:{model_id}")
         if model is not None:
             limits = getattr(model, "limits", None)
-            return ModelLimits(
-                provider_id=model.provider_id,
-                model_id=model.id,
-                context_window=None if limits is None else limits.context,
-                max_output_tokens=None if limits is None else limits.output,
-                max_input_tokens=None if limits is None else limits.input,
-            )
+            return ModelLimits(model.provider_id, model.id,
+                               *(getattr(limits, name, None) for name in ("context", "output", "input")))
 
     row = model_matching.match_routed(model_id, _rows_for(model_id))
     if row is None:
@@ -747,13 +718,9 @@ def model_prices(model_id: str, provider_id: str | None = None) -> tuple[Any, ..
 
 def own_hardware(provider_id: str | None) -> bool:
     """Whether ``provider_id`` is the user's own hardware, priced at $0."""
-    if not provider_id:
-        return False
-    normalized = providers.normalize_provider_id(provider_id) or provider_id
-    if normalized in OWN_HARDWARE_PROVIDERS:
-        return True
-    provider = providers.get_provider(normalized)
-    return provider is not None and provider.local
+    name = providers.normalize_provider_id(provider_id)
+    provider = providers.get_provider(name)
+    return name in OWN_HARDWARE_PROVIDERS or (provider is not None and provider.local)
 
 
 def _routes(model_id: str, provider_id: str | None) -> tuple[str, ...]:

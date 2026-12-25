@@ -42,7 +42,7 @@ import weakref
 from collections.abc import Callable, Coroutine
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from operator import add, itemgetter
+from operator import itemgetter
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
 
@@ -60,7 +60,7 @@ from .. import (
     swarm,
     usage,
 )
-from ..text_bytes import byte_size, cap_text
+from ..text_bytes import byte_size, cap_text, elide, elide_words
 from . import subagent_budget, subagent_gate
 
 if TYPE_CHECKING:
@@ -74,8 +74,7 @@ POLL_TEXT_CHARS = 600
 
 
 def _one_line(text: str, width: int) -> str:
-    flat = " ".join(str(text).split())
-    return flat if len(flat) <= width else flat[: width - 1] + "…"
+    return elide(" ".join(str(text).split()), width)
 
 
 # The most columns a subagent's label takes on its lines.
@@ -88,13 +87,7 @@ def task_label(text: str) -> str:
     ellipsis."""
     lines = (" ".join(line.split()) for line in control_sequences.clean(str(text)).splitlines())
     line = next((line for line in lines if line), "")
-    if len(line) <= LABEL_COLUMNS:
-        return line
-    cut = line[:LABEL_COLUMNS - 1]
-    if " " in cut and line[LABEL_COLUMNS - 1] != " ":
-        cut = cut.rsplit(" ", 1)[0]
-    return cut.rstrip(" ,.;:-") + "…"
-
+    return elide_words(line, LABEL_COLUMNS)
 
 
 def agent_name(handle: str, path: str, agent: str = "") -> str:
@@ -124,15 +117,24 @@ class Usage(NamedTuple):
         return self.calls > self.unpriced_calls
 
     def plus(self, other: Usage) -> Usage:
-        return Usage(*map(add, self, other))
+        return Usage(self[0] + other[0], self[1] + other[1], self[2] + other[2], self[3] + other[3], self[4] + other[4])
 
     def minus(self, other: Usage) -> Usage:
-        return Usage(*(max(0, mine - its) for mine, its in zip(self, other)))
+        return Usage(max(0, self[0] - other[0]), max(0, self[1] - other[1]), max(0, self[2] - other[2]),
+                     max(0, self[3] - other[3]), max(0, self[4] - other[4]))
 
 
 def _usage_of(tally: Any) -> Usage:
     return Usage(int(tally.calls), int(tally.input_tokens), int(tally.output_tokens),
                  float(tally.cost), int(tally.unpriced_calls))
+
+
+def total_usage(jobs: list[TaskJob]) -> Usage:
+    total = Usage()
+    for job in list(jobs):
+        for worker in list(job.workers):
+            total = total.plus(worker.usage())
+    return total
 
 
 @dataclass(frozen=True)
@@ -197,6 +199,7 @@ class Worker:
         # Set by the subagent's turn once it has them.
         self.session_file: Path | None = None
         self.messages: list[dict] | None = None
+        self.system = ""
         # Its seat on the bus (`js.board`): what is sent to it lands in its
         # inbox there, read at its next tool boundary, or as a turn of its own
         # when it makes no more tool calls. Given when its job opens.
@@ -269,20 +272,10 @@ class Worker:
 
     def descendants(self) -> list[Worker]:
         """Every worker beneath this one, depth first, in start order."""
-        found: list[Worker] = []
-        for job in list(self.children):
-            for worker in list(job.workers):
-                found.append(worker)
-                found.extend(worker.descendants())
-        return found
+        return [worker for job in list(self.children) for worker in job.nodes()]
 
     def descendant_jobs(self) -> list[TaskJob]:
-        found: list[TaskJob] = []
-        for job in list(self.children):
-            found.append(job)
-            for worker in list(job.workers):
-                found.extend(worker.descendant_jobs())
-        return found
+        return [each for job in list(self.children) for each in job.subtree_jobs()]
 
     # -- what it is told -------------------------------------------------------
 
@@ -343,26 +336,19 @@ class Worker:
         self._usage_base = _usage_of(live)
         self._usage_live = live
 
-    def _below_usage(self) -> Usage:
-        below = Usage()
-        for job in list(self.children):
-            for child in list(job.workers):
-                below = below.plus(child.usage())
-        return below
-
     def own_usage(self) -> Usage:
         """This worker's own model calls, excluding its subagents."""
         return self.usage_breakdown()[0]
 
     def usage_breakdown(self) -> tuple[Usage, Usage]:
         """Own and subtree usage from one walk of the descendants."""
-        below = self._below_usage()
+        below = total_usage(self.children) if self.children else Usage()
         # _finish publishes the final value before clearing the live tally.
         live = self._usage_live
         own = self._usage_final
         if own is None:
             own = Usage() if live is None else _usage_of(live).minus(self._usage_base).minus(below)
-        return own, own.plus(below)
+        return own, own.plus(below) if self.children else own
 
     def usage(self) -> Usage:
         """What it and every subagent beneath it used, those still running included."""
@@ -512,14 +498,16 @@ class TaskJob:
         found: list[Worker] = []
         for worker in list(self.workers):
             found.append(worker)
-            found.extend(worker.descendants())
+            for job in list(worker.children):
+                found += job.nodes()
         return found
 
     def subtree_jobs(self) -> list[TaskJob]:
         """This job and every job beneath it."""
         found = [self]
         for worker in list(self.workers):
-            found.extend(worker.descendant_jobs())
+            for job in list(worker.children):
+                found += job.subtree_jobs()
         return found
 
     def tree_running(self) -> bool:
@@ -734,8 +722,7 @@ def open_job(context: ToolContext, indexed_items: list[tuple[int, Any]], *, agen
     # Each sits on the bus from the start, beside the agent that
     # started it, so a message reaches it even while it is queued.
     up = board.seat_of(context)
-    live = _settings.live_bool_setting(
-        getattr(context.config, "settings", None) or {}, ("SUBAGENT_BOARD_LIVE",), False)
+    live = _settings.knob(getattr(context.config, "settings", None), "SUBAGENT_BOARD_LIVE")
     for worker in job.workers:
         worker.seat = board.join(up, worker.handle, live=live)
     if parent is None:

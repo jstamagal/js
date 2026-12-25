@@ -3,7 +3,7 @@
 Four answers say which wire a route speaks: ``wire_name``, the `-u` wire name
 the CLI and the trace banner show (`routing.resolve_wire(...).name`),
 `model_client.resolve_model` (the SDK provider and protocol a request is sent
-with), ``route``, what `build_request_params` and `_stream_with_model` gate
+with), ``route``, what `build_request_params` and `stream_model_async` gate
 on, and `history_record.history_to_ai_messages` (whether a replayed reply
 keeps its reasoning). `fixtures/provider_routes.json` pins their answers for every
 registered provider and for the routes no provider registers.
@@ -23,7 +23,7 @@ from pathlib import Path
 import ai.types.messages
 import pytest
 
-from js import history_record, logins, model_client, providers, routing
+from js import chat_completions, history_record, logins, model_client, providers, routing
 
 SNAPSHOT = Path(__file__).parent / "fixtures" / "provider_routes.json"
 BASE = "https://endpoint.example/v1"
@@ -86,7 +86,7 @@ def _wire_name(provider_id: str | None) -> str:
 
 def _resolved(provider_id: str | None, base_url: str | None, model_id: str) -> dict | str:
     """The SDK provider id `resolve_model` asks the SDK for and the protocol
-    it hands it, or the error it raises."""
+    it hands it, or js's own chat-completions provider, or the error it raises."""
     asked: list[str] = []
     get_provider = model_client.ai.get_provider
 
@@ -102,6 +102,9 @@ def _resolved(provider_id: str | None, base_url: str | None, model_id: str) -> d
         return f"error: {type(exc).__name__}"
     finally:
         model_client.ai.get_provider = get_provider
+    if isinstance(model.provider, chat_completions.ChatProvider):
+        return {"sdk": "openai", "protocol": "ChatProvider", "reasoning_content": model.provider.reasoning_content,
+                "reasoning_blocks": model.provider.reasoning_blocks}
     protocol = model.provider.protocol_override
     out: dict = {"sdk": asked[-1], "protocol": type(protocol).__name__ if protocol is not None else None}
     for flag in ("reasoning_blocks", "explicit_prompt_cache"):
@@ -138,7 +141,7 @@ def _observe(provider_id: str | None, base_url: str | None, model_id: str) -> di
 def _kinds(observed: dict) -> dict[str, str]:
     """Each derivation's answer as a wire kind. The decoder only tells chat
     completions from the rest; the send-time reasoning strip in
-    `_stream_with_model` reads chat completions off the route."""
+    `stream_model_async` reads chat completions off the route."""
     wire = observed["wire_name"]
     kinds = {"wire_name": {"openai": "chat"}.get(wire, wire)}
     resolved = observed["resolve_model"]
@@ -146,8 +149,7 @@ def _kinds(observed: dict) -> dict[str, str]:
         kinds["resolve_model"] = {
             "AnthropicThinkingProtocol": "anthropic",
             "ResponsesProtocol": "responses",
-            "ReasoningContentProtocol": "chat",
-            "ChatCompletionsProtocol": "chat",
+            "ChatProvider": "chat",
         }.get(resolved["protocol"], resolved["sdk"])
     route = observed["route"]
     kinds["route"] = ("anthropic" if route["anthropic_wire"]

@@ -9,6 +9,7 @@ import contextvars
 import copy
 import inspect
 import io
+import itertools
 import re
 import textwrap
 from collections.abc import Coroutine, Iterator
@@ -77,15 +78,9 @@ def _cmd_load(arg: str, state: ReplState, cfg: Config) -> Outcome:
     error stops the file and names the line."""
     stack = state.load_stack
     base = stack[-1].parent if stack else Path(getattr(cfg, "project_dir", None) or Path.cwd())
-    path, error = setcmd.load_path(arg, base)
+    path, error = setcmd.load_path(arg, base, stack)
     if error:
         return error
-    if len(stack) >= setcmd.MAX_LOAD_DEPTH:
-        return msgs.LOAD_TOO_DEEP.said(max=setcmd.MAX_LOAD_DEPTH)
-    if path in stack:
-        return msgs.LOAD_CYCLE.said(path=path)
-    if not path.is_file():
-        return msgs.LOAD_NOT_FOUND.said(path=path)
     try:
         lines = path.read_text(encoding="utf-8-sig").splitlines()
     except (OSError, UnicodeError) as e:
@@ -223,9 +218,7 @@ def _cmd_help(arg: str, state: ReplState, cfg: Config) -> Outcome:
         for usage, doc in rows:
             usages = text_layout.wrap_words(usage, width).splitlines()
             docs = text_layout.wrap_words(msgs.words_of(doc), columns - width - 4).splitlines()
-            for index in range(max(len(usages), len(docs))):
-                label = usages[index] if index < len(usages) else ""
-                text = docs[index] if index < len(docs) else ""
+            for label, text in itertools.zip_longest(usages, docs, fillvalue=""):
                 msgs.say(msgs.HELP_ROW, usage=label + " " * (width + 1 - text_layout.cells(label)), doc=text)
     return None
 

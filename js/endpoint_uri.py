@@ -89,12 +89,10 @@ class EndpointSpec:
 def shown(text: str) -> str:
     """``text`` for an error message: the part after the last colon before the
     last ``@`` reads ``***``, so a key never reaches the terminal."""
-    head, sep, rest = text.partition("://")
-    at = rest.rfind("@")
-    if not sep or at < 0 or ":" not in rest[:at]:
-        return text
-    model, _, _key = rest[:at].rpartition(":")
-    return f"{head}://{model}:***{rest[at:]}"
+    head, _, rest = text.partition("://")
+    userinfo, _, host = rest.rpartition("@")
+    model, colon, _ = userinfo.rpartition(":")
+    return f"{head}://{model}:***@{host}" if colon else text
 
 
 def split(text: str) -> EndpointURL:
@@ -104,7 +102,7 @@ def split(text: str) -> EndpointURL:
     if not text:
         raise EndpointSpecError(msgs.ENDPOINT_EMPTY.format())
     scheme, sep, rest = text.partition("://")
-    userinfo = rest.rsplit("@", 1)[0] if "@" in rest else ""
+    userinfo, named, host = rest.rpartition("@")
     if "[" in scheme or "[" in userinfo:
         raise EndpointSpecError(msgs.ENDPOINT_BRACKET.format(spec=spec))
     if not sep:
@@ -120,20 +118,19 @@ def split(text: str) -> EndpointURL:
         raise EndpointSpecError(msgs.ENDPOINT_UNKNOWN_SCHEME.format(scheme=scheme, spec=spec))
 
     model = api_key = None
-    at = rest.rfind("@")
-    if at >= 0:
-        userinfo, rest = rest[:at], rest[at + 1:]
-        model = userinfo
-        head, colon, tail = userinfo.rpartition(":")
+    if named:
+        model, colon, tail = userinfo.rpartition(":")
         if colon and not tail:
             raise EndpointSpecError(msgs.ENDPOINT_EMPTY_AFTER_COLON.format(spec=spec))
         if colon and (re.fullmatch(_UUID, tail) or secret_patterns.is_secret(tail)):
-            model, api_key = head, tail
+            api_key = tail
+        else:
+            model = userinfo
         if not model:
             raise EndpointSpecError(msgs.ENDPOINT_NO_MODEL_BEFORE_AT.format(spec=spec))
-    if not rest or rest.startswith("/"):
+    if not host or host.startswith("/"):
         raise EndpointSpecError(msgs.ENDPOINT_NO_HOST.format(spec=spec))
-    base_url = f"{scheme}://{rest}"
+    base_url = f"{scheme}://{host}"
     try:
         _ = urlsplit(base_url).port
     except ValueError as exc:
@@ -148,10 +145,8 @@ def is_endpoint_form(text: str) -> bool:
 
 
 def _env(env: Mapping[str, str], key: str) -> str | None:
-    for name in _settings.env_names_for(_settings.SPEC_BY_KEY[key]):
-        if env.get(name):
-            return env[name]
-    return None
+    names = _settings.env_names_for(_settings.SPEC_BY_KEY[key])
+    return next((env[name] for name in names if env.get(name)), None)
 
 
 def _general_key(settings: dict | None) -> str:
@@ -199,7 +194,7 @@ def from_env(env: Mapping[str, str], *, settings: dict | None = None) -> Endpoin
     return EndpointSpec(model=model, api_key=api_key, base_url=url.base_url, provider_id=provider)
 
 
-_URL = re.compile(r"[a-z][a-z0-9+.-]*://[^\s<>\"\\]+", re.IGNORECASE)
+_URL = r"(?i)[a-z][a-z0-9+.-]*://[^\s<>\"\\]+"
 _SENSITIVE_QUERY = frozenset({
     "key", "apikey", "xapikey", "xgoogapikey", "token", "accesstoken", "refreshtoken",
     "password", "passwd", "secret", "clientsecret", "auth", "authorization", "signature", "sig",
@@ -224,4 +219,4 @@ def _masked_url(match: re.Match[str]) -> str:
 
 def mask_credentials(text: str) -> str:
     """``text`` with the logins and keys of the URLs in it masked."""
-    return _URL.sub(_masked_url, text) if "://" in text else text
+    return re.sub(_URL, _masked_url, text) if "://" in text else text

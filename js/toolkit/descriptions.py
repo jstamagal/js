@@ -104,6 +104,14 @@ def reset_cache() -> None:
     _GENERATION += 1
 
 
+def stamps() -> dict[Path, tuple[int, int] | None]:
+    """Each description file found from here, as it is on the disk now
+    (`paths.file_stamp`)."""
+    here = (str(paths.defaults_dir()), str(paths.home()), os.getcwd())
+    return {path: paths.file_stamp(path) for (_name, *found_from), path in list(_PATHS.items())
+            if tuple(found_from) == here}
+
+
 def generation() -> int:
     """Changes each time the descriptions read are dropped (`reset_cache`)."""
     return _GENERATION
@@ -161,12 +169,10 @@ def _parameter_sections(path: Path, stamp: tuple[int, int] | None) -> dict[str, 
     text = _read_description(path)
     if not text.strip():
         return None
-    _, _, parameters = text.partition(_PARAMETERS)
-    headings = list(_PARAMETER_HEADING.finditer(parameters))
+    parts = _PARAMETER_HEADING.split(text.partition(_PARAMETERS)[2])
     sections: dict[str, str] = {}
-    for index, heading in enumerate(headings):
-        end = headings[index + 1].start() if index + 1 < len(headings) else len(parameters)
-        sections.setdefault(heading[1], parameters[heading.end():end].strip())
+    for name, body in zip(parts[1::2], parts[2::2]):
+        sections.setdefault(name, body.strip())
     return sections
 
 

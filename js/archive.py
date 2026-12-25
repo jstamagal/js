@@ -48,7 +48,10 @@ _XZ_PRESET = 6
 _GZIP_LEVEL = 6
 # Compression format name -> the suffix its archive files carry.
 FORMATS = {"xz": ".xz", "gz": ".gz"}
-_OPEN = {".xz": lzma.open, ".gz": gzip.open}
+
+
+def _opener(archived: Path):
+    return lzma.open if archived.suffix == ".xz" else gzip.open
 
 
 def compressor(fmt: str):
@@ -62,11 +65,9 @@ def compressor(fmt: str):
 def archive_base(live: Path) -> Path | None:
     """Where `live`'s archive goes, without the compression suffix, or None
     when `live` is outside the session and log trees."""
-    try:
-        relative = Path(os.path.abspath(live)).relative_to(paths.var_dir())
-    except ValueError:
-        return None
-    if not relative.parts or relative.parts[0] not in (paths.sessions_root().name, paths.logs_root().name):
+    path, var = os.path.abspath(live), f"{paths.var_dir()}/"
+    relative = path.removeprefix(var)
+    if relative == path or relative.partition("/")[0] not in (paths.sessions_root().name, paths.logs_root().name):
         return None
     return paths.archive_root() / relative
 
@@ -124,30 +125,21 @@ def open_read(live: Path, *, binary: bool = False, shared_lock: bool = False) ->
     if found is None:
         raise FileNotFoundError(2, "No such file", str(live))
     is_live = found == Path(live)
-    opener = open if is_live else _OPEN[found.suffix]
+    opener = open if is_live else _opener(found)
     with opener(found, "rb") if binary else opener(found, "rt", encoding="utf-8", errors="replace") as stream:
         if shared_lock and is_live:
             fcntl.flock(stream.fileno(), fcntl.LOCK_SH)
         yield stream
 
 
-def archived_under(live_root: Path, pattern: str = "*") -> set[Path]:
-    """The live paths of the archived files under `live_root` matching the
-    glob `pattern`, rglob'd, whether or not a live file is there too. Hidden
-    names are left out."""
+def archived_under(live_root: Path) -> set[Path]:
+    """The live paths of the archived files anywhere under `live_root`,
+    whether or not a live file is there too. Hidden names are left out."""
     base = archive_base(live_root)
     if base is None:
         return set()
-    return {Path(live_root, archived.relative_to(base).with_suffix("")) for archived in base.rglob(f"{pattern}.*")
-            if archived.suffix in _OPEN and not archived.name.startswith(".") and archived.is_file()}
-
-
-def files_under(live_root: Path, pattern: str) -> list[Path]:
-    """The live paths of every file under `live_root` matching the glob
-    `pattern`, rglob'd, live or rotated, each once, sorted. Hidden names are
-    left out."""
-    return sorted(archived_under(live_root, pattern).union(
-        path for path in Path(live_root).rglob(pattern) if not path.name.startswith(".") and path.is_file()))
+    return {Path(live_root, archived.relative_to(base).with_suffix("")) for archived in base.rglob("*.*")
+            if archived.suffix in FORMATS.values() and not archived.name.startswith(".") and archived.is_file()}
 
 
 # --- moving bytes ------------------------------------------------------------
@@ -179,7 +171,7 @@ def _bytes_held(archived: Path, live: Path) -> int | None:
     None when they are not, or cannot be read."""
     size = 0
     try:
-        with _OPEN[archived.suffix](archived, "rb") as packed, open(live, "rb") as plain:
+        with _opener(archived)(archived, "rb") as packed, open(live, "rb") as plain:
             while chunk := packed.read(_CHUNK):
                 if plain.read(len(chunk)) != chunk:
                     return None
@@ -306,7 +298,7 @@ def restore(live: Path) -> bool:
         _make_dirs(live.parent)
         staging = live.with_name(f".{live.name}.{secrets.token_hex(4)}.tmp")
         try:
-            with _OPEN[archived.suffix](archived, "rb") as packed, open(staging, "wb") as out:
+            with _opener(archived)(archived, "rb") as packed, open(staging, "wb") as out:
                 try:
                     shutil.copyfileobj(packed, out, _CHUNK)
                 except (EOFError, lzma.LZMAError, zlib.error) as exc:

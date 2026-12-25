@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import threading
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Coroutine, Iterable
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from typing import Any
@@ -110,6 +110,10 @@ class HandlerCall:
     emission: EventEmission
     refusal: str | None = None
     arguments: str | None = None
+    # Whether what raised the event awaits it (`EventHooks.emit_waiting`): the
+    # handler may then leave its slow part here, which gives its error.
+    awaited: bool = False
+    slow: Coroutine[Any, Any, str | None] | None = None
 
 
 _CURRENT_CALL: ContextVar[HandlerCall | None] = ContextVar("js_event_handler_call", default=None)
@@ -123,9 +127,8 @@ def current_call() -> HandlerCall | None:
 def refusal_of(emission: object) -> str | None:
     """The first refusal a handler of ``emission`` recorded; None when none did."""
     for result in getattr(emission, "results", ()) or ():
-        refusal = getattr(result, "refusal", None)
-        if refusal:
-            return refusal
+        if result.refusal:
+            return result.refusal
     return None
 
 
@@ -133,12 +136,10 @@ def arguments_of(emission: object) -> str | None:
     """The arguments a handler of ``emission`` rewrote the call to, as JSON
     text; None when no handler rewrote them. Handlers run in order and each
     reads the arguments the one before it left, so the last rewrite wins."""
-    rewritten = None
-    for result in getattr(emission, "results", ()) or ():
-        arguments = getattr(result, "arguments", None)
-        if arguments is not None:
-            rewritten = arguments
-    return rewritten
+    for result in reversed(getattr(emission, "results", ()) or ()):
+        if result.arguments is not None:
+            return result.arguments
+    return None
 
 
 def normalize_event_name(raw: str) -> str | None:
@@ -264,6 +265,17 @@ class EventHooks:
     def emit(self, event: str, **payload) -> EventEmission:
         """Announce ``event`` and run its handlers; one emitted while a
         handler runs reaches the observers alone."""
+        try:
+            self._emit(event, payload, awaited=False).send(None)
+        except StopIteration as done:  # with nothing to await it ends at once
+            return done.value
+        raise RuntimeError(f"the handlers of {event} did not end")
+
+    async def emit_waiting(self, event: str, **payload) -> EventEmission:
+        """`emit`, the event loop free while a handler's command runs."""
+        return await self._emit(event, payload, awaited=True)
+
+    async def _emit(self, event: str, payload: dict, *, awaited: bool) -> EventEmission:
         if event not in self._hooks:
             raise ValueError(msgs.EVENT_HOOK_UNKNOWN_EVENT.format(event=event, known=", ".join(CANONICAL_EVENT_NAMES)))
         for observer in tuple(self._observers):
@@ -275,10 +287,12 @@ class EventHooks:
         if self._dispatcher is None or current_call() is not None:
             return emission
         for hook in emission.hooks:
-            call = HandlerCall(hook=hook, emission=emission)
+            call = HandlerCall(hook=hook, emission=emission, awaited=awaited)
             token = _CURRENT_CALL.set(call)
             try:
                 result = self._dispatcher(hook, emission)
+                if call.slow is not None:
+                    result = replace(result, error=await call.slow)
             except Exception as e:  # noqa: BLE001 - hook failures are data
                 result = EventHandlerResult(hook=hook, error=f"{type(e).__name__}: {e}")
             finally:
@@ -301,6 +315,20 @@ class EventHooks:
         return {event: list(hooks) for event, hooks in self._hooks.items() if hooks}
 
 
+def emit_recorded(hooks: EventHooks, telemetry: Any, event: str, payload: dict) -> EventEmission:
+    """Raise ``event`` to ``hooks``; each handler that failed is noted in ``telemetry``."""
+    return recorded(hooks.emit(event, **payload), telemetry)
+
+
+def recorded(emission: EventEmission, telemetry: Any) -> EventEmission:
+    """``emission``, each handler of it that failed noted in ``telemetry``."""
+    for result in emission.results:
+        if result.error:
+            telemetry.event("event_handler_error", event=emission.event, handler=result.hook.handler,
+                            error=result.error)
+    return emission
+
+
 class RefusableOnly:
     """The part of an `on` table a subagent's turn answers to: the handlers of
     the refusable events, so a tool_call guard vets a subagent's calls as it
@@ -313,6 +341,11 @@ class RefusableOnly:
         if event in REFUSABLE_EVENTS:
             return self._hooks.emit(event, **payload)
         return EventEmission(event=event, payload=dict(payload), hooks=[])
+
+    async def emit_waiting(self, event: str, **payload) -> EventEmission:
+        if event in REFUSABLE_EVENTS:
+            return await self._hooks.emit_waiting(event, **payload)
+        return self.emit(event, **payload)
 
     def keeps_back(self, name: str, among: Iterable[str] = REFUSABLE_EVENTS, *, key: str = "") -> bool:
         return self._hooks.keeps_back(name, among, key=key)
@@ -342,12 +375,6 @@ class Approval:
     _pending: set[asyncio.Task] = field(default_factory=set, init=False, repr=False, compare=False)
     _cancelled: threading.Event = field(default_factory=threading.Event, init=False, repr=False, compare=False)
     _lock: Any = field(default_factory=threading.Lock, init=False, repr=False, compare=False)
-
-    @property
-    def decisions_in_flight(self) -> int:
-        """Decisions this approval is still waiting on."""
-        with self._lock:
-            return len(self._pending)
 
     def cancel(self) -> None:
         """Revoke this turn's pending decisions, including kernel bridge calls."""
@@ -411,4 +438,4 @@ class Approval:
 
 
 def _failed(call: dict, exc: BaseException) -> str:
-    return 'ERROR: {call_get_name} was not run: the approval failed: {type_exc___name}: {msgs_of_error_exc}'.format(call_get_name=call.get('name'), type_exc___name=type(exc).__name__, msgs_of_error_exc=msgs.of_error(exc))
+    return f"ERROR: {call.get('name')} was not run: the approval failed: {type(exc).__name__}: {msgs.of_error(exc)}"

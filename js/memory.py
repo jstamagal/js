@@ -21,13 +21,14 @@ import hashlib
 import json
 import os
 import time
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import IO, Any
 
 from . import (
     endpoint_uri,
     history_record,
+    jail,
     media,
     message_times,
     messages as msgs,
@@ -119,6 +120,36 @@ def _call_id(call: object) -> str | None:
     return cid if isinstance(cid, str) and cid else None
 
 
+def _balanced(messages: list[dict]) -> int:
+    """How many messages at the front `balance_orphaned_tool_calls` leaves as
+    they are, whatever follows them: each call with an id of its own, and its
+    result next in line."""
+    at, end = 0, len(messages)
+    while at < end:
+        message = messages[at]
+        role = message.get("role")
+        if role == "tool":
+            break
+        following = at + 1
+        if role == "assistant" and isinstance(calls := message.get("tool_calls"), list):
+            ids = [_call_id(call) for call in calls]
+            results = messages[following:following + len(ids)]
+            if (None in ids or len(set(ids)) < len(ids)
+                    or [result.get("tool_call_id") for result in results if result.get("role") == "tool"] != ids):
+                break
+            following += len(ids)
+        at = following
+    return at
+
+
+def whole(messages: list[dict], start: int = 0) -> bool:
+    """Whether `balance_orphaned_tool_calls` leaves ``messages`` from ``start``
+    on as they are."""
+    rest = messages[start:]
+    healed = balance_orphaned_tool_calls(rest)
+    return len(healed) == len(rest) and all(a is b for a, b in zip(healed, rest))
+
+
 def balance_orphaned_tool_calls(messages: list[dict]) -> list[dict]:
     """``messages`` with every assistant ``tool_calls`` message followed by exactly one tool
     message per ``tool_call_id`` — a hard requirement of OpenAI-shape providers
@@ -131,6 +162,8 @@ def balance_orphaned_tool_calls(messages: list[dict]) -> list[dict]:
     with no usable id are dropped: a cancelled turn can land the real result
     after the synthetic one, and the SDK refuses to send either shape. Replay
     applies it to what it reads, the REPL to the live history before each turn."""
+    healthy = _balanced(messages)
+    kept, messages = messages[:healthy], messages[healthy:]
     results: dict[str, list[int]] = {}
     for position, message in enumerate(messages):
         if message.get("role") == "tool":
@@ -171,7 +204,7 @@ def balance_orphaned_tool_calls(messages: list[dict]) -> list[dict]:
                     "name": function.get("name", "") if isinstance(function, dict) else "",
                     "content": NOT_RECORDED,
                 })
-    return healed
+    return kept + healed
 
 
 # The key a walk that asks where a message came from tags it under.
@@ -198,7 +231,7 @@ def compaction_summary_message(summary: str) -> dict:
 # The tags js wraps its own text in when it writes a user message: reminders,
 # compaction summaries and the files reattached after a compaction.
 HARNESS_USER_TAGS = ("js-reminder", "compaction-summary", "post-compaction-files")
-_HARNESS_USER_PREFIXES = tuple(f"<{tag}>" for tag in HARNESS_USER_TAGS)
+HARNESS_USER_PREFIXES = tuple(f"<{tag}>" for tag in HARNESS_USER_TAGS)
 
 
 def turn_cut_off(messages: list[dict]) -> bool:
@@ -207,33 +240,13 @@ def turn_cut_off(messages: list[dict]) -> bool:
     Trailing user messages js wrote on its own are passed over. The turn was
     cut off when what is left ends on a user or tool message, or on an
     assistant message that carries tool calls or an `incomplete_reason`."""
-    index = len(messages) - 1
-    while index >= 0:
-        message = messages[index]
-        content = message.get("content")
-        if message.get("role") == "user" and isinstance(content, str) and content.startswith(_HARNESS_USER_PREFIXES):
-            index -= 1
-            continue
-        break
-    if index < 0:
-        return False
-    last = messages[index]
+    last = next((message for message in reversed(messages) if not (
+        message.get("role") == "user" and isinstance(message.get("content"), str)
+        and message["content"].startswith(HARNESS_USER_PREFIXES))), {})
     role = last.get("role")
     if role == "assistant":
         return bool(last.get("tool_calls") or last.get("incomplete_reason"))
     return role in ("user", "tool")
-
-
-def _parse_compaction_marker(marker: str) -> dict | None:
-    if not marker.startswith("compaction:"):
-        return None
-    try:
-        data = json.loads(marker.split(":", 1)[1])
-    except json.JSONDecodeError:
-        return None
-    if not isinstance(data, dict) or not isinstance(data.get("summary"), str):
-        return None
-    return data
 
 
 def behind(memory_file: Path, messages: list[dict]) -> bool:
@@ -252,7 +265,7 @@ def load_replay_messages(memory_file: Path) -> list[dict]:
     """
     memory_file = Path(memory_file)
     key = _file_key(memory_file)
-    if memory_file == Path(os.devnull):
+    if str(memory_file) == os.devnull:
         return _Snapshot([], key, None, [])
     media.adopt(session_store.chat_of(memory_file))
     with session_store.journal(memory_file) as stream:
@@ -262,7 +275,7 @@ def load_replay_messages(memory_file: Path) -> list[dict]:
         revision = _revision(memory_file)
     if skipped := sum(not is_current(record) for record in records):
         output.notice(msgs.SESSION_RECORDS_SKIPPED, path=memory_file,
-                  records=f"{skipped} record{'' if skipped == 1 else 's'}", version=SCHEMA_VERSION)
+                  records=msgs.plural(skipped, "record"), version=SCHEMA_VERSION)
     messages, _ = _replay(records)
     return _Snapshot(messages, key, revision, messages)
 
@@ -410,19 +423,6 @@ def retained_messages(memory_file: Path) -> list[dict]:
     return [message for number, message in enumerate(messages) if number not in gone]
 
 
-def _compaction_keep_from(data: dict) -> int | None:
-    """Where a compaction mark's kept tail starts, before clamping to the
-    healed history; a mark without `keep_from` keeps no tail. None when it is
-    not a whole number (null, a string, a float): such a mark is inert, so no
-    guess ever cuts real history."""
-    if "keep_from" not in data:
-        return 1 << 62
-    keep_from = data["keep_from"]
-    if isinstance(keep_from, bool) or not isinstance(keep_from, int):
-        return None
-    return keep_from
-
-
 def rewrite_history(history: list[dict], marker: object) -> list[dict] | None:
     """Rewrite ``history`` in place as the mark ``marker`` rewrites a session's history.
 
@@ -455,9 +455,13 @@ def rewrite_history(history: list[dict], marker: object) -> list[dict] | None:
         except ValueError:
             return None
     else:
-        data = _parse_compaction_marker(marker)
-        keep_from = _compaction_keep_from(data) if data is not None else None
-        if keep_from is None:
+        data = _json_dict(marker.removeprefix("compaction:")) if marker.startswith("compaction:") else None
+        if data is None or not isinstance(data.get("summary"), str):
+            return None
+        # A mark without `keep_from` keeps no tail. One where it is not a whole
+        # number is inert, so no guess ever cuts real history.
+        keep_from = data.get("keep_from", 1 << 62)
+        if type(keep_from) is not int:
             return None
     healed = balance_orphaned_tool_calls(history)
     kept = {id(message) for message in healed}
@@ -521,7 +525,7 @@ def _append(memory_file: Path, records: list[dict], *, sync: bool = True) -> Non
     written = session_store.append_all(memory_file, [
         {**record, "message": _swap_paths(record["message"], chat, paths.CHAT_TOKEN + "/")}
         if "message" in record else record for record in records], sync=sync)
-    if memory_file != Path(os.devnull):
+    if str(memory_file) != os.devnull:
         _written.setdefault(_file_key(memory_file), set()).update(
             record["id"] for record in written if _changes_history(record))
 
@@ -573,35 +577,39 @@ def _mark_record(marker: str) -> dict:
 def append_message(memory_file: Path, message: dict, stamp: dict | None = None) -> None:
     """Append one message. The index hears of it when the turn is saved."""
     _append(memory_file, [_message_record(message, stamp)])
-    session_text.refresh(memory_file, index=False)
+    session_text.refresh_soon(memory_file, index=None)
 
 
 def persist_messages(memory_file: Path, messages: list[dict], stamp: dict | None = None, *,
-                     refresh_text: bool = True) -> None:
+                     refresh_text: bool = True, earlier: Sequence[list[dict]] = ()) -> None:
     """Append the live suffix, retaining replaced records in the journal.
     Each appended assistant message carries `stamp`. A loaded snapshot with
     unseen history changes raises ESTALE before any replacement is written.
-    ``refresh_text`` brings the session's `.txt` and index up to date after."""
+    ``refresh_text`` brings the session's `.txt` and index up to date after.
+    ``earlier`` are what ``messages`` was since its last save, oldest first:
+    the records are those of a save of each, in one write. Only for histories
+    that are `whole`."""
     memory_file = Path(memory_file)
-    if memory_file == Path(os.devnull):
+    if str(memory_file) == os.devnull:
         return
     with session_store.journal(memory_file) as stream:
         saved = _on_disk(memory_file, stream, messages)
-        common = next((index for index, (old, new) in enumerate(zip(saved, messages))
-                       if old is not new and _compared(old) != _compared(new)), min(len(saved), len(messages)))
-        rollback = common < len(saved)
-        records = [_mark_record(_rollback_marker(common))] if rollback else []
-        records += [_message_record(message, stamp) for message in messages[common:]]
+        records, unchecked = [], len(messages)
+        for history in (*earlier, messages):
+            common = next((index for index, (old, new) in enumerate(zip(saved, history))
+                           if old is not new and _compared(old) != _compared(new)), min(len(saved), len(history)))
+            if common < len(saved):
+                records.append(_mark_record(_rollback_marker(common)))
+            records += [_message_record(message, stamp) for message in history[common:]]
+            unchecked = 0 if common < len(saved) else min(unchecked, common)
+            saved = history
         if records:
             _append(memory_file, records)
         if isinstance(messages, _Snapshot) and (records or stream is not None):
             messages.path, messages.revision = _file_key(memory_file), _revision(memory_file)
             # The file replays to this very list unless it leaves a tool call
             # without its result, or a result without its call.
-            unchecked = messages[0 if rollback else common:]
-            healed = balance_orphaned_tool_calls(unchecked)
-            clean = len(healed) == len(unchecked) and all(a is b for a, b in zip(healed, unchecked))
-            messages.saved = list(messages) if clean else None
+            messages.saved = list(messages) if whole(messages, unchecked) else None
     if refresh_text:
         session_text.refresh_soon(memory_file)
 
@@ -694,13 +702,18 @@ def agent_marks(agent: str, stamp: dict, system: str, source: str) -> list[dict]
         _system_marker(system), _PROMPT_SEEN_MARK + prompt_fingerprint(source))]
 
 
+def birth_marks(system: str, source: str) -> list[dict]:
+    """The records a new chat opens with: the prompt files it saw, the prompt it sends."""
+    return [_mark_record(_PROMPT_SEEN_MARK + prompt_fingerprint(source)), _mark_record(_system_marker(system))]
+
+
 def hand_over(memory_file: Path, messages: list[dict], left: str, marks: list[dict]) -> None:
     """The chat of the live history ``messages`` goes on as another agent than
     ``left``: its file gets ``marks`` (`agent_marks`), and the signed
     reasoning of ``left``'s turns is not sent again (`rewrite_history`)."""
     history_record.drop_signed_reasoning(messages)
     _append(memory_file, marks)
-    if memory_file == Path(os.devnull):
+    if str(memory_file) == os.devnull:
         history_record.credit_reply(messages, left)
     session_text.refresh_soon(memory_file)
 
@@ -824,11 +837,13 @@ def first_turn_mode(memory_file: Path) -> str | None:
 _WORKSPACE_MARK = "workspace:"
 
 
-def append_workspace_mark(memory_file: Path, *, root: str | None, cwd: str, binds: list[str]) -> None:
+def append_workspace_mark(memory_file: Path, cwd: Path) -> None:
     """Record where the session works after a /cd, /jail add or /jail drop: the -C
     root it ran under (None without one), its working directory, and the
     /jail add binds."""
-    payload = {"root": root, "cwd": cwd, "binds": binds}
+    active = jail.active()
+    payload = {"root": str(active.root) if active else None, "cwd": str(cwd),
+               "binds": [bind.spec() for bind in active.added] if active else []}
     append_mark(memory_file, _WORKSPACE_MARK + json.dumps(payload, separators=(",", ":")))
 
 
@@ -850,23 +865,17 @@ def bench_result(memory_file: Path) -> dict | None:
     return _json_dict(_last_mark(memory_file, _BENCH_RESULT_MARK))
 
 
-def _compaction_marker(*, summary: str, keep_from: int, forced: bool, trigger: dict | None,
-                       rehydrated: dict | None) -> str:
-    payload = {"summary": summary, "keep_from": int(keep_from), "forced": bool(forced)}
-    if rehydrated is not None:
-        payload["rehydrated"] = rehydrated
-    if trigger is not None:
-        payload["trigger"] = trigger
-    return "compaction:" + json.dumps(payload, separators=(",", ":"))
-
-
 def compaction_mark(live: list[dict], keep_from: int, *, summary: str, forced: bool = False,
                     trigger: dict | None = None, rehydrated: dict | None = None) -> tuple[str, list[dict]]:
     """The mark that compacts ``live`` down to ``summary``, ``rehydrated`` and
     the tail from ``keep_from`` on, and the history that mark leaves
     (`rewrite_history`). ``live`` is left as it is."""
-    marker = _compaction_marker(summary=summary, keep_from=keep_from, forced=forced,
-                                trigger=trigger, rehydrated=rehydrated)
+    payload = {"summary": summary, "keep_from": int(keep_from), "forced": bool(forced)}
+    if rehydrated is not None:
+        payload["rehydrated"] = rehydrated
+    if trigger is not None:
+        payload["trigger"] = trigger
+    marker = "compaction:" + json.dumps(payload, separators=(",", ":"))
     after = list(live)
     rewrite_history(after, marker)
     return marker, after

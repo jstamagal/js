@@ -244,8 +244,5 @@ def test_configured_window_tracks_live_setting_and_catalog(tmp_path):
 
 
 def test_get_bool_always_returns_a_bool(tmp_path):
-    """Garbage returned a non-bool default unchanged."""
-    cfg = config(tmp_path, {"COMPACTION_AUTO": "maybe"})
-    assert compaction_settings.get_bool(cfg, "COMPACTION_AUTO", "not-a-bool") is False
-    assert compaction_settings.get_bool(cfg, "COMPACTION_AUTO", True) is True
-    assert compaction_settings.get_bool(config(tmp_path, {"COMPACTION_AUTO": "yes"}), "COMPACTION_AUTO", None) is True
+    assert compaction_settings.get_bool(config(tmp_path, {"COMPACTION_AUTO": "maybe"}), "COMPACTION_AUTO") is True
+    assert compaction_settings.get_bool(config(tmp_path, {"COMPACTION_AUTO": "yes"}), "COMPACTION_AUTO") is True

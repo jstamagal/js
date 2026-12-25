@@ -214,7 +214,8 @@ def names(namespace):
             continue
         try:
             callables[name] = name + str(inspect.signature(value))
-        except (ValueError, TypeError):
+        # From Python 3.14 on this runs the annotations, and any may raise.
+        except Exception:  # noqa: BLE001
             callables[name] = name + "(...)"
     return Answer({"callables": callables, "names": list(visible)})
 
@@ -326,8 +327,8 @@ def export(name, namespace):
 
 
 def load(files, namespace):
-    """Exec each ``(name, path, source)`` into ``namespace``: what loaded, and
-    what did not.
+    """Exec each ``(name, path, source)`` into ``namespace``: what loaded,
+    what did not, and the `names` there are then (None when they raise).
 
     A file whose module-level code raises costs exactly that tool. Every file
     execs into the same globals, so a tool may call a sibling. One whose module
@@ -352,7 +353,11 @@ def load(files, namespace):
             problems += [unnamed[name] for name, _, _ in waiting]
             break
         files = waiting
-    return Answer({"loaded": loaded, "problems": problems})
+    try:
+        listing = names(namespace).value
+    except Exception:
+        listing = None
+    return Answer({"loaded": loaded, "problems": problems, "names": listing})
 
 
 class ToolError(Exception):
@@ -409,21 +414,18 @@ class Tools:
         return "<js tools: tools.<name>(...) calls a js tool; tools.names() lists them>"
 
     def _request(self, payload: dict) -> dict:
+        """js's reply. The callers raise the error it may hold: a frame of
+        this one would be one more the model reads."""
         payload["token"] = self._token
         data = json.dumps(payload, default=str).encode("utf-8")
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
             conn.connect(self._socket_path)
             conn.sendall(data)
             conn.shutdown(socket.SHUT_WR)
-            chunks = []
-            while True:
-                chunk = conn.recv(1 << 16)
-                if not chunk:
-                    break
-                chunks.append(chunk)
-        if not chunks:
+            answer = b"".join(iter(lambda: conn.recv(1 << 16), b""))
+        if not answer:
             raise ToolError("ERROR: js closed the tool bridge without an answer")
-        reply = json.loads(b"".join(chunks).decode("utf-8"))
+        reply = json.loads(answer.decode("utf-8"))
         if not isinstance(reply, dict):
             raise ToolError("ERROR: the js tool bridge sent a malformed reply")
         return reply

@@ -58,6 +58,7 @@ from .login_tui_kit import (
     search_line,
     typeahead_matches,
     wrap,
+    wrapped,
 )
 from .text_layout import elide
 
@@ -242,28 +243,22 @@ def shown_value(entry: Entry, value: Any, hidden: bool) -> tuple[str, bool]:
         return _EMPTY.get(spec.empty, msgs.LOGIN_VALUE_NONE).text(), True
     if entry.secret and hidden and value not in ("", {}, []):
         return msgs.LOGIN_VALUE_HIDDEN.text(), False
-    if isinstance(value, bool):
-        return ("on" if value else "off"), False
-    if isinstance(value, float) and value.is_integer():
-        return str(int(value)), False
     if isinstance(value, (dict, list)):
         return (json.dumps(value, ensure_ascii=False), False) if value else (json.dumps(value), True)
     if value == "":
         return msgs.LOGIN_VALUE_EMPTY_TEXT.text(), True
-    return str(value), False
+    return as_text(entry, value), False
 
 
 def as_text(entry: Entry, value: Any) -> str:
     """``value`` as it is typed back in."""
     if value is None:
         return ""
-    if isinstance(value, bool):
-        return "on" if value else "off"
     if isinstance(value, float) and value.is_integer():
         return str(int(value))
     if isinstance(value, (dict, list)):
         return json.dumps(value, indent=2, ensure_ascii=False)
-    return str(value)
+    return setting_values.config_value_text(value)
 
 
 def parse(entry: Entry, text: str) -> tuple[Any, str | None]:
@@ -379,9 +374,6 @@ class RowsView(ListView):
         self.cursor = cursor
         self.move(0)
 
-    def current(self) -> Entry | None:
-        return self.rows[self.cursor] if self.rows else None
-
     def click(self, line: int) -> Click | None:
         return super().click(line) if self.editing is None else None
 
@@ -412,12 +404,10 @@ class RowsView(ListView):
 
     def describe(self, entry: Entry, room: int) -> tuple[Line, list[Line]]:
         """The description area for ``entry``: its title and lines."""
-        lines: list[Line] = []
-        if self.error:
-            lines += [[("bad", line)] for line in wrap(self.error, room)]
+        lines = wrapped("bad", self.error, room) if self.error else []
         text = entry.details if self.detailed == entry.name and entry.details else entry.help
         if text:
-            lines += [[("plain", line)] for line in wrap(text, room)]
+            lines += wrapped("plain", text, room)
         if entry.example:
             for index, line in enumerate(wrap(msgs.LOGIN_EXAMPLE.text(example=entry.example), room)):
                 lines.append([("quiet", line)] if index else [("quiet", line[:4]), ("plain", line[4:])])
@@ -576,11 +566,11 @@ class JsonEditor(View):
         return [("title", msgs.LOGIN_FRAME_JSON.text(setting=self.entry.label))]
 
     def body(self, room: int, height: int) -> Body:
-        foot_lines: list[Line] = [[("bad", line)] for line in wrap(self.error, room)] if self.error else []
+        foot_lines = wrapped("bad", self.error, room) if self.error else []
         if self.entry.help:
-            foot_lines += [[("plain", line)] for line in wrap(self.entry.help, room)]
+            foot_lines += wrapped("plain", self.entry.help, room)
         if self.entry.example:
-            foot_lines += [[("quiet", line)] for line in wrap(msgs.LOGIN_EXAMPLE.text(example=self.entry.example), room)]
+            foot_lines += wrapped("quiet", msgs.LOGIN_EXAMPLE.text(example=self.entry.example), room)
         foot_rows = min(len(foot_lines), max(2, height // 3))
         editor_rows = max(3, height - foot_rows - 1)
         return Body(head=self.edit.draw(room, editor_rows), foot=foot_lines, foot_max=foot_rows,
@@ -594,11 +584,8 @@ class JsonEditor(View):
             self.app.pop()
             return True
         if key == "c-s":
-            text = self.edit.text
-            error = self.on_save(text)
-            if error:
-                self.error = error
-            else:
+            self.error = self.on_save(self.edit.text) or ""
+            if not self.error:
                 self.app.pop()
             return True
         if self.edit.key(key, data):
@@ -678,6 +665,8 @@ class SettingsView(RowsView):
         except (OSError, settings_file.SettingsFileError) as exc:
             return msgs.LOGIN_NOT_SAVED_SETTING.text(error=exc)
         self.app.reload_settings()
+        if entry.name == "MODEL_ROLES":
+            self.app.back_to_root("roles")  # what is open there may be of a role that is gone
         source = self.app.collected.sources.get(entry.name)
         shown = shown_value(entry, self.value(entry), self.app.hidden)[0]
         if value is REMOVE and source is None:
@@ -700,17 +689,15 @@ class SettingsView(RowsView):
         when = _WHEN.get(entry.when)
         if when is not None:
             parts.append(when.text())
-        out: list[Line] = []
         kind = editor(entry)
-        if kind == "key":
-            out += [[("label", line)] for line in wrap(msgs.LOGIN_SETTING_IS_A_KEY.text(variable=key_variable(entry)),
-                                                       room)]
+        out = (wrapped("label", msgs.LOGIN_SETTING_IS_A_KEY.text(variable=key_variable(entry)), room)
+               if kind == "key" else [])
         # What it takes: at more length while it is being typed.
         shown = 2 if self.editing is not None else 1 if kind in ("choice", "text") else 0
         if shown:
             listing = setting_choices.fset_listing if entry.fset else setting_choices.setting_listing
-            out += [[("quiet", line)] for text in listing(entry.name)[:shown] for line in wrap(text, room)[:2]]
-        return out + [[("quiet", line)] for line in wrap(" · ".join(parts), room)]
+            out += [line for text in listing(entry.name)[:shown] for line in wrapped("quiet", text, room)[:2]]
+        return out + wrapped("quiet", " · ".join(parts), room)
 
     def _subtabs(self, room: int) -> tuple[Line, list[tuple[int, int, int]]]:
         """The row of tabs, scrolled so the current one shows; and each
@@ -859,14 +846,11 @@ class DefaultsView(RowsView):
 
     def meta(self, entry: Entry, room: int) -> list[Line]:
         current = self.get().get(entry.name)
-        lines = [[("quiet", line)] for line in wrap(self.scope_help, room)]
+        lines = wrapped("quiet", self.scope_help, room)
         if current is None:
             return lines
         return [[("quiet", elide(msgs.LOGIN_DEFAULT_IS.text(value=shown_value(entry, current, self.app.hidden)[0]), room))],
                 *lines]
-
-    def title(self) -> Line:
-        return [("title", self._title)]
 
     def body(self, room: int, height: int) -> Body:
         return self.settings_body(room, height, [])

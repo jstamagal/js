@@ -2,14 +2,15 @@
 name: js-models-and-providers
 description: js model routing and providers: the model string, `-m` `-u` `-r`, `js auth login` and saved logins, endpoint URLs for llama-server, vLLM or OpenRouter, API keys, reasoning effort, sampling, max tokens, context window, retries and provider errors (401, 404, 429, empty answer), and `js generate` for images, audio and video. Load when a model will not answer, routes to the wrong place, or must be pointed at an endpoint.
 paths:
-  - js/{providers,routing,model_client,model_matching,model_metadata,model_profiles,logins,login_cli,auth_cli,login_defaults,reasoning,sampling,request_params,retry,provider_errors,served_limits,endpoint_uri,stream_transport,stream_protocols,media}.py
+  - js/{providers,routing,model_client,model_matching,model_metadata,model_profiles,logins,login_cli,auth_cli,login_defaults,reasoning,sampling,request_params,retry,provider_errors,served_limits,endpoint_uri,stream_transport,stream_protocols,chat_completions,media}.py
   - js/generate*.py
   - js/toolkit/generate.py
 ---
 
 # js models, providers and logins
 
-js talks to models through the Vercel AI Python SDK (`ai`). A **route** is
+js talks to models through the Vercel AI Python SDK (`ai`); OpenAI chat
+completions it speaks itself (`js/chat_completions.py`). A **route** is
 five things: model id, js provider id, base URL, API key, headers. Everything
 in this skill is about how js builds that route and what it sends on it.
 

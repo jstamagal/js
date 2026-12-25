@@ -5,7 +5,7 @@ once to an absolute directory. Project `.js/` directories (laid out as below)
 stay with their project: each one from the project root (`project_root`)
 down to the working directory is a layer over the home, the nearest winning.
 Outside a git repository each `.js/` from the working directory up to, not
-including, `$HOME` is one (`project_chain`). A `.isolate` marker is a border: no
+including, `$HOME` is one (`setup_scopes`). A `.isolate` marker is a border: no
 layer above it is read, the home included (`isolation`).
 
 The home is laid out like a Unix filesystem:
@@ -67,12 +67,13 @@ from collections import deque
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from datetime import datetime
-from functools import cache
+from functools import cache, lru_cache
 from pathlib import Path
 
 from . import agent_files
 
 _ROOT = Path(os.path.realpath(__file__)).parent.parent
+_DEFAULTS = _ROOT / "defaults"
 _HOME: Path | None = None
 # Whether the command line named the home with --home.
 _HOME_NAMED = False
@@ -133,7 +134,7 @@ def home_named() -> bool:
 
 def custom_home() -> bool:
     """Whether this profile is separate from the operator's default profile."""
-    return home() != (default_home()).resolve(strict=False)
+    return home() != default_home().resolve(strict=False)
 
 
 def gitdir_of(marker: Path) -> Path | None:
@@ -173,11 +174,17 @@ def _up(directory: Path) -> list[str]:
     return ["/".join(parts[:count]) for count in range(len(parts), 0, -1)]
 
 
+def _is_there(path: str) -> bool:
+    """`os.path.exists`, for a walk up the tree, where nearly every answer is
+    no: without an exception made and caught for each."""
+    return os.access(path, os.F_OK)
+
+
 def _git_root(current: Path) -> Path | None:
     found: Path | None = None
     for directory in _up(current):
         marker = directory + "/.git"
-        if os.path.exists(marker):
+        if _is_there(marker):
             if found is None:
                 found = Path(directory or "/")
             if not (os.path.isfile(marker) and _submodule_marker(Path(marker))):
@@ -206,9 +213,15 @@ def worktree_repository(directory: Path) -> Path | None:
 
 
 def _here(cwd: Path | None) -> Path:
-    """``cwd`` resolved; the working directory, which the kernel gives
-    resolved, when it is None."""
-    return Path.cwd() if cwd is None else cwd.resolve(strict=False)
+    """``cwd`` resolved, or the working directory when it is None, which the
+    kernel gives resolved."""
+    if cwd is None:
+        return Path.cwd()
+    try:
+        resolved = str(cwd) == os.getcwd()
+    except FileNotFoundError:
+        resolved = False
+    return cwd if resolved else cwd.resolve(strict=False)
 
 
 def project_root(cwd: Path | None = None) -> Path | None:
@@ -312,7 +325,7 @@ def _dirs_with(names: tuple[str, ...], current: Path) -> list[Path]:
     and its parents below `$HOME`, or every parent outside `$HOME`. The home
     profile and a directory whose `.js/` is the home are left out, since only
     stock is under the home."""
-    found = [Path(directory or "/") for directory in _up(current) for name in names if os.path.exists(f"{directory}/{name}")]
+    found = [Path(directory or "/") for directory in _up(current) for name in names if _is_there(f"{directory}/{name}")]
     if not found:
         return found
     user, homes = user_home().resolve(strict=False), _home_layers()
@@ -360,29 +373,31 @@ def uses_home(cwd: Path | None = None) -> bool:
     return isolation(cwd) is None
 
 
-def project_chain(cwd: Path | None = None) -> tuple[Path, ...]:
-    """Every directory from the project root down to ``cwd`` (default: here),
-    root first. Under isolation it starts at the border directory. Outside
-    any repository it starts at the farthest directory at or above ``cwd``,
-    below `$HOME` (`_dirs_with`), that holds a project `.js/`, and is empty
-    when none does."""
+def project_dirs(cwd: Path | None = None) -> tuple[Path, ...]:
+    """Each project `.js/` from the root down to ``cwd``, lowest first, that
+    exists. A `.js/` that is the home (or, under another profile or another
+    $HOME, the operator's `~/.js`) is the global layer, never a project one."""
+    return setup_scopes(cwd)[2]
+
+
+def setup_scopes(cwd: Path | None = None) -> tuple[bool, tuple[Path, ...], tuple[Path, ...]]:
+    """`uses_home`, the project chain and `project_dirs` of ``cwd``, from one
+    walk up the tree. The chain is every directory from the project root down
+    to ``cwd`` (default: here), root first. Under isolation it starts at the
+    border directory. Outside any repository it starts at the farthest
+    directory at or above ``cwd``, below `$HOME` (`_dirs_with`), that holds a
+    project `.js/`, and is empty when none does."""
     current = _here(cwd)
     found = isolation(current)
     root = _git_root(current) if found is None else found.directory
     if root is None:
         root = next((directory for directory in reversed(_dirs_with((".js",), current)) if (directory / ".js").is_dir()), None)
-    return () if root is None else _chain_from(root, current)
-
-
-def project_dirs(cwd: Path | None = None) -> tuple[Path, ...]:
-    """Each project `.js/` from the root down to ``cwd``, lowest first, that
-    exists. A `.js/` that is the home (or, under another profile or another
-    $HOME, the operator's `~/.js`) is the global layer, never a project one."""
-    found = [Path(layer) for directory in project_chain(cwd) if os.path.isdir(layer := f"{directory}/.js")]
-    if found:
+    chain = () if root is None else _chain_from(root, current)
+    dirs = [Path(layer) for directory in chain if os.path.isdir(layer := f"{directory}/.js")]
+    if dirs:
         homes = _home_layers()
-        found = [layer for layer in found if layer.resolve(strict=False) not in homes]
-    return tuple(found)
+        dirs = [layer for layer in dirs if layer.resolve(strict=False) not in homes]
+    return found is None, chain, tuple(dirs)
 
 
 def project_skill_dirs(cwd: Path | None = None) -> tuple[Path, ...]:
@@ -393,7 +408,7 @@ def project_skill_dirs(cwd: Path | None = None) -> tuple[Path, ...]:
 def defaults_dir() -> Path:
     """js's stock setup, beside the js package: a whole ``~/.js``, so
     ``cp -a defaults/* ~/.js/`` makes a home of it."""
-    return _ROOT / "defaults"
+    return _DEFAULTS
 
 
 def stock_agents_dir() -> Path:
@@ -407,16 +422,16 @@ def stock_etc_dir() -> Path:
 def layers(cwd: Path | None = None) -> tuple[Path, ...]:
     """Setup roots, lowest priority first: stock, home, then each project
     `.js/` from the root down to ``cwd``. Project files use their existing scopes."""
-    homes = (home(),) if uses_home(cwd) else ()
-    return tuple(dict.fromkeys((defaults_dir(), *homes, *project_dirs(cwd))))
+    reads_home, _chain, dirs = setup_scopes(cwd)
+    return tuple(dict.fromkeys((defaults_dir(), *((home(),) if reads_home else ()), *dirs)))
 
 
 def agent_roots(cwd: Path | None = None) -> tuple[Path, ...]:
     """Each layer's agents directory, lowest first: stock, home, then each
     project `.js/etc/agents` from the root down to ``cwd``."""
-    homes = (global_agents_dir(),) if uses_home(cwd) else ()
-    return (stock_agents_dir(), *homes,
-            *(directory / AGENTS_REL for directory in project_dirs(cwd)))
+    reads_home, _chain, dirs = setup_scopes(cwd)
+    return (stock_agents_dir(), *((global_agents_dir(),) if reads_home else ()),
+            *(directory / AGENTS_REL for directory in dirs))
 
 
 _AGENT_COMPONENT = re.compile(r"[A-Za-z0-9_-]+")
@@ -545,7 +560,7 @@ def agent_within(namespace: str, name: str, roots: tuple[Path, ...] | None = Non
 def _network_mount_points() -> set[Path]:
     from . import jail
 
-    return jail._network_mount_points(jail._mounts())
+    return {Path(point) for point in jail._network_mount_points(jail._mounts())}
 
 
 def links_into_network_mount(link: Path) -> bool:
@@ -654,7 +669,7 @@ def searched(rel: str | Path = "", roots: Iterable[Path] | None = None) -> str:
 
 def find(rel: str | Path) -> Path | None:
     """The highest layer's file at ``rel``, including a zero-byte file."""
-    return next((root / rel for root in reversed(_file_layers(rel)) if os.path.isfile(root / rel)), None)
+    return next((root / rel for root in reversed(_file_layers(rel)) if os.path.isfile(f"{root}/{rel}")), None)
 
 
 def names(rel_dir: str | Path) -> list[str]:
@@ -713,11 +728,11 @@ def global_toolbox_dir() -> Path:
     return home() / BIN_REL
 
 
-def old_shape_layers(cwd: Path | None = None) -> tuple[Path, ...]:
-    """Each project `.js/` around ``cwd`` still in the shape before `etc/`
+def old_shape_layers() -> tuple[Path, ...]:
+    """Each project `.js/` around the working directory still in the shape before `etc/`
     and `lib/`: a real directory `agents/`, `skills/`, `commands/` or
     `toolbox/` at its top. js does not read those."""
-    return tuple(directory for directory in project_dirs(cwd)
+    return tuple(directory for directory in project_dirs()
                  if any((directory / name).is_dir() and not (directory / name).is_symlink()
                         for name in OLD_LAYER_DIRS))
 
@@ -728,7 +743,7 @@ def make_layer_links(layer: Path) -> list[str]:
     made = []
     for name, target in LAYER_LINKS:
         link = layer / name
-        if link.exists() or link.is_symlink():
+        if os.path.lexists(link):
             continue
         try:
             link.symlink_to(target, target_is_directory=True)
@@ -768,19 +783,26 @@ def keybindings_file() -> Path:
     return etc_dir() / "keybindings"
 
 
+@lru_cache(maxsize=16)
+def _in_home(home: Path, name: str) -> Path:
+    """``home / name``: one Path for the places a turn asks for again and
+    again, since a Path works out its text once."""
+    return home / name
+
+
 def var_dir() -> Path:
     """Everything js writes: `sessions/`, `log/`, `cache/`, `lib/`, `archive/`."""
-    return home() / "var"
+    return _in_home(home(), "var")
 
 
 def sessions_root() -> Path:
-    return var_dir() / "sessions"
+    return _in_home(home(), "var/sessions")
 
 
 def archive_root() -> Path:
     """Rotation mirrors `var/sessions/` and `var/log/` here. Cleanup
     archives workspaces alongside them."""
-    return var_dir() / "archive"
+    return _in_home(home(), "var/archive")
 
 
 def var_lib_dir() -> Path:
@@ -814,7 +836,7 @@ def prompt_history_file() -> Path:
 
 def logs_root() -> Path:
     """Logs that belong to no chat: an unsaved run's, and js's own."""
-    return var_dir() / "log"
+    return _in_home(home(), "var/log")
 
 
 def schedule_logs_dir(home_dir: Path) -> Path:
@@ -827,7 +849,7 @@ def kill_log_file() -> Path:
 
 
 def cache_root() -> Path:
-    return var_dir() / "cache"
+    return _in_home(home(), "var/cache")
 
 
 def agent_cache_dir(agent_id: str) -> Path:
@@ -841,25 +863,25 @@ def jail_private_root() -> Path:
 
 
 def model_catalog_dir() -> Path:
-    return cache_root() / "modelsdotdev"
+    return _in_home(home(), "var/cache/modelsdotdev")
 
 
 def model_catalog_db_path() -> Path:
-    return model_catalog_dir() / "modelsdotdev.sqlite"
+    return _in_home(home(), "var/cache/modelsdotdev/modelsdotdev.sqlite")
 
 
 def model_catalog_status_path() -> Path:
-    return model_catalog_dir() / "status.json"
+    return _in_home(home(), "var/cache/modelsdotdev/status.json")
 
 
 def work_dir() -> Path:
     """The agents' workspaces: `home/<agent>/<chat>/` (`chat_work_dir`)."""
-    return home() / "home"
+    return _in_home(home(), "home")
 
 
 def tmp_root() -> Path:
     """js's scratch directory, swept of entries a day old (`js.home.sweep_tmp`)."""
-    return home() / "tmp"
+    return _in_home(home(), "tmp")
 
 
 def tmp_dir() -> Path:
@@ -958,10 +980,15 @@ def chat_dir(project: Path | str, kind: str, started: datetime, number: int = 1)
     return sessions_root() / project_slug(project) / chat_name(kind, started, number)
 
 
+def subagent_run(agent: str, number: int) -> str:
+    """The name in its parent chat's `AGENTS_DIR` of the ``number``-th run of
+    subagent ``agent`` that chat started."""
+    return f"{agent_slug(agent)}-{number:02d}"
+
+
 def subagent_dir(parent_chat: Path, agent: str, number: int) -> Path:
-    """Where the ``number``-th run of subagent ``agent`` started by the chat in
-    ``parent_chat`` lives, named by `agent_slug`."""
-    return Path(parent_chat) / AGENTS_DIR / f"{agent_slug(agent)}-{number:02d}"
+    """Where the chat in ``parent_chat`` files that run."""
+    return Path(parent_chat) / AGENTS_DIR / subagent_run(agent, number)
 
 
 def shared_images_dir() -> Path:

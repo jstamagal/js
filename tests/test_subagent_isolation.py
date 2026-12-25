@@ -11,7 +11,7 @@ import pytest
 from task_results import without_digest
 from tool_loading import after_loading, callable_names
 
-from js import context_window, history_record, runtime, snippets
+from js import context_window, history_record, model_metadata, runtime, snippets
 from js.config import Config
 from js.mcp_config import resolve as resolve_mcp
 from js.memory import load_replay_messages
@@ -24,9 +24,9 @@ from js.toolkit.subagents import task, task_async
 
 @pytest.fixture(autouse=True)
 def offline_model_metadata(monkeypatch):
-    monkeypatch.setattr(runtime.model_metadata, "accepts_image_input", lambda *a, **k: False)
+    monkeypatch.setattr(model_metadata, "accepts_image_input", lambda *a, **k: False)
     monkeypatch.setattr(context_window, "resolve_context_window", lambda *a, **k: 1_000_000)
-    monkeypatch.setattr(runtime.model_metadata, "resolve_max_output", lambda *a, **k: 4096)
+    monkeypatch.setattr(model_metadata, "resolve_max_output", lambda *a, **k: 4096)
 
 
 def _fake_stream_result(text: str = "ok"):

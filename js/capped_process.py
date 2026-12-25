@@ -11,7 +11,7 @@ import subprocess
 import threading
 import time
 import traceback
-from collections.abc import Iterator
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -30,26 +30,6 @@ class CappedProcessResult:
     stderr: bytes
     stdout_truncated: bool = False
     stderr_truncated: bool = False
-
-
-class CappedProcessTimeout(subprocess.TimeoutExpired):
-    """Timeout carrying the killed status and capped-stream metadata."""
-
-    def __init__(
-        self,
-        cmd: list[str],
-        timeout: int,
-        *,
-        returncode: int,
-        output: bytes,
-        stderr: bytes,
-        stdout_truncated: bool,
-        stderr_truncated: bool,
-    ) -> None:
-        super().__init__(cmd, timeout, output=output, stderr=stderr)
-        self.returncode = returncode
-        self.stdout_truncated = stdout_truncated
-        self.stderr_truncated = stderr_truncated
 
 
 def utf8_end(buf: bytes | bytearray) -> int:
@@ -102,8 +82,8 @@ class _StreamCapture:
     Without ``spill_path`` it keeps the first ``cap`` bytes. With one it keeps
     the first and the last ``cap // 2`` bytes in memory, and once the stream
     passes ``cap`` every byte, from the first, goes to ``spill_path`` as the
-    reader receives it. ``ensure_spilled`` writes the file for a stream that is
-    still under the cap.
+    reader receives it, and ``newlines`` counts the whole stream's.
+    ``ensure_spilled`` writes the file for a stream that is still under the cap.
     """
 
     def __init__(self, cap: int, spill_path: Path | None = None) -> None:
@@ -141,6 +121,13 @@ class _StreamCapture:
         if not self._closed:
             self._file = handle
 
+    def _abandon_spill(self) -> None:
+        self._spilled = False
+        if self._file is not None:
+            with contextlib.suppress(OSError):
+                self._file.close()
+            self._file = None
+
     def feed(self, chunk: bytes) -> None:
         with self._lock:
             if self._total + len(chunk) > self._head_cap + self._tail_cap:
@@ -149,11 +136,10 @@ class _StreamCapture:
                 try:
                     self._file.write(chunk)
                 except OSError:
-                    self._spilled = False
-                    with contextlib.suppress(OSError):
-                        self._file.close()
-                    self._file = None
-            self.newlines += chunk.count(b"\n")
+                    self._abandon_spill()
+            if self.spill_path is not None:
+                # `count` looks at every byte, `replace` jumps from line to line.
+                self.newlines += len(chunk) - len(chunk.replace(b"\n", b""))
             self._total += len(chunk)
             rest = chunk
             room = self._head_cap - len(self._head)
@@ -218,11 +204,7 @@ class _StreamCapture:
                         spilled.seek(start)
                         return spilled.read(end - start)
                 except OSError:
-                    self._spilled = False
-                    if self._file is not None:
-                        with contextlib.suppress(OSError):
-                            self._file.close()
-                        self._file = None
+                    self._abandon_spill()
             kept = bytes(self._head[start:min(end, head_len)])
             if end > tail_start:
                 kept += bytes(self._tail[max(start, tail_start) - tail_start:end - tail_start])
@@ -252,28 +234,26 @@ class _StreamCapture:
                        path if self._spilled else None)
 
 
-def _processes() -> Iterator[tuple[int, int, int, int]]:
-    """The pid, parent, process group and session of every process, read from
-    /proc (nothing where there is none)."""
-    with contextlib.suppress(OSError), os.scandir("/proc") as entries:
-        for entry in entries:
-            if not entry.name.isdecimal():
-                continue
-            try:
-                with open(f"/proc/{entry.name}/stat", "rb") as file:
-                    stat = file.read()
-            except OSError:
-                continue
-            # Fields after the command name, which may hold spaces and ')'.
-            _state, parent, group, session = stat[stat.rfind(b")") + 2:].split(maxsplit=4)[:4]
-            yield int(entry.name), int(parent), int(group), int(session)
+def _pids() -> list[int]:
+    """Every process there is (none where there is no /proc)."""
+    try:
+        return [int(name) for name in os.listdir("/proc") if name.isdecimal()]
+    except OSError:
+        return []
 
 
 def descendants(root_pid: int) -> list[tuple[int, int]]:
     """Pids and process groups below a process, including children in new sessions."""
     children: dict[int, list[tuple[int, int]]] = {}
-    for pid, parent, group, _session in _processes():
-        children.setdefault(parent, []).append((pid, group))
+    for pid in _pids():
+        try:
+            with open(f"/proc/{pid}/stat", "rb") as file:
+                stat = file.read()
+        except OSError:
+            continue
+        # Fields after the command name, which may hold spaces and ')'.
+        _state, parent, group = stat[stat.rfind(b")") + 2:].split(maxsplit=3)[:3]
+        children.setdefault(int(parent), []).append((pid, int(group)))
     found = []
     pending = [root_pid]
     while pending:
@@ -284,7 +264,22 @@ def descendants(root_pid: int) -> list[tuple[int, int]]:
 
 
 def session_members(sid: int) -> list[int]:
-    return [pid for pid, _parent, _group, session in _processes() if session == sid]
+    """The pids in session ``sid``, a zombie's too."""
+    members = []
+    for pid in _pids():
+        try:
+            if os.getsid(pid) == sid:
+                members.append(pid)
+        except OSError:
+            continue
+    return members
+
+
+def kill_pids(pids: Iterable[int]) -> None:
+    """SIGKILL each of ``pids``; one that is gone is skipped."""
+    for pid in pids:
+        with contextlib.suppress(OSError):
+            os.kill(pid, signal.SIGKILL)
 
 
 def _log_kill(proc: subprocess.Popen, members: list[int]) -> None:
@@ -292,8 +287,7 @@ def _log_kill(proc: subprocess.Popen, members: list[int]) -> None:
     which command, the pids hit, and the js calls that led to the kill."""
 
     path = Path(_settings.live_value("KILL_LOG_FILE") or paths.kill_log_file()).expanduser()
-    args = proc.args if isinstance(proc.args, (list, tuple)) else [str(proc.args)]
-    args = [str(a) for a in args]
+    args = [str(a) for a in (proc.args if isinstance(proc.args, (list, tuple)) else [proc.args])]
 
     ignoring = jail._IGNORE_SIGINT
     wrapped = args[len(ignoring):] if args[:len(ignoring)] == ignoring else args
@@ -320,9 +314,7 @@ def _signal_tree(proc: subprocess.Popen) -> None:
     them to die."""
     members = session_members(proc.pid)
     _log_kill(proc, members)
-    for pid in members:
-        with contextlib.suppress(OSError):
-            os.kill(pid, signal.SIGKILL)
+    kill_pids(members)
     with contextlib.suppress(OSError):
         os.killpg(proc.pid, signal.SIGKILL)
 
@@ -502,7 +494,7 @@ def start_capped(
     )
     captures = {
         name: _StreamCapture(
-            cap, None if spill_prefix is None else spill_prefix.with_name(f"{spill_prefix.name}-{name}.log"))
+            cap, None if spill_prefix is None else Path(f"{spill_prefix}-{name}.log"))
         for name in ("stdout", "stderr")
     }
     return CappedProcess(proc, captures, pipe_idle)
@@ -520,7 +512,7 @@ def run_capped(
     stdin: Any = subprocess.DEVNULL,
 ) -> CappedProcessResult:
     """Run ``argv`` (`start_capped`) to completion. Raises
-    ``CappedProcessTimeout`` like ``subprocess.run``, with the whole process
+    ``subprocess.TimeoutExpired`` like ``subprocess.run``, with the whole process
     tree killed and whatever was captured attached. With a ``context`` a
     cancelled turn kills it too."""
     job = start_capped(argv, context, cwd=cwd, env=env, cap=cap, extra_ro=extra_ro, stdin=stdin)
@@ -532,15 +524,7 @@ def run_capped(
         raise
     if result is None:
         killed = job.kill()
-        raise CappedProcessTimeout(
-            argv,
-            timeout,
-            returncode=killed.returncode,
-            output=killed.stdout,
-            stderr=killed.stderr,
-            stdout_truncated=killed.stdout_truncated,
-            stderr_truncated=killed.stderr_truncated,
-        ) from None
+        raise subprocess.TimeoutExpired(argv, timeout, output=killed.stdout, stderr=killed.stderr)
     return result
 
 

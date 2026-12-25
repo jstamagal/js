@@ -54,6 +54,7 @@ from __future__ import annotations
 
 import ast
 import builtins
+import functools
 import hashlib
 import json
 import re
@@ -198,6 +199,11 @@ def _save_layer(cwd: Path, scope: str, name: str) -> Layer | str:
 _EXAMPLES = Path(__file__).with_name("toolbox_examples")
 
 
+@functools.cache
+def _examples() -> tuple[Path, ...]:
+    return tuple(sorted(_EXAMPLES.glob("*.py")))
+
+
 def seed_examples(cwd: Path) -> list[str]:
     """Copy the shipped example tools into the global toolbox, once each.
 
@@ -217,7 +223,7 @@ def seed_examples(cwd: Path) -> list[str]:
     except OSError:
         done = []
     seeded: list[str] = []
-    for path in sorted(_EXAMPLES.glob("*.py")):
+    for path in _examples():
         if path.stem in done:
             continue
         target = global_dir / path.name
@@ -250,12 +256,7 @@ class ToolRecord:
 
     @property
     def authors(self) -> list[str]:
-        seen: list[str] = []
-        for entry in self.history:
-            who = _history_model(entry)
-            if who not in seen:
-                seen.append(who)
-        return seen
+        return list(dict.fromkeys(map(_history_model, self.history)))
 
     def summary(self) -> str:
         chain = " -> ".join(self.authors) or "unknown"
@@ -294,7 +295,7 @@ def _discover_layers(visible: tuple[Layer, ...]) -> dict[str, ToolRecord]:
 def _read_record(layer: Layer, path: Path) -> ToolRecord:
     record = ToolRecord(path.stem, path, layer.label)
     try:
-        record.text = path.read_text(encoding="utf-8")
+        record.text = _jail.named(path).read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
         record.error = f"unreadable: {exc}"
         return record
@@ -343,7 +344,6 @@ def write_revision(
     model: str = "",
     note: str = "",
     scope: str = "",
-    stamp: float | None = None,
     layer: Layer | None = None,
 ) -> str:
     """Promote a body to disk as revision N+1, archiving revision N first.
@@ -361,19 +361,18 @@ def write_revision(
     if not any(isinstance(node, definitions) and node.name == name for node in tree.body):
         return f"ERROR: source must define a top-level function or class named {name!r}"
 
-    if layer is None:
-        resolved = save_layer(cwd, scope, name)
-        if isinstance(resolved, str):
-            return resolved
-        layer = resolved
+    layer = layer or save_layer(cwd, scope, name)
+    if isinstance(layer, str):
+        return layer
     if not _jail_writes(layer):
         return (f"ERROR: {layer.directory} is outside the jail (js -C {_jail.active().root}), "
                 "so this run cannot save there")
-    directory, label = layer.directory, layer.label
+    label = layer.label
     try:
+        directory = _jail.named(layer.directory)
         directory.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
-        return f"ERROR: could not create {directory}: {exc}"
+        return f"ERROR: could not create {layer.directory}: {exc}"
     target = directory / f"{name}.py"
 
     # Read the file we are about to write, not discover()'s view of it. discover()
@@ -402,12 +401,12 @@ def write_revision(
         except OSError as exc:
             return f"ERROR: could not archive revision {prior}: {exc}"
 
-    when = time.strftime("%Y-%m-%d", time.localtime(stamp if stamp is not None else time.time()))
+    when = time.strftime("%Y-%m-%d")
     history.append({"revision": revision, "model": model or "unknown",
                     "date": when, "note": note})
     meta = {"name": name, "revision": revision, "history": history}
     try:
-        target.write_text(_render_header(meta) + "\n\n" + body.rstrip() + "\n", encoding="utf-8")
+        target.write_text(_render_header(meta) + "\n\n" + body + "\n", encoding="utf-8")
     except OSError as exc:
         return f"ERROR: could not write {target}: {exc}"
 
@@ -446,7 +445,7 @@ def restore(cwd: Path, name: str, revision: int, *, scope: str = "", model: str 
         have = ", ".join(f"r{n}" for n in available) or "none"
         return f"ERROR: no revision {revision} of {name!r}; restorable: {have}"
     try:
-        text = archive.read_text(encoding="utf-8")
+        text = _jail.named(archive).read_text(encoding="utf-8")
     except OSError as exc:
         return f"ERROR: could not read {archive}: {exc}"
     body = _HEADER.sub("", text).strip()
@@ -478,7 +477,8 @@ def source_from_kernel(session: Any, name: str) -> tuple[str, list[str]]:
 
 def load_into_kernel(session: Any, records: dict[str, ToolRecord]) -> tuple[list[str], list[str]]:
     """Exec every healthy tool file into the kernel in one round trip
-    (`python_kernel_client.load`). (loaded names, problem lines)."""
+    (`python_kernel_client.load`), which brings the namespace back too.
+    (loaded names, problem lines)."""
     problems = [f"{name}: {record.error}" for name, record in sorted(records.items()) if record.error]
     files = [(name, str(record.path), record.text)
              for name, record in sorted(records.items()) if not record.error]
@@ -487,6 +487,8 @@ def load_into_kernel(session: Any, records: dict[str, ToolRecord]) -> tuple[list
     result = python_kernel.run_cell(session, "", timeout=120, store_history=False, ask=ask("load", files))
     if result.answer is None:
         return [], [*problems, f"load failed: {result.error.strip() or 'no report from the kernel'}"]
+    if result.answer["loaded"]:
+        python_kernel.refresh_namespace(session, result.answer["names"])
     return result.answer["loaded"], problems + result.answer["problems"]
 
 
@@ -609,8 +611,6 @@ def _load(context: ToolContext, cwd: Path) -> str | ToolOutput:
         return python_kernel.cap_for_model(busy, context)
     records = discover(cwd)
     loaded, problems = load_into_kernel(session, records)
-    if loaded:
-        python_kernel.refresh_namespace(session)
     lines: list[str] = [python_kernel.started_note(session)] if started_now else []
     if loaded:
         lines.append("TOOLBOX loaded " + ", ".join(records[item].summary() for item in loaded))

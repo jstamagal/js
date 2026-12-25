@@ -86,7 +86,7 @@ from .login_tui_kit import (
     page_keys,
     palette,
     width,
-    wrap,
+    wrapped,
 )
 from .login_tui_models import EffortPicker, ModelFacts, ModelPicker
 from .login_tui_providers import (
@@ -210,22 +210,20 @@ class KeysView(ListView):
         row = rows[self.cursor]
         text = _key_setting_help(row.name) or (msgs.LOGIN_KEY_USED_BY.text(use=row.use) if row.use
                                                   else msgs.LOGIN_KEY_EXTRA_HELP.text())
-        extra: list[Line] = []
         where = {"file": msgs.LOGIN_KEY_WHERE_FILE.text(path=settings_file.shown(self.app.env_file)),
                  "environment": msgs.LOGIN_KEY_WHERE_ENV.text(),
                  "missing": msgs.LOGIN_KEY_WHERE_MISSING.text()}[row.source]
-        extra += [[("quiet", line)] for line in wrap(where, room)]
+        extra = wrapped("quiet", where, room)
         if row.source == "environment" and row.in_file:
-            extra += [[("money", line)] for line in wrap(msgs.LOGIN_KEY_SHADOWED.text(), room)]
-        extra += [[("quiet", line)] for line in wrap(msgs.LOGIN_KEY_RESTART.text(), room)]
+            extra += wrapped("money", msgs.LOGIN_KEY_SHADOWED.text(), room)
+        extra += wrapped("quiet", msgs.LOGIN_KEY_RESTART.text(), room)
         return [("value", row.name)], described(text, room, extra)
 
     def hints(self) -> str:
         return msgs.LOGIN_HINT_KEYS.text()
 
     def key(self, key: str, data: str = "") -> bool:
-        rows = self.rows
-        row = rows[self.cursor] if self.cursor < len(rows) else None
+        row = self.current()
         step = page_keys(key, letters=True)
         if step is not None:
             self.move(step)
@@ -242,9 +240,7 @@ class KeysView(ListView):
         return True
 
     def show(self, name: str) -> None:
-        names = [row.name for row in self.rows]
-        if name in names:
-            self.cursor = names.index(name)
+        self.cursor = next((at for at, row in enumerate(self.rows) if row.name == name), self.cursor)
 
     def ask_name(self) -> None:
         def named(text: str) -> str | None:
@@ -287,7 +283,7 @@ class KeysView(ListView):
 
         def clear() -> None:
             try:
-                dotenv.unset(self.app.env_file, row.name)
+                dotenv.set_value(self.app.env_file, row.name, None)
             except OSError as exc:
                 self.app.say(msgs.LOGIN_FAILED.text(error=exc), "bad")
                 return
@@ -304,19 +300,29 @@ class KeysView(ListView):
 @dataclass(frozen=True)
 class RoleRow:
     """A role: its own entry, None when it has none, and the route a run on it
-    takes here, by its own entry or one it borrows (`routing.resolve`)."""
+    takes here, by its own entry or one it borrows (`routing.resolve`), or what
+    is ``wrong`` with that entry."""
 
     name: str
     use: str
     own: model_roles.Entry | None
     here: routing.ModelRoute
+    wrong: str
+
+
+def _route(*asks: routing.Ask) -> tuple[routing.ModelRoute, str]:
+    """Where ``asks`` lead, or nowhere and what is wrong with the model they name."""
+    try:
+        return routing.resolve(asks), ""
+    except ValueError as exc:
+        return routing.ModelRoute("", None, None, None), str(exc)
 
 
 def role_rows(settings: dict | None) -> list[RoleRow]:
     """Every role `model_roles.names` gives, in its order."""
     main = config.configured_ask(settings or {}, os.environ, config.InvocationSources())
     return [RoleRow(name, role.use if (role := model_roles.BY_NAME.get(name)) else "", model_roles.own(name, settings),
-                    routing.resolve((main, routing.Ask("role", model=name)))) for name in model_roles.names(settings)]
+                    *_route(main, routing.Ask("role", model=name))) for name in model_roles.names(settings)]
 
 
 def role_cell(row: RoleRow) -> Line:
@@ -384,7 +390,7 @@ class RolesView(ListView):
         if row.own is not None:
             now = providers.qualified_model_id(row.here.provider_id, row.here.model)
             if not row.here.model:
-                extra.append([("bad", elide(msgs.LOGIN_CHOICE_NOTHING.text(), room))])
+                extra.append([("bad", elide(row.wrong or msgs.LOGIN_CHOICE_NOTHING.text(), room))])
             elif now != row.own.model:
                 extra.append([("label", elide(msgs.LOGIN_ROLE_HERE.text(model=now), room))])
         chain = model_roles.chain(row.name)[1:]
@@ -403,8 +409,7 @@ class RolesView(ListView):
         return msgs.LOGIN_HINT_ROLES.text()
 
     def key(self, key: str, data: str = "") -> bool:
-        rows = self.rows
-        row = rows[self.cursor] if self.cursor < len(rows) else None
+        row = self.current()
         step = page_keys(key, letters=True)
         if step is not None:
             self.move(step)
@@ -457,9 +462,7 @@ class RolesView(ListView):
             self.app.say(msgs.LOGIN_FAILED.text(error=msgs.of_error(exc)), "bad")
             return
         self.app.reload_settings()
-        names = [row.name for row in self.rows]
-        if role in names:
-            self.cursor = names.index(role)
+        self.cursor = next((at for at, row in enumerate(self.rows) if row.name == role), self.cursor)
         if model_roles.own(role, self.app.collected.settings) != entry:
             self.app.say(msgs.LOGIN_ROLE_SHADOWED.text(role=role), "bad")
             return
@@ -533,7 +536,10 @@ class FallbacksView(ListView):
             return msgs.LOGIN_CHOICE_NOTHING.text(), "bad"
         if model != entry:
             return model, "plain"
-        if routing.resolve([routing.Ask("role", model=model, strict=True)]).unlogged:
+        here, wrong = _route(routing.Ask("role", model=model, strict=True))
+        if wrong:
+            return wrong, "bad"
+        if here.unlogged:
             return msgs.LOGIN_CHOICE_NO_LOGIN.text(), "bad"
         return (msgs.LOGIN_CHOICE_HERE if model in self.app.listed else msgs.LOGIN_CHOICE_UNLISTED).text(), "plain"
 
@@ -568,7 +574,7 @@ class FallbacksView(ListView):
             self.roles.pick_model(self.role, lambda model: self.put(len(rows), model))
         elif not on:
             return False
-        elif key == "enter" and (family := model_roles.FAMILY.fullmatch(rows[at])):
+        elif key == "enter" and (family := model_roles.family_from(rows[at])):
             self.ask_version(at, family[1], family[2])
         elif key == "enter":
             self.roles.pick_model(self.role, lambda model: self.put(at, model), rows[at])
@@ -597,7 +603,7 @@ class FallbacksView(ListView):
     def ask_version(self, at: int, family: str, version: str) -> None:
         def typed(text: str) -> str | None:
             choice = f"{family} >= {text.strip()}"
-            if not model_roles.FAMILY.fullmatch(choice):
+            if not model_roles.family_from(choice):
                 return msgs.LOGIN_BAD_VERSION.text(version=text.strip())
             self.put(at, choice)
             return None
@@ -656,8 +662,10 @@ class LoginScreen:
         self.drawn = (0, 0, 0)
         self.reload_settings()
         self.refresh()
-        self.stacks: list[list[View]] = [[ProvidersView(self)], [KeysView(self)], [RolesView(self)],
-                                         [SettingsView(self)]]
+        if wrong := next((f"{row.name}: {row.wrong}" for row in self.roles if row.wrong), ""):
+            self.say(wrong, "bad")
+        self.providers, self.key_list, self.role_list = ProvidersView(self), KeysView(self), RolesView(self)
+        self.stacks: list[list[View]] = [[self.providers], [self.key_list], [self.role_list], [SettingsView(self)]]
         self.tab = TABS.index(tab) if tab in TABS else 0
 
     # -- data ---------------------------------------------------------------------
@@ -694,8 +702,8 @@ class LoginScreen:
         if len(stack) > 1:
             stack.pop()
 
-    def back_to_root(self) -> None:
-        del self.stacks[self.tab][1:]
+    def back_to_root(self, tab: str | None = None) -> None:
+        del self.stacks[self.tab if tab is None else TABS.index(tab)][1:]
 
     def go_tab(self, name: str) -> None:
         self.tab = TABS.index(name)
@@ -704,28 +712,22 @@ class LoginScreen:
         """The Keys tab, on key ``name``; asking for its value when the
         .env does not have it."""
         self.go_tab("keys")
-        view = self.stacks[self.tab][0]
-        assert isinstance(view, KeysView)
         self.back_to_root()
-        view.show(name)
-        if not any(row.name == name for row in view.rows):
-            view.ask_value(name)
+        self.key_list.show(name)
+        if not any(row.name == name for row in self.key_list.rows):
+            self.key_list.ask_value(name)
 
     def offer_default(self) -> None:
         """With a login saved and no main model yet, the picker for one."""
         if model_roles.main_model(self.collected.settings) is None:
             self.go_tab("roles")
             self.back_to_root()
-            roles = self.stacks[self.tab][0]
-            assert isinstance(roles, RolesView)
-            roles.open(model_roles.DEFAULT)
+            self.role_list.open(model_roles.DEFAULT)
             self.say(msgs.LOGIN_OFFER_DEFAULT.text())
 
     def land_on(self, pid: str) -> None:
         """The Providers list, on login ``pid``, with its details open."""
-        providers_view = self.stacks[0][0]
-        assert isinstance(providers_view, ProvidersView)
-        providers_view.show(pid)
+        self.providers.show(pid)
         if self.tab == 0 and len(self.stacks[0]) == 1 and pid in self.saved:
             self.push(ProviderDetail(self, pid))
 
@@ -733,9 +735,7 @@ class LoginScreen:
         for view in self.stacks[0]:
             if isinstance(view, ProviderDetail) and view.pid == old:
                 view.pid = new
-        providers_view = self.stacks[0][0]
-        assert isinstance(providers_view, ProvidersView)
-        providers_view.show(new)
+        self.providers.show(new)
 
     def removed(self, pid: str) -> None:
         self.stacks[0] = [view for view in self.stacks[0]
@@ -746,10 +746,8 @@ class LoginScreen:
         login's details or its models; else the form that adds it."""
         pid = providers.normalize_provider_id(name) or name
         self.tab = 0
-        providers_view = self.stacks[0][0]
-        assert isinstance(providers_view, ProvidersView)
         if pid in self.saved:
-            providers_view.show(pid)
+            self.providers.show(pid)
             self.push(ProviderDetail(self, pid))
             if models:
                 open_models(self, pid)
@@ -921,10 +919,7 @@ class LoginScreen:
         list_h = max(1, body_h - len(head) - (foot_rows + 1 if foot else 0))
         top = view.top
         if body.cursor is not None:
-            if body.cursor < top:
-                top = body.cursor
-            elif body.cursor >= top + list_h:
-                top = body.cursor - list_h + 1
+            top = max(min(top, body.cursor), body.cursor - list_h + 1)
         top = max(0, min(top, max(0, len(rows) - list_h)))
         view.top = top
         bar = self._scrollbar(len(rows), top, list_h)

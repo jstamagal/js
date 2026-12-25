@@ -214,8 +214,8 @@ def test_a_symlinked_agent_on_a_network_mount_is_listed_and_is_not_read_through(
     direct_mount = root / "mounted"
     _agent_dir(direct_mount, "leaf")
     monkeypatch.setattr(jail, "_mounts", lambda: [
-        jail._Mount("0:1", Path("/"), remote, "nfs4"),
-        jail._Mount("0:2", Path("/"), direct_mount, "nfs4"),
+        jail._Mount("0:1", "/", str(remote), "nfs4"),
+        jail._Mount("0:2", "/", str(direct_mount), "nfs4"),
     ])
     real_iterdir, real_stat = Path.iterdir, Path.stat
     read: list[Path] = []
@@ -257,7 +257,7 @@ def test_an_agent_whose_nested_agent_is_on_a_network_mount_is_selected_without_r
     else:
         (top / "leaf").mkdir()
         (top / "leaf" / "01-prompt.md").symlink_to(remote / "leaf" / "01-prompt.md")
-    monkeypatch.setattr(jail, "_mounts", lambda: [jail._Mount("0:1", Path("/"), remote, "nfs4")])
+    monkeypatch.setattr(jail, "_mounts", lambda: [jail._Mount("0:1", "/", str(remote), "nfs4")])
     real_iterdir, real_stat = Path.iterdir, Path.stat
     read: list[Path] = []
 

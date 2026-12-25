@@ -98,8 +98,6 @@ def unit_dir() -> Path:
 
 def systemd_available() -> bool:
     """Whether a systemd user manager answers."""
-    if executable("systemctl") is None:
-        return False
     try:
         return _run(["systemctl", "--user", "show-environment"]).returncode == 0
     except OSError:
@@ -265,12 +263,15 @@ def systemd_has(job: Job) -> bool:
     return _units(job)[1].is_file()
 
 
+def _failed(command: str, done: subprocess.CompletedProcess) -> ScheduleError:
+    return ScheduleError(msgs.SCHEDULE_COMMAND_FAILED.text(
+        command=command, error=done.stderr.decode(errors="replace").strip() or f"exit {done.returncode}"))
+
+
 def _systemctl(*args: str) -> None:
     done = _run(["systemctl", "--user", *args])
     if done.returncode != 0:
-        raise ScheduleError(msgs.SCHEDULE_COMMAND_FAILED.text(
-            command="systemctl --user " + " ".join(args),
-            error=done.stderr.decode(errors="replace").strip() or f"exit {done.returncode}"))
+        raise _failed("systemctl --user " + " ".join(args), done)
 
 
 def systemd_schedule(job: Job, js: Path, at: str) -> None:
@@ -345,15 +346,13 @@ def read_crontab() -> bytes:
     # cronie and vixie say "no crontab for USER"; busybox cannot open the file
     if b"no crontab" in error or (not done.stdout and b"no such file" in error):
         return b""
-    raise ScheduleError(msgs.SCHEDULE_COMMAND_FAILED.text(
-        command="crontab -l", error=done.stderr.decode(errors="replace").strip() or f"exit {done.returncode}"))
+    raise _failed("crontab -l", done)
 
 
 def _write_crontab(text: bytes) -> None:
     done = _run(["crontab", "-"], stdin=text)
     if done.returncode != 0:
-        raise ScheduleError(msgs.SCHEDULE_COMMAND_FAILED.text(
-            command="crontab -", error=done.stderr.decode(errors="replace").strip() or f"exit {done.returncode}"))
+        raise _failed("crontab -", done)
 
 
 def _active_cron_lines() -> list[bytes]:
@@ -425,19 +424,11 @@ def _next_run(hour: int, minute: int, day: int | None = None, now: dt.datetime |
         at = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
     except ValueError:
         return None
-    if day is None:
-        if at <= now:
-            at += dt.timedelta(days=1)
-        return at.strftime("%a %Y-%m-%d %H:%M %Z").strip()
-    year, month = now.year, now.month
-    for _ in range(13):
-        try:
-            candidate = at.replace(year=year, month=month, day=day)
-        except ValueError:  # no such day in that month
-            candidate = None
-        if candidate is not None and candidate > now:
+    # No day of the month is more than 62 days off.
+    for days in range(63):
+        candidate = at + dt.timedelta(days=days)
+        if candidate > now and day in (None, candidate.day):
             return candidate.strftime("%a %Y-%m-%d %H:%M %Z").strip()
-        year, month = (year + 1, 1) if month == 12 else (year, month + 1)
     return None
 
 
@@ -456,11 +447,7 @@ def _backend_holding(job: Job) -> str | None:
 
 
 def _backend() -> str | None:
-    if systemd_available():
-        return "systemd"
-    if cron_available():
-        return "cron"
-    return None
+    return "systemd" if systemd_available() else "cron" if cron_available() else None
 
 
 def schedule(job: Job, at: str) -> int:

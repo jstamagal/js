@@ -7,9 +7,10 @@ plain data; nothing here runs js.
     JS Mark    = weighted geometric mean of the marks
 
 A case's measured time in one run is (p50 + p95) / 2 of its samples. A mark
-is taken over RUNS runs and printed as their mean and standard deviation; a
+is taken over its RUNS runs and printed as their mean and standard deviation; a
 change smaller than twice the spread is noise. A case that came out wrong
-scores 0 and voids its mark, and a void mark voids JS Mark.
+scores 0 and voids its mark, and a void mark voids JS Mark. A case with no
+reference time (what the baseline's js cannot do) is timed and in no score.
 """
 
 from __future__ import annotations
@@ -19,7 +20,8 @@ import statistics
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 
-RUNS = 5
+# How often each mark is run.
+RUNS = {"repl": 2, "tool": 3, "agent": 3, "cli": 3, "prompt": 3}
 
 # The marks, their --mark spelling and their weight in JS Mark.
 MARKS: dict[str, tuple[str, float]] = {
@@ -149,14 +151,11 @@ class TestRun:
 
     @staticmethod
     def _of(cases: list[CaseScore]) -> float:
-        """The geometric mean of the cases; 0 when one is wrong, nan (not
-        scored) when one has no reference: a score over some of a test's
-        cases is not that test's score."""
+        """The geometric mean of the cases with a reference time; 0 when a
+        case is wrong, nan (not scored) when none has a reference."""
         if any(c.wrong for c in cases):
             return 0.0
-        if not cases or any(c.score is None for c in cases):
-            return math.nan
-        return geomean(c.score for c in cases)
+        return geomean(c.score for c in cases if c.score is not None)
 
     def condition_scores(self) -> dict[str, float]:
         return {cond: self._of(cases) for cond, cases in self.by_condition().items() if cond}
@@ -167,9 +166,9 @@ class TestRun:
         if conditions:
             if any(value == 0 for value in conditions.values()):
                 return 0.0
-            if conditions.keys() != set(CONDITIONS) or any(math.isnan(v) for v in conditions.values()):
+            if conditions.keys() != set(CONDITIONS):
                 return math.nan
-            return geomean(conditions.values())
+            return geomean(v for v in conditions.values() if not math.isnan(v))
         return self._of(self.cases)
 
     @property
@@ -190,13 +189,10 @@ class MarkRun:
 
     @property
     def score(self) -> float:
-        """0 when void; nan (not scored) when a test is not scored."""
+        """0 when void; nan (not scored) when no test is scored."""
         if self.void:
             return 0.0
-        scores = [t.score for t in self.tests.values()]
-        if not scores or any(math.isnan(v) for v in scores):
-            return math.nan
-        return geomean(scores)
+        return geomean(score for t in self.tests.values() if not math.isnan(score := t.score))
 
 
 def mark_run(mark: str, cases: Iterable[CaseRun], reference: Mapping[str, float]) -> MarkRun:
@@ -243,7 +239,7 @@ class MarkResult:
 
     @property
     def scored(self) -> bool:
-        """Every run has a score: no case is without a reference."""
+        """Every run has a score."""
         return not self.void and all(not math.isnan(r.score) for r in self.runs)
 
     @property
@@ -301,17 +297,14 @@ class MarkResult:
 
 
 def js_mark(results: Mapping[str, MarkResult]) -> tuple[float, float] | None:
-    """JS Mark's mean and spread over the runs, or None when a mark is
-    missing, void or not scored. Run i's JS Mark is the weighted geometric
-    mean of each mark's run i."""
+    """JS Mark and its spread, or None when a mark is missing, void or not
+    scored: the weighted geometric mean of the marks, and the spread the
+    marks' own give it (each a share of its mark, by its weight)."""
     if any(key not in results or not results[key].scored for key in MARKS):
         return None
-    count = min(len(results[key].runs) for key in MARKS)
-    values = []
-    for index in range(count):
-        values.append(geomean([results[key].runs[index].score for key in MARKS],
-                              [MARKS[key][1] for key in MARKS]))
-    return mean_sd(values)
+    weights = {key: weight for key, (_name, weight) in MARKS.items()}
+    mean = geomean([results[key].mean for key in MARKS], weights.values())
+    return mean, mean * math.hypot(*(weights[key] * results[key].spread / results[key].mean for key in MARKS))
 
 
 def change(before: tuple[float, float], after: tuple[float, float]) -> str:

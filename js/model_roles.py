@@ -43,6 +43,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from . import messages as msgs, model_matching, settings as _settings
+from .text_bytes import elide
 
 if TYPE_CHECKING:
     from .logins import Login
@@ -50,7 +51,11 @@ if TYPE_CHECKING:
 
 SETTING = "MODEL_ROLES"
 DEFAULT = "default"
-FAMILY = re.compile(r"([a-z][a-z0-9-]*)\s*>=\s*(\d+(?:\.\d+)*)", re.IGNORECASE)
+
+
+def family_from(text: str) -> re.Match[str] | None:
+    """`FAMILY>=VERSION` as (family, version); None for any other text."""
+    return re.fullmatch(r"([a-z][a-z0-9-]*)\s*>=\s*(\d+(?:\.\d+)*)", text, re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -225,7 +230,7 @@ def check(value: dict[str, Any]) -> None:
             raise ValueError(msgs.ROLE_SHAPE_BAD.said(role=role))
         for entry in (shape["model"], *(shape.get("fallback") or ())):
             if (not isinstance(entry, str) or not entry
-                    or re.search(r"[\s<>]", entry) and not FAMILY.fullmatch(entry) and not short_name(entry)):
+                    or re.search(r"[\s<>]", entry) and not family_from(entry) and not short_name(entry)):
                 raise ValueError(msgs.ROLE_CHOICE_BAD.said(role=role, choice=entry))
 
 
@@ -374,7 +379,7 @@ def model_of(entry: str, login: str | None = None) -> str | None:
     or on nothing yet and no other login has one."""
     if short_name(entry) is not None:
         return next(iter(short_models(entry, cached_lists(login), login)), None)
-    family = FAMILY.fullmatch(entry)
+    family = family_from(entry)
     if family is None:
         return entry
     named = model_matching.family_version(family[1])[0]
@@ -456,8 +461,7 @@ def _why(error: BaseException) -> str:
         return str(error)
     status = provider_errors.error_status(error)
     text = provider_errors.error_message(error) if status else msgs.words_of(network_display.error_text(error))
-    text = " ".join(text.split()).rstrip(".")
-    return text if len(text) <= 160 else text[:159].rstrip() + "…"
+    return elide(" ".join(text.split()).rstrip("."), 160)
 
 
 def fail(pick: Pick, error: BaseException) -> None:
@@ -480,7 +484,7 @@ def set_role(settings_path: Path, role: str, entry: Entry | None) -> None:
     role then."""
     from . import settings_file
 
-    current = settings_file.read(Path(settings_path)).settings if Path(settings_path).exists() else {}
+    current = settings_file.read(settings_path).settings
     roles = {key: given for key, given in (current.get(SETTING) or {}).items() if (short_name(key) or key) != role}
     if entry is not None:
         rest = {"fallback": list(entry.fallback)} if entry.fallback else {}

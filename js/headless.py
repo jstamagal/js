@@ -17,7 +17,6 @@ from . import (
     messages as msgs,
     network_display,
     provider_errors,
-    snippets,
     usage as usage_mod,
 )
 from .text_bytes import elide
@@ -126,7 +125,9 @@ class JsonEvents:
                       **tool_result_summary(payload.get("result"), str(payload.get("name") or ""),
                                            payload.get("args")))
         elif event == "usage":
-            self.usage.add(usage_mod.CallUsage(**{**{"model": "", "provider": None}, **{key: payload[key] for key in usage_mod.CallUsage.__dataclass_fields__ if key in payload}}))
+            self.usage.add(usage_mod.CallUsage(**{
+                "model": "", "provider": None,
+                **{key: payload[key] for key in usage_mod.CallUsage.__dataclass_fields__ if key in payload}}))
         elif event == "error":
             self.emit("error", message=payload.get("error"), retryable=bool(payload.get("retryable")))
 
@@ -146,20 +147,28 @@ class OutputEvents:
                              delay=fields.get("delay"), message=str(fields.get("error", "")))
 
 
+_ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+_WARN_MARK = re.compile(r"^\*+\s*")
+
+
 class LastLine:
     """A text stream that passes writes on to `target` and keeps the last
-    non-blank line written."""
+    non-blank line written, or the whole of a js message that was written last:
+    one that quotes a parser says what is wrong in its first lines."""
 
     def __init__(self, target: TextIO) -> None:
         self.target = target
         self._last_line = ""
         self._pending = ""
+        self._message = ""
 
     @property
     def last_line(self) -> str:
-        return self._pending.strip() or self._last_line
+        return self._message or self._pending.strip() or self._last_line
 
     def write(self, text: str) -> int:
+        if text.strip():
+            self._message = text.strip() if _WARN_MARK.match(_ANSI.sub("", text)) else ""
         self._pending += text
         *done, self._pending = self._pending.split("\n")
         for line in done:
@@ -175,10 +184,6 @@ class LastLine:
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self.target, name)
-
-
-_ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
-_WARN_MARK = re.compile(r"^\*+\s*")
 
 
 # The events of the --json run in progress (`json_run`); None outside one.
@@ -206,7 +211,7 @@ def json_run(run: Callable[[], int], *, stream: bool = True) -> int:
                     code = 1
             except Exception as exc:  # noqa: BLE001 - the stream must still end with a result
                 msgs.warn(msgs.FAILED, error=network_display.error_text(exc))
-                code = 2 if isinstance(exc, snippets.SnippetError) else 1
+                code = 2 if isinstance(exc, (ValueError, OSError)) else 1  # as without --json
     finally:
         active = None
     if events.session is None:

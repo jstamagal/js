@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import bisect
 import mimetypes
 import os
 import re
@@ -10,7 +11,8 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import context_budget, context_window, imagefit, media, messages as msgs, pastes
+from . import context_budget, context_window, imagefit, jail, media, messages as msgs, pastes
+from .capped_process import utf8_end
 from .config import Config
 from .toolkit.fs import detect_visual_mime
 
@@ -45,11 +47,11 @@ def with_note(message: dict, note: str) -> dict:
     return {**message, "content": f"{previous}\n\n{note}" if previous else note}
 
 
-def split_repl_attachments(line: str, *, prefix: str = "@") -> tuple[str, list[str]]:
-    """Extract prefixed attachment tokens from a REPL line (default: @path).
+def split_repl_attachments(line: str) -> tuple[str, list[str]]:
+    """Extract the @path attachment tokens from a REPL line.
 
-    A token is the prefix at the start of a word, then a path: quoted
-    (@"path with spaces.png", or the quote before the prefix) or up to the
+    A token is the @ at the start of a word, then a path: quoted
+    (@"path with spaces.png", or the quote before the @) or up to the
     next space (a backslash keeps a space in it). Any other quote in the line
     is prose. Only the tokens' spans
     are cut from the original text; everything else (quotes, repeated spaces,
@@ -63,8 +65,6 @@ def split_repl_attachments(line: str, *, prefix: str = "@") -> tuple[str, list[s
     the @path ones; its label, `[image #N]`, takes its place in the text so
     the model can tell which image the words refer to.
     """
-    if not prefix:
-        return pastes.shown(line), _images(line)
     attachments: list[str] = []
 
     def attached(match: re.Match[str]) -> str:
@@ -77,14 +77,13 @@ def split_repl_attachments(line: str, *, prefix: str = "@") -> tuple[str, list[s
             name, rest = _ESCAPED.sub(r"\1", bare) or name, raw[len(bare):]
         if not _names_file(name):
             if _path_shaped(name):
-                msgs.warn(msgs.ATTACHMENT_LEFT_AS_TEXT, word=prefix + name)
+                msgs.warn(msgs.ATTACHMENT_LEFT_AS_TEXT, word="@" + name)
             return match[0]
         if name not in attachments:
             attachments.append(name)
         return rest
 
-    at = re.escape(prefix)
-    token = rf"""(?<!\S)(?:(?:{at}(["'])|(["']){at})(?P<quoted>.+?)(?:\1|\2)|{at}(?P<bare>(?:\\.|\S)+))"""
+    token = r"""(?<!\S)(?:(?:@(["'])|(["'])@)(?P<quoted>.+?)(?:\1|\2)|@(?P<bare>(?:\\.|\S)+))"""
     prompt = re.sub(token, attached, line)
     return pastes.shown(prompt), attachments + _images(prompt)
 
@@ -95,7 +94,7 @@ def _images(line: str) -> list[str]:
 
 
 def _names_file(raw: str) -> bool:
-    """Whether ``raw`` after the prefix names a file or directory that exists."""
+    """Whether ``raw`` after the @ names a file or directory that exists."""
     try:
         return _resolve_path(raw, Path.cwd()).exists()
     except (OSError, RuntimeError, ValueError):
@@ -139,16 +138,13 @@ def build_user_message(
     a one-shot run gives none, so its files always go in.
     """
 
-    paths = list(attachments or [])
     room = context_window.attachment_room(cfg) if room is None else room
     left = room.tokens - context_budget.estimate_message_tokens(
         {"role": "user", "content": prompt}, chars_per_token=room.chars_per_token)
-    text_blocks: list[str] = []
+    text_blocks = [prompt]
     file_parts: list[dict] = []
-    if prompt:
-        text_blocks.append(prompt)
 
-    for raw_path in paths:
+    for raw_path in attachments or ():
         if isinstance(raw_path, Text):
             if raw_path.text:
                 text_blocks.append(raw_path.text)
@@ -174,9 +170,7 @@ def build_user_message(
     if not text and not file_parts:
         raise AttachmentError(msgs.PROMPT_EMPTY.said())
 
-    if file_parts:
-        return {"role": "user", "content": text, media.MEDIA_KEY: file_parts}
-    return {"role": "user", "content": text}
+    return {"role": "user", "content": text, **({media.MEDIA_KEY: file_parts} if file_parts else {})}
 
 
 @dataclass(frozen=True)
@@ -225,8 +219,8 @@ def _prepare_attachment(
     if isinstance(raw_path, pastes.Image):
         return _prepare_bytes(raw_path, Path(raw_path), raw_path.content, cfg, room=room)
 
-    path = _resolve_path(raw_path, cwd or Path.cwd())
     try:
+        path = _resolve_path(raw_path, cwd or Path.cwd())
         info = path.stat()
     except OSError as exc:
         if not missing_ok:
@@ -239,7 +233,7 @@ def _prepare_attachment(
     if not stat.S_ISREG(info.st_mode):
         raise AttachmentError(msgs.ATTACHMENT_NOT_A_FILE.said(path=path))
     try:
-        with open(path, "rb", opener=lambda name, flags: os.open(name, flags | os.O_NONBLOCK)) as fh:
+        with open(path, "rb", opener=lambda _name, flags: jail.opener(path, flags | os.O_NONBLOCK)) as fh:
             opened = os.fstat(fh.fileno())
             if not stat.S_ISREG(opened.st_mode):
                 raise AttachmentError(msgs.ATTACHMENT_NOT_A_FILE.said(path=path))
@@ -311,21 +305,15 @@ def _longest_fitting(display_path: str, data: bytes, size: int, room: _Room) -> 
     character is at most four bytes, which bounds the search."""
 
     def head(n: int) -> bytes:
-        return _strip_incomplete_utf8_tail(data[:n])
+        return data[:utf8_end(data[:n])]
 
-    def fits(n: int) -> bool:
+    def cost(n: int) -> int:
         kept = head(n)
-        text = _format_text_attachment(display_path, kept.decode("utf-8", errors="replace"), size, len(kept))
-        return room.cost(text) <= room.left
+        return room.cost(_format_text_attachment(
+            display_path, kept.decode("utf-8", errors="replace"), size, len(kept)))
 
-    low, high = 0, min(len(data), room.most_bytes())
-    while low < high:
-        middle = (low + high + 1) // 2
-        if fits(middle):
-            low = middle
-        else:
-            high = middle - 1
-    return head(low)
+    lengths = range(1, min(len(data), room.most_bytes()) + 1)
+    return head(bisect.bisect_right(lengths, room.left, key=cost))
 
 
 def _prepare_image(display_path: str, mime: str, size: int, data: bytes, cfg: Config,
@@ -345,30 +333,14 @@ def _resolve_path(raw_path: str, cwd: Path) -> Path:
     path = Path(os.path.expanduser(raw_path))
     if not path.is_absolute():
         path = cwd / path
-    return path.resolve()
-
-
-def _strip_incomplete_utf8_tail(data: bytes) -> bytes:
-    """Drop a partial multibyte UTF-8 sequence left dangling at the end of a
-    byte-limited read, so a codepoint split across the read boundary doesn't make
-    valid UTF-8 look like binary."""
-    for back in range(1, 4):
-        if back > len(data):
-            break
-        b = data[-back]
-        if b < 0x80:            # plain ascii tail byte, nothing in progress
-            break
-        if b >= 0xC0:           # lead byte: it starts an N-byte sequence
-            need = 4 if b >= 0xF0 else 3 if b >= 0xE0 else 2
-            return data[: -back] if back < need else data
-    return data
+    return path.resolve() if jail.active() is None else jail.named(path)
 
 
 def _looks_text(data: bytes) -> bool:
     if b"\x00" in data:
         return False
     try:
-        _strip_incomplete_utf8_tail(data).decode("utf-8")
+        data[:utf8_end(data)].decode("utf-8")
     except UnicodeDecodeError:
         return False
     return True
@@ -377,15 +349,15 @@ def _looks_text(data: bytes) -> bool:
 def _format_text_attachment(display_path: str, text: str, size: int, kept: int | None) -> str:
     """The attachment's text: a header naming the file, then its text fenced.
     ``kept`` is the bytes of a file that was cut; None when it goes whole."""
-    fence = _fence_for(text)
     header = f'Attached file: {display_path} ({size} bytes)'
     if kept is not None:
         header += f' [cut to its first {kept} bytes: the rest did not fit in the context window]'
-    return f'{header}\n{fence}\n{text}\n{fence}'
+    return f'{header}\n{fenced(text)}'
 
 
-def _fence_for(text: str) -> str:
+def fenced(text: str) -> str:
+    """``text`` as a code block, in a fence longer than any in it."""
     fence = "```"
     while fence in text:
         fence += "`"
-    return fence
+    return f"{fence}\n{text}\n{fence}"

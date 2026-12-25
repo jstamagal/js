@@ -58,14 +58,14 @@ import os
 import re
 import shutil
 import sys
-import threading
 import time
 import weakref
-from dataclasses import asdict, dataclass, replace
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from . import oslock
+from . import atomic, oslock
 
 POLL_S = 0.25
 COALESCE_S = 0.3
@@ -87,6 +87,7 @@ BROADCAST = "*"
 # The file in a bus's ROOT naming the text log its messages are echoed to.
 ECHO_FILE = ".echo"
 _NAME = re.compile(r"[A-Za-z0-9_.-]+")
+_json = json.JSONEncoder(ensure_ascii=False).encode
 
 
 def check_name(name: str) -> str:
@@ -123,7 +124,7 @@ class Msg:
                 "body": self.body}
 
     def dumps(self) -> str:
-        return json.dumps(self.as_dict() | ({} if self.delivered else {"delivered": False}), ensure_ascii=False)
+        return _json(self.as_dict() | ({} if self.delivered else {"delivered": False}))
 
     @classmethod
     def loads(cls, text: str) -> Msg:
@@ -152,7 +153,7 @@ class Cell:
         return f"task:{self.id}"
 
     def as_dict(self) -> dict:
-        return asdict(self)
+        return dict(vars(self))
 
 
 class Room:
@@ -188,11 +189,17 @@ class Room:
     def present(self, name: str) -> bool:
         """Whether an agent has <name>'s seat."""
         try:
-            os.close(oslock.take(self.root / name, oslock.SHARED, wait=False))
-        except oslock.Busy:
+            home = os.open(f"{self.root}/{name}", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+        except OSError:
+            return False
+        try:
+            fcntl.flock(home, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
             return True
         except OSError:
             pass
+        finally:
+            os.close(home)
         return False
 
     def leave(self, name: str) -> None:
@@ -218,7 +225,7 @@ class Room:
         return os.path.exists(f"{self.root}/{name}/pid")
 
     def asleep(self, name: str) -> bool:
-        return (self.root / name / "asleep").is_file()
+        return os.path.isfile(f"{self.root}/{name}/asleep")
 
     def quiet(self) -> bool:
         """True when every member is asleep with nothing waiting: the swarm has nothing to do."""
@@ -234,8 +241,7 @@ class Room:
             return 0.0
 
     def set_hold(self, seconds: float) -> None:
-        self.root.mkdir(parents=True, exist_ok=True)
-        _replace_text(self.root / "hold", repr(max(0.0, float(seconds))))
+        atomic.write(self.root / "hold", repr(max(0.0, float(seconds))).encode())
 
     # rollcall: presence is the lock, so nobody is asked and nobody answers
 
@@ -258,13 +264,26 @@ class Room:
 
     @contextlib.contextmanager
     def _locked(self):
-        self.root.mkdir(parents=True, exist_ok=True)
-        with open(self.root / ".lock", "a+") as lock:
+        path, flags = f"{self.root}/.lock", os.O_RDWR | os.O_CREAT | os.O_CLOEXEC
+        try:
+            lock = os.open(path, flags, 0o666)
+        except FileNotFoundError:
+            self.root.mkdir(parents=True, exist_ok=True)
+            lock = os.open(path, flags, 0o666)
+        try:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            try:
-                yield
-            finally:
-                fcntl.flock(lock, fcntl.LOCK_UN)
+            yield
+        finally:
+            # Let go of by name: a child being forked may still hold a copy of the descriptor.
+            fcntl.flock(lock, fcntl.LOCK_UN)
+            os.close(lock)
+
+    def _stored(self, name: str, empty: Any) -> Any:
+        """The JSON in ROOT/<name>, ``empty`` when there is none."""
+        try:
+            return json.loads(_read_text(f"{self.root}/{name}"))
+        except (OSError, ValueError):
+            return empty
 
     # messages
 
@@ -277,62 +296,66 @@ class Room:
         kind = check_kind(kind)
         with self._locked():
             msg = Msg(self._next_seq(), time.time(), sender, to, kind, body, deliver)
-            with open(self.log, "a", encoding="utf-8") as f:
-                f.write(msg.dumps() + "\n")
+            text = msg.dumps().encode()
+            with open(self.log, "ab") as f:
+                f.write(text + b"\n")
             self._echo(msg)
             if deliver:
-                names = {name for name in self._names() if name != sender
-                         and (to == BROADCAST or kind in self.subs_of(name))
+                names = {name for name in (self._names() if to == BROADCAST else self._subscribers(kind))
                          # Nobody reads what lands for an agent that ended.
-                         and (self.present(name) or not self.had_agent(name))}
+                         if name != sender and (self.present(name) or not self.had_agent(name))}
                 for name in sorted(names if to == BROADCAST else names | {to}):
-                    self._drop(name, msg)
+                    atomic.write(f"{self.root}/{name}/inbox/{msg.seq:08d}.json", text)
         return msg
 
     # echo: every message also goes, as text, to the file ROOT/.echo names (the
     # home's board log, which `js board` follows), tagged with the bus's name
 
     def set_echo(self, path: str | os.PathLike[str]) -> None:
-        self.root.mkdir(parents=True, exist_ok=True)
-        _replace_text(self.root / ECHO_FILE, str(path))
+        atomic.write(self.root / ECHO_FILE, str(path).encode())
 
     def _echo(self, msg: Msg) -> None:
         try:
-            target = (self.root / ECHO_FILE).read_text(encoding="utf-8").strip()
+            target = _read_text(f"{self.root}/{ECHO_FILE}").strip()
         except OSError:
             return
         if not target:
             return
         with contextlib.suppress(OSError):
-            with open(target, "a", encoding="utf-8") as f:
-                f.write(echo_line(self.root.name, msg))
+            with open(target, "ab") as f:
+                f.write(echo_line(self.root.name, msg).encode())
 
     def _next_seq(self) -> int:
         """Under the lock. The counter file is the fast path; the log is the truth."""
-        counter = self.root / ".seq"
+        counter = f"{self.root}/.seq"
         try:
-            seq = int(counter.read_text()) + 1
+            seq = int(_read_text(counter)) + 1
         except (OSError, ValueError):
             seq = 1
             if self.log.is_file():
                 with open(self.log, encoding="utf-8", errors="replace") as f:
                     seq = sum(1 for _ in f) + 1
-        counter.write_text(str(seq))
+        with open(counter, "wb") as f:
+            f.write(str(seq).encode())
         return seq
-
-    def _drop(self, name: str, msg: Msg) -> None:
-        inbox = self.root / name / "inbox"
-        inbox.mkdir(parents=True, exist_ok=True)
-        _replace_text(inbox / f"{msg.seq:08d}.json", msg.dumps())
 
     # subscriptions: a message of a subscribed kind reaches the subscriber whoever it was sent to
 
     def subs_of(self, name: str) -> set[str]:
         try:
-            with open(f"{self.root}/{name}/subs", encoding="utf-8") as f:
-                return set(f.read().split())
+            return set(_read_text(f"{self.root}/{name}/subs").split())
         except OSError:
             return set()
+
+    def _subscribers(self, kind: str) -> list[str]:
+        """Every name with an inbox that subscribed to ``kind``."""
+        root = str(self.root)
+        try:
+            names = os.listdir(root)
+        except OSError:
+            return []
+        return [name for name in names if os.access(f"{root}/{name}/subs", os.F_OK)
+                and kind in self.subs_of(name) and os.path.isdir(f"{root}/{name}/inbox")]
 
     def subscribe(self, name: str, kind: str, on: bool = True) -> set[str]:
         check_name(name)
@@ -340,9 +363,7 @@ class Room:
         with self._locked():
             kinds = self.subs_of(name)
             (kinds.add if on else kinds.discard)(kind)
-            path = self.root / name / "subs"
-            path.parent.mkdir(parents=True, exist_ok=True)
-            _replace_text(path, "".join(k + "\n" for k in sorted(kinds)))
+            atomic.write(self.root / name / "subs", "".join(k + "\n" for k in sorted(kinds)).encode())
         return kinds
 
     # claims: one holder per key, for a while
@@ -391,16 +412,12 @@ class Room:
             return self._claims()
 
     def _claims(self) -> dict[str, dict]:
-        try:
-            raw = json.loads((self.root / "claims.json").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            raw = {}
         now = time.time()
-        return {k: v for k, v in raw.items()
+        return {k: v for k, v in self._stored("claims.json", {}).items()
                 if isinstance(v, dict) and (v.get("expires") is None or float(v["expires"]) > now)}
 
     def _write_claims(self, claims: dict[str, dict]) -> None:
-        _replace_text(self.root / "claims.json", json.dumps(claims, ensure_ascii=False))
+        atomic.write(self.root / "claims.json", json.dumps(claims, ensure_ascii=False).encode())
 
     # the work board: cells posted, taken, finished
 
@@ -408,9 +425,9 @@ class Room:
         """Put work on the board and tell everyone with a `task` message."""
         check_name(by)
         with self._locked():
-            cells = self._cells()
-            cell = Cell(max((c.id for c in cells), default=0) + 1, title.strip(), body, by, time.time())
-            self._write_cells([*cells, cell])
+            rows = self._rows()
+            cell = Cell(max((row["id"] for row in rows), default=0) + 1, title.strip(), body, by, time.time())
+            self._write_rows([*rows, cell.as_dict()])
         self.send(by, BROADCAST, f'task #{cell.id}: {cell.title}' + (f'\n{body}' if body.strip() else ""), TASK)
         return cell
 
@@ -418,36 +435,34 @@ class Room:
         """Take cell `cell_id` for `who`: a claim on its key with no timer."""
         check_name(who)
         with self._locked():
-            cells = self._cells()
-            cell = next((c for c in cells if c.id == cell_id), None)
-            if cell is None:
-                raise KeyError(cell_id)
+            rows = self._rows()
+            row = _row(rows, cell_id)
+            cell = Cell(**row)
             if cell.status == "done":
                 return False, cell.holder, 0.0
             yours, holder, expires = self._claim_locked(cell.key, who, None)
             if yours:
-                self._write_cells([replace(c, status="taken", holder=who) if c.id == cell_id else c
-                                   for c in cells])
+                row.update(status="taken", holder=who)
+                self._write_rows(rows)
             return yours, holder, expires
 
     def finish_cell(self, cell_id: int, who: str, result: str = "") -> Cell:
         """Mark the cell done with `result`, free its claim, tell everyone with a `done` message."""
         check_name(who)
         with self._locked():
-            cells = self._cells()
-            done = next((c for c in cells if c.id == cell_id), None)
-            if done is None:
-                raise KeyError(cell_id)
+            rows = self._rows()
+            row = _row(rows, cell_id)
+            done = Cell(**row)
             claims = self._claims()
             if done.status == "done":
                 raise PermissionError(f'ERROR: task #{cell_id} is already done')
             if claims.get(done.key, {}).get("holder") != who:
                 raise PermissionError(f'ERROR: task #{cell_id} is not held by you; take it before finishing')
-            done = replace(done, status="done", holder=who, result=result)
-            self._write_cells([done if c.id == cell_id else c for c in cells])
-            if done.key in claims:
-                del claims[done.key]
-                self._write_claims(claims)
+            row.update(status="done", holder=who, result=result)
+            done = Cell(**row)
+            self._write_rows(rows)
+            del claims[done.key]
+            self._write_claims(claims)
         self.send(who, BROADCAST, f'done #{done.id}: {done.title}' + (f'\n{result}' if result.strip() else ""), DONE)
         return done
 
@@ -459,26 +474,27 @@ class Room:
         A taken cell whose claim was released is open again."""
         with self._locked():
             claims = self._claims()
-            cells = self._cells()
-        live = []
-        for c in cells:
-            if c.status == "done":
-                live.append(c)
-            elif c.key in claims:
-                live.append(replace(c, status="taken", holder=claims[c.key]["holder"]))
-            else:
-                live.append(replace(c, status="open", holder=""))
-        return sorted(live, key=lambda c: (c.status == "done", c.id))
+            rows = self._rows()
+        for row in rows:
+            if row.get("status") != "done":
+                claim = claims.get(f"task:{row['id']}")
+                row.update({"status": "taken", "holder": claim["holder"]} if claim else {"status": "open", "holder": ""})
+        return sorted([Cell(**row) for row in rows], key=lambda c: (c.status == "done", c.id))
 
-    def _cells(self) -> list[Cell]:
-        try:
-            raw = json.loads((self.root / "cells.json").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            raw = []
-        return [Cell(**d) for d in raw]
+    def _rows(self) -> list[dict]:
+        """The cells as cells.json has them."""
+        return self._stored("cells.json", [])
 
-    def _write_cells(self, cells: list[Cell]) -> None:
-        _replace_text(self.root / "cells.json", json.dumps([c.as_dict() for c in cells], ensure_ascii=False))
+    def _write_rows(self, rows: list[dict]) -> None:
+        atomic.write(self.root / "cells.json", json.dumps(rows, ensure_ascii=False).encode())
+
+
+def _row(rows: list[dict], cell_id: int) -> dict:
+    """The row of cell ``cell_id``; a KeyError when the board has none."""
+    for row in rows:
+        if row["id"] == cell_id:
+            return row
+    raise KeyError(cell_id)
 
 
 class Inbox:
@@ -489,11 +505,15 @@ class Inbox:
         # written once, and the REPL looks at its inbox four times a second.
         self._read_before: dict[str, Msg] = {}
 
-    def pending(self) -> bool:
+    def _files(self) -> list[str]:
+        """The names of the waiting messages' files, in seq order."""
         try:
-            return any(n.endswith(".json") and not n.startswith(".") for n in os.listdir(self.path))
+            return sorted([n for n in os.listdir(self.path) if n.endswith(".json") and not n.startswith(".")])
         except FileNotFoundError:
-            return False
+            return []
+
+    def pending(self) -> bool:
+        return bool(self._files())
 
     def drain(self, *, skip: frozenset[str] = frozenset()) -> list[Msg]:
         """Every waiting message in seq order, each handed over once; those of
@@ -508,24 +528,21 @@ class Inbox:
         """The waiting messages of ``kinds``, in seq order, each handed over once."""
         return self._read(take=True, keep=lambda m: m.kind in kinds)
 
-    def _read(self, take: bool, keep=lambda _m: True) -> list[Msg]:
-        try:
-            names = sorted(n for n in os.listdir(self.path) if n.endswith(".json") and not n.startswith("."))
-        except FileNotFoundError:
-            return []
+    def _read(self, take: bool, keep: Callable[[Msg], bool]) -> list[Msg]:
         out = []
         before, self._read_before = self._read_before, {}
-        for n in names:
-            p = self.path / n
+        for n in self._files():
+            p = f"{self.path}/{n}"
             try:
-                msg = before.get(n) or Msg.loads(p.read_text(encoding="utf-8"))
-                if take and keep(msg):
-                    p.unlink()
+                msg = before.get(n) or Msg.loads(_read_text(p))
+                wanted = keep(msg)
+                if take and wanted:
+                    os.unlink(p)
             except (OSError, ValueError):
                 continue
-            if keep(msg):
+            if wanted:
                 out.append(msg)
-            if not (take and keep(msg)):
+            if not (take and wanted):
                 self._read_before[n] = msg
         return out
 
@@ -541,20 +558,18 @@ class Inbox:
             time.sleep(POLL_S)
 
 
-def _replace_text(path: Path, text: str) -> None:
-    """Write `path` whole: a reader sees the old text or the new, never half."""
-    tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
-    tmp.write_text(text, encoding="utf-8")
-    os.replace(tmp, path)
+def _read_text(path: str) -> str:
+    with open(path, "rb") as f:
+        return f.read().decode()
 
 
-async def next_look() -> None:
-    """Wait for the next look at an inbox, at most ``POLL_S`` away. The looks
-    fall on multiples of ``POLL_S`` of the clock every process shares, so
+async def next_look(every: float = POLL_S) -> None:
+    """Wait for the next look at an inbox, at most ``every`` seconds away. The
+    looks fall on multiples of it of the clock every process shares, so
     however many waits an event loop has, they are one wake-up of it."""
     import asyncio
 
-    await asyncio.sleep(POLL_S - time.monotonic() % POLL_S)
+    await asyncio.sleep(every - time.monotonic() % every)
 
 
 def render(msgs: list[Msg], me: str) -> str:
@@ -564,8 +579,7 @@ def render(msgs: list[Msg], me: str) -> str:
         to = 'you' if m.to == me else m.to
         kind = "" if m.kind == 'say' else f' {m.kind}'
         seq = f'#{m.seq}' if m.seq else ""
-        stamp = time.strftime('%H:%M:%S', time.localtime(m.ts))
-        lines.append(f'[{seq}{kind} {m.sender} -> {to} {stamp}]'.replace('[ ', '['))
+        lines.append(f'[{seq}{kind} {m.sender} -> {to} {clock(m.ts)}]'.replace('[ ', '['))
         lines.append(m.body.rstrip())
         lines.append("")
     return "\n".join(lines).rstrip()
@@ -614,8 +628,9 @@ def board_text(cells: list[Cell]) -> str:
     from . import messages as msgs
 
     lines = []
+    states = {"open": msgs.SWARM_BOARD_OPEN.words(), "taken": msgs.SWARM_BOARD_TAKEN, "done": msgs.SWARM_BOARD_DONE}
     for c in cells:
-        state = {"open": msgs.SWARM_BOARD_OPEN.words(), "taken": msgs.SWARM_BOARD_TAKEN.format(holder=c.holder), "done": msgs.SWARM_BOARD_DONE.format(holder=c.holder)}[c.status]
+        state = states[c.status] if c.status == "open" else states[c.status].format(holder=c.holder)
         lines.append(msgs.SWARM_BOARD_ROW.format(id=c.id, state=state, title=c.title) + (msgs.SWARM_BOARD_FROM.format(by=c.by) if c.by else ""))
         first = (c.result if c.status == "done" else c.body).strip().splitlines()
         if first:
@@ -672,9 +687,7 @@ class Agent:
     def steer(self) -> dict | None:
         """``run_turn_async``'s steer: the inbox as a user message at a tool boundary."""
         msgs = self._take(self.inbox.drain(skip=RUNNER_KINDS))
-        if not msgs:
-            return None
-        return self._message(msgs, steered=True)
+        return self.wake_message(msgs, steered=True) if msgs else None
 
     async def sleep_async(self) -> list[Msg]:
         """Wait until something lands, or the alarm set by `wake_me` goes off.
@@ -712,10 +725,7 @@ class Agent:
         self.alarm = None
         return Msg(0, time.time(), CLOCK, self.name, TICK, 'The time you asked to be woken after has passed.')
 
-    def wake_message(self, msgs: list[Msg]) -> dict:
-        return self._message(msgs)
-
-    def _message(self, msgs: list[Msg], **flags: bool) -> dict:
+    def wake_message(self, msgs: list[Msg], **flags: bool) -> dict:
         """``msgs`` as one user message, from their sender when they have one, else from js."""
         from . import history_record  # `js.swarm send` never needs the SDK it loads
 
@@ -772,12 +782,8 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("to", help=msgs.SWARM_SEND_TO.words())
     s.add_argument("text", nargs="?")
     s.add_argument("--kind", default="say", help=msgs.SWARM_SEND_KIND.words())
-    m = sub.add_parser("members", help=msgs.SWARM_MEMBERS.words())
-    m.add_argument("root")
-    q = sub.add_parser("quiet", help=msgs.SWARM_QUIET.words())
-    q.add_argument("root")
-    c = sub.add_parser("cells", help=msgs.SWARM_CELLS.words())
-    c.add_argument("root")
+    for name, about in ("members", msgs.SWARM_MEMBERS), ("quiet", msgs.SWARM_QUIET), ("cells", msgs.SWARM_CELLS):
+        sub.add_parser(name, help=about.words()).add_argument("root")
     p = sub.add_parser("post", help=msgs.SWARM_POST.words())
     p.add_argument("root")
     p.add_argument("by")

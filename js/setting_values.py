@@ -4,6 +4,7 @@ spelled as a jsrc line holds it (`config_value_text`)."""
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import json
 import math
@@ -20,14 +21,13 @@ from . import (
     sampling as _sampling,
     setting_choices,
 )
-from .settings import SettingSpec, default_value, parent_spec, set_dotted
+from .settings import SettingSpec, default_value, parent_spec, set_dotted, spec_for
 
 # ---------------------------------------------------------------------------
 # Value coercion (shared by the env layer and the `set` command)
 # ---------------------------------------------------------------------------
 
-_TRUE_TOKENS = {"1", "true", "yes", "on"}
-_FALSE_TOKENS = {"0", "false", "no", "off"}
+_BOOL_TOKENS = {**dict.fromkeys(("1", "true", "yes", "on"), True), **dict.fromkeys(("0", "false", "no", "off"), False)}
 _TOOL_ALIAS_NAME_RE = re.compile(r"[A-Za-z0-9_-]+")
 
 
@@ -48,6 +48,7 @@ def is_key_name(value: object) -> bool:
         return False
     return True
 
+
 def steer_mode(value: Any) -> str:
     """The STEER_MODE mode ``value`` names, or its stock value for anything else."""
     text = str(value or "").strip().lower()
@@ -55,33 +56,19 @@ def steer_mode(value: Any) -> str:
 
 
 def parse_bool(raw: str) -> bool | None:
-    v = raw.strip().lower()
-    if v in _TRUE_TOKENS:
-        return True
-    if v in _FALSE_TOKENS:
-        return False
-    return None
+    return _BOOL_TOKENS.get(raw.strip().lower())
 
 
 def coerce_extra_value(raw: str) -> Any:
     """Coerce a CLI ``--extra KEY=VALUE`` right-hand side: int, then float, then
     bool/null tokens, else string."""
-    try:
-        return int(raw)
-    except ValueError:
-        pass
-    try:
-        return float(raw)
-    except ValueError:
-        pass
-    lowered = raw.strip().lower()
-    if lowered in {"true", "yes", "on"}:
-        return True
-    if lowered in {"false", "no", "off"}:
-        return False
-    if lowered in {"null", "none"}:
+    for number in (int, float):
+        with contextlib.suppress(ValueError):
+            return number(raw)
+    if raw.strip().lower() in ("null", "none"):
         return None
-    return raw
+    found = parse_bool(raw)
+    return raw if found is None else found
 
 
 def _unquoted(spec: SettingSpec, text: str) -> str:
@@ -109,23 +96,32 @@ def coerce_value(spec: SettingSpec, raw: str) -> tuple[Any, str | None]:
     return None, error
 
 
-def map_spec(key: str) -> SettingSpec | None:
-    """The map setting ``key`` is an entry of (`EXTRA_PARAMS` for
-    `EXTRA_PARAMS.organization`), or None."""
+def setting_at(key: str) -> tuple[SettingSpec | None, tuple[str, ...]]:
+    """The setting ``key`` names, in any case and spelling, and the path its
+    value is at: its own name, or that and the name of an entry of a map
+    setting (`EXTRA_PARAMS.organization`), as typed. No spec for a name that is
+    neither."""
+    spec = spec_for(key)
+    if spec is not None:
+        return spec, (spec.key,)
     spec = parent_spec(key)
-    return spec if spec is not None and spec.type == "map" and all(key.split(".")) else None
+    head, *rest = key.split(".")
+    path = (head if spec is None else spec.key, *rest)
+    return spec if spec is not None and spec.type == "map" and all(path) else None, path
 
 
-def coerce_map_entry(spec: SettingSpec, settings: dict, key: str, raw: str) -> tuple[Any, str | None]:
-    """Coerce ``raw`` for ``key``, an entry of the map setting ``spec``.
-    Returns (value, error). A JSON string literal is the string it spells;
+def coerce_at(spec: SettingSpec, settings: dict, path: tuple[str, ...], raw: str) -> tuple[Any, str | None]:
+    """Coerce ``raw`` for what `setting_at` found. Returns (value, error). For
+    an entry of a map, a JSON string literal is the string it spells;
     anything else is read loosely (`coerce_extra_value`). ``settings``' map
     with the entry set is checked as a whole value of it would be."""
+    if len(path) == 1:
+        return coerce_value(spec, raw)
     decoded = jsrc_line.from_line_literal(raw.strip())
     value = decoded if decoded != raw.strip() else coerce_extra_value(raw)
     current = settings.get(spec.key)
     merged = {spec.key: copy.deepcopy(current) if isinstance(current, dict) else {}}
-    set_dotted(merged, tuple(key.split(".")), value)
+    set_dotted(merged, path, value)
     _merged, error = coerce_value(spec, json.dumps(merged[spec.key], default=str))
     return (value, None) if error is None else (None, error)
 

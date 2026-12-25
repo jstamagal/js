@@ -5,11 +5,13 @@ see, and the REPL's "produced nothing" branch drops the user's prompt with it.""
 from __future__ import annotations
 
 import asyncio
+import json
 
 import pytest
+import turn_driver
 from test_runtime_cluster_fixes import _cfg, _Recorder
 
-from js import runtime
+from js import conversation, owning_loop, runtime
 
 
 def _cancel_midstream(tmp_path, monkeypatch, stream):
@@ -54,3 +56,32 @@ def test_cancel_before_any_text_appends_nothing(tmp_path, monkeypatch):
     messages = _cancel_midstream(tmp_path, monkeypatch, silent_stream)
 
     assert [m["role"] for m in messages] == ["user"]
+
+
+def test_a_cancel_while_a_whole_reply_waits_its_turn_charges_and_keeps_it(tmp_path, monkeypatch):
+    cfg = turn_driver.config(tmp_path)
+
+    async def drive():
+        line = asyncio.Lock()
+        monkeypatch.setitem(owning_loop._in_line, asyncio.get_running_loop(), line)
+        arrived = asyncio.Event()
+
+        async def stream(**kwargs):
+            kwargs["on_text"]("the whole answer")
+            await line.acquire()    # another subagent's step is running
+            arrived.set()
+            return turn_driver.reply(text="the whole answer")
+
+        monkeypatch.setattr(runtime.model_client, "stream_model_async", stream)
+        chat = conversation.Conversation(cfg, "SYS", telemetry=runtime.Telemetry(cfg.session_file))
+        turn = asyncio.create_task(chat.turn({"role": "user", "content": "go"}, suppress_output=True))
+        await arrived.wait()
+        turn.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await turn
+
+    asyncio.run(drive())
+    records = [json.loads(line) for line in cfg.session_file.read_text(encoding="utf-8").splitlines()]
+    assert [r["call"]["input_tokens"] for r in records if r["kind"] == "usage"] == [100]
+    reply = [r["message"] for r in records if r["kind"] == "message"][-1]
+    assert reply["content"] == "the whole answer" and "incomplete_reason" not in reply

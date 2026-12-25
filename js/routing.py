@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from typing import Any
 
 from . import endpoint_uri, logins as _logins, messages as msgs, model_roles, providers
@@ -137,7 +137,7 @@ class Wire:
     ``provider_name`` and ``sdk_provider_name`` are ``provider_id`` and
     ``sdk``, "" with no provider; ``explicit_provider`` is whether a provider id
     was given at all. ``chat_completions`` is OpenAI chat completions: the
-    openai SDK off the Responses API, which is also every run with no provider.
+    openai SDK id off the Responses API, which is also every run with no provider.
     ``reasoning_content`` is whether an OpenAI chat-completions request goes
     through js's ``reasoning_content`` adapter: an operator-run endpoint, the
     custom_openai transport, or a base URL other than the provider's default.
@@ -275,9 +275,17 @@ class _Point:
     own: _Point | None = None
 
 
+def changed[Value: (Ask, _Point)](value: Value, **fields: Any) -> Value:
+    """`dataclasses.replace`, which takes eight times as long: a route takes some
+    twenty of these, and the status bar asks for it once a second."""
+    copy = object.__new__(type(value))
+    object.__setattr__(copy, "__dict__", value.__dict__ | fields)
+    return copy
+
+
 def _moved(at: _Point, provider_id: str | None, **changes: Any) -> _Point:
     """``at`` on another provider: the URL, key and headers stay behind."""
-    return replace(at, **{"provider_id": provider_id, "base_url": None, "api_key": None, "headers": {}, "short": None,
+    return changed(at, **{"provider_id": provider_id, "base_url": None, "api_key": None, "headers": {}, "short": None,
                           **changes})
 
 
@@ -299,14 +307,14 @@ def _step(at: _Point, ask: Ask, lookup: _Lookup, sources: Mapping[str, str]) -> 
     first entry that leads to a provider here and has not failed."""
     env = lookup.env
     if ask.roles is not None:
-        at = replace(at, roles=ask.roles)
+        at = changed(at, roles=ask.roles)
     role = ask.role or (None if ask.whole else model_roles.role_name(ask.model, at.roles))
     if role is None:
         if ask.whole or model_roles.short_name(ask.model) is None:
             return _named(at, ask, env, sources)
         to, unread = _meant(at, ask, None, lookup, sources)
         if not to.model:
-            return replace(to, pick=model_roles.Pick(model_roles.short_name(ask.model), passed=unread, short=True))
+            return changed(to, pick=model_roles.Pick(model_roles.short_name(ask.model), passed=unread, short=True))
         return to
     written = model_roles.lookup(role, at.roles)
     models = model_roles.entries(role, at.roles)
@@ -317,8 +325,8 @@ def _step(at: _Point, ask: Ask, lookup: _Lookup, sources: Mapping[str, str]) -> 
     lead = providers.qualified_model_id(ask.provider_id, ask.model) if ask.role else None
     ways = [(lead, ask)] if lead else []
     if ask.role:
-        ask = replace(ask, provider_id=None, whole=False, role=None)
-    ways += [(entry, replace(ask, model=entry, here=False)) for entry in models if entry != lead]
+        ask = changed(ask, provider_id=None, whole=False, role=None)
+    ways += [(entry, changed(ask, model=entry, here=False)) for entry in models if entry != lead]
     effort, passed = written.effort if written is not None else None, []
     for entry, asked in ways:
         why = model_roles.why_failed(role, entry)
@@ -327,22 +335,22 @@ def _step(at: _Point, ask: Ask, lookup: _Lookup, sources: Mapping[str, str]) -> 
             if to is not None:
                 if lead and entry != lead and providers.qualified_model_id(to.provider_id, to.model) == lead:
                     continue
-                return replace(to, pick=model_roles.Pick(role, entry, effort, tuple(passed)))
+                return changed(to, pick=model_roles.Pick(role, entry, effort, tuple(passed)))
         passed.append((entry, why))
-    at = _named(at, replace(ask, model=None), env, sources)
+    at = _named(at, changed(ask, model=None), env, sources)
     if not passed and role == model_roles.DEFAULT and (provider := providers.get_provider(at.provider_id)) is not None:
         # PROVIDER with its own model variable (OLLAMA_MODEL) names a model too.
         model = providers.first_env(provider.model_env, env)
         if model:
-            return replace(at, model=model, unlogged=None, pick=None, short=None)
-    return replace(at, model="", unlogged=None, short=None, pick=model_roles.Pick(role, "", effort, tuple(passed)))
+            return changed(at, model=model, unlogged=None, pick=None, short=None)
+    return changed(at, model="", unlogged=None, short=None, pick=model_roles.Pick(role, "", effort, tuple(passed)))
 
 
 def _entry(at: _Point, ask: Ask, login: str | None, lookup: _Lookup,
            sources: Mapping[str, str]) -> tuple[_Point | None, str]:
     """``at`` on the role's entry ``ask`` names, or None and why it cannot be."""
     stray = False
-    if not ask.role and (model_roles.short_name(ask.model) or model_roles.FAMILY.fullmatch(ask.model)):
+    if not ask.role and (model_roles.short_name(ask.model) or model_roles.family_from(ask.model)):
         to, unread = _meant(at, ask, login, lookup, sources)
         if not to.model:
             return None, (msgs.ROLE_ENTRY_UNREAD.format(unread=model_roles.reasons(unread)) if unread
@@ -362,8 +370,8 @@ def _meant(at: _Point, ask: Ask, login: str | None, lookup: _Lookup,
     is here, else the newest one on the provider in use, or on ``login`` with
     none in use, else on the other logins. With no such model the point has
     none, and the lists that js could not read come with it."""
-    at = _named(at, replace(ask, model=None), lookup.env, sources)
-    at = replace(at, model="", unlogged=None, pick=None, short=None)
+    at = _named(at, changed(ask, model=None), lookup.env, sources)
+    at = changed(at, model="", unlogged=None, pick=None, short=None)
     key = ask.model, at.own.provider_id, at.own.base_url
     known = ask.found.get(key)
     if known is not None and known.model:
@@ -403,15 +411,15 @@ def _on_found(at: _Point, ask: Ask, found: Found, env: Mapping[str, str],
     before it lead now; None when its login is not here."""
     place = next((place for place in (at, at.own) if place.provider_id == found.provider_id and not _other_url(place)), None)
     if found.at_url:
-        place = replace(at if at.base_url else at.own, provider_id=found.provider_id)
+        place = changed(at if at.base_url else at.own, provider_id=found.provider_id)
     if place is not None:
-        place = replace(place, model=found.model, roles=at.roles, own=at.own)
+        place = changed(place, model=found.model, roles=at.roles, own=at.own)
     elif not _routed(found.provider_id, env):
         return None
     else:
         model = providers.qualified_model_id(found.provider_id, found.model)
         place = _named(_moved(at, None), Ask(ask.source, model=model, strict=True, beside=ask.beside), env, sources)
-    return replace(place, short=model_roles.short_name(ask.model))
+    return changed(place, short=model_roles.short_name(ask.model))
 
 
 def _other_url(at: _Point) -> bool:
@@ -474,7 +482,7 @@ def _routed(provider_id: str | None, env: Mapping[str, str]) -> bool:
 def _first_login(models: Sequence[str], env: Mapping[str, str]) -> str | None:
     """The first provider with a login that one of ``models`` names."""
     for model in models:
-        if not model_roles.FAMILY.fullmatch(model) and _routed(named := providers.parse_model_prefix(model)[0], env):
+        if not model_roles.family_from(model) and _routed(named := providers.parse_model_prefix(model)[0], env):
             return named
     return None
 
@@ -483,43 +491,43 @@ def _named(at: _Point, ask: Ask, env: Mapping[str, str], sources: Mapping[str, s
     """`_step` for an ask that names a model, or none: its provider, then its
     URL and key, then its model, whose prefix can name another provider still."""
     if ask.stand_in:
-        at = replace(at, stand_in=ask.stand_in)
+        at = changed(at, stand_in=ask.stand_in)
     provider_id = providers.normalize_provider_id(ask.provider_id)
     if provider_id is not None:
         if provider_id != at.provider_id:
             at = _moved(at, provider_id)
         named, bare = providers.parse_model_prefix(at.model)
-        at = replace(at, model=bare if named == provider_id else at.model, unlogged=None, pinned=at.pinned or ask.pins)
+        at = changed(at, model=bare if named == provider_id else at.model, unlogged=None, pinned=at.pinned or ask.pins)
         if ask.source != RESUME:  # a stamp says where the chat was, as a model id would
-            at = replace(at, chosen=True, general=None)
+            at = changed(at, chosen=True, general=None)
     if ask.base_url:
         # A key asked for together with another URL is that endpoint's, and no
         # login's or environment's key takes its place. A key typed before the
         # first URL typed is that URL's.
         paired = sources.get("API_KEY") == ask.source != sources.get("BASE_URL")
         stays = not at.api_key or at.base_url in (None, ask.base_url) or paired
-        at = replace(at, base_url=ask.base_url, api_key=at.api_key if stays else at.stand_in, chosen=True)
+        at = changed(at, base_url=ask.base_url, api_key=at.api_key if stays else at.stand_in, chosen=True)
     if ask.api_key:
-        at = replace(at, api_key=ask.api_key, general=None if at.chosen else ask.api_key)
+        at = changed(at, api_key=ask.api_key, general=None if at.chosen else ask.api_key)
     if ask.headers:
-        at = replace(at, headers=dict(ask.headers))
+        at = changed(at, headers=dict(ask.headers))
     if at.base_url:
-        at = replace(at, general=None)
+        at = changed(at, general=None)
     if not ask.model:
         return at
     named, bare = (None, None) if ask.whole else providers.parse_model_prefix(ask.model)
-    at = replace(at, model=ask.model, unlogged=None, pick=None, short=None)
+    at = changed(at, model=ask.model, unlogged=None, pick=None, short=None)
     if named is None:
         return at
     if named == at.provider_id:
-        return replace(at, model=bare)
+        return changed(at, model=bare)
     general = None if ask.beside else at.general
     if (_saved_login(named) is not None or general
             or ((ask.strict or not at.pinned) and has_prefix_env_key(providers.get_provider(named), env))):
         return _moved(at, named, model=bare, api_key=general)
     if not ask.strict and (at.pinned or ask.here) and (at.provider_id or at.base_url):
         return at
-    return replace(at, unlogged=named)
+    return changed(at, unlogged=named)
 
 
 def resolve(asks: Iterable[Ask], env: Mapping[str, str] | None = None, *, fetch: bool = False) -> ModelRoute:
@@ -564,7 +572,7 @@ def _fold(asks: Sequence[Ask], lookup: _Lookup) -> tuple[_Point, dict[str, str]]
     for index, ask in enumerate(asks):
         lookup.last = index == last
         if ask.source != RESUME:  # a stamp says where the chat was, as a model id would
-            at = replace(at, own=_named(at.own, replace(ask, model=None), lookup.env, sources))
+            at = changed(at, own=_named(at.own, changed(ask, model=None), lookup.env, sources))
         before, at = at, _step(at, ask, lookup, sources)
         for key, name in FIELDS.items():
             value = getattr(at, name)
@@ -630,7 +638,7 @@ def asks_of(cfg: Any) -> tuple[Ask, ...]:
     roles = model_roles.table(getattr(cfg, "settings", None))
     asks = getattr(cfg, "asks", ())
     if asks:
-        return (replace(asks[0], roles=roles), *asks[1:])
+        return (changed(asks[0], roles=roles), *asks[1:])
     headers = getattr(cfg, "provider_headers", None)
     return (Ask(GIVEN, model=cfg.model, provider_id=getattr(cfg, "provider_id", None),
                 base_url=getattr(cfg, "provider_base_url", None), api_key=getattr(cfg, "provider_api_key", None),

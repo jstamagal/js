@@ -27,30 +27,25 @@ def run_models(words: list[str], as_json: bool, config: Callable[[], Config]) ->
     an error, a JSON object ``as_json``, and exits 1."""
     try:
         term = " ".join(words).strip() or None
-        if term is None:
+        try:
             cfg = config()
-        else:
-            try:
-                cfg = config()
-            except Exception:  # noqa: BLE001 - a search with no settled run still searches the logins
-                cfg = None
+        except Exception:  # noqa: BLE001 - a search with no settled run still searches the logins
+            if term is None:
+                raise
+            cfg = None
         if term is not None and as_json:
             found, skipped = search_models(term, cfg)
             print_json({"models": found})
             return _no_match(term, found, skipped)
-        return print_json(models_json(term, cfg)) if as_json else print_model_list(term, cfg)
-    except PriceFilterError as e:
-        if as_json:
-            print_json({"error": str(e)})
-        else:
-            msgs.warn(msgs.FAILED, error=str(e))
-        return 2
+        return print_json(models_json(cfg)) if as_json else print_model_list(term, cfg)
     except Exception as e:  # noqa: BLE001
+        refused = isinstance(e, PriceFilterError)
+        error = str(e) if refused else f"{type(e).__name__}: {e}"
         if as_json:
-            print_json({"error": f"{type(e).__name__}: {e}"})
+            print_json({"error": error})
         else:
-            msgs.warn(msgs.FAILED, error=f"{type(e).__name__}: {e}")
-        return 1
+            msgs.warn(msgs.FAILED, error=error)
+        return 2 if refused else 1
 
 
 def _models_cached_or_live(provider_id: str, cfg: Config | None) -> list[str]:
@@ -60,11 +55,12 @@ def _models_cached_or_live(provider_id: str, cfg: Config | None) -> list[str]:
     if cached is not None:
         return cached
     here = cfg is not None and provider_id == cfg.provider_id
-    found = logins.models_for_provider(provider_id, *((cfg.provider_base_url, cfg.provider_api_key) if here else (None, None)))
+    login = logins.login_for_provider(provider_id, *((cfg.provider_base_url, cfg.provider_api_key) if here else (None, None)))
+    found, metadata = logins.test_login_with_metadata(login)
     if provider_id in logins.load_logins():
         # Kept for what reads the lists offline: the model roles, `--verify`, the pickers.
         with contextlib.suppress(OSError, RuntimeError):
-            logins.cache_models(provider_id, found)
+            logins.cache_models(provider_id, found, metadata)
     return found
 
 
@@ -80,7 +76,7 @@ def _listed_provider_ids(term: str | None, cfg: Config | None) -> list[str]:
         known = {provider_id.lower(): provider_id for provider_id in providers.known_provider_ids()}
         for word in term.split():
             if (named := known.get(word.removeprefix("^").partition("/")[0].lower())) is not None:
-                ids.add(providers.normalize_provider_id(named) or named)
+                ids.add(providers.normalize_provider_id(named))
     return sorted(ids)
 
 
@@ -89,19 +85,15 @@ def _line_matches(words: list[str], line: str) -> bool:
     `grep -i` would: a word matches anywhere in the line, a leading `^`
     anchors it to the line's start, and `*`, `?` and `[...]` glob."""
     line = line.casefold()
-    for word in words:
-        anchored = word.startswith("^")
-        pattern = word.removeprefix("^").casefold()
-        if not fnmatch.fnmatchcase(line, ("" if anchored else "*") + pattern + "*"):
-            return False
-    return True
+    return all(fnmatch.fnmatchcase(line, ("" if word.startswith("^") else "*") + word.removeprefix("^").casefold() + "*")
+               for word in words)
 
 
 class PriceFilterError(ValueError):
     """A search word that starts like a price filter (`<`, `>`) but is not one."""
 
 
-_PRICE_FILTER = re.compile(r"(<=|>=|<|>)\$?(\d+(?:\.\d*)?|\.\d+)")
+_PRICE_FILTER = r"(<=|>=|<|>)\$?(\d+(?:\.\d*)?|\.\d+)"
 _COMPARE = {"<": operator.lt, "<=": operator.le, ">": operator.gt, ">=": operator.ge}
 PriceFilter = Callable[[float], bool]
 
@@ -116,7 +108,7 @@ def _split_price_filters(words: list[str]) -> tuple[list[str], list[PriceFilter]
         if not word.startswith(("<", ">")):
             text.append(word)
             continue
-        match = _PRICE_FILTER.fullmatch(word)
+        match = re.fullmatch(_PRICE_FILTER, word)
         if match is None:
             raise PriceFilterError(msgs.MODEL_PRICE_FILTER_BAD.text(word=word))
         compare, limit = _COMPARE[match[1]], float(match[2])
@@ -213,15 +205,10 @@ def print_model_list(term: str | None, cfg: Config | None) -> int:
     return 0
 
 
-def models_json(term: str | None, cfg: Config | None = None) -> dict:
+def models_json(cfg: Config | None = None) -> dict:
     """`{"models": [...]}`: the lines `print_model_list` prints."""
-    if term:
-        return {"models": search_models(term, cfg)[0]}
-    models = []
-    for provider in _listed_provider_ids(None, cfg):
-        models.extend(f"{provider}/{model}" if provider else model
-                      for model in _models_cached_or_live(provider, cfg))
-    return {"models": models}
+    return {"models": [f"{provider}/{model}" if provider else model for provider in _listed_provider_ids(None, cfg)
+                       for model in _models_cached_or_live(provider, cfg)]}
 
 
 def print_json(value: object) -> int:

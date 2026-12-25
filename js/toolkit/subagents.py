@@ -12,7 +12,7 @@ import weakref
 from collections.abc import Callable, Coroutine
 from contextlib import asynccontextmanager, contextmanager, nullcontext
 from contextvars import ContextVar
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from fnmatch import fnmatchcase
 from itertools import zip_longest
 from pathlib import Path
@@ -41,6 +41,7 @@ from .. import (
     swarm,
     turn_settings as _turn_settings,
 )
+from ..capped_process import truncation_marker
 from ..events import RefusableOnly
 from ..mcp_config import resolve as resolve_mcp
 from ..session_catalog import agent_left, last_stamp, record_session_start
@@ -48,7 +49,7 @@ from ..setting_values import parse_bool
 from ..text_bytes import byte_size, cap_text
 from ..toolkit import subagent_gate
 from ..usage import session_key
-from . import bus_tools, discovery, subagent_budget, task_jobs, task_tree
+from . import bus_tools, discovery, policy, subagent_budget, task_jobs, task_tree
 from .core import MESSAGE_CAME, CancelledWithResult, Tool, ToolContext
 from .descriptions import load_description, load_parameter_description
 from .presentation import Presentation
@@ -85,6 +86,8 @@ class _Call:
     resumed: bool = False
     told_no_window: bool = False
     settled: _Settled | None = None
+    # The place note by what the tree held when it was written.
+    notes: dict[tuple[int, int], str] = field(default_factory=dict)
 
 
 # Set in the coroutine each fan-out schedules, so it is the launching call's.
@@ -117,14 +120,6 @@ def running_count() -> int:
     return _running
 
 
-def _route(model: str, provider: str | None) -> str:
-    """``provider/model`` as a route names it; the model alone when it already
-    carries the provider or there is none."""
-    if not provider or model.startswith(f"{provider}/"):
-        return model
-    return f"{provider}/{model}"
-
-
 def _launch_fields(idx: int, total: int, agent: str, cfg: Any, tools: int, worker: task_jobs.Worker,
                    why: dict[str, Any]) -> dict[str, Any]:
     """What the subagent_start event says of a child about to run: what it
@@ -132,7 +127,7 @@ def _launch_fields(idx: int, total: int, agent: str, cfg: Any, tools: int, worke
     session, and ``why``: its depth, where its model and effort came from
     and how full its tree is."""
     session = Path(cfg.session_file)
-    saved = session != Path(os.devnull)
+    saved = str(session) != os.devnull
     return {
         "agent": agent,
         "kind": _CALL.get().kind,
@@ -144,7 +139,7 @@ def _launch_fields(idx: int, total: int, agent: str, cfg: Any, tools: int, worke
         "total": total,
         "model": cfg.model,
         "provider": cfg.provider_id,
-        "route": _route(cfg.model, cfg.provider_id),
+        "route": providers.qualified_model_id(cfg.provider_id, cfg.model),
         "effort": cfg.reasoning_effort or "",
         "tools": tools,
         "session": session_store.chat_label(session) if saved else "",
@@ -208,6 +203,24 @@ def _without_fan_out(registry: Any) -> Any:
 
 def _starts_subagents(registry: Any) -> bool:
     return any(is_fan_out_handler(tool.handler) for tool in getattr(registry, "tools", ()))
+
+
+def _full_registry(cfg: Any) -> Any:
+    """The registry the subagents of a caller on ``cfg`` select from."""
+    from .registry import registry_for_workers
+
+    return registry_for_workers(getattr(cfg, "prompt_roots", None), policy.schema_flags(cfg))
+
+
+def _own_task_tool(registry: Any, roots: Any, patterns: tuple[str, ...] | None) -> Any:
+    """``registry`` with a subagent's task tool in place of the main agent's:
+    it offers no model or reasoning (`offers_model`), and lists the agents
+    ``roots`` hold now."""
+    from .registry import task_tool
+
+    mine = narrowed(task_tool(roots or None, ()), patterns)
+    return replace(registry, tools=tuple(
+        replace(mine, source=tool.source) if is_fan_out_handler(tool.handler) else tool for tool in registry.tools))
 
 
 def _place_note(total: int, parent: ToolContext, tree: tuple[int, int], delegates: bool) -> str:
@@ -289,7 +302,7 @@ def _session_file_for_id(sessions_dir: Path, session_id: str) -> Path:
 def worker_session(session_file: Path):
     """Hold one worker's conversation through replay, execution and
     persistence: its chat's directory, held alone (`oslock.ChatHold`)."""
-    if session_file == Path(os.devnull):
+    if str(session_file) == os.devnull:
         yield
         return
     chat = session_store.chat_of(session_file.resolve())
@@ -306,19 +319,19 @@ def _child_cfg(cfg: Any, parent_file: Path, agent: str, session_id: str | None) 
     them: the one ``session_id`` names, else a new one, filed in the parent
     chat's `agents/`. A parent that is not saved has children that are not
     saved either."""
-    if parent_file == Path(os.devnull):
+    if str(parent_file) == os.devnull:
         session_file = parent_file
     elif session_id:
         session_file = _session_file_for_id(cfg.sessions_dir, session_id)
     else:
         session_file = session_store.claim_subagent(session_store.chat_of(parent_file), agent)
-    return replace(cfg, session_file=session_file)
+    return cfg.changed(session_file=session_file)
 
 
 def agent_prompt_config(cfg: Any, agent: str) -> Any:
     from .. import persona
 
-    return replace(cfg, agent_id=agent, prompts_dir=paths.agent_dirs(agent, persona.config_roots(cfg)))
+    return cfg.changed(agent_id=agent, prompts_dir=paths.agent_dirs(agent, persona.config_roots(cfg)))
 
 
 def role_of(agent: str, parent_cfg: Any) -> ModelRoute | None:
@@ -334,7 +347,7 @@ def role_of(agent: str, parent_cfg: Any) -> ModelRoute | None:
 
 def _stamped_role(parent_cfg: Any, session_id: str | None) -> str | None:
     """The role the finished subagent of chat ``session_id`` ran for."""
-    if not session_id or Path(parent_cfg.session_file) == Path(os.devnull):
+    if not session_id or str(parent_cfg.session_file) == os.devnull:
         return None
     chat = session_store.chat_of(Path(parent_cfg.session_file)) / paths.AGENTS_DIR / Path(session_id)
     role = (last_stamp(session_store.session_file_of(chat)) or {}).get("role")
@@ -382,11 +395,10 @@ def _settle(parent_context: ToolContext, parent_cfg: Any, full_registry: Any, ag
     # from the merged settings instead of copying the parent's already-resolved
     # policy.
     parent_file = Path(parent_cfg.session_file)
-    cfg = replace(
-        routed,
+    cfg = routed.changed(
         agent_id=agent,
         agent_dir=parent_cfg.agent_dir.parent / agent,
-        sessions_dir=(parent_cfg.sessions_dir if parent_file == Path(os.devnull)
+        sessions_dir=(parent_cfg.sessions_dir if str(parent_file) == os.devnull
                       else session_store.chat_of(parent_file) / paths.AGENTS_DIR),
         prompts_dir=prompt_cfg.prompts_dir,
         # --no-mcp is the whole run's: no subagent of it has a server either.
@@ -399,7 +411,7 @@ def _settle(parent_context: ToolContext, parent_cfg: Any, full_registry: Any, ag
         raise _NotSettled(f"ERROR could not load agent {agent!r}: {exc}") from exc
     if model_from == "parent":
         # The effort the parent runs at is passed on below, under the agent's own.
-        cfg = replace(cfg, layer_role={}, layer_asked={})
+        cfg = cfg.changed(layer_role={}, layer_asked={})
     # Effort, the first of: the main agent's task call `reasoning` (the turn
     # is told it too); the role's, below the agent.yaml's when that names the
     # role; the child's agent.yaml `reasoning:`; EFFORT from env, a flag or
@@ -409,7 +421,7 @@ def _settle(parent_context: ToolContext, parent_cfg: Any, full_registry: Any, ag
     # layer so it cannot beat agent.yaml.
     cfg = login_defaults.for_child(cfg)
     inherited = {} if cfg.layer_role else {"EFFORT": parent_cfg.reasoning_effort}
-    cfg = replace(cfg, layer_agent={**{k: v for k, v in (cfg.layer_agent or {}).items() if k != "EFFORT"}, **inherited})
+    cfg = cfg.changed(layer_agent={**{k: v for k, v in (cfg.layer_agent or {}).items() if k != "EFFORT"}, **inherited})
     cfg = login_defaults.with_agent(cfg, prompt_spec, inherit=True)
     if prompt_spec.reasoning_effort is not None or cfg.layer_asked or cfg.layer_role:
         # An agent.yaml or a role that names its effort beats the operator's,
@@ -420,16 +432,18 @@ def _settle(parent_context: ToolContext, parent_cfg: Any, full_registry: Any, ag
         # A Config with no layers resolves nothing: agent.yaml's reasoning is
         # its effort, and its max_tokens its cap when it has none.
         if prompt_spec.reasoning_effort is not None and not cfg.layer_asked:
-            cfg = replace(cfg, reasoning_effort=prompt_spec.reasoning_effort)
+            cfg = cfg.changed(reasoning_effort=prompt_spec.reasoning_effort)
         if prompt_spec.max_output_tokens is not None and cfg.max_output_tokens is None:
-            cfg = replace(cfg, max_output_tokens=prompt_spec.max_output_tokens)
+            cfg = cfg.changed(max_output_tokens=prompt_spec.max_output_tokens)
     if reasoning:
         # The tool call's reasoning wins, as its model does.
-        cfg = replace(cfg, reasoning_effort=reasoning)
+        cfg = cfg.changed(reasoning_effort=reasoning)
     registry = full_registry.select(prompt_spec.tool_selectors, agent_id=agent,
                                     tool_aliases=prompt_spec.tool_aliases, subagents=prompt_spec.subagents, read_only=prompt_spec.read_only)
     if parent_context.task_depth + 1 >= _depth_cap(parent_context):
         registry = _without_fan_out(registry)
+    elif _starts_subagents(registry):
+        registry = _own_task_tool(registry, getattr(parent_cfg, "prompt_roots", None), prompt_spec.subagents)
     return _Settled(cfg, prompt_spec, bus_tools.with_board_tools(registry), model_from,
                     "resumed" if resumed and reasoning else _effort_from(cfg, prompt_spec, reasoning))
 
@@ -440,15 +454,14 @@ async def go_on_as(chat: Any, parent: ToolContext, agent: str, model_route: Mode
     ``model_route`` when the owner picked a model for it. Called with the
     chat held; raises ValueError, and changes nothing, when it does not settle."""
     from .. import compaction, run_assembly
-    from .registry import build_default_registry
 
-    full_registry = build_default_registry(getattr(parent.config, "prompt_roots", None), flags=())
+    full_registry = _full_registry(parent.config)
     try:
         # Off the loop: a short name can wait for a login's model list.
         settled = await asyncio.to_thread(_settle, parent, parent.config, full_registry, agent, "", "", model_route)
     except _NotSettled as exc:
         raise ValueError(str(exc).removeprefix("ERROR ")) from exc
-    cfg = replace(settled.cfg, session_file=chat.cfg.session_file, sessions_dir=chat.cfg.sessions_dir)
+    cfg = settled.cfg.changed(session_file=chat.cfg.session_file, sessions_dir=chat.cfg.sessions_dir)
     prompt_spec = await asyncio.to_thread(run_assembly.expand, settled.prompt_spec, cfg)
     context, registry = chat.context, settled.registry
     worker = context.task_worker
@@ -460,7 +473,7 @@ async def go_on_as(chat: Any, parent: ToolContext, agent: str, model_route: Mode
     chat.registry = context.tool_registry = registry
     chat.system, context.agent_id, worker.agent = system, agent, agent
     compaction.history_rewritten(context)
-    worker.model, worker.effort = _route(cfg.model, cfg.provider_id), cfg.reasoning_effort or ""
+    worker.model, worker.effort = providers.qualified_model_id(cfg.provider_id, cfg.model), cfg.reasoning_effort or ""
 
 
 def _noted(chat: Any, text: str) -> dict:
@@ -526,7 +539,7 @@ async def _run_one_task_async(
     worker = task_jobs.CURRENT_WORKER.get()
     seat, registry = worker.seat, settled.registry
     session_file = Path(cfg.session_file)
-    saved = session_file != Path(os.devnull)
+    saved = str(session_file) != os.devnull
 
     def prepared() -> Any:
         """Its prompt, which may run shell commands, and the board's shim,
@@ -536,13 +549,16 @@ async def _run_one_task_async(
 
     with worker_session(session_file):
         prompt_spec = await asyncio.to_thread(prepared)
+        await owning_loop.one_per_pass()
         # How full its tree is: on its place note, its chat's first record
         # and its start event.
-        tree_started, tree_max = subagent_budget.held(worker, subagent_budget.tree_cap(parent_context))
+        tree = tree_started, tree_max = subagent_budget.held(worker, subagent_budget.tree_cap(parent_context))
         # Its system prompt opens with where it stands, so the agent's own
         # prompt stays the last word on its delivery and the task stays the
         # user message as given. Siblings of one call get the same note.
-        note = _place_note(total, parent_context, (tree_started, tree_max), _starts_subagents(registry))
+        note = call.notes.get(tree)
+        if note is None:
+            note = call.notes[tree] = _place_note(total, parent_context, tree, _starts_subagents(registry))
         prompt_spec = replace(prompt_spec, system=f"{note}\n\n{prompt_spec.system}")
         system = prompt_spec.system
 
@@ -556,7 +572,9 @@ async def _run_one_task_async(
         why = {"depth": context.task_depth, "model_from": settled.model_from, "effort_from": settled.effort_from,
                "tree_started": tree_started, "tree_max": tree_max}
         if saved:
-            handover = ([] if agent_left(session_file, agent_id) is None
+            new = os.stat(session_file).st_size == 0
+            handover = (memory.birth_marks(system, prompt_spec.source) if new
+                        else [] if agent_left(session_file, agent_id) is None
                         else memory.agent_marks(agent_id, memory.config_stamp(cfg), system, prompt_spec.source))
             # Its handle, so a resumed parent finds this run among its tasks (`task_records`).
             record_session_start(session_file, cwd=context.cwd, agent=agent_id, model=cfg.model,
@@ -564,7 +582,8 @@ async def _run_one_task_async(
                                  job_id=worker.handle,
                                  subagent={**why, "parent_agent": parent_context.agent_id,
                                            "effort": cfg.reasoning_effort}, handover=handover)
-            system = kept_system_prompt(session_file, system, prompt_spec.source)
+            if not new:
+                system = kept_system_prompt(session_file, system, prompt_spec.source)
         telemetry = Telemetry(session_file=session_file)
         chat = Conversation(cfg, system, registry=registry, context=context, telemetry=telemetry)
         launch = _launch_fields(idx, total, agent_id, cfg, len(registry.tools), worker, why)
@@ -583,7 +602,7 @@ async def _run_one_task_async(
         worker.agent = agent_id
         worker.model, worker.effort = launch["route"], launch["effort"]
         worker.window = launch["window"]
-        worker.messages = chat.messages
+        worker.messages, worker.system = chat.messages, chat.system
         worker.context = context
         worker.track_usage(session_key(session_file, context))
         if saved:
@@ -743,7 +762,7 @@ def _result_text(parent_context: ToolContext, total: int, last: str, answered: l
     # runtime rewrites its own max_tool_result_bytes mid-turn.
     budget = int(parent_context.max_tool_result_bytes or 0)
     cap = budget // max(1, total) if budget > 0 and parent_context.subagent_result_share else 0
-    marker = f"\n[truncated: TOOL_RESULT_MAX ({cap}) reached]"
+    marker = f"\n{truncation_marker(cap, 'TOOL_RESULT_MAX')}"
     if told and cap:
         # The digest comes out of its share, when it leaves the answer most of it.
         told = told if byte_size(told) + 2 <= cap // 4 else ""
@@ -768,15 +787,9 @@ def _result_text(parent_context: ToolContext, total: int, last: str, answered: l
 
 def _waited_on(owner: str) -> bool:
     """What a subagent waits for before it ends: a task it stopped waiting
-    on to answer a message (`_cut_short`), or an observer still reading a
-    worker it started."""
-    return bool(_cut_short(owner)) or observer.pending(owner)
-
-
-def _cut_short(owner: str) -> list[task_jobs.TaskJob]:
-    """``owner``'s tasks it stopped waiting on to answer a message, still
-    running or with a result it has not had (`_left_running`)."""
-    return [job for job in task_jobs.outstanding(owner) if job.cut_short]
+    on to answer a message (`_left_running`), still running or with a result
+    it has not had, or an observer still reading a worker it started."""
+    return any(job.cut_short for job in task_jobs.outstanding(owner)) or observer.pending(owner)
 
 
 def close_child_tools(child_context: ToolContext) -> None:
@@ -858,7 +871,6 @@ def _prepare_fan_out(
         raise task_jobs.Refused(f"ERROR: task recursion depth limit reached ({max_depth})")
 
     from .. import persona as P
-    from .registry import build_default_registry
 
     if any_agent:
         try:
@@ -877,9 +889,7 @@ def _prepare_fan_out(
         agent_id, refused = callable_agent(agent_id, roots)
         if refused:
             raise task_jobs.Refused(refused)
-    # The registry the new subagents select from. Their task tool offers no
-    # model or reasoning: only the main agent's do (`offers_model`).
-    full_registry = build_default_registry(getattr(parent_cfg, "prompt_roots", None), flags=())
+    full_registry = _full_registry(parent_cfg)
     limit = _subagent_worker_cap(context)
     call = _Call(kind, resumed)
     more = {**({"reasoning": reasoning} if reasoning else {}),
@@ -1002,8 +1012,7 @@ def _results_come_back(context: ToolContext) -> bool:
 def _when_idle(context: ToolContext) -> str:
     """How a finished task's result reaches an idle caller whose results come
     back: a turn of its own with SUBAGENT_WAKE on, else the next user message."""
-    live = getattr(context.config, "settings", None) or {}
-    if _settings.live_bool_setting(live, ("SUBAGENT_WAKE",), True):
+    if _settings.knob(getattr(context.config, "settings", None), "SUBAGENT_WAKE"):
         return "starts a new turn when you are idle"
     return "rides the operator's next message when you are idle"
 
@@ -1011,11 +1020,7 @@ def _when_idle(context: ToolContext) -> str:
 def _in_background(background: Any, context: ToolContext) -> bool:
     """Always on where results come back (`_results_come_back`); elsewhere
     ``background`` as given, off when unset."""
-    if _results_come_back(context):
-        return True
-    if background is None or background == "":
-        return False
-    return _flag(background)
+    return _results_come_back(context) or _flag(background)
 
 
 # The handle that names every interrupted subagent of the caller.
@@ -1308,25 +1313,13 @@ async def dispatch_fan_out_async(tool: Tool, args: dict[str, Any], context: Tool
     caller's agent.yaml `subagents:` is refused before anything starts."""
     patterns = getattr(tool.handler, "_js_subagents", None)
     agent_id = str(args.get("agent_id", "")).strip()
-    if _job_action(args.get("action", "run")) == "run" and patterns is not None and not may_start(agent_id, patterns):
+    if _job_action(args.get("action", "run")) == "run" and not may_start(agent_id, patterns):
         names = ", ".join(name for name, _ in getattr(tool.handler, "_js_agents", ())) or "none"
         return (f"ERROR: this agent may start only the agents its agent.yaml `subagents:` names, "
                 f"and {agent_id!r} is not one of them. agent_id is one of: {names}")
-    return await task_async(
-        tasks=args.get("tasks"),
-        agent_id=str(args.get("agent_id", "")).strip(),
-        session_id=args.get("session_id"),
-        model=args.get("model", ""),
-        background=args.get("background"),
-        action=args.get("action", "run"),
-        handle=args.get("handle"),
-        timeout=args.get("timeout"),
-        context=context,
-        reasoning=args.get("reasoning", ""),
-        message=args.get("message", ""),
-        detail=args.get("detail"),
-        labels=args.get("labels"),
-    )
+    taken = ("tasks", "session_id", "model", "background", "action", "handle", "timeout", "reasoning", "message",
+             "detail", "labels")
+    return await task_async(agent_id=agent_id, context=context, **{name: args[name] for name in taken if name in args})
 
 
 def _task_params(flags: tuple[str, ...]) -> dict:
@@ -1379,7 +1372,6 @@ def _handler(agents: tuple[tuple[str, str], ...], patterns: tuple[str, ...] | No
     def run(*args: Any, **kwargs: Any) -> str:
         return task(*args, **kwargs)
 
-    run._js_fan_out = True  # type: ignore[attr-defined]
     run._js_agents = agents  # type: ignore[attr-defined]
     run._js_subagents = patterns  # type: ignore[attr-defined]
     return run

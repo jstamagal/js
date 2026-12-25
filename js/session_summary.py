@@ -27,6 +27,8 @@ js already writes:
   is in its `task` call's tool time.
 - Tool calls: each result the chat got back, failed when
   `toolkit.outcome` reads it as an error. A subagent's are counted apart.
+  The older messages a clearing saves again (`js.microcompact`) are neither
+  calls nor tool time of the run it is in.
 """
 
 from __future__ import annotations
@@ -36,7 +38,6 @@ import os
 import sys
 import time
 from collections import Counter
-from collections.abc import Iterator
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Any
@@ -44,6 +45,7 @@ from typing import Any
 from . import (
     fset,
     messages as msgs,
+    microcompact,
     model_metadata,
     paths,
     session_catalog,
@@ -53,8 +55,6 @@ from . import (
 from .toolkit import outcome as _outcome
 from .toolkit.tool_screen import outcome_of
 from .usage_display import format_tokens
-
-_CALL_FIELDS = tuple(f.name for f in fields(usage_mod.CallUsage))
 
 
 @dataclass
@@ -106,11 +106,8 @@ class Summary:
 
     @property
     def total(self) -> usage_mod.Tally:
-        total = usage_mod.Tally()
-        for row in self.rows:
-            for f in fields(usage_mod.Tally):
-                setattr(total, f.name, getattr(total, f.name) + getattr(row.tally, f.name))
-        return total
+        return usage_mod.Tally(**{f.name: sum(getattr(row.tally, f.name) for row in self.rows)
+                                  for f in fields(usage_mod.Tally)})
 
     @property
     def savings(self) -> float:
@@ -130,10 +127,8 @@ class Summary:
 
     @property
     def all_tools(self) -> ToolCount:
-        both = ToolCount()
-        both.add(self.tools)
-        both.add(self.subagent_tools)
-        return both
+        return ToolCount(self.tools.calls + self.subagent_tools.calls,
+                         self.tools.failed + self.subagent_tools.failed)
 
     @property
     def empty(self) -> bool:
@@ -142,33 +137,48 @@ class Summary:
 
 # --- reading the records ----------------------------------------------------------
 
-def _records(path: Path) -> Iterator[dict]:
+def _records(path: Path, since: float) -> tuple[bool, list[dict]]:
+    """Whether the chat has messages or calls from before ``since``, and its
+    records, less the messages each clearing of old tool results saved again.
+    Those are one write: the mark that takes them back, then the first result
+    it cleared, then every message after it."""
+    records: list[dict] = []
+    rolled_back = again = False
     try:
         with open(path, "rb") as stream:
-            yield from (record for _, _, record in session_store.records(stream) if record is not None)
+            for _, _, record in session_store.records(stream):
+                if record is None:
+                    continue
+                again = again and record.get("kind") == "message" or rolled_back and _cleared(record)
+                if not again:
+                    records.append(record)
+                rolled_back = str(record.get("marker")).startswith("rollback_to:")
     except OSError:
-        return
+        return False, []
+    return any((_ts(r) or since) < since for r in records if r.get("kind") in ("message", usage_mod.RECORD_KIND)), records
+
+
+def _cleared(record: dict) -> bool:
+    message = record.get("message")
+    return (isinstance(message, dict) and message.get("role") == "tool"
+            and message.get("content") == microcompact.MICROCOMPACT_CLEARED_MESSAGE)
+
+
+def _number(value: Any) -> float | None:
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
 
 
 def _ts(record: dict) -> float | None:
-    ts = record.get("ts")
-    return float(ts) if isinstance(ts, (int, float)) and not isinstance(ts, bool) else None
+    return _number(record.get("ts"))
 
 
 def _call(raw: Any) -> usage_mod.CallUsage | None:
     if not isinstance(raw, dict) or not isinstance(raw.get("model"), str):
         return None
-    values: dict[str, Any] = {}
-    for name in _CALL_FIELDS:
-        value = raw.get(name)
-        if name in ("model", "provider"):
-            values[name] = value if isinstance(value, str) else None
-        elif name == "cost":
-            values[name] = float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
-        else:
-            values[name] = int(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else 0
-    values["model"] = raw["model"]
-    return usage_mod.CallUsage(**values)
+    provider = raw.get("provider")
+    tokens = {name: int(_number(raw.get(name)) or 0) for name in usage_mod._TOKEN_FIELDS}
+    return usage_mod.CallUsage(raw["model"], provider if isinstance(provider, str) else None,
+                               cost=_number(raw.get("cost")), **tokens)
 
 
 def _call_key(record: dict) -> tuple:
@@ -200,17 +210,15 @@ def _tools(records: list[dict], since: float) -> tuple[ToolCount, float]:
         message = record.get("message")
         if not isinstance(message, dict):
             continue
-        ts = _ts(record)
         role = message.get("role")
-        if role == "assistant" and message.get("tool_calls") and ts is not None and ts >= since:
+        if role == "assistant" and message.get("tool_calls") and (ts := _ts(record)) is not None and ts >= since:
             batch = [ts, None]
             batches.append(batch)
             for call in message.get("tool_calls") or []:
                 if not isinstance(call, dict):
                     continue
                 function = call.get("function") or {}
-                pending[str(call.get("id"))] = (str(function.get("name") or "?"),
-                                                _arguments(function.get("arguments")), batch)
+                pending[str(call.get("id"))] = str(function.get("name") or "?"), function.get("arguments"), batch
         elif role == "tool":
             entry = pending.pop(str(message.get("tool_call_id")), None)
             if entry is None:
@@ -220,11 +228,13 @@ def _tools(records: list[dict], since: float) -> tuple[ToolCount, float]:
             text = content if isinstance(content, str) else json.dumps(content, ensure_ascii=False)
             count.calls += 1
             try:
-                failed = outcome_of(name, text, args).state == _outcome.ERROR
+                # What a call was asked matters only to one that failed, whose exit may be an answer.
+                failed = (outcome_of(name, text).state == _outcome.ERROR
+                          and outcome_of(name, text, _arguments(args)).state == _outcome.ERROR)
             except Exception:  # noqa: BLE001 - an unreadable result counts as come back
                 failed = False
             count.failed += failed
-            if ts is not None:
+            if (ts := _ts(record)) is not None:
                 batch[1] = ts if batch[1] is None else max(batch[1], ts)
     tool_s = sum(max(0.0, end - start) for start, end in batches if end is not None)
     return count, tool_s
@@ -257,9 +267,7 @@ def collect(session_file: Path, since: float, *, now: float | None = None,
     chat = session_store.chat_of(session_file)
     summary = Summary(chat=session_store.display_name(session_file), resume=resume,
                       wall_s=max(0.0, (time.time() if now is None else now) - since))
-    own = list(_records(session_file))
-    summary.resumed = any((_ts(r) or since) < since for r in own
-                          if r.get("kind") in ("message", usage_mod.RECORD_KIND))
+    summary.resumed, own = _records(session_file, since)
     summary.tools, summary.tool_s = _tools(own, since)
     rows: dict[tuple[str, bool], ModelRow] = {}
     subagent_calls: Counter = Counter()
@@ -267,7 +275,7 @@ def collect(session_file: Path, since: float, *, now: float | None = None,
     # Every subagent below this chat, however deep, for its tool calls. A usage
     # record is in every chat above the call too, so only the direct ones count.
     for path in sorted(agents_dir.rglob(session_store.SESSION_FILE)):
-        records = list(_records(path))
+        _, records = _records(path, since)
         if not any((_ts(r) or 0) >= since for r in records):
             continue
         summary.subagent_runs[session_catalog.last_agent(path) or path.parent.name] += 1
@@ -284,9 +292,9 @@ def collect(session_file: Path, since: float, *, now: float | None = None,
         if _add(rows, record, subagent=False) is None:
             continue
         summary.api_calls += 1
-        seconds = record.get("seconds")
-        if isinstance(seconds, (int, float)) and not isinstance(seconds, bool):
-            summary.api_s += float(seconds)
+        seconds = _number(record.get("seconds"))
+        if seconds is not None:
+            summary.api_s += seconds
         else:
             summary.api_untimed += 1
     summary.rows = sorted(rows.values(), key=lambda r: (r.subagent, -r.tally.cost, -r.tally.calls, r.model))
@@ -325,11 +333,6 @@ def _said_runs(said: msgs.Said, width: int = 0) -> list[fset.Run]:
     return [*runs, ("", " " * (width - len(fset.to_plain(runs))))]
 
 
-def _text(message: msgs.Message, **fields: Any) -> str:
-    """An entry as plain text through its format: a word or a glyph run."""
-    return message.words(**fields)
-
-
 def _money(value: float) -> str:
     if value >= 1:
         return f"${value:,.2f}"
@@ -338,9 +341,9 @@ def _money(value: float) -> str:
 
 def _cost(tally: usage_mod.Tally) -> str:
     if not tally.priced:
-        return _text(msgs.SUMMARY_NO_PRICE)
+        return msgs.SUMMARY_NO_PRICE.words()
     money = _money(tally.cost)
-    return _text(msgs.SUMMARY_PARTLY_PRICED, cost=money) if tally.unpriced_calls else money
+    return msgs.SUMMARY_PARTLY_PRICED.words(cost=money) if tally.unpriced_calls else money
 
 
 def _percent(part: float, whole: float | None) -> str:
@@ -352,51 +355,50 @@ def _rate(count: ToolCount) -> str:
 
 
 def _tag(row: ModelRow) -> str:
-    tags = []
-    if row.subagent:
-        tags.append(_text(msgs.SUMMARY_TAG_SUBAGENTS))
-    if row.local:
-        tags.append(_text(msgs.SUMMARY_TAG_LOCAL))
-    return " ".join(tags)
+    tags = ((row.subagent, msgs.SUMMARY_TAG_SUBAGENTS), (row.local, msgs.SUMMARY_TAG_LOCAL))
+    return " ".join(tag.words() for wanted, tag in tags if wanted)
 
 
 def _bar(share: float) -> tuple[str, str]:
     """A row's cost bar, filled to ``share`` of the priciest row's: its
     filled cells and the rest. SUMMARY_BAR is the empty bar, its length
     the bar's width."""
-    track = _text(msgs.SUMMARY_BAR)
+    track = msgs.SUMMARY_BAR.words()
     width = len(track)
     full = max(0, min(width, int(share * width)))
     rest = track[full:]
     if rest and share * width - full > 0.5:
-        rest = _text(msgs.SUMMARY_BAR_HALF) + rest[1:]
-    return _text(msgs.SUMMARY_BAR_FILL) * full, rest
+        rest = msgs.SUMMARY_BAR_HALF.words() + rest[1:]
+    return msgs.SUMMARY_BAR_FILL.words() * full, rest
+
+
+def _aligned(rows: list[ModelRow], one: msgs.Message, many: msgs.Message) -> list[tuple[ModelRow, dict[str, Field], msgs.Said]]:
+    """Each row with the fields every table of models draws, padded so the
+    columns line up, and its number of calls through ``one`` or ``many``."""
+    tags, costs = [_tag(r) for r in rows], [_cost(r.tally) for r in rows]
+    name_width = max((len(r.model) + 1 + len(tag) for r, tag in zip(rows, tags, strict=True)), default=0) + 1
+    cost_width = max(map(len, costs), default=0)
+    count_width = max((len(f"{r.tally.calls:,}") for r in rows), default=0)
+    return [(row, {"model": row.model, "tag": tag, "pad": " " * (name_width - len(row.model) - 1 - len(tag)),
+                   "cost": cost.rjust(cost_width)}, _counted(row.tally.calls, one, many, count_width))
+            for row, tag, cost in zip(rows, tags, costs, strict=True)]
 
 
 def _model_rows(summary: Summary) -> list[list[fset.Run]]:
-    rows = summary.rows
+    rows = _aligned(summary.rows, msgs.SUMMARY_REQS_ONE, msgs.SUMMARY_REQS_MANY)
     if not rows:
         return []
-    tags = [_tag(r) for r in rows]
-    name_width = max(len(r.model) + 1 + len(tag) for r, tag in zip(rows, tags, strict=True)) + 1
-    costs = [_cost(r.tally) for r in rows]
-    cost_width = max(len(c) for c in costs)
-    calls_width = max(len(f"{r.tally.calls:,}") for r in rows)
-    reqs = [_counted(r.tally.calls, msgs.SUMMARY_REQS_ONE, msgs.SUMMARY_REQS_MANY, calls_width) for r in rows]
-    reqs_width = max(len(said.words()) for said in reqs)
-    numbers = [(format_tokens(r.tally.input_tokens), format_tokens(r.tally.cache_read_tokens),
-                format_tokens(r.tally.output_tokens)) for r in rows]
-    widths = [max(len(n[i]) for n in numbers) for i in range(3)]
-    priciest = max(r.tally.cost for r in rows)
+    reqs_width = max(len(reqs.words()) for _, _, reqs in rows)
+    tokens = [[format_tokens(count) for count in (row.tally.input_tokens, row.tally.cache_read_tokens,
+                                                  row.tally.output_tokens)] for row in summary.rows]
+    widths = [max(map(len, column)) for column in zip(*tokens, strict=True)]
+    priciest = max(row.tally.cost for row in summary.rows)
     out = []
-    for row, tag, cost, req, counts in zip(rows, tags, costs, reqs, numbers, strict=True):
+    for (row, common, reqs), counts in zip(rows, tokens, strict=True):
         filled, unfilled = _bar(row.tally.cost / priciest if priciest > 0 else 0.0)
-        input_tokens, cached, output_tokens = (value.rjust(width) for value, width in
-                                               zip(counts, widths, strict=True))
-        out.append(_runs(msgs.SUMMARY_MODEL, model=row.model, tag=tag,
-                         pad=" " * (name_width - len(row.model) - 1 - len(tag)), cost=cost.rjust(cost_width),
-                         filled=filled, unfilled=unfilled, reqs=_said_runs(req, reqs_width), input=input_tokens,
-                         cached=cached, output=output_tokens))
+        input_tokens, cached, output_tokens = map(str.rjust, counts, widths)
+        out.append(_runs(msgs.SUMMARY_MODEL, **common, filled=filled, unfilled=unfilled,
+                         reqs=_said_runs(reqs, reqs_width), input=input_tokens, cached=cached, output=output_tokens))
     return out
 
 
@@ -406,7 +408,7 @@ def _total(summary: Summary) -> list[fset.Run]:
                                                                   msgs.SUMMARY_ROWS_MANY))
                        if summary.unpriced_rows else "")
     if not total.priced:
-        return _runs(msgs.SUMMARY_TOTAL_NO_PRICE, cost=_text(msgs.SUMMARY_NO_PRICE), unpriced=unpriced)
+        return _runs(msgs.SUMMARY_TOTAL_NO_PRICE, cost=msgs.SUMMARY_NO_PRICE.words(), unpriced=unpriced)
     without = total.cost + summary.savings
     return _runs(msgs.SUMMARY_TOTAL, cost=_money(total.cost), unpriced=unpriced, saved=_money(summary.savings),
                  share=_percent(summary.savings, without), without=_money(without))
@@ -495,17 +497,8 @@ def run_runs(summary: Summary) -> list[list[fset.Run]]:
                        models=_counted(unpriced_models, msgs.RUN_MODELS_ONE, msgs.RUN_MODELS_MANY))]
     else:
         lines = [_runs(msgs.RUN_DONE, **common, cost=_money(total.cost), saved=_money(summary.savings))]
-    rows = summary.rows
-    tags = [_tag(r) for r in rows]
-    name_width = max((len(r.model) + 1 + len(tag) for r, tag in zip(rows, tags, strict=True)), default=0) + 1
-    costs = [_cost(r.tally) for r in rows]
-    cost_width = max((len(c) for c in costs), default=0)
-    count_width = max((len(f"{r.tally.calls:,}") for r in rows), default=0)
-    calls = [_counted(r.tally.calls, msgs.RUN_CALLS_ONE, msgs.RUN_CALLS_MANY, count_width) for r in rows]
-    for row, tag, cost, count in zip(rows, tags, costs, calls, strict=True):
-        lines.append(_runs(msgs.RUN_DONE_MODEL, prefix=prefix, model=row.model, tag=tag,
-                           pad=" " * (name_width - len(row.model) - 1 - len(tag)), cost=cost.rjust(cost_width),
-                           calls=count))
+    lines += [_runs(msgs.RUN_DONE_MODEL, prefix=prefix, calls=calls, **fields)
+              for _, fields, calls in _aligned(summary.rows, msgs.RUN_CALLS_ONE, msgs.RUN_CALLS_MANY)]
     return lines
 
 

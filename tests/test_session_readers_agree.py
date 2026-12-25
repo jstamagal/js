@@ -3,6 +3,7 @@ line one of them can read is a line all of them read, and a chat is read once.""
 
 import io
 import json
+from pathlib import Path
 
 import pytest
 
@@ -39,7 +40,7 @@ def test_every_reader_reads_the_same_records_of_an_odd_file(chat):
     assert [row.id for row in transcript.rows()] == ["aaaaaaaa", "bbbbbbbb"]
     assert session_catalog.session_title(chat) == "named"
     assert session_catalog.first_metadata(chat)["cwd"] == "/work"
-    assert [r["message"]["content"] for r in session_summary._records(chat) if "message" in r] == contents
+    assert [r["message"]["content"] for r in session_summary._records(chat, 0)[1] if "message" in r] == contents
     branch = session_catalog.branch_session(chat, "bbbbbbbb", cwd=chat.parent)
     assert [m["content"] for m in memory.load_replay_messages(branch)] == contents
 
@@ -63,7 +64,7 @@ def test_records_give_the_offset_each_line_ends_at():
 
 
 def test_a_lookup_reads_only_what_was_appended_since_the_last(chat, monkeypatch):
-    memory.append_workspace_mark(chat, root=None, cwd="/w", binds=[])
+    memory.append_workspace_mark(chat, Path("/w"))
     memory.record_turn_mode(chat, "yolo")
     assert memory.last_workspace(chat)["cwd"] == "/w"
     read = []

@@ -9,10 +9,12 @@ import re
 from dataclasses import replace
 
 from repl_driver import run_async
+from wcwidth import wcswidth
 
 from js import (
     control_sequences,
     display,
+    fset,
     resume_view,
     rich_text,
     screen_scrollback,
@@ -97,6 +99,27 @@ def test_text_the_throttle_held_back_is_drawn_when_no_more_text_comes():
     asyncio.run(stream_then_go_quiet())
 
     assert "swarm-pick untouched." in ANSI.sub("", live.events[-1][1])
+
+
+def test_an_answer_drawn_in_parts_is_the_one_drawn_at_its_end():
+    code = "\n".join(f"def step_{n}(value):\n    return value + {n}\n" for n in range(400))
+    paragraph = "Some **words** and `code` in it.\n\n- one\n- two\n\n"
+    text = f"{paragraph * 9}```python\n{code}```\n\n{paragraph * 9}See [the docs][1].\n\n{paragraph}[1]: https://example.org/docs\n"
+
+    async def steadily(sink: display.Display) -> None:
+        for start in range(0, len(text), 200):
+            sink.chunk(text[start:start + 200])
+            await asyncio.sleep(0.001)
+        sink.finish()
+
+    whole, live = RecordingLive(), RecordingLive()
+    display.Display(lambda _text: None, live=whole, refresh_s=60)._commit(text)
+    asyncio.run(steadily(display.Display(lambda _text: None, live=live, refresh_s=0.003)))
+    commits = [drawn for kind, drawn in live.events if kind == "commit"]
+
+    assert "".join(commits) == whole.events[0][1]
+    # What is finished is not drawn again: the live part stays short.
+    assert max(drawn.count("\n") for kind, drawn in live.events if kind == "update") < len(text.split("\n")) / 2
 
 
 def test_not_a_terminal_writes_plain_bytes_as_they_arrive():
@@ -224,7 +247,7 @@ def test_a_tool_message_without_an_id_is_not_shown_under_a_call_without_one(tmp_
         {"role": "tool", "tool_call_id": None, "content": "ORPHAN_RESULT"},
     ]
     exchanges: list[str] = []
-    for name in ("open", "update", "close"):
+    for name in ("update", "close"):
         def record(self, *args, _real=getattr(screen_scrollback.Exchange, name)):
             exchanges.extend(arg for arg in args if isinstance(arg, str))
             return _real(self, *args)
@@ -294,6 +317,12 @@ def test_a_markdown_table_cell_wraps_instead_of_losing_its_tail(monkeypatch):
     _stream("| a | b |\n|---|---|\n| short | " + "x" * 26 + "TAIL |\n", sink, size=200)
     shown = "".join(text for kind, text in live.events if kind == "commit")
     assert "TAIL" in "".join(ANSI.sub("", shown).split()) and "…" not in ANSI.sub("", shown)
+    # A terminal draws an emoji of several characters as one, and the columns after it stay in line.
+    out: list[str] = []
+    sink = display.Display(out.append, live=display.TtyLive(out.append))
+    _stream("| a | b |\n|---|--:|\n| ⚠️ | END |\n| 👩‍💻 | END |\n| 1 | ⚠️ END |\n", sink, size=200)
+    rows = [row for row in ANSI.sub("", "".join(out)).split("\n") if "END" in row]
+    assert rows and len({wcswidth(row[:row.index("END")]) for row in rows}) == 1, rows
 
 
 def test_rendered_prose_shows_every_character_of_its_source():
@@ -308,6 +337,18 @@ def test_rendered_prose_shows_every_character_of_its_source():
         "<div>\nhi\n</div>",
     ):
         assert ANSI.sub("", rich_text.render_markdown(source, 400)).rstrip("\n") == source
+
+
+def test_a_style_rich_cannot_read_is_no_style():
+    names = ("MARKDOWN_HEADING_TWO_STYLE", "EXCHANGE_HEADER_STYLE", "EXCHANGE_ARGUMENT_STYLE")
+    drawn = []
+    try:
+        for style in ("", "underlined"):
+            fset.bind_settings(dict.fromkeys(names, style))
+            drawn.append((rich_text.render_markdown("## a", 40), tool_display.render_exchange("shell", {"command": "ls"}, "x", width=40)))
+    finally:
+        fset.bind_settings(None)
+    assert drawn[0] == drawn[1]
 
 
 def test_strong_emphasis_keeps_its_words():

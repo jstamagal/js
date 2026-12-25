@@ -46,7 +46,7 @@ For each call, in order:
 6. Unknown tool → `registry.unavailable_error(name)`, `unavailable=True`. If
    the reply also ran `tool_discovery(load="native:X")`, the error adds "A
    load in this same response cannot authorize a sibling call."
-7. `tool_args.schema_error(arguments, schema)` runs jsonschema, cached per schema.
+7. `tool_args.schema_error(arguments, schema)` runs jsonschema, its validator cached per schema. Arguments that fit a js tool's own schema as they stand (`tool_args.plainly_fits`) skip step 3's coercion and this.
 8. `registry.argument_refusal(tool, arguments)` applies tools.yaml argument bans
    (`refused=True`).
 9. An invalid `write` holds its content (`held.hold_failed_call`), so the model
@@ -116,20 +116,17 @@ else:
     sync_calls(all)
 ```
 
-`sync_calls(calls)` runs `_dispatch_tool_calls` on a new one-thread
-`ThreadPoolExecutor` (`js-runtime-leaf`) and awaits it through
-`asyncio.shield`. Inside `_dispatch_tool_calls`:
+`sync_calls(calls)` runs `_dispatch_tool_calls` on a `js-tool-call` thread
+(`_call_threads`, kept from batch to batch) and awaits its end; a batch of
+refused calls alone runs on the loop. Inside `_dispatch_tool_calls`:
 
 1. Calls with `validation_error` get their error result right away.
-2. Calls named `task` whose handler is *not* fan-out (a custom tool called
-   `task`) run concurrently in a `js-runtime-task` pool. The stock `task` is
-   fan-out and never reaches this step.
-3. The rest are split by `_read_write_groups(indices, read_only)`:
+2. The rest are split by `_read_write_groups(indices, read_only)`:
    - consecutive calls where `limit > 1 and _is_read_only_call(...)` share a group
    - any other call is a group of its own
-   - a group of more than one runs in a `js-runtime-read` pool of
-     `min(PARALLEL_TOOLS_MAX, len(group))` and is waited on before the next group starts
-4. Before starting, each queued call checks `progress.stopped` (set on ^C and Esc).
+   - a group of more than one runs on `min(PARALLEL_TOOLS_MAX, len(group))`
+     threads, this one among them, and is waited on before the next group starts
+3. Before starting, each queued call checks `progress.stopped` (set on ^C and Esc).
 
 `_is_read_only_call` is False for an unresolvable call, an invalid call, or
 arguments that do not parse. Otherwise it is `toolkit.core.call_is_read_only(tool,
@@ -148,10 +145,10 @@ runs.
 Worked timing, from `scripts/offline_turn.py` (each tool sleeps 0.3 s):
 
 ```text
-look(a) ran 0.03s-0.33s on js-runtime-read_0
-look(b) ran 0.03s-0.33s on js-runtime-read_1
-change(c) ran 0.33s-0.63s on js-runtime-leaf_0
-look(d) ran 0.63s-0.93s on js-runtime-leaf_0
+look(a) ran 0.03s-0.33s on js-tool-call_1
+look(b) ran 0.03s-0.33s on js-tool-call_0
+change(c) ran 0.36s-0.66s on js-tool-call_0
+look(d) ran 0.66s-0.96s on js-tool-call_0
 ```
 
 ## 5. One call: turn_dispatch._run_call
@@ -160,14 +157,14 @@ look(d) ran 0.63s-0.93s on js-runtime-leaf_0
 `_ON_LOOP` (`call_tool_async`) or `_FAN_OUT` (`subagents.dispatch_fan_out_async`,
 not scoped, no read reconciliation). Steps:
 
-1. `repair_jsonish` again. On failure: `tool_error` record, result
+1. The arguments as parsed in normalization, or `repair_jsonish` again (`PendingToolCall.parsed_arguments`). On failure: `tool_error` record, result
    `ERROR: could not parse arguments for X: ...`.
 2. `registry.resolve`. Unknown: `tool_unknown`, `registry.unavailable_error`
    (plus the held `write` content), capped.
 3. `console.trace_call` (the header; deferred when concurrent).
-4. The handler runs under `_call_scopes`: the turn's output sink, `call_scope(call_id)`,
-   and `registry_scope` with `cell_call_observer`, so tool calls a kernel cell
-   makes are traced and logged too.
+4. The handler runs under `_call_scopes`: the turn's output sink and
+   `toolkit.core.enter_call` with `cell_call_observer`, so tool calls a kernel
+   cell makes are traced and logged too.
 5. Success: `tool_ok` (latency_ms). Exception: `tool_exception`, result
    `ERROR running X: Type: msg`. A `SnippetError` propagates and ends the run.
 6. `as_output(result)`: `.model` is what the model gets, and `.whole` is what
@@ -228,8 +225,8 @@ from different threads):
 ## 9. Cancellation inside a batch
 
 - `sync_calls` catches CancelledError: it sets `progress.stopped`, calls
-  `context.stops.stop()` (see `ToolContext.stoppable`), then waits on the
-  shielded future until the worker returns, and re-raises. Quitting ends that
+  `context.stops.stop()` (see `ToolContext.stoppable`), then waits
+  until the worker returns, and re-raises. Quitting ends that
   wait too (`abandon_stuck_calls`).
 - The outer `except BaseException` in `dispatch_batch` cancels fan-out jobs and
   drains them (`gather(..., return_exceptions=True)` under shield).

@@ -19,7 +19,7 @@ from .. import jail, paranoid, settings as _settings, snippets
 from ..mcp_config import CONTROL_TOOLS, MCPConfiguration, MCPServer
 from ..toolkit import descriptions
 from ..toolkit.core import CatalogEntry, Tool, ToolResult, compact_json
-from ..toolkit.discovery import schema_search_text, search_tokens
+from ..toolkit.discovery import search_tokens
 from .client import MCPClient, MCPClientError, Transport
 from .redaction import redactor
 from .transports import StdioTransport, StreamableHTTPTransport
@@ -428,7 +428,7 @@ class MCPHost:
                 entries.append(CatalogEntry(
                     f"mcp:{public}", public, str(raw.get("description") or raw.get("title") or 'MCP tool')[:240],
                     "mcp", name,
-                    search_text=f"{raw.get('description') or ''} {schema_search_text(raw.get('inputSchema'))}",
+                    search_text=raw.get("description") or "", schema=raw.get("inputSchema"),
                 ))
         return entries
 
@@ -647,14 +647,16 @@ class MCPHost:
             except Exception as exc:  # noqa: BLE001 - the agent gets the reason, not a traceback
                 return ToolResult.text(f"ERROR: MCP server {server!r} tool {remote!r} failed: {exc}", is_error=True)
 
-        whole = schema.get("type") == "object" and isinstance(schema.get("properties", {}), dict)
+        if schema.get("type") != "object" or not isinstance(schema.get("properties", {}), dict):
+            schema = {"type": "object", "properties": properties if isinstance(properties, dict) else {},
+                      "required": required if isinstance(required, list) else [], "additionalProperties": False}
         return Tool(
             name,
             str(raw.get("description") or 'MCP tool'),
             call,
             properties if isinstance(properties, dict) else {},
             tuple(required) if isinstance(required, list) else (),
-            input_schema=dict(schema) if whole else None,
+            input_schema=dict(schema),
         )
 
     def _control_tool(self, name: str, reach: Any) -> Tool:

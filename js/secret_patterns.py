@@ -50,16 +50,10 @@ class SecretPatterns:
 
     def prefix(self, token: str) -> str | None:
         """The longest prefix rule matching ``token``, or None."""
-        best: str | None = None
-        for rule in self.prefixes:
-            if best is not None and len(rule.prefix) <= len(best):
-                continue
-            if not token.startswith(rule.prefix):
-                continue
-            rest = token[len(rule.prefix):]
-            if rule.min <= len(rest) <= rule.max and set(rest) <= rule.chars:
-                best = rule.prefix
-        return best
+        matching = [rule.prefix for rule in self.prefixes if token.startswith(rule.prefix)
+                    and rule.min <= len(token) - len(rule.prefix) <= rule.max
+                    and rule.chars.issuperset(token[len(rule.prefix):])]
+        return max(matching, key=len, default=None)
 
     def high_entropy(self, token: str) -> bool:
         chars = set(token)
@@ -67,15 +61,9 @@ class SecretPatterns:
             return False
         if not any(c.isdigit() for c in token):
             return False
-        kinds = (
-            any(c.islower() for c in token)
-            + any(c.isupper() for c in token)
-            + any(c.isdigit() for c in token)
-        )
-        return any(
-            len(token) >= rule.min and kinds >= rule.kinds and chars <= rule.chars
-            for rule in self.entropy
-        )
+        kinds = 1 + any(c.islower() for c in token) + any(c.isupper() for c in token)  # the digits are one
+        return any(len(token) >= rule.min and kinds >= rule.kinds and chars <= rule.chars
+                   for rule in self.entropy)
 
     def is_secret(self, token: str) -> bool:
         return self.prefix(token) is not None or self.high_entropy(token)

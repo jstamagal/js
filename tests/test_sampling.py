@@ -10,46 +10,6 @@ from js.sampling import Sampling
 _JS_SAMPLING_ENV = ("JS_TEMPERATURE", "JS_TOP_P", "JS_TOP_K", "JS_REPETITION_PENALTY", "JS_PRESENCE_PENALTY")
 
 
-def test_sampling_merge_overlays_only_non_none_fields():
-    base = Sampling(temperature=0.2, top_p=0.8, top_k=40)
-    override = Sampling(temperature=0.4, top_k=None, presence_penalty=1.5)
-
-    assert base.merge(override) == Sampling(
-        temperature=0.4,
-        top_p=0.8,
-        top_k=40,
-        presence_penalty=1.5,
-    )
-
-
-def test_sampling_from_env_reads_js_knobs():
-    sampling = Sampling.from_env(
-        {
-            "JS_TEMPERATURE": "0.6",
-            "JS_TOP_P": "0.95",
-            "JS_TOP_K": "64",
-            "JS_REPETITION_PENALTY": "1.05",
-            "JS_PRESENCE_PENALTY": "1.2",
-        }
-    )
-
-    assert sampling == Sampling(
-        temperature=0.6,
-        top_p=0.95,
-        top_k=64,
-        repetition_penalty=1.05,
-        presence_penalty=1.2,
-    )
-
-
-def test_sampling_from_mapping_coerces_known_keys_and_ignores_unknown():
-    sampling = Sampling.from_mapping(
-        {"temperature": "0.3", "top_k": 32.0, "future": 1}
-    )
-
-    assert sampling == Sampling(temperature=0.3, top_k=32)
-
-
 _EVERY = Sampling(
     temperature=0.7, top_p=0.9, top_k=50, min_p=0.05, top_n_sigma=1.0,
     xtc_probability=0.5, xtc_threshold=0.1, dry_multiplier=0.8, dry_base=1.75,
@@ -177,9 +137,8 @@ def test_agent_yaml_sampling_takes_every_sampling_setting(tmp_path):
 
 
 def test_the_sampling_keys_are_the_settings_and_the_flags():
-    from js import cli, model_profiles, settings
+    from js import cli, settings
     from js.sampling import SAMPLING_FIELDS
 
-    assert set(model_profiles._SAMPLING_KEYS) == set(SAMPLING_FIELDS)
     assert {field.upper() for field in SAMPLING_FIELDS} <= set(settings.SPEC_BY_KEY)
     assert {(field, field.upper()) for field in SAMPLING_FIELDS} <= set(cli.SETTING_FLAGS)

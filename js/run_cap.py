@@ -27,8 +27,8 @@ from . import messages as msgs, usage as usage_mod
 # A run its cap stopped exits with timeout(1)'s code.
 EXIT = 124
 
-_TIME = re.compile(r"(\d+(?:\.\d+)?)([smh])")
-_TOKENS = re.compile(r"(\d+(?:\.\d+)?)([kKM]?)")
+_TIME = r"(\d+(?:\.\d+)?)([smh])"
+_TOKENS = r"(\d+(?:\.\d+)?)([kKM]?)"
 _SECONDS = {"s": 1, "m": 60, "h": 3600}
 _TOKEN_UNITS = {"": 1, "k": 1000, "K": 1000, "M": 1_000_000}
 
@@ -55,10 +55,10 @@ def parse(words: Iterable[str]) -> Caps:
     holds. Raises ValueError for a word that is neither, or is not above 0."""
     caps = Caps()
     for word in words:
-        if found := _TIME.fullmatch(word):
+        if found := re.fullmatch(_TIME, word):
             limit = Limit(word, float(found[1]) * _SECONDS[found[2]])
             kind = "time"
-        elif found := _TOKENS.fullmatch(word):
+        elif found := re.fullmatch(_TOKENS, word):
             limit = Limit(word, float(math.floor(float(found[1]) * _TOKEN_UNITS[found[2]])))
             kind = "tokens"
         else:

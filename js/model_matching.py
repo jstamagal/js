@@ -7,7 +7,7 @@ from collections import Counter
 from collections.abc import Iterator
 from typing import Any
 
-_EFFORT = re.compile(r"-(off|low|med|medium|high|xhigh|max|minimal)$")
+_EFFORT = r"-(off|low|med|medium|high|xhigh|max|minimal)$"
 _TAIL = re.compile(r"[:@\[][^:@\[]*$")
 _VARIANTS = {
     "mini", "nano", "super", "ultra", "lite", "image", "tts", "audio",
@@ -28,7 +28,7 @@ def name_key(value: str) -> str:
 
 
 def without_effort(value: str) -> str:
-    return _EFFORT.sub("", value)
+    return re.sub(_EFFORT, "", value)
 
 
 def spellings(request: str, rows: tuple[Any, ...]) -> Iterator[str]:
@@ -157,15 +157,12 @@ def _date(value: str | None) -> str:
     `2026-01` is not newer than `2026-01-15`, and not older than `2025-12-31`."""
     if not value:
         return ""
-    parts = value.split("-")
-    year = parts[0].zfill(4)
-    month = parts[1].zfill(2) if len(parts) > 1 else "01"
-    day = parts[2].zfill(2) if len(parts) > 2 else "01"
-    return f"{year}-{month}-{day}"
+    year, month, day = (*value.split("-"), "01", "01")[:3]
+    return f"{year:0>4}-{month:0>2}-{day:0>2}"
 
 
 _DATE = re.compile(r"-(?:20\d\d-\d\d-\d\d|\d{3,})(?=-|$)")
-_VERSION = re.compile(r"(?:(?<=-)v)?(?<!\d)(\d{1,2}(?:-\d{1,2})*)(?![\da-z])")
+_VERSION = r"(?:(?<=-)v)?(?<!\d)(\d{1,2}(?:-\d{1,2})*)(?![\da-z])"
 # What a route puts behind the name of a model it always serves the newest of,
 # and Ollama's mark of one that runs on its own servers.
 _ROUTE_END = re.compile(r"(-latest|:cloud)$")
@@ -178,7 +175,7 @@ def family_version(name: str) -> tuple[str, tuple[int, ...]]:
     # Fireworks writes 5.3 as `5p3`.
     key = re.sub(r"(?<=\d)p(?=\d)", "-", same_model(name)[0])
     key = _DATE.sub("", _ROUTE_END.sub("", _SPELLINGS.get(key, (key,))[0]))
-    found = _VERSION.search(key)
+    found = re.search(_VERSION, key)
     if found is None:
         return key, ()
     words = (key[:found.start()] + "-" + key[found.end():]).split("-")
@@ -214,14 +211,12 @@ def released(name: str, rows: tuple[Any, ...]) -> str:
 
 def _pick(rows: list[Any], requested: set[str]) -> Any:
     """Maker first, then newest, then the existing stable order."""
-    top = max(issuer_rank(row) for row in rows)
-    rows = [row for row in rows if issuer_rank(row) == top]
-    newest = max(_date(row.release_date) for row in rows)
-    rows = [row for row in rows if _date(row.release_date) == newest]
-    return sorted(rows, key=lambda row: (
+    ranked = [((issuer_rank(row), _date(row.release_date)), row) for row in rows]
+    best = max(rank for rank, _row in ranked)
+    return min((row for rank, row in ranked if rank == best), key=lambda row: (
         -len(requested & set(name_key(row.model_id).split("-"))),
         len(row.model_id), row.provider_id, row.model_id,
-    ))[0]
+    ))
 
 
 def _select(pool: list[Any], requested: set[str]) -> Any:
@@ -266,11 +261,8 @@ def match_routed(request: str, rows: tuple[Any, ...]) -> Any | None:
     stripped = without_effort(key)
     requested = set(stripped.replace("-latest", "").split("-"))
     keys = [name_key(row.model_id) for row in rows]
-    pool: list[Any] = []
-    for name in spellings(request, rows):
-        if name in keys:
-            pool = [row for row, held in zip(rows, keys, strict=True) if held == name]
-            break
+    exact = next((name for name in spellings(request, rows) if name in keys), None)
+    pool = [row for row, held in zip(rows, keys, strict=True) if held == exact]
     maker_exact = [row for row in pool if issuer_rank(row) == 1 and row.context_window]
     if maker_exact:
         return _select(maker_exact, requested)
@@ -289,7 +281,7 @@ _DERIVATIVE = {
     "unbound", "abliterated", "uncensored", "heretic", "derestricted",
     "decensored", "jailbroken", "unfiltered", "ablated",
 }
-_PACKAGING = re.compile(
+_PACKAGING = (
     r"(gguf|ggml|awq|gptq|exl\d|mlx|hqq|bnb|eetq|marlin|dwq|qat|ud|iqr|nvfp4|mxfp4|"
     r"bf16|fp\d+|f\d+|int\d+|q\d+|iq\d+[a-z]*|hi\d+|w\d+a\d+|\d+bit)"
 )
@@ -304,7 +296,7 @@ def _base_names(request: str) -> list[str]:
     A `:tag` (ollama spelling) reads as one more `-` word."""
     words = name_key(request).replace("-latest", "").replace(":", "-").split("-")
     for index, word in enumerate(words):
-        if word in _DERIVATIVE or _PACKAGING.fullmatch(word):
+        if word in _DERIVATIVE or re.fullmatch(_PACKAGING, word):
             words = words[:index]
             break
     names = ["-".join(words)]

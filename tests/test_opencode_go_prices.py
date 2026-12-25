@@ -9,7 +9,15 @@ from types import SimpleNamespace
 import pytest
 from modelsdotdev import Cost
 
-from js import listings, logins, model_metadata, opencode_go_prices as go, usage
+from js import (
+    listings,
+    logins,
+    model_catalog,
+    model_metadata,
+    opencode_go_prices as go,
+    settings,
+    usage,
+)
 
 PEAK_RULE = {
     "when": {
@@ -48,7 +56,7 @@ def cached(monkeypatch):
     go.write_cache(MODELS)
     monkeypatch.setattr(model_metadata, "model_prices", lambda model, provider=None: BASE)
     started = []
-    monkeypatch.setattr(go, "_start_refresher", started.append)
+    monkeypatch.setattr(model_catalog, "_start_refresher", lambda _module, age_max: started.append(age_max))
     return started
 
 
@@ -195,11 +203,8 @@ def test_an_opencode_go_login_keeps_the_list_fresh(cached):
 
 
 @pytest.fixture
-def auto_refresh_off(monkeypatch):
-    from contextvars import ContextVar
-
-    monkeypatch.setattr(model_metadata, "_policy_settings", ContextVar("test_go_policy", default=None))
-    model_metadata.bind_settings({"MODEL_CATALOG_AUTO_REFRESH": False})
+def auto_refresh_off():
+    settings.bind_live_settings({"MODEL_CATALOG_AUTO_REFRESH": False})
 
 
 def test_with_auto_refresh_off_a_missing_list_is_still_fetched_once(cached, auto_refresh_off):

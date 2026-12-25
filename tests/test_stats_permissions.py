@@ -63,9 +63,9 @@ def test_stats_publication_failure_keeps_existing_bytes_mode_and_cleans_partial(
 
 
 def test_staging_name_collision_never_clobbers_unrelated_file(tmp_path, monkeypatch):
-    partial = tmp_path / ".stats.json.fixed.tmp"
+    partial = tmp_path / ".stats.json.000000000000.tmp"
     partial.write_text("unrelated")
-    monkeypatch.setattr(atomic.secrets, "token_hex", lambda count: "fixed")
+    monkeypatch.setattr(atomic.os, "urandom", bytes)
     target = tmp_path / "stats.json"
     with pytest.raises(FileExistsError):
         stats.write_json(target, {"ok": True})

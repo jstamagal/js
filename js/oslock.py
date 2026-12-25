@@ -18,6 +18,7 @@ import errno
 import fcntl
 import os
 import threading
+from collections import Counter
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -29,16 +30,10 @@ class Busy(OSError):
     """Another process holds the lock."""
 
 
-def _open(path: Path) -> int:
-    path = Path(path)
-    flags = os.O_RDONLY | (os.O_DIRECTORY if path.is_dir() else 0)
-    return os.open(path, flags | os.O_CLOEXEC)
-
-
 def take(path: Path, mode: int, *, wait: bool = True) -> int:
     """An open descriptor of ``path`` holding a ``mode`` lock; closing it
     releases the lock. Without ``wait``, `Busy` when another holds it."""
-    fd = _open(path)
+    fd = os.open(path, os.O_RDONLY)
     try:
         fcntl.flock(fd, mode | (0 if wait else fcntl.LOCK_NB))
     except BlockingIOError as exc:
@@ -63,7 +58,7 @@ def locked(path: Path) -> bool | None:
     """Whether any open of ``path``, in this process or another, holds a lock
     on it: False when it is free or gone, None when it cannot be opened."""
     try:
-        fd = _open(path)
+        fd = os.open(path, os.O_RDONLY)
     except FileNotFoundError:
         return False
     except OSError:
@@ -81,18 +76,14 @@ def locked(path: Path) -> bool | None:
 
 # The chat directories this process holds a lock on, by resolved path, with
 # how many holds each has.
-_chats: dict[str, int] = {}
+_chats: Counter[str] = Counter()
 _chats_guard = threading.Lock()
-
-
-def _key(path: Path) -> str:
-    return os.path.realpath(path)
 
 
 def holds_chat(chat: Path) -> bool:
     """Whether this process holds a lock on the chat directory ``chat``."""
     with _chats_guard:
-        return _chats.get(_key(chat), 0) > 0
+        return _chats[os.path.realpath(chat)] > 0
 
 
 class ChatHold:
@@ -101,9 +92,9 @@ class ChatHold:
 
     def __init__(self, chat: Path, mode: int = SHARED, *, wait: bool = True) -> None:
         self._fd: int | None = take(chat, mode, wait=wait)
-        self._chat = _key(chat)
+        self._chat = os.path.realpath(chat)
         with _chats_guard:
-            _chats[self._chat] = _chats.get(self._chat, 0) + 1
+            _chats[self._chat] += 1
 
     def release(self) -> None:
         with _chats_guard:
@@ -111,8 +102,6 @@ class ChatHold:
             if fd is None:
                 return
             _chats[self._chat] -= 1
-            if not _chats[self._chat]:
-                del _chats[self._chat]
         os.close(fd)
 
     def __enter__(self) -> ChatHold:

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import codecs
+import contextlib
 import os
 import re
 import signal
@@ -24,7 +25,7 @@ from . import (
 )
 from .capped_process import descendants
 
-_DURATION = re.compile(r"([1-9][0-9]*)([mMhH])\Z")
+_DURATION = r"([1-9][0-9]*)([mMhH])\Z"
 
 # What a run exits with when its agent's user files end it on a control word:
 # LOOP asks for another fresh run, HALT for no more of them.
@@ -108,7 +109,7 @@ def parse_limit(value: str) -> tuple[int | None, float | None]:
         return None, None
     if value.isdecimal() and int(value) > 0:
         return int(value), None
-    match = _DURATION.fullmatch(value)
+    match = re.fullmatch(_DURATION, value)
     if match:
         return None, int(match[1]) * (60 if match[2].lower() == "m" else 3600)
     raise ValueError(msgs.LOOP_LOOP_EXPECTS_A_POSITIVE_TURN_COUNT_MINUTES.format())
@@ -125,35 +126,31 @@ def _detached_descendant_groups(root_pid: int) -> set[int]:
 
 
 def _stop_child(child: subprocess.Popen) -> None:
-    group = child.pid
-    detached = _detached_descendant_groups(group)
-    for sig, grace in ((signal.SIGINT, 3), (signal.SIGTERM, 2)):
-        detached.update(_detached_descendant_groups(group))
-        for owned_group in (group, *detached):
-            try:
-                os.killpg(owned_group, sig)
-            except ProcessLookupError:
-                pass
-        try:
+    detached: set[int] = set()
+    for sig, grace in ((signal.SIGINT, 3), (signal.SIGTERM, 2), (signal.SIGKILL, None)):
+        # Looked up again before each signal: a run that is told to end can start more.
+        detached |= _detached_descendant_groups(child.pid)
+        for group in (child.pid, *detached):
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(group, sig)
+        with contextlib.suppress(subprocess.TimeoutExpired):
             child.wait(timeout=grace)
-        except subprocess.TimeoutExpired:
-            pass
-        else:
             if sig == signal.SIGTERM:
                 time.sleep(0.2)
-    detached.update(_detached_descendant_groups(group))
-    for owned_group in (group, *detached):
-        try:
-            os.killpg(owned_group, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-    child.wait()
 
 
-def run(argv: list[str], limit: str, *, prompt: str | None,
-        child_command: list[str] | None = None, settings: dict | None = None,
-        while_looping: bool = False, stdin_data: bytes | None = None,
-        relay: Callable[[Iterable[str]], None] | None = None) -> int:
+def run(argv: list[str], limit: str, **options) -> int:
+    """`_repeat`, which SIGTERM and SIGHUP stop as ^C does, and the run it is at."""
+    from . import console
+
+    with console.stopped_like_ctrl_c():
+        return _repeat(argv, limit, **options)
+
+
+def _repeat(argv: list[str], limit: str, *, prompt: str | None,
+            child_command: list[str] | None = None, settings: dict | None = None,
+            while_looping: bool = False, stdin_data: bytes | None = None,
+            relay: Callable[[Iterable[str]], None] | None = None) -> int:
     """Repeat ``argv`` as fresh runs up to ``limit``. A run that ends on HALT
     ends the loop. A run that ends on LOOP makes subsequent runs open a new
     session. With ``while_looping``, the first run already follows a LOOP and

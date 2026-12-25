@@ -9,7 +9,6 @@ import contextlib
 import io
 import json
 import os
-import signal
 import sys
 import time
 from collections.abc import Awaitable, Callable, Coroutine
@@ -60,10 +59,6 @@ from .config import Config, InvocationSources, config_files
 from .conversation import Conversation
 from .repl_state import ReplState
 from .toolkit import ToolContext, task_jobs
-
-
-def _raise_keyboard_interrupt(*_args) -> None:
-    raise KeyboardInterrupt
 
 
 @dataclass(frozen=True)
@@ -174,7 +169,8 @@ def _prompt_run(inputs: PromptInputs, at_exit: contextlib.ExitStack) -> int:
         msgs.warn(msgs.FAILED, error=exc)
         return 2
     run.emit_start()
-    code = run.turns(at_exit)
+    with console.stopped_like_ctrl_c():
+        code = run.turns(at_exit)
     return run.finish() if code is None else code
 
 
@@ -227,7 +223,7 @@ class _Run:
         self.was_command = False
         # LOOP or HALT when the agent's user files ended the run on that word.
         self.control: str | None = None
-        self.wakes = bool(settings.live_bool_setting(cfg.settings, ("SUBAGENT_WAKE",), True))
+        self.wakes = settings.knob(cfg.settings, "SUBAGENT_WAKE")
         self.turn_kwargs = settled.turn_kwargs(
             call_stats=self.call_stats, event_hooks=self.state.events, steer=self._finished_tasks)
         if inputs.events is not None:
@@ -288,10 +284,9 @@ class _Run:
         )
 
     def turns(self, at_exit: contextlib.ExitStack) -> int | None:
-        """The turns, with the debug trace open and session_start fired first;
-        SIGTERM (a runner, `timeout`) ends them like ^C. The session is saved and
-        the handler SIGTERM had put back however they end. An exit code when they
-        fail or are interrupted."""
+        """The turns, with the debug trace open and session_start fired first.
+        The session is saved however they end. An exit code when they fail or
+        are interrupted."""
         inputs, cfg, telemetry, state, context = self.inputs, self.cfg, self.telemetry, self.state, self.chat.context
         self.started_at = time.time()
         if inputs.plain and inputs.debug and inputs.save and inputs.events is None and inputs.client is None:
@@ -308,9 +303,6 @@ class _Run:
         # The run hands back what its tasks return before it ends (`_background_turns`).
         delivered_before = context.delivers_task_results
         context.delivers_task_results = self.wakes
-        previous_sigterm = None
-        with contextlib.suppress(ValueError):  # not the main thread: no signal hook
-            previous_sigterm = signal.signal(signal.SIGTERM, _raise_keyboard_interrupt)
         # A one-shot holds its Herdr pane while it runs; it has no chat to reopen there.
         herdr.attach(state.events, tokens=lambda: {"model": cfg.model, "agent": cfg.agent_id})
         repl_state.emit_session_event(state, telemetry, cfg, "session_start")
@@ -373,8 +365,6 @@ class _Run:
                 if trace_sink is not None:
                     trace_sink.close()
                 telemetry.trace_sink = None
-                if previous_sigterm is not None:
-                    signal.signal(signal.SIGTERM, previous_sigterm)
         return None
 
     @contextlib.contextmanager
@@ -451,9 +441,7 @@ class _Run:
             reference_over=cfg.attachment_inline_max if inputs.client is not None else None,
             room=context_window.attachment_room(cfg, chat.system, before, registry=settled.registry),
         )
-        for note in notes:
-            message = attach.with_note(message, note)
-        return message
+        return conversation.noted(message, notes)
 
     async def _turn(self, message: dict, echoed: str) -> None:
         def started() -> None:
@@ -485,9 +473,7 @@ class _Run:
         said = await self.steered()
         if said is None:
             return self._finished_tasks()
-        for note in self._task_notes():
-            said = attach.with_note(said, note)
-        return {**said, "steered": True}
+        return {**conversation.noted(said, self._task_notes()), "steered": True}
 
     def _task_notes(self) -> list[str]:
         context = self.chat.context
@@ -520,10 +506,8 @@ class _Run:
             notes = self._task_notes()
             if not notes:
                 continue
-            message = history_record.js_message(
-                snippets.render("background-task-wake" if finished else "board-wake").strip())
-            for note in notes:
-                message = attach.with_note(message, note)
+            message = conversation.noted(history_record.js_message(
+                snippets.render("background-task-wake" if finished else "board-wake").strip()), notes)
             await self._turn(message, message["content"])
 
     def finish(self) -> int:

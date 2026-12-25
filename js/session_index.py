@@ -18,6 +18,7 @@ missing or unreadable one is built again from the sessions.
 
 from __future__ import annotations
 
+import atexit
 import contextlib
 import json
 import os
@@ -35,6 +36,8 @@ _TOKENIZER = "porter unicode61 remove_diacritics 2"
 # A catch-up of at least this many files says so on stderr first.
 _CATCH_UP_SAID = 50
 
+# Held for one use of the connection, not for a whole listing: a chat's save
+# waits for it. Never taken under a chat's lock (`session_text._lock`).
 _lock = threading.RLock()
 # This process's open connection: (pid, index path, connection, (st_dev,
 # st_ino) of the file it opened).
@@ -104,10 +107,8 @@ def _open(path: Path) -> sqlite3.Connection:
         # when another opener races it, so it is best-effort: the loser stays
         # in rollback mode, which works. fetchone() steps the cursor so it
         # does not keep holding a shared lock.
-        try:
+        with contextlib.suppress(sqlite3.OperationalError):
             connection.execute("PRAGMA journal_mode = WAL").fetchone()
-        except sqlite3.OperationalError:
-            pass
         connection.execute("PRAGMA synchronous = OFF")
         if connection.execute("PRAGMA user_version").fetchone()[0] != _SCHEMA:
             _create(connection)
@@ -139,6 +140,18 @@ def close() -> None:
         if _current is not None and _current[0] == os.getpid():
             _current[2].close()
         _current = None
+
+
+@atexit.register
+def _close_at_exit() -> None:
+    """Close the index as js ends: the last one to close it folds its log into
+    the file and deletes the log. It waits for nobody: a thread still at the
+    index leaves that to the next js."""
+    if _current is not None and _lock.acquire(blocking=False):
+        try:
+            close()
+        finally:
+            _lock.release()
 
 
 def _connection() -> sqlite3.Connection:
@@ -174,6 +187,15 @@ def entry(transcript: session_text._Transcript) -> tuple[str, str, str, str]:
     return info, rows_text, text, meta
 
 
+def stored_size(session_file: Path) -> int | None:
+    """The size of the session file its entry was made at, None without one."""
+    with _lock, contextlib.suppress(OSError, sqlite3.Error):
+        row = _connection().execute("SELECT size FROM sessions WHERE path = ?",
+                                    (session_store.file_key(str(session_file)),)).fetchone()
+        return row[0] if row is not None else None
+    return None
+
+
 def store(session_file: Path, found: tuple[str, str, str, str], *, size: int, mtime_ns: int) -> None:
     """Keep the `entry` ``found`` of one session, as of `size` bytes."""
     key = session_store.file_key(str(session_file))
@@ -181,16 +203,12 @@ def store(session_file: Path, found: tuple[str, str, str, str], *, size: int, mt
     with _lock:
         connection = _connection()
         with _writing(connection):
-            row = connection.execute("SELECT id FROM sessions WHERE path = ?", (key,)).fetchone()
-            if row is None:
-                session_id = connection.execute(
-                    "INSERT INTO sessions (path, size, mtime_ns, info, rows) VALUES (?, ?, ?, ?, ?)",
-                    (key, size, mtime_ns, info, rows_text)).lastrowid
-            else:
-                session_id = row[0]
-                connection.execute("UPDATE sessions SET size = ?, mtime_ns = ?, info = ?, rows = ? WHERE id = ?",
-                                   (size, mtime_ns, info, rows_text, session_id))
-                connection.execute("DELETE FROM docs WHERE rowid = ?", (session_id,))
+            [(session_id,)] = connection.execute(
+                "INSERT INTO sessions (path, size, mtime_ns, info, rows) VALUES (?, ?, ?, ?, ?) "
+                "ON CONFLICT (path) DO UPDATE SET size = excluded.size, mtime_ns = excluded.mtime_ns, "
+                "info = excluded.info, rows = excluded.rows RETURNING id",
+                (key, size, mtime_ns, info, rows_text)).fetchall()
+            connection.execute("DELETE FROM docs WHERE rowid = ?", (session_id,))
             connection.execute("INSERT INTO docs (rowid, text, lines) VALUES (?, ?, ?)", (session_id, text, meta))
 
 
@@ -207,45 +225,60 @@ def forget(session_file: Path) -> None:
             connection.execute("DELETE FROM sessions WHERE id = ?", (row[0],))
 
 
-def _index_file(session_file: Path, info: os.stat_result) -> None:
-    try:
-        transcript = session_text.kept(session_file) or session_text.parse(session_file)
-    except (OSError, EOFError):
-        return
-    store(session_file, entry(transcript), size=info.st_size, mtime_ns=info.st_mtime_ns)
+def _changes() -> tuple[list[Path], list[Path]]:
+    """The session files whose size or mtime differs from what is stored, or
+    that are not stored, and those stored that are gone, as `js-sessions
+    stale` says."""
+    with _lock:
+        # Made or brought to this layout first, so the binary reads it.
+        _connection()
+    found = session_binary.run_json(["stale", "--home", str(paths.home())])
+    return [Path(name) for name in found.get("stale", [])], [Path(name) for name in found.get("gone", [])]
 
 
-def catch_up() -> None:
-    """Bring the index in step with the session files: each file whose size
-    or mtime differs from what is stored, or that is not stored, is parsed
-    and stored; an entry whose file is gone is dropped. Which ones that is,
-    `js-sessions stale` says. An index that turns out damaged is built
-    again; a locked one raises."""
+def _catch_up(changes: tuple[list[Path], list[Path]] | None) -> None:
+    stale, gone = changes or _changes()
+    if len(stale) >= _CATCH_UP_SAID:
+        msgs.warn(msgs.SESSIONS_INDEXING, count=len(stale))
+    for session_file in stale:
+        if session_text.index_kept(session_file):
+            continue
+        try:
+            info = archive.stat(session_file)
+            made = entry(session_text.parse(session_file))
+        except (OSError, EOFError):
+            continue
+        store(session_file, made, size=info.st_size, mtime_ns=info.st_mtime_ns)
+    for session_file in gone:
+        forget(session_file)
+
+
+def catch_up(changes: tuple[list[Path], list[Path]] | None = None) -> None:
+    """Bring the index in step with the session files: with all of them, or
+    first with ``changes``. An index that turns out damaged is built again; a
+    locked one raises."""
     try:
-        _catch_up()
+        _catch_up(changes)
     except sqlite3.DatabaseError as exc:
         if not _is_corrupt(exc):
             raise
         with _lock:
             close()
             _rebuild(db_path()).close()
-        _catch_up()
+        _catch_up(None)
 
 
-def _catch_up() -> None:
-    with _lock:
-        # Made or brought to this layout first, so the binary reads it.
-        _connection()
-        found = session_binary.run_json(["stale", "--home", str(paths.home())])
-        stale, gone = found.get("stale", []), found.get("gone", [])
-        if len(stale) >= _CATCH_UP_SAID:
-            msgs.warn(msgs.SESSIONS_INDEXING, count=len(stale))
-        for name in stale:
-            session_file = Path(name)
-            try:
-                info = archive.stat(session_file)
-            except OSError:
-                continue
-            _index_file(session_file, info)
-        for name in gone:
-            forget(Path(name))
+def catch_up_but_grown() -> list[Path]:
+    """`catch_up`, but for the chats that have an entry and have grown past
+    it: those are the answer, for a `catch_up` while the list is on the screen."""
+    try:
+        stale, gone = _changes()
+        if len(stale) < _CATCH_UP_SAID:
+            grown = [session_file for session_file in stale if stored_size(session_file) is not None]
+            _catch_up(([session_file for session_file in stale if session_file not in grown], gone))
+            return grown
+    except sqlite3.DatabaseError as exc:
+        if not _is_corrupt(exc):
+            raise
+    catch_up()
+    return []

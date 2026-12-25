@@ -207,7 +207,7 @@ def test_fetch_models_passes_through_live_list_without_allowlist(monkeypatch):
         provider_base_url="https://opencode.ai/zen/go/v1",
         provider_api_key="k",
     )
-    assert sorted(logins.test_login(login)) == sorted(live)  # nothing filtered out
+    assert sorted(logins.test_login_with_metadata(login)[0]) == sorted(live)  # nothing filtered out
 
 
 def test_run_login_caches_server_model_metadata(monkeypatch):

@@ -9,8 +9,9 @@ from dataclasses import replace
 from typing import Any
 
 from . import imagefit, tool_result_messages, toolkit as T
+from .capped_process import truncation_marker
 from .media import IMAGE_RESULT_PREFIX
-from .text_bytes import byte_size, cap_text, elide, well_formed
+from .text_bytes import byte_size, cap_text, elide, fits, well_formed
 from .toolkit.core import Output, ToolContext, ToolResult
 from .toolkit.results import cap_result_text, is_spilled, spill_oversized_result
 
@@ -59,17 +60,11 @@ def _media_payload(block: dict) -> str | None:
     return None
 
 
-def _final_texts(result: ToolResult) -> tuple[str, str]:
-    """The text ``result`` becomes: what the provider gets (media rendered
-    as their metadata lines) and what the session keeps."""
-    return tool_result_messages.provider_text(result), result.dehydrated()
-
-
 def _tool_result_content_size(result: ToolResult) -> int:
     """The text bytes ``result`` costs, measured on its final forms: the
     provider text and the persisted text, whichever is longer. A media
     block's data is not text; its metadata line is."""
-    return max(byte_size(text) for text in _final_texts(result))
+    return max(byte_size(tool_result_messages.provider_text(result)), byte_size(result.dehydrated()))
 
 
 def _result_size(result: Any) -> int:
@@ -326,31 +321,30 @@ def cap_result(result: Any, cap_bytes: int, inline_cap: int | None = None,
     tool's, pi_read's paged text) is not held to inline_cap: past cap_bytes
     its text is spilled the same way.
 
-    Original contract below: clip to the byte cap, leaving a visible marker when the slice
-    actually shortens it — same wording the subagent layer uses (subagents.py) so a
-    truncated leaf result never looks like the tool simply stopped early. A cap of
-    0 or less means unlimited (matches the settings convention)."""
+    Original contract below: clip to the byte cap, leaving a visible marker when
+    the slice actually shortens it, so a truncated leaf result never looks like
+    the tool simply stopped early. A cap of 0 or less means unlimited (matches
+    the settings convention)."""
+    limits = context if context is not None else T.STOCK_CONTEXT   # of the context running the call
     if isinstance(result, ToolResult):
         result = _without_notice_marks(_well_formed_result(_text_blobs_as_text(result)))
-        # TOOL_MEDIA_MAX of the context running the call.
-        media_context = context if context is not None else T.STOCK_CONTEXT
-        result = _cap_media(_fit_images(result), _limit(int(getattr(media_context, "max_tool_media_bytes", 0) or 0)))
+        result = _cap_media(_fit_images(result), _limit(int(getattr(limits, "max_tool_media_bytes", 0) or 0)))
         # Past the cap its text is spilled whole to a file, so the preview
         # the model gets loses nothing; the cut below is for a spill that
         # cannot be written.
-        if cap_bytes > 0 and (spilled := _spill_tool_result(result, cap_bytes, "TOOL_RESULT_MAX", context)) is not result:
-            # Its notice stays whole even past a cap too small to hold it.
-            return spilled
-        if cap_bytes > 0 and _tool_result_content_size(result) > cap_bytes:
-            marker = f'\n[truncated: TOOL_RESULT_MAX ({cap_bytes}) reached]'
+        if 0 < cap_bytes < _tool_result_content_size(result):
+            spilled = _spill_tool_result(result, cap_bytes, "TOOL_RESULT_MAX", context)
+            if spilled is not result:
+                # Its notice stays whole even past a cap too small to hold it.
+                return spilled
+            marker = f"\n{truncation_marker(cap_bytes, 'TOOL_RESULT_MAX')}"
             return _dehydrate_capped_result(result, cap_bytes, marker)
         return result
     if not isinstance(result, str):
         return result
     if _image_marker_stub(result) is not None:
-        media_context = context if context is not None else T.STOCK_CONTEXT
         return _cap_image_marker(result, _limit(cap_bytes),
-                                 _limit(int(getattr(media_context, "max_tool_media_bytes", 0) or 0)))
+                                 _limit(int(getattr(limits, "max_tool_media_bytes", 0) or 0)))
     # A lone surrogate (surrogateescape read, json.loads) would crash whichever
     # strict encode meets it next; it reaches the model as `?`.
     is_content = isinstance(result, Output)
@@ -358,24 +352,21 @@ def cap_result(result: Any, cap_bytes: int, inline_cap: int | None = None,
     if is_content and not isinstance(result, Output):
         result = Output(result)
     if inline_cap is None:
-        active_context = context if context is not None else T.STOCK_CONTEXT
-        inline_cap = int(getattr(active_context, "max_tool_result_inline_bytes", 0) or 0)
-    if inline_cap > 0:
+        inline_cap = int(getattr(limits, "max_tool_result_inline_bytes", 0) or 0)
+    if inline_cap > 0 and not fits(result, inline_cap):
         result = spill_oversized_result(result, inline_cap, registry=getattr(context, "tool_registry", None),
                                         spill_dir=getattr(context, "tool_results_dir", None))
     if cap_bytes > 0:
-        result = cap_result_text(result, cap_bytes, f'\n[truncated: TOOL_RESULT_MAX ({cap_bytes}) reached]')
+        result = cap_result_text(result, cap_bytes, f"\n{truncation_marker(cap_bytes, 'TOOL_RESULT_MAX')}")
     return Output(result) if is_content and not isinstance(result, Output) else result
 
 
 def _spill_tool_result(result: ToolResult, budget: int, limit_name: str,
                        context: ToolContext | None) -> ToolResult:
-    """``result`` with its text spilled to a tool-results file when it does
-    not fit ``budget`` bytes: a head of the text and the notice naming the file
+    """``result``, whose text is over ``budget`` bytes, with it spilled to a
+    tool-results file: a head of the text and the notice naming the file
     in place of its text blocks, its media and js's media notices after them.
-    Unchanged (same object) when it fits or the file cannot be written."""
-    if _tool_result_content_size(result) <= budget:
-        return result
+    Unchanged (same object) when the file cannot be written."""
     kept = [block for block in result.blocks if _media_payload(block) is not None or _is_media_notice(block)]
     text = ToolResult([block for block in result.blocks if block not in kept], is_error=result.is_error).dehydrated()
     room = budget - (_tool_result_content_size(ToolResult(kept, is_error=result.is_error)) + 1 if kept else 0)
@@ -391,8 +382,8 @@ def _fair_share_ceiling(sizes: list[int], budget: int) -> int:
     """Largest per-result allowance L where sum(min(size, L)) <= budget.
 
     Water-filling: small results are paid in full and never clipped, the budget
-    left over is split evenly among whatever is still oversized. Returns -1 when
-    everything already fits.
+    left over is split evenly among whatever is still oversized. ``sizes`` are
+    over ``budget`` together.
     """
     remaining = budget
     for i, size in enumerate(sorted(sizes)):
@@ -416,13 +407,15 @@ def cap_batch_results(results: list[Any], cap_bytes: int, *, context: ToolContex
     """
     if cap_bytes <= 0:
         return results
+    # A character is at most four bytes.
+    if (all(isinstance(r, str) and _image_marker_stub(r) is None for r in results)
+            and 4 * sum(map(len, results)) <= cap_bytes):
+        return results
     sizes = [_result_size(r) for r in results]
     if sum(sizes) <= cap_bytes:
         return results
-    marker = f'\n[truncated: PARALLEL_RESULTS_MAX ({cap_bytes}) reached]'
+    marker = f"\n{truncation_marker(cap_bytes, 'PARALLEL_RESULTS_MAX')}"
     allowance = _fair_share_ceiling(sizes, cap_bytes)
-    if allowance < 0:
-        return results
     capped: list[Any] = []
     for result, size in zip(results, sizes, strict=True):
         if size <= allowance:

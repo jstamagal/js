@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 from turn_driver import reply
 
-from js import context_budget, context_window
+from js import context_budget, context_window, model_metadata
 
 
 def test_token_state_prefers_provider_usage_and_estimates_only_delta():
@@ -53,14 +53,13 @@ def test_cached_prompt_is_counted_once_against_128k_window():
     state = context_budget.TokenState()
     usage = Usage(input_tokens=64000, cache_read_tokens=63000, output_tokens=500)
     state.record_provider_usage(usage, messages=messages)
-    assert state.last_usage.total_tokens == usage.total_tokens == 64500
+    assert state.anchor.usage.total_tokens == usage.total_tokens == 64500
     assert state.current_context_tokens(messages=messages) == (64500, True)
 
 
 def test_a_hosted_provider_context_window_comes_from_the_model_catalog(monkeypatch):
-    from js import runtime
 
-    monkeypatch.setattr(runtime.model_metadata, "context_window", lambda *args: 1_050_000)
+    monkeypatch.setattr(model_metadata, "context_window", lambda *args: 1_050_000)
 
     assert context_window.resolve_context_window("gpt-5.6-sol", "openai", None) == 1_050_000
 
@@ -83,7 +82,7 @@ def test_concurrent_turns_keep_their_own_overflow_window(tmp_path, monkeypatch):
         return False
 
     monkeypatch.setattr(TurnBudget, "recover_overflow", recover)
-    monkeypatch.setattr(runtime.model_metadata, "resolve_max_output", lambda *args: 10)
+    monkeypatch.setattr(model_metadata, "resolve_max_output", lambda *args: 10)
 
     async def drive():
         waiting = asyncio.Event()

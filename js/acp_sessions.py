@@ -10,8 +10,6 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from acp import RequestError, schema as acp
-
 from . import (
     chat_title,
     headless,
@@ -24,7 +22,8 @@ from . import (
     session_store,
     skills,
 )
-from .acp_updates import TurnUpdates
+from .acp_library import RequestError, schema as acp
+from .acp_updates import TurnUpdates, update
 from .toolkit.discovery import DISCOVERY_TOOL_NAME
 
 # The name `session/new` gives a chat.
@@ -161,15 +160,12 @@ def _own_attachments(chat: Path, copy: Path, branch: Path) -> None:
 
 async def replay(chat: Path, updates: TurnUpdates) -> None:
     """Tell a client the whole chat, a compaction's older messages too."""
-    results: dict[Any, dict] = {}
     messages = memory.retained_messages(session_store.session_file_of(chat))
-    for message in messages:
-        if message.get("role") == "tool":
-            results[message.get("tool_call_id")] = message
+    results = {message.get("tool_call_id"): message for message in messages if message.get("role") == "tool"}
     for message in messages:
         role = message.get("role")
         if role == "user" and (words := _words(message)):
-            await updates.send(acp.UserMessageChunk(content=acp.TextContentBlock(text=words), message_id=str(uuid4())))
+            await updates.send(update("user_message_chunk", content={"text": words, "type": "text"}, messageId=str(uuid4())))
         elif role == "assistant":
             await _reply(message, results, updates)
 

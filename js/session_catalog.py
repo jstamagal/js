@@ -25,7 +25,7 @@ import sys
 import tempfile
 import threading
 import time
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -143,11 +143,7 @@ def open_read_only(session_file: Path, pid: int) -> Path:
             # A file the holder removes while this copies is left out.
             with contextlib.suppress(shutil.Error):
                 shutil.copytree(chat / name, scratch / name, symlinks=True, copy_function=_clone_or_copy)
-    for relative in _IN_CHAT.findall(copy.read_text(encoding="utf-8", errors="replace")):
-        source, target = chat / relative, scratch / relative
-        if ".." in Path(relative).parts or not source.is_file() or target.exists():
-            continue
-        target.parent.mkdir(parents=True, exist_ok=True)
+    for source, target in _named_files(copy.read_text(encoding="utf-8", errors="replace"), chat, scratch):
         with contextlib.suppress(OSError):
             shutil.copy2(source, target)
     _read_only[copy] = ReadOnly(held, pid)
@@ -188,7 +184,6 @@ def record_session_start(
     command: list[str] | None = None,
     parent: Path | str | None = None,
     branched_from: dict[str, Any] | None = None,
-    ts: float | None = None,
     chat: bool = False,
     subagent: dict[str, Any] | None = None,
     terminal: bool | None = None,
@@ -212,7 +207,7 @@ def record_session_start(
     record = {
         "kind": _METADATA_KIND,
         "version": _METADATA_VERSION,
-        "ts": time.time() if ts is None else ts,
+        "ts": time.time(),
         "cwd": str(Path(cwd).expanduser().resolve(strict=False)),
         "home": str(paths.home()),
         "caller_key": caller_key,
@@ -220,37 +215,32 @@ def record_session_start(
         "agent": agent,
         "model": model,
     }
-    if provider is not None:
-        record["provider"] = provider
-    if mode is not None:
-        record["mode"] = mode
-    if command is not None:
-        record["command"] = list(command)
-    if chat:
-        record["chat"] = True
-    if terminal is not None:
-        record["terminal"] = terminal
-    if parent is not None:
-        record["parent_session"] = session_store.link_name(Path(parent))
-    if branched_from is not None:
-        record["branched_from"] = branched_from
-    if subagent is not None:
-        record["subagent"] = dict(subagent)
+    optional = {
+        "provider": provider, "mode": mode, "command": command, "chat": chat or None, "terminal": terminal,
+        "parent_session": None if parent is None else session_store.link_name(Path(parent)),
+        "branched_from": branched_from, "subagent": subagent,
+    }
+    record |= {key: value for key, value in optional.items() if value is not None}
     session_store.append_all(session_file, [record, *handover], sync=False)
-    session_text.refresh(session_file, index=False)
+    session_text.refresh(session_file, index=None)
 
 
 def append_title(session_file: Path, title: str, *, auto: bool = False) -> None:
     """Pin `title` as the session's name; ``auto``: js wrote it, and may replace it."""
     session_store.append(session_file, {"kind": _TITLE_KIND, "ts": time.time(), "title": title,
                                         **({"auto": True} if auto else {})})
+    # Taken in here: the top bar is drawn again before the thread has read it.
+    session_text.title_shown(session_file)
     session_text.refresh_soon(session_file)
 
 
 def record_model_switch(session_file: Path, *, stamp: dict[str, Any], previous: dict[str, Any]) -> None:
     """Record a `/model` switch: `stamp` is what the session runs on now and
     `previous` what it ran on before, each shaped as an assistant message's
-    stamp (model, provider, reasoning)."""
+    stamp (model, provider, reasoning). Nothing is written when they are the
+    same or the chat keeps no file."""
+    if stamp == previous or session_file == Path(os.devnull):
+        return
     session_store.append(session_file, {"kind": _MODEL_SWITCH_KIND, "ts": time.time(),
                                         "stamp": dict(stamp), "previous": dict(previous)})
     session_text.refresh_soon(session_file)
@@ -298,7 +288,17 @@ def last_stamp(session_file: Path) -> dict[str, Any] | None:
 
 
 # A path inside a chat as a record names it (`paths.CHAT_TOKEN`).
-_IN_CHAT = re.compile(re.escape(paths.CHAT_TOKEN) + r"/([^\s\"'\\\]]+)")
+_IN_CHAT = re.escape(paths.CHAT_TOKEN) + r"/([^\s\"'\\\]]+)"
+
+
+def _named_files(text: str, chat: Path, into: Path) -> Iterator[tuple[Path, Path]]:
+    """Each file inside ``chat`` that the records in ``text`` name and the chat
+    ``into`` has not, and its place there, whose directory is made."""
+    for relative in re.findall(_IN_CHAT, text):
+        source, target = chat / relative, into / relative
+        if ".." not in Path(relative).parts and source.is_file() and not target.exists():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            yield source, target
 
 
 def _carry_files(parent_chat: Path, branch_chat: Path, lines: list[str], parts: list[dict]) -> None:
@@ -308,12 +308,7 @@ def _carry_files(parent_chat: Path, branch_chat: Path, lines: list[str], parts: 
     if parts:
         media.link_into(branch_chat, parts, sources=[parent_chat])
     for line in lines:
-        for relative in _IN_CHAT.findall(line):
-            source = parent_chat / relative
-            target = branch_chat / relative
-            if ".." in Path(relative).parts or not source.is_file() or target.exists():
-                continue
-            target.parent.mkdir(parents=True, exist_ok=True)
+        for source, target in _named_files(line, parent_chat, branch_chat):
             try:
                 os.link(source, target)
             except OSError:
@@ -335,9 +330,10 @@ def branch_session(parent_file: Path, message: str, *, cwd: Path | str, agent: s
     parts: list[dict] = []
     try:
         with archive.open_read(parent_file, binary=True) as stream:
-            for _, line, record in session_store.records(stream):
+            for _, data, record in session_store.records(stream):
                 if record is None:
                     continue
+                line = data.decode("utf-8", "replace")
                 if record.get("kind") == _METADATA_KIND:
                     agent = record.get("agent") or agent
                 elif record.get("kind") == "mark" and (mark := memory.recorded_agent(str(record.get("marker")))):
@@ -361,9 +357,8 @@ def branch_session(parent_file: Path, message: str, *, cwd: Path | str, agent: s
         stream.writelines(kept)
         stream.flush()
         os.fsync(stream.fileno())
-    stamp = last_stamp(branch)
-    record_session_start(branch, cwd=cwd, agent=agent, model=stamp.get("model") if stamp else None,
-                         provider=stamp.get("provider") if stamp else None, mode=mode,
+    stamp = last_stamp(branch) or {}
+    record_session_start(branch, cwd=cwd, agent=agent, model=stamp.get("model"), provider=stamp.get("provider"), mode=mode,
                          chat=bool((first_metadata(parent_file) or {}).get("chat")),
                          branched_from={"session": session_store.link_name(parent_file), "message": message})
     return branch
@@ -377,10 +372,7 @@ def session_scope(func):
 
     @functools.wraps(func)
     def wrapped(*args, **kwargs):
-        leases = getattr(session_leases, "items", None)
-        if leases is None:
-            leases = []
-            session_leases.items = leases
+        leases = vars(session_leases).setdefault("items", [])
         start = len(leases)
         old_caller_key = getattr(session_leases, "caller_key", None)
         old_start = getattr(session_leases, "start", None)
@@ -405,13 +397,12 @@ def activate_saved_session(
     """Hold the chat of ``cfg``'s settled run until the process ends, and
     record its start, with the ``handover`` to its agent when the chat was
     another's (`record_session_start`)."""
-    if cfg.session_file == Path(os.devnull):
+    if str(cfg.session_file) == os.devnull:
         return
     effective_key = caller_key if caller_key is not None else getattr(session_leases, "caller_key", None)
     start = getattr(session_leases, "start", None) or {}
     options = current()
-    lease = acquire_session(cfg.session_file)
-    session_leases.items.append(lease)
+    session_leases.items.append(acquire_session(cfg.session_file))
     record_session_start(
         cfg.session_file,
         cwd=start.get("cwd") or Path.cwd(),

@@ -37,14 +37,6 @@ from .toolkit import subagents
 # Effective /set view — annotate knobs whose live value bypasses the store
 # ---------------------------------------------------------------------------
 
-def _sampling_env_var(field: str, environ) -> str:
-    """The env var actually setting ``field``, or ''."""
-    for name in sampling_mod._ENV_KEYS.get(field, ()):
-        if environ.get(name):
-            return name
-    return ""
-
-
 def _route_overlay(store: dict, route: routing.ModelRoute, live: Callable) -> dict[str, setcmd.LiveValue]:
     """The route settings whose value the next turn takes from somewhere else
     than the store: another source asked for it, or the login or the provider
@@ -74,16 +66,16 @@ def _route_overlay(store: dict, route: routing.ModelRoute, live: Callable) -> di
 def _sampling_overlay(store: dict, turn: Config, live: Callable) -> dict[str, setcmd.LiveValue]:
     """The sampling settings a JS_* variable or the agent sets for the next turn."""
     sent = login_defaults.sampling(turn)
-    env = login_defaults.layer_sampling(turn.layer_env)
-    agent = login_defaults.layer_sampling(turn.layer_agent)
+    env = sampling_mod.Sampling.from_settings(turn.layer_env)
+    agent = sampling_mod.Sampling.from_settings(turn.layer_agent)
     overlay = {}
     for field in sampling_mod.SAMPLING_FIELDS:
         value = getattr(sent, field)
         if value is None or _same_number(store.get(field.upper()), value):
             continue
         if _same_number(getattr(env, field), value):
-            env_var = _sampling_env_var(field, os.environ)
-            source = (msgs.SETTING_SOURCE_ENVIRONMENT_VARIABLE.words(env_var=env_var) if env_var
+            env_var = f"JS_{field.upper()}"
+            source = (msgs.SETTING_SOURCE_ENVIRONMENT_VARIABLE.words(env_var=env_var) if os.environ.get(env_var)
                       else msgs.SETTING_SOURCE_ENVIRONMENT.words())
         elif _same_number(getattr(agent, field), value):
             source = msgs.SETTING_SOURCE_AGENT_SAMPLING.words()
@@ -301,11 +293,8 @@ def _say_reach(keys: list[str]) -> None:
     """Say how each changed setting reaches the subagents running now, when
     it does not reach them at once (`settings.reach`)."""
     running = subagents.running_count()
-    if not running:
-        return
     for key in keys:
-        reach = settings.reach(key)
-        if reach == settings.REACH_LATER_AGENTS:
+        if running and settings.reach(key) == settings.REACH_LATER_AGENTS:
             msgs.say(msgs.SETTING_LATER_AGENTS, key=key, count=running)
 
 

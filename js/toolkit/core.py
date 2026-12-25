@@ -39,26 +39,36 @@ if TYPE_CHECKING:
 
 
 Handler = Callable[..., Any]
-# A tool result that carries an image: prefix, host path, mime, text stub.
-
 
 # What the running call's tool hands the screen beside its result (`view`).
 _VIEW: contextvars.ContextVar[dict | None] = contextvars.ContextVar("js_tool_call_view", default=None)
+
+
+def _enter(*values: tuple[contextvars.ContextVar, Any]) -> list[contextvars.Token]:
+    return [variable.set(value) for variable, value in values]
+
+
+def leave_call(tokens: list[contextvars.Token]) -> None:
+    """End what `enter_call` began."""
+    for token in reversed(tokens):
+        token.var.reset(token)
+
+
+def enter_call(call_id: str, registry: Any, observer: Any) -> list[contextvars.Token]:
+    """`call_scope` and `registry_scope` for the model's call ``call_id``, until `leave_call`."""
+    return _enter((_reads.CALL_ID, call_id), (_reads.FOR_MODEL, True), (_VIEW, {}),
+                  (_REGISTRY, registry), (_OBSERVER, observer))
 
 
 @contextmanager
 def call_scope(call_id: str, *, for_model: bool = True):
     """Run the body as tool call ``call_id``. ``for_model`` is False when the
     result goes to code rather than to the model's history."""
-    token = _reads.CALL_ID.set(call_id)
-    model_token = _reads.FOR_MODEL.set(for_model)
-    view_token = _VIEW.set({})
+    tokens = _enter((_reads.CALL_ID, call_id), (_reads.FOR_MODEL, for_model), (_VIEW, {}))
     try:
         yield
     finally:
-        _VIEW.reset(view_token)
-        _reads.FOR_MODEL.reset(model_token)
-        _reads.CALL_ID.reset(token)
+        leave_call(tokens)
 
 
 def view(**fields: Any) -> None:
@@ -89,13 +99,11 @@ _OBSERVER: contextvars.ContextVar[Any] = contextvars.ContextVar("js_tool_observe
 def registry_scope(registry: Any, observer: Any = None):
     """Run the body as a call dispatched through ``registry``; ``observer``
     is told about the tool calls made on the body's behalf."""
-    token = _REGISTRY.set(registry)
-    observer_token = _OBSERVER.set(observer)
+    tokens = _enter((_REGISTRY, registry), (_OBSERVER, observer))
     try:
         yield
     finally:
-        _OBSERVER.reset(observer_token)
-        _REGISTRY.reset(token)
+        leave_call(tokens)
 
 
 def current_registry() -> Any:
@@ -193,9 +201,9 @@ class ToolResult:
             if kind == "text":
                 lines.append(str(block.get("text", "")))
             elif kind in {"image", "audio"}:
-                lines.append('[{kind} {value_1} omitted from history]'.format(kind=kind, value_1=block.get('mimeType', 'application/octet-stream')))
+                lines.append(f"[{kind} {block.get('mimeType', 'application/octet-stream')} omitted from history]")
             elif kind == "resource_link":
-                lines.append('[resource link {block_get_name}: {block_get_uri}]'.format(block_get_name=block.get('name', ''), block_get_uri=block.get('uri', '')))
+                lines.append(f"[resource link {block.get('name', '')}: {block.get('uri', '')}]")
             elif kind == "resource":
                 resource = block.get("resource")
                 if isinstance(resource, dict):
@@ -220,9 +228,10 @@ class CatalogEntry:
     kind: str
     source: str
     loadable: bool = True
-    # Words discovery ranks on but never shows: the full description and the
-    # schema's property names and descriptions.
+    # What discovery ranks on but never shows: the full description, and the
+    # schema, for its property names and descriptions.
     search_text: str = ""
+    schema: Any = field(default=None, repr=False, compare=False)
 
 
 @dataclass(frozen=True)
@@ -254,6 +263,17 @@ class Tool:
     prepare_args: Callable[[dict[str, Any]], dict[str, Any]] | None = None
     # How the screen shows its calls and results.
     presentation: Presentation = Presentation()
+
+    @functools.cached_property
+    def takes(self) -> tuple[frozenset[str], bool]:
+        """The parameter names of `handler`, and whether it takes any others."""
+        parameters = inspect.signature(self.handler).parameters
+        return frozenset(parameters), any(p.kind is p.VAR_KEYWORD for p in parameters.values())
+
+    @functools.cached_property
+    def schema_json(self) -> str:
+        """The schema of its arguments as JSON, the keys sorted."""
+        return json.dumps(self.openai_spec()["function"]["parameters"], sort_keys=True)
 
     def reading(self) -> Tool | None:
         """This tool as an agent with `read_only: true` has it, None when it
@@ -569,8 +589,8 @@ class ToolContext(_turn_settings.ContextSettings):
         """Work for the chat of ``session_file``: its read ledger and its
         spilled tool results are kept in the chat's directory. A session that
         is not saved (`/dev/null`) has none."""
-        session = Path(session_file).expanduser().resolve(strict=False)
-        chat = None if session == Path(os.devnull).resolve(strict=False) else session.parent
+        session = os.path.realpath(os.path.expanduser(session_file))
+        chat = None if session == os.path.realpath(os.devnull) else Path(session).parent
         previous, self.chat_dir = self.chat_dir, chat
         if chat == previous:
             return
@@ -612,40 +632,23 @@ class ToolContext(_turn_settings.ContextSettings):
 
 
 def coerce_value(value: Any, schema_type: str | None) -> Any:
-    if schema_type is None or value is None:
+    """What passes the schema and still must not reach a handler: nan and
+    infinity, and 2.0 for an integer. Strings are `tool_args.coerce_to_schema`'s."""
+    if schema_type not in ("integer", "number") or not isinstance(value, float):
         return value
-    numeric = schema_type in ("integer", "number")
-    if numeric and isinstance(value, float) and not math.isfinite(value):
+    if not math.isfinite(value):
         raise ValueError(f"{schema_type} argument must be finite")
-    if schema_type == "integer" and isinstance(value, float) and not value.is_integer():
+    if schema_type == "number":
+        return value
+    if not value.is_integer():
         raise ValueError("integer argument must be a whole number")
-    try:
-        if schema_type == "integer" and not isinstance(value, bool) and not isinstance(value, int):
-            return int(value)
-        if schema_type == "number" and not isinstance(value, (int, float, bool)):
-            value = float(value)
-        if schema_type == "string" and not isinstance(value, str):
-            return str(value)
-        if schema_type == "boolean" and not isinstance(value, bool):
-            if isinstance(value, str):
-                lowered = value.strip().lower()
-                if lowered in {"1", "true", "yes", "y", "on"}:
-                    return True
-                if lowered in {"0", "false", "no", "n", "off"}:
-                    return False
-    except (TypeError, ValueError):
-        pass
-    if numeric and isinstance(value, float) and not math.isfinite(value):
-        raise ValueError(f"{schema_type} argument must be finite")
-    return value
+    return int(value)
 
 
 def call_tool(tool: Tool, args: dict[str, Any], context: ToolContext) -> Any:
     """Filter/coerce model args and invoke a tool handler."""
 
-    sig = inspect.signature(tool.handler)
-    known = set(sig.parameters)
-    has_var_kwargs = any(param.kind == inspect.Parameter.VAR_KEYWORD for param in sig.parameters.values())
+    known, has_var_kwargs = tool.takes
     # Full-schema **kwargs handlers carry model arguments, including a
     # "context" key admitted by patternProperties or additionalProperties.
     # An explicitly named context parameter remains the injection slot unless
@@ -686,11 +689,7 @@ def _as_jail_shows(result: Any) -> Any:
         shown = _jail.shown(result)
     if shown == result:
         return result
-    return _replace_result_text(result, shown)
-
-
-def _replace_result_text(result: str, text: str) -> str:
-    return Output(text) if isinstance(result, Output) else text
+    return Output(shown) if isinstance(result, Output) else shown
 
 
 async def call_tool_async(tool: Tool, args: dict[str, Any], context: ToolContext) -> Any:
@@ -701,3 +700,8 @@ async def call_tool_async(tool: Tool, args: dict[str, Any], context: ToolContext
 
 def compact_json(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"), default=str)
+
+
+def sorted_json(value: Any) -> str:
+    """The text two equal JSON values share, whatever the order of their keys."""
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"), sort_keys=True)

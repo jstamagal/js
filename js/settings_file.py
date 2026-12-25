@@ -34,9 +34,7 @@ other key, comment and section stays.
 from __future__ import annotations
 
 import copy
-import fcntl
 import json
-import os
 import re
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
@@ -44,7 +42,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import atomic, fset, jsrc_line, messages as msgs, settings as _s
+from . import atomic, fset, jsrc_line, messages as msgs, oslock, settings as _s
 from .text_bytes import elide
 
 FILE_NAME = "settings.json"
@@ -67,8 +65,10 @@ class Layer:
     """What one settings file sets: ``settings``, a store as every one is,
     value by setting, None for a `null`; ``fset``, the
     /fset entries, None for one the file clears; ``unknown``, a line for each
-    name in it that js does not have, which sets nothing."""
+    name in it that js does not have, which sets nothing; ``document``, the
+    JSON object as it is, comments and all."""
 
+    document: dict = field(default_factory=dict)
     settings: dict = field(default_factory=dict)
     fset: dict[str, str | None] = field(default_factory=dict)
     unknown: list[str] = field(default_factory=list)
@@ -105,25 +105,16 @@ class _Duplicate(Exception):
     pass
 
 
-def is_entry_name(key: str) -> bool:
-    """``key`` is an /fset entry spelled as js holds it."""
-    return fset.name_for(key) == key
+# How each type of setting is written in JSON, and its words; any JSON does for the others.
+_JSON_TYPES = {"str": (str, "a string"), "int": (int, "a whole number"), "float": ((int, float), "a number"),
+               "bool": (bool, "true or false"), "map": (dict, "a JSON object")}
 
 
 def _typed(spec: _s.SettingSpec, value: Any) -> str | None:
     """The JSON type ``spec`` takes, when ``value`` is not of it; else None."""
-    kind = spec.type
-    if kind == "str" and not isinstance(value, str):
-        return "a string"
-    if kind == "int" and (isinstance(value, bool) or not isinstance(value, int)):
-        return "a whole number"
-    if kind == "float" and (isinstance(value, bool) or not isinstance(value, (int, float))):
-        return "a number"
-    if kind == "bool" and not isinstance(value, bool):
-        return "true or false"
-    if kind == "map" and not isinstance(value, dict):
-        return "a JSON object"
-    return None
+    wanted, words = _JSON_TYPES.get(spec.type, (object, None))
+    # True and False are ints to Python.
+    return None if isinstance(value, wanted) and isinstance(value, bool) == (wanted is bool) else words
 
 
 def coerce(spec: _s.SettingSpec, value: Any) -> tuple[Any, str | None]:
@@ -174,7 +165,7 @@ def parse(text: str, path: Path) -> Layer:
             location=_location(where, text, key), key=key)) from None
     if not isinstance(data, dict):
         raise SettingsFileError(msgs.SETTINGS_FILE_NOT_OBJECT.said(location=where))
-    layer = Layer()
+    layer = Layer(data)
     _read_section(data, layer, text, where)
     return layer
 
@@ -189,24 +180,16 @@ def _read_section(section: Mapping, layer: Layer, text: str, where: str) -> None
         if key.startswith(COMMENT):
             continue
         spec = _s.SPEC_BY_KEY.get(key)
-        if spec is not None:
-            held, error = coerce(spec, value)
+        if spec is not None or fset.is_held(key):
+            held, error = coerce(spec, value) if spec is not None else _entry_value(key, value)
             if error is not None:
                 raise SettingsFileError(msgs.SETTINGS_FILE_BAD_VALUE.said(
                     location=_location(where, text, key), key=key, error=error))
-            if key in layer.settings:
+            values = layer.settings if spec is not None else layer.fset
+            if key in values:
                 raise SettingsFileError(msgs.SETTINGS_FILE_TWICE.said(
                     location=_location(where, text, key), key=key))
-            layer.settings[key] = held
-        elif is_entry_name(key):
-            held, error = _entry_value(key, value)
-            if error is not None:
-                raise SettingsFileError(msgs.SETTINGS_FILE_BAD_VALUE.said(
-                    location=_location(where, text, key), key=key, error=error))
-            if key in layer.fset:
-                raise SettingsFileError(msgs.SETTINGS_FILE_TWICE.said(
-                    location=_location(where, text, key), key=key))
-            layer.fset[key] = held
+            values[key] = held
         elif key == key.lower() and isinstance(value, dict):
             _read_section(value, layer, text, where)
         else:
@@ -307,14 +290,7 @@ def _order(key: str) -> tuple[int, int] | None:
 
 def _find(container: dict, key: str) -> dict | None:
     """The section of ``container``, at any depth, ``key`` is written in."""
-    if key in container:
-        return container
-    for name, value in container.items():
-        if not name.startswith(COMMENT) and name == name.lower() and isinstance(value, dict):
-            found = _find(value, key)
-            if found is not None:
-                return found
-    return None
+    return next((section for section in (container, *_sections(container)) if key in section), None)
 
 
 def _insert(container: dict, key: str, entries: list[tuple[str, Any]], rank) -> None:
@@ -337,8 +313,8 @@ def _insert(container: dict, key: str, entries: list[tuple[str, Any]], rank) -> 
     container.update(items)
 
 
-def _tab_rank(name: str) -> int | None:
-    return _s.tab_index(name) if name in _s.tabs() else None
+def _index(names: list[str], name: str) -> int | None:
+    return names.index(name) if name in names else None
 
 
 def _section(document: dict, tab: str, section: str) -> dict:
@@ -347,12 +323,11 @@ def _section(document: dict, tab: str, section: str) -> dict:
     holder = document.get(tab)
     if not isinstance(holder, dict):
         holder = {SECTION_COMMENT: _s.tab_comment(tab)}
-        _insert(document, tab, [(tab, holder)], _tab_rank)
+        _insert(document, tab, [(tab, holder)], lambda name: _index(_s.tabs(), name))
     inner = holder.get(section)
     if not isinstance(inner, dict):
         inner = {SECTION_COMMENT: _s.section_comment(tab, section)}
-        _insert(holder, section, [(section, inner)],
-                lambda name: _s.section_index(tab, name) if name in _s.sections(tab) else None)
+        _insert(holder, section, [(section, inner)], lambda name: _index(_s.sections(tab), name))
     return inner
 
 
@@ -457,8 +432,7 @@ def load_document(path: Path) -> dict:
     if not Path(path).exists():
         return {SECTION_COMMENT: msgs.SETTINGS_FILE_NEW_COMMENT.words()}
     text = Path(path).read_text(encoding="utf-8-sig")
-    parse(text, Path(path))
-    return json.loads(text)
+    return parse(text, Path(path)).document
 
 
 @contextmanager
@@ -466,18 +440,15 @@ def locked(path: Path) -> Iterator[None]:
     """Hold the directory of ``path`` across a read, an edit and a write."""
     directory = Path(path).resolve(strict=False).parent
     directory.mkdir(parents=True, exist_ok=True)
-    fd = os.open(directory, os.O_RDONLY)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
+    with oslock.held(directory, oslock.EXCLUSIVE):
         yield
-    finally:
-        os.close(fd)
 
 
-def write_text(path: Path, text: str) -> None:
-    """Replace the file at ``path`` with ``text`` in one step, its mode kept."""
+def write_text(path: Path | str, text: str, *, mode: int | None = 0o600) -> None:
+    """Replace the file at ``path``, through any link, with ``text`` in one
+    step, its mode kept; ``mode`` is a new file's (`atomic.write`)."""
     path = Path(path).resolve(strict=False)
-    atomic.write(path, text.encode("utf-8"), mode=path.stat().st_mode & 0o7777 if path.exists() else 0o600)
+    atomic.write(path, text.encode("utf-8"), mode=path.stat().st_mode & 0o7777 if path.exists() else mode)
 
 
 def update(path: Path, values: Mapping[str, Any]) -> bool:

@@ -16,12 +16,6 @@ from . import (
 from .compaction_attempt import CompactionAttempt, attempt
 from .config import Config
 
-# How many rounds of recovery a single turn may attempt after the provider
-# rejects the request for size. One was never enough: the first compaction
-# targets whatever window we *believe* we have, and if that belief is wrong
-# the retry lands on the wall again.
-
-
 MICROCOMPACT_CLEARED_MESSAGE = '[old tool result cleared]'
 SKILL_CONTENT_PREFIX = '<skill_content name="'
 
@@ -66,42 +60,57 @@ def microcompact(
     first cleared result is dropped (`history_record.drop_signed_reasoning`). Returns
     (results_cleared, chars_reclaimed).
     """
-    cleared = 0
+    indexes = _candidates(messages, keep_recent, min_chars)
     reclaimed = 0
-    first: int | None = None
-    for i in _candidates(messages, keep_recent, min_chars):
-        body = messages[i]["content"]
-        cleared_record = {**messages[i], "content": MICROCOMPACT_CLEARED_MESSAGE}
-        cleared_record.pop(media.MEDIA_KEY, None)
-        messages[i] = cleared_record
-        cleared += 1
-        reclaimed += max(0, len(body) - len(MICROCOMPACT_CLEARED_MESSAGE))
-        first = i if first is None else first
-    if first is not None:
-        history_record.drop_signed_reasoning(messages, first + 1)
-    return cleared, reclaimed
+    for i in indexes:
+        reclaimed += max(0, len(messages[i]["content"]) - len(MICROCOMPACT_CLEARED_MESSAGE))
+        messages[i] = {**messages[i], "content": MICROCOMPACT_CLEARED_MESSAGE}
+        messages[i].pop(media.MEDIA_KEY, None)
+    if indexes:
+        history_record.drop_signed_reasoning(messages, indexes[0] + 1)
+    return len(indexes), reclaimed
 
 
 _OPERATION = "tool-result-clearing"
 
 
-def _clear_and_save(attempt: CompactionAttempt, messages: list[dict], *, keep_recent: int) -> tuple[int, int]:
-    before = messages.copy()
-    cleared, reclaimed = microcompact(messages, keep_recent=keep_recent)
-    if cleared:
-        stamp = M.config_stamp(attempt.cfg)
-        try:
-            M.persist_messages(attempt.cfg.session_file, before, stamp=stamp)
-            M.persist_messages(attempt.cfg.session_file, messages, stamp=stamp)
-        except BaseException:
-            # The session on disk did not take the clearing; neither does the live history.
-            messages[:] = before
-            raise
-    return cleared, reclaimed
+def _clear_and_save(attempt: CompactionAttempt, messages: list[dict], keep_recent: int,
+                    again: Callable[[], bool] = lambda: False) -> tuple[int, int, bool]:
+    """Clear old tool results, with half as many kept intact each time for as
+    long as ``again()`` says so and more than one is, and save what each round
+    left. Returns (results_cleared, chars_reclaimed, the last ``again()``)."""
+    file, stamp = attempt.cfg.session_file, M.config_stamp(attempt.cfg)
+    # Clearing changes no call and no id, so a whole history stays one. Of
+    # another, a save reads back more than it wrote (a result for each call
+    # without one), which the next round has to start from.
+    whole = M.whole(messages)
+    first, earlier = messages.copy(), []
+    total = reclaimed = 0
+    try:
+        while True:
+            before = messages.copy()
+            cleared, chars = microcompact(messages, keep_recent=keep_recent)
+            if cleared and whole:
+                earlier.append(before)
+            elif cleared:
+                M.persist_messages(file, before, stamp=stamp)
+                M.persist_messages(file, messages, stamp=stamp)
+            total += cleared
+            reclaimed += chars
+            if not (more := again()) or keep_recent <= 1:
+                break
+            keep_recent = max(1, keep_recent // 2)
+        if earlier:
+            M.persist_messages(file, messages, stamp=stamp, earlier=earlier)
+    except BaseException:
+        # The session on disk did not take the clearing; neither does the live history.
+        messages[:] = first
+        raise
+    return total, reclaimed, more
 
 
 def recover_overflow(
-    messages: list[dict], round_: int, *, cfg: Config, system: str,
+    messages: list[dict], round_: int, *, cfg: Config,
     error: BaseException, emit: Callable[..., Any] | None = None,
 ) -> tuple[str, int, int]:
     """Record and announce tool-result clearing after a provider overflow.
@@ -114,7 +123,7 @@ def recover_overflow(
                  "provider_error": provider_errors.provider_error_fields(error)},
     ) as current:
         current.notice("start", msgs.CLEARING_OVERFLOW_START.words(round_=round_, keep_recent=keep_recent))
-        cleared, reclaimed = _clear_and_save(current, messages, keep_recent=keep_recent)
+        cleared, reclaimed, _ = _clear_and_save(current, messages, keep_recent)
         result = (msgs.CLEARING_OVERFLOW_RESULT.words(cleared=cleared, reclaimed=reclaimed)
                   if cleared else msgs.CLEARING_NO_RESULTS.words())
         current.finish("success" if cleared else "skipped", result)
@@ -122,7 +131,7 @@ def recover_overflow(
 
 
 def clear_for_budget(
-    messages: list[dict], *, cfg: Config, system: str, trigger: dict,
+    messages: list[dict], *, cfg: Config, trigger: dict,
     over_budget: Callable[[], bool], emit: Callable[..., Any] | None = None,
 ) -> tuple[int, int]:
     """Clear old tool-result bodies until ``over_budget()`` is false.
@@ -137,16 +146,7 @@ def clear_for_budget(
         return 0, 0
     with attempt(cfg, _OPERATION, emit=emit, trigger=trigger) as current:
         current.notice("start", msgs.CLEARING_BUDGET_START.words(value=trigger.get('phase'), keep_recent=keep_recent))
-        total = 0
-        reclaimed = 0
-        while True:
-            cleared, chars = _clear_and_save(current, messages, keep_recent=keep_recent)
-            total += cleared
-            reclaimed += chars
-            still_over = over_budget()
-            if not still_over or keep_recent <= 1:
-                break
-            keep_recent = max(1, keep_recent // 2)
+        total, reclaimed, still_over = _clear_and_save(current, messages, keep_recent, over_budget)
         result = (msgs.CLEARING_BUDGET_RESULT.words(total=total, reclaimed=reclaimed)
                   + (msgs.CLEARING_STILL_OVER_BUDGET.words() if still_over else ""))
         current.finish("success" if total else "skipped", result)
@@ -155,11 +155,7 @@ def clear_for_budget(
 
 def prefix_worth_summarizing(messages: list[dict], preserve_from: int) -> bool:
     """Whether the prefix contains new history beyond a previous summary and files."""
-    for message in messages[:preserve_from]:
-        content = message.get("content", "")
-        if message.get("role") == "user" and isinstance(content, str) and (
-            content.startswith("<compaction-summary>") or content.startswith("<post-compaction-files>")
-        ):
-            continue
-        return True
-    return False
+    return any(
+        message.get("role") != "user" or not isinstance(message.get("content"), str)
+        or not message["content"].startswith(("<compaction-summary>", "<post-compaction-files>"))
+        for message in messages[:preserve_from])

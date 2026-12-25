@@ -8,7 +8,7 @@ import asyncio
 import re
 
 import pytest
-from repl_driver import run_async
+from repl_driver import run_async, run_on_screen
 
 from js import (
     demo,
@@ -16,6 +16,7 @@ from js import (
     fset,
     keys,
     messages as msgs,
+    screen,
     screen_scrollback,
     settings,
 )
@@ -213,3 +214,49 @@ def test_demo_opens_a_window_a_changed_fset_redraws_and_q_closes(monkeypatch, tm
 
     assert seen["current"] and seen["top"] and seen["closed"] and seen["runs no agent"] and seen["listed"]
     assert seen["before"] != seen["after"]
+
+
+def test_the_status_bar_draws_while_the_demo_window_is_on_screen(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+
+    async def script(screen):
+        await screen.enter("/demo colors")
+        await _until(lambda: isinstance(screen.session.windows.on_screen(), demo.DemoWindow))
+        assert screen.status()
+
+    run_on_screen(monkeypatch, from_env(), script)
+
+
+def test_a_key_typed_while_a_sample_is_painted_goes_to_the_real_screen():
+    """The samples are painted on a worker thread; the thread that reads the
+    keys looks up the app they are for in its own session meanwhile."""
+    import threading
+
+    from prompt_toolkit.application import Application
+    from prompt_toolkit.application.current import get_app, set_app
+    from prompt_toolkit.input import DummyInput
+    from prompt_toolkit.layout import FormattedTextControl, Layout, Window
+
+    painting, looked = threading.Event(), threading.Event()
+
+    def text() -> str:
+        painting.set()
+        looked.wait(5)
+        return f"painted by {get_app() is sample}"
+
+    def app(content: str | object) -> Application:
+        return Application(layout=Layout(Window(FormattedTextControl(content))), input=DummyInput(),
+                           output=screen.FixedOutput(40, 3))
+
+    sample, real = app(text), app("")
+
+    async def keys() -> tuple[bool, str]:
+        with set_app(real):
+            drawn = asyncio.create_task(asyncio.to_thread(screen.snapshot, sample))
+            await asyncio.to_thread(painting.wait, 5)
+            found = get_app() is real
+            looked.set()
+            return found, fset.plain(await drawn)
+
+    found, drawn = asyncio.run(keys())
+    assert found and "painted by True" in drawn

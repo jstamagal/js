@@ -7,7 +7,7 @@ from typing import Protocol
 from . import fset, messages as msgs
 from .control_sequences import StreamCleaner, clean
 from .copy_rows import SPLIT, WRAP, marked
-from .text_layout import TAB, block_width, cut_points, terminal_width
+from .text_layout import TAB, block_width, cut_points, terminal_width, wrap_words
 
 
 class ReasoningDisplay(Protocol):
@@ -17,17 +17,16 @@ class ReasoningDisplay(Protocol):
 
 
 def grey(text: str) -> str:
-    """Reasoning text in COLOR_REASONING, control sequences removed, its
-    marks (`js.copy_rows`) as they go to the screen."""
-    text = clean(text)
+    """Reasoning text, cleaned, in COLOR_REASONING, its marks (`js.copy_rows`)
+    as they go to the screen."""
     code = fset.fg("COLOR_REASONING")
     rendered = "\n".join(f"{code}{line}{fset.RESET}" if line else line for line in text.split("\n"))
     return marked(rendered)
 
 
 def broken_off(line: str, start: int) -> str:
-    """The mark of a row of ``line`` that starts at ``start``."""
-    return "" if not start else WRAP if line[start - 1] == " " else SPLIT
+    """The mark of a row of ``line`` that starts at ``start``: a break beside a space is between two words."""
+    return "" if not start else WRAP if " " in line[start - 1:start + 1] else SPLIT
 
 
 def whole_thought(text: str) -> str:
@@ -35,9 +34,8 @@ def whole_thought(text: str) -> str:
     text = clean(text).strip()
     if not text:
         return ""
-    rows = [row for line in text.expandtabs(TAB).split("\n")
-            for row in settled_rows(line, 0, block_width(), whole=True)[0] or [""]]
-    return fset.tint("COLOR_REASONING", msgs.REASONING_HEADING.body()) + "\n" + grey("\n".join(rows)) + "\n"
+    rows = wrap_words(text, block_width(), wrap=WRAP, split=SPLIT)
+    return fset.tint("COLOR_REASONING", msgs.REASONING_HEADING.body()) + "\n" + grey(rows) + "\n"
 
 
 def settled_rows(line: str, held: int, width: int, *, whole: bool) -> tuple[list[str], int]:
@@ -71,10 +69,7 @@ class StderrReasoning:
     def __init__(self, stream) -> None:
         self.stream = stream
         self.broken = False
-        try:
-            self.tty = bool(stream.isatty())
-        except (AttributeError, ValueError, OSError):
-            self.tty = False
+        self.tty = msgs.is_terminal(stream)
         self.started = False
         self.closed = False
         self.last_newline = True

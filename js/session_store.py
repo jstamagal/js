@@ -43,10 +43,11 @@ import json
 import os
 import re
 import secrets
+import sys
 import threading
 import time
 from collections import OrderedDict
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -59,7 +60,7 @@ if TYPE_CHECKING:
     from .config import Config
 
 SESSION_FILE = paths.SESSION_FILE
-_GENERATED = re.compile("(?:" + "|".join(paths.CHAT_KINDS) + r")-\d{4}-\d{2}-\d{2}-\d{2}-\d{2}(?:-\d+)?")
+_GENERATED = "(?:" + "|".join(paths.CHAT_KINDS) + r")-\d{4}-\d{2}-\d{2}-\d{2}-\d{2}(?:-\d+)?"
 _SUBAGENT = re.compile(r".+-\d{2,}")
 # The kind of a session's start record (`js.session_catalog.record_session_start`).
 START_KIND = "session_metadata"
@@ -133,17 +134,18 @@ def run_path(session_file: Path) -> str:
     """A subagent run's path from the chat that started the tree: the run
     directories down to it, without their `agents/`, as
     `defaultagent-02/do-01`; a chat that is no subagent run's, its name."""
-    chat = chat_of(session_file)
-    names = [chat.name]
-    while chat.parent.name == paths.AGENTS_DIR and chat.parent.parent.parent.name == paths.AGENTS_DIR:
-        chat = chat.parent.parent
-        names.append(chat.name)
+    parts = str(session_file).split("/")
+    at = len(parts) - 2
+    names = [parts[at]]
+    while at >= 3 and parts[at - 1] == paths.AGENTS_DIR and parts[at - 3] == paths.AGENTS_DIR:
+        at -= 2
+        names.append(parts[at])
     return "/".join(reversed(names))
 
 
 def is_generated(name: str) -> bool:
     """Whether a chat name is one js generated (`paths.chat_name`)."""
-    return bool(_GENERATED.fullmatch(name))
+    return bool(re.fullmatch(_GENERATED, name))
 
 
 def is_subagent(session_file: Path) -> bool:
@@ -167,7 +169,7 @@ def restore_rotated(session_file: Path) -> bool:
     It holds the chat's directory while it does, so a rotation of the chat
     under way is waited for, not raced."""
     session_file = Path(session_file)
-    if session_file == Path(os.devnull):
+    if str(session_file) == os.devnull:
         return False
     chat = chat_of(session_file)
     if not chat.is_dir() or oslock.holds_chat(chat):
@@ -226,32 +228,29 @@ def check_name(name: str) -> str:
     return name
 
 
-def _new_dir(path: Path) -> bool:
-    try:
-        path.mkdir()
-    except FileExistsError:
-        return False
-    return True
+def _claim_first(candidate: Callable[[int], Path], start: int = 1) -> Path:
+    """The first of ``candidate(start)``, ``candidate(start + 1)``... that was
+    free, held by creating the directory, so two processes never get the same one."""
+    candidate(start).parent.mkdir(parents=True, exist_ok=True)
+    for number in range(start, start + _CLAIM_TRIES):
+        directory = candidate(number)
+        with contextlib.suppress(FileExistsError):
+            directory.mkdir()
+            return directory
+    raise RuntimeError(msgs.SESSION_NOT_RESERVED.said(directory=candidate(start).parent))
 
 
 def _claimed(chat: Path) -> Path:
     session_file = session_file_of(chat)
-    with session_file.open("x", encoding="utf-8"):
-        pass
+    session_file.touch(exist_ok=False)
     return session_file
 
 
 def claim_dir(folder: Path, kind: str, now: float | None = None) -> Path:
     """Claim a new directory of `kind` in `folder` under a generated name
-    (`paths.chat_name`). The name is held by creating the directory, so two
-    processes never get the same one."""
+    (`paths.chat_name`)."""
     started = datetime.fromtimestamp(time.time() if now is None else now)
-    folder.mkdir(parents=True, exist_ok=True)
-    for number in range(1, _CLAIM_TRIES + 1):
-        chat = folder / paths.chat_name(kind, started, number)
-        if _new_dir(chat):
-            return chat
-    raise RuntimeError(msgs.SESSION_NOT_RESERVED.said(directory=folder))
+    return _claim_first(lambda number: folder / paths.chat_name(kind, started, number))
 
 
 def claim(folder: Path, kind: str, now: float | None = None) -> Path:
@@ -263,12 +262,11 @@ def claim(folder: Path, kind: str, now: float | None = None) -> Path:
 def claim_subagent(parent_chat: Path, agent: str) -> Path:
     """Claim the next run directory of subagent `agent` in the chat
     `parent_chat` and return its empty session file."""
-    (Path(parent_chat) / paths.AGENTS_DIR).mkdir(parents=True, exist_ok=True)
-    for number in range(1, _CLAIM_TRIES + 1):
-        chat = paths.subagent_dir(parent_chat, agent, number)
-        if _new_dir(chat):
-            return _claimed(chat)
-    raise RuntimeError(msgs.SESSION_NOT_RESERVED.said(directory=Path(parent_chat) / paths.AGENTS_DIR))
+    runs = Path(parent_chat) / paths.AGENTS_DIR
+    own = f"{paths.agent_slug(agent)}-"
+    taken = [int(number) for name in (os.listdir(runs) if runs.is_dir() else ())
+             if (number := name.removeprefix(own)) != name and number.isdecimal()]
+    return _claimed(_claim_first(lambda number: paths.subagent_dir(parent_chat, agent, number), max(taken, default=0) + 1))
 
 
 def named(folder: Path, name: str | Path) -> Path:
@@ -279,8 +277,7 @@ def named(folder: Path, name: str | Path) -> Path:
     chat.mkdir(parents=True, exist_ok=True)
     session_file = session_file_of(chat)
     if not archive.exists(session_file):
-        with session_file.open("a", encoding="utf-8"):
-            pass
+        session_file.touch()
     return session_file
 
 
@@ -426,10 +423,7 @@ def branch_parent(metadata: Any) -> tuple[str, Any] | None:
 def link_name(session_file: Path) -> str:
     """How one record names another chat's session file: its path under the
     sessions directory, so the link survives the home moving."""
-    try:
-        return Path(session_file).relative_to(paths.sessions_root()).as_posix()
-    except ValueError:
-        return str(session_file)
+    return str(session_file).removeprefix(f"{paths.sessions_root()}/")
 
 
 def linked_file(name: str) -> Path:
@@ -442,15 +436,14 @@ def point_label(number: int) -> str:
     return f"#{number:04d}"
 
 
-def display_name(session_file: Path, root: Path | None = None) -> str:
+def display_name(session_file: Path) -> str:
     """The name `--session` takes for this file: its chat's path under its
     project's directory."""
-    try:
-        relative = chat_of(session_file).relative_to(paths.sessions_root() if root is None else root)
-    except ValueError:
+    chat, root = str(chat_of(session_file)), f"{paths.sessions_root()}/"
+    if not chat.startswith(root):
         return str(session_file)
-    parts = relative.parts
-    return "/".join(parts[1:] if len(parts) > 1 else parts)
+    project, _, name = chat[len(root):].partition("/")
+    return name or project
 
 
 def write_latest(agent_state_dir: Path, session_file: Path) -> None:
@@ -495,27 +488,47 @@ def on_path(record: dict) -> bool:
     return kind in _PATH_KINDS or (kind is None and "role" in record)
 
 
-def records(stream: IO[bytes], start: int = 0) -> Iterator[tuple[int, str, dict[str, Any] | None]]:
+def loads(text: str | bytes) -> Any:
+    """The JSON ``text`` holds, ValueError when it is none; bytes that are not
+    UTF-8 are replaced. pydantic's parser, a third of the work of Python's,
+    reads it once js has it loaded. What that one refuses (a lone surrogate,
+    deep nesting) Python's may still read; what it reads, it reads the same."""
+    core = sys.modules.get("pydantic_core")
+    if core is not None:
+        try:
+            return core.from_json(text)
+        except (ValueError, AttributeError):    # one still being imported has no names yet
+            pass
+    return json.loads(text.decode("utf-8", "replace") if isinstance(text, bytes) else text)
+
+
+# How many bytes of lines are read at a time.
+_BLOCK = 1 << 20
+
+
+def records(stream: IO[bytes], start: int = 0) -> Iterator[tuple[int, bytes, dict[str, Any] | None]]:
     """Each line of the session file open as ``stream`` from the byte
-    ``start`` on: the offset it ends at, its text and its record, None when it
+    ``start`` on: the offset it ends at, its bytes and its record, None when it
     holds none. Every reader of a session file goes through here. Only LF ends
     a line, and bytes that are not UTF-8 (a torn character from a crashed
     writer) are replaced, so they never make the file unreadable. A last line
     with no LF is left out unless it holds a record: a writer may still be in
     it."""
     stream.seek(start)
-    for line in stream:
-        start += len(line)
-        text = line.decode("utf-8", "replace")
-        try:
-            record = json.loads(text)
-        except ValueError:
-            record = None
-        if not isinstance(record, dict):
-            if not line.endswith(b"\n"):
-                return
-            record = None
-        yield start, text, record
+    while lines := stream.readlines(_BLOCK):
+        if stream.tell() - start >= _BLOCK:
+            import pydantic_core  # noqa: F401 - what it saves `loads` on this much repays its import
+        for line in lines:
+            start += len(line)
+            try:
+                record = loads(line)
+            except ValueError:
+                record = None
+            if not isinstance(record, dict):
+                if not line.endswith(b"\n"):
+                    return
+                record = None
+            yield start, line, record
 
 
 def new_id(taken: set[str]) -> str:
@@ -523,6 +536,23 @@ def new_id(taken: set[str]) -> str:
         candidate = secrets.token_hex(_ID_BYTES)
         if candidate not in taken:
             return candidate
+
+
+def _head(line: bytes) -> tuple[str | None, bool]:
+    """The id of the record in ``line``, None without one, and whether it is
+    on the conversation path."""
+    head = _HEAD.match(line)
+    if head is not None:
+        return head[1].decode("utf-8", errors="replace"), (
+            head[2] == b"role" or head[3].decode("utf-8", errors="replace") in _PATH_KINDS)
+    if b'"id"' in line:
+        try:
+            record = json.loads(line)
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            record = None
+        if isinstance(record, dict) and isinstance(record.get("id"), str):
+            return record["id"], on_path(record)
+    return None, False
 
 
 @dataclass
@@ -533,27 +563,15 @@ class _Chain:
     device: int
     inode: int
     offset: int = 0
-    taken: set[str] = field(default_factory=set)
+    taken: set[str | None] = field(default_factory=set)
     leaf: str | None = None
 
-    def feed(self, line: bytes) -> None:
-        head = _HEAD.match(line)
-        if head is not None:
-            record_id = head.group(1).decode("utf-8", errors="replace")
-            path = head.group(2) == b"role" or head.group(3).decode("utf-8", errors="replace") in _PATH_KINDS
-        elif b'"id"' in line:
-            try:
-                record = json.loads(line)
-            except (json.JSONDecodeError, UnicodeDecodeError):
-                return
-            if not isinstance(record, dict) or not isinstance(record.get("id"), str):
-                return
-            record_id, path = record["id"], on_path(record)
-        else:
-            return
-        self.taken.add(record_id)
-        if path:
-            self.leaf = record_id
+    def feed(self, lines: list[bytes]) -> None:
+        # An id js wrote is eight digits at the start of the line.
+        self.taken.update([
+            line[7:15].decode("ascii") if line[15:26] == b'","parent":' and line[7:15].isalnum() and line[:7] == b'{"id":"'
+            else _head(line)[0] for line in lines])
+        self.leaf = next((record_id for record_id, path in map(_head, reversed(lines)) if path), self.leaf)
 
 
 # Held only to look a chain up or put it back: the file's own lock
@@ -575,10 +593,11 @@ def _chain(key: str, stream: IO[bytes]) -> tuple[_Chain, int]:
         while len(_chains) > _CACHED_CHAINS:
             _chains.popitem(last=False)
     stream.seek(chain.offset)
-    for line in stream:
-        if line.endswith(b"\n"):
-            chain.feed(line)
-            chain.offset += len(line)
+    while lines := stream.readlines(_BLOCK):
+        if not lines[-1].endswith(b"\n"):
+            del lines[-1]
+        chain.feed(lines)
+        chain.offset += sum(map(len, lines))
     return chain, info.st_size
 
 
@@ -661,8 +680,13 @@ def _write(stream: IO[bytes], data: bytes) -> None:
 
 # The thread that puts saved records on the disk, so a turn sends its next
 # request meanwhile, and what went wrong there, by `file_key`.
-_disk = ThreadPoolExecutor(1, "js-disk")
+@functools.cache
+def _disk() -> ThreadPoolExecutor:
+    return ThreadPoolExecutor(1, "js-disk")
+
+
 _disk_errors: dict[str, OSError] = {}
+_encode = json.JSONEncoder(separators=(",", ":"), default=str).encode
 
 
 def _sync(session_file: Path, key: str) -> None:
@@ -691,7 +715,7 @@ def append_all(session_file: Path, records: list[dict[str, Any]], *, sync: bool 
     leaves it to the next append that has one, which covers the whole file:
     for bookkeeping a message always follows."""
     session_file = Path(session_file)
-    if session_file == Path(os.devnull):
+    if str(session_file) == os.devnull:
         return [dict(record) for record in records]
     session_file.parent.mkdir(parents=True, exist_ok=True)
     parts = [part for record in records for part in media.parts_of(record)]
@@ -714,8 +738,7 @@ def append_all(session_file: Path, records: list[dict[str, Any]], *, sync: bool 
         # A line a crashed writer left unfinished is closed first, so these
         # records do not run into it.
         data = b"\n" if size > chain.offset else b""
-        data += b"".join((json.dumps(record, separators=(",", ":"), default=str) + "\n").encode("utf-8")
-                         for record in written)
+        data += "".join([_encode(record) + "\n" for record in written]).encode("utf-8")
         try:
             _write(stream, data)
         except OSError:
@@ -728,7 +751,7 @@ def append_all(session_file: Path, records: list[dict[str, Any]], *, sync: bool 
         chain.offset = size + len(data)
     if sync:
         try:
-            _disk.submit(_sync, session_file, key)
+            _disk().submit(_sync, session_file, key)
         except RuntimeError:    # the interpreter is ending: its threads take no more work
             _sync(session_file, key)
     return written
@@ -743,7 +766,7 @@ def work_dir(agent_id: str, session_file: Path | None) -> Path:
     is replaced by a new claim. A run that saves no chat works in the agent's
     own `home/<agent>/`."""
     agent = agent_id or "none"
-    if session_file is None or Path(session_file) == Path(os.devnull):
+    if session_file is None or str(session_file) == os.devnull:
         directory = paths.work_dir() / paths.agent_slug(agent)
         directory.mkdir(parents=True, exist_ok=True)
         return directory
@@ -757,28 +780,23 @@ def work_dir(agent_id: str, session_file: Path | None) -> Path:
     # A chat outside the sessions directory is named by its own directory.
     if Path(name).is_absolute():
         name = chat_label(Path(session_file))
-    for number in range(1, _CLAIM_TRIES + 1):
-        directory = paths.chat_work_dir(agent, name, number)
-        directory.parent.mkdir(parents=True, exist_ok=True)
-        if not _new_dir(directory):
-            continue
-        chat.mkdir(parents=True, exist_ok=True)
-        text = directory.relative_to(paths.home()).as_posix() + "\n"
-        try:
-            fd = os.open(record, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        except FileExistsError:
-            taken = _recorded_workspace(record)
-            if taken is not None:
-                # Another process gave this chat its workspace first.
-                directory.rmdir()
-                return taken
-            # The record names no workspace of the layout: this claim replaces it.
-            atomic.write(record, text.encode("utf-8"))
-            return directory
-        with os.fdopen(fd, "w", encoding="utf-8") as stream:
-            stream.write(text)
+    directory = _claim_first(lambda number: paths.chat_work_dir(agent, name, number))
+    chat.mkdir(parents=True, exist_ok=True)
+    text = str(directory).removeprefix(f"{paths.home()}/") + "\n"
+    try:
+        fd = os.open(record, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        taken = _recorded_workspace(record)
+        if taken is not None:
+            # Another process gave this chat its workspace first.
+            directory.rmdir()
+            return taken
+        # The record names no workspace of the layout: this claim replaces it.
+        atomic.write(record, text.encode("utf-8"))
         return directory
-    raise RuntimeError(msgs.SESSION_NOT_RESERVED.said(directory=paths.chat_work_dir(agent, name).parent))
+    with os.fdopen(fd, "w", encoding="utf-8") as stream:
+        stream.write(text)
+    return directory
 
 
 def _recorded_workspace(record: Path) -> Path | None:
@@ -788,11 +806,9 @@ def _recorded_workspace(record: Path) -> Path | None:
         text = record.read_text(encoding="utf-8").strip()
     except OSError:
         return None
-    relative = Path(text)
-    if not text or relative.is_absolute() or ".." in relative.parts:
-        return None
-    path = paths.home() / relative
-    return path if path != paths.work_dir() and path.is_relative_to(paths.work_dir()) else None
+    work = paths.work_dir()
+    parts = Path(text).parts
+    return work.joinpath(*parts[1:]) if len(parts) > 1 and parts[0] == work.name and ".." not in parts else None
 
 
 def session_hint_arg(cfg: Config) -> str:

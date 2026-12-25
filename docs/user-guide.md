@@ -166,8 +166,7 @@ chat, with its own prompt and tools, and with the model and effort its
 Each argument gets its own row. For example, to use the stock `slim` agent,
 enter `acp`, `--agent` and `slim` in three rows. Add `--model` and your
 `provider/model` as two more rows to pin the model for that provider instance.
-The launcher needs `uv` on the T3 server's PATH. Use an absolute path for a
-custom `--home`. Provider logins, API keys and project settings come from the
+Use an absolute path for a custom `--home`. Provider logins, API keys and project settings come from the
 same sources as a terminal run.
 
 T3 supplies the working directory and any session MCP servers. Each ACP
@@ -367,7 +366,8 @@ window only `^tool_call` counts, as only `tool_call` handlers run there.
 
 `exec CMD` runs `CMD` under `$SHELL -c` in the session's working directory and
 queues its stdout, if any, as one `<js-reminder>` on the next user message.
-Typed at the prompt it also shows the output. As a handler, `on EVENT exec
+Typed at the prompt it also shows the output, and is killed when js quits, its
+terminal closes or the window it was typed in is killed. As a handler, `on EVENT exec
 CMD`, the command reads the event on stdin as one JSON object (`{"event":
 "tool_call", "id": ..., "name": ..., "arguments": ...}`), and `JS_EVENT`
 names it:
@@ -389,7 +389,7 @@ tool sees the rewrite. A later handler reads the call as the one before it
 left it. Subagents'
 tool calls and a kernel cell's `tools.<name>(...)` calls go through the same
 `tool_call` handlers; a subagent's turn fires no other event. Any other status, or running past `EXEC_TIMEOUT`
-seconds (30, 0 for no limit; the process group is killed), prints one `exec:`
+seconds (30, 0 for no limit; it is killed with all it runs), prints one `exec:`
 line and queues nothing. A handler's command holds up the event that ran it
 until the shell exits; what it starts in the background (`cmd &`) keeps
 running, and its output is read for a moment after the shell exits and then
@@ -943,7 +943,7 @@ line, and the middle button pastes. The copy goes where `/copy` sends it:
 `COPY_COMMAND`, else `wl-copy` or `xclip`, else the terminal, over ssh too.
 Hold Shift to have the terminal's own selection, menu and links.
 
-`~/.js/keys` (`KEYBINDS_FILE`) remaps the REPL screen's keys, in jsrc's grammar:
+`~/.js/etc/keybindings` (`KEYBINDS_FILE`) remaps the REPL screen's keys, in jsrc's grammar:
 
 ```
 bind c-f history_search     # add a key to an action
@@ -1132,7 +1132,7 @@ file shows the same on stderr and keeps stdout answer-only.
 `-q` / `--quiet` suppresses the `*** Continue: ...` resume hint that one-shot mode
 prints after a saved turn. The session is still written; only the hint is
 silenced. `-n` / `--no-save` is different: it makes the run disposable, leaves
-stdout answer-only, and prints `*** Session not saved. Resume unavailable.`
+stdout answer-only, and prints `*** -n: not saved, so this run cannot be resumed.`
 to stderr after a headless prompt or pipe run. Agent drivers should treat that
 warning as a signal that the next correction round cannot resume and must
 re-read context.
@@ -1848,9 +1848,9 @@ command string.
 Saved sessions are filed by the project js started in:
 
 ```text
-~/.js/var/sessions/<project>/<session>.jsonl   the record
-~/.js/var/sessions/<project>/<session>.txt     a readable transcript
-~/.js/var/sessions/<project>/<session>/        its subagent runs
+~/.js/var/sessions/<project>/<session>/session.jsonl   the record
+~/.js/var/sessions/<project>/<session>/session.txt     a readable transcript
+~/.js/var/sessions/<project>/<session>/agents/         its subagent runs
 ```
 
 `<project>` is the project root (the nearest `.git`), else the start

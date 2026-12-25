@@ -33,6 +33,11 @@ _STOP = {
 _ESCAPE_STOP = re.compile(r"[\x1b\x80-\x9f]")
 _UNPRINTED = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 
+# ASCII as ground prints it: None for a control, but newline and tab. A long
+# text is most often all printed, which `str.translate` sees in a third of a search's time.
+_PRINTED = [code if 32 <= code != 127 or code in (9, 10) else None for code in range(128)]
+_LONG = 1000
+
 # Where ESC and each C1 introducer lead, from any state, and what follows ESC.
 _OPENS = {"\x1b": ESCAPE, "\x9b": CSI, **dict.fromkeys("\x9d\x90\x98\x9e\x9f", STRING)}
 _AFTER_ESC = {"[": CSI, **dict.fromkeys("]PX^_", STRING), **dict.fromkeys(map(chr, range(0x20, 0x30)), INTERMEDIATE)}
@@ -57,6 +62,8 @@ class StreamCleaner:
         self._stop = {**_STOP, GROUND: _ESCAPE_STOP} if controls else _STOP
 
     def feed(self, text: str) -> str:
+        if self.state == GROUND and len(text) >= _LONG and text.isascii() and text.translate(_PRINTED) == text:
+            return text
         out: list[str] = []
         position = 0
         while True:

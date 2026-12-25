@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from types import SimpleNamespace
 
 import pytest
@@ -169,7 +170,7 @@ def test_turn_end_gives_the_sink_the_turn_usage():
                         _telemetry([]), model="m", provider_id="p")
     call = usage_mod.CallUsage(model="m", provider="p", input_tokens=10, output_tokens=2)
     events.on_usage(call, usage_mod.UsageTotals())
-    events.start(3)
+    asyncio.run(events.start(3))
     events.end("stop")
     assert [event for event, _ in seen] == ["usage", "turn_start", "turn_end"]
     assert seen[1][1] == {"model": "m", "provider_id": "p", "message_count": 3}
@@ -200,7 +201,7 @@ def test_usage_observer_failure_preserves_tally_and_hook_boundary(failure):
             raise failure
 
     class Hooks:
-        def emit(self, event, **payload):
+        async def emit_waiting(self, event, **payload):
             hooks.append((event, payload))
             return SimpleNamespace(event=event, results=[])
 
@@ -214,7 +215,7 @@ def test_usage_observer_failure_preserves_tally_and_hook_boundary(failure):
     assert observed == [("usage", {**call.as_dict(), "session": session.as_dict()})]
     assert telemetry == [("telemetry", "event_sink_error")]
     assert hooks == []
-    events.start(3)
+    asyncio.run(events.start(3))
     assert hooks == [("turn_start", {"model": "m", "provider_id": "p", "message_count": 3})]
     assert observed[-1] == hooks[-1]
 

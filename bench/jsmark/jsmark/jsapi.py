@@ -6,6 +6,9 @@ so a renamed function in js breaks this module and nothing else.
 
 from __future__ import annotations
 
+import functools
+import importlib
+import inspect
 import re
 from dataclasses import replace
 from pathlib import Path
@@ -34,6 +37,8 @@ def load() -> SimpleNamespace:
                          turn_dispatch=turn_dispatch, turn_settings=turn_settings, InvocationSources=InvocationSources, from_env=from_env,
                          PendingToolCall=PendingToolCall, STOCK_CONTEXT=STOCK_CONTEXT, ToolContext=ToolContext,
                          call_tool=call_tool, registry_module=registry, tool_screen=tool_screen)
+    ns.telemetry = telemetry
+    ns.attach_chat = attach_chat
     ns.schema_enum = schema_enum
     ns.skill_names = skill_names
     ns.lazy_surface = lazy_surface
@@ -51,6 +56,69 @@ def settle(js: SimpleNamespace, cwd: Path) -> tuple[Any, Any]:
     cfg = js.run_assembly.settle(cfg, model="fake").config
     registry = js.registry_module.build_default_registry(js.paths.agent_roots())
     return cfg, registry
+
+
+def telemetry() -> Any:
+    """A turn's telemetry. Up to 0d9fbf24, the js 100 stands for, it had to be given a debug log."""
+    from js.runtime import Telemetry
+
+    return Telemetry(**({"debug_log": None} if "debug_log" in Telemetry.__dataclass_fields__ else {}))
+
+
+def attach_chat(context, session_file: Path) -> None:
+    """``context`` working for the chat of ``session_file`` (`configure_snapshot_store` up to 0d9fbf24)."""
+    attach = getattr(context, "attach_chat", None) or context.configure_snapshot_store
+    attach(session_file)
+
+
+def repl_commands() -> dict[str, Any]:
+    """The REPL's commands by verb. Up to 9d9fe389 they had a table of their own; now one table names a shell's too."""
+    if commands_were_flags():
+        from js import repl_commands as commands
+    else:
+        from js import commands
+    return {verb: c for verb, c in commands.COMMANDS.items() if getattr(c, "in_repl", True)}
+
+
+def commands_were_flags() -> bool:
+    """Up to 9d9fe389 `js agents` was `js --list-agents`, and so on (`marks/cli.py`)."""
+    from js import commands
+
+    return not hasattr(commands, "Command")
+
+
+def stock_agents_dir() -> Path:
+    """Where js ships its agents: `defaults/agents` up to 9d9fe389, `defaults/etc/agents` since."""
+    from js import paths
+
+    return paths.stock_agents_dir() if hasattr(paths, "stock_agents_dir") else paths.defaults_dir() / "agents"
+
+
+def help_page(verb: str) -> str:
+    """What `js VERB --help` prints; for a command only the REPL has, what `/VERB --help` does."""
+    from js import commands
+
+    command = commands.COMMANDS[verb]
+    if not command.in_shell:
+        return "\n".join(commands.help_lines(verb))
+    made = importlib.import_module(f"js.{command.shell}").parser()
+    return (made[0] if isinstance(made, tuple) else made).format_help()
+
+
+@functools.cache
+def has_setting(name: str) -> bool:
+    from js import settings
+
+    return any(spec.key.upper() == name for spec in settings.REGISTRY)
+
+
+def control_word(user: str, text: str, prompt: str) -> str | None:
+    """The control word user file ``user``, expanded to ``text``, ends in (up to 0d9fbf24 read from ``text`` alone)."""
+    from js import agent_messages
+
+    if "user" in inspect.signature(agent_messages.control_word).parameters:
+        return agent_messages.control_word(user, text, prompt)
+    return agent_messages.control_word(text)
 
 
 def schema_enum(registry, tool: str, param: str) -> list[str]:

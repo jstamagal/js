@@ -2,7 +2,7 @@
 
 ## 1. Who retries
 
-- **The SDKs retry nothing.** `model_client._open_stream` sets `sdk_client.max_retries = 0`.
+- **Nothing below js retries.** `model_client._open_stream` sets `sdk_client.max_retries = 0`; `js/chat_completions.py` sends once.
 - **A turn's model call** is retried by `turn_call.ModelCaller.call`.
 - **Other calls** (compaction summary, login test) go through `retry.call(request, budget)`.
 
@@ -93,7 +93,7 @@ The model-output-limit nudge text is the snippet `output-limit-resume` ("Output 
 | `off` on Claude 5.5+ still thinks | `disabled` is a 400 there; js sends effort `low` | expected; use `low` |
 | 400 with `THINKING_BUDGET` on Claude 4.7+ | budgets are rejected there | unset `THINKING_BUDGET`, use `-r` |
 | 400 `Unsupported parameter(s): prompt_cache_key` | should not happen (host-gated); a custom fork sending it | check `accepts_prompt_cache_key` |
-| 400 `Extra inputs are not permitted` on replayed `reasoning` | backend rejects replayed reasoning (glm) | handled for `glm`; add the family to `reasoning._REPLAY_REJECTED` |
+| 400 `Extra inputs are not permitted` on replayed `reasoning` | backend rejects replayed reasoning (glm) | handled for `glm`; add the family to `reasoning.rejects_reasoning_replay` |
 | 400 `MissingSessionID` from opencode-go | header missing | js adds `x-opencode-session`; check `EXTRA_HEADERS` doesn't clobber it |
 | No chain of thought from a local / proxy model | endpoint streams no `reasoning_content`, or the template puts thinking in the text | check with `--debug`; `--template-kwargs`; through CPA keep `CLAUDE_PROXY_INCLUDE_REASONING on` |
 | `Retry n/3 in 8.0s ... RemoteProtocolError: peer closed connection` | the stream was cut (proxy restart, server OOM) | retried from scratch; fix the server, or raise `RETRY_COUNT_MAX` |

@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import functools
 import os
-from pathlib import Path
 
 from .core import Tool
 from .descriptions import load_description, load_parameter_description
@@ -30,8 +29,7 @@ def _offering_path_skills(handler):
         registry = None if context is None else context.tool_registry
         if not raw or registry is None or not isinstance(result, str) or result.startswith("ERROR"):
             return result
-        path = Path(os.path.expanduser(str(raw)))
-        reminder = registry.offer_path_skills(path if path.is_absolute() else context.cwd / path, context.cwd)
+        reminder = registry.offer_path_skills(os.path.join(context.cwd, os.path.expanduser(str(raw))), context.cwd)
         return f"{reminder}\n{result}" if reminder else result
 
     return wrapped

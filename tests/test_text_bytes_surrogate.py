@@ -55,7 +55,7 @@ def test_typed_result_under_budget_reaches_the_model_strictly_encodable():
     assert out.is_error
     assert out.blocks[0]["text"] == "x?"
     assert out.blocks[1]["value"] == {"x": "?", "n": [1, "?"]}
-    text, _media, _err = tool_result_messages._mixed_result_parts(out)
+    text, _media = tool_result_messages._mixed_result_parts(out)
     text.encode("utf-8")
 
 

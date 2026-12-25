@@ -16,6 +16,7 @@ Everything goes through the command line, stdout and the exit status:
 
     js-sessions MODE --home DIR [--cwd DIR] [--user-home DIR] [--query TEXT]
                      [--all] [--sort SORT] [--settings JSON] [--theme JSON] [--now SECONDS]
+                     [--catching-up]
 
 - `--home` is the js home (`paths.home()`): the sessions are
   `DIR/var/sessions`, rotated ones `DIR/var/archive/sessions`, the index
@@ -29,13 +30,16 @@ Everything goes through the command line, stdout and the exit status:
   `SESSION_SORT` that is none of `last started name turns` is an error.
 - `--theme` is `{"accent", "ok", "dim", "warn"}`: /fset's `COLOR_ACCENT`,
   `COLOR_OK`, `COLOR_DIM`, `COLOR_WARN` as `#rrggbb`, empty for none.
+- `--catching-up` is for `pick`: js is still taking chats into the index that
+  have grown past their entries. The picker lists and searches what is there,
+  and reads the index again when stdin, a pipe, ends.
 - A failure prints `js-sessions: <why>` on stderr and exits 2.
 
 Modes:
 
 | mode | prints |
 |---|---|
-| `stale` | `{"stale": [path], "gone": [path]}`: each `session.jsonl` (its live path) whose size or mtime differ from its index entry or that has none, and each index entry whose file is gone. js parses and stores the stale ones and drops the gone ones (`session_index.catch_up`), then runs the other modes. Without an index every file is stale. |
+| `stale` | `{"stale": [path], "gone": [path]}`: each `session.jsonl` (its live path) whose size or mtime differ from its index entry or that has none, and each index entry whose file is gone. js parses and stores the stale ones and drops the gone ones (`session_index.catch_up`), then runs the other modes (`pick` with `--catching-up`: once every file has an entry). Without an index every file is stale. |
 | `list` | `js sessions --json`: an array, newest file first, of `{agent, name, folder, path, mtime, size, user_turns, in_flight, archived, cwd, caller_key, job_id, model, mode, title}`. `agent`, `cwd`, `caller_key`, `job_id`, `model`, `mode` are the last start record's; `user_turns` counts the user message records; `in_flight` is whether a process holds the chat's directory (`flock`). |
 | `query` | `js sessions [WORD...]`: the list the picker would show for `--query` (and `--all`, `--sort`, `--now`), without a terminal: `[{path, kind, score?}]` in order. `tests/test_session_query.py` holds what it must list. |
 | `pick` | the picker, on `/dev/tty` (raw mode, the alternate screen), then one JSON line on stdout: `{"action": "resume", "path", "cwd", "agent", "jailed"}`, `{"action": "branch", "path", "cwd", "agent", "jailed", "message", "message_id"}` (branch at that message: js makes the branch), or `{"action": "cancel"}`. |
@@ -83,7 +87,8 @@ Speed: the open reads the index's summaries once (about 5 MB on a home of
 4,000 sessions) and lists them; a filter is filtered in memory, and words are
 an FTS5 query over the prefix indexes. BM25 over a one-letter prefix of
 thousands of sessions takes longer than a keystroke, so the 36 one-character
-searches run on four threads once the first frame is up. Matching rows for
+searches run on four threads once the first frame is up (and the index caught
+up). Matching rows for
 the first 300 hits are read on four threads with their own connections, in
 list order, and interrupted when the query changes.
 

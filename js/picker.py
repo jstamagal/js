@@ -15,21 +15,21 @@ from typing import Any
 
 from prompt_toolkit.application import Application, in_terminal
 from prompt_toolkit.application.current import get_app_or_none
-from prompt_toolkit.data_structures import Point
 from prompt_toolkit.filters import Condition
 from prompt_toolkit.formatted_text import StyleAndTextTuples
 from prompt_toolkit.input import Input, create_input
 from prompt_toolkit.input.typeahead import get_typeahead
 from prompt_toolkit.key_binding import KeyBindings, KeyPressEvent
+from prompt_toolkit.key_binding.key_processor import KeyProcessor
 from prompt_toolkit.keys import Keys
-from prompt_toolkit.layout import HSplit, Layout, VSplit, Window
-from prompt_toolkit.layout.controls import FormattedTextControl
-from prompt_toolkit.layout.dimension import Dimension
+from prompt_toolkit.layout import Layout
 from prompt_toolkit.output import Output, create_output
 from prompt_toolkit.styles import Style
-from prompt_toolkit.widgets import Frame
 
-from . import fset, keys, logins, messages as msgs, providers
+from . import frame as frames, fset, keys, logins, messages as msgs, providers, text_layout
+
+# The columns of the provider pane; the models have the rest.
+PROVIDERS_WIDTH = 38
 
 MODEL_KEYMAP: keys.Keymap = {
     "up": (("up",), ("k",)), "down": (("down",), ("j",)),
@@ -58,12 +58,8 @@ class ModelRow:
 # A list picker: one searchable list on the whole screen (skills)
 # ---------------------------------------------------------------------------
 
-class _Closed:
-    pass
-
-
 # What a list picker's `press` returns when the operator closed it.
-CLOSED = _Closed()
+CLOSED = object()
 PAGE = 10
 MOVES = {"up": -1, "down": 1, "page_up": -PAGE, "page_down": PAGE}
 _KEY_NAMES = {Keys.ControlM: "enter", Keys.ControlJ: "enter", Keys.ControlH: "backspace",
@@ -116,10 +112,8 @@ def list_application(state: Any, style: Style, *,
         if len(event.key_sequence) > 1:
             key = tuple(_KEY_NAMES.get(press.key, press.key) for press in event.key_sequence)
         result = state.press(key)
-        if result is CLOSED:
-            event.app.exit(result=None)
-        elif result is not None:
-            event.app.exit(result=result)
+        if result is not None:
+            event.app.exit(result=None if result is CLOSED else result)
 
     kb.add(Keys.Any)(dispatch)
     kb.add("escape", eager=Condition(
@@ -132,47 +126,42 @@ def list_application(state: Any, style: Style, *,
                 if len(sequence) > 1:
                     kb.add(*sequence)(dispatch)
 
-    body = FormattedTextControl(
-        lambda: state.body()[0],
-        get_cursor_position=lambda: Point(0, state.body()[1]),
-        show_cursor=False,
-    )
-    root = HSplit(
-        [
-            Window(FormattedTextControl(state.title), height=1),
-            Window(FormattedTextControl(state.subtitle), height=lambda: Dimension.exact(state.subtitle_height())),
-            Window(body, wrap_lines=False, always_hide_cursor=True),
-        ]
-    )
-    return Application(layout=Layout(root), key_bindings=kb, style=style, full_screen=True,
-                       input=input, output=output)
+    top = 0
+
+    def lines(columns: int, rows: int) -> list[frames.Line]:
+        nonlocal top
+        head = [state.title(), state.subtitle()][: 1 + state.subtitle_height()]
+        fragments, cursor = state.body()
+        body = frames.lines_of(fragments)
+        top = _scrolled(top, cursor, len(body), rows - len(head))
+        return [tuple(line) for line in head] + body[top:]
+
+    app: Application[Any] = Application(
+        layout=Layout(frames.Lines(lines)), key_bindings=kb, style=style, full_screen=True, erase_when_done=True,
+        input=input, output=output)
+    app.key_processor = KeyProcessor(frames.Bindings(app))
+    return app
+
+
+def _scrolled(top: int, cursor: int, count: int, rows: int) -> int:
+    """The first line in view of ``count`` on ``rows`` rows, ``top`` before:
+    as near it as shows the cursor's line and leaves no row empty."""
+    return max(0, min(max(min(top, count - rows), cursor + 1 - rows), cursor))
 
 
 def _provider_rows() -> list[ProviderRow]:
-    saved = logins.load_logins()
-    rows: list[ProviderRow] = []
-
-    for provider_id, login in sorted(saved.items()):
-        provider = providers.get_provider(provider_id)
-        rows.append(
-            ProviderRow(
-                id=provider_id,
-                name=provider.display_name if provider else provider_id,
-                source="login",
-                provider_base_url=login.provider_base_url,
-                provider_api_key=login.provider_api_key,
-                provider_headers=dict(login.provider_headers),
-            )
-        )
-    rows.sort(key=lambda row: row.name.lower())
-    return rows
+    rows = [
+        ProviderRow(id=provider_id, name=provider.display_name if provider else provider_id, source="login",
+                    provider_base_url=login.provider_base_url, provider_api_key=login.provider_api_key,
+                    provider_headers=dict(login.provider_headers))
+        for provider_id, login in sorted(logins.load_logins().items())
+        for provider in [providers.get_provider(provider_id)]
+    ]
+    return sorted(rows, key=lambda row: row.name.lower())
 
 
 def _model_rows(provider_id: str) -> list[ModelRow]:
-    cached = logins.load_model_cache().get(provider_id)
-    if not cached:
-        return []
-    return [ModelRow(id=model_id, provider=provider_id) for model_id in cached]
+    return [ModelRow(id=model_id, provider=provider_id) for model_id in logins.load_model_cache().get(provider_id) or ()]
 
 
 def _style() -> Style:
@@ -210,6 +199,8 @@ class ModelPicker:
         self.provider_index = 0
         self.model_index = 0
         self.focus = "providers"
+        # The first line in view of each pane.
+        self._top = {"providers": 0, "models": 0}
         self.detail = ""
         self._initial_model = model
         self._override_provider_id = (
@@ -248,18 +239,12 @@ class ModelPicker:
             self.detail = msgs.PICK_NO_CACHED.text(provider=provider.id)
             return
         wanted = model if model is not None else self._initial_model
-        if wanted:
-            for idx, row in enumerate(self.model_rows):
-                if row.id == wanted:
-                    self.model_index = idx
-                    break
+        self.model_index = next((idx for idx, row in enumerate(self.model_rows) if row.id == wanted), 0)
         self.detail = msgs.PICK_PROVIDER_DETAIL.text(provider=provider.id, source=provider.source,
                                                      models=msgs.plural(len(self.model_rows), "model"))
 
     def current_provider(self) -> ProviderRow | None:
-        if not self.provider_rows:
-            return None
-        return self.provider_rows[self.provider_index]
+        return self.provider_rows[self.provider_index] if self.provider_rows else None
 
     def _provider_selection_values(self, provider: ProviderRow) -> tuple[str | None, str | None]:
         if provider.id == self._override_provider_id:
@@ -314,8 +299,7 @@ class ModelPicker:
                 provider_api_key=api_key if api_key is not None else login.provider_api_key,
             )
         try:
-            models = await logins.fetch_models(login)
-            logins.cache_models(provider.id, models)
+            logins.cache_models(provider.id, *await logins.fetch_models_with_metadata(login))
             if self.current_provider() is provider:
                 selected = self.selection()
                 self._load_models(selected["model"] if selected is not None else None)
@@ -345,15 +329,25 @@ class ModelPicker:
             out.append(("", "\n"))
         return out
 
-    def _pane(self, pane: str, title: str, width: Dimension | None) -> Frame:
-        control = FormattedTextControl(
-            lambda: self._rows_text(pane),
-            get_cursor_position=lambda: Point(
-                0, self.provider_index if pane == "providers" else self.model_index
-            ),
-            show_cursor=False,
-        )
-        return Frame(Window(control, always_hide_cursor=True), title=title, width=width)
+    def _pane(self, pane: str, title: str, columns: int, rows: int) -> list[frames.Line]:
+        """The lines of a pane in its frame, ``columns`` wide and ``rows`` high."""
+        body = frames.lines_of(self._rows_text(pane))
+        cursor = self.provider_index if pane == "providers" else self.model_index
+        top = self._top[pane] = _scrolled(self._top[pane], cursor, len(body), rows - 2)
+        border, inside = "class:frame.border", max(0, columns - 2)
+        title = text_layout.head(f" {title} ", inside - 2)
+        rule = max(0, inside - 2 - text_layout.cells(title))
+        out: list[frames.Line] = [((border, "┌" + "─" * (rule - rule // 2) + "|"[:inside]), ("class:frame.label", title),
+                                   (border, "|"[:inside - 1] + "─" * (rule // 2) + "┐"))]
+        for line in (body[top:] + [()] * rows)[: rows - 2]:
+            room = inside
+            shown: list[tuple[str, str]] = []
+            for style, text in line:
+                text = text_layout.head(text, room)
+                room -= text_layout.cells(text)
+                shown.append((style, text))
+            out.append(((border, "│"), *shown, ("", " " * room), (border, "│")))
+        return [*out, ((border, "└" + "─" * inside + "┘"),)]
 
     def application(
         self, *, input: Input | None = None, output: Output | None = None,
@@ -392,54 +386,33 @@ class ModelPicker:
             for sequence in sequences:
                 kb.add(*sequence, eager=sequence == ("escape",))(actions[action])
 
-        body = VSplit(
-            [
-                self._pane("providers", msgs.PICK_PROVIDERS.text(), Dimension.exact(38)),
-                self._pane("models", msgs.PICK_MODELS.text(), None),
-            ],
-            padding=1,
-        )
-        root = HSplit(
-            [
-                body,
-                Window(FormattedTextControl(lambda: [("class:detail", self.detail)]), height=1),
-                Window(FormattedTextControl([("class:help", msgs.PICK_HELP.with_keymap(keymap, MODEL_KEYMAP).text())]), height=1),
-            ]
-        )
-        return Application(
-            layout=Layout(root),
+        help_line = msgs.PICK_HELP.with_keymap(keymap, MODEL_KEYMAP).text()
+
+        def lines(columns: int, rows: int) -> list[frames.Line]:
+            left = self._pane("providers", msgs.PICK_PROVIDERS.text(), PROVIDERS_WIDTH, rows - 2)
+            right = self._pane("models", msgs.PICK_MODELS.text(), columns - PROVIDERS_WIDTH - 1, rows - 2)
+            return [*((*one, ("", " "), *other) for one, other in zip(left, right)),
+                    (("class:detail", self.detail.partition("\n")[0]),), (("class:help", help_line),)]
+
+        app: Application[dict[str, Any] | None] = Application(
+            layout=Layout(frames.Lines(lines)),
             key_bindings=kb,
             style=_style(),
             full_screen=True,
+            erase_when_done=True,
             input=input,
             output=output,
         )
+        app.key_processor = KeyProcessor(frames.Bindings(app))
+        return app
 
 
-def pick_model(
-    *,
-    provider_id: str | None = None,
-    provider_base_url: str | None = None,
-    provider_api_key: str | None = None,
-    provider_headers: dict[str, str] | None = None,
-    model: str | None = None,
-    input=None,
-    output=None,
-) -> dict[str, Any] | None:
-    """Run the interactive picker and return the selection, or None on cancel.
+def pick_model(**route: Any) -> dict[str, Any] | None:
+    """Run the interactive picker, opened on ``route`` (`ModelPicker`'s
+    arguments), and return the selection, or None on cancel.
     See `run_modal` for how it shares the terminal with the REPL."""
-    state = ModelPicker(
-        provider_id=provider_id,
-        provider_base_url=provider_base_url,
-        provider_api_key=provider_api_key,
-        provider_headers=provider_headers,
-        model=model,
-    )
-    app = state.application(
-        input=create_input(sys.__stdin__) if input is None else input,
-        output=create_output(sys.__stdout__) if output is None else output,
-    )
-    return run_modal(app)
+    return run_modal(ModelPicker(**route).application(
+        input=create_input(sys.__stdin__), output=create_output(sys.__stdout__)))
 
 
 def run_modal(app: Application[Any]) -> Any:
@@ -478,8 +451,3 @@ def with_terminal(alone: Callable[[], Any], nested: Callable[[], Awaitable[Any]]
             host.key_processor.process_keys()
 
     return asyncio.run_coroutine_threadsafe(run(), host_loop).result()
-
-
-if __name__ == "__main__":
-    result = pick_model()
-    print(result)

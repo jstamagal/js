@@ -25,7 +25,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
-from .. import messages as msgs, output, paths
+from .. import jail, messages as msgs, output, paths
 from ..text_bytes import elide
 from ..tool_binaries import (
     ARIA2_EXECUTABLE,
@@ -47,15 +47,15 @@ from .web_search import Connections, absolutize, connections, credentials, same_
 
 _TAG_RE = re.compile(r"<[^>]+>")
 _ANCHOR_RE = re.compile(r"(?is)<a\b(?P<attrs>[^>]*)>(?P<label>.*?)</a\s*>")
-_HREF_RE = re.compile(
+_HREF_RE = (
     r"(?is)(?:^|\s)href\s*=\s*(?:\"(?P<double>[^\"]*)\"|'(?P<single>[^']*)'|(?P<bare>[^\s>]+))"
 )
 # Structural boundaries, so adjacent blocks do not fuse into one word when the
 # remaining tags are swept away below. A block ends a line; a table cell ends a
 # space, so `<td>A</td><td>B</td>` reads as "A B" rather than "AB".
-_BLOCK_CLOSE_RE = re.compile(
-    r"(?i)</(?:div|h[1-6]|li|tr|ul|ol|dl|dt|dd|blockquote|pre|section|article|"
-    r"header|footer|aside|main|nav|figure|figcaption|form|table|title)\s*>|<hr\s*/?>"
+_BLOCK_CLOSE_RE = (
+    r"(?i)<(?:/(?:div|h[1-6]|li|tr|ul|ol|dl|dt|dd|blockquote|pre|section|article|"
+    r"header|footer|aside|main|nav|figure|figcaption|form|table|title)\s*|hr\s*/?)>"
 )
 _CELL_CLOSE_RE = re.compile(r"(?i)</t[dh]\s*>")
 
@@ -64,7 +64,7 @@ def _html_to_text(raw: str, base_url: str) -> str:
     text = re.sub(r"(?is)<(script|style).*?>.*?</\1>", "", raw)
 
     def _anchor_to_markdown(match: re.Match[str]) -> str:
-        href_match = _HREF_RE.search(match.group("attrs"))
+        href_match = re.search(_HREF_RE, match.group("attrs"))
         if href_match is None:
             return match.group("label")
         href = next(value for value in href_match.group("double", "single", "bare") if value is not None)
@@ -74,22 +74,12 @@ def _html_to_text(raw: str, base_url: str) -> str:
     text = re.sub(r"(?i)<br\s*/?>", "\n", text)
     text = re.sub(r"(?i)</p>", "\n\n", text)
     text = _CELL_CLOSE_RE.sub(" ", text)
-    text = _BLOCK_CLOSE_RE.sub("\n", text)
+    text = re.sub(_BLOCK_CLOSE_RE, "\n", text)
     text = _TAG_RE.sub("", text)
     text = html.unescape(text)
     text = absolutize(text, base_url)
-    lines = [line.strip() for line in text.splitlines()]
-    compact: list[str] = []
-    blank = False
-    for line in lines:
-        if not line:
-            if not blank:
-                compact.append("")
-            blank = True
-        else:
-            compact.append(line)
-            blank = False
-    return "\n".join(compact).strip()
+    lines = "\n".join(map(str.strip, text.splitlines()))
+    return re.sub(r"\n\n\n+", "\n\n", lines).strip()
 
 
 # What may land in RAM for an INLINE result. A saved download is a different
@@ -155,10 +145,9 @@ def _stream_download(
     limit = _download_limit(context)
     target.parent.mkdir(parents=True, exist_ok=True)
     partial = target.parent / f".{target.name}.js-partial-{secrets.token_hex(6)}"
-    fd = os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
     written = 0
     try:
-        with os.fdopen(fd, "wb") as out:
+        with partial.open("xb") as out:
             for chunk in chunks:
                 written += len(chunk)
                 if limit is not None and written > limit:
@@ -170,9 +159,11 @@ def _stream_download(
             # Replacing a file keeps its permissions; a new one gets 0666 less the umask.
             preserve_download_mode(out.fileno(), target)
         context.changed(target)
-        os.replace(partial, target)
+        with jail.pinned(partial) as whole, jail.pinned(target) as at:
+            os.replace(whole, at)
     finally:
-        partial.unlink(missing_ok=True)
+        with jail.pinned(partial) as left:
+            left.unlink(missing_ok=True)
     return _saved(target, content_type)
 
 
@@ -246,28 +237,22 @@ def _set_header(headers: dict[str, str], name: str, value: str) -> None:
 
 
 def _normalize_headers(headers: Any, user_agent: str) -> dict[str, str] | str:
-    normalized: dict[str, str] = {}
     if headers is None:
-        pass
-    elif isinstance(headers, Mapping):
-        for key, value in headers.items():
-            name = str(key).strip()
-            text = "" if value is None else str(value).strip()
-            if not name or "\r" in name or "\n" in name or "\r" in text or "\n" in text:
-                return "ERROR: headers must not contain empty names or newlines"
-            _set_header(normalized, name, text)
+        headers = {}
+    if isinstance(headers, Mapping):
+        pairs = [[str(key), "" if value is None else str(value)] for key, value in headers.items()]
     elif isinstance(headers, (list, tuple)):
-        for item in headers:
-            if not isinstance(item, str) or ":" not in item:
-                return "ERROR: headers list entries must be strings like 'Name: value'"
-            name, value = item.split(":", 1)
-            name = name.strip()
-            value = value.strip()
-            if not name or "\r" in name or "\n" in name or "\r" in value or "\n" in value:
-                return "ERROR: headers must not contain empty names or newlines"
-            _set_header(normalized, name, value)
+        pairs = [item.split(":", 1) if isinstance(item, str) else [] for item in headers]
     else:
         return "ERROR: headers must be a mapping or a list of 'Name: value' strings"
+    normalized: dict[str, str] = {}
+    for pair in pairs:
+        if len(pair) != 2:
+            return "ERROR: headers list entries must be strings like 'Name: value'"
+        name, value = (part.strip() for part in pair)
+        if not name or re.search(r"[\r\n]", name + value):
+            return "ERROR: headers must not contain empty names or newlines"
+        _set_header(normalized, name, value)
     if not any(key.lower() == "user-agent" for key in normalized):
         normalized["User-Agent"] = user_agent
     return normalized
@@ -340,14 +325,9 @@ def _format_payload(
         # content-addressed name, preview, and pointer as every other large tool
         # result. Prefer the ordinary inline cap when it is the tighter bound;
         # this also prevents the runtime from spilling the pointer a second time.
-        hard_cap = max(0, int(context.max_tool_result_bytes))
-        inline_cap = max(0, int(getattr(context, "max_tool_result_inline_bytes", 0) or 0))
-        spill_cap = inline_cap if inline_cap and (not hard_cap or inline_cap < hard_cap) else hard_cap
-        limit_name = (
-            "TOOL_RESULT_INLINE_MAX"
-            if spill_cap == inline_cap and inline_cap
-            else "TOOL_RESULT_MAX"
-        )
+        caps = ((int(getattr(context, "max_tool_result_inline_bytes", 0) or 0), "TOOL_RESULT_INLINE_MAX"),
+                (int(context.max_tool_result_bytes), "TOOL_RESULT_MAX"))
+        spill_cap, limit_name = min((cap for cap in caps if cap[0] > 0), default=(0, "TOOL_RESULT_MAX"))
         return spill_oversized_result(text, spill_cap, limit_name=limit_name, force=True,
                                       registry=context.tool_registry, spill_dir=context.tool_results_dir)
     return text
@@ -617,7 +597,9 @@ def _fetch(
             if save_target is None and (length or 0) > _DOWNLOAD_MAX_BYTES:
                 return too_large
             aria2c = None
-            if method_name == "GET" and data is None and (length or 0) >= _SPLIT_MIN_BYTES:
+            # aria2c opens its files by name, so in a jail it saves none.
+            if (method_name == "GET" and data is None and (length or 0) >= _SPLIT_MIN_BYTES
+                    and (save_target is None or jail.active() is None)):
                 aria2c = resolver(ARIA2_EXECUTABLE)
                 if aria2c is None:
                     warn_urllib_fallback("fetch(save=...)" if save else "fetch() response transfer", emit=output.notice)

@@ -552,8 +552,8 @@ async def context_isolation():
         "context_isolation",
         {
             "own_files_only": seen == ["FACT_11"],
-            "own_anchor_reset": own.context_budget_state.last_usage is None,
-            "foreign_anchor_untouched": foreign.context_budget_state.last_usage is not None,
+            "own_anchor_reset": own.context_budget_state.anchor is None,
+            "foreign_anchor_untouched": foreign.context_budget_state.anchor is not None,
         },
         facts=seen,
     )
@@ -604,7 +604,7 @@ async def clearing_restart():
     for m in messages:
         M.append_message(cfg.session_file, m)
     action, cleared, _ = microcompact.recover_overflow(
-        messages, 1, cfg=cfg, system="", error=overflow()
+        messages, 1, cfg=cfg, error=overflow()
     )
     observed(
         "clearing_restart",

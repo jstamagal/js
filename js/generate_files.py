@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import atomic
+from . import atomic, jail
 
 
 @dataclass(frozen=True)
@@ -31,7 +31,7 @@ class Asset:
             r = client.get(self.source, follow_redirects=True)
             r.raise_for_status()
             return name, r.content, r.headers.get("content-type", mime)
-        return name, Path(self.source).read_bytes(), mime
+        return name, jail.named(Path(self.source)).read_bytes(), mime
 
     def wire(self, client):
         """This file as a JSON field: its URL, or its bytes in a data: URL."""
@@ -152,5 +152,6 @@ def save(outputs, results, a):
     if outputs == [Path("-")]:
         return results[0]
     for path, data in zip(outputs, results, strict=True):
-        atomic.write(path, data, mode=0o600)
+        with jail.pinned(path) as at:
+            atomic.write(at, data, mode=0o600)
     return None

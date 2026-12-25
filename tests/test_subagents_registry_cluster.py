@@ -238,28 +238,14 @@ def test_a_timed_wait_returns_on_time_while_its_job_is_queued():
 # Item 4 — a subagent's registry offers no model override
 # --------------------------------------------------------------------------
 
-def _capture_flags(monkeypatch) -> list[tuple[str, ...]]:
-    seen: list[tuple[str, ...]] = []
-    real = registry_mod.build_default_registry
+def test_a_subagents_task_tool_offers_no_model_override():
+    # Only the main agent picks a subagent's model.
+    main = registry_mod.registry_for_roots(None)
+    assert "model" in main.resolve("task").params
 
-    def spy(prompts_root=None, flags=("model_override",), **kwargs):
-        seen.append(tuple(flags))
-        return real(prompts_root, flags=flags, **kwargs)
+    task = subagents._own_task_tool(main, None, None).resolve("task")
 
-    monkeypatch.setattr(registry_mod, "build_default_registry", spy)
-    return seen
-
-
-@pytest.mark.parametrize("locked", [True, False])
-def test_the_registry_a_subagent_selects_from_offers_no_model_override(monkeypatch, locked):
-    # Only the main agent picks a subagent's model; the task and agent tools
-    # its subagents get are built without the `model_override` flag.
-    seen = _capture_flags(monkeypatch)
-    ctx = _ctx()
-    ctx.config = types.SimpleNamespace(lock_subagent_model=locked, prompt_roots=None)
-
-    assert _task(ctx, ["do it"]) == "ran do it"
-    assert seen == [()]
+    assert not {"model", "reasoning"} & task.params.keys()
 
 
 # --------------------------------------------------------------------------
@@ -310,3 +296,26 @@ def test_registry_accepts_assembly_suites_without_stock_agents():
     registry = build_default_registry(prompts_root=(), suites=(("assembly", (tool,)),))
     assert tuple(registry.by_name) == ("custom",)
     assert registry.resolve("custom").source == "assembly"
+
+
+def test_a_parameter_edited_by_hand_reaches_the_next_subagents(tmp_path, monkeypatch):
+    # The workers' registry is the main agent's, built once: only while its files are as they were.
+    from js import paths
+    from js.toolkit import descriptions
+
+    monkeypatch.setenv("JS_HOME", str(tmp_path / "home"))
+    text = descriptions._description_path("read").read_text(encoding="utf-8")
+    mine = paths.etc_dir() / "tool_descriptions" / "read.md"
+    mine.parent.mkdir(parents=True, exist_ok=True)
+    mine.write_text(text, encoding="utf-8")
+    registry_mod.reload_descriptions()
+    try:
+        main = registry_mod.registry_for_roots(None)
+        assert registry_mod.registry_for_workers(None, ("model_override",)) is main
+
+        mine.write_text(text.replace("### file_path\n", "### file_path\nEdited by hand. ", 1), encoding="utf-8")
+
+        workers = registry_mod.registry_for_workers(None, ("model_override",))
+        assert "Edited by hand" in workers.resolve("read").params["file_path"]["description"]
+    finally:
+        registry_mod.reload_descriptions()

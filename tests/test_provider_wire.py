@@ -1,14 +1,16 @@
 from __future__ import annotations
 
 import asyncio
+import http
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import ai
 import httpx2
 import pytest
 
-from js import history_record, model_client, providers, usage
+from js import chat_completions, history_record, model_client, providers, usage
 
 
 def _anthropic_reply():
@@ -256,7 +258,7 @@ def test_model_listing_uses_only_the_route_key(monkeypatch, sdk, provider, shape
         async with httpx2.AsyncClient(transport=httpx2.MockTransport(respond)) as client:
             monkeypatch.setattr(ai, "get_provider", lambda *args, **kwargs: sdk_factory(
                 *args, **kwargs, client=client))
-            return await logins.fetch_models(login)
+            return (await logins.fetch_models_with_metadata(login))[0]
 
     assert asyncio.run(drive()) == ["local-model"]
     [request] = requests
@@ -314,3 +316,43 @@ def test_an_anthropic_stream_without_message_start_still_completes(monkeypatch):
     result = _stream(monkeypatch, "anthropic-custom", respond, [ai.user_message("ping")])
     assert result.text == "🦍 ok"
     assert result.usage.output_tokens == 3
+
+
+def test_tool_lists_python_calls_equal_each_go_out_as_they_are():
+    sent = []
+    deep = '{"n": ' * 2100 + "1" + "}" * 2100
+    for schema in ({"default": 1, "type": "integer"}, {"default": True, "type": "integer"},
+                   {"default": 1.0, "type": "integer"}, {"type": "integer", "default": 1},
+                   {"default": http.HTTPStatus.OK}, json.loads(deep)):
+        tools = [{"type": "function", "function": {"name": "t", "parameters": {"n": schema}}}]
+        provider = chat_completions.ChatProvider(base_url="http://x/v1", api_key="k", headers={}, http_client=object())
+        body = asyncio.run(provider._body("m", [ai.user_message("q")], model_client.tool_specs_to_ai_tools(tools), None))
+        sent.append(json.dumps(json.loads(body)["tools"][0]["function"]["parameters"]["n"]))
+    assert sent == ['{"default": 1, "type": "integer"}', '{"default": true, "type": "integer"}',
+                    '{"default": 1.0, "type": "integer"}', '{"type": "integer", "default": 1}', '{"default": 200}', deep]
+
+
+def _chat_reply():
+    chunk = {"id": "c", "object": "chat.completion.chunk", "created": 1, "model": "test",
+             "choices": [{"index": 0, "delta": {"content": "ok"}, "finish_reason": "stop"}]}
+    return httpx2.Response(200, headers={"content-type": "text/event-stream"},
+                           content=f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n")
+
+
+@pytest.mark.parametrize(("key", "headers", "sent"), [
+    ("k", {"X-Team": "a"}, "Bearer k"),
+    ("", {"Authorization": "Bearer mine"}, "Bearer mine"),
+    ("k", {}, "Basic dXNlcjpwdw=="),
+    ("", {"X-Team": "a"}, "Basic dXNlcjpwdw=="),
+])
+def test_a_login_in_the_url_does_not_replace_the_key_of_a_login_with_headers(key, headers, sent):
+    requests = []
+
+    async def drive():
+        async with httpx2.AsyncClient(transport=httpx2.MockTransport(lambda r: requests.append(r) or _chat_reply())) as client:
+            provider = chat_completions.ChatProvider(
+                base_url="http://user:pw@offline.test/v1", api_key=key, headers=headers, http_client=client)
+            return [event async for event in provider.stream(SimpleNamespace(id="m"), [ai.user_message("q")])]
+
+    assert asyncio.run(drive())
+    assert [request.headers.get_list("authorization") for request in requests] == [[sent]]

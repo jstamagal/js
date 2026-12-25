@@ -181,7 +181,7 @@ def test_budget_clearing_publishes_only_when_something_can_clear(tmp_path, keep_
         messages[0][media.MEDIA_KEY] = [{"mime": "image/png", "size": 10}]
     emitted = []
     cleared, _ = microcompact.clear_for_budget(
-        messages, cfg=cfg, system="", trigger={"phase": "preflight"},
+        messages, cfg=cfg, trigger={"phase": "preflight"},
         over_budget=lambda: True,
         emit=lambda *a, **kw: emitted.append((a, kw)))
     assert bool(cleared) is expect_clear

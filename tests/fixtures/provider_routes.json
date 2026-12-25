@@ -2,7 +2,9 @@
  "alias, mixed case": {
   "decoder_keeps_reasoning": true,
   "resolve_model": {
-   "protocol": "ChatCompletionsProtocol",
+   "protocol": "ChatProvider",
+   "reasoning_blocks": false,
+   "reasoning_content": false,
    "sdk": "openai"
   },
   "route": {
@@ -137,8 +139,9 @@
  "cliproxyapi": {
   "decoder_keeps_reasoning": true,
   "resolve_model": {
-   "protocol": "ReasoningContentProtocol",
+   "protocol": "ChatProvider",
    "reasoning_blocks": true,
+   "reasoning_content": true,
    "sdk": "openai"
   },
   "route": {
@@ -176,8 +179,9 @@
  "jan": {
   "decoder_keeps_reasoning": true,
   "resolve_model": {
-   "protocol": "ReasoningContentProtocol",
+   "protocol": "ChatProvider",
    "reasoning_blocks": false,
+   "reasoning_content": true,
    "sdk": "openai"
   },
   "route": {
@@ -196,8 +200,9 @@
  "koboldcpp": {
   "decoder_keeps_reasoning": true,
   "resolve_model": {
-   "protocol": "ReasoningContentProtocol",
+   "protocol": "ChatProvider",
    "reasoning_blocks": false,
+   "reasoning_content": true,
    "sdk": "openai"
   },
   "route": {
@@ -216,8 +221,9 @@
  "llama.cpp": {
   "decoder_keeps_reasoning": true,
   "resolve_model": {
-   "protocol": "ReasoningContentProtocol",
+   "protocol": "ChatProvider",
    "reasoning_blocks": false,
+   "reasoning_content": true,
    "sdk": "openai"
   },
   "route": {
@@ -236,8 +242,9 @@
  "llamafile": {
   "decoder_keeps_reasoning": true,
   "resolve_model": {
-   "protocol": "ReasoningContentProtocol",
+   "protocol": "ChatProvider",
    "reasoning_blocks": false,
+   "reasoning_content": true,
    "sdk": "openai"
   },
   "route": {
@@ -256,8 +263,9 @@
  "lmstudio": {
   "decoder_keeps_reasoning": true,
   "resolve_model": {
-   "protocol": "ReasoningContentProtocol",
+   "protocol": "ChatProvider",
    "reasoning_blocks": false,
+   "reasoning_content": true,
    "sdk": "openai"
   },
   "route": {
@@ -276,8 +284,9 @@
  "localai": {
   "decoder_keeps_reasoning": true,
   "resolve_model": {
-   "protocol": "ReasoningContentProtocol",
+   "protocol": "ChatProvider",
    "reasoning_blocks": false,
+   "reasoning_content": true,
    "sdk": "openai"
   },
   "route": {
@@ -296,7 +305,9 @@
  "mimo": {
   "decoder_keeps_reasoning": true,
   "resolve_model": {
-   "protocol": "ChatCompletionsProtocol",
+   "protocol": "ChatProvider",
+   "reasoning_blocks": false,
+   "reasoning_content": false,
    "sdk": "openai"
   },
   "route": {
@@ -315,7 +326,9 @@
  "mimo-token-plan": {
   "decoder_keeps_reasoning": true,
   "resolve_model": {
-   "protocol": "ChatCompletionsProtocol",
+   "protocol": "ChatProvider",
+   "reasoning_blocks": false,
+   "reasoning_content": false,
    "sdk": "openai"
   },
   "route": {
@@ -354,8 +367,9 @@
  "no provider, base URL": {
   "decoder_keeps_reasoning": true,
   "resolve_model": {
-   "protocol": "ReasoningContentProtocol",
+   "protocol": "ChatProvider",
    "reasoning_blocks": false,
+   "reasoning_content": true,
    "sdk": "openai"
   },
   "route": {
@@ -374,8 +388,9 @@
  "no provider, base URL, deepseek model": {
   "decoder_keeps_reasoning": true,
   "resolve_model": {
-   "protocol": "ReasoningContentProtocol",
+   "protocol": "ChatProvider",
    "reasoning_blocks": false,
+   "reasoning_content": true,
    "sdk": "openai"
   },
   "route": {
@@ -410,8 +425,9 @@
  "ollama": {
   "decoder_keeps_reasoning": true,
   "resolve_model": {
-   "protocol": "ReasoningContentProtocol",
+   "protocol": "ChatProvider",
    "reasoning_blocks": false,
+   "reasoning_content": true,
    "sdk": "openai"
   },
   "route": {
@@ -430,7 +446,9 @@
  "ollama-cloud": {
   "decoder_keeps_reasoning": true,
   "resolve_model": {
-   "protocol": "ChatCompletionsProtocol",
+   "protocol": "ChatProvider",
+   "reasoning_blocks": false,
+   "reasoning_content": false,
    "sdk": "openai"
   },
   "route": {
@@ -449,8 +467,9 @@
  "omp": {
   "decoder_keeps_reasoning": true,
   "resolve_model": {
-   "protocol": "ReasoningContentProtocol",
+   "protocol": "ChatProvider",
    "reasoning_blocks": false,
+   "reasoning_content": true,
    "sdk": "openai"
   },
   "route": {
@@ -469,7 +488,9 @@
  "openai": {
   "decoder_keeps_reasoning": true,
   "resolve_model": {
-   "protocol": "ChatCompletionsProtocol",
+   "protocol": "ChatProvider",
+   "reasoning_blocks": false,
+   "reasoning_content": false,
    "sdk": "openai"
   },
   "route": {
@@ -488,8 +509,9 @@
  "openai, custom base URL": {
   "decoder_keeps_reasoning": true,
   "resolve_model": {
-   "protocol": "ReasoningContentProtocol",
+   "protocol": "ChatProvider",
    "reasoning_blocks": false,
+   "reasoning_content": true,
    "sdk": "openai"
   },
   "route": {
@@ -508,8 +530,9 @@
  "openai-completions": {
   "decoder_keeps_reasoning": true,
   "resolve_model": {
-   "protocol": "ReasoningContentProtocol",
+   "protocol": "ChatProvider",
    "reasoning_blocks": false,
+   "reasoning_content": true,
    "sdk": "openai"
   },
   "route": {
@@ -528,8 +551,9 @@
  "openai-completions, hosted deepseek model": {
   "decoder_keeps_reasoning": true,
   "resolve_model": {
-   "protocol": "ReasoningContentProtocol",
+   "protocol": "ChatProvider",
    "reasoning_blocks": false,
+   "reasoning_content": true,
    "sdk": "openai"
   },
   "route": {
@@ -567,7 +591,9 @@
  "opencode-go": {
   "decoder_keeps_reasoning": true,
   "resolve_model": {
-   "protocol": "ChatCompletionsProtocol",
+   "protocol": "ChatProvider",
+   "reasoning_blocks": false,
+   "reasoning_content": false,
    "sdk": "openai"
   },
   "route": {
@@ -606,7 +632,9 @@
  "openrouter": {
   "decoder_keeps_reasoning": true,
   "resolve_model": {
-   "protocol": "ChatCompletionsProtocol",
+   "protocol": "ChatProvider",
+   "reasoning_blocks": false,
+   "reasoning_content": false,
    "sdk": "openai"
   },
   "route": {
@@ -683,7 +711,9 @@
  "registered id, upper case": {
   "decoder_keeps_reasoning": true,
   "resolve_model": {
-   "protocol": "ChatCompletionsProtocol",
+   "protocol": "ChatProvider",
+   "reasoning_blocks": false,
+   "reasoning_content": false,
    "sdk": "openai"
   },
   "route": {
@@ -738,8 +768,9 @@
  "saved login, cliproxyapi shape": {
   "decoder_keeps_reasoning": true,
   "resolve_model": {
-   "protocol": "ReasoningContentProtocol",
+   "protocol": "ChatProvider",
    "reasoning_blocks": true,
+   "reasoning_content": true,
    "sdk": "openai"
   },
   "route": {
@@ -777,8 +808,9 @@
  "saved login, openai sdk": {
   "decoder_keeps_reasoning": true,
   "resolve_model": {
-   "protocol": "ReasoningContentProtocol",
+   "protocol": "ChatProvider",
    "reasoning_blocks": false,
+   "reasoning_content": true,
    "sdk": "openai"
   },
   "route": {
@@ -816,8 +848,9 @@
  "sglang": {
   "decoder_keeps_reasoning": true,
   "resolve_model": {
-   "protocol": "ReasoningContentProtocol",
+   "protocol": "ChatProvider",
    "reasoning_blocks": false,
+   "reasoning_content": true,
    "sdk": "openai"
   },
   "route": {
@@ -836,8 +869,9 @@
  "tabbyapi": {
   "decoder_keeps_reasoning": true,
   "resolve_model": {
-   "protocol": "ReasoningContentProtocol",
+   "protocol": "ChatProvider",
    "reasoning_blocks": false,
+   "reasoning_content": true,
    "sdk": "openai"
   },
   "route": {
@@ -856,8 +890,9 @@
  "text-generation-webui": {
   "decoder_keeps_reasoning": true,
   "resolve_model": {
-   "protocol": "ReasoningContentProtocol",
+   "protocol": "ChatProvider",
    "reasoning_blocks": false,
+   "reasoning_content": true,
    "sdk": "openai"
   },
   "route": {
@@ -876,8 +911,9 @@
  "tgi": {
   "decoder_keeps_reasoning": true,
   "resolve_model": {
-   "protocol": "ReasoningContentProtocol",
+   "protocol": "ChatProvider",
    "reasoning_blocks": false,
+   "reasoning_content": true,
    "sdk": "openai"
   },
   "route": {
@@ -944,8 +980,9 @@
  "vllm": {
   "decoder_keeps_reasoning": true,
   "resolve_model": {
-   "protocol": "ReasoningContentProtocol",
+   "protocol": "ChatProvider",
    "reasoning_blocks": false,
+   "reasoning_content": true,
    "sdk": "openai"
   },
   "route": {
@@ -964,7 +1001,9 @@
  "xai": {
   "decoder_keeps_reasoning": true,
   "resolve_model": {
-   "protocol": "ChatCompletionsProtocol",
+   "protocol": "ChatProvider",
+   "reasoning_blocks": false,
+   "reasoning_content": false,
    "sdk": "openai"
   },
   "route": {
@@ -983,8 +1022,9 @@
  "xai, custom base URL": {
   "decoder_keeps_reasoning": true,
   "resolve_model": {
-   "protocol": "ReasoningContentProtocol",
+   "protocol": "ChatProvider",
    "reasoning_blocks": false,
+   "reasoning_content": true,
    "sdk": "openai"
   },
   "route": {
@@ -1003,8 +1043,9 @@
  "xinference": {
   "decoder_keeps_reasoning": true,
   "resolve_model": {
-   "protocol": "ReasoningContentProtocol",
+   "protocol": "ChatProvider",
    "reasoning_blocks": false,
+   "reasoning_content": true,
    "sdk": "openai"
   },
   "route": {

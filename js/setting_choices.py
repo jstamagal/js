@@ -35,14 +35,13 @@ EDITING_MODES: tuple[str, ...] = ("emacs", "vi")
 SESSION_SORTS: tuple[str, ...] = ("last", "started", "name", "turns")
 # How the pictures of what `generate` wrote are drawn (`media_preview.way`).
 GENERATE_PREVIEWS: tuple[str, ...] = ("auto", "kitty", "sixel", "symbols", "off")
-# How much of a kernel or toolbox call is drawn.
 # Where `js bench` works.
 FRESH_DIR_MODES: tuple[str, ...] = ("off", "run", "benchmark")
 # How an Anthropic model returns adaptive thinking (its `thinking.display`).
 ANTHROPIC_THINKING_DISPLAYS: tuple[str, ...] = ("summarized", "omitted")
 # What the -C jail shows at / (JAIL_ROOT).
 JAIL_ROOTS: tuple[str, ...] = ("auto", "full", "system")
-# The levels of a *_DISPLAY setting.
+# What every on/off setting takes.
 ON_OFF: tuple[str, ...] = ("on", "off")
 
 
@@ -333,7 +332,7 @@ def setting_integer(name: str) -> bool:
 
 
 def _marked(value: str, current: str | None) -> str:
-    return f"[{value}]" if current is not None and value == current else value
+    return f"[{value}]" if value == current else value
 
 
 def _empty_word(current: str | None) -> str:

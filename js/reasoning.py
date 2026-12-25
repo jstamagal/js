@@ -35,15 +35,15 @@ EFFORT_LADDER: tuple[str, ...] = ("none", "minimal", "low", "medium", "high", "x
 _RANK: dict[str, int] = {name: i for i, name in enumerate(EFFORT_LADDER)}
 
 # Ordered most-specific-first so e.g. "kimi" wins before a looser match.
-_FAMILY_EFFORTS: tuple[tuple[tuple[str, ...], frozenset[str]], ...] = (
-    (("mimo",), frozenset({"low", "medium", "high"})),
-    (("kimi",), frozenset({"minimal", "low", "medium", "high"})),
-    (("glm",), frozenset({"none", "low", "medium", "high", "xhigh", "max"})),
-    (("deepseek",), frozenset({"low", "medium", "high", "xhigh", "max"})),
+_FAMILY_EFFORTS: dict[str, frozenset[str]] = {
+    "mimo": frozenset({"low", "medium", "high"}),
+    "kimi": frozenset({"minimal", "low", "medium", "high"}),
+    "glm": frozenset({"none", "low", "medium", "high", "xhigh", "max"}),
+    "deepseek": frozenset({"low", "medium", "high", "xhigh", "max"}),
     # MiniMax text-generation guide: MiniMax-M3.1-Flash takes low..max and
     # always thinks; "none" is a 400.
-    (("minimax-m3.1-flash",), frozenset({"low", "medium", "high", "xhigh", "max"})),
-)
+    "minimax-m3.1-flash": frozenset({"low", "medium", "high", "xhigh", "max"}),
+}
 
 
 # Model families whose endpoint rejects a replayed ``reasoning`` field on the
@@ -53,22 +53,15 @@ _FAMILY_EFFORTS: tuple[tuple[tuple[str, ...], frozenset[str]], ...] = (
 # DeepSeek uses its own provider (field ``reasoning_content``, required) and never
 # reaches this path. Keyed by model family, not provider, because one gateway
 # fronts both rejecting and accepting backends.
-_REPLAY_REJECTED: tuple[str, ...] = ("glm",)
-
-
 def rejects_reasoning_replay(model_name: str) -> bool:
     """True when replaying a ``reasoning`` field to this model 400s the request."""
-    name = model_name.lower()
-    return any(needle in name for needle in _REPLAY_REJECTED)
+    return "glm" in model_name.lower()
 
 
 def supported_efforts(model_name: str) -> frozenset[str] | None:
     """Effort stops a model serves, or ``None`` to leave the knob untouched."""
     name = model_name.lower()
-    for needles, allowed in _FAMILY_EFFORTS:
-        if any(needle in name for needle in needles):
-            return allowed
-    return None
+    return next((allowed for family, allowed in _FAMILY_EFFORTS.items() if family in name), None)
 
 
 def snap_effort(effort: str | None, allowed: frozenset[str] | None) -> str | None:
@@ -118,7 +111,7 @@ def translate_effort(effort: str, allowed: frozenset[str] | None) -> str:
 
 # claude-opus-5-6, claude-fable-5-2, claude-6, claude-sonnet-6.1-high: the
 # version after `claude-` and an optional family word.
-_CLAUDE_VERSION = re.compile(r"claude-(?:[a-z]+-)?(\d+)(?:[-.](\d{1,2}))?(?!\d)")
+_CLAUDE_VERSION = r"claude-(?:[a-z]+-)?(\d+)(?:[-.](\d{1,2}))?(?!\d)"
 _ADAPTIVE_4_6_EFFORTS = frozenset({"low", "medium", "high", "max"})
 _ADAPTIVE_EFFORTS = frozenset({"low", "medium", "high", "xhigh", "max"})
 # The efforts an Anthropic adaptive-thinking model takes, lowest first.
@@ -134,7 +127,7 @@ class AnthropicThinking:
 
 
 def _claude_version(name: str) -> tuple[int, int] | None:
-    match = _CLAUDE_VERSION.search(name)
+    match = re.search(_CLAUDE_VERSION, name)
     if match is None:
         return None
     return int(match.group(1)), int(match.group(2) or 0)

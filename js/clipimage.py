@@ -10,6 +10,7 @@ an `@path` image.
 from __future__ import annotations
 
 import asyncio
+import functools
 import os
 import shlex
 import shutil
@@ -106,16 +107,11 @@ def read_image(
 def key_bindings(get_settings: Callable[[], Mapping | None]) -> KeyBindingsBase:
     """Bindings for the paste key, read from `PASTE_IMAGE_KEY` on every key
     press so a `/set` takes effect at once. Unset binds nothing."""
-    cache: dict[object, KeyBindings | None] = {}
+    @functools.lru_cache(maxsize=1)
+    def bindings(key: object) -> KeyBindings | None:
+        return _bindings_for(key, get_settings) if setting_values.is_key_name(key) else None
 
-    def current() -> KeyBindings | None:
-        key = _settings.knob(get_settings(), "PASTE_IMAGE_KEY")
-        if key not in cache:
-            cache.clear()
-            cache[key] = _bindings_for(key, get_settings) if setting_values.is_key_name(key) else None
-        return cache[key]
-
-    return DynamicKeyBindings(current)
+    return DynamicKeyBindings(lambda: bindings(_settings.knob(get_settings(), "PASTE_IMAGE_KEY")))
 
 
 def _bindings_for(key: str, get_settings: Callable[[], Mapping | None]) -> KeyBindings:

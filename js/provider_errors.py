@@ -9,6 +9,7 @@ import ai
 import httpx2
 
 from . import messages as msgs, model_roles, routing
+from .text_bytes import elide
 
 if TYPE_CHECKING:
     from .retry import StreamLimits
@@ -24,9 +25,10 @@ class RequestTimeoutError(ai.ProviderTimeoutError):
 
     setting = ""
     text = ""
+    resend = True
 
-    def __init__(self, seconds: float, *, provider: str | None = None, retryable: bool) -> None:
-        super().__init__(self.text.format(seconds=seconds), provider=provider, is_retryable=retryable)
+    def __init__(self, seconds: float, *, provider: str | None = None) -> None:
+        super().__init__(self.text.format(seconds=seconds), provider=provider, is_retryable=self.resend)
         self.seconds = seconds
 
 
@@ -38,9 +40,6 @@ class StreamIdleError(RequestTimeoutError):
     setting = "STREAM_IDLE_TIMEOUT"
     text = msgs.STREAM_IDLE_NO_BYTES
 
-    def __init__(self, seconds: float, *, provider: str | None = None) -> None:
-        super().__init__(seconds, provider=provider, retryable=True)
-
 
 class FirstByteTimeoutError(RequestTimeoutError):
     """A model request went `seconds` from being sent without its first
@@ -48,9 +47,7 @@ class FirstByteTimeoutError(RequestTimeoutError):
 
     setting = "FIRST_BYTE_TIMEOUT"
     text = msgs.FIRST_BYTE_NONE
-
-    def __init__(self, seconds: float, *, provider: str | None = None) -> None:
-        super().__init__(seconds, provider=provider, retryable=False)
+    resend = False
 
 
 class ConnectTimeoutError(RequestTimeoutError):
@@ -60,29 +57,15 @@ class ConnectTimeoutError(RequestTimeoutError):
     setting = "CONNECT_TIMEOUT"
     text = msgs.CONNECT_TIMED_OUT
 
-    def __init__(self, seconds: float, *, provider: str | None = None) -> None:
-        super().__init__(seconds, provider=provider, retryable=True)
-
 
 # The SDK finish reason for a reply that hit its output-token cap: OpenAI chat
 # "length" and Anthropic "max_tokens" both arrive as this.
 OUTPUT_CAP_FINISH = "length"
 
 
-def _provider_label(provider_id: str | None, exc: BaseException | None = None) -> str:
-    provider = getattr(exc, "provider", None) if exc is not None else None
-    if isinstance(provider, str) and provider:
-        return provider
-    return provider_id or "default"
-
-
 def _detail(exc: BaseException) -> str:
     text = " ".join(str(exc).split())
-    if not text:
-        return exc.__class__.__name__
-    if len(text) > 220:
-        return text[:219].rstrip() + "…"
-    return text
+    return elide(text, 220) if text else exc.__class__.__name__
 
 
 def friendly_provider_error(
@@ -90,7 +73,7 @@ def friendly_provider_error(
     *,
     provider_id: str | None,
 ) -> FriendlyProviderError | None:
-    provider = _provider_label(provider_id, exc)
+    provider = getattr(exc, "provider", None) or provider_id or "default"
     detail = _detail(exc)
 
     if isinstance(exc, TypeError) and "Could not resolve authentication method" in str(exc):
@@ -147,19 +130,17 @@ def error_status(exc: BaseException) -> int | None:
     event in a stream that answered 200 (raised with that 200 or with no
     status), the status of the event's type."""
     status = getattr(getattr(exc, "http_context", None), "status_code", None)
-    if not isinstance(status, int):
-        status = None
-    if status is None or status < 400:
-        # The event names its failure by type (Anthropic) or by code (OpenAI
-        # and the proxies that relay an upstream rate limit mid-stream).
-        detail = _error_detail(exc)
-        for table, name in ((_ERROR_TYPE_STATUS, detail.get("type")),
-                            (_ERROR_CODE_STATUS, detail.get("code")),
-                            (_ERROR_CODE_STATUS, getattr(exc, "code", None))):
-            if isinstance(name, str) and name in table:
-                return table[name]
+    if isinstance(status, int) and status >= 400:
         return status
-    return status
+    # The event names its failure by type (Anthropic) or by code (OpenAI
+    # and the proxies that relay an upstream rate limit mid-stream).
+    detail = _error_detail(exc)
+    for table, name in ((_ERROR_TYPE_STATUS, detail.get("type")),
+                        (_ERROR_CODE_STATUS, detail.get("code")),
+                        (_ERROR_CODE_STATUS, getattr(exc, "code", None))):
+        if isinstance(name, str) and name in table:
+            return table[name]
+    return status if isinstance(status, int) else None
 
 
 def error_message(exc: BaseException) -> str:
@@ -216,15 +197,14 @@ def retryable(exc: BaseException) -> bool:
     return isinstance(exc, ai.ProviderConnectionError)
 
 
-def _connect_timeout(exc: BaseException) -> bool:
+def error_chain(exc: BaseException) -> list[BaseException]:
+    """``exc`` and the errors behind it, nearest first."""
+    chain: list[BaseException] = []
     current: BaseException | None = exc
-    seen: list[BaseException] = []
-    while current is not None and all(current is not e for e in seen):
-        if isinstance(current, httpx2.ConnectTimeout):
-            return True
-        seen.append(current)
+    while current is not None and all(current is not seen for seen in chain):
+        chain.append(current)
         current = current.__cause__ or current.__context__
-    return False
+    return chain
 
 
 _NO_MODEL = re.compile(r"unknown|not found|not exist|no such|not a valid|not supported", re.IGNORECASE)
@@ -249,7 +229,7 @@ def request_failure(exc: BaseException, *, provider: str | None, limits: StreamL
     error. When the provider has no such model and it was named by one word,
     which could be meant as a short name, ``added`` lists those, and so does
     the error's text: an agent that wrote the word reads only that."""
-    if limits.connect is not None and _connect_timeout(exc):
+    if limits.connect is not None and any(isinstance(err, httpx2.ConnectTimeout) for err in error_chain(exc)):
         return ConnectTimeoutError(limits.connect, provider=provider)
     if isinstance(exc, httpx2.TransportError):
         kind = ai.ProviderTimeoutError if isinstance(exc, httpx2.TimeoutException) else ai.ProviderConnectionError
@@ -319,14 +299,17 @@ _IMAGE_REJECTIONS = (
 )
 
 
+def _haystack(exc: BaseException) -> str:
+    """What ``exc`` and its body say, in lower case."""
+    return f"{exc} {getattr(exc, 'body', None) or ''}".lower()
+
+
 def is_image_rejection(exc: BaseException) -> bool:
     """Whether ``exc`` is the provider refusing a request because it carries an
     image the model route cannot take. Routers send the same refusal as an
     HTTP 400 or as an error inside the stream, so any provider error counts."""
-    if not isinstance(exc, ai.ProviderAPIError):
-        return False
-    haystack = " ".join(str(v) for v in (exc, getattr(exc, "body", None)) if v is not None).lower()
-    return any(needle in haystack for needle in _IMAGE_REJECTIONS)
+    haystack = _haystack(exc)
+    return isinstance(exc, ai.ProviderAPIError) and any(needle in haystack for needle in _IMAGE_REJECTIONS)
 
 
 def is_signed_reasoning_rejection(exc: BaseException) -> bool:
@@ -337,7 +320,7 @@ def is_signed_reasoning_rejection(exc: BaseException) -> bool:
         return False
     if getattr(exc, "code", None) == _ENCRYPTED_REASONING_CODE:
         return True
-    haystack = " ".join(str(v) for v in (exc, getattr(exc, "body", None)) if v is not None).lower()
+    haystack = _haystack(exc)
     if _ENCRYPTED_REASONING_CODE in haystack:
         return True
     if "encrypted content" in haystack and any(n in haystack for n in _ENCRYPTED_REASONING_REJECTIONS):
@@ -347,24 +330,20 @@ def is_signed_reasoning_rejection(exc: BaseException) -> bool:
 
 def is_anthropic_thinking_rejection(exc: BaseException) -> bool:
     """Whether Anthropic refused the thinking blocks of a replayed turn."""
-    if not isinstance(exc, ai.ProviderBadRequestError):
-        return False
-    haystack = f"{exc} {getattr(exc, 'body', '')}".lower()
-    return any(needle in haystack for needle in _SIGNED_REASONING_REJECTIONS)
+    haystack = _haystack(exc)
+    return isinstance(exc, ai.ProviderBadRequestError) and any(needle in haystack for needle in _SIGNED_REASONING_REJECTIONS)
 
 
 def is_signature_rejection(exc: BaseException) -> bool:
     """Whether Anthropic refused a thinking signature, which may belong to any
     earlier turn of the history."""
-    haystack = f"{exc} {getattr(exc, 'body', '')}".lower()
-    return (isinstance(exc, ai.ProviderBadRequestError)
-            and any(needle in haystack for needle in _SIGNATURE_REJECTIONS))
+    haystack = _haystack(exc)
+    return isinstance(exc, ai.ProviderBadRequestError) and any(needle in haystack for needle in _SIGNATURE_REJECTIONS)
 
 
 def is_modified_thinking_rejection(exc: BaseException) -> bool:
     """Whether Anthropic requires restoration of the latest assistant turn."""
-    haystack = f"{exc} {getattr(exc, 'body', '')}".lower()
-    return is_anthropic_thinking_rejection(exc) and _MODIFIED_THINKING_REJECTION in haystack
+    return is_anthropic_thinking_rejection(exc) and _MODIFIED_THINKING_REJECTION in _haystack(exc)
 
 
 def incomplete_reason_from_metadata(provider_metadata: Any) -> str | None:
@@ -389,10 +368,6 @@ def incomplete_reason_from_metadata(provider_metadata: Any) -> str | None:
         if metadata.get("incomplete") or metadata.get("status") == "incomplete" or reason is not None:
             return str(reason or "unknown")
     return None
-
-
-def incomplete_finish_reason(reason: str) -> str:
-    return f"incomplete:{reason}"
 
 
 _CONTEXT_OVERFLOW_NEEDLES = (

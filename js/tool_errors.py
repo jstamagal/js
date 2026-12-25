@@ -18,9 +18,6 @@ from .toolkit.core import Output, ToolResult
 _ERROR_QUOTED = re.compile(r"""'[^'\n]*'|"[^"\n]*"|`[^`\n]*`""")
 
 
-_ERROR_PATH = re.compile(r"\S*/\S*")
-
-
 _ERROR_NUMBER = re.compile(r"\d+")
 
 
@@ -35,15 +32,17 @@ def _ran_command(tool_name: str, text: str) -> bool:
 def _error_signature(result: str) -> str:
     """``result`` with quoted text, paths and numbers blanked and whitespace
     collapsed: two errors with one signature are the same error."""
-    text = _ERROR_QUOTED.sub("''", result)
-    text = _ERROR_PATH.sub("/", text)
-    text = _ERROR_NUMBER.sub("0", text)
-    return " ".join(text.split())
+    words = _ERROR_QUOTED.sub("''", result).split()
+    return _ERROR_NUMBER.sub("0", " ".join("/" if "/" in word else word for word in words))
+
+
+def _same_error(one: str, other: str) -> bool:
+    return one == other or _error_signature(one) == _error_signature(other)
 
 
 @dataclass
 class _ErrorStreak:
-    signature: str
+    error: str
     count: int = 1
     # The count when the model was told to change approach; None until then.
     steered_at: int | None = None
@@ -73,31 +72,22 @@ class ToolErrorTracker:
         MCP tool's failure). Returns ``result`` as it was."""
         if isinstance(result, _jail.Refusal):
             return result
+        error = None
         if isinstance(result, ToolResult):
             if result.is_error:
-                self._count(tool_name, "\n".join(str(block.get("text", "")) for block in result.blocks
-                                                 if block.get("type") == "text"))
-            else:
-                with self._lock:
-                    self.errors.pop(tool_name, None)
-            return result
-        if (not isinstance(result, str) or isinstance(result, Output) or not result.startswith("ERROR")
-                or _ran_command(tool_name, result)):
-            with self._lock:
-                self.errors.pop(tool_name, None)
-            return result
-        self._count(tool_name, result)
-        return result
-
-    def _count(self, tool_name: str, error: str) -> None:
-        """Count ``error`` against ``tool_name``'s streak."""
+                error = "\n".join(str(block.get("text", "")) for block in result.blocks if block.get("type") == "text")
+        elif (isinstance(result, str) and not isinstance(result, Output) and result.startswith("ERROR")
+                and not _ran_command(tool_name, result)):
+            error = result
         with self._lock:
-            signature = _error_signature(error)
             streak = self.errors.get(tool_name)
-            if streak is not None and streak.signature == signature:
+            if error is None:
+                self.errors.pop(tool_name, None)
+            elif streak is not None and _same_error(streak.error, error):
                 streak.count += 1
             else:
-                self.errors[tool_name] = _ErrorStreak(signature)
+                self.errors[tool_name] = _ErrorStreak(error)
+        return result
 
     def steer_due(self) -> list[tuple[str, int]]:
         """(tool, repeats) for each tool whose same error reached the limit

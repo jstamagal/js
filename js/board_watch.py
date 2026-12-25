@@ -55,7 +55,7 @@ from pathlib import Path
 from typing import Any
 
 from . import board, paths, session_store, swarm
-from .board_hook import OWN, WRITES
+from .board_hook import OWN, WRITES, shown
 
 # How often the logs are read, and how long a burst of changes is gathered
 # before it is posted (one line for a whole `sed -i *.yaml`).
@@ -83,7 +83,7 @@ _SYSTEM = ("/dev", "/proc", "/sys", "/run", "/tmp", "/var/tmp")
 @dataclass
 class _Watched:
     seat: swarm.Agent
-    own: list[Path]
+    own: list[str]
     # Where the folders it makes are kept for a later run of its chat; None for a chat not saved.
     kept: Path | None = None
     at: int = 0
@@ -91,6 +91,10 @@ class _Watched:
     pending: dict[tuple[str, str], str] = field(default_factory=dict)
     oldest: float = 0.0
     quiet_since: float = 0.0
+    log: str = field(init=False)
+
+    def __post_init__(self) -> None:
+        self.log = str(log_of(self.seat))
 
 
 _lock = threading.Lock()
@@ -102,27 +106,29 @@ def log_of(seat: swarm.Agent) -> Path:
     return seat.room.root / seat.name / WRITES
 
 
-def own_folders(context: Any) -> list[Path]:
+def own_folders(context: Any) -> list[str]:
     """A worker's own places from the start: its working directory unless
     that is the home directory or /, with the git repository or worktree that
     holds it; every js workspace (``home/`` of the js home); the trash; uv's
     tools and Pythons; and the folders earlier runs of its chat made or added
     (`kept_in`)."""
     own = []
-    home = paths.user_home().resolve()
-    cwd = Path(getattr(context, "cwd", "") or "/").resolve()
-    if cwd not in (Path("/"), home):
+    home = os.path.realpath(paths.user_home())
+    cwd = os.path.realpath(getattr(context, "cwd", "") or "/")
+    if cwd not in ("/", home):
         own.append(cwd)
         # The repository or worktree it works in: its build output and caches at the top are its own.
-        top = next((d for d in (cwd, *cwd.parents) if d in (Path("/"), home) or (d / ".git").exists()), None)
-        if top is not None and top not in (Path("/"), home, cwd):
+        top = cwd
+        while top not in ("/", home) and not os.path.exists(f"{top}/.git"):
+            top = os.path.dirname(top)
+        if top not in ("/", home):
             own.append(top)
-    share = Path(os.environ.get("XDG_DATA_HOME") or home / ".local" / "share")
-    own += [paths.work_dir().resolve(), share / "Trash", share / "uv"]
+    share = os.path.normpath(os.environ.get("XDG_DATA_HOME") or f"{home}/.local/share")
+    own += [os.path.realpath(paths.work_dir()), f"{share}/Trash", f"{share}/uv"]
     kept = kept_in(context)
     if kept is not None:
         with contextlib.suppress(OSError):
-            own.extend(Path(line) for line in kept.read_text(encoding="utf-8").splitlines() if line.startswith("/"))
+            own.extend(line for line in kept.read_text(encoding="utf-8").splitlines() if line.startswith("/"))
     return list(dict.fromkeys(own))
 
 
@@ -147,7 +153,7 @@ def kept_in(context: Any) -> Path | None:
     """The file in ``context``'s chat that keeps the folders its runs made
     or added; None for a run that saves no chat."""
     session = getattr(getattr(context, "config", None), "session_file", None)
-    if not session or Path(session) == Path(os.devnull):
+    if not session or str(session) == os.devnull:
         return None
     return session_store.chat_of(Path(session)) / paths.OWN_FOLDERS_FILE
 
@@ -163,9 +169,7 @@ def prepare() -> None:
 def watch(seat: swarm.Agent, context: Any) -> None:
     """Post the changes ``seat``'s programs and tools make outside its own folder."""
     global _reader
-    log = log_of(seat)
-    log.parent.mkdir(parents=True, exist_ok=True)
-    log.touch()
+    log_of(seat).touch()
     with _lock:
         _watched[id(seat)] = _Watched(seat, own_folders(context), kept_in(context))
         if _reader is None:
@@ -219,22 +223,15 @@ def _read_logs() -> None:
 
 def _take(watched: _Watched, now: float) -> bool:
     """Read what the log gained since the last look; True when it gained any."""
-    try:
-        with open(log_of(watched.seat), "rb") as f:
-            f.seek(watched.at)
-            chunk = f.read()
-    except OSError:
-        return False
-    end = chunk.rfind(b"\n") + 1
-    watched.at += end
-    for line in chunk[:end].decode("utf-8", "replace").splitlines():
-        op, _, path = line.partition("\t")
+    lines, watched.at = board.grown(watched.log, watched.at)
+    for line in lines.splitlines():
+        op, _, path = line.decode("utf-8", "replace").partition("\t")
         if path:
             if not watched.pending:
                 watched.oldest = now
             kind = op if op in (OWN, "mkdir") else "file"
             watched.pending[kind, os.path.normpath(path)] = op
-    return end > 0
+    return bool(lines)
 
 
 def _skipped(path: str, home: str, private: tuple[str, str]) -> bool:
@@ -248,10 +245,6 @@ def _skipped(path: str, home: str, private: tuple[str, str]) -> bool:
     return (parent or "/") == home and name.startswith(_NOISE)
 
 
-def _shown(path: str, home: str) -> str:
-    return "~" + path[len(home):] if path == home or path.startswith(home + "/") else path
-
-
 def post_changes(watched: _Watched) -> None:
     """Post what ``watched``'s log gathered: the changes outside its own
     places as one line handed to the agent it reports to, the changes in them
@@ -263,7 +256,7 @@ def post_changes(watched: _Watched) -> None:
     home = str(paths.user_home())
     js_home, work = str(paths.home()), str(paths.work_dir())
     private = (str(paths.var_dir()), str(paths.tmp_root()))
-    own = [str(p) for p in watched.own]
+    own = [str(folder) for folder in watched.own]
     # A git worktree or clone it added (`js.board_hook`) is its own from the start of the burst.
     added = [path for kind, path in batch
              if kind == OWN and not _within(path, own) and _may_own(path, js_home, work)]
@@ -283,7 +276,7 @@ def post_changes(watched: _Watched) -> None:
                 if not mine and _may_own(path, js_home, work):
                     gained.append(path)
                     mine = True
-                (mine_lines if mine else foreign_lines).append(f"made {_shown(path, home)}/")
+                (mine_lines if mine else foreign_lines).append(f"made {shown(path, home)}/")
             continue
         final.append((path, op))
     own.extend(gained)
@@ -297,14 +290,14 @@ def post_changes(watched: _Watched) -> None:
         except OSError:
             changed = exists = False
         if op == "remove" and not exists:
-            line = f"removed {_shown(path, home)}"
+            line = f"removed {shown(path, home)}"
         elif op == "write" and exists and changed:
-            line = f"wrote {_shown(path, home)}"
+            line = f"wrote {shown(path, home)}"
         else:
             continue
         (mine_lines if _within(path, own) else foreign_lines).append(line)
     # What it made or added is its own from now on, in this run and every later run of its chat.
-    watched.own.extend(map(Path, gained))
+    watched.own.extend(gained)
     if gained and watched.kept is not None and watched.kept.parent.is_dir():
         with contextlib.suppress(OSError), open(watched.kept, "a", encoding="utf-8") as f:
             f.writelines(f"{p}\n" for p in gained)

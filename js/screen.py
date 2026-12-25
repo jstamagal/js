@@ -11,13 +11,13 @@ import contextlib
 import functools
 import subprocess
 import sys
+import time
 from collections.abc import Awaitable, Callable, Coroutine
 from contextvars import ContextVar
 from dataclasses import dataclass
 
-from prompt_toolkit import renderer
 from prompt_toolkit.application import Application, get_app, run_in_terminal
-from prompt_toolkit.application.current import set_app
+from prompt_toolkit.application.current import create_app_session, set_app
 from prompt_toolkit.buffer import Buffer
 from prompt_toolkit.data_structures import Size
 from prompt_toolkit.document import Document
@@ -35,17 +35,17 @@ from prompt_toolkit.filters import (
 from prompt_toolkit.formatted_text import ANSI, to_formatted_text
 from prompt_toolkit.input.vt100_parser import Vt100Parser
 from prompt_toolkit.key_binding import KeyBindings, KeyBindingsBase, KeyPress, merge_key_bindings
+from prompt_toolkit.key_binding.key_processor import KeyProcessor
 from prompt_toolkit.key_binding.vi_state import InputMode
 from prompt_toolkit.layout import (
     ConditionalContainer,
     DynamicContainer,
     Float,
     FloatContainer,
-    HSplit,
     Layout,
     Window,
 )
-from prompt_toolkit.layout.controls import BufferControl, FormattedTextControl
+from prompt_toolkit.layout.controls import BufferControl
 from prompt_toolkit.layout.dimension import Dimension
 from prompt_toolkit.layout.menus import MultiColumnCompletionsMenu
 from prompt_toolkit.layout.mouse_handlers import MouseHandlers
@@ -58,6 +58,7 @@ from prompt_toolkit.widgets import SearchToolbar
 
 from . import (
     display,
+    frame as frames,
     fset,
     keys,
     media_preview,
@@ -69,29 +70,12 @@ from . import (
     text_layout,
 )
 
-# What prompt_toolkit writes for a frame, given it and the one before.
-_write_changes = renderer._output_screen_diff
-
-
-def _write_changed_rows(app, output, screen, cursor, color_depth, previous, *args, previous_width, size, **kwargs):
-    """`_write_changes`, which compares two frames cell by cell, with the rows
-    the two share taken out of both: a scrollback row laid out once is the
-    same object in every frame it stays in (`ScrollbackWindow`)."""
-    shared: dict = {}
-    if previous is not None and previous_width == size.columns:
-        rows, before = screen.data_buffer, previous.data_buffer
-        shared = {y: row for y, row in rows.items() if before.get(y) is row}
-        blank: dict = {y: rows.default_factory() for y in shared}
-        rows.update(blank)
-        before.update(blank)
-    result = _write_changes(app, output, screen, cursor, color_depth, previous, *args,
-                            previous_width=previous_width, size=size, **kwargs)
-    screen.data_buffer.update(shared)
-    return result
-
-
-renderer._output_screen_diff = _write_changed_rows
-
+# How long after a key SCREEN_REDRAWS_MAX holds no frame back, in seconds:
+# what a key does (a turn stopped, a tool ended) shows a few ms after it.
+KEY_CAUSES_S = 0.03
+# How long what the bars read stands while a turn prints, in seconds: longer
+# than from one tick to the next, which reads them then.
+BARS_OLD_S = 2 * status_bar.TICK_BUSY_S
 
 
 class _Drawn:
@@ -194,7 +178,7 @@ class View:
         self.height: int | None = None
         self.pane: Pane | None = None
         self.window = screen_scrollback.ScrollbackWindow(scrollback)
-        self.label_window: Window | None = None
+        self.label_row: frames.Text | None = None
 
     def rows(self) -> int | None:
         """The rows it filled at the last paint; None before its first."""
@@ -228,6 +212,8 @@ class Windows:
         # The window that was current before this one, for `back`.
         self.previous: int | None = None
         self.invalidate: Callable[[], None] = lambda: None
+        # Redraw for output in a window on screen.
+        self.grown: Callable[[], None] = lambda: self.invalidate()
         # Redraw if a line with a clock of its own would now read otherwise.
         self.refresh: Callable[[], None] = lambda: None
         # Says something in the row under the input line for EXIT_ARM_TIMEOUT.
@@ -268,7 +254,6 @@ class Windows:
     def attach(self, loop, app: Application) -> None:
         """The windows are on ``app``'s screen, which runs on ``loop``."""
         self._screen = loop, app
-        self.invalidate = app.invalidate
         for view in self._views.values():
             view.pane = Pane(loop, view.scrollback, app)
 
@@ -328,7 +313,7 @@ class Windows:
         if self._views.get(view.number) is not view:
             return
         if view.number in self.visible:
-            self.invalidate()
+            self.grown()
         elif not view.active:
             view.active = True
             self.invalidate()
@@ -544,10 +529,12 @@ class Windows:
     def _moved(self, view: View) -> None:
         """A key moved ``view``: lay it out there now, so that a key read
         before the next frame acts on what it shows. The frame draws the same
-        rows."""
+        rows, and what the bars say of the view, also when the input line
+        changes in the same frame."""
         if self.shown_lines(view) is not None:
             view.window.place()
             self._mark_fold(view)
+            self.invalidate()
 
     def scroll(self, rows: int) -> None:
         """Move the current window's view ``rows`` lines down (up when negative)."""
@@ -701,36 +688,38 @@ class Windows:
         if window.lines and not window.scrollback.following():
             window.shift(rows)
 
-    def container(self, watched: Callable[..., Callable]) -> DynamicContainer:
+    def container(self, watched: Callable[..., Callable], panels: Callable[[int], int]) -> DynamicContainer:
         """The scrollback region: the windows on screen stacked top to bottom,
         each over a line naming it when there is more than one, each view
         keeping its own window (and so its own scroll position). Only the
         windows drawn read rows of their scrollback. ``watched`` wraps the
-        text of a line whose clock runs by itself."""
+        text of a line whose clock runs by itself; ``panels`` is the rows the
+        panels around the region need of a screen so many rows tall."""
         def pane(view: View, *, split: bool = True) -> screen_scrollback.ScrollbackWindow:
             view.window.height = view.height if split else None
             return view.window
 
-        def label(view: View) -> Window:
-            if view.label_window is None:
-                text = watched(lambda: self.label(view), f"[{view.number}]")
-                view.label_window = Window(FormattedTextControl(lambda: ANSI(text())), height=1, style="class:status")
-            return view.label_window
+        def label(view: View) -> frames.Text:
+            if view.label_row is None:
+                view.label_row = frames.Text(watched(lambda: self.label(view), f"[{view.number}]", lambda: True),
+                                             "class:status")
+            return view.label_row
 
-        def current() -> HSplit | screen_scrollback.ScrollbackWindow:
+        def current() -> frames.Stack | screen_scrollback.ScrollbackWindow:
             views = [self._views[n] for n in self.visible]
             if len(views) == 1:
                 return pane(views[0], split=False)
             rows = get_app().output.get_size().rows
+            rows -= panels(rows)
             # Leave room for the input, status and an auxiliary line on short terminals.
             if rows < len(views) + 3:
                 return pane(self._views[self.current], split=False)
             if rows < 2 * len(views) + 3:
-                return HSplit([pane(view) for view in views])
+                return frames.Stack([pane(view) for view in views])
             parts = []
             for view in views:
                 parts += [pane(view), label(view)]
-            return HSplit(parts)
+            return frames.Stack(parts)
 
         return DynamicContainer(current)
 
@@ -794,6 +783,10 @@ class Handler:
     fn: Callable
     filter: FilterOrBool = True
     eager: FilterOrBool = False
+
+
+# An Alt key is read as Esc and its key together: Esc acts at once only when nothing came with it.
+_esc_alone = Condition(lambda: not get_app().key_processor.input_queue)
 
 
 def bind_actions(kb: KeyBindings, keymap: keys.Keymap, handlers: dict[str, Handler]) -> None:
@@ -983,12 +976,6 @@ def build_app(
         # A frame follows every key's handler: prompt_toolkit asks for it.
         return lambda event: act(*args)
 
-    def _window_command(line: str):
-        def handler(event) -> None:
-            on_line(line)
-            event.app.invalidate()
-        return handler
-
     def _window_goto(event) -> None:
         if input_buffer.text.strip():
             input_buffer.append_to_history()
@@ -1026,8 +1013,7 @@ def build_app(
         "cancel_turn": Handler(
             _cancel_turn,
             has_focus(input_buffer) & ~is_searching & ~vi_insert_mode & (Condition(turn_active) | ~vi_mode),
-            # An Alt key is read as Esc and its key together: Esc acts at once only when nothing came with it.
-            eager=Condition(lambda: not get_app().key_processor.input_queue),
+            eager=_esc_alone,
         ),
         "eof": Handler(_ctrl_d),
         "suspend": Handler(lambda event: event.app.suspend_to_background()),
@@ -1052,18 +1038,23 @@ def build_app(
         "window_active": Handler(_window_active),
         "window_up": Handler(_act(windows.up)),
         "window_goto": Handler(_window_goto),
-        "window_list": Handler(_window_command("/window")),
-        "window_keys": Handler(_window_command("/window keys")),
+        "window_list": Handler(_act(on_line, "/window")),
+        "window_keys": Handler(_act(on_line, "/window keys")),
         "window_hide": Handler(_act(windows.hide)),
         "window_kill": Handler(lambda event: windows.kill(windows.current)),
         # Without an agents pane the agents key does nothing.
         "agents": Handler(lambda event: None),
     }
     # What each text that changes by itself (a clock, a spinner, a setting)
-    # read when the last frame drew it.
-    drawn: dict[Callable[[], object], object] = {}
+    # read when the last frame drew it. A frame that only a key in the input
+    # line, `_refresh` or a running turn's output asked for reads none of them
+    # again (`_before_render`). With each text goes whether it says how a
+    # running turn goes (a spinner, a count), so that every tick reads it; the
+    # others are read once a second.
+    drawn: dict[tuple[Callable[[], object], Callable[[], bool]], object] = {}
 
-    def _watched(text: Callable[[], object], broken: object = " ") -> Callable[[], object]:
+    def _watched(text: Callable[[], object], broken: object = " ",
+                 turns: Callable[[], bool] = lambda: False) -> Callable[[], object]:
         def read() -> object:
             try:
                 return text()
@@ -1071,21 +1062,30 @@ def build_app(
                 return broken
 
         def draw() -> object:
-            drawn[read] = value = read()
-            return value
+            if (read, turns) not in drawn:
+                drawn[read, turns] = read()
+            return drawn[read, turns]
         return draw
 
     def _refresh() -> None:
-        """Ask for a frame when one of those texts reads otherwise now."""
-        if any(text() != value for text, value in list(drawn.items())):
-            windows.invalidate()
+        """Ask for a frame when one of those texts reads otherwise now. It
+        draws what was read here."""
+        at = frame["ticked_at"] = time.monotonic()
+        every = at - frame["read_at"] >= status_bar.TICK_IDLE_S
+        if every:
+            frame["read_at"] = at
+        now = {(text, turns): text() if every or turns() else was for (text, turns), was in drawn.items()}
+        if now != drawn:
+            drawn.update(now)
+            frame["read"] = True
+            app.invalidate()
 
     agents_pane = (_agents_pane(agents, input_buffer, handlers, panes, _watched, _watched(status_bar.pane_style))
                    if agents is not None else None)
     bind_actions(kb, keymap, handlers if handler_factory is None else handler_factory(handlers))
     scrollback.toggle_key = screen_scrollback.fold_key_name(keymap)
 
-    @_watched
+    @functools.partial(_watched, turns=lambda: True)
     def _status_text() -> str:
         columns = _screen_size().columns
         focused = next((pane for pane in panes if get_app().layout.has_focus(pane.window)), None)
@@ -1094,25 +1094,30 @@ def build_app(
             return text_layout.elide(focused.keys(columns), columns)
         return status(columns)
 
-    @_watched
+    @functools.partial(_watched, turns=lambda: frame["topbar_turns"])
     def _topbar_text() -> str:
         line = topbar(_screen_size().columns) if topbar is not None else None
         return line or " "
 
     # What the settings say of a frame: its style sheet, whether it has a top
-    # bar, the editing mode and the redraw cap.
-    frame: dict = {}
+    # bar and that says how a turn goes, the editing mode and the redraw cap.
+    frame: dict = {"read_at": 0.0, "ticked_at": 0.0}
 
     def _settings() -> dict:
         cap = float(fset.setting_value("SCREEN_REDRAWS_MAX") or 0)
         return {"sheet": status_bar.status_style_sheet(status_bar.status_style()),
                 "topbar": topbar is not None and status_bar.topbar_format() is not None,
+                "topbar_turns": bool(status_bar.codes(status_bar.topbar_format() or "") & status_bar.TURN_CODES),
                 "editing": EditingMode.VI if editing_mode() == "vi" else EditingMode.EMACS,
                 "interval": 1.0 / cap if cap > 0 else None}
 
     # Settings it cannot read leave the frame as it was.
     _frame_settings = _watched(_settings, {})
     frame.update(_frame_settings())
+
+    def _panel_rows(rows: int) -> int:
+        # The agents pane gives way down to its title and a row.
+        return (board.rows(rows) if board is not None else 0) + (2 if agents is not None and agents.shown else 0)
 
     def _input_height() -> Dimension:
         return Dimension(min=1, max=max(10, _screen_size().rows // 2))
@@ -1127,26 +1132,21 @@ def build_app(
 
     layout = Layout(
         FloatContainer(
-            HSplit([
-                ConditionalContainer(
-                    Window(FormattedTextControl(lambda: ANSI(_topbar_text())), height=1, style="class:status"),
-                    filter=Condition(lambda: frame["topbar"]),
-                ),
+            frames.Stack([
+                ConditionalContainer(frames.Text(_topbar_text, "class:status"), Condition(lambda: frame["topbar"])),
                 *([_board_panel(board, _watched, _watched(status_bar.board_style))] if board is not None else []),
-                windows.container(_watched),
+                windows.container(_watched, _panel_rows),
                 *([agents_pane] if agents_pane is not None else []),
-                Window(FormattedTextControl(lambda: ANSI(_status_text())), height=1, style="class:status"),
-                Window(BufferControl(buffer=input_buffer,
-                                     input_processors=[HighlightIncrementalSearchProcessor(), pastes.PartLabels()],
-                                     search_buffer_control=search_toolbar.control,
-                                     lexer=None),
-                       # A long line wraps; the box grows to half the screen before it scrolls.
-                       height=_input_height, dont_extend_height=True, wrap_lines=True,
-                       get_line_prefix=_before_input),
-                ConditionalContainer(
-                    Window(FormattedTextControl(lambda: ANSI(fset.tint("COLOR_WARN", hint.get("text", "")))), height=1),
-                    filter=Condition(lambda: bool(hint)),
-                ),
+                frames.Text(_status_text, "class:status"),
+                frames.Input(BufferControl(buffer=input_buffer,
+                                           input_processors=[HighlightIncrementalSearchProcessor(), pastes.PartLabels()],
+                                           search_buffer_control=search_toolbar.control,
+                                           lexer=None),
+                             # A long line wraps; the box grows to half the screen before it scrolls.
+                             height=_input_height, dont_extend_height=True, wrap_lines=True,
+                             get_line_prefix=_before_input),
+                ConditionalContainer(frames.Text(lambda: fset.tint("COLOR_WARN", hint.get("text", ""))),
+                                     Condition(lambda: bool(hint))),
                 ConditionalContainer(
                     Window(BufferControl(buffer=ex_buffer, input_processors=[pastes.PartLabels()]),
                            height=1, get_line_prefix=lambda *_: ":"),
@@ -1162,8 +1162,42 @@ def build_app(
     # Whether the frame being drawn starts from a clean screen.
     erased = [False]
 
+    def _ask() -> None:
+        frame["asked"] = True
+        app.invalidate()
+
+    def _grown() -> None:
+        """Ask for a frame of a window's new output. What it says of the turn
+        the bars say too, but a turn may print a hundred times a second: while
+        one runs they are read every TICK_BUSY_S (`status_bar.tick`), or here
+        when that sleeps still."""
+        running = turn_active()
+        if not running or not frame.get("running") or time.monotonic() - frame["ticked_at"] >= BARS_OLD_S:
+            frame["running"] = running
+            _ask()
+            return
+        frame["grown"] = True
+        app.invalidate()
+        if frame.get("later") is None:
+            frame["later"] = asyncio.get_running_loop().call_later(BARS_OLD_S, _later)
+
+    def _later() -> None:
+        frame["later"] = None
+        if app.is_running and time.monotonic() - frame["ticked_at"] >= BARS_OLD_S:
+            _refresh()
+
     def _before_render(app: Application) -> None:
-        drawn.clear()
+        erased[0] = app.renderer._last_screen is None
+        line = layout.current_window, input_buffer.document
+        focused, typed = frame.get("line", (None, None))
+        frame["line"] = line
+        read, grown = frame.pop("read", False), frame.pop("grown", False)
+        if (frame.pop("asked", False) or erased[0] or focused is not line[0]
+                or typed == line[1] and not read and not grown):
+            drawn.clear()
+            frame["read_at"] = frame["ticked_at"] = time.monotonic()
+        elif not read:
+            return
         frame.update(_frame_settings())
         app.editing_mode, app.min_redraw_interval = frame["editing"], frame["interval"]
         if board is not None:
@@ -1172,11 +1206,13 @@ def build_app(
             moved, frame["board_rows"] = rows - frame.get("board_rows", 0), rows
             if moved:
                 windows.keep_bottom(moved)
-        erased[0] = app.renderer._last_screen is None
 
     def _after_render(app: Application) -> None:
         # The mark follows what the frame showed; moving it redraws two
         # blocks and asks for the next frame.
+        if time.monotonic() - frame.get("key", 0.0) < KEY_CAUSES_S:
+            # The next frame may show what the key did: it is not held back either.
+            app._last_redraw_time = 0.0
         windows.mark_folds()
         windows.place_sixels(app, erased[0])
 
@@ -1197,7 +1233,22 @@ def build_app(
     )
     # Seconds a lone Esc byte waits to be the start of an arrow or Alt key.
     app.ttimeoutlen = 0.05
-    windows.invalidate, windows.refresh, windows.hint = app.invalidate, _refresh, _hint
+    # A frame is drawn when it is due, not once the loop has nothing else to do.
+    app.max_render_postpone_time = None
+    app.key_processor = KeyProcessor(frames.Bindings(app))
+
+    def _key_draws_now(_processor: object) -> None:
+        # SCREEN_REDRAWS_MAX paces text that arrives: a key does not wait for
+        # the frame that is held back, it gets its own.
+        frame["key"] = time.monotonic()
+        if app.min_redraw_interval and time.time() - app._last_redraw_time < app.min_redraw_interval:
+            app._last_redraw_time, app._invalidated = 0.0, False
+
+    app.key_processor.before_key_press += _key_draws_now
+    # The controls that ask for a frame are the same ones at every frame.
+    subscribe = app._update_invalidate_events
+    app._update_invalidate_events = lambda: None if app._invalidate_events else subscribe()
+    windows.invalidate, windows.grown, windows.refresh, windows.hint = _ask, _grown, _refresh, _hint
     windows.mouse = mouse.Mouse(app, windows, {pane.window: pane.wheel for pane in panes})
 
     def _to_terminal(text: str) -> None:
@@ -1267,17 +1318,13 @@ def _board_panel(board, watched: Callable[..., Callable], style: Callable[[], st
     ``style`` (COLOR_BOARD_TEXT on COLOR_BOARD_BACKGROUND), the full width,
     one row a subagent; hidden while it has none to show."""
 
-    def _rows() -> int:
-        return board.rows(_screen_size().rows)
-
-    @watched
-    def _text() -> str:
+    def _lines() -> list[str]:
         size = _screen_size()
-        return "\n".join(board.lines(size.columns, size.rows))
+        return board.lines(size.columns, size.rows)
 
-    panel = Window(FormattedTextControl(lambda: ANSI(_text())), height=lambda: Dimension.exact(max(1, _rows())),
-                   dont_extend_height=True, wrap_lines=False, style=style)
-    return ConditionalContainer(panel, filter=Condition(lambda: _rows() > 0))
+    lines = watched(_lines, [])
+    return ConditionalContainer(frames.Text(lambda: "\n".join(lines()), style, lambda: len(lines())),
+                                filter=Condition(lambda: bool(lines())))
 
 
 def _agents_pane(agents, input_buffer: Buffer, handlers: dict[str, Handler], panes: list[KeysPane],
@@ -1294,22 +1341,20 @@ def _agents_pane(agents, input_buffer: Buffer, handlers: dict[str, Handler], pan
         # line and a row of the window above it stay on screen.
         return max(3, rows - 4)
 
-    @watched
-    def _text():
+    def _lines() -> list[frames.Line]:
         size = _screen_size()
-        return agents.fragments(size.columns, max(3, size.rows // 2 - 1), _most(size.rows))
+        return frames.lines_of(agents.fragments(size.columns, max(3, size.rows // 2 - 1), _most(size.rows)))
 
-    def _title():
+    lines = watched(_lines, [])
+
+    def _title() -> str:
         # A rule across the pane's top naming it, as a window's label names
         # the window under it.
         lead = f"── {msgs.AGENTS_TITLE.words()} "
-        return [("bold", lead + "─" * max(0, _screen_size().columns - text_layout.cells(lead)))]
+        return lead + "─" * max(0, _screen_size().columns - text_layout.cells(lead))
 
     kb = KeyBindings()
-    control = FormattedTextControl(_text, focusable=True, key_bindings=kb, show_cursor=False)
-    pane = Window(control, height=lambda: Dimension(min=1, max=_most(_screen_size().rows)),
-                  dont_extend_height=True, wrap_lines=False)
-    title = Window(FormattedTextControl(_title), height=1)
+    pane = frames.Lines(lambda _columns, _rows: lines(), kb, lambda: _most(_screen_size().rows))
 
     def focus_pane() -> None:
         agents.shown = True
@@ -1353,7 +1398,7 @@ def _agents_pane(agents, input_buffer: Buffer, handlers: dict[str, Handler], pan
     for _label, bindings in table:
         for keys_of, act in bindings:
             for sequence in keys_of:
-                kb.add(*sequence, eager=sequence == ("escape",))(lambda event, act=act: _press(act))
+                kb.add(*sequence, eager=_esc_alone if sequence == ("escape",) else False)(lambda event, act=act: _press(act))
     panes.append(KeysPane(pane, lambda columns: pane_keys(msgs.AGENTS_PANE, table, columns), lambda: agents.shown,
                           agents.move))
 
@@ -1364,7 +1409,7 @@ def _agents_pane(agents, input_buffer: Buffer, handlers: dict[str, Handler], pan
             focus_input()
 
     handlers["agents"] = Handler(_toggle)
-    return ConditionalContainer(HSplit([title, pane], style=style), filter=Condition(lambda: agents.shown))
+    return ConditionalContainer(frames.Stack([frames.Text(_title, "bold"), pane], style=style), filter=Condition(lambda: agents.shown))
 
 
 def type_keys(app: Application, text: str) -> None:
@@ -1408,14 +1453,15 @@ def snapshot(app: Application) -> str:
     painted = Screen()
 
     async def paint() -> None:
-        with set_app(app):
+        # A session of its own: the one it would share is where the REPL's thread looks up which app a key is for.
+        with create_app_session(), set_app(app):
             app.layout.container.write_to_screen(
                 painted, MouseHandlers(), WritePosition(0, 0, size.columns, size.rows), "", False, None)
             painted.draw_all_floats()
         await asyncio.sleep(0)
 
     asyncio.run(paint())
-    style = merge_styles([default_ui_style(), app.style])
+    attrs_of = functools.cache(merge_styles([default_ui_style(), app.style]).get_attrs_for_style_str)
     escapes = _EscapeCodeCache(ColorDepth.DEPTH_24_BIT)
     rows: list[str] = []
     for y in range(size.rows):
@@ -1423,7 +1469,7 @@ def snapshot(app: Application) -> str:
         row, last, x = "", None, 0
         while x < size.columns:
             char = cells[x]
-            attrs = style.get_attrs_for_style_str(char.style)
+            attrs = attrs_of(char.style)
             if attrs != last:
                 row += fset.RESET + escapes[attrs]
                 last = attrs
@@ -1435,16 +1481,9 @@ def snapshot(app: Application) -> str:
     return "\n".join(rows) + "\n"
 
 
-class capture_stdio:
+@contextlib.contextmanager
+def capture_stdio(pane: Pane):
     """Route sys.stdout/sys.stderr into ``pane`` while the app runs."""
-
-    def __init__(self, pane: Pane) -> None:
-        self._proxy = _ScreenStdout(pane, sys.__stdout__)
-
-    def __enter__(self):
-        self._saved = (sys.stdout, sys.stderr)
-        sys.stdout = sys.stderr = self._proxy
-        return self
-
-    def __exit__(self, *exc) -> None:
-        sys.stdout, sys.stderr = self._saved
+    proxy = _ScreenStdout(pane, sys.__stdout__)
+    with contextlib.redirect_stdout(proxy), contextlib.redirect_stderr(proxy):
+        yield

@@ -26,12 +26,14 @@ from pathlib import Path
 
 import yaml
 
-from . import paths
+from . import jail, paths
 
 _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 _PLACEHOLDER = re.compile(
     r"\$\$|\$\{(\d+|ARGUMENTS|@):-([^}]*)\}|\$\{@:(\d+)(?::(\d+))?\}|\$(ARGUMENTS|@|\d+)"
 )
+_QUOTED = re.compile(r""""[^"]*"|'[^']*'""")
+_WORD = re.compile(rf"((?:{_QUOTED.pattern})*)(\S*)")
 _DESCRIPTION_CHARS = 60
 
 
@@ -66,7 +68,7 @@ def _split_frontmatter(text: str) -> tuple[dict, str]:
 
 def _load(path: Path) -> PromptCommand | None:
     try:
-        text = path.read_text(encoding="utf-8-sig")
+        text = jail.named(path).read_text(encoding="utf-8-sig")
     except (OSError, UnicodeError):
         return None
     meta, body = _split_frontmatter(text)
@@ -121,27 +123,8 @@ def split_args(text: str) -> list[str]:
     group, so an apostrophe inside a word ("don't") is an ordinary character.
     A quote with no closer is taken literally instead of swallowing the rest of
     the line."""
-    args: list[str] = []
-    i, n = 0, len(text)
-    while i < n:
-        if text[i].isspace():
-            i += 1
-            continue
-        word: list[str] = []
-        can_quote = True  # at word start, or right after a closed group
-        while i < n and not text[i].isspace():
-            char = text[i]
-            end = text.find(char, i + 1) if can_quote and char in ("'", '"') else -1
-            if end != -1:
-                word.append(text[i + 1:end])
-                i = end + 1
-                can_quote = True
-            else:
-                word.append(char)
-                i += 1
-                can_quote = False
-        args.append("".join(word))
-    return args
+    return [_QUOTED.sub(lambda quoted: quoted[0][1:-1], groups) + rest
+            for groups, rest in _WORD.findall(text) if groups or rest]
 
 
 def substitute(body: str, args: list[str], raw: str | None = None) -> str:

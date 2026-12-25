@@ -166,7 +166,7 @@ def is_name(text: str) -> bool:
 def known_provider(provider_id: str) -> providers.ProviderDef | None:
     """The provider js itself knows under ``provider_id``, or None: a saved
     login of your own is not one."""
-    wanted = _normalize_provider_id(provider_id)
+    wanted = providers.normalize_provider_id(provider_id)
     return next((provider for provider in providers.login_providers() if provider.id == wanted), None)
 
 
@@ -178,15 +178,12 @@ def keyless(provider: providers.ProviderDef) -> bool:
 def env_key(provider: providers.ProviderDef) -> tuple[str, str] | None:
     """The first of ``provider``'s key variables the environment sets, and
     its value."""
-    for name in provider.api_key_env:
-        if os.environ.get(name):
-            return name, os.environ[name]
-    return None
+    return next(((name, os.environ[name]) for name in provider.api_key_env if os.environ.get(name)), None)
 
 
 def get_login(provider_id: str) -> Login | None:
     """The stored login for ``provider_id``, or None."""
-    return _current_store().logins.get(_normalize_provider_id(provider_id))
+    return _current_store().logins.get(providers.normalize_provider_id(provider_id))
 
 
 @dataclass
@@ -338,7 +335,7 @@ def _parse_store(ident: tuple, data: dict[str, Any]) -> _Store:
             unusable[provider_id] = raw
             output.notice(msgs.ENV_SETTING_IGNORED, name=f"logins.toml [{provider_id}]", error=exc)
             continue
-        key = _normalize_provider_id(provider_id)
+        key = providers.normalize_provider_id(provider_id) or provider_id
         logins[key], tables[key] = login, raw
     return _Store(ident, logins, unusable | tables)
 
@@ -462,7 +459,7 @@ def save_login(login: Login) -> None:
 
 def _save_into(store: _Store, login: Login) -> None:
     """Write ``store`` back with ``login`` in it, under the caller's store lock."""
-    login = replace(login, provider_id=_normalize_provider_id(login.provider_id))
+    login = replace(login, provider_id=providers.normalize_provider_id(login.provider_id))
     previous = store.logins.get(login.provider_id)
     if previous is not None:
         login = replace(
@@ -477,7 +474,7 @@ def _save_into(store: _Store, login: Login) -> None:
 CLIPROXYAPI_ROOT_MESSAGE = "CLI Proxy API Server"
 
 
-def cliproxyapi_problem(base_url: str | None, timeout: float = 10) -> str:
+def cliproxyapi_problem(base_url: str | None) -> str:
     """"" when ``base_url`` (server root, or its /v1) is a CLIProxyAPI server,
     by what its root GET / answers; else one line saying it is not and why."""
     import urllib.request
@@ -486,7 +483,7 @@ def cliproxyapi_problem(base_url: str | None, timeout: float = 10) -> str:
     if not root:
         return "the login has no base URL, so it is not a CLIProxyAPI endpoint"
     try:
-        with urllib.request.urlopen(root + "/", timeout=timeout) as resp:
+        with urllib.request.urlopen(root + "/", timeout=10) as resp:
             answer = json.loads(resp.read())
     except Exception as exc:  # noqa: BLE001 - whatever failed, it was not shown to be CLIProxyAPI
         return f"{root} is not a CLIProxyAPI endpoint (GET / failed: {type(exc).__name__}: {exc})"
@@ -505,7 +502,7 @@ def update_login(provider_id: str, update: Callable[[Login], Login]) -> Login | 
     """Apply a config edit to the current login under the store lock."""
     with hold_login_lock():
         store = _read_store(strict=True)
-        current = store.logins.get(_normalize_provider_id(provider_id))
+        current = store.logins.get(providers.normalize_provider_id(provider_id))
         if current is None:
             return None
         updated = update(current)
@@ -513,17 +510,13 @@ def update_login(provider_id: str, update: Callable[[Login], Login]) -> Login | 
         return updated
 
 
-def _normalize_provider_id(provider_id: str) -> str:
-    return providers.normalize_provider_id(provider_id) or provider_id
-
-
 def rename_login(provider_id: str, new_provider_id: str) -> bool:
     """Move a saved login and its cache under the store lock, refusing collisions."""
-    provider_id = _normalize_provider_id(provider_id)
+    provider_id = providers.normalize_provider_id(provider_id)
     new_provider_id = new_provider_id.strip()
     if not is_name(new_provider_id):
         raise ValueError("Provider names must use letters, digits, '.', '_' or '-'.")
-    new_provider_id = _normalize_provider_id(new_provider_id)
+    new_provider_id = providers.normalize_provider_id(new_provider_id)
     with hold_login_lock():
         store = _read_store(strict=True)
         login = store.logins.get(provider_id)
@@ -537,7 +530,7 @@ def rename_login(provider_id: str, new_provider_id: str) -> bool:
         occupied = {*store.tables, *cache, *(p.id for p in providers.login_providers())}
         if any(name.casefold() == new_provider_id.casefold() for name in occupied):
             raise ValueError(f"Provider name {new_provider_id!r} is already in use.")
-        provider = next((p for p in providers.login_providers() if p.id == provider_id), None)
+        provider = known_provider(provider_id)
         renamed = replace(login, provider_id=new_provider_id,
                           sdk_provider_id=login.sdk_provider_id or (provider.effective_sdk_provider_id if provider else None),
                           shape_provider_id=login.shape_provider_id or (provider.id if provider else None),
@@ -563,7 +556,7 @@ def remove_login(provider_id: str) -> bool:
     Raises LoginsCorruptError instead of proceeding if the existing file
     fails to parse.
     """
-    provider_id = _normalize_provider_id(provider_id)
+    provider_id = providers.normalize_provider_id(provider_id)
     with hold_login_lock():
         store = _read_store(strict=True)
         existed = provider_id in store.logins
@@ -579,25 +572,18 @@ def remove_login(provider_id: str) -> bool:
 def _coerce_metadata(raw: Any) -> ModelCacheMetadata | None:
     if not isinstance(raw, dict):
         return None
-    metadata = ModelCacheMetadata(
-        context_window=served_limits.positive_int(raw.get("context_window")),
-        max_output_tokens=served_limits.positive_int(raw.get("max_output_tokens")),
-        max_input_tokens=served_limits.positive_int(raw.get("max_input_tokens")),
-        training_context_window=served_limits.positive_int(raw.get("training_context_window")),
-    )
-    return metadata if any(asdict(metadata).values()) else None
+    metadata = ModelCacheMetadata(*(served_limits.positive_int(raw.get(each.name)) for each in fields(ModelCacheMetadata)))
+    return metadata if metadata != ModelCacheMetadata() else None
 
 
-def _metadata_from_model_payload(entry: Any) -> ModelCacheMetadata | None:
-    if not isinstance(entry, dict):
-        return None
+def _metadata_from_model_payload(entry: dict) -> ModelCacheMetadata | None:
     metadata = ModelCacheMetadata(
         context_window=served_limits.find_positive_int(entry, served_limits.SERVED_CONTEXT_KEYS),
         max_output_tokens=served_limits.find_positive_int(entry, _MAX_OUTPUT_KEYS),
         max_input_tokens=served_limits.find_positive_int(entry, _MAX_INPUT_KEYS),
         training_context_window=served_limits.find_positive_int(entry, _TRAINING_CONTEXT_KEYS),
     )
-    return metadata if any(asdict(metadata).values()) else None
+    return metadata if metadata != ModelCacheMetadata() else None
 
 
 def metadata_from_openai_models_payload(payload: Any) -> dict[str, ModelCacheMetadata]:
@@ -623,23 +609,14 @@ def _coerce_model_cache_records(data: Any) -> dict[str, dict[str, Any]]:
     records: dict[str, dict[str, Any]] = {}
     for provider_id, raw in data.items():
         if isinstance(raw, list):
-            models = [str(m) for m in raw]
-            metadata: dict[str, ModelCacheMetadata] = {}
-        elif isinstance(raw, dict):
-            models_raw = raw.get("models")
-            if not isinstance(models_raw, list):
-                continue
-            models = [str(m) for m in models_raw]
-            metadata = {}
-            metadata_raw = raw.get("metadata")
-            if isinstance(metadata_raw, dict):
-                for model_id, item in metadata_raw.items():
-                    parsed = _coerce_metadata(item)
-                    if parsed is not None:
-                        metadata[str(model_id)] = parsed
-        else:
+            raw = {"models": raw}
+        if not isinstance(raw, dict) or not isinstance(raw.get("models"), list):
             continue
-        records[str(provider_id)] = {"models": models, "metadata": metadata}
+        known = raw.get("metadata")
+        parsed = {str(model_id): _coerce_metadata(item)
+                  for model_id, item in (known if isinstance(known, dict) else {}).items()}
+        records[str(provider_id)] = {"models": [str(model) for model in raw["models"]],
+                                     "metadata": {key: item for key, item in parsed.items() if item is not None}}
     return records
 
 
@@ -775,17 +752,6 @@ async def fetch_models_with_metadata(login: Login) -> tuple[list[str], dict[str,
     return model_ids, metadata
 
 
-async def fetch_models(login: Login) -> list[str]:
-    """Fetch model ids from a provider; raises on failure."""
-    models, _metadata = await fetch_models_with_metadata(login)
-    return models
-
-
-def test_login(login: Login) -> list[str]:
-    """Validate a login by fetching its model list. Returns models or raises."""
-    return asyncio.run(fetch_models(login))
-
-
 def test_login_with_metadata(login: Login) -> tuple[list[str], dict[str, ModelCacheMetadata]]:
     """Validate a login and return fetched models plus best-effort metadata."""
     return asyncio.run(fetch_models_with_metadata(login))
@@ -810,7 +776,7 @@ def login_path() -> Path:
 
 
 def login_for_provider(provider_id: str | None, base_url: str | None, api_key: str | None) -> Login:
-    canonical_id = providers.normalize_provider_id(provider_id) or provider_id
+    canonical_id = providers.normalize_provider_id(provider_id)
     if not canonical_id:
         raise ValueError(msgs.NO_PROVIDER_SET.said())
     saved = load_logins().get(canonical_id)
@@ -829,4 +795,4 @@ def login_for_provider(provider_id: str | None, base_url: str | None, api_key: s
 
 
 def models_for_provider(provider_id: str | None, base_url: str | None, api_key: str | None) -> list[str]:
-    return test_login(login_for_provider(provider_id, base_url, api_key))
+    return test_login_with_metadata(login_for_provider(provider_id, base_url, api_key))[0]

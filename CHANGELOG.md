@@ -6,6 +6,50 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- **A command in the jail cannot reach out of it through the next one.** Under `js -C`, a command could change the folder js keeps for the jail so that the command after it could read and write anywhere you can. Update js wherever you use `-C`.
+
+- **js takes far less of the processor.** Measured in instructions, the REPL costs 70% less, building a prompt 60% less, subagents 52%, tools 47% and shell commands 39%. A js at rest takes a third of what it did, and in a very long chat the first message goes out after 0.2 seconds instead of 2.
+
+- **The window stays alive while an `on` handler's command runs.** A hook of two seconds froze typing for two seconds; keys show at once now, and Esc stops the command.
+
+- **A big paste and Tab in a big folder no longer hang the input line.** 10 MB took 23 seconds to paste, now under one; Tab in a folder of 300 files on a slow disk took 12, now a blink.
+
+- **A usage error exits 2 under `--json` too.** With `-u`, a wrong `--extra` gave 1 there, and 2 without `--json`.
+
+- **`js auth login` opens although a role names a provider that cannot be.** An entry such as `bad!/x` in `MODEL_ROLES` or `MODEL` ended it in a traceback; the screen now says which role is wrong and why.
+
+- **A `kill` (SIGTERM) stops what js started.** The REPL died at once and left the commands of `/exec` and of tools running; it now ends as `/quit` does, with status 143. `js --loop` left its run behind, also when its terminal closed; it ends it now, with 130 as `js -p`. A js that is stuck is killed after 10 seconds.
+
+- **`js auth login` saves no model whose provider name cannot be.** One such as `bad!/x`, typed in the model picker, was written to the settings file, and neither the screen nor a run started after that.
+
+- **`js auth login`: the Roles tab survives a reset of all roles.** With the fallbacks of one open, `^R` on the setting left its list open over nothing, and going back there blanked the screen.
+
+- **A query in a base URL stays at the end of what js asks the server.** The model list and the context window and vision probes put their path after it, so a server behind `?key=...` told js nothing.
+
+- **A failure over ACP and in `--json-stream` is told whole.** Of an error with several lines, such as a broken `agent.yaml`, only the last one arrived, which was a lone `^`.
+
+- **`/agent prompt` prints the prompt of the window it is typed in.** In a subagent's window it printed the main agent's; in a window with no chat yet it says so.
+
+- **Alt with a scroll key scrolls while the agents pane has the focus.** It acted as Esc and left the pane.
+
+- **The kernel namespace stays current when an annotation names nothing.** From Python 3.14 on, one `def f(x: Foo)` with no `Foo` kept every later definition out of what the model is told.
+
+- **A run that ends no longer announces retries that never come.** Workers still waiting on their model were told "Retry 1/3 ... Connection error" on the way out, though nothing had failed.
+
+- **A SIGINT sent to `jswarm` alone ends the run.** It stopped only on a ^C typed in its terminal, which reaches its runner too; after `kill -INT` the agents worked on.
+
+- **`js -p` stops what it started when its terminal closes.** Its commands ran on and its room on the board stayed; it ends as on ^C now, chat saved. `nohup js -p` runs on.
+
+- **What `/exec` started ends with js.** It went on after the terminal had closed or its window was killed, and `/quit` waited for it, up to `EXEC_TIMEOUT`. A terminal that closes now ends the REPL as `/quit` does, so a running tool's command stops too. At its timeout a command is killed with what moved to a process group of its own (`timeout`).
+
+- **Tab after `/agent ` and `/model ` offers names.** The agents of this directory, and provider/model from the model lists your logins have; `js -a` and `js -m` completed them in the shell already.
+
+- **The input line stays when many windows share the screen.** With the board panel or the agents pane showing, enough `/window new` left no room for the input line and the status bar, and both disappeared.
+
+- **No key is lost while `/demo` draws.** One typed then could land in one of the demo's sample screens instead of the input line.
+
+- **JS Mark has a baseline for each CPU, and `just jsmark` runs on the freer of your machines.** 100 is js at 0d9fbf24 on the CPU the run is on. A run says how much of the machine other programs took and is marked noisy over 10%; a run of every mark adds its line to `bench/jsmark/scores.md`. The other machines go in `~/.config/jsmark/machines.toml`. `--record-reference` is now `--record-baseline`, and `--save-baseline` and `--baseline` are `--save` and `--compare`. `--counts FILE` writes the instructions each case took, which other programs hardly change, and `bench/jsmark/counts.py A B` compares two such files.
+
 - **`/agent NAME` changes the agent in the middle of a chat.** The conversation goes on in its window with NAME's system prompt, tools, settings and subagents, in window 1 and in a subagent's window. It used to start a new one and move the old one to another slot. A model you chose with `-m` or `/model` stays; otherwise an agent with a model of its own brings it. An agent with benchmark files still gets a window of its own.
 
 - **A saved chat knows its agent.** `js --session NAME` opens it with the agent it had last, not with the default one. `js --agent OTHER --session NAME` hands it to OTHER for good, with OTHER's system prompt; it sent the old agent's prompt with the new one's tools. `js --agent NAME --last` opens the last chat that is NAME's now. A chat whose agent is gone opens on the default agent, and a line names the missing one.

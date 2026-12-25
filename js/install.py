@@ -135,10 +135,6 @@ def _asker(read: Callable[[str], str]) -> Ask:
     return ask
 
 
-def _add_provider() -> None:
-    auth_cli.open_screen()
-
-
 def main(argv: list[str] | None = None, environ: MutableMapping[str, str] | None = None) -> int:
     env = os.environ if environ is None else environ
     paths.ensure_home()
@@ -161,7 +157,7 @@ def main(argv: list[str] | None = None, environ: MutableMapping[str, str] | None
         ask_keys(env, env_file, _asker(getpass if paranoid.masks(paranoid.mode()) else input))
     except Cancelled:
         return 130
-    ask_model(env, _asker(input), add_provider=_add_provider)
+    ask_model(env, _asker(input), add_provider=auth_cli.open_screen)
     return 0
 
 

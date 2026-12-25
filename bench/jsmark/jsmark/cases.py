@@ -5,7 +5,8 @@ and returns how long it took (ms, or a list of times when one sample times
 several things, as each worker one start began) and why its result was
 wrong ("" when right). ``prepare()`` runs before every sample and is not timed. Each case is
 sampled once untimed first, then until it has ``SAMPLES_MIN`` samples and
-either ``SAMPLES_MAX`` or ``CASE_BUDGET_MS`` of sampling.
+either ``SAMPLES_MAX`` or ``CASE_BUDGET_MS`` of sampling; a slow one stops
+at ``CASE_LONG_MS``.
 """
 
 from __future__ import annotations
@@ -15,9 +16,13 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from . import counters, score
+
 SAMPLES_MIN = 5
 SAMPLES_MAX = 30
 CASE_BUDGET_MS = 60.0
+CASE_LONG_MS = 1500.0
+COUNTED_SAMPLES = 2          # a case's samples in a run that counts instructions (`run.py --counts`)
 
 
 @dataclass
@@ -43,8 +48,10 @@ def slug(text: str) -> str:
     return out.strip("-")
 
 
-def measure(case: Case) -> tuple[list[float], str]:
-    """The case's timed samples and the first wrong result seen."""
+def measure(case: Case, counter: counters.Counter | None = None) -> tuple[list[float], str, list[dict]]:
+    """The case's timed samples, the first wrong result seen and, with a
+    ``counter``, what each sample cost."""
+    counts: list[dict] = []
     samples: list[float] = []
     wrong = ""
     if case.warm:
@@ -52,19 +59,25 @@ def measure(case: Case) -> tuple[list[float], str]:
             case.prepare()
         _ms, wrong = case.sample()
         if wrong:
-            return [], wrong
+            return [], wrong, []
     spent = 0.0
-    while len(samples) < case.samples_min or (len(samples) < case.samples_max and spent < CASE_BUDGET_MS):
+    while len(counts) < COUNTED_SAMPLES if counter else (
+            len(samples) < case.samples_min and spent < CASE_LONG_MS) or (
+            len(samples) < case.samples_max and spent < CASE_BUDGET_MS):
         if case.prepare:
             case.prepare()
+        since = counter.read() if counter else None
         started = time.perf_counter()
         ms, wrong = case.sample()
         spent += (time.perf_counter() - started) * 1000
         if wrong:
-            return samples, wrong
+            return samples, wrong, counts
         # a sample may time several things at once (each worker a start began)
-        samples.extend(ms if isinstance(ms, list) else [ms])
-    return samples, ""
+        times = ms if isinstance(ms, list) else [ms]
+        if counter:
+            counts.append(counters.row(case.id, score.case_time(times), since, counter.read()))
+        samples.extend(times)
+    return samples, "", counts
 
 
 def matches(test_or_case: str, patterns: list[str]) -> bool:

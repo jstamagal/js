@@ -63,7 +63,9 @@ def bundled_db_path() -> Path:
 
 def _connect(path: Path) -> contextlib.closing[sqlite3.Connection]:
     """``path`` opened read-only, so a database that is gone is not created."""
-    return contextlib.closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True))
+    # The three characters SQLite reads in a file URI; `Path.as_uri` loads urllib's web client.
+    name = os.fsencode(path.resolve()).replace(b"%", b"%25").replace(b"?", b"%3f").replace(b"#", b"%23")
+    return contextlib.closing(sqlite3.connect(b"file://" + name + b"?mode=ro", uri=True))
 
 
 def _has_release_dates(connection: sqlite3.Connection) -> bool:
@@ -213,11 +215,11 @@ def _claim_path() -> Path:
     return paths.model_catalog_dir() / "refresh.claim"
 
 
-def refresh_in_background(age_max: float) -> bool:
-    """Start `python -m js.model_catalog` detached from this process, unless
-    one was started in the last REFRESH_CLAIM_S. It outlives a short run, and
-    says nothing. True when it started one."""
-    claim = _claim_path()
+def refresh_in_background(age_max: float, module: str = "js.model_catalog", claim: Path | None = None) -> bool:
+    """Start `python -m MODULE AGE_MAX` detached from this process, unless one
+    was started in the last REFRESH_CLAIM_S, which the file ``claim`` says. It
+    outlives a short run, and says nothing. True when it started one."""
+    claim = claim or _claim_path()
     try:
         claim.parent.mkdir(parents=True, exist_ok=True)
         # Launchers arbitrate on the directory. The worker can acquire its
@@ -226,15 +228,15 @@ def refresh_in_background(age_max: float) -> bool:
             if claim.exists() and time.time() - claim.stat().st_mtime < REFRESH_CLAIM_S:
                 return False
             claim.touch()
-            _start_refresher(age_max)
+            _start_refresher(module, age_max)
     except OSError:
         return False
     return True
 
 
-def _start_refresher(age_max: float) -> None:
+def _start_refresher(module: str, age_max: float) -> None:
     subprocess.Popen(
-        [sys.executable, "-P", "-m", "js.model_catalog", str(age_max)],
+        [sys.executable, "-P", "-m", module, str(age_max)],
         env={**os.environ, "JS_HOME": str(paths.home())}, cwd=str(paths.home()),
         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         start_new_session=True)

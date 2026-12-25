@@ -20,6 +20,7 @@ from js import (
     capped_process,
     context_budget,
     fset,
+    pieces,
     screen,
     setcmd,
     skills,
@@ -37,11 +38,58 @@ def test_the_lexer_for_a_path_is_the_one_pygments_guesses(path, body):
     assert tool_display._path_lexer({"file_path": path}, body) == Syntax.guess_lexer(path, body)
 
 
-def test_the_lexers_that_share_file_names_are_in_the_modules_named_for_it():
+def test_coloured_source_has_the_tokens_pygments_gives_it(tmp_path):
+    # In a process of its own: a lexer made before `js.code_colours` is loaded, and one after, as either can come first.
+    code = "\n".join(("import re  # x", "def f(a: int = 0x1F) -> str:", "    return f'{a!r:>4} é' + \"\\n\"", "/* c */ if [ $x -eq 1 ]; then",
+                      "<b class='k'>t &amp; u</b> <script>var a = /r+/g;</script>", "key: [1, 2.5e3, true]", "# head", "```py", "x = 1", "```", "\"open"))
+    script = f"""
+from pygments.lexer import RegexLexer
+from pygments.lexers import get_lexer_by_name
+names = ["python", "bash", "javascript", "html", "yaml", "c", "markdown", "rust", "css", "c#"]
+early = [get_lexer_by_name(name) for name in names]
+stock = RegexLexer.get_tokens_unprocessed
+want = [list(lexer.get_tokens({code!r})) for lexer in early]
+from js import code_colours
+def anew(kind):
+    if "_tokens" in vars(kind):
+        del kind._tokens
+    return kind()
+for made in (early, [anew(type(lexer)) for lexer in early]):
+    for name, lexer, tokens in zip(names, made, want):
+        assert list(lexer.get_tokens({code!r})) == tokens, name
+assert RegexLexer.get_tokens_unprocessed is not stock
+"""
+    done = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=60, cwd=tmp_path)
+    assert done.returncode == 0, done.stderr
+
+
+def test_a_mail_is_coloured_the_same_whatever_was_coloured_before_it():
+    from js.code_colours import coloured
+
+    mail = 'Subject: hi\n\n{"a": true}\n--XX\n\nplain <b>body</b>\n--XX--\n'
+    first = coloured(mail, "email", "monokai")
+    coloured('Content-Type: multipart/mixed; boundary="XX"\n\n--XX\nContent-Type: text/html\n\n<b>x</b>\n--XX--\n', "email", "monokai")
+    coloured('Content-Type: application/json\n\n{"a": true}\n', "email", "monokai")
+    assert coloured(mail, "email", "monokai") == first
+
+
+def test_the_names_lexers_share_are_the_ones_pygments_gives_them():
     from pygments.lexers import LEXERS, find_lexer_class
 
-    assert tool_display.SHARING_LEXER_MODULES == {
-        module for module, title, *_ in LEXERS.values() if find_lexer_class(title).alias_filenames}
+    shared: dict[str, set[str]] = {}
+    for module, title, *_ in LEXERS.values():
+        if names := find_lexer_class(title).alias_filenames:
+            shared.setdefault(module, set()).update(names)
+    assert {module: set(names) for module, names in tool_display.SHARED_NAMES.items()} == shared
+
+
+@pytest.mark.parametrize("texts", [("a\t", "\tbc\t\td", "e\t"), ("12345678\t", "x"), ("漢\t", "é\t漢字\t", "z\t")])
+def test_a_tab_stops_at_the_column_its_whole_line_gives_it(texts):
+    line = "".join(texts)
+    want = ""
+    for char in line:
+        want += " " * (text_layout.TAB - sum(map(get_cwidth, want)) % text_layout.TAB) if char == "\t" else char
+    assert fset.to_plain(pieces.expanded([("", text) for text in texts])) == want
 
 
 def test_several_colours_from_one_read_are_each_colour_looked_up_alone():

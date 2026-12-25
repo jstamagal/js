@@ -93,8 +93,8 @@ file's hash must still match the one the read saw. With `WRITE_REQUIRE_OVERWRITE
 set `overwrite=true`.
 
 A write that fails, before or after its arguments parse, keeps content of at
-least `HELD_WRITE_MIN` bytes in `~/.js/tmp/held` (the jail's `~/.js/tmp` under
-`-C`, mode 0600) and its ERROR names a held id, the call that finishes the
+least `HELD_WRITE_MIN` bytes in `~/.js/tmp/held` (the jail's private directory,
+read-only to its commands, under `-C`; mode 0600) and its ERROR names a held id, the call that finishes the
 write, and where the model is: agent, model, cwd, jail root and writable paths,
 and whether the target exists and was read. A jail refusal also names a path
 under the cwd. For an unread existing file, the recovery hint asks for a read
@@ -268,7 +268,10 @@ sockets (`jail.DAEMON_SOCKETS`: docker, containerd, podman, libvirt, incus,
 lxd), to unix sockets inside a `JAIL_BIND` or `/jail add` path, or to abstract
 unix sockets (X11), made outside the jail. `kernel` and
 `terminal_session` run in the same jail. The file tools
-refuse paths outside DIR and the bound paths with one `ERROR` line.
+refuse paths outside DIR and the bound paths with one `ERROR` line, `fs_search`'s
+ripgrep runs in the jail, and `fetch` saves without aria2c. A skill, command, agent,
+`AGENTS.md`, `.env`, attachment or saved tool that is a link from DIR to a place
+the jail does not show is not read; `JAIL_BIND` that place to have it.
 
 ### `fetch`
 
@@ -547,9 +550,11 @@ Parameters:
   they start; only on the main agent's tool, and absent when
   `SUBAGENT_MODEL_LOCK` is on
 - `background`: return a handle at once while the workers keep running
-- `action`: `run` (default), `poll`, `wait` or `kill`
-- `handle`: the background task for `poll`/`wait`/`kill`; defaults to the
-  latest running one
+- `action`: `run` (default), `list`, `poll`, `wait`, `kill`, `pause`, `resume`
+  or `send`
+- `handle`: a task (`t1`) or a worker (`t1.2`) for every action but `run` and
+  `list`; defaults to the latest running task
+- `message`: what `send` tells a worker, or every running worker of a task
 - `timeout`: seconds `wait` blocks
 
 Tasks inside one call run concurrently. Results are returned in input order.
@@ -596,8 +601,8 @@ let it build its own. They do not replace the hardened tools, do not wrap them,
 and do not import their rails.
 
 An agent has them when its agent.yaml lists them, like any other tool. Both
-need `jupyter_client` and `ipykernel`, the `kernel` extra: `just install` and
-`just sync` put it in this checkout's project venv, except on Termux. Without
+need `jupyter_client` and `ipykernel`, the `kernel` extra: `just install` puts
+it in the release's venv and `just sync` in this checkout's, except on Termux. Without
 them the tools return one ERROR naming the missing package instead of a
 traceback, and the rest of js is unaffected.
 
@@ -657,11 +662,12 @@ not touched while the turn waits on something else.
 
 Cells run in the interpreter running js, never in a venv of their own: the
 `python3` kernelspec's `python` argv is replaced with `sys.executable`, so the
-`js` on PATH and `just run` both give cells this checkout's project venv. A
+`js` on PATH gives cells its release's venv and `just run` this checkout's. A
 module installed into some other project's venv is not importable in a cell. To
 add a package to the kernel's environment, read `sys.executable` in a cell and
 install with `uv pip install --python <that path> <package>`; inexact syncs
-preserve it, while an exact `uv sync` removes what `uv.lock` does not list.
+preserve it, while an exact `uv sync` removes what `uv.lock` does not list, and
+the release of the next `just install` has a venv without it.
 
 Cells run inside a live asyncio loop: `await` works at cell top level,
 `asyncio.run(...)` and `loop.run_until_complete(...)` raise `RuntimeError: This

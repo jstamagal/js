@@ -37,7 +37,7 @@ def forget_unsaved() -> None:
 
 class SurfaceJournal:
     def __init__(self, session_file: Path | str | None, *, agent_id: str, registry: Any):
-        unsaved = session_file is not None and Path(session_file).resolve() == Path(os.devnull)
+        unsaved = session_file is not None and os.path.realpath(session_file) == os.devnull
         if unsaved:
             session_file = None
         self._file = session_file
@@ -45,7 +45,7 @@ class SurfaceJournal:
         self._unsaved = agent_id if unsaved else None
         self._registry = registry
         self._prior = (memory.load_tool_surface(session_file, scope=self._scope) if session_file is not None
-                       else _UNSAVED.get(self._unsaved) if self._unsaved is not None else None)
+                       else _UNSAVED.get(self._unsaved))
         self._last: dict | None = None
 
     def _append(self, state: dict) -> None:
@@ -86,7 +86,7 @@ class SurfaceJournal:
             await self._registry.restore(prior)
         if hasattr(self._registry, "adopt_published"):
             listed = (memory.load_tool_list(self._file, scope=self._scope) if self._file is not None
-                      else _UNSAVED_LISTS.get(self._unsaved) if self._unsaved is not None else None)
+                      else _UNSAVED_LISTS.get(self._unsaved))
             if listed is not None:
                 self._registry.adopt_published(listed)
             self._registry.on_publish = self.on_publish

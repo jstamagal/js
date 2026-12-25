@@ -72,6 +72,8 @@ def fit(data: bytes, mime: str) -> Fitted | None:
 
 
 def _fit(image, data: bytes, mime: str) -> Fitted:
+    from PIL.Image import Resampling
+
     width, height = image.size
     if mime not in _FORMATS:
         mime = next((known for known, name in _FORMATS.items() if name == image.format), "image/png")
@@ -95,7 +97,7 @@ def _fit(image, data: bytes, mime: str) -> Fitted:
     if h > MAX_EDGE:
         w, h = round(w * MAX_EDGE / h), MAX_EDGE
     w, h = max(1, w), max(1, h)
-    resized = image.resize((w, h), _lanczos())
+    resized = image.resize((w, h), Resampling.LANCZOS)
     out = _encode(resized, fmt)
     if len(out) <= MAX_BYTES:
         return result(out, mime, w, h)
@@ -104,7 +106,7 @@ def _fit(image, data: bytes, mime: str) -> Fitted:
         return result(smaller[0], smaller[1], w, h, smaller[2])
     w2 = min(w, _LAST_RESORT_WIDTH)
     h2 = max(1, round(h * w2 / max(w, 1)))
-    out = _encode(image.resize((w2, h2), _lanczos()), "JPEG", quality=20)
+    out = _encode(image.resize((w2, h2), Resampling.LANCZOS), "JPEG", quality=20)
     return result(out, "image/jpeg", w2, h2, f'JPEG at quality {20}')
 
 
@@ -131,11 +133,6 @@ def _encode(image, fmt: str, **options) -> bytes:
     buffer = io.BytesIO()
     image.save(buffer, format=fmt, **options)
     return buffer.getvalue()
-
-
-def _lanczos():
-    from PIL import Image
-    return Image.Resampling.LANCZOS
 
 
 def stored(fitted: Fitted) -> Path:

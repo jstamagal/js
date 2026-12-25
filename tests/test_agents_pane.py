@@ -97,13 +97,13 @@ def test_the_agents_key_brings_the_pane_up_and_m_messages_the_selected_agent():
     assert shown[-1] is True
 
 
-def test_q_closes_the_pane_and_the_keys_go_back_to_the_input_line():
+def test_alt_page_up_leaves_the_focus_in_the_pane_and_q_gives_it_back_to_the_input_line():
     job = _job()
     view = agents_view.AgentsView(lambda: [job])
 
-    lines, shown = _drive(["\x17a", "q", "jq\r"], view)
+    lines, shown = _drive(["\x17a", "\x1b[5;3~", "q", "jq\r"], view)
 
-    assert shown[:2] == [True, False]
+    assert shown[:3] == [True, True, False]
     assert lines == ["jq"]
 
 
@@ -355,3 +355,14 @@ def test_x_on_an_agent_that_has_ended_says_so_and_asks_nothing():
     note = view.stop()
 
     assert view.armed is None and job.workers[0].handle in note
+
+
+def test_a_pane_that_fails_leaves_the_rest_of_the_screen():
+    view = agents_view.AgentsView(lambda: [_job()])
+    view.fragments = lambda *_args: 1 / 0
+    frames: list[list[str]] = []
+
+    lines, _shown = _drive(["\x17a", "\x1b", "hello", "\r"], view, frames)
+
+    assert lines == ["hello"]
+    assert _status_bar(frames[-1])

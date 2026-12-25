@@ -6,20 +6,26 @@ from __future__ import annotations
 import difflib
 import re
 import unicodedata
+from collections import Counter
 from pathlib import Path
 
 from .core import ToolContext, view as _view
 from .file_bytes import (
+    count_lines,
     edited_endings,
     hash_bytes,
     lf,
     line_endings,
     read_regular_bytes,
+    tally,
     with_endings,
 )
 from .fs import changed_since_read, unified_diff
 from .path_hints import no_such_file
 from .reads import merge_line_ranges, require_read
+
+# Where a change starts and ends in the text, and what goes there.
+Change = tuple[int, int, str]
 
 
 def _normalize_edit(raw: object, label: str) -> tuple[str, str, bool] | str:
@@ -50,18 +56,39 @@ def _nearest_hint(text: str, old: str) -> str:
     if not first:
         return ' Read the file again.'
     lines = text.splitlines()
-    best = difflib.get_close_matches(first, [line.strip() for line in lines], n=1, cutoff=0.6)
+    stripped = [line.strip() for line in lines]
+    best = _closest(first, set(stripped))
     if not best:
         return ' Nothing similar is in the file; read it again.'
-    for number, line in enumerate(lines, 1):
-        if line.strip() == best[0]:
-            return f' Closest line is {number}: {line!r}. Anchor old_string on the file as it is now.'
-    return ' Read the file again.'
+    at = stripped.index(best)
+    return f' Closest line is {at + 1}: {lines[at]!r}. Anchor old_string on the file as it is now.'
 
 
-def _line_span(text: str, start: int, end: int) -> tuple[int, int]:
-    start_line = text.count("\n", 0, start) + 1
-    return start_line, start_line + text.count("\n", start, end - 1)
+def _closest(wanted: str, lines: set[str]) -> str:
+    """What `difflib.get_close_matches` calls the closest of ``lines`` to
+    ``wanted``, "" when none is close. The characters two lines share bound
+    how alike they can be, so only the lines that could win are compared."""
+    letters, size = Counter(wanted), len(wanted)
+    bounds = [(2.0 * sum(map(min, map(line.count, letters), letters.values())) / (len(line) + size), line)
+              for line in lines if min(len(line), size) / (len(line) + size) >= 0.3]
+    matcher, best = difflib.SequenceMatcher(b=wanted), (0.6, "")
+    for bound, line in sorted(bounds, reverse=True):
+        if bound < best[0]:
+            break
+        matcher.set_seq1(line)
+        best = max(best, (matcher.ratio(), line))
+    return best[1]
+
+
+def _line_spans(text: str, changes: list[Change]) -> list[tuple[int, int]]:
+    """The first and last line that each of ``changes``, in order, touches."""
+    spans: list[tuple[int, int]] = []
+    line, position = 1, 0
+    for start, end, _ in changes:
+        line += tally(text[position:start], "\n")
+        spans.append((line, line + text.count("\n", start, end - 1)))
+        position = start
+    return spans
 
 
 def _transform_read_ranges(
@@ -246,9 +273,6 @@ def _occurrences(text: str, needle: str) -> tuple[int, list[int]]:
     return count, starts
 
 
-Change = tuple[int, int, str]
-
-
 def find_changes(text: str, old: str, new: str, *, fuzzy: bool, nfkc: bool = False) -> tuple[int, list[Change], bool]:
     """Where LF *text* holds *old*: how many times, the span and the
     replacement of each place that does not overlap the last, and whether the
@@ -296,8 +320,9 @@ def apply_changes(text: str, endings: list[str], changes: list[Change]) -> tuple
         parts += text[position:start], replacement
         position = end
     if endings:
-        for start, end, replacement in reversed(changes):
-            first = text.count("\n", 0, start)
+        spans = _line_spans(text, changes)
+        for (start, end, replacement), (line, _) in zip(reversed(changes), reversed(spans), strict=True):
+            first = line - 1
             last = first + text.count("\n", start, end)
             endings = [*endings[:first], *edited_endings(endings, first, text[start:end], replacement), *endings[last:]]
     return "".join([*parts, text[position:]]), endings
@@ -345,8 +370,8 @@ def _checked_changes(
         guard = require_read(context, target, "edit it", content_hash=content_hash)
         if guard:
             return guard
-        line_ranges = [_line_span(text, start, end) for start, end, _ in changes]
-        guard = require_read(context, target, "edit it", line_ranges=line_ranges, seen_ranges=seen_ranges)
+        guard = require_read(context, target, "edit it", line_ranges=_line_spans(text, changes),
+                             seen_ranges=seen_ranges)
         if guard:
             return f"ERROR: {label}{guard.removeprefix('ERROR: ')}"
     return changes, fuzzy
@@ -402,10 +427,7 @@ def patch(
     if not batch:
         if old is None or new is None:
             return "ERROR: old_string and new_string are required"
-        single = _normalize_edit({"old_string": old, "new_string": new, "replace_all": replace_all}, "")
-        if isinstance(single, str):
-            return single
-        pending = [single]
+        pending = [(str(old), str(new), bool(replace_all))]
     else:
         if not isinstance(edits, list) or not edits:
             return "ERROR: edits must be a non-empty list of {old_string, new_string} objects"
@@ -442,7 +464,7 @@ def patch(
     seen_ranges = coverage.ranges
     was_whole = coverage.whole
     if was_whole:
-        total_lines = max(1, len(source.splitlines()))
+        total_lines = max(1, count_lines(source_bytes))
         seen_ranges = [(1, total_lines)]
     replacements = 0
     fuzzy_edits = 0
@@ -466,8 +488,8 @@ def patch(
         if isinstance(checked, str):
             return checked
         changes, fuzzy = checked
-        for start, end, replacement in reversed(changes):
-            first, last = _line_span(updated, start, end)
+        spans = _line_spans(updated, changes)
+        for (start, end, replacement), (first, last) in zip(reversed(changes), reversed(spans), strict=True):
             line_delta = replacement.count("\n") - updated.count("\n", start, end)
             # An edit that deletes whole lines leaves none of its own to count
             # as seen; any other leaves at least the line it is in.
@@ -493,7 +515,7 @@ def patch(
         target,
         content_hash,
         seen_ranges,
-        len(updated.splitlines()),
+        count_lines(data),
         whole_file=was_whole,
     )
     context.reads.remember_content(target, content_hash, data)

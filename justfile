@@ -123,6 +123,8 @@ release:
             if [ -x "$repo/$rust/js-term" ] && [ -x "$repo/$rust/js-sessions" ] &&
                 git -C "$repo" diff --quiet "$commit" -- rust &&
                 [ -z "$(git -C "$repo" ls-files --others --exclude-standard -- rust)" ]; then
+                # Since a pull they may be older than their source, which cargo knows.
+                if command -v cargo >/dev/null; then just --justfile "$repo/justfile" rust-build; fi
                 mkdir -p "$rust"
                 cp "$repo/$rust/"{js-term,js-sessions} "$rust/"
             else
@@ -442,9 +444,9 @@ swarmbench *args:
 
 # ── JS Mark (bench/jsmark, docs/jsmark.md) ──────────────────────────────────
 
-# the js benchmark: every mark, or one (--mark tool), one test (--test tool.read
-# --target 400), another commit (--commit REV --against REV), a profile
-# (--profile lowend). `just jsmark --help` for the rest.
+# the js benchmark, on the freer of the owner's machines (--on NAME picks one):
+# every mark, or one (--mark tool), one test (--test tool.read --target 400),
+# another commit (--commit REV --against REV). `just jsmark --help` for the rest.
 [positional-arguments]
 jsmark *args:
     uv run {{ extras }} python bench/jsmark/run.py "$@"

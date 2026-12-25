@@ -42,7 +42,7 @@ def _idle_entries(live: dict, provider: str | None) -> list[str]:
     def runs(entry: str) -> bool:
         if model_roles.short_name(entry) and model_roles.is_role(entry, roles):
             return True  # its own entries have their lines
-        if model_roles.FAMILY.fullmatch(entry):
+        if model_roles.family_from(entry):
             return model_roles.model_of(entry, provider) is not None
         return models.check(entry)[0] is None
 
@@ -84,9 +84,8 @@ def verify(agent: str | None = None) -> list[str]:
             configs.update((directory / 'jsrc', *directory.glob('jsrc.*'), *directory.glob('settings*.json')))
         for path in sorted(configs):
             if path.is_file():
-                def validate_config(path=path):
-                    errors.extend(setting_layers.load_config_files([path], settings.seed_defaults()))
-                check(path, validate_config)
+                check(path, lambda path=path: errors.extend(
+                    setting_layers.load_config_files([path], settings.seed_defaults())))
         agent_ids = None
 
     provider = live = None

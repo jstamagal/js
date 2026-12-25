@@ -16,7 +16,7 @@ from typing import Any
 
 from prompt_toolkit.utils import get_cwidth
 
-from . import messages as msgs, model_metadata, model_roles, reasoning
+from . import messages as msgs, model_metadata, model_roles, providers, reasoning
 from .login_tui_kit import (
     Body,
     Line,
@@ -100,9 +100,7 @@ class ModelFacts:
         if choice in self._found:
             return self._found[choice]
         provider_id, _slash, model = choice.partition("/")
-        context = output = None
-        price = None
-        images = None
+        context = output = price = images = None
         try:
             limits = (model_metadata.cached_server_limits(model, provider_id)
                       or model_metadata.lookup_limits(model, provider_id))
@@ -149,8 +147,12 @@ class ModelPicker(SearchList):
         rows = [c for c in self.pool if matches(c, query)] if query else self.pool
         # A model id no login listed goes under what matched it.
         typed = query and query not in rows and (
-            " " not in query or model_roles.FAMILY.fullmatch(query) or model_roles.short_name(query))
+            " " not in query or model_roles.family_from(query) or model_roles.short_name(query))
         return [*rows, query] if typed else rows
+
+    def pick(self, row: str) -> None:
+        providers.parse_model_prefix(row)  # raises on a typed name no provider can have
+        super().pick(row)
 
     def _pills(self, room: int) -> Line:
         out: Line = [("quiet", msgs.LOGIN_PICK_PROVIDER_PILLS.text() + " ")]
@@ -223,9 +225,6 @@ class EffortPicker(ListView):
         self.cursor = EFFORTS.index(current) if current in EFFORTS else 0
         self.custom = current if current not in EFFORTS else None
         self.allowed = reasoning.supported_efforts(model.rpartition("/")[2] or model)
-
-    def title(self) -> Line:
-        return [("title", self._title)]
 
     def _word(self, effort: str | None) -> str:
         return self.words.get(effort, effort)

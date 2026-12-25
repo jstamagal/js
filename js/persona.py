@@ -28,7 +28,7 @@ from . import (
 )
 from .agent_files import AGENT_MANIFEST
 from .cli_options import current
-from .promptexpand import Confinement, expand_prompt, session_variables
+from .promptexpand import Confinement, Values, expand_prompt, has_directives, session_variables
 from .toolkit import policy
 from .toolkit.registry import registry_for_roots
 
@@ -84,18 +84,18 @@ def _with_system(spec: PromptSpec, system: str, parts: tuple[PromptPart, ...] = 
 def system_file_text(path: Path) -> str:
     """A system-prompt file (`*-prompt.md`, `*-env.md`, JS.md, AGENTS.md) as
     the prompt takes it."""
-    return path.read_text(encoding="utf-8-sig").rstrip()
+    return jail.named(path).read_text(encoding="utf-8-sig").rstrip()
 
 
 def message_file_text(path: Path) -> str:
     """A NN-user.md or NN-agent.md file as its turn takes it."""
-    with path.open(encoding="utf-8-sig", newline="") as stream:
+    with jail.named(path).open(encoding="utf-8-sig", newline="") as stream:
         return stream.read()
 
 
 def benchmark_file_text(path: Path) -> tuple[dict[str, Any] | None, str]:
     """A NN-benchmark.md file's frontmatter and the turn its body is."""
-    frontmatter, body = split_frontmatter(path, path.read_text(encoding="utf-8-sig"))
+    frontmatter, body = split_frontmatter(path, jail.named(path).read_text(encoding="utf-8-sig"))
     return frontmatter, body.strip()
 
 
@@ -152,17 +152,23 @@ _MANIFEST_KEYS = ("description", "kind", "model", "secondary_model", "reasoning"
 _MIGRATE_HINT = msgs.AGENT_MANIFEST_MIGRATION_HINT.format()
 
 
-def _load_yaml_manifest(path: Path) -> dict[str, Any]:
-    text = path.read_text(encoding="utf-8-sig")
+def _yaml_mapping(text: str, path: Path, invalid: str, not_a_mapping: str) -> dict[str, Any]:
+    """The YAML mapping ``text`` of the file ``path`` is; ValueError in one of
+    the two messages when it is none."""
     try:
-        data = policy.load_yaml(text) if text.strip() else {}
+        data = policy.load_yaml(text) if text.strip() else None
     except yaml.YAMLError as exc:
-        raise ValueError(msgs.AGENT_MANIFEST_INVALID_YAML_MANIFEST_IN.format(path=path, exc=exc)) from exc
+        raise ValueError(invalid.format(path=path, exc=exc)) from exc
     if data is None:
-        data = {}
+        return {}
     if not isinstance(data, dict):
-        raise ValueError(msgs.AGENT_MANIFEST_YAML_MANIFEST_IN_MUST_BE_A_MAPPING.format(path=path))
+        raise ValueError(not_a_mapping.format(path=path))
     return data
+
+
+def _load_yaml_manifest(path: Path) -> dict[str, Any]:
+    return _yaml_mapping(jail.named(path).read_text(encoding="utf-8-sig"), path, msgs.AGENT_MANIFEST_INVALID_YAML_MANIFEST_IN,
+                         msgs.AGENT_MANIFEST_YAML_MANIFEST_IN_MUST_BE_A_MAPPING)
 
 
 def _refuse_legacy_manifest(md_files: list[Path]) -> None:
@@ -192,15 +198,8 @@ def split_frontmatter(path: Path, text: str) -> tuple[dict[str, Any] | None, str
     if not text.startswith("---"):
         return None, text.rstrip()
     yaml_text, body = _frontmatter_source(path, text)
-    try:
-        data = policy.load_yaml(yaml_text) if yaml_text.strip() else {}
-    except yaml.YAMLError as exc:
-        raise ValueError(msgs.AGENT_MANIFEST_INVALID_YAML_FRONTMATTER_IN.format(path=path, exc=exc)) from exc
-    if data is None:
-        data = {}
-    if not isinstance(data, dict):
-        raise ValueError(msgs.AGENT_MANIFEST_FRONTMATTER_IN_MUST_BE_A_MAPPING.format(path=path))
-    return data, body.rstrip()
+    return _yaml_mapping(yaml_text, path, msgs.AGENT_MANIFEST_INVALID_YAML_FRONTMATTER_IN,
+                         msgs.AGENT_MANIFEST_FRONTMATTER_IN_MUST_BE_A_MAPPING), body.rstrip()
 
 
 def _coerce_tool_aliases(path: Path, raw: Any) -> dict[str, str]:
@@ -276,13 +275,8 @@ def _coerce_max_tokens(path: Path, raw: Any) -> int | None:
 
 
 def _existing_text_parts(paths: list[Path]) -> list[PromptPart]:
-    parts: list[PromptPart] = []
-    for path in paths:
-        if path.is_file():
-            text = system_file_text(path)
-            if text:
-                parts.append(PromptPart(str(path), text))
-    return parts
+    return [PromptPart(str(path), text) for path in paths
+            if path.is_file() and (text := system_file_text(path))]
 
 
 def _prompt_files(sources: Path | tuple[Path, ...] | list[Path]) -> list[Path]:
@@ -404,7 +398,6 @@ def load_prompt_spec(
         parts.insert(0, PromptPart("--system-prompt", prompt.rstrip()))
     system = "\n\n".join(part.text for part in parts) + "\n"
     return replace(_with_system(spec, system, tuple(parts)), exchanges=_load_exchanges(md_files))
-
 
 
 def agent_ask(cfg, prompt_spec, model: str | None, *, config_pins: bool = True,
@@ -551,12 +544,9 @@ def load_benchmarks(prompts_dir: Path | tuple[Path, ...]) -> list[Benchmark]:
         frontmatter, body = benchmark_file_text(path)
         if not body:
             continue
-        max_tokens: int | None = None
-        max_tokens_set = frontmatter is not None and "max_tokens" in frontmatter
-        if max_tokens_set:
-            max_tokens = _coerce_max_tokens(path, frontmatter.get("max_tokens"))
-        out.append(Benchmark(name=path.stem, prompt=body, max_tokens=max_tokens, max_tokens_set=max_tokens_set,
-                             file=path))
+        given = frontmatter or {}
+        out.append(Benchmark(name=path.stem, prompt=body, max_tokens=_coerce_max_tokens(path, given.get("max_tokens")),
+                             max_tokens_set="max_tokens" in given, file=path))
     return out
 
 
@@ -565,7 +555,7 @@ def has_benchmarks(prompts_dir: Path | tuple[Path, ...]) -> bool:
     return any(path.suffix == ".md" and agent_files.is_benchmark_file(path) for path in _prompt_files(prompts_dir))
 
 
-def _confinement(text: str, parts, cfg, environ: dict[str, str]) -> Confinement | None:
+def _confinement(text: str, parts, cfg, environ: Values) -> Confinement | None:
     """How the directives of ``text`` that the run's own tools could have
     written are resolved under `js -C`: inside the jail. Those are the
     directives in each of ``parts`` whose origin is a file the jail lets
@@ -624,7 +614,7 @@ def _confinement(text: str, parts, cfg, environ: dict[str, str]) -> Confinement 
         return active.confine(path if path.is_absolute() else Path.cwd() / path, setting=bind, hide=hide)
 
     return Confinement(spans=tuple(spans), wrap=wrap, readable=readable, environ=env,
-                       scratch=jail.scratch_dir())
+                       scratch=active.js_tmp)
 
 
 def expand_agent_text(text: str, cfg, variables: dict[str, str] | None = None, *,
@@ -635,6 +625,10 @@ def expand_agent_text(text: str, cfg, variables: dict[str, str] | None = None, *
     the `PromptPart`s ``text`` was joined from: under `js -C` the directives
     of a part the jail's tools can write are resolved inside the jail
     (`_confinement`)."""
+    # The chat's workspace is claimed here, whether or not the text names it.
+    work = str(session_store.work_dir(getattr(cfg, "agent_id", ""), getattr(cfg, "session_file", None)))
+    if not has_directives(text):
+        return text
     allow_code = bool(getattr(cfg, "allow_inline_code", False))
     timeout_s = int(settings.knob_attr(cfg, "inline_code_timeout_s", "INLINE_CODE_TIMEOUT"))
     max_output_bytes = int(settings.knob_attr(cfg, "max_bash_output_bytes", "SHELL_OUTPUT_MAX"))
@@ -642,14 +636,14 @@ def expand_agent_text(text: str, cfg, variables: dict[str, str] | None = None, *
     # commands in, which is SHELL_PROGRAM, not the operator's $SHELL.
     program = str(settings.knob(getattr(cfg, "settings", None), "SHELL_PROGRAM"))
     given = {
-        "JS_SHELL": shutil.which(program) or program,
+        "JS_SHELL": lambda: shutil.which(program) or program,
         "JS_HOME": str(paths.home()),
-        "JS_WORK": str(session_store.work_dir(getattr(cfg, "agent_id", ""), getattr(cfg, "session_file", None))),
+        "JS_WORK": work,
         # JS_ROOT is where js itself is: the directory holding the js package,
         # defaults/ and tools/, so a prompt reaches `$JS_ROOT/tools/envctx.c`
         # wherever js is installed.
-        "JS_ROOT": str(Path(__file__).resolve().parents[1]),
-        secret_patterns.ENV_VAR: str(secret_patterns.patterns_file()),
+        "JS_ROOT": str(paths.defaults_dir().parent),
+        secret_patterns.ENV_VAR: lambda: str(secret_patterns.patterns_file()),
     }
     with jailed_git.shell_prefix(Path.cwd()) if allow_code and "envctx" in text else contextlib.nullcontext() as prefix:
         if prefix:
@@ -658,12 +652,12 @@ def expand_agent_text(text: str, cfg, variables: dict[str, str] | None = None, *
         return expand_prompt(
             text,
             allow_code=allow_code,
-            env={**os.environ, **given},
-            variables=session_variables(cfg) | (variables or {}) if "%%" in text else None,
+            env=Values(given, os.environ),
+            variables=session_variables(cfg, variables),
             timeout_s=timeout_s,
             max_output_bytes=max_output_bytes,
             trace=trace,
-            confinement=_confinement(text, parts, cfg, given),
+            confinement=_confinement(text, parts, cfg, Values(given)),
         )
 
 
@@ -690,10 +684,7 @@ def _expand_spec(spec: PromptSpec, cfg, *, trace: list | None = None) -> PromptS
     """Expand directives in the assembled system prompt, retaining its source.
     ``trace`` gets each directive's `promptexpand.Directive`."""
     text, parts = expansion_input(spec, cfg)
-    system = expand_agent_text(text, cfg, trace=trace, parts=parts)
-    if system == spec.system:
-        return spec
-    return replace(spec, system=system, source=spec.source)
+    return replace(spec, system=expand_agent_text(text, cfg, trace=trace, parts=parts))
 
 
 def format_prompt_load_error(cfg, exc: Exception) -> str:

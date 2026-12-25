@@ -6,12 +6,26 @@ Every test runs in the tmp HOME the conftest installs."""
 from __future__ import annotations
 
 import json
+import os
+import random
+import subprocess
+import sys
+import threading
 from pathlib import Path
 
 import index_entries
 import pytest
 
-from js import memory as M, session_index, session_store, session_text, settings
+from js import (
+    memory as M,
+    paths,
+    session_binary,
+    session_index,
+    session_store,
+    session_text,
+    sessions_cli,
+    settings,
+)
 from js.session_catalog import append_title, record_model_switch, record_session_start
 
 STAMP = M.stamp_for("deepseek-v4-flash", "deepseek", "high")
@@ -59,6 +73,64 @@ def test_every_write_keeps_the_index_entry_current_without_a_reparse(tmp_path, m
     assert entry["cwd"] == str((tmp_path / "proj").resolve())
     assert entry["replied"] is True
     assert entry["models"] == ["deepseek-v4-flash"]
+
+
+def _stored(path: Path) -> tuple:
+    with sqlite3.connect(session_index.db_path()) as connection:
+        return connection.execute("SELECT info, rows, text, lines, size FROM sessions JOIN docs ON docs.rowid = sessions.id "
+                                  "WHERE path = ?", (_key(path),)).fetchone()
+
+
+def _write_a_step(path: Path, dice: random.Random, step: int) -> None:
+    live = M.load_replay_messages(path)
+    match dice.randrange(8):
+        case 0 if live:
+            M.append_mark(path, f"rollback_to:{dice.randrange(len(live))}")
+        case 1:
+            append_title(path, f"title {step}")
+        case 2:
+            _call(path, "look", f"ls {step}", "out", f"c{step}")
+        case 3:
+            M.append_message(path, {"role": "system", "content": "said by nobody"})
+        case _:
+            _say(path, f"word{step} \u00fc\u4e00", f"reply{step}\n second line")
+
+
+@pytest.mark.parametrize("seed", range(12))
+def test_an_entry_is_the_one_a_whole_parse_makes(tmp_path, seed):
+    settings.bind_live_settings({"SESSION_TEXT_AUTO_REFRESH": True})
+    dice = random.Random(seed)
+    path = _session(tmp_path / "proj")
+    for step in range(40):
+        _write_a_step(path, dice, step)
+        if dice.random() < 0.2:
+            session_text._parsed.clear()    # another js goes on
+        if dice.random() < 0.4:
+            session_index.catch_up()
+            assert _stored(path) == (*session_index.entry(session_text.parse(path)), path.stat().st_size), step
+
+
+def test_the_top_bar_does_not_wait_for_a_thread_that_reads_the_chat(tmp_path, monkeypatch):
+    path = _session(tmp_path / "proj")
+    monkeypatch.setattr(session_text, "refresh_soon", lambda *args, **kwargs: None)  # its thread has not begun
+    append_title(path, "before")
+    shown = []
+    with session_text._entry(path).lock:
+        session_store.append(path, {"kind": "title", "ts": 1.0, "title": "after"})
+        drawing = threading.Thread(target=lambda: shown.append(session_text.title_shown(path)), daemon=True)
+        drawing.start()
+        drawing.join(10)
+    assert shown == ["before"] and session_text.title_shown(path) == "after"
+
+
+def test_js_leaves_no_log_beside_the_index(tmp_path):
+    path = _session(tmp_path / "proj")
+    _say(path, "first", "one")
+    session_index.close()
+    script = ("from js import loading; loading.start(); from js import session_index; "
+              "session_index.catch_up()")
+    subprocess.run([sys.executable, "-c", script], env={**os.environ, "JS_HOME": str(paths.home())}, check=True)
+    assert [file.name for file in session_index.db_path().parent.glob("sessions.sqlite*")] == ["sessions.sqlite"]
 
 
 def test_the_picker_model_tracks_a_switch_before_the_next_reply(tmp_path):
@@ -127,6 +199,52 @@ def test_rebuilding_the_index_keeps_sessions_with_lone_surrogates_searchable(tmp
     assert set(_by_path()) == {_key(path)}
     assert set(_search("needle")) == {_key(path)}
     assert path.read_bytes() == source
+
+
+def test_a_chat_whose_tool_call_spells_half_an_emoji_is_listed_and_searched(tmp_path):
+    path = _session(tmp_path / "proj")
+    _call(path, "look", "echo \ud83d needle", "out")
+
+    assert "needle" in session_store.text_path(path).read_text(encoding="utf-8")
+    assert set(_search("needle")) == {_key(path)}
+
+
+def test_a_chat_saves_while_the_same_js_lists_the_chats(tmp_path, monkeypatch):
+    path = _session(tmp_path / "proj")
+    _say(path, "first", "one")
+    _by_path()
+    # Opened anew, and ahead of its entry.
+    session_text._parsed.clear()
+    messages = M.load_replay_messages(path)
+    messages.append({"role": "user", "content": "second"})
+    save = threading.Thread(target=M.persist_messages, args=(path, messages), daemon=True)
+    asked = session_binary.run_json
+
+    def asked_while_saving(args):
+        found = asked(args)
+        save.start()
+        save.join(1)
+        return found
+
+    session_store.append(path, {"kind": "title", "ts": 1.0, "title": "named"})
+    monkeypatch.setattr(session_binary, "run_json", asked_while_saving)
+    listing = threading.Thread(target=session_index.catch_up, daemon=True)
+    listing.start()
+    listing.join(10)
+    save.join(10)
+    assert not listing.is_alive() and not save.is_alive(), "the listing and the save wait for each other"
+
+
+def test_js_sessions_says_that_it_cannot_write_the_index(tmp_path, capsys):
+    _say(_session(tmp_path / "a"), "hello", "hi")
+    _by_path()
+    session_index.close()
+    session_index.db_path().chmod(0o444)
+
+    assert sessions_cli.main([]) == 0
+    _say(_session(tmp_path / "b"), "more", "yes")
+    assert sessions_cli.main([]) == 1
+    assert "readonly" in capsys.readouterr().err
 
 
 def test_a_deleted_session_leaves_the_catalog(tmp_path):
@@ -311,7 +429,7 @@ def test_corrupt_mid_walk_after_a_cached_connection_recovers_once(tmp_path):
     path = tmp_path / "sessions.sqlite"
     calls = []
 
-    def fail_once():
+    def fail_once(_changes):
         calls.append(1)
         if len(calls) == 1:
             raise _Corrupt("injected corrupt mid-walk")

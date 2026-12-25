@@ -22,11 +22,11 @@ from __future__ import annotations
 import json
 import os
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from .. import messages as msgs, paths, session_store, snippets
+from .. import messages as msgs, paths, resume_view, session_store, snippets
 from .task_jobs import task_label
 
 if TYPE_CHECKING:
@@ -66,33 +66,9 @@ class Interrupted:
         return self.handle.partition(".")[0]
 
 
-@dataclass
-class _Job:
-    run: int
-    workers: dict[str, Interrupted] = field(default_factory=dict)
-
-
-def _text(content: Any) -> str:
-    if isinstance(content, str):
-        return content
-    if isinstance(content, list):
-        return "\n".join(str(part.get("text") or "") for part in content if isinstance(part, dict))
-    return ""
-
-
-def _arguments(call: dict) -> dict:
-    raw = (call.get("function") or {}).get("arguments")
-    if isinstance(raw, str):
-        try:
-            raw = json.loads(raw)
-        except ValueError:
-            return {}
-    return raw if isinstance(raw, dict) else {}
-
-
 def _records(session_file: Path):
     try:
-        with open(session_file, encoding="utf-8") as stream:
+        with open(session_file, encoding="utf-8", errors="replace") as stream:
             for line in stream:
                 # Only starts, task calls, their results and the reminders matter.
                 if '"task' not in line and "Background task" not in line and '"session_metadata"' not in line:
@@ -110,27 +86,19 @@ def _records(session_file: Path):
 class _Reader:
     def __init__(self) -> None:
         self.run = 0
-        self.jobs: list[tuple[str, _Job]] = []   # (job id, job), oldest first
+        # (job id, its subagents still open by handle), oldest first
+        self.jobs: list[tuple[str, dict[str, Interrupted]]] = []
         self.calls: dict[str, tuple[dict, float]] = {}   # tool call id -> its arguments, when
 
-    def _open(self, job_id: str, *, older: bool = False) -> _Job | None:
-        """The newest job ``job_id`` names with a subagent still open: in
-        this start of the chat, or with ``older`` in an earlier one too."""
-        for name, job in reversed(self.jobs):
-            if name == job_id and job.workers and (job.run == self.run or older):
-                return job
-        return None
+    def _open(self, job_id: str) -> dict[str, Interrupted]:
+        """The open subagents of the newest job ``job_id`` names that has any."""
+        return next((workers for name, workers in reversed(self.jobs) if name == job_id and workers), {})
 
-    def end_job(self, job_id: str, *, older: bool = False) -> None:
-        job = self._open(job_id, older=older)
-        if job is not None:
-            job.workers.clear()
+    def end_job(self, job_id: str) -> None:
+        self._open(job_id).clear()
 
-    def end_worker(self, handle: str, *, older: bool = False) -> Interrupted | None:
-        job = self._open(handle.partition(".")[0], older=older)
-        if job is None or handle not in job.workers:
-            return None
-        return job.workers.pop(handle)
+    def end_worker(self, handle: str) -> Interrupted | None:
+        return self._open(handle.partition(".")[0]).pop(handle, None)
 
     def started(self, text: str, args: dict, ts: float) -> None:
         restarts = {new: old for old, new in _RESTARTED.findall(text)}
@@ -140,8 +108,8 @@ class _Reader:
             tasks = [str(args["message"])]
         labels = args.get("labels") if isinstance(args.get("labels"), list) else []
         for job_id, agent, handles in _STARTED.findall(text):
-            job = _Job(self.run)
-            before = self.end_worker(restarts[job_id], older=True) if job_id in restarts else None
+            workers: dict[str, Interrupted] = {}
+            before = self.end_worker(restarts[job_id]) if job_id in restarts else None
             for n, handle in enumerate(h.strip() for h in handles.split(",") if h.strip()):
                 task = tasks[n] if n < len(tasks) else ""
                 label = str(labels[n]) if n < len(labels) else ""
@@ -152,15 +120,15 @@ class _Reader:
                     # A restart carries on what the interrupted one was for.
                     worker.label, worker.task = before.label, before.task
                     worker.model, worker.reasoning = before.model, before.reasoning
-                job.workers[handle] = worker
-            self.jobs.append((job_id, job))
+                workers[handle] = worker
+            self.jobs.append((job_id, workers))
 
     def result(self, text: str, args: dict, ts: float) -> None:
         first = text.split("\n", 1)[0]
         if (ended := _JOB_ENDED.match(first)) is not None:
-            self.end_job(ended[1] or ended[2], older=True)
+            self.end_job(ended[1] or ended[2])
         elif (ended := _WORKER_ENDED.match(first)) is not None:
-            self.end_worker(ended[1] or ended[2], older=True)
+            self.end_worker(ended[1] or ended[2])
         if "started:" in text:
             self.started(text, args, ts)
 
@@ -169,15 +137,15 @@ class _Reader:
         if role == "assistant":
             for call in message.get("tool_calls") or ():
                 if (call.get("function") or {}).get("name") == "task" and call.get("id"):
-                    self.calls[call["id"]] = (_arguments(call), ts)
+                    self.calls[call["id"]] = (resume_view.call_args(call)[1], ts)
         elif role == "tool":
             call = self.calls.pop(message.get("tool_call_id") or "", None)
             if call is not None:
                 # A subagent the call starts starts after the call was made.
-                self.result(_text(message.get("content")), *call)
+                self.result(resume_view.content_text(message.get("content")), *call)
         elif role == "user":
-            for job_id in _NOTE_ENDED.findall(_text(message.get("content"))):
-                self.end_job(job_id, older=True)
+            for job_id in _NOTE_ENDED.findall(resume_view.content_text(message.get("content"))):
+                self.end_job(job_id)
 
 
 _MESSAGE_TS = re.compile(r'"kind":\s*"message".*?"ts":\s*([0-9.]+)|"ts":\s*([0-9.]+).*?"kind":\s*"message"')
@@ -241,7 +209,7 @@ def interrupted(session_file: Path) -> list[Interrupted]:
             reader.run += 1
         elif kind == "message" and isinstance(record.get("message"), dict):
             reader.message(record["message"], float(record.get("ts") or 0))
-    found = sorted((w for _, job in reader.jobs for w in job.workers.values()), key=lambda w: w.started)
+    found = sorted((w for _, workers in reader.jobs for w in workers.values()), key=lambda w: w.started)
     if not found:
         return []
     chat = session_store.chat_of(Path(session_file))

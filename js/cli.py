@@ -57,7 +57,6 @@ from .config import (
     validate_agent_id,
 )
 from .home_cli import configure_home
-from .loading import load
 from .tool_binaries import resolve_binary
 
 
@@ -362,10 +361,7 @@ def reset_warnings() -> None:
 
 def _warn_missing_binaries() -> None:
     for name, why in _EXPECTED_BINARIES:
-        if name in _warned_binaries:
-            continue
-        binary = resolve_binary(name)
-        if binary is None:
+        if name not in _warned_binaries and resolve_binary(name) is None:
             _warned_binaries.add(name)
             msgs.warn(msgs.BINARY_MISSING, name=name, user=why)
 
@@ -379,9 +375,7 @@ def main(argv: list[str] | None = None) -> int:
             code = 2
         repl = sys.modules.get(f"{__package__}.repl")
         if repl is not None and repl.pending_switch:
-            pending = dict(repl.pending_switch)
-            repl.pending_switch.clear()
-            repl.exec_session(pending["target"])
+            repl.exec_session(repl.pending_switch.pop("target"))
         return code
     finally:
         run_cap.end()
@@ -811,7 +805,9 @@ def _run_args(args: argparse.Namespace, dispatch_argv: list[str]) -> int:
     if args.json or args.json_stream:
         msgs.warn(msgs.FAILED, error="--json/--json-stream requires -p, -f, a pipe, an agent run, or js bench")
         return 2
-    return load("js.repl").start_repl(args, setup.sources, setup.agent)
+    from . import repl
+
+    return repl.start_repl(args, setup.sources, setup.agent)
 
 
 def _run_headless(args: argparse.Namespace, setup: Setup, *, exchanges_only: bool) -> int:

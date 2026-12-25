@@ -13,6 +13,7 @@ prompt cache as broken.
 
 from __future__ import annotations
 
+import asyncio
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -36,16 +37,14 @@ from . import (
 def last_user_message_index(messages: list[dict]) -> int | None:
     """Index of the message that opened the current turn. A steered message or
     a resume nudge joined a turn already running, so it does not open one."""
-    for idx in range(len(messages) - 1, -1, -1):
-        if history_record.opens_turn(messages[idx]):
-            return idx
-    return None
+    return next((idx for idx in reversed(range(len(messages))) if history_record.opens_turn(messages[idx])), None)
 
 
 class TurnConvo:
-    """``ai`` is the SDK form of ``messages`` for one turn. A rewrite of the
-    history replaces ``ai`` with a new list, so a request trace holding the
-    old list keeps what was sent before the rewrite."""
+    """``ai`` is the SDK form of ``messages`` for one turn, built when it is
+    first asked for. A rewrite of the history replaces ``ai`` with a new list,
+    so a request trace holding the old list keeps what was sent before the
+    rewrite."""
 
     def __init__(self, system: str, messages: list[dict], *, provider_id: str | None, model: str,
                  vision: bool = False, tool_aliases: Mapping[str, str] | None = None):
@@ -53,25 +52,32 @@ class TurnConvo:
         self.messages = messages
         self._provider_id = provider_id
         self._model = model
-        self._vision = vision
+        self.vision = vision
         self._tool_aliases = tool_aliases or {}
-        self.ai: list[Any] = []
         self.rebuild()
 
     def rebuild(self) -> None:
-        """Build ``ai`` again from the history, and trace the next request
-        from its first message with the tool schemas."""
-        self.ai = self._render_history(self.system, self.messages)
+        """Have ``ai`` built again from the history, and trace the next
+        request from its first message with the tool schemas."""
+        self._ai: history_record.SentMessages | None = None
         self.sent = 0
         self.schemas = True
 
     @property
-    def vision(self) -> bool:
-        return self._vision
+    def ai(self) -> history_record.SentMessages:
+        if self._ai is None:
+            self._ai = history_record.SentMessages(self._render_history(self.system, self.messages))
+        return self._ai
+
+    async def build(self) -> None:
+        """Build ``ai``, that of a long chat beside the loop: 500 messages
+        take 2 ms on a desktop, 6,000 take 100."""
+        if self._ai is None and len(self.messages) > 500:
+            await asyncio.to_thread(getattr, self, "ai")
 
     def drop_vision(self) -> None:
         """Send no more media this turn: the endpoint refused it."""
-        self._vision = False
+        self.vision = False
         self.rebuild()
 
     def append(self, *records: dict) -> None:
@@ -79,8 +85,9 @@ class TurnConvo:
         `history_record.history_to_ai_messages` builds from them to ``ai``.
         A batch of tool records goes in one call, so their media follow all of
         the batch's tool messages."""
+        if self._ai is not None:
+            self._ai.extend(self.render(list(records)))
         self.messages.extend(records)
-        self.ai.extend(self.render(list(records)))
 
     def render(self, records: list[dict]) -> list[Any]:
         """The SDK messages ``records`` add after this convo's system prompt,
@@ -89,14 +96,14 @@ class TurnConvo:
 
     def _render_history(self, system: str, records: list[dict]) -> list[Any]:
         messages = history_record.history_to_ai_messages(
-            system, records, provider_id=self._provider_id, model_id=self._model, vision=self._vision,
+            system, records, provider_id=self._provider_id, model_id=self._model, vision=self.vision,
         )
         if not self._tool_aliases:
             return messages
         return [self._public_tool_names(message) for message in messages]
 
     def _public_tool_names(self, message: Any) -> Any:
-        if not self._tool_aliases or message.role not in {"assistant", "tool"}:
+        if message.role not in {"assistant", "tool"}:
             return message
         parts = []
         changed = False
@@ -122,10 +129,9 @@ class _Check:
     phase: str
     force: bool
     trigger: dict
-    # How far the request was over the input limit, and what its history was
-    # estimated at then. What a rewrite removed is the drop in that estimate.
+    # How far the request was over the input limit, and its history then.
     excess: int
-    history_tokens: int
+    history: list[dict]
     changed: bool = False
     summary_failed: bool = False
 
@@ -137,7 +143,7 @@ class TurnBudget:
 
     def __init__(self, cfg: Any, convo: TurnConvo, token_state: Any, context: Any, *,
                  telemetry: Any, turn_status: Any, emit: Callable[..., Any],
-                 resolve_window: Callable[[], int | None], max_out: int | None):
+                 resolve_window: Callable[[], int | None]):
         self._cfg = cfg
         self._convo = convo
         self._tokens = token_state
@@ -146,7 +152,6 @@ class TurnBudget:
         self._status = turn_status
         self._emit = emit
         self._resolve_window = resolve_window
-        self._max_out = max_out
 
     def _warn(self, message: msgs.Message, **fields: Any) -> None:
         """``message`` as a stderr notice to the telemetry's output sink."""
@@ -163,7 +168,7 @@ class TurnBudget:
         knows."""
         return max(
             self._resolve_window() or 0,
-            compaction_settings.get_int(self._cfg, "CONTEXT_SIZE", 0),
+            compaction_settings.get_int(self._cfg, "CONTEXT_SIZE") or 0,
         ) or None
 
     async def fit(self, *, phase: str, specs: list[dict], force: bool = False,
@@ -175,6 +180,10 @@ class TurnBudget:
         tail. ``force`` is a provider rejection: compact whatever the budget
         believes, keeping half as much tail for each ``overflow_round``.
         Returns True when the history changed."""
+        with self._tokens.counting():
+            return await self._fit(phase, specs, force, overflow_round)
+
+    async def _fit(self, phase: str, specs: list[dict], force: bool, overflow_round: int) -> bool:
         cfg, context = self._cfg, self._context
         system, messages = self._convo.system, self._convo.messages
         if not force and not compaction_settings.get_bool(cfg, "COMPACTION_AUTO"):
@@ -205,7 +214,7 @@ class TurnBudget:
                      "context_window": window,
                      "effective_input_limit": limit,
                      "forced_recovery": force},
-            excess=-(remaining or 0), history_tokens=self._tokens.estimate(messages),
+            excess=-(remaining or 0), history=list(messages),
         )
 
         # 1. Old tool-result bodies are the bulk of a long turn and cost no
@@ -263,8 +272,7 @@ class TurnBudget:
         provider's error."""
         try:
             action, _cleared, _reclaimed = microcompact.recover_overflow(
-                self._convo.messages, overflow_round, cfg=self._cfg,
-                system=self._convo.system, error=error,
+                self._convo.messages, overflow_round, cfg=self._cfg, error=error,
                 emit=compaction.printing(warn=self._warn),
             )
         except OSError as exc:
@@ -286,7 +294,7 @@ class TurnBudget:
 
     def _over_budget(self, check: _Check) -> bool:
         """Whether the history as it is now is still over the input limit."""
-        return check.excess > check.history_tokens - self._tokens.estimate(self._convo.messages)
+        return check.excess > self._tokens.estimate(check.history) - self._tokens.estimate(self._convo.messages)
 
     def _clear(self, check: _Check) -> bool:
         """Clear old tool-result bodies; True when that brought the request
@@ -298,7 +306,7 @@ class TurnBudget:
         before = list(messages)
         try:
             cleared, _chars = microcompact.clear_for_budget(
-                messages, cfg=self._cfg, system=self._convo.system, trigger=check.trigger,
+                messages, cfg=self._cfg, trigger=check.trigger,
                 over_budget=lambda: self._over_budget(check), emit=compaction.printing(warn=self._warn),
             )
         except snippets.SnippetError:

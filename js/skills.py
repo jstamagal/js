@@ -5,16 +5,17 @@ from __future__ import annotations
 import json
 import os
 import re
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
-from fnmatch import fnmatchcase
+from fnmatch import fnmatchcase, translate
+from functools import cached_property, lru_cache
 from html import escape
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Any
 
 import yaml
 
-from . import messages as msgs, output, paths, snippets
+from . import jail, messages as msgs, output, paths, snippets
 from .cli_options import current
 from .toolkit import policy
 
@@ -54,28 +55,38 @@ class SkillMetadata:
     paths: tuple[str, ...] = ()
 
     def matches_path(self, relative: str) -> bool:
-        """Whether a path relative to the working directory matches ``paths``.
+        """Whether a path relative to the working directory, as
+        `os.path.relpath` gives it, matches ``paths``.
 
         A pattern without a ``/`` (a trailing one aside) matches a file or
         directory name at any depth, so ``*.rs`` matches ``src/main.rs``. A
         pattern with a ``/`` is anchored at the working directory; ``**`` spans directories. A pattern
         that names a directory matches everything under it.
         """
-        parts = PurePosixPath(relative).parts
-        if not parts or parts[0] in {"..", "/"}:
+        parts = relative.split("/")
+        if parts[0] in {"", ".", ".."}:
             return False
+        name, places, globs = self._patterns
+        return (f"{relative}/".startswith(places) or any(map(name, parts))
+                or any(_glob_match(parts, glob) for glob in globs))
+
+    @cached_property
+    def _patterns(self) -> tuple[Callable, tuple[str, ...], list[tuple[str, ...]]]:
+        """``paths`` taken apart: what matches a name at any depth, the
+        anchored ones without a wildcard, each with a ``/`` after it, and the
+        components of the others."""
+        names, places, globs = [], [], []
         for raw in self.paths:
-            anchored = "/" in raw.strip().rstrip("/")
             pattern = raw.strip().removeprefix("/").removesuffix("/**").rstrip("/")
             if not pattern:
                 continue
-            if not anchored:
-                if any(fnmatchcase(part, pattern) for part in parts):
-                    return True
-                continue
-            if _glob_match(parts, (*pattern.split("/"), "**")):
-                return True
-        return False
+            if "/" not in raw.strip().rstrip("/"):
+                names.append(translate(pattern))
+            elif any(char in pattern for char in "*?["):
+                globs.append((*pattern.split("/"), "**"))
+            else:
+                places.append(f"{pattern}/")
+        return re.compile("|".join(names) or "(?!)").match, tuple(places), globs
 
 
 @dataclass(frozen=True)
@@ -127,9 +138,7 @@ def skill_content(metadata: SkillMetadata, instructions: str, notes: Iterable[st
         if more:
             lines.append(f"<!-- {more} more files not listed -->")
         lines.append("</skill_resources>")
-    lines += list(notes)
-    lines += ["", instructions.strip("\n")]
-    lines.append("</skill_content>")
+    lines += [*notes, "", instructions.strip("\n"), "</skill_content>"]
     return "\n".join(lines)
 
 
@@ -195,7 +204,7 @@ def load_skill(
     metadata = catalog.get(name)
     if metadata is None or not (metadata.model_invocable or user):
         return None
-    text = metadata.path.read_text(encoding="utf-8", errors="replace")
+    text = jail.named(metadata.path).read_text(encoding="utf-8", errors="replace")
     _, body = _split_frontmatter(text)
     activation = ToolActivationResult()
     activate = getattr(tool_registry, "activate_tools", None)
@@ -267,7 +276,7 @@ def expand_user_invocation(catalog: SkillCatalog, text: str) -> str | None:
     return f"{block}\n\n{request}" if request else block
 
 
-def _glob_match(parts: tuple[str, ...], pattern: tuple[str, ...]) -> bool:
+def _glob_match(parts: Sequence[str], pattern: tuple[str, ...]) -> bool:
     """Match path components against pattern components; ``**`` spans any number.
 
     A mismatch goes back to the last ``**`` alone, which takes one component
@@ -381,7 +390,7 @@ def _indexed(path: Path, source: str) -> SkillMetadata:
 
 
 def _index_skill(path: Path, source: str) -> SkillMetadata:
-    text = path.read_text(encoding="utf-8", errors="replace")
+    text = jail.named(path).read_text(encoding="utf-8", errors="replace")
     manifest, body = _split_frontmatter(text)
     derived_name = path.parent.name
     name = _string_field(manifest, "name") or derived_name
@@ -414,21 +423,25 @@ def _split_frontmatter(text: str) -> tuple[dict[str, Any], str]:
     match = re.search(r"\r?\n---[ \t]*(?:\r?\n|$)", text[3:])
     if match is None:
         raise ValueError(msgs.SKILL_FRONTMATTER_FRONTMATTER_IS_MISSING_A_CLOSING.format())
-    yaml_text = text[text.find("\n") + 1:3 + match.start()]
+    return _manifest(text[text.find("\n") + 1:3 + match.start()]), text[3 + match.end():]
+
+
+@lru_cache(maxsize=64)
+def _manifest(yaml_text: str) -> dict[str, Any]:
+    """The mapping a SKILL.md's frontmatter holds. A skill is indexed and
+    then loaded, and both read it."""
+    # Installed skills use plain descriptions with colons and unquoted path
+    # globs. The second text has those scalar values quoted.
+    quoted = _quote_plain_description(_quote_path_globs(yaml_text))
     try:
-        manifest = policy.load_yaml(yaml_text) if yaml_text.strip() else {}
+        manifest = policy.load_yaml(yaml_text, quoted) if yaml_text.strip() else {}
     except yaml.YAMLError as exc:
-        # Installed skills use plain descriptions with colons and unquoted
-        # path globs. Quote those scalar values before retrying YAML.
-        try:
-            manifest = policy.load_yaml(_quote_plain_description(_quote_path_globs(yaml_text)))
-        except yaml.YAMLError:
-            raise ValueError(msgs.SKILL_FRONTMATTER_INVALID_YAML_FRONTMATTER.format(value=_yaml_problem(exc))) from exc
+        raise ValueError(msgs.SKILL_FRONTMATTER_INVALID_YAML_FRONTMATTER.format(value=_yaml_problem(exc))) from exc
     if manifest is None:
         manifest = {}
     if not isinstance(manifest, dict):
         raise ValueError(msgs.SKILL_FRONTMATTER_FRONTMATTER_MUST_BE_A_MAPPING.format())
-    return manifest, text[3 + match.end():]
+    return manifest
 
 
 def _quote_plain_description(yaml_text: str) -> str:
@@ -526,14 +539,12 @@ def _tools_field(manifest: dict[str, Any]) -> tuple[str, ...]:
     if not isinstance(value, list):
         raise ValueError(msgs.SKILL_FRONTMATTER_TOOLS_FRONTMATTER_MUST_BE_A_LIST_OF.format())
     tools: list[str] = []
-    seen: set[str] = set()
     for item in value:
         if not isinstance(item, str) or not _TOOL_RE.fullmatch(item.strip()):
             raise ValueError(msgs.SKILL_FRONTMATTER_TOOLS_FRONTMATTER_MUST_CONTAIN_SAFE_NON_EMPTY.format())
         tool = item.strip()
-        if tool in seen:
+        if tool in tools:
             raise ValueError(msgs.SKILL_FRONTMATTER_TOOLS_FRONTMATTER_CONTAINS_DUPLICATE.format(tool=tool))
-        seen.add(tool)
         tools.append(tool)
     return tuple(tools)
 
@@ -593,23 +604,12 @@ def _validate_name(name: str) -> None:
 
 
 def _derive_description(body: str, name: str) -> str:
-    heading = ""
-    paragraphs: list[str] = []
-    current: list[str] = []
-    for line in body.splitlines():
-        stripped = line.strip()
-        if not heading and stripped.startswith("#"):
-            heading = stripped.lstrip("#").strip()
-            continue
-        if not stripped:
-            if current:
-                paragraphs.append(" ".join(current))
-                break
-            continue
-        if not stripped.startswith(("#", "```")):
-            current.append(stripped)
-    if current and not paragraphs:
-        paragraphs.append(" ".join(current))
-    if paragraphs:
-        return paragraphs[0]
-    return heading or name.replace("-", " ").replace("_", " ")
+    heading, paragraph = "", []
+    for line in map(str.strip, body.splitlines()):
+        if line.startswith("#"):
+            heading = heading or line.lstrip("#").strip()
+        elif line and not line.startswith("```"):
+            paragraph.append(line)
+        elif not line and paragraph:
+            break
+    return " ".join(paragraph) or heading or name.replace("-", " ").replace("_", " ")

@@ -12,7 +12,7 @@ import threading
 from functools import lru_cache
 from pathlib import Path
 
-from .. import jail
+from .. import jail, paranoid
 from ..tool_binaries import resolve_binary
 from .core import ToolContext
 from .path_hints import missing_path_hint
@@ -33,22 +33,12 @@ _RG_WALK_ERROR = re.compile(r"^rg: (?P<path>.+?): (?:.*: )?(?P<reason>[^:]+?) \(
 _RG_WALK_ERRORS_SHOWN = 5
 
 
-def _rg_env() -> dict[str, str]:
-    # Inherit the real environment (PATH, locale) but drop the box-local ripgrep
-    # config so the documented contract holds everywhere: .gitignore honoured
-    # inside a git tree, .ignore/.rgignore anywhere, hidden + binary + non-regular
-    # files skipped. A stray RIPGREP_CONFIG_PATH must not silently change results.
-    env = dict(os.environ)
-    env.pop("RIPGREP_CONFIG_PATH", None)
-    return env
-
-
 @lru_cache(maxsize=1)
 def _rg_types(rg: str) -> frozenset[str]:
     """Names rg accepts for `--type` (`rust`, `py`, `js`, ...), from `rg --type-list`."""
     try:
         proc = subprocess.run(
-            [rg, "--type-list"], capture_output=True, text=True, timeout=10, env=_rg_env()
+            [rg, "--no-config", "--type-list"], capture_output=True, text=True, timeout=10
         )
     except (OSError, subprocess.SubprocessError):
         return frozenset()
@@ -89,12 +79,14 @@ def _rg_stream(
     Killing only the direct child leaves any grandchild holding the write end of
     the pipe, and the read loop then blocks past the deadline anyway — the exact
     hang the watchdog exists to prevent."""
+    env = None if jail.active() is None else paranoid.tool_environment(context, context.shell_env_allow)
     try:
-        proc = subprocess.Popen(
-            argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            env=_rg_env(),
+        proc = jail.start(
+            subprocess.Popen, jail.wrap(argv, context, cwd=cwd, env=env, extra_ro=(Path(argv[0]),)),
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             start_new_session=True,
             cwd=cwd,
+            env=env,
         )
     except OSError as exc:
         return [], 2, str(exc), False
@@ -111,11 +103,8 @@ def _rg_stream(
     watchdog.start()
     stderr_chunks: list[bytes] = []
     assert proc.stderr is not None
-
-    def read_stderr() -> None:
-        stderr_chunks.append(proc.stderr.read())
-
-    reader = threading.Thread(target=read_stderr, daemon=True, name="search-stderr")
+    reader = threading.Thread(target=lambda: stderr_chunks.append(proc.stderr.read()), daemon=True,
+                              name="search-stderr")
     reader.start()
     assert proc.stdout is not None
     try:
@@ -179,17 +168,6 @@ def _glob_asks_for_hidden(pattern: str | None) -> bool:
     return not text.startswith("!") and _HIDDEN_NAME.search(text) is not None
 
 
-def _stat_stamp(path: Path) -> tuple[int, int, int] | None:
-    """Identity of the file a search described, so the dedup cache stops
-    describing a tree that moved underneath it: any edit, external write, or
-    replaced file changes at least mtime or size."""
-    try:
-        info = path.stat()
-    except OSError:
-        return None
-    return (info.st_mtime_ns, info.st_size, info.st_ino)
-
-
 def fs_search(
     pattern: str,
     path: str | None = None,
@@ -240,7 +218,7 @@ def fs_search(
     # directory roots. A regular-file root's stamp does establish what the hit
     # described (st_ino catches a rename-over that preserves size and mtime).
     memoized = context.search_deduplicate and not stat.S_ISDIR(root_stat.st_mode)
-    stamp = _stat_stamp(root) if memoized else None
+    stamp = (root_stat.st_mtime_ns, root_stat.st_size, root_stat.st_ino) if memoized else None
     cache_key = repr((pattern, str(root), glob, mode, before_context, after_context, context_lines, show_line_numbers, case_insensitive, file_type, head_limit, offset, multiline, stamp))
     cached = context.search_cache.get(cache_key) if memoized else None
     if cached is not None:
@@ -267,7 +245,10 @@ def fs_search(
     # some entries are never returned.
     # `--one-file-system` keeps the walk on the filesystem the root is on: a
     # mount point under the root (an NFS share, an automount) is not entered.
-    argv = [rg, "--color=never", "--sort", "path"]
+    # `--no-config`: a RIPGREP_CONFIG_PATH in js's environment must not change
+    # what a search skips: what .gitignore names inside a git tree, .ignore and
+    # .rgignore anywhere, hidden, binary and non-regular files.
+    argv = [rg, "--no-config", "--color=never", "--sort", "path"]
     if context.search_one_file_system:
         argv.append("--one-file-system")
     if mode == "files":
@@ -322,7 +303,8 @@ def fs_search(
     else:
         argv += ["--glob", _HIDDEN_GUARD_GLOB]
     # JAIL_HIDE paths inside the root stay out whatever the globs ask for.
-    for glob in _hidden_globs(root if root.is_dir() else root.parent, context):
+    base = root if stat.S_ISDIR(root_stat.st_mode) else root.parent
+    for glob in _hidden_globs(base, context):
         argv += ["--glob", glob]
     argv += ["--", str(root)]
 
@@ -330,11 +312,10 @@ def fs_search(
     # the path relative to rg's working directory, so `src/*.py` can never match
     # under an absolute root unless rg's cwd is that root. Absolute roots still
     # print absolute paths, so the output shape is unchanged.
-    rg_cwd = str(root) if root.is_dir() else str(root.parent)
     # Ask for one past the page so an exact-fit result is not reported as
     # truncated; only a genuine extra line proves more matches exist.
     lines, rc, stderr, timed_out = _rg_stream(
-        argv, skip + limit + 1, _RG_TIMEOUT_S, cwd=rg_cwd, context=context
+        argv, skip + limit + 1, _RG_TIMEOUT_S, cwd=str(base), context=context
     )
     if timed_out:
         return f"ERROR: search timed out after {_RG_TIMEOUT_S}s"

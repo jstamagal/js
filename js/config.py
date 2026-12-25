@@ -35,9 +35,7 @@ from .paths import validate_agent_id as validate_agent_id
 def _norm_effort(raw: str | None) -> str | None:
     """An effort value as it is sent: the word as typed, without surrounding
     whitespace. Unset or empty is None."""
-    if raw is None:
-        return None
-    return raw.strip() or None
+    return (raw or "").strip() or None
 
 
 # Vision-capable model-name fragments the SDK registry does not cover (proxy-
@@ -58,9 +56,7 @@ _VISION_NAME_ANTI = (
 
 def _vision_by_name(model: str) -> bool:
     name = model.lower()
-    if any(anti in name for anti in _VISION_NAME_ANTI):
-        return False
-    return any(hint in name for hint in _VISION_NAME_HINTS)
+    return any(hint in name for hint in _VISION_NAME_HINTS) and not any(anti in name for anti in _VISION_NAME_ANTI)
 
 
 # Models whose endpoint refused a request for carrying an image, this process.
@@ -133,9 +129,8 @@ def apply_route(cfg, route: _routing.ModelRoute, *, settings=_CFG_SETTINGS, asks
     source = route.sources.get("MODEL", "")
     standing = source == _routing.CONFIG or source.startswith(_routing.AGENT)
     if effort and cfg.layer_jsrc is None:
-        cfg = replace(cfg, reasoning_effort=route.pick.effort)
-    return replace(
-        cfg,
+        cfg = cfg.changed(reasoning_effort=route.pick.effort)
+    return cfg.changed(
         model=route.model,
         provider_id=route.provider_id,
         provider_base_url=route.base_url,
@@ -266,15 +261,17 @@ class Config(_turn_settings.ConfigSettings):
                                if self.prompt_roots else _paths.stock_agents_dir() / _paths.agent_path(self.agent_id))
         # A key that is not a setting (an old name such as retry_attempts)
         # would be read by nothing; refuse it as `set` does.
-        unknown = _unknown_setting_keys(self.settings)
-        if unknown:
-            raise ValueError(msgs.UNKNOWN_SETTING.said(key=", ".join(unknown)))
+        if unknown := self.settings.keys() - _settings.SPEC_BY_KEY.keys():
+            raise ValueError(msgs.UNKNOWN_SETTING.said(key=", ".join(sorted(map(str, unknown)))))
 
-
-
-def _unknown_setting_keys(store: dict) -> list[str]:
-    """The keys of ``store`` that are not settings."""
-    return sorted(str(key) for key in store if key not in _settings.SPEC_BY_KEY)
+    def changed(self, **changes: Any) -> Config:
+        """`dataclasses.replace`, with the hundred fields that stay taken over in one step."""
+        if unknown := changes.keys() - vars(self).keys():
+            raise TypeError(f"Config has no field {', '.join(sorted(unknown))}")
+        new = object.__new__(type(self))
+        vars(new).update(vars(self), **changes)
+        new.__post_init__()
+        return new
 
 
 # The chat kind of each start mode a run records (`session_catalog.session_leases`).
@@ -285,12 +282,6 @@ def chat_kind_for(mode: str | None) -> str:
     """The kind a new chat started in ``mode`` is named for; `prompt` when
     the mode is not known."""
     return _MODE_KINDS.get(mode or "", "prompt")
-
-
-def _reserve_session(agent_dir: Path, sessions_dir: Path, kind: str) -> Path:
-    path = _session_store.claim(sessions_dir, kind)
-    _session_store.write_latest(agent_dir, path)
-    return path
 
 
 def derive_session_name(agent_id: str, cwd: Path, caller_key: str) -> str:
@@ -328,14 +319,9 @@ def _existing_tail_match(root: Path, relative_path: Path, resolved_root: Path, f
 
     Only ever resolves to a file that already exists; never creates."""
     parts = relative_path.parts
-    for start in range(first, len(parts)):
-        candidate = root.joinpath(*parts[start:], _session_store.SESSION_FILE)
-        if not _archive.exists(candidate):
-            continue
-        if not _resolved(candidate).is_relative_to(resolved_root):
-            continue
-        return candidate
-    return None
+    candidates = (root.joinpath(*parts[start:], _session_store.SESSION_FILE) for start in range(first, len(parts)))
+    return next((path for path in candidates if _archive.exists(path) and _resolved(path).is_relative_to(resolved_root)),
+                None)
 
 
 def _resolved(session_file: Path) -> Path:
@@ -416,19 +402,15 @@ def locate_session_file(sessions_dir: Path, session: str, *, create: bool = Fals
         raise ValueError(msgs.SESSION_NAME_NESTED.said(session=session))
 
     sessions_dir.mkdir(parents=True, exist_ok=True)
-    parent = sessions_dir
-    for component in relative_path.parts:
-        parent /= component
-        try:
-            parent.mkdir()
-        except FileExistsError:
-            if not parent.is_dir():
-                raise ValueError(msgs.CONFIG_SESSION_PARENT_MUST_BE_A_DIRECTORY.format(session=session)) from None
-        if not parent.resolve(strict=True).is_relative_to(resolved_sessions_dir):
-            raise ValueError(msgs.CONFIG_SESSION_PATH_MUST_BE_INSIDE.format(root=sessions_dir, session=session))
     try:
-        with concrete_path.open("x", encoding="utf-8"):
-            pass
+        chat.mkdir()
+    except FileExistsError:
+        if not chat.is_dir():
+            raise ValueError(msgs.CONFIG_SESSION_PARENT_MUST_BE_A_DIRECTORY.format(session=session)) from None
+    if not chat.resolve(strict=True).is_relative_to(resolved_sessions_dir):
+        raise ValueError(msgs.CONFIG_SESSION_PATH_MUST_BE_INSIDE.format(root=sessions_dir, session=session))
+    try:
+        concrete_path.touch(exist_ok=False)
     except FileExistsError:
         if not concrete_path.is_file() or not concrete_path.resolve(strict=True).is_relative_to(resolved_sessions_dir):
             raise ValueError(msgs.CONFIG_SESSION_PATH_MUST_BE_A_JSONL_FILE_307.format(sessions_dir=sessions_dir, session=session)) from None
@@ -481,19 +463,14 @@ def _preset_config_paths(sources: InvocationSources, project_dir: Path) -> list[
     wins over the home's and the ones above it. Missing files are simply
     skipped by the loader, so an unused preset is a no-op (the CLI warns when
     a name matches nothing)."""
-    paths: list[Path] = []
-    for raw in sources.presets:
-        name = raw.strip()
-        if not name:
-            continue
-        directories = []
-        if not sources.ignore_global_config and _paths.uses_home(project_dir):
-            directories.append(_paths.home())
-        if not sources.ignore_local_config:
-            directories.extend(_paths.project_dirs(project_dir))
-        for directory in directories:
-            paths.extend((directory / f"settings.{name}.json", directory / f"jsrc.{name}"))
-    return paths
+    names = [name for raw in sources.presets if (name := raw.strip())]
+    if not names:
+        return []
+    reads_home, _chain, dirs = _paths.setup_scopes(project_dir)
+    directories = [*((_paths.home(),) if reads_home and not sources.ignore_global_config else ()),
+                   *(() if sources.ignore_local_config else dirs)]
+    return [directory / file for name in names for directory in directories
+            for file in (f"settings.{name}.json", f"jsrc.{name}")]
 
 
 # This process's command line. The CLI records it once (`set_invocation`);
@@ -549,10 +526,11 @@ def config_files(project_dir: Path, sources: InvocationSources = InvocationSourc
     settings.local.json and jsrc.local; then the presets. A layer's jsrc
     runs over its settings file."""
     paths: list[Path] = []
-    if not sources.ignore_global_config and _paths.uses_home(project_dir):
+    reads_home, _chain, dirs = _paths.setup_scopes(project_dir)
+    if not sources.ignore_global_config and reads_home:
         paths.extend(_paths.home_config_files())
     if not sources.ignore_local_config:
-        for directory in _paths.project_dirs(project_dir):
+        for directory in dirs:
             paths.extend((directory / "settings.json", directory / "jsrc",
                           directory / "settings.local.json", directory / "jsrc.local"))
     # Presets layer on top of the base config files (still below env / --extra).
@@ -577,13 +555,14 @@ def instruction_files_for(project_dir: Path, setup_names: list[str], project_nam
     its `.js/` reads ``setup_names`` too, and the directory itself reads each
     ``project_names`` entry (PROJECT_INSTRUCTION_FILES), the first present
     name of the entry. Nothing above the root is read; outside a repository
-    the chain starts at the farthest `.js/` below `$HOME` (`paths.project_chain`),
+    the chain starts at the farthest `.js/` below `$HOME` (`paths.setup_scopes`),
     and with none only the home is. Under isolation to a project `.js/` the
     home reads nothing."""
-    found = [_paths.home() / name for name in setup_names] if _paths.uses_home(project_dir) else []
-    setup = {directory.parent: directory for directory in _paths.project_dirs(project_dir)}
+    reads_home, chain, dirs = _paths.setup_scopes(project_dir)
+    found = [_paths.home() / name for name in setup_names] if reads_home else []
+    setup = {directory.parent: directory for directory in dirs}
     choices = [_instruction_choices(entry) for entry in project_names]
-    for directory in _paths.project_chain(project_dir):
+    for directory in chain:
         if directory in setup:
             found.extend(setup[directory] / name for name in setup_names)
         for names in choices:
@@ -612,7 +591,7 @@ def configured_ask(settings: dict, env: Mapping[str, str], sources: InvocationSo
     MODEL came from; an empty JS_MODEL names no model."""
     model = settings.get("MODEL")
     url_model = setting_layers.endpoint_model(env)
-    if any(tuple(setting_layers.parse_extra_arg(arg)[0]) == ("MODEL",) for arg in sources.extras):
+    if any(setting_layers.parse_extra_arg(arg)[0] == ("MODEL",) for arg in sources.extras):
         source = _routing.FLAG
     elif url_model or any(env.get(name) for name in _settings.env_names_for(_settings.SPEC_BY_KEY["MODEL"])):
         source = _routing.ENV
@@ -672,7 +651,7 @@ def from_env(
     agent_id = agent_from_settings(js_root_settings, agent_id)
     msgs.set_banner(str(_settings.knob(js_root_settings, "BANNER")))
 
-    model_metadata.bind_settings(js_root_settings)
+    _fset.bind_settings(js_root_settings)
     if sources.chat is None:
         asks = (configured_ask(js_root_settings, env, sources),)
     route = _routing.resolve(asks, env)
@@ -717,7 +696,8 @@ def from_env(
             from .session_catalog import session_leases
 
             chat_kind = chat_kind_for((getattr(session_leases, "start", None) or {}).get("mode"))
-        session_file = _reserve_session(state_dir, sessions_dir, chat_kind)
+        session_file = _session_store.claim(sessions_dir, chat_kind)
+        _session_store.write_latest(state_dir, session_file)
     else:
         session_file = Path(os.devnull)
 
@@ -725,7 +705,6 @@ def from_env(
         project_dir,
         _settings.knob(js_root_settings, "GLOBAL_INSTRUCTION_FILES"),
         _settings.knob(js_root_settings, "PROJECT_INSTRUCTION_FILES")))
-    _fset.bind_settings(js_root_settings)
 
     if prompt_roots is None:
         prompt_roots = _paths.agent_roots(project_dir)

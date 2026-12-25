@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import signal
 import subprocess
 import sys
 import types
@@ -314,7 +313,7 @@ def test_a_copied_row_of_counted_calls_has_no_indent_and_no_line_break(monkeypat
     calls = [tool_display.RunCall(name, args, running=False, failed=name == "shell", exit_code=2 if name == "shell" else None,
                                   tail=("  no such file",) if name == "shell" else ())
              for name, args in (("read", {"path": "a.py"}), ("write", {"path": "b.py", "content": "x"}), ("shell", {"command": "make"}))]
-    counted = tool_display._run_words(calls, tool_display.theme()).plain
+    counted = fset.to_plain(tool_display._run_words(calls, tool_display.Theme()))
     # As wide as the row, which its indent then breaks in two.
     monkeypatch.setattr(tool_display, "block_width", lambda: len(counted))
     drawn = tool_display.render_run(calls)
@@ -326,7 +325,8 @@ def test_a_copied_row_of_counted_calls_has_no_indent_and_no_line_break(monkeypat
 
 def test_copied_reasoning_is_the_text_as_the_model_wrote_it(monkeypatch):
     monkeypatch.setattr(screen_scrollback.text_layout, "block_width", lambda: 40)
-    text = "one two three four " * 12 + "\n" + "y" * 100 + " end"
+    # The last line: a word as wide as a row, and what comes after it.
+    text = "one two three four " * 12 + "\n" + "y" * 100 + " end\n" + "z" * 40 + " and more"
     scrollback = screen_scrollback.Scrollback()
     block = scrollback.reasoning()
     for at in range(0, len(text), 5):
@@ -375,22 +375,22 @@ def test_the_terminal_is_asked_for_drags_alone_and_told_to_stop_when_a_program_t
 
 
 KILLED = """
-import os, signal, sys
+import sys, time
 from prompt_toolkit.application import Application
 from prompt_toolkit.input import DummyInput
 from prompt_toolkit.output.vt100 import Vt100_Output
-from js import mouse, screen
+from js import console, mouse, screen
 app = Application(input=DummyInput(), output=Vt100_Output(sys.stdout, lambda: None))
-with mouse.Mouse(app, screen.Windows(), {}).given_back():
-    os.kill(os.getpid(), signal.SIGTERM)
-    print("still here")
+console.STOP_LIMIT_S = 0
+console.end_within_limit(mouse.Mouse(app, screen.Windows(), {}).give_back)
+time.sleep(20)
 """
 
 
-def test_a_kill_gives_the_terminal_its_mouse_back_and_still_ends_js():
+def test_a_stuck_js_told_to_end_gives_the_terminal_its_mouse_back_first():
     ended = subprocess.run([sys.executable, "-c", KILLED], capture_output=True, text=True, timeout=30)
-    assert ended.returncode == -signal.SIGTERM, ended.stderr
-    assert "\x1b[?1002l" in ended.stdout and "\x1b[?1049l" in ended.stdout and "still here" not in ended.stdout
+    assert ended.returncode == 1, ended.stderr
+    assert "\x1b[?1002l" in ended.stdout and "\x1b[?1049l" in ended.stdout
 
 
 def test_old_style_events_are_read_and_unknown_ones_are_not_events():

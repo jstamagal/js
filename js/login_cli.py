@@ -44,19 +44,14 @@ def provider_choices() -> list[ProviderChoice]:
     for provider_id in sorted(saved):
         provider = providers.get_provider(provider_id)
         rows.append(ProviderChoice(provider_id, provider.display_name if provider else provider_id, "saved"))
-    seen = set(saved)
-    env_rows: list[ProviderChoice] = []
-    registry_rows: list[ProviderChoice] = []
+    others: list[ProviderChoice] = []
     for provider in providers.login_providers():
-        if provider.id in seen or provider.id in ("openai-completions", "openai-responses"):
+        if provider.id in saved or provider.id in ("openai-completions", "openai-responses"):
             continue
         configured = providers.first_env(provider.api_key_env + provider.base_url_env + provider.model_env) is not None
-        (env_rows if configured else registry_rows).append(
-            ProviderChoice(provider.id, provider.display_name, "environment" if configured else "registry"))
-        seen.add(provider.id)
-    env_rows.sort(key=lambda row: row.name.lower())
-    registry_rows.sort(key=lambda row: row.name.lower())
-    return rows + env_rows + registry_rows
+        others.append(ProviderChoice(provider.id, provider.display_name, "environment" if configured else "registry"))
+    others.sort(key=lambda row: (row.source != "environment", row.name.lower()))
+    return rows + others
 
 
 _NPM_DIALECT = {
@@ -90,12 +85,10 @@ def dialect_map(provider_id: str) -> dict[str, str]:
     for model in modelsdotdev.iter_models():
         if model.provider_id not in candidates:
             continue
-        provider_config = getattr(model, "provider_config", None)
-        npm = getattr(provider_config, "npm", None) if provider_config is not None else None
-        tag = _NPM_DIALECT.get(npm, "openai") if npm else "openai"
-        # Prefer an explicit non-openai dialect if any entry carries one.
-        if model.id not in out or (tag != "openai" and out[model.id] == "openai"):
-            out[model.id] = tag
+        npm = getattr(getattr(model, "provider_config", None), "npm", None)
+        # An explicit non-openai dialect wins if any entry carries one.
+        if out.get(model.id, "openai") == "openai":
+            out[model.id] = _NPM_DIALECT.get(npm, "openai")
     return out
 
 

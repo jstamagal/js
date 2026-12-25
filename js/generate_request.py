@@ -8,6 +8,7 @@ import math
 from dataclasses import dataclass, field
 from urllib.parse import quote, urlsplit
 
+from . import jail
 from .generate_files import Asset, InlineImage, fill
 from .generate_http import Charged, checked, cost_ticks, download, error_detail, refusal
 
@@ -143,7 +144,7 @@ def eleven(req, a, model):
     if a.composition_plan:
         if a.prompt or a.lyrics or a.instrumental or a.duration or a.enhance:
             raise ValueError("--composition-plan supplies the complete song, including lyrics, style and timing")
-        body["composition_plan"] = json.loads(a.composition_plan.read_text())
+        body["composition_plan"] = json.loads(jail.named(a.composition_plan).read_text())
     elif a.lyrics:
         if a.instrumental:
             raise ValueError("--instrumental and --lyrics are mutually exclusive")
@@ -171,11 +172,7 @@ def google_image(a, base):
             or a.negative_prompt is not None or a.seed is not None or a.sampler or a.scheduler or a.lora):
         raise ValueError("native Google image requests take --aspect-ratio and --resolution; "
                          "use --param-json for additional native fields")
-    base = base.rstrip("/")
-    if base.endswith("/v1"):
-        base = base[:-3]
-    if not base.endswith("/v1beta"):
-        base += "/v1beta"
+    base = base.rstrip("/").removesuffix("/v1").removesuffix("/v1beta") + "/v1beta"
     model = a.route.model
     url = base + "/models/" + quote(model, safe="/")
     if model.rsplit("/", 1)[-1].startswith("imagen-"):
@@ -204,10 +201,8 @@ def google_image(a, base):
 def prepare(a):
     """The request ``a`` is on the endpoint of ``a.route``."""
     route = a.route
-    base = route.base_url
-    if not base:
-        base = {"openai": "https://api.openai.com/v1", "mistral": "https://api.mistral.ai/v1",
-                "elevenlabs": "https://api.elevenlabs.io/v1"}.get(route.provider_id)
+    base = route.base_url or {"openai": "https://api.openai.com/v1", "mistral": "https://api.mistral.ai/v1",
+                              "elevenlabs": "https://api.elevenlabs.io/v1"}.get(route.provider_id)
     if not base:
         raise ValueError("no media endpoint resolved; use a saved provider/model or -u URL")
     if google_route(a, base):
@@ -286,25 +281,20 @@ def execute(client, req, a):
             return [_pretty(data)]
         return [(data["text"].rstrip("\n") + "\n").encode()]
     if a.kind == "image":
-        results = []
         data = response.json()
         a.cost_ticks = cost_ticks(data)
         if req.url.endswith(":generateContent"):
-            for candidate in data.get("candidates", []):
-                for part in candidate.get("content", {}).get("parts", []):
-                    if "inlineData" in part and not part.get("thought"):
-                        results.append(base64.b64decode(part["inlineData"]["data"], validate=True))
+            results = [base64.b64decode(part["inlineData"]["data"], validate=True)
+                       for candidate in data.get("candidates", [])
+                       for part in candidate.get("content", {}).get("parts", [])
+                       if "inlineData" in part and not part.get("thought")]
             if not results:
                 raise ValueError(f"Gemini returned no image: {data.get('promptFeedback') or 'no image part'}")
             return results
         if req.url.endswith(":predict"):
             return [base64.b64decode(item["bytesBase64Encoded"], validate=True) for item in data["predictions"]]
-        for item in data["data"]:
-            if item.get("b64_json"):
-                results.append(base64.b64decode(item["b64_json"], validate=True))
-            else:
-                results.append(download(client, item["url"], response, headers, a.network))
-        return results
+        return [base64.b64decode(item["b64_json"], validate=True) if item.get("b64_json")
+                else download(client, item["url"], response, headers, a.network) for item in data["data"]]
     if a.kind == "video":
         job = response.json().get("request_id")
         if not isinstance(job, str) or not job:

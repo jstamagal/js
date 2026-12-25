@@ -34,18 +34,17 @@ from . import (
     paths as _paths,
     setcmd,
     settings_file,
+    spelling,
 )
-from .setting_values import coerce_map_entry, coerce_value, map_spec
+from .setting_values import coerce_at, coerce_value, setting_at
 from .settings import (
     REGISTRY,
+    SPEC_BY_FOLDED,
     SettingSpec,
-    child_key,
     env_names_for,
     knob,
-    package_settings,
     seed_defaults,
     set_dotted,
-    spec_for,
 )
 
 # ---------------------------------------------------------------------------
@@ -64,20 +63,14 @@ def parse_extra_arg(arg: str, settings: dict | None = None) -> tuple[tuple[str, 
         raise ValueError(msgs.EXTRA_EMPTY_KEY.said(arg=arg))
     if raw_value == "":
         raise ValueError(msgs.EXTRA_EMPTY_VALUE.said(arg=arg))
-    spec = spec_for(key)
-    if spec is not None:
-        value, error = coerce_value(spec, raw_value)
-        if error is not None:
-            raise ValueError(msgs.EXTRA_BAD_VALUE.said(key=spec.key, error=error))
-        return (spec.key,), value
-    key = child_key(key)
-    spec = map_spec(key)
+    spec, path = setting_at(key)
+    key = ".".join(path)
     if spec is None:
         raise ValueError(msgs.EXTRA_UNKNOWN_SETTING.said(key=key))
-    value, error = coerce_map_entry(spec, settings or {}, key, raw_value)
+    value, error = coerce_at(spec, settings or {}, path, raw_value)
     if error is not None:
         raise ValueError(msgs.EXTRA_BAD_VALUE.said(key=key, error=error))
-    return tuple(key.split(".")), value
+    return path, value
 
 
 def apply_cli_extras(settings: dict, extras: list[str]) -> dict:
@@ -98,7 +91,7 @@ def apply_env_overrides(settings: dict, env: Mapping[str, str] | None = None) ->
     source = env if env is not None else os.environ
     missing = object()
     in_url = endpoint_uri.is_endpoint_form(source.get("JS_BASE_URL", ""))
-    values = {spec.key: value for spec in REGISTRY if not (in_url and spec.key == "BASE_URL")
+    values = {spec.key: value for spec in env_specs(source) if not (in_url and spec.key == "BASE_URL")
               and (value := env_value(spec, source, missing, warn=True)) is not missing}
     if in_url:
         try:
@@ -121,6 +114,18 @@ def endpoint_model(env: Mapping[str, str]) -> str | None:
     except endpoint_uri.EndpointSpecError:
         return None
     return endpoint.model if endpoint is not None else None
+
+
+# The settings an env var without the JS_<KEY> name also feeds.
+_OTHER_NAMES = [spec for spec in REGISTRY if spec.env]
+
+
+def env_specs(env: Mapping[str, str]) -> list[SettingSpec]:
+    """The settings ``env`` may hold a value of (`env_value` reads it), in the
+    registry's order: found from its JS_ names, which are few."""
+    named = [SPEC_BY_FOLDED.get(spelling.fold(name.removeprefix("JS_"))) for name in env if name.startswith("JS_")]
+    keys = {spec.key for spec in named if spec} | {spec.key for spec in _OTHER_NAMES if spec.env in env}
+    return [spec for spec in REGISTRY if spec.key in keys]
 
 
 def env_value(spec: SettingSpec, env: Mapping[str, str], missing: Any = None, *, warn: bool = False) -> Any:
@@ -152,12 +157,10 @@ JsrcCommand = tuple[Path, int, str]
 
 
 def apply_jsrc(path: Path, settings: dict, stack: list[Path], warnings: list[str],
-                lines: list[str] | None = None, commands: list[JsrcCommand] | None = None,
-                baseline: dict | None = None) -> str | None:
-    """Apply the settings lines of the jsrc at ``path`` (or ``lines``, read
-    as that file) onto ``settings``, the files it loads with it, in order.
-    `set -KEY` takes the ``baseline`` value (default: the stock settings),
-    the layers below this file. A
+               *, commands: list[JsrcCommand] | None, baseline: dict) -> str | None:
+    """Apply the settings lines of the jsrc at ``path`` onto ``settings``,
+    the files it loads with it, in order. `set -KEY` takes the value of
+    ``baseline``, the layers below this file. A
     loaded file stops at its first bad setting, as `/load` stops it, and so
     does every loaded file containing it; the top-level jsrc warns once, with
     the chain of files, and goes on. Every
@@ -165,11 +168,10 @@ def apply_jsrc(path: Path, settings: dict, stack: list[Path], warnings: list[str
     (`repl_commands.run_rc_commands`); ``commands`` collects those lines.
     Returns why a loaded file stopped, or None."""
 
-    if lines is None:
-        try:
-            lines = path.read_text(encoding="utf-8-sig").splitlines()
-        except (OSError, UnicodeError) as exc:
-            return msgs.LOAD_UNREADABLE.said(path=path, error=f"{type(exc).__name__}: {exc}")
+    try:
+        lines = path.read_text(encoding="utf-8-sig").splitlines()
+    except (OSError, UnicodeError) as exc:
+        return msgs.LOAD_UNREADABLE.said(path=path, error=f"{type(exc).__name__}: {exc}")
     loaded = bool(stack)
     stack.append(path)
     try:
@@ -184,23 +186,16 @@ def apply_jsrc(path: Path, settings: dict, stack: list[Path], warnings: list[str
                     if theme and fset.theme_path(theme) is None:
                         raise FileNotFoundError(f"{path}:{lineno}: {fset.theme_error(theme)}")
             error = None
-            if parsed is not None and parsed[0] in setcmd.LOAD_VERBS:
+            if parsed is not None and parsed[0] == "load":
                 # A loaded file's lines sit in the jsrc layer too, resolved
                 # against the containing file, at the point the load stands.
-                target, error = setcmd.load_path(parsed[1], path.parent)
-                if error is None and len(stack) >= setcmd.MAX_LOAD_DEPTH:
-                    error = msgs.LOAD_TOO_DEEP.said(max=setcmd.MAX_LOAD_DEPTH)
-                elif error is None and target in stack:
-                    error = msgs.LOAD_CYCLE.said(path=target)
-                elif error is None and not target.is_file():
-                    error = msgs.LOAD_NOT_FOUND.said(path=target)
+                target, error = setcmd.load_path(parsed[1], path.parent, stack)
                 if error is None:
                     error = apply_jsrc(target, settings, stack, warnings, commands=commands, baseline=baseline)
                 if error is not None:
                     error = msgs.SCRIPT_LINE_FAILED.said(path=path, lineno=lineno, error=error)
             else:
-                result = setcmd.apply_config_line(
-                    settings, raw, baseline=package_settings() if baseline is None else baseline)
+                result = setcmd.apply_config_line(settings, raw, baseline=baseline)
                 if result.handled and result.error:
                     error = msgs.SCRIPT_LINE_FAILED.said(path=path, lineno=lineno, error=result.error)
                 elif not result.handled and commands is not None:
@@ -323,18 +318,13 @@ def overlay(settings: dict, paths: list[Path], env: Mapping[str, str] | None = N
     return settings
 
 
-def collect_settings(
-    config_paths: list[Path] | None = None,
-    env: Mapping[str, str] | None = None,
-    extras: Iterable[str] | None = None,
-    *,
-    warnings: list[str] | None = None,
-) -> dict:
+def collect_settings(config_paths: list[Path] | None = None, env: Mapping[str, str] | None = None,
+                     extras: Iterable[str] | None = None) -> dict:
     """Run precedence: defaults/settings.json < config files (in order) < env
     < CLI extras. ``config_paths`` defaults to the home's ``settings.json``
     and ``jsrc``; a run passes every layer's (`js.config.config_files`)."""
     paths = config_paths if config_paths is not None else _paths.home_config_files()
-    return overlay(collect_files(paths, warnings), paths, env, extras)
+    return overlay(collect_files(paths), paths, env, extras)
 
 
 def collect_again(paths: list[Path]) -> dict:

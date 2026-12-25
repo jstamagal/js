@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import json
 import re
@@ -55,22 +56,33 @@ def _repairs(raw: str) -> Iterator[str]:
 def repair_jsonish(raw: str) -> dict:
     """Best-effort repair for common model-emitted argument JSON. Raw
     newlines and tabs inside string values are accepted."""
+    return parsed(raw)[0]
+
+
+def parsed(raw: str) -> tuple[dict, bool]:
+    """`repair_jsonish`, and whether ``raw`` is that object as it stands."""
     if not raw:
-        return {}
-    if _settings.live_value("TOOL_ARGUMENT_STRICT"):
-        parsed = json.loads(raw)
-        if not isinstance(parsed, dict):
-            raise ValueError(f"tool args must be an object, got {type(parsed).__name__}")
-        return parsed
+        return {}, False
+    strict = _settings.live_value("TOOL_ARGUMENT_STRICT")
+    try:
+        value = json.loads(raw)
+    except (ValueError, RecursionError):
+        if strict:
+            raise
+    else:
+        if isinstance(value, dict):
+            return value, True
+        if strict:
+            raise ValueError(f"tool args must be an object, got {type(value).__name__}")
     for candidate in _repairs(raw):
         try:
-            parsed = json.loads(candidate, strict=False)
+            value = json.loads(candidate, strict=False)
         except (ValueError, RecursionError) as exc:
             problem = str(exc)
             continue
-        if isinstance(parsed, dict):
-            return parsed
-        problem = f"tool args must be an object, got {type(parsed).__name__}"
+        if isinstance(value, dict):
+            return value, False
+        problem = f"tool args must be an object, got {type(value).__name__}"
     raise ValueError(problem)
 
 
@@ -80,25 +92,14 @@ _JSON_CONTAINERS = {"array": list, "object": dict}
 def _scalar_from_string(value: str, types: list) -> object:
     """``value`` parsed as the one scalar type its schema declares, or
     unchanged when it does not parse as that type."""
-    if "null" in types and value.strip() == "null":
+    word = value.strip()
+    if "null" in types and word == "null":
         return None
-    if "integer" in types:
-        try:
-            return int(value.strip())
-        except ValueError:
-            pass
-    if "number" in types:
-        try:
-            return float(value.strip())
-        except ValueError:
-            pass
-    if "boolean" in types:
-        lowered = value.strip().lower()
-        if lowered == "true":
-            return True
-        if lowered == "false":
-            return False
-    return value
+    for name, parse in (("integer", int), ("number", float)):
+        if name in types:
+            with contextlib.suppress(ValueError):
+                return parse(word)
+    return {"true": True, "false": False}.get(word.lower(), value) if "boolean" in types else value
 
 
 def _branches(schema: dict) -> list[dict]:
@@ -145,7 +146,7 @@ def coerce_to_schema(value: object, schema: object) -> object:
                 continue
             try:
                 parsed = json.loads(value, strict=False)
-            except (json.JSONDecodeError, ValueError, RecursionError):
+            except (ValueError, RecursionError):
                 break
             if isinstance(parsed, expected):
                 value = parsed
@@ -193,10 +194,37 @@ def without_underscore_extras(arguments: object, schema: object) -> object:
     return {key: value for key, value in arguments.items() if key not in extras}
 
 
+_SCALARS = {"string": str, "boolean": bool, "integer": int, "number": (int, float)}
+_WORDS = {"type", "description", "default"}
+_OBJECT_WORDS = _WORDS | {"properties", "required", "additionalProperties"}
+_ARRAY_WORDS = _WORDS | {"items", "minItems", "maxItems"}
+
+
+def plainly_fits(value: Any, schema: dict) -> bool:
+    """Whether ``value`` is what ``schema``, one js wrote itself, asks for as
+    it stands: nothing to convert, nothing for the validator to say. False
+    when only the validator can tell, which takes long to import."""
+    kind = schema.get("type")
+    if kind == "object":
+        if not isinstance(value, dict) or not schema.keys() <= _OBJECT_WORDS or not value.keys() >= set(schema.get("required", ())):
+            return False
+        known = schema.get("properties", {})
+        return all([key in known and plainly_fits(item, known[key]) for key, item in value.items()])
+    if kind == "array":
+        return (isinstance(value, list) and schema.keys() <= _ARRAY_WORDS
+                and all([plainly_fits(item, schema.get("items", {})) for item in value])
+                and schema.get("minItems", 0) <= len(value) <= schema.get("maxItems", len(value)))
+    if not isinstance(kind, str) or not isinstance(value, _SCALARS.get(kind, ())) or isinstance(value, bool) != (kind == "boolean"):
+        return False
+    return all([value in schema[rule] if rule == "enum" and kind == "string" else
+                value >= schema[rule] if rule == "minimum" else rule == "maximum" and value <= schema[rule]
+                for rule in schema.keys() - _WORDS])
+
+
 def is_json_object(raw: str) -> bool:
     try:
         return isinstance(json.loads(raw), dict)
-    except (json.JSONDecodeError, TypeError, RecursionError):
+    except (ValueError, TypeError, RecursionError):
         return False
 
 
@@ -210,9 +238,7 @@ def canonical_tool_args(raw: str) -> str:
     would blank it to ``"{}"``. Unrepairable args are returned unchanged so the
     caller can choose whether to keep, drop, or replace them.
     """
-    if not raw:
-        return raw
-    if is_json_object(raw):
+    if not raw or is_json_object(raw):
         return raw
     try:
         return compact_json(repair_jsonish(raw))
@@ -222,6 +248,8 @@ def canonical_tool_args(raw: str) -> str:
 
 def sdk_safe_tool_args(raw: str) -> str:
     """Return args that the SDK integrity pass will accept without warnings."""
+    if is_json_object(raw):
+        return raw
     fixed = canonical_tool_args(raw)
     return fixed if is_json_object(fixed) else "{}"
 
@@ -238,15 +266,16 @@ def _validator(schema_json: str) -> Any:
     return validator_type(schema)
 
 
-def schema_error(arguments: object, schema: object) -> str | None:
+def schema_error(arguments: object, schema: object, spelt: str = "") -> str | None:
     """One line saying how ``arguments`` break ``schema``; None when they fit
-    or there is no schema."""
+    or there is no schema. ``spelt`` is the `Tool.schema_json` of a tool's
+    own schema, which spares spelling it again."""
     if not isinstance(schema, dict):
         return None
     from jsonschema import exceptions as jsonschema_exceptions
 
     try:
-        _validator(json.dumps(schema, sort_keys=True)).validate(arguments)
+        _validator(spelt or json.dumps(schema, sort_keys=True)).validate(arguments)
     except (jsonschema_exceptions.SchemaError, jsonschema_exceptions.ValidationError) as exc:
         return " ".join(exc.message.split())
     return None

@@ -5,12 +5,14 @@ First word of the line is always command completion from the command table
 (a bare word gets an implicit leading ``/`` — ``comp`` -> ``/compact``). For
 every other word, path detection runs FIRST — a token that looks like a path
 (``/a/b`` or ``@/a/b``) always wins filesystem completion regardless of which
-command it's an argument to — then the command's ``complete`` source decides:
+command it's an argument to, but for ``agents`` and ``models``, whose names
+have slashes — then the command's ``complete`` source decides:
 
 - ``set``    -> setting keys; the word after the key completes the setting's
   choices (`js.setting_choices`), e.g. ``EFFORT``.
 - ``fset``   -> /fset entries; the word after the name completes the
   entry's choices, e.g. ``CODE_STYLE`` and ``THEME``.
+- ``agents``, ``models`` -> the names `js.complete_values` finds.
 - ``events`` -> event names.
 - ``path``   -> filesystem.
 - none       -> no completion (a command argument never reaches the
@@ -25,7 +27,6 @@ rotating menu is configured on the screen, not here.
 
 from __future__ import annotations
 
-import glob
 import os
 import re
 import subprocess
@@ -33,7 +34,7 @@ from collections.abc import Callable, Iterable, Mapping
 
 from prompt_toolkit.completion import Completer, Completion
 
-from . import events, fset, setting_choices, spelling
+from . import complete_values, events, fset, setting_choices, spelling
 
 _TRAILING_TOKEN = re.compile(r"\S*$")  # run of non-space chars before the cursor
 
@@ -76,12 +77,18 @@ def path_candidates(token: str) -> list[str]:
     at = token.startswith("@")
     raw = token[1:] if at else token
     base = os.path.expanduser(raw)
+    cut = base.rfind("/") + 1
+    folder, start = ("@" if at else "") + base[:cut], base[cut:]
     try:
-        hits = glob.glob(glob.escape(base) + "*")
+        with os.scandir(base[:cut] or ".") as entries:
+            hits = [entry for entry in entries if entry.name.startswith(start)
+                    and (start.startswith(".") or not entry.name.startswith("."))]
+        # The listing says what is a folder; only a link has to be looked at.
+        folders = {entry.name for entry in hits
+                   if (os.path.isdir(entry.path) if entry.is_symlink() else entry.is_dir(follow_symlinks=False))}
     except OSError:
         return []
-    prefix = "@" if at else ""
-    return [prefix + (h + "/" if os.path.isdir(h) else h) for h in sorted(hits)]
+    return [folder + name + ("/" if name in folders else "") for name in sorted(entry.name for entry in hits)]
 
 
 def event_candidates(token: str) -> list[str]:
@@ -152,6 +159,8 @@ class JsCompleter(Completer):
             return found, len(token)
         words = before.split()
         head = words[0].removeprefix("/").lower()
+        if table.get(head) in ("agents", "models"):
+            return complete_values.values(table[head], token) if len(words) == 1 else [], len(token)
         if looks_like_path(token):
             return path_candidates(token), len(token)
         if head not in table:
@@ -181,9 +190,9 @@ class JsCompleter(Completer):
         if source == "path":
             return path_candidates(token), len(token)
         if source == "demo":
-            from . import demo
+            from . import demo_cli
 
-            return _prefix([*demo.GROUPS, demo.ALL], token), len(token)
+            return _prefix([*demo_cli.GROUPS, demo_cli.ALL], token), len(token)
         return [], len(token)
 
     def get_completions(self, document, complete_event):

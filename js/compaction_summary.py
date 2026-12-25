@@ -41,13 +41,6 @@ if TYPE_CHECKING:
     from .turn_call import ModelRequest
 
 
-def _pre_hook_command(cfg: Config) -> str:
-    raw = compaction_settings.get(cfg, "COMPACTION_HINT_COMMAND")
-    if not isinstance(raw, str):
-        return ""
-    return raw.strip()
-
-
 _HEADING_LINES = """\
 ## Goal
 ## What the user asked for and said
@@ -66,14 +59,14 @@ def run_pre_hook(cfg: Config) -> str:
     """The compact pre-hook's stdout, the guidance for the summarizer. A hook
     that fails or times out warns the user and gives no guidance: its error
     text is not instructions for the model."""
-    hook = _pre_hook_command(cfg)
-    if not hook:
+    hook = compaction_settings.get(cfg, "COMPACTION_HINT_COMMAND")
+    if not isinstance(hook, str) or not hook.strip():
         return ""
     shell_path = compaction_settings.get(cfg, "COMPACTION_HINT_SHELL_PROGRAM") or os.environ.get("SHELL", "/bin/sh")
     cap = int(_settings.knob_attr(cfg, "max_bash_output_bytes", "SHELL_OUTPUT_MAX"))
     try:
         result = run_capped(
-            [shell_path, "-c", hook],
+            [shell_path, "-c", hook.strip()],
             None,
             timeout=compaction_settings.get_int(cfg, "COMPACTION_HINT_TIMEOUT"),
             cwd=str(cfg.project_dir),
@@ -83,12 +76,10 @@ def run_pre_hook(cfg: Config) -> str:
     except Exception as exc:  # noqa: BLE001
         compaction_attempt.notice(msgs.FAILED_WARN, error=f"COMPACTION_HINT_COMMAND failed: {type(exc).__name__}: {exc}")
         return ""
-    stdout = result.stdout.decode("utf-8", errors="replace")
-    stderr = result.stderr.decode("utf-8", errors="replace")
-    if result.stdout_truncated:
-        stdout = stdout.rstrip("\n") + f"\n{truncation_marker(cap)}\n"
-    if result.stderr_truncated:
-        stderr = stderr.rstrip("\n") + f"\n{truncation_marker(cap)}\n"
+    stdout, stderr = (
+        text.rstrip("\n") + f"\n{truncation_marker(cap)}\n" if cut else text for text, cut in (
+            (result.stdout.decode("utf-8", errors="replace"), result.stdout_truncated),
+            (result.stderr.decode("utf-8", errors="replace"), result.stderr_truncated)))
     if result.returncode != 0:
         compaction_attempt.notice(msgs.FAILED_WARN,
                   error=f"COMPACTION_HINT_COMMAND exited {result.returncode}: {(stderr or stdout).strip()}")
@@ -164,14 +155,19 @@ def serialize_conversation(messages: list[dict], *, tool_result_chars: int) -> s
     return "\n\n".join(parts)
 
 
+def _is_summary(message: dict) -> bool:
+    """Whether ``message`` is the summary an earlier compaction left."""
+    content = message.get("content")
+    return message.get("role") == "user" and isinstance(content, str) and content.startswith(_SUMMARY_OPEN)
+
+
 def _split_previous_summary(messages: list[dict]) -> tuple[str, list[dict]]:
     """(previous summary text, the messages without it)."""
     previous: list[str] = []
     rest: list[dict] = []
     for message in messages:
-        content = message.get("content")
-        if message.get("role") == "user" and isinstance(content, str) and content.startswith(_SUMMARY_OPEN):
-            body = content[len(_SUMMARY_OPEN):]
+        if _is_summary(message):
+            body = message["content"][len(_SUMMARY_OPEN):]
             previous.append(body.removesuffix("</compaction-summary>").strip())
         else:
             rest.append(message)
@@ -202,11 +198,7 @@ def replay_messages(cached: CachedRequest, history: Sequence[dict]) -> list | No
 
 
 def _replay_prompt(history: Sequence[dict], extra: str) -> str:
-    has_previous = any(
-        m.get("role") == "user" and isinstance(m.get("content"), str) and m["content"].startswith(_SUMMARY_OPEN)
-        for m in history
-    )
-    task = snippets.render('compaction-replay-update' if has_previous else 'compaction-start')
+    task = snippets.render('compaction-replay-update' if any(map(_is_summary, history)) else 'compaction-start')
     return snippets.render('compaction-replay', TASK=task, HEADINGS=_HEADING_LINES, EXTRA=extra)
 
 

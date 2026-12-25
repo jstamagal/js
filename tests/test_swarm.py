@@ -397,17 +397,17 @@ def test_concurrent_subscriptions_preserve_all_kinds(tmp_path):
 def test_subscription_readers_see_complete_snapshot(tmp_path, monkeypatch):
     room = swarm.Room(tmp_path / "bus")
     room.subscribe("a", "original")
-    write_text = Path.write_text
+    rename = os.replace
     observations = []
 
-    def interrupted_write(path, text, *args, **kwargs):
-        write_text(path, text[:1], *args, **kwargs)
+    def interrupted_write(written, path):
         observations.append(room.subs_of("a"))
-        return write_text(path, text, *args, **kwargs)
+        rename(written, path)
 
-    monkeypatch.setattr(Path, "write_text", interrupted_write)
+    monkeypatch.setattr(os, "replace", interrupted_write)
     room.subscribe("a", "second")
     assert observations == [{"original"}]
+    monkeypatch.undo()
     assert room.subs_of("a") == {"original", "second"}
     room.subscribe("a", "original", on=False)
     assert room.subs_of("a") == {"second"}

@@ -89,7 +89,8 @@ persists each completed turn.
 | `js/turn_settings.py` | the settings a turn reads: one row each, projected from the settings store onto `Config` and `ToolContext` |
 | `js/model_client.py` | the model I/O boundary: one streamed call over the Vercel AI Python SDK (`stream_model_async`), its client and wire protocol |
 | `js/provider_errors.py` | a provider's failures, named: which are retried (`retryable`), `FirstByteTimeoutError`, `StreamIdleError` |
-| `js/stream_protocols.py` | the wire protocols a stream is read through: Anthropic thinking and redacted thinking, `reasoning_content`, Responses |
+| `js/stream_protocols.py` | the wire protocols a stream is read through: Anthropic thinking and redacted thinking, Responses |
+| `js/chat_completions.py` | chat completions, spoken by js itself over httpx2, `reasoning_content` included |
 | `js/request_params.py` | a request's parameters: sampling per wire, output and reasoning budgets, the prompt-cache key |
 | `js/stream_transport.py` | the request's HTTP layer: response ownership, the network channel (`NetCall`), the first-byte wait |
 | `js/network_display.py` | the network channel's notices and failures, and its installed sink (`install_sink`) |
@@ -105,8 +106,10 @@ persists each completed turn.
 | `js/console.py` | js's console sink (`ConsoleSink`): draws output events on stdout or the screen, folds tool runs (`ToolTrace`); `trace_call`, `trace_result`, `emit_event` |
 | `js/turn_stream.py` | a turn's events (`TurnEvents`) and its streamed reply as output events (`StreamSink`) |
 | `js/output.py` | output events (`OutputEvent`), the `Sink` a turn emits them to (`Telemetry.sink`), the list of the loop's events and their fields |
-| `js/display.py` | answer text on its way to the terminal: the speakers' marks, the answer stream (`Display`), the colours (`Theme`) |
-| `js/rich_text.py` | what is drawn with rich: Markdown (`render_markdown`), the colours (`Theme`), a console that renders to a string; loaded only when something is drawn |
+| `js/display.py` | answer text on its way to the terminal: the speakers' marks, the answer stream (`Display`) |
+| `js/rich_text.py` | Markdown as rows of coloured pieces (`render_markdown`); loads the Markdown parser |
+| `js/pieces.py` | the rows of pieces Markdown and tool exchanges are drawn as, wrapped and painted, and their colours (`Theme`) |
+| `js/code_colours.py` | code in the colours of a Pygments style; a lexer's rules matched as one regex a state |
 | `js/tool_display.py` | a tool exchange as the screen draws it (`render_exchange`), and a run of them as one row (`render_run`) |
 | `js/resume_view.py` | a resumed session's last exchanges, in the order a turn drew them (`resume_parts`) |
 | `js/text_layout.py` | text in terminal columns: `cells`, `cut_points`, wrapping, the terminal's width |
@@ -116,7 +119,7 @@ persists each completed turn.
 | `js/turn_call.py` | one model call with its retries, overflow recovery, escalated resend and signed-reasoning resend (`ModelCaller`) |
 | `js/memory.py` | locked JSONL persistence and loader control marks |
 | `js/session_text.py` | a session's parse (`_Transcript`), which every lookup of a mark, title or stamp reads: the `session.txt` beside it, and what the index stores for it (summary with its preview and `js sessions --json` fields, message rows, search lines) |
-| `js/session_index.py` | the index `var/cache/sessions.sqlite`: stored when a turn is saved, a chat is named or `/model` switches (`store`), caught up before a listing (`catch_up`), rebuilt when damaged or of another layout |
+| `js/session_index.py` | the index `var/cache/sessions.sqlite`: `store` keeps a chat's entry; `catch_up` brings it in step for a listing; rebuilt when damaged or of another layout |
 | `js/session_binary.py` | the `js-sessions` binary (`rust/sessions`): where it is, running a mode; missing is an error naming `just install` |
 | `js/sessions_cli.py` | `js sessions`: the chats a query lists, as a table or JSON; `show`, `rename`, and `search`, the picker |
 | `js/session_picker.py` | `js sessions search`, `/sessions search` and bare `js --session`: the binary on the terminal (handed over by the REPL's prompt_toolkit), its choice turned into the session js continues in, a branch made |
@@ -125,7 +128,7 @@ persists each completed turn.
 | `js/compaction_settings.py` | the compaction settings a run reads, each with its stock default when unset or out of range |
 | `js/microcompact.py` | old tool results cleared in place, for overflow recovery (`recover_overflow`) or a turn's budget (`clear_for_budget`) |
 | `js/compaction_summary.py` | the summary request: the last request replayed with the instructions appended (`replay_messages`), else the conversation as a plain-text transcript; the prompt, the call |
-| `js/compaction_attempt.py` | one compaction attempt (`attempt`): its notices (`printing`) and its record in the chat's `session.jsonl` |
+| `js/compaction_attempt.py` | one compaction attempt (`attempt`): its notices (`notice`) and its record in the chat's `session.jsonl` |
 | `js/usage.py` | per-session token and cost totals, the `usage` records, the meter a turn charges its calls to |
 | `js/run_cap.py` | `--cap`: the run's time and token budget, what each call spends of it, the stop it takes at zero, exit 124 |
 | `js/session_summary.py` | the run's summary from the chat's records, subagents' included: the box `/stats` and the REPL's exit print, the `-:-` lines of `js -p --debug` |
@@ -179,8 +182,8 @@ argv it hands the engine is already the jail's.
 
 `rust/sessions` is the `js-sessions` binary: the session picker and catalog. Python still owns the session files and their parse;
 `js/session_text.py` stores each session's summary, message rows and search
-text in `var/cache/sessions.sqlite` when a turn is saved, a chat is named or
-`/model` switches, and the binary reads that index and never writes it:
+text in `var/cache/sessions.sqlite` once the chat has grown by an eighth and
+when the REPL ends, and the binary reads that index and never writes it:
 
 - `js-sessions stale` walks the sessions (live and rotated) and names the
   files the index is behind on; `session_index.catch_up` parses those.
@@ -770,8 +773,8 @@ and `compaction.compacted()` tells a compaction from a skip by the entry.
 
 The `/help` column (`CMD_*`), `js --help` (`SHORT_HELP`), every argparse help
 and description (`OPT_*`) and argparse's own headings and refusal go through
-entries too; `msgs.ArgumentParser` wires the last two. `SettingSpec` docs stay
-in the settings registry beside their key, and the kernel panel's field
+entries too; `msgs.ArgumentParser` wires the last two. A setting's help stays
+in `defaults/settings.json` beside its key, and the kernel panel's field
 labels stay in the panel. The commit helper prints its entries with
 `.text()`, because the commit agent reads its output: no colour, no slot.
 Tool results, tool descriptions and prompts are the model's text and stay

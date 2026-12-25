@@ -29,7 +29,6 @@ class Charged(ValueError):
     """A failed request whose response reports a charge."""
 
     def __init__(self, ticks, where, detail):
-        self.ticks = ticks
         if "moderat" in detail.lower():
             first = f"the provider's content filter rejected the result after generating it ({where}: {detail})"
         else:
@@ -119,7 +118,7 @@ def endpoint_port(url):
     return url.port or {"http": 80, "https": 443, "socks5": 1080, "socks5h": 1080}.get(url.scheme)
 
 
-class Network(httpcore2.SyncBackend):
+class Network:
     """The connections of one run, for stopping it from another thread.
 
     `client` makes an httpx2 client whose connections this backend opens;
@@ -146,7 +145,7 @@ class Network(httpcore2.SyncBackend):
         return client
 
     def connect_tcp(self, *args, **kwargs):
-        stream = super().connect_tcp(*args, **kwargs)
+        stream = httpcore2.SyncBackend().connect_tcp(*args, **kwargs)
         self._sockets.append(stream.get_extra_info("socket").dup())
         if self.aborted.is_set():
             stream.close()

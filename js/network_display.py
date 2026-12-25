@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import re
 import socket
 import sys
@@ -37,22 +38,10 @@ def draw(line: str, *, debug: bool = False, fallback: bool = False) -> None:
     ``fallback``; one marked ``debug``, of no turn's, only while DEBUG is on."""
     if debug and not fallback and not display.debugging():
         return
-    sink = installed_sink
-    if sink is None and fallback:
-        print(msgs.for_stream(_net_line(line), sys.stderr), file=sys.stderr)
-    elif sink is not None:
-        try:
-            sink(_net_line(line))
-        except Exception:  # noqa: BLE001 — a display failure never fails the request
-            pass
-
-
-def always(line: object) -> None:
-    """Draw a notice through the installed channel, else on stderr."""
-    sink = installed_sink
-    if sink is not None:
-        sink(_net_line(line))
-    else:
+    if installed_sink is not None:
+        with contextlib.suppress(Exception):  # a display failure never fails the request
+            installed_sink(_net_line(line))
+    elif fallback:
         print(msgs.for_stream(_net_line(line), sys.stderr), file=sys.stderr, flush=True)
 
 
@@ -65,11 +54,7 @@ def countdown_start(line_for, seconds: float) -> None:
     redrawn in place and erased when it ends. Only on a terminal with no
     channel installed (`js -p`): the REPL's status bar counts both."""
     global _countdown
-    try:
-        tty = sys.stderr.isatty()
-    except (AttributeError, ValueError, OSError):
-        tty = False
-    if installed_sink is not None or not tty:
+    if installed_sink is not None or not msgs.is_terminal(sys.stderr):
         return
     _countdown = line_for
     countdown_tick(seconds)
@@ -109,13 +94,7 @@ def describe_failure(exc: BaseException) -> msgs.Said:
     """One line naming a failed model request: status, js's own timeout,
     DNS, timeout or connect. A `said()` entry: NET_STATUS_FAILURE or
     NET_FAILURE."""
-    seen: set[int] = set()
-    chain: list[BaseException] = []
-    current: BaseException | None = exc
-    while current is not None and id(current) not in seen:
-        seen.add(id(current))
-        chain.append(current)
-        current = current.__cause__ or current.__context__
+    chain = provider_errors.error_chain(exc)
 
     outage = outage_failure(chain)
     if outage is not None:

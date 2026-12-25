@@ -46,16 +46,6 @@ def _floor(value: object) -> float:
     return rotate.parse_age(text).seconds
 
 
-def _size(count: float) -> str:
-    if count < 1024:
-        return msgs.ROTATE_SIZE_BYTES.words(count=int(count))
-    for unit in ("KB", "MB", "GB"):
-        count /= 1024
-        if count < 1024 or unit == "GB":
-            return msgs.ROTATE_SIZE.words(value=count, unit=unit)
-    raise AssertionError("unreachable")
-
-
 def _report_skipped(skipped: list[tuple[Path, str]]) -> None:
     for path, why in skipped:
         msgs.warn(msgs.ROTATE_SKIPPED, path=path, why=why)
@@ -74,17 +64,17 @@ def run_rotate(args: argparse.Namespace) -> int:
         selected = rotate.plan(age, floor=floor)
         sized = rotate.sizes(selected.files())
         for path, size in sized:
-            msgs.say(msgs.ROTATE_WOULD, size=_size(size), path=path)
+            msgs.say(msgs.ROTATE_WOULD, size=msgs.size(size), path=path)
         for path in selected.in_use:
             msgs.say(msgs.ROTATE_WOULD_SKIP, path=path)
         before = sum(size for _, size in sized)
         after = rotate.estimate([path for path, _ in sized], fmt)
-        msgs.say(msgs.ROTATE_DRY_SUMMARY, files=len(sized), before=_size(before), after=_size(after),
-                 freed=_size(before - after), format=fmt)
+        msgs.say(msgs.ROTATE_DRY_SUMMARY, files=len(sized), before=msgs.size(before), after=msgs.size(after),
+                 freed=msgs.size(before - after), format=fmt)
         return 0
     tally = rotate.rotate(age, fmt, floor=floor)
     _report_skipped(tally.skipped)
-    msgs.say(msgs.ROTATE_SUMMARY, files=tally.files, before=_size(tally.before), after=_size(tally.after),
+    msgs.say(msgs.ROTATE_SUMMARY, files=tally.files, before=msgs.size(tally.before), after=msgs.size(tally.after),
              skipped=len(tally.skipped), archive=paths.archive_root())
     return 1 if tally.failed else 0
 
@@ -109,10 +99,10 @@ def run_restore(args: argparse.Namespace) -> int:
             found = archive.located(live)
             size = found.stat().st_size if found is not None else 0
             total += size
-            msgs.say(msgs.RESTORE_WOULD, size=_size(size), path=live)
-        msgs.say(msgs.RESTORE_DRY_SUMMARY, files=len(files), size=_size(total))
+            msgs.say(msgs.RESTORE_WOULD, size=msgs.size(size), path=live)
+        msgs.say(msgs.RESTORE_DRY_SUMMARY, files=len(files), size=msgs.size(total))
         return 0
     restored, size, failed = rotate.restore_all(files)
     _report_skipped(failed)
-    msgs.say(msgs.RESTORE_SUMMARY, files=restored, size=_size(size))
+    msgs.say(msgs.RESTORE_SUMMARY, files=restored, size=msgs.size(size))
     return 1 if failed else 0

@@ -22,6 +22,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .. import jsapi
 from ..cases import Case, slug
 
 # A body that prints a marker, per subsystem language; `fail` exits 3 with
@@ -150,7 +151,7 @@ def layout(px: Prompt) -> dict:
         project.mkdir(parents=True, exist_ok=True)
         subprocess.run(["git", "init", "-q", str(project)], check=True)
     project_agents = project / ".js" / "etc" / "agents"
-    stock = paths.stock_agents_dir()
+    stock = jsapi.stock_agents_dir()
     # the home layer shadows a stock agent whole
     _agent(home_agents, "slim", "jsmark home slim prompt %%CURRENT_SESSION_AGENT%%\n")
     _agent(home_agents, "jsmark-home", "jsmark home agent\n!{sh echo jsmark-home-sh}\n")
@@ -182,6 +183,7 @@ def layout(px: Prompt) -> dict:
     if not big.exists():
         _write(big, "jsmark included line of text for the large include case\n" * 18000)
     _write(px.work / "include-small.md", "jsmark-included-small\n")
+    _write(Path.home() / "jsmark-tilde.md", "jsmark-tilde\n")
     _write(px.work / "not-utf8.md", "")
     (px.work / "not-utf8.md").write_bytes(b"\xff\xfe\x00bad")
     return {"stock": sorted(p.name for p in stock.iterdir() if (p / "agent.yaml").exists()),
@@ -248,8 +250,7 @@ def directive_cases(px: Prompt) -> list[PromptCase]:
                    {"subsystem": "file", "form": "large"}),
         PromptCase("includes", "not-text", lambda: px.expand(f"[!{{file {px.work / 'not-utf8.md'}}}]"), equals("[]"),
                    {"subsystem": "file", "form": "not-text"}),
-        PromptCase("includes", "tilde-path", lambda: px.expand(f"!{{file ~/{os.path.relpath(small, Path.home())}}}"),
-                   equals("jsmark-included-small\n"),
+        PromptCase("includes", "tilde-path", lambda: px.expand("[!{file ~/jsmark-tilde.md}]"), equals("[jsmark-tilde\n]"),
                    {"subsystem": "file", "form": "tilde"}),
     ]
     # Shell and Code: every code subsystem, inline and fenced, ok, failing, partial
@@ -338,7 +339,7 @@ def message_cases(px: Prompt, made: dict) -> list[PromptCase]:
         for exchange in settled.prompt_spec.exchanges:
             if exchange.user is not None:
                 text = px.M.expand_user(exchange, settled.config, prompt)
-                word = px.M.control_word(exchange.user, text, prompt)
+                word = jsapi.control_word(exchange.user, text, prompt)
                 texts.append(f"user[{word or ''}]: {text}")
                 if word == px.M.PASS:
                     continue
@@ -360,7 +361,7 @@ def message_cases(px: Prompt, made: dict) -> list[PromptCase]:
 
         settled = px.settle(agent)
         done = asyncio.run(px.M.initialize(settled.config, settled.prompt_spec, [],
-                                           SimpleNamespace(), save=False, prompt=prompt,
+                                           SimpleNamespace(transcript_log=None), save=False, prompt=prompt,
                                            run_turn=no_turn))
         return done.took_prompt
 
@@ -403,7 +404,7 @@ def cases(work: Path) -> list[Case]:
 
 def enumerate_surface() -> dict:
     """What prompt assembly can do, read from js."""
-    from js import agent_messages, paths, promptexpand
+    from js import agent_messages, promptexpand
 
     escape_groups = [g for g in promptexpand._DIRECTIVE.groupindex
                      if g in ("bs", "ibs", "ebs", "vbs", "itick", "etick", "vtick", "literal_span")]
@@ -411,7 +412,7 @@ def enumerate_surface() -> dict:
             "variables": sorted(promptexpand.session_variables(object())),
             "escapes": escape_groups,
             "controls": [agent_messages.PASS, agent_messages.LOOP, agent_messages.HALT],
-            "stock_agents": sorted(p.name for p in (paths.stock_agents_dir()).iterdir()
+            "stock_agents": sorted(p.name for p in jsapi.stock_agents_dir().iterdir()
                                    if (p / "agent.yaml").exists())}
 
 

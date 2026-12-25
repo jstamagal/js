@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import sys
+import weakref
 from collections.abc import Callable, Iterator
 from typing import Any
 
@@ -60,6 +61,26 @@ def _asyncgen_shutdown_filter(previous: Callable[..., None] | None) -> Callable[
     return handler
 
 
+_in_line: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = weakref.WeakKeyDictionary()
+
+
+async def one_per_pass() -> None:
+    """Return to one waiting coroutine per pass of the loop, in the order they
+    came. For a step that takes milliseconds and that many subagents reach at
+    once: between two passes the loop reads the keys and draws the screen."""
+    async with _in_line.setdefault(asyncio.get_running_loop(), asyncio.Lock()):
+        await asyncio.sleep(0)
+
+
+async def _cancel_the_rest() -> None:
+    """Cancel the loop's other tasks and wait until they have ended."""
+    rest = asyncio.all_tasks() - {asyncio.current_task()}
+    for task in rest:
+        task.cancel()
+    if rest:
+        await asyncio.wait(rest)
+
+
 @contextlib.contextmanager
 def owned_loop() -> Iterator[asyncio.Runner]:
     """An event loop of the caller's own, for all the coroutines it runs on
@@ -84,6 +105,9 @@ def owned_loop() -> Iterator[asyncio.Runner]:
         # connections on it. Only a process that made a model call has them.
         model_client = sys.modules.get(f"{__package__}.model_client")
         if model_client is not None:
+            # First what still waits on them: a call whose connection closes
+            # under it takes that for a failure, and announces a retry.
+            runner.run(_cancel_the_rest())
             with contextlib.suppress(Exception):
                 runner.run(model_client.close_shared_http_clients())
         install_asyncgen_shutdown_filter(runner.get_loop())

@@ -34,18 +34,17 @@ from . import (
     message_times,
     messages as msgs,
     model_client,
-    model_metadata,
     output,
     providers,
     request_params,
     result_caps,
     retry,
     routing,
+    session_store,
     settings as _settings,
     skills,
     snippets,
     stream_transport,
-    tool_args,
     tool_calls,
     tool_errors,
     tool_result_messages,
@@ -73,12 +72,6 @@ from .turn_stream import StreamSink, TurnEvents
 from .turn_surface import SurfaceJournal
 
 _UNSET = object()
-
-
-# --------------------------------------------------------------------------
-# Max-output recovery
-# --------------------------------------------------------------------------
-
 
 
 # --------------------------------------------------------------------------
@@ -193,25 +186,21 @@ def _cache_key(cfg: Config) -> str | None:
     session_file = getattr(cfg, "session_file", None)
     if session_file is None or Path(session_file).name in ("", os.devnull, "null"):
         return None
-    identity = f"{cfg.agent_id}\0{Path(session_file).expanduser().resolve(strict=False)}"
+    identity = f"{cfg.agent_id}\0{session_store.file_key(os.path.expanduser(session_file))}"
     return "js-" + hashlib.sha256(identity.encode("utf-8")).hexdigest()[:_CACHE_KEY_MAX - 3]
 
 
 def _prepare_turn_context(context: ToolContext, cfg: Config, request: ModelRequest,
-                          registry: ToolRegistry, event_hooks: Any,
+                          vision: bool, registry: ToolRegistry, event_hooks: Any,
                           approve: event_mod.Approve | event_mod.Approval | None = None,
                           ) -> context_budget.TokenState:
     """Set ``context`` up for this turn and return its token state, which
     persists across the turns of one context."""
     # Delegation inherits this turn's effective settings, not a fresh env load
     # or a stale config left on a reused context. Do not mutate the caller's cfg.
-    context.config = replace(
-        cfg, model=request.model, provider_id=request.provider_id,
-        provider_base_url=request.base_url, provider_api_key=request.api_key,
-        reasoning_effort=request.effort, max_output_tokens=request.max_out,
-        vision_enabled=vision_enabled_for_model(request.model, getattr(cfg, "settings", None),
-                                                provider_id=request.provider_id, base_url=request.base_url),
-    )
+    context.config = (
+        cfg if (cfg.reasoning_effort, cfg.max_output_tokens, cfg.vision_enabled) == (request.effort, request.max_out, vision)
+        else replace(cfg, reasoning_effort=request.effort, max_output_tokens=request.max_out, vision_enabled=vision))
     context.tool_registry = registry
     context.agent_id = cfg.agent_id
     context.attach_chat(cfg.session_file)
@@ -298,11 +287,11 @@ def _note_user_skill(messages: list[dict], registry: ToolRegistry) -> None:
         note_skill_loaded(user_skill)
 
 
-def _record_assistant(reply: ModelReply, *, cfg: Config, request: ModelRequest, system: str,
-                      messages: list[dict], convo: TurnConvo, registry: ToolRegistry,
-                      context: ToolContext, token_state: context_budget.TokenState,
-                      telemetry: Telemetry, events: TurnEvents, sink: StreamSink,
-                      suppress_output: bool) -> tuple[list[tool_calls.PendingToolCall], str | None, ToolRegistry]:
+async def _record_assistant(reply: ModelReply, *, cfg: Config, request: ModelRequest, system: str,
+                            messages: list[dict], convo: TurnConvo, registry: ToolRegistry,
+                            context: ToolContext, token_state: context_budget.TokenState,
+                            telemetry: Telemetry, events: TurnEvents, sink: StreamSink,
+                            suppress_output: bool) -> tuple[list[tool_calls.PendingToolCall], str | None, ToolRegistry]:
     """Append the reply to the history and the convo. Returns the tool calls
     to run, the reply's incomplete reason, and the registry that authorizes
     the calls: the surface this model call saw."""
@@ -370,7 +359,7 @@ def _record_assistant(reply: ModelReply, *, cfg: Config, request: ModelRequest, 
         payload = {"text": text, "finish_reason": result.finish_reason}
         if incomplete_reason:
             payload["incomplete_reason"] = incomplete_reason
-        events.emit("response", **payload)
+        await events.emit_waiting("response", **payload)
     return pending_calls, incomplete_reason, dispatch_registry
 
 
@@ -410,8 +399,8 @@ async def _record_tool_results(pending_calls: list[tool_calls.PendingToolCall], 
         telemetry.event("tool_scheduled", tool=pc.called_name or pc.name, call_id=pc.id)
     for index, pc in enumerate(pending_calls):
         call = {"id": pc.id, "name": tool_calls.canonical_tool_call_name(pc.name, registry),
-                "arguments": tool_args.canonical_tool_args(pc.arguments())}
-        emission = events.emit("tool_call", **call)
+                "arguments": pc.canonical_arguments()}
+        emission = await events.emit_waiting("tool_call", **call)
         refusal = event_mod.refusal_of(emission)
         rewrite = event_mod.arguments_of(emission)
         if not refusal and rewrite is not None and pc.validation_error is None:
@@ -461,7 +450,7 @@ async def _record_tool_results(pending_calls: list[tool_calls.PendingToolCall], 
         if asyncio.current_task().cancelling():
             raise
         stopped = True
-        progress.stopped.set()
+        progress.stopped = True
         for pc in pending_calls:
             if pc.id not in progress.records:
                 progress.record(pc, {}, "")
@@ -493,17 +482,14 @@ async def _record_tool_results(pending_calls: list[tool_calls.PendingToolCall], 
         records: list[dict] = []
         for pc, _args, result_value in dispatch_records:
             name = tool_calls.canonical_tool_call_name(pc.name, registry)
-            events.emit(
-                "tool_result",
-                id=pc.id,
-                name=name,
-                result=result_value,
-            )
             record = tool_result_messages.tool_result_record(pc.id, called_as.get(pc.id, name),
                                                              result_value)
             records.append(message_times.note_time(record, progress.finished.get(pc.id)))
         # One append for the batch: its media follow all of its tool messages.
         convo.append(*records)
+        for pc, _args, result_value in dispatch_records:
+            name = tool_calls.canonical_tool_call_name(pc.name, registry)
+            await events.emit_waiting("tool_result", id=pc.id, name=name, result=result_value)
     return dispatch_records
 
 
@@ -630,7 +616,7 @@ async def _run_turn(cfg: Config, system: str, messages: list[dict], telemetry: T
         # The sampling of the model this turn runs, resolved like every other.
         sampling = login_defaults.sampling(cfg)
     cfg = login_defaults.for_turn(cfg)
-    model_metadata.bind_settings(getattr(cfg, "settings", None))
+    _settings.bind_live_settings(getattr(cfg, "settings", None))
     request = _turn_request(
         cfg, reasoning_effort_override=reasoning_effort_override, max_output_override=max_output_override,
         sampling=sampling,
@@ -644,10 +630,9 @@ async def _run_turn(cfg: Config, system: str, messages: list[dict], telemetry: T
     profile = tool_calls.resolve_alias_profile(getattr(cfg, "settings", {}) or {}, model, provider_id, base_registry)
     base_registry = base_registry.with_public_aliases(profile)
     alias_map = base_registry.public_aliases
-    convo = TurnConvo(system, messages, provider_id=provider_id, model=model,
-                      vision=vision_enabled_for_model(model, getattr(cfg, "settings", None),
-                                                      provider_id=provider_id, base_url=request.base_url),
-                      tool_aliases=alias_map)
+    vision = vision_enabled_for_model(model, getattr(cfg, "settings", None),
+                                      provider_id=provider_id, base_url=request.base_url)
+    convo = TurnConvo(system, messages, provider_id=provider_id, model=model, vision=vision, tool_aliases=alias_map)
     active_context = tool_context
     owns_mcp_host = mcp_host is None
     if owns_mcp_host and ceiling is None and getattr(cfg, "mcp", None) is not None and getattr(cfg.mcp, "servers", ()):
@@ -674,7 +659,7 @@ async def _run_turn(cfg: Config, system: str, messages: list[dict], telemetry: T
         active_context.skill_catalog = skill_catalog
         surface = SurfaceJournal(getattr(cfg, "session_file", None), agent_id=cfg.agent_id,
                                  registry=active_registry)
-        token_state = _prepare_turn_context(active_context, cfg, request, active_registry, event_hooks, approve)
+        token_state = _prepare_turn_context(active_context, cfg, request, vision, active_registry, event_hooks, approve)
         turn_approval = active_context.tool_approval
         turn_status = active_context.turn_status
 
@@ -685,9 +670,7 @@ async def _run_turn(cfg: Config, system: str, messages: list[dict], telemetry: T
             mcp_host.event_sink = events.emit
             # Its servers start under this turn's jail settings.
             mcp_host.tool_context = active_context
-        if begun is None:
-            events.start(len(messages))
-        else:
+        if begun is not None:
             events.moved(model, provider_id)
 
         def after_failure(error: Exception) -> Config | None:
@@ -702,10 +685,8 @@ async def _run_turn(cfg: Config, system: str, messages: list[dict], telemetry: T
         sink = StreamSink(telemetry, turn_status, events, settings=getattr(cfg, "settings", None),
                           suppress_output=suppress_output)
         budget = TurnBudget(
-            replace(cfg, model=model, provider_id=provider_id,
-                    provider_base_url=request.base_url, provider_api_key=request.api_key),
-            convo, token_state, active_context, telemetry=telemetry, turn_status=turn_status,
-            emit=events.emit, resolve_window=resolve_window, max_out=request.max_out,
+            cfg, convo, token_state, active_context, telemetry=telemetry, turn_status=turn_status,
+            emit=events.emit, resolve_window=resolve_window,
         )
         limits = CallLimits.from_settings(getattr(cfg, "settings", None))
         caller = ModelCaller(
@@ -744,6 +725,8 @@ async def _run_turn(cfg: Config, system: str, messages: list[dict], telemetry: T
             await mcp_host.close()
         raise
     try:
+        if begun is None:
+            await events.start(len(messages))
         _tell_passed(cfg, active_context)
         # The eager MCP servers' tools are on the surface from the first call.
         for server, error in await active_registry.connect_eager():
@@ -754,7 +737,7 @@ async def _run_turn(cfg: Config, system: str, messages: list[dict], telemetry: T
         resumes_sent = 0
         while True:
             reply = await caller.call(phase="midturn" if durable_side_effects_started else "preflight")
-            pending_calls, incomplete_reason, dispatch_registry = _record_assistant(
+            pending_calls, incomplete_reason, dispatch_registry = await _record_assistant(
                 reply, cfg=cfg, request=request, system=system, messages=messages, convo=convo,
                 registry=active_registry, context=active_context, token_state=token_state,
                 telemetry=telemetry, events=events, sink=sink, suppress_output=suppress_output,
@@ -775,9 +758,9 @@ async def _run_turn(cfg: Config, system: str, messages: list[dict], telemetry: T
                 continue
             if not pending_calls:
                 if incomplete_reason:
-                    events.end("incomplete", finish_reason=reply.result.finish_reason, incomplete_reason=incomplete_reason)
+                    await events.end_waiting("incomplete", finish_reason=reply.result.finish_reason, incomplete_reason=incomplete_reason)
                 else:
-                    events.end("stop")
+                    await events.end_waiting("stop")
                 return
             await _record_tool_results(
                 pending_calls, cfg=cfg, trace=trace, messages=messages, convo=convo,

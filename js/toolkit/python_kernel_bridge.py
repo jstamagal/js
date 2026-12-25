@@ -204,17 +204,12 @@ class ToolBridge:
 
     def _answer(self, conn: socket.socket) -> None:
         conn.settimeout(REQUEST_TIMEOUT)
-        chunks: list[bytes] = []
         try:
-            while True:
-                chunk = conn.recv(1 << 16)
-                if not chunk:
-                    break
-                chunks.append(chunk)
+            data = b"".join(iter(lambda: conn.recv(1 << 16), b""))
         except OSError:
             return
         try:
-            request = json.loads(b"".join(chunks).decode("utf-8"))
+            request = json.loads(data.decode("utf-8"))
         except (UnicodeDecodeError, ValueError, RecursionError):
             request = None
         try:
@@ -340,7 +335,7 @@ def _checked(tool: Any, arguments: dict, registry: Any, invalid: str) -> tuple[d
     if tool.prepare_args is not None:
         arguments = tool.prepare_args(arguments)
     arguments = tool_args.coerce_to_schema(arguments, schema)
-    problem = tool_args.schema_error(arguments, schema)
+    problem = tool_args.schema_error(arguments, schema, tool.schema_json)
     if problem is not None:
         return arguments, invalid.format(name=tool.name, problem=problem)
     return arguments, registry.argument_refusal(tool.name, arguments)

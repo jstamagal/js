@@ -47,7 +47,7 @@ def test_malformed_tool_calls_do_not_break_transcript_or_later_records(tmp_path,
     memory.append_message(path, {"role": "user", "content": "later prompt"})
 
     transcript = session_text.parse(path)
-    text = transcript.text()
+    text = transcript.text().decode()
     assert "malformed call" in text
     assert "valid call" in text and "pwd" in text and "shell" in text
     assert "later prompt" in text
@@ -72,7 +72,7 @@ def test_a_timestamp_no_clock_can_show_renders_as_no_timestamp_does(ts):
         transcript = session_text._Transcript()
         transcript.feed({"kind": "session_metadata", **stamp})
         transcript.feed({"kind": "message", **stamp, "message": {"role": "user", "content": "kept"}})
-        return transcript.text()
+        return transcript.text().decode()
 
     assert "kept" in text(ts=ts)
     assert text(ts=ts) == text() != text(ts=1.7e9)
@@ -97,6 +97,19 @@ def test_a_valid_compaction_mark_still_cuts():
         transcript.feed({"kind": "message", "version": 1, "ts": 0, "message": {"role": "user", "content": f"m{n}"}})
     transcript.feed({"kind": "mark", "version": 1, "ts": 0, "marker": 'compaction:{"summary":"s","keep_from":2}'})
     assert len(transcript.replay) == 2  # summary + the one kept
+
+
+@pytest.mark.parametrize("marker", ["rollback_to:1", 'compaction:{"summary":"s","keep_from":2}', "session_reset"])
+def test_a_transcript_written_as_it_grows_is_the_one_written_at_once(marker):
+    records = [{"kind": "message", "version": 1, "ts": n * 3600, "message": {"role": role, "content": f"m{n}\nmore"}}
+               for n, role in enumerate(("user", "assistant", "user", "assistant", "user"))]
+    records.insert(3, {"kind": "mark", "version": 1, "ts": 0, "marker": marker})
+    growing, whole = session_text._Transcript(), session_text._Transcript()
+    for record in records:
+        growing.feed(record)
+        growing.text()
+        whole.feed(record)
+    assert growing.text() == whole.text()
 
 
 def test_a_raw_line_separator_inside_a_record_does_not_split_it(tmp_path):

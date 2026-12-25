@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import threading
 
 from . import (
     events,
@@ -44,8 +45,8 @@ def _cmd_exec(arg: str, state: ReplState | None, cfg: Config) -> Outcome:
         env["JS_EVENT"] = call.emission.event
         stdin_text = hookexec.event_json(call)
 
-    def run() -> hookexec.ExecOutcome | OSError:
-        """How the command ended, or what kept it from starting."""
+    def run(stop: threading.Event | None = None) -> hookexec.ExecOutcome | OSError:
+        """How the command ended, or what kept it from starting or stopped it."""
         try:
             return hookexec.run(
                 command,
@@ -54,18 +55,28 @@ def _cmd_exec(arg: str, state: ReplState | None, cfg: Config) -> Outcome:
                 cap=int(settings.knob(live, "EXEC_OUTPUT_MAX") or 0),
                 stdin_text=stdin_text,
                 env=env,
+                stop=stop,
             )
         except OSError as error:
             return error
 
-    if call is not None:
-        # What a handler's command says can decide the event, so it is waited for here.
-        return _exec_ended(command, timeout, call, state, run())
+    async def beside() -> str | None:
+        stop = threading.Event()
+        running = asyncio.ensure_future(asyncio.to_thread(run, stop))
+        try:
+            return _exec_ended(command, timeout, call, state, await asyncio.shield(running))
+        except asyncio.CancelledError:
+            stop.set()
+            await running
+            raise
 
-    async def typed() -> str | None:
-        return _exec_ended(command, timeout, None, state, await asyncio.to_thread(run))
-
-    return typed()
+    if call is None:
+        return beside()
+    # What a handler's command says can decide the event, so it is waited for.
+    if call.awaited and state is not None:
+        call.slow = beside()
+        return None
+    return _exec_ended(command, timeout, call, state, run())
 
 
 def _exec_ended(command: str, timeout: int, call: events.HandlerCall | None, state: ReplState | None,

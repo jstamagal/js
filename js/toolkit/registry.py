@@ -8,7 +8,7 @@ import re
 import threading
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from functools import cache, lru_cache
+from functools import cache, cached_property, lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +17,7 @@ from ..skills import SkillCatalog, ToolActivationResult, discover_skills, load_s
 from . import (
     browser,
     bus_tools,
+    descriptions,
     discovery,
     fetch,
     fs_tools,
@@ -32,7 +33,7 @@ from . import (
     toolbox,
     web_search,
 )
-from .core import CatalogEntry, Tool
+from .core import CatalogEntry, Tool, sorted_json
 from .descriptions import render_tool_name_sections
 
 # `select` takes a `subagents` argument; this names the module beside it.
@@ -144,9 +145,9 @@ class ToolRegistry:
             error += f' Did you mean {closest}?'
         if has_discovery:
             return (f'{error} Use {public_discovery_name} to find an allowed tool and load its exact catalog id before calling it.')
-        return "{error} This agent's tools: {join_names}.".format(error=error, join_names=', '.join(names))
+        return f"{error} This agent's tools: {', '.join(names)}."
 
-    @property
+    @cached_property
     def by_name(self) -> dict[str, Tool]:
         return {tool.name: tool for tool in self.tools}
 
@@ -269,11 +270,7 @@ def _catalog_summary(rendered: str) -> str:
     the sentence that names what the tool can do. Collapsing the whole first
     paragraph keeps the capability in the catalog entry.
     """
-    for paragraph in rendered.split("\n\n"):
-        collapsed = " ".join(paragraph.split())
-        if collapsed:
-            return collapsed[:240]
-    return ""
+    return " ".join(rendered.lstrip().partition("\n\n")[0].split())[:240]
 
 
 class _SurfaceReach:
@@ -409,13 +406,15 @@ class TurnToolSurface:
 
     @property
     def tools(self) -> tuple[Tool, ...]:
-        eager = tuple(tool for tool in self._eager if tool.name not in self.operator_lazy)
-        eager_names = {tool.name for tool in eager}
+        eager = self._eager
+        if self.operator_lazy:
+            eager = tuple(tool for tool in eager if tool.name not in self.operator_lazy)
         lazy = self._lazy_tools()
-        loaded = tuple(
-            tool for tool in lazy.values()
-            if tool.name in self._loaded and tool.name not in eager_names
-        )
+        loaded: tuple[Tool, ...] = ()
+        if self._loaded:
+            eager_names = {tool.name for tool in eager}
+            loaded = tuple(tool for tool in lazy.values()
+                           if tool.name in self._loaded and tool.name not in eager_names)
         host = self.mcp_host
         mcp_tools = (host.tools(self._mcp_loaded | host.eager_names(self._reach), self._reach)
                      if host is not None else ())
@@ -715,20 +714,20 @@ class TurnToolSurface:
             self._state_changed()
         return ToolActivationResult(activated=tuple(activated), denied=tuple(denied), missing=tuple(missing))
 
-    def offer_path_skills(self, path: Path, cwd: Path) -> str:
+    def offer_path_skills(self, path: str | Path, cwd: Path) -> str:
         """A js-reminder offering each unoffered skill whose ``paths`` match ``path``.
 
         Each skill is offered at most once per session; a skill already loaded
         is marked offered without a reminder. Returns "" when nothing is new.
         """
-        relative = os.path.relpath(os.path.abspath(path), os.path.abspath(cwd))
         offers = []
         with self._activation_lock:
-            matched = [
-                (item_id, skill) for item_id, skill in self._skills.items()
-                if skill.paths and skill.name not in self._offered_skills
-                and skill.matches_path(relative)
-            ]
+            unoffered = [(item_id, skill) for item_id, skill in self._skills.items()
+                         if skill.paths and skill.name not in self._offered_skills]
+            if not unoffered:
+                return ""
+            relative = os.path.relpath(path, cwd)
+            matched = [(item_id, skill) for item_id, skill in unoffered if skill.matches_path(relative)]
             if not matched:
                 return ""
             for item_id, entry in matched:
@@ -740,7 +739,7 @@ class TurnToolSurface:
             snippets.render('skill-offer', SKILL=skill.name, PATH=relative, DESCRIPTION=' '.join(skill.description.split()), CATALOG_ID=item_id)
             for item_id, skill in offers
         ]
-        return '<js-reminder>{join_lines}</js-reminder>'.format(join_lines=' '.join(lines)) if lines else ""
+        return f"<js-reminder>{' '.join(lines)}</js-reminder>" if lines else ""
 
     def note_skill_loaded(self, name: str) -> None:
         """Record that ``name``'s instructions are in the conversation, so no
@@ -751,24 +750,26 @@ class TurnToolSurface:
             self._offered_skills.add(name)
             self._state_changed()
 
-    def catalog(self) -> tuple[CatalogEntry, ...]:
+    def catalog(self, kind: str = "") -> tuple[CatalogEntry, ...]:
+        """What tool_discovery offers, by id; only that of ``kind`` when it is given."""
         present = frozenset(self.allowed.by_name)
 
         def native_entry(item_id: str, tool: Tool) -> CatalogEntry:
             # Discovery ranks a tool on its full description and schema text.
             rendered = _rendered_description(tool.description, present, tool.name)
-            schema = tool.openai_spec()["function"]["parameters"]
             return CatalogEntry(item_id, self.public_name(tool.name), _catalog_summary(rendered), "native", tool.source,
-                                search_text=f"{rendered} {discovery.schema_search_text(schema)}")
+                                search_text=rendered, schema=tool.openai_spec()["function"]["parameters"])
 
-        native = (native_entry(item_id, tool) for item_id, tool in self._lazy_tools().items())
+        native = (native_entry(item_id, tool) for item_id, tool in self._lazy_tools().items()
+                  if kind in ("", "native"))
         skills = (
             CatalogEntry(item_id, skill.name, skill.description, "skill", skill.source)
             for item_id, skill in self._skills.items()
         )
         host = self.mcp_host
         mcp = self._alias_mcp_catalog(host.initial_catalog(self._reach)) if host is not None else ()
-        return tuple(sorted((item for item in (*native, *skills, *mcp) if not self._operator_removed(item.id)),
+        return tuple(sorted((item for item in (*native, *skills, *mcp)
+                             if kind in ("", item.kind) and not self._operator_removed(item.id)),
                             key=lambda item: item.id))
 
     def _alias_mcp_catalog(self, entries: Iterable[CatalogEntry]) -> tuple[CatalogEntry, ...]:
@@ -844,9 +845,8 @@ class TurnToolSurface:
         if load_id:
             return self._load(load_id)
         entries = (
-            item for item in self.catalog()
-            if (not folded_kind or item.kind == folded_kind)
-            and (not folded_source or item.source.casefold() == folded_source)
+            item for item in self.catalog(folded_kind)
+            if not folded_source or item.source.casefold() == folded_source
         )
         return discovery.catalog_result(entries, query, self._loaded_ids, offset)
 
@@ -863,13 +863,13 @@ class TurnToolSurface:
                 instructions = self.mcp_host.server_instructions(loaded)
                 if instructions:
                     result["server_instructions"] = instructions
-                return discovery.compact_result(result)
+                return sorted_json(result)
         tool = self._lazy_tools().get(item_id)
         if tool is not None:
             self._loaded.add(tool.name)
             self._loaded_ids.add(item_id)
             self._state_changed()
-            return discovery.compact_result({
+            return sorted_json({
                 "loaded": [self.public_name(tool.name)], "id": item_id,
             })
         skill = self._skills.get(item_id)
@@ -878,7 +878,7 @@ class TurnToolSurface:
         try:
             loaded = load_skill(self._skill_catalog, skill.name, tool_registry=self)
         except (OSError, ValueError):
-            return f'ERROR: skill {skill.name!r} instructions could not be read'
+            loaded = None
         if loaded is None:
             return f'ERROR: skill {skill.name!r} instructions could not be read'
         self._loaded_ids.add(item_id)
@@ -931,17 +931,22 @@ def _rendered_description(description: str, present: frozenset[str], tool: str) 
 
 
 @cache
-def _cached_registry(prompt_roots: tuple[Path, ...], flags: tuple[str, ...]) -> ToolRegistry:
+def _cached_registry(prompt_roots: tuple[Path, ...], flags: tuple[str, ...]) -> tuple[ToolRegistry, dict]:
+    """The registry, and the description files it was built from as they were."""
+    return build_default_registry(prompt_roots or None, flags=flags), descriptions.stamps()
+
+
+@lru_cache(maxsize=1)
+def _edited_registry(prompt_roots: tuple[Path, ...], flags: tuple[str, ...], _stamps: frozenset) -> ToolRegistry:
     return build_default_registry(prompt_roots or None, flags=flags)
 
 
 def reload_descriptions() -> None:
     """Read every tool description file again: the registries built from
     now on carry what the files say now (`/tools edit`)."""
-    from .descriptions import reset_cache
-
-    reset_cache()
+    descriptions.reset_cache()
     _cached_registry.cache_clear()
+    _edited_registry.cache_clear()
 
 
 def registry_for_roots(
@@ -957,7 +962,19 @@ def registry_for_roots(
     Building is not free — it walks every root and reads every description file — so
     results are cached on the exact inputs that determine them.
     """
-    return _cached_registry(tuple(prompt_roots or ()), tuple(flags))
+    return _cached_registry(tuple(prompt_roots or ()), tuple(flags))[0]
+
+
+def registry_for_workers(prompt_roots: Sequence[Path] | None, flags: tuple[str, ...]) -> ToolRegistry:
+    """The registry the subagents of a task call select from, its parameters
+    described as the files say now: `registry_for_roots`'s, unless one of the
+    files it was built from was edited since or the directory is another."""
+    roots = tuple(prompt_roots or ())
+    registry, built_from = _cached_registry(roots, tuple(flags))
+    now = descriptions.stamps()
+    if all(path in now and now[path] == stamp for path, stamp in built_from.items()):
+        return registry
+    return _edited_registry(roots, tuple(flags), frozenset(now.items()))
 
 
 def build_default_registry(
@@ -968,7 +985,6 @@ def build_default_registry(
 ) -> ToolRegistry:
     """Assemble the supplied suites, using the stock surface by default; the
     agent roots give the task tool its list (`described_agents`)."""
-    by_id = _agent_directories(paths.stock_agents_dir() if prompts_root is None else prompts_root)
     if suites is None:
         suites = (
             *((suite.name, suite.tools()) for suite in tool_suites.COMPATIBILITY_SUITES),
@@ -978,7 +994,7 @@ def build_default_registry(
             ("jev", jev.tools()),
             ("terminal", terminal.tools()),
             ("browser", browser.tools()),
-            ("meta", skill.tools() + subagents.tools(flags, agents=described_agents(by_id))),
+            ("meta", (*skill.tools(), task_tool(prompts_root, flags))),
             ("media", generate.tools()),
             ("kernel", python_kernel.tools()),
             ("toolbox", toolbox.tools()),
@@ -989,6 +1005,12 @@ def build_default_registry(
             ("board", bus_tools.board_tools()),
         )
     return _registry_from_tools(tuple(replace(tool, source=source) for source, tools in suites for tool in tools))
+
+
+def task_tool(prompts_root: Path | Sequence[Path] | None, flags: tuple[str, ...]) -> Tool:
+    """The task tool, listing the agents the agent roots hold now."""
+    by_id = _agent_directories(paths.stock_agents_dir() if prompts_root is None else prompts_root)
+    return subagents.tools(flags, agents=described_agents(by_id))[0]
 
 
 def stock_registry() -> ToolRegistry:

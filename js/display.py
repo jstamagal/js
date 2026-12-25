@@ -19,11 +19,19 @@ from typing import Any, Protocol
 
 from markdown_it.token import Token
 
-from . import fset, output, settings as _settings
+from . import fset, messages as msgs, output, settings as _settings
 from .control_sequences import CODE_ROW, SGR, StreamCleaner, clean
 from .copy_rows import DRAWN, LINE, SPLIT, WRAP, marked
-from .rich_text import parse, render_markdown
-from .text_layout import TAB, block_width, cells, char_width, cut_points, terminal_width, wrap_words
+from .rich_text import Reading, render_code_fence, render_markdown
+from .text_layout import (
+    TAB,
+    block_width,
+    cells,
+    char_width,
+    cut_points,
+    joined_cells,
+    wrap_words,
+)
 
 
 # The two voices of a conversation hang off their marks: column 0 holds only
@@ -148,9 +156,9 @@ class TtyLive:
         self._rows = 0
 
     def width(self) -> int:
-        # One column short: a line that fills the last column leaves the cursor
-        # in the pending-wrap state and the row count would be off by one.
-        return terminal_width() - 1
+        # A line that fills the last column leaves the cursor in the
+        # pending-wrap state and the row count would be off by one.
+        return block_width()
 
     def shown(self) -> bool:
         return True
@@ -171,7 +179,6 @@ class TtyLive:
     def commit(self, rendered: str) -> None:
         self._erase()
         self._write(rendered)
-        self._rows = 0
         self._flush()
 
 
@@ -191,12 +198,9 @@ class _PlainFlow:
         self._word, self._word_cells = "", 0
         self._row_start = True
 
-    def _measure(self) -> None:
-        self._room = block_width() - self._indent
-
     def feed(self, text: str) -> str:
         """What ``text`` adds to the screen."""
-        self._measure()
+        self._room = block_width() - self._indent
         out: list[str] = []
         for char in text:
             if char == "\n":
@@ -216,7 +220,7 @@ class _PlainFlow:
 
     def end(self) -> str:
         """The word and the spaces still held."""
-        self._measure()
+        self._room = block_width() - self._indent
         return self._place_word() + self._place_spaces()
 
     def _new_row(self, mark: str) -> str:
@@ -264,6 +268,10 @@ class _PlainFlow:
 # rendered: what a window shown again has to draw at once.
 HIDDEN_TEXT_MAX = 16_000
 
+# The lines of an open code block that are drawn anew at every redraw; from
+# there on the first of them are committed, all but the last half as many.
+CODE_LINES_MAX = 400
+
 
 class Display:
     """One stream of answer text.
@@ -296,6 +304,8 @@ class Display:
         self._colour = colour  # the stream takes colour escapes
         self._flush = flush or (lambda: None)
         self.live = live
+        if live is not None:
+            self._reading = Reading()
         self.refresh_s = refresh_s
         self._source = ""
         self._last_char = "\n"
@@ -303,7 +313,8 @@ class Display:
         self._refreshed = 0.0
         self._trailing: asyncio.TimerHandle | None = None
         self._told = False  # drawn once since the surface was hidden
-        self._committed_any = False
+        self._gap = ""  # what parts the next block from the committed text
+        self._code_max = CODE_LINES_MAX  # the lines of an open code block before `_commit_code` tries to part it
         self._speaker: tuple[str, int] | None = None
         self._flow: _PlainFlow | None = None
         self._spoke = False
@@ -312,10 +323,7 @@ class Display:
     @classmethod
     def for_stream(cls, stream: Any, *, markdown: bool = True) -> Display:
         flush = getattr(stream, "flush", None)
-        try:
-            tty = bool(stream.isatty())
-        except Exception:  # noqa: BLE001 - a closed or foreign stream is not a terminal
-            tty = False
+        tty = msgs.is_terminal(stream)
         live = TtyLive(stream.write, flush) if (markdown and tty) else None
         return cls(stream.write, live=live, flush=flush, colour=tty and fset.colour_on())
 
@@ -377,18 +385,17 @@ class Display:
 
     def _draw_held_back(self) -> None:
         """Draw the text the last redraw did not include. The model may go on
-        to stream a tool call for minutes with no further text chunk. Commits
-        nothing: a finished block is committed from `chunk` or `finish`, which
-        the caller has wrapped. While the surface is not shown it looks
-        again an interval later, and leaves the last redraw's time alone so
-        the next chunk still commits the blocks that have finished."""
+        to stream a tool call for minutes with no further text chunk. While
+        the surface is not shown it looks again an interval later, and leaves
+        the last redraw's time alone so the next chunk still commits the
+        blocks that have finished."""
         self._trailing = None
         if self.live is None:
             return
         if not self.live.shown():
             self._hold(self.refresh_s)
             return
-        self._draw_live(self._source)
+        self._refresh()
         self._refreshed = time.monotonic()
 
     def _cancel_trailing(self) -> None:
@@ -396,28 +403,46 @@ class Display:
             self._trailing.cancel()
             self._trailing = None
 
-    def _commit(self, source: str) -> None:
+    def _rendered(self, source: str, tokens: list[Token] | None, *, keep: bool) -> str:
+        measure = joined_cells if isinstance(self.live, TtyLive) else cells
+        rendered = self._hung(render_markdown(source, self._width(), tokens or self._reading.parse(source), measure), keep=keep)
+        return self._gap + rendered
+
+    def _commit(self, source: str, tokens: list[Token] | None = None) -> None:
         assert self.live is not None
-        rendered = self._hung(render_markdown(source, self._width()), keep=True)
-        if self._committed_any:
-            rendered = "\n" + rendered
-        self.live.commit(rendered)
-        self._committed_any = True
+        self.live.commit(self._rendered(source, tokens, keep=True))
+        self._gap, self._code_max = "\n", CODE_LINES_MAX
 
     def _refresh(self) -> None:
-        assert self.live is not None
         value = self._source
-        tokens: list[Token] | None = parse(value)
-        starts = [token.map[0] for token in tokens if token.level == 0 and token.map]
-        if len(starts) > 1:
+        tokens = self._reading.parse(value)
+        if finished := self._reading.finished(tokens):
+            self._commit(value, tokens[:finished])
+            tokens = tokens[finished:]
             # markdown-it numbers lines by "\n" only; splitlines() would also
             # split on U+2028/U+2029, which clean() keeps, and cut mid-block.
-            lines = value.split("\n")
-            cut = starts[-1]
-            self._commit("\n".join(lines[:cut]) + "\n")
-            value = "\n".join(lines[cut:])
-            self._source, tokens = value, None
+            self._source = "\n".join(value.split("\n")[tokens[0].map[0]:])  # type: ignore[index]
+        if len(tokens) == 1 and tokens[0].type == "fence" and self._commit_code(tokens[0].info.strip()):
+            value, tokens = self._source, None
         self._draw_live(value, tokens)
+
+    def _commit_code(self, info: str) -> bool:
+        """Commit the first lines of the long code block that is open, where
+        the two parts are coloured as the whole is; whether it did."""
+        source = self._source.lstrip("\n")
+        opening, *code = source.split("\n")
+        if len(code) <= self._code_max or not opening.lstrip().startswith(("```", "~~~")):
+            return False
+        cut = len(code) - CODE_LINES_MAX // 2
+        while cut and not code[cut - 1].strip():  # Markdown drops the blank lines a text ends in
+            cut -= 1
+        first, rest = "\n".join([opening, *code[:cut]]), "\n".join([opening, *code[cut:]])
+        if f"{render_code_fence(first, info)}\n{render_code_fence(rest, info)}" != render_code_fence(source, info):
+            self._code_max = len(code) * 5 // 4
+            return False
+        self._commit(first)
+        self._source, self._gap = rest, ""
+        return True
 
     def _draw_live(self, value: str, tokens: list[Token] | None = None) -> None:
         assert self.live is not None
@@ -428,27 +453,22 @@ class Display:
             self._hold(self.refresh_s)
             return
         self._told = hidden
-        separator = "\n" if self._committed_any else ""
-        self.live.update(separator + self._hung(render_markdown(value, self._width(), tokens), keep=False))
+        self.live.update(self._rendered(value, tokens, keep=False))
 
     def finish(self) -> None:
         """Commit whatever is open and end the stream on a fresh line."""
         self._cancel_trailing()
         held = self._cleaner.flush()  # the text of a string sequence never ended
-        if held and self.live is not None:
-            self._source += held
-        elif held:
-            self._write_plain(held)
         if self.live is not None:
-            value = self._source
+            value = self._source + held
             if value.strip():
                 self._commit(value)
-            self._source = ""
-            self._committed_any = False
-        elif self._wrote:
-            held = self._flow.end() if self._flow is not None else ""
-            if held:
-                self._write(held)
+            self._source = self._gap = ""
+        elif held:
+            self._write_plain(held)
+        if self._wrote:
+            if self._flow is not None and (rest := self._flow.end()):
+                self._write(rest)
             if self._last_char != "\n":
                 self._write("\n")
             self._flush()

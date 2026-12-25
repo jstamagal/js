@@ -82,7 +82,7 @@ class Conversation:
         self.run_turn = run_turn
         self.context = context if context is not None else ToolContext(cwd=cwd or Path.cwd())
         self.auto = compaction.AutoCompactState()
-        if Path(cfg.session_file) != Path("/dev/null"):
+        if str(cfg.session_file) != os.devnull:
             Path(cfg.session_file).parent.mkdir(parents=True, exist_ok=True)
         self.messages = memory.load_replay_messages(cfg.session_file) if messages is None else messages
 
@@ -155,21 +155,17 @@ class Conversation:
         return await compaction.compact_now(
             self.cfg, self.system, self.messages, focus=focus, forced=True, context=self.context)
 
-    def save(self) -> None:
-        """Append what the session file does not have yet."""
-        self._follow()
-        memory.persist_messages(self.cfg.session_file, self.messages, stamp=self.stamp)
-
-    def _follow(self) -> None:
-        """Go on with the model the turn moved to when its role's failed."""
+    def save(self, *, refresh_text: bool = True) -> None:
+        """Append what the session file does not have yet, and go on with the
+        model the turn moved to when its role's failed."""
         if self.context.moved_to is not None:
             self.cfg, self.context.moved_to = self.context.moved_to, None
+        memory.persist_messages(self.cfg.session_file, self.messages, stamp=self.stamp, refresh_text=refresh_text)
 
     def checkpoint(self) -> None:
         """`save` in the middle of a turn: the session's `.txt` and index
         catch up when the turn ends."""
-        self._follow()
-        memory.persist_messages(self.cfg.session_file, self.messages, stamp=self.stamp, refresh_text=False)
+        self.save(refresh_text=False)
 
 
 _MODE_PLACES = {"repl": 'in interactive chat', "-p": 'as a one-shot run'}
@@ -190,7 +186,7 @@ def mode_switch_note(cfg: Config, mode: str) -> str | None:
     """The mode-switch reminder a turn in ``mode`` ("repl" or "-p") gets when
     the last turn ran in the other mode, naming the mode of the session's
     first turn; None when it gets none. Records nothing."""
-    if cfg.session_file == Path(os.devnull):
+    if str(cfg.session_file) == os.devnull:
         return None
     previous = memory.last_turn_mode(cfg.session_file)
     if previous is None or previous == mode:
@@ -205,7 +201,7 @@ def note_mode_switch(cfg: Config, message: dict, mode: str) -> dict:
     """Record that this turn runs in ``mode``; ``message`` with the
     `mode_switch_note` the turn gets."""
     note = mode_switch_note(cfg, mode)
-    if cfg.session_file != Path(os.devnull):
+    if str(cfg.session_file) != os.devnull:
         memory.record_turn_mode(cfg.session_file, mode)
     return message if note is None else attach.with_note(message, note)
 
@@ -218,7 +214,7 @@ def model_switch_note(cfg: Config) -> str | None:
     """The model-switch reminder when the session's newest reply came from a
     model other than the one ``cfg`` runs this turn on; None when it did not.
     A stamp without a provider compares on the model id."""
-    if cfg.session_file == Path(os.devnull):
+    if str(cfg.session_file) == os.devnull:
         return None
     stamp = memory.last_reply_stamp(cfg.session_file)
     if stamp is None:
@@ -237,7 +233,7 @@ def agent_switch_note(cfg: Config, messages: list[dict]) -> str | None:
     than the one its newest reply came from; None when it does not, or when
     one of them is no agent (`session_catalog.NO_AGENT`). Without it a model
     keeps to who its earlier replies say it is."""
-    if cfg.session_file == Path(os.devnull):
+    if str(cfg.session_file) == os.devnull:
         reply = history_record.newest_reply(messages)
         previous, now = None if reply is None else history_record.author(messages[reply]), session_catalog.agent_of(cfg)
     else:

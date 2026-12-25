@@ -59,14 +59,12 @@ def _tls_context() -> Any:
     return urllib.request.HTTPSHandler()._context
 
 
-class Connections(urllib.request.HTTPHandler, urllib.request.HTTPSHandler, urllib.request.HTTPRedirectHandler):
-    """Opens the http and https URLs of one tool call on connections `stop`
-    can end from another thread, whether they are connecting, in the TLS
-    handshake or waiting for the server. A redirect to another server leaves
-    the request's credentials behind."""
+class Connections:
+    """The connections of one tool call, which `stop` can end from another
+    thread, whether they are connecting, in the TLS handshake or waiting for
+    the server."""
 
     def __init__(self) -> None:
-        super().__init__(context=_tls_context())
         self.stopped = False
         # The host last connected to: a redirect's, when it led to another.
         self.host = ""
@@ -93,26 +91,13 @@ class Connections(urllib.request.HTTPHandler, urllib.request.HTTPSHandler, urlli
                 sock.close()
         raise error
 
-    def _opened(self, cls: type[http.client.HTTPConnection]) -> Any:
+    def opening(self, cls: type[http.client.HTTPConnection]) -> Any:
+        """``cls``, made to connect by `_connect`."""
         def connection(*args: Any, **kwargs: Any) -> http.client.HTTPConnection:
             made = cls(*args, **kwargs)
             made._create_connection = self._connect
             return made
         return connection
-
-    def http_open(self, req: urllib.request.Request) -> Any:
-        return self.do_open(self._opened(http.client.HTTPConnection), req)
-
-    def https_open(self, req: urllib.request.Request) -> Any:
-        return self.do_open(self._opened(http.client.HTTPSConnection), req, context=self._context)
-
-    def redirect_request(self, req: urllib.request.Request, fp: Any, code: int, msg: str, headers: Any,
-                         newurl: str) -> urllib.request.Request | None:
-        new = super().redirect_request(req, fp, code, msg, headers, newurl)
-        if new is not None and not same_server(req.full_url, newurl):
-            for name in credentials(new.headers):
-                del new.headers[name]
-        return new
 
     def stop(self) -> None:
         """Shut every connection down, and each opened from now on."""
@@ -137,9 +122,36 @@ def connections(context: ToolContext) -> Iterator[Connections]:
         made.close()
 
 
-def urlopen(request: urllib.request.Request, timeout: float, opened: Connections) -> Any:
+class _OnConnections(urllib.request.HTTPHandler, urllib.request.HTTPSHandler, urllib.request.HTTPRedirectHandler):
+    """Opens http and https URLs on the request's `Connections`. A redirect
+    to another server leaves the request's credentials behind."""
+
+    def http_open(self, req: Any) -> Any:
+        return self.do_open(req.connections.opening(http.client.HTTPConnection), req)
+
+    def https_open(self, req: Any) -> Any:
+        return self.do_open(req.connections.opening(http.client.HTTPSConnection), req, context=self._context)
+
+    def redirect_request(self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> Any:
+        new = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new is not None:
+            new.connections = req.connections
+            if not same_server(req.full_url, newurl):
+                for name in credentials(new.headers):
+                    del new.headers[name]
+        return new
+
+
+@functools.lru_cache(maxsize=1)
+def _opener(proxies: tuple[tuple[str, str], ...]) -> urllib.request.OpenerDirector:
+    """What opens every tool call's URLs, while the environment names ``proxies``."""
+    return urllib.request.build_opener(urllib.request.ProxyHandler(dict(proxies)), _OnConnections(context=_tls_context()))
+
+
+def urlopen(request: Any, timeout: float, opened: Connections) -> Any:
     """`urllib.request.urlopen` on ``opened``."""
-    return urllib.request.build_opener(opened).open(request, timeout=timeout)
+    request.connections = opened
+    return _opener(tuple(urllib.request.getproxies().items())).open(request, timeout=timeout)
 
 
 def _http_body(
@@ -201,25 +213,16 @@ def _http_json(url: str, **request: Any) -> dict[str, Any] | str:
     return parsed
 
 
+_JSON_KINDS = {type(None): "null", bool: "boolean", dict: "object", list: "array", str: "string",
+               int: "number", float: "number"}
+
+
 def _json_kind(value: Any) -> str:
-    if value is None:
-        return "null"
-    if isinstance(value, bool):
-        return "boolean"
-    if isinstance(value, dict):
-        return "object"
-    if isinstance(value, list):
-        return "array"
-    if isinstance(value, str):
-        return "string"
-    if isinstance(value, (int, float)):
-        return "number"
-    return type(value).__name__
+    return _JSON_KINDS[type(value)]
 
 
 def _key(name: str, context: ToolContext) -> str | None:
-    value = (getattr(context, name.lower()) or "").strip()
-    return value or None
+    return (getattr(context, name.lower()) or "").strip() or None
 
 
 # The setting each keyed search tool reads its API key from.
@@ -234,9 +237,7 @@ def missing_api_key(tool_name: str, context: ToolContext) -> str | None:
     if tool_name == "grok_search":
         return _grok_route(context)[1] or None
     setting = API_KEY_SETTINGS.get(tool_name)
-    if setting is None or _key(setting, context) is not None:
-        return None
-    return setting
+    return setting if setting and _key(setting, context) is None else None
 
 
 def _bounded_int(raw: Any, default: int, *, minimum: int, maximum: int | None = None) -> int:
@@ -248,7 +249,7 @@ def _bounded_int(raw: Any, default: int, *, minimum: int, maximum: int | None = 
     return min(maximum, value) if maximum is not None else value
 
 
-def _numbered(results: Any, *, url_key: str, body_key: str) -> str:
+def _numbered(results: Any) -> str:
     if not isinstance(results, list):
         return f"ERROR: expected search results to be an array, got {_json_kind(results)}"
     lines: list[str] = []
@@ -256,8 +257,8 @@ def _numbered(results: Any, *, url_key: str, body_key: str) -> str:
         if not isinstance(hit, dict):
             return f"ERROR: expected search result {i} to be an object, got {_json_kind(hit)}"
         title = str(hit.get("title") or "").strip()
-        url = str(hit.get(url_key) or "").strip()
-        body = str(hit.get(body_key) or "").strip()
+        url = str(hit.get("link") or "").strip()
+        body = str(hit.get("snippet") or "").strip()
         lines.append(f"{i}. {title}\n{url}" + (f"\n{body}" if body else ""))
     return "\n\n".join(lines) if lines else "no results"
 
@@ -288,7 +289,7 @@ def serper_search(
     organic = reply.get("organic")
     if organic is None:
         organic = []
-    numbered = _numbered(organic, url_key="link", body_key="snippet")
+    numbered = _numbered(organic)
     if numbered.startswith("ERROR: "):
         return numbered
     box = reply.get("answerBox")
@@ -430,10 +431,8 @@ def _context7_names(result: dict[str, Any]) -> set[str]:
 
 
 def _context7_plausible(library: str, result: dict[str, Any]) -> bool:
-    words = _context7_words(library)
-    if not words:
-        return False
-    return "".join(words) in _context7_names(result)
+    name = "".join(_context7_words(library))
+    return bool(name) and name in _context7_names(result)
 
 
 def _context7_rank(result: dict[str, Any]) -> tuple[float, int, float]:
@@ -518,13 +517,10 @@ def docs_search(
 
 def _is_private_ip_literal(url: str) -> bool:
     host = urllib.parse.urlsplit(url).hostname
-    if host is None:
-        return False
     try:
-        address = ipaddress.ip_address(host)
+        return ipaddress.ip_address(host or "").is_private
     except ValueError:
         return False
-    return address.is_private or address.is_loopback or address.is_link_local
 
 
 def _redacted_url(url: str) -> str:
@@ -548,7 +544,7 @@ _BROWSE_SETTLE_SECONDS = 5
 # the model with nothing to resolve against. Rewriting them against the fetched URL is
 # what makes the link list actionable instead of decorative. In-page anchors are left
 # alone on purpose — they carry a "same page" signal that a full URL destroys.
-_MD_LINK = re.compile(r"(!?\[[^\]]*\])\(([^)\s]+)((?:\s+\"[^\"]*\")?)\)")
+_MD_LINK = re.compile(r"(\[[^\]]*\])\(([^)\s]+)((?:\s+\"[^\"]*\")?)\)")
 _MD_LINKED_IMAGE = re.compile(r"(\[!\[[^\]]*\]\([^\n)]*\)\])\(([^)\s]+)((?:\s+\"[^\"]*\")?)\)")
 
 

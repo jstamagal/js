@@ -2,13 +2,14 @@ from __future__ import annotations
 
 import os
 import signal
+import subprocess
 import threading
 import time
 
 import pytest
 
 from js import capped_process
-from js.capped_process import CappedProcessTimeout, run_capped
+from js.capped_process import run_capped
 
 
 def test_excerpt_does_not_advertise_a_spill_that_fails_during_read(tmp_path, monkeypatch):
@@ -29,7 +30,7 @@ def test_excerpt_does_not_advertise_a_spill_that_fails_during_read(tmp_path, mon
 
 
 def test_run_capped_timeout_attaches_captured_stdout_and_stderr():
-    with pytest.raises(CappedProcessTimeout) as raised:
+    with pytest.raises(subprocess.TimeoutExpired) as raised:
         run_capped(
             [
                 "/bin/sh",
@@ -45,13 +46,10 @@ def test_run_capped_timeout_attaches_captured_stdout_and_stderr():
     assert raised.value.output == b"IMPORTANT_PROGRESS_LINE\n"
     assert raised.value.stdout == b"IMPORTANT_PROGRESS_LINE\n"
     assert raised.value.stderr == b"IMPORTANT_ERROR_LINE\n"
-    assert raised.value.returncode == -signal.SIGKILL
-    assert raised.value.stdout_truncated is False
-    assert raised.value.stderr_truncated is False
 
 
-def test_run_capped_timeout_retains_truncation_metadata():
-    with pytest.raises(CappedProcessTimeout) as raised:
+def test_run_capped_timeout_attaches_no_more_than_the_cap():
+    with pytest.raises(subprocess.TimeoutExpired) as raised:
         run_capped(
             ["/bin/sh", "-c", "head -c 4096 /dev/zero; sleep 30"], None,
             timeout=0.2,
@@ -60,8 +58,6 @@ def test_run_capped_timeout_retains_truncation_metadata():
         )
 
     assert raised.value.output == b"\0" * 64
-    assert raised.value.stdout_truncated is True
-    assert raised.value.stderr_truncated is False
 
 
 def test_run_capped_stops_its_reader_when_grandchild_keeps_pipes_open(monkeypatch):

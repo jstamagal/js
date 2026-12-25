@@ -6,7 +6,7 @@ import asyncio
 import functools
 import os
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from prompt_toolkit.styles import Style
@@ -18,12 +18,12 @@ TICK_BUSY_S = 0.1
 TICK_IDLE_S = 1.0
 
 
+@fset.kept
 def status_style() -> str:
     """The bar's prompt_toolkit style: COLOR_STATUS_TEXT on COLOR_STATUS_BACKGROUND."""
     if not fset.colour_on():
         return "bold reverse"
-    fg = fset.hex_for("COLOR_STATUS_TEXT")
-    bg = fset.hex_for("COLOR_STATUS_BACKGROUND")
+    fg, bg = fset.hexes(("COLOR_STATUS_TEXT", "COLOR_STATUS_BACKGROUND"))
     return " ".join(filter(None, ("bold", fg, f"bg:{bg}" if bg else "")))
 
 
@@ -70,14 +70,13 @@ def band_background(own: str) -> str | None:
     (`PANE_BG_LIGHT` under a light theme). None with colour off."""
     if not fset.colour_on():
         return None
-    colour = fset.hex_for(own)
+    colour, base, text = fset.hexes((own, "COLOR_BACKGROUND", "PALETTE_00"))
     if colour:
         return colour
-    base = fset.hex_for("COLOR_BACKGROUND") or terminal_background.colour()
+    base = base or terminal_background.colour()
     if base:
         dark = _luminance(base) < 0.18
         return _toward(base, 255 if dark else 0, PANE_BG_SHIFT)
-    text = fset.hex_for("PALETTE_00")
     return PANE_BG_LIGHT if text and _luminance(text) < 0.18 else PANE_BG_DARK
 
 
@@ -140,11 +139,6 @@ def turn_centre(status, *, now: float) -> tuple[str, int | None]:
     return "", status.output_tokens or None
 
 
-def _width(text: str) -> int:
-    """Columns ``text`` takes on the bar (`js.text_layout.cells`)."""
-    return text_layout.cells(text)
-
-
 def _runs(numbers: list[int]) -> list[tuple[int, int]]:
     """Sorted numbers as (lowest, highest) runs of consecutive ones."""
     runs: list[list[int]] = []
@@ -166,7 +160,7 @@ def number_ranges(numbers: list[int]) -> list[str]:
 ACTIVITY_RUNS_SHORT = 3
 
 
-def activity_numbers(numbers: list[int], runs: int | None = None) -> str:
+def activity_numbers(numbers: Sequence[int], runs: int | None = None) -> str:
     """The `[Act: ...]` list's numbers: every run, or the first ``runs`` of
     them and how many windows the rest holds."""
     parts = number_ranges(numbers)
@@ -183,6 +177,8 @@ CODES: dict[str, str] = {
     "g": "agent", "s": "session", "u": "keepalive", "h": "cache", "$": "cost", "t": "cap", "e": "effort",
     "k": "editing", "T": "title", "D": "directory",
 }
+# Those that show only while a turn runs, and change as it goes.
+TURN_CODES = {"b", "d", "o"}
 # The codes that start the centred group and the right-aligned one.
 CENTRE, RIGHT = "=", "|"
 # The bar js draws when STATUS_FORMAT is not set: the bar as it was before it.
@@ -244,12 +240,30 @@ def parse_format(fmt: str) -> tuple[list[_Piece], list[_Piece], list[_Piece]]:
     return groups
 
 
+@functools.lru_cache(8)
+def codes(fmt: str) -> set[str]:
+    """The letters of ``fmt``'s %-codes."""
+    return {match[4] for match in _FORMAT_TOKEN.finditer(fmt) if match[4]}
+
+
 def _painted(colour: str, text: str) -> str:
     """``text``, which may carry colour of its own, in ``colour`` wherever its own is reset."""
     if not colour or not text or not fset.colour_on():
         return text
     code = fset.to_ansi([(colour, "\x00")]).split("\x00")[0]
     return code + text.replace(fset.RESET, fset.RESET + code) + fset.RESET
+
+
+def _trim(out: list[list[str]]) -> bool:
+    """Drop the spaces ``out`` ends with; whether there were any."""
+    stripped = False
+    while out and out[-1][0] == "text" and out[-1][1].endswith(" "):
+        out[-1][1] = out[-1][1].rstrip(" ")
+        stripped = True
+        if out[-1][1]:
+            break
+        out.pop()
+    return stripped
 
 
 def render_group(pieces: list[_Piece], values: dict[str, str]) -> str:
@@ -260,35 +274,16 @@ def render_group(pieces: list[_Piece], values: dict[str, str]) -> str:
     out: list[list[str]] = []
     eat = False
     for kind, value, colour in pieces:
-        if kind == "text":
-            if eat:
-                value, eat = value.lstrip(" "), False
-            if value:
-                out.append(["text", value, colour])
-            continue
-        shown = values.get(value, "")
-        if shown:
-            out.append(["code", shown, colour])
+        if kind == "code":
+            value = values.get(value, "")
+        elif eat or not out:
+            value, eat = value.lstrip(" "), False
+        if value:
+            out.append([kind, value, colour])
             eat = False
-            continue
-        stripped = False
-        while out and out[-1][0] == "text" and out[-1][1].endswith(" "):
-            out[-1][1] = out[-1][1].rstrip(" ")
-            stripped = True
-            if out[-1][1]:
-                break
-            out.pop()
-        eat = not stripped
-    while out and out[0][0] == "text":
-        out[0][1] = out[0][1].lstrip(" ")
-        if out[0][1]:
-            break
-        out.pop(0)
-    while out and out[-1][0] == "text":
-        out[-1][1] = out[-1][1].rstrip(" ")
-        if out[-1][1]:
-            break
-        out.pop()
+        elif kind == "code":
+            eat = not _trim(out)
+    _trim(out)
     return "".join(fset.to_ansi([(colour, value)]) if kind == "text" else _painted(colour, value)
                    for kind, value, colour in out).replace("\t", " ")
 
@@ -298,12 +293,11 @@ def status_format() -> str:
     return fset.lookup("STATUS_FORMAT") or DEFAULT_FORMAT
 
 
+@fset.kept
 def topbar_format() -> str | None:
     """The format the top bar is drawn in: TOPBAR_FORMAT, else
     `TOPBAR_DEFAULT_FORMAT`; None when TOPBAR_FORMAT is `none`."""
-    fmt = fset.lookup("TOPBAR_FORMAT")
-    if fmt is None or fmt == "":
-        return TOPBAR_DEFAULT_FORMAT
+    fmt = fset.lookup("TOPBAR_FORMAT") or TOPBAR_DEFAULT_FORMAT
     return None if fmt.strip().lower() == TOPBAR_OFF else fmt
 
 
@@ -322,7 +316,7 @@ def status_line(
     cache_pct: int | None,
     cost: str | None = None,
     window: int | None = None,
-    activity: list[int] | None = None,
+    activity: Sequence[int] | None = None,
     keepalive: str | None = None,
     below: str | None = None,
     cap: str | None = None,
@@ -408,30 +402,17 @@ def status_line(
         found = values()
         return [render_group(pieces, found) for pieces in (left_pieces, centre_pieces, right_pieces)]
 
-    def truncate_model() -> None:
-        nonlocal model_text
-        if len(model_text) > 12:
-            model_text = "…" + model_text[-12:]
-
-    steps = (
-        lambda: show.update(directory=False),
-        lambda: show.update(keepalive=False),
-        lambda: show.update(activity=False),
-        lambda: show.update(cache=False),
-        truncate_model,
-        lambda: show.update(provider=False),
-        lambda: show.update(count=False),
-        lambda: show.update(cost=False),
-        lambda: show.update(agent=False),
-    )
     texts = groups()
-    cells = [_width(text) for text in texts]
-    for step in steps:
+    cells = [text_layout.cells(text) for text in texts]
+    # What gives way, in order; the model only loses its head.
+    for part in ("directory", "keepalive", "activity", "cache", "model", "provider", "count", "cost", "agent"):
         if sum(cells) + (4 if texts[1] else 2 if texts[2] else 0) <= width:
             break
-        step()
+        show[part] = False
+        if part == "model" and len(model_text) > 12:
+            model_text = "…" + model_text[-12:]
         texts = groups()
-        cells = [_width(text) for text in texts]
+        cells = [text_layout.cells(text) for text in texts]
 
     left, centre, right = texts
     gap = width - cells[0] - cells[2]
@@ -442,31 +423,27 @@ def status_line(
         line = left + " " * gap + right
     else:
         # Still too wide: keep the clock, throbber and session, cut the left group.
-        lead = _width(clock_text)
+        lead = text_layout.cells(clock_text)
         if window is not None:
-            lead += 1 + _width(msgs.STATUS_WINDOW.line(number=window))
+            lead += 1 + text_layout.cells(msgs.STATUS_WINDOW.line(number=window))
         session_text = text_layout.elide(session_text, width - lead - 1 - (cells[1] + 1 if centre else 0))
         left, centre, right = (fset.plain(group) for group in groups())
         tail = " ".join(filter(None, (centre, right)))
-        line = " ".join(filter(None, (_cut(left, max(lead, width - _width(tail) - 1)), tail)))
-        if _width(line) > width:
-            line = _cut(line, width)
-        line += " " * (width - _width(line))
+        line = " ".join(filter(None, (text_layout.head(left, max(lead, width - text_layout.cells(tail) - 1)), tail)))
+        if text_layout.cells(line) > width:
+            line = text_layout.head(line, width)
+        line += " " * (width - text_layout.cells(line))
     if clock_text and (accent := fset.fg("COLOR_STATUS_ACCENT")):
         line = line.replace(clock_text, f"{accent}{clock_text}{fset.RESET}", 1)
     return line
 
 
+@functools.lru_cache(32)
 def session_short(session_file) -> str:
     """The session as the bar names it: its chat's name."""
     if not session_file or str(session_file) == os.devnull:
         return ""
     return session_store.chat_label(Path(session_file))
-
-
-def _cut(text: str, room: int) -> str:
-    """The head of plain ``text`` that fits in ``room`` columns."""
-    return text[:text_layout.cut_points(text, max(room, 0), words=False)[0]] if room > 0 else ""
 
 
 async def tick(refresh: Callable[[], None], busy: Callable[[], bool]) -> None:

@@ -20,8 +20,9 @@ def colour_settings(monkeypatch):
     monkeypatch.setattr(settings, "REGISTRY", registry)
     monkeypatch.setattr(setting_layers, "REGISTRY", registry)
     monkeypatch.setattr(settings, "SPEC_BY_KEY", {**settings.SPEC_BY_KEY, **{s.key: s for s in added}})
-    monkeypatch.setattr(settings, "SPEC_BY_FOLDED",
-                        {**settings.SPEC_BY_FOLDED, **{spelling.fold(s.key): s for s in added}})
+    folded = {**settings.SPEC_BY_FOLDED, **{spelling.fold(s.key): s for s in added}}
+    monkeypatch.setattr(settings, "SPEC_BY_FOLDED", folded)
+    monkeypatch.setattr(setting_layers, "SPEC_BY_FOLDED", folded)
     return added
 
 

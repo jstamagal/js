@@ -7,9 +7,10 @@ import math
 import re
 from collections import Counter
 from collections.abc import Iterable
+from functools import lru_cache
 from typing import Any
 
-from .core import CatalogEntry, Tool, ToolContext
+from .core import CatalogEntry, Tool, ToolContext, sorted_json
 from .descriptions import load_description, load_parameter_description
 from .presentation import Presentation
 
@@ -54,10 +55,6 @@ def discovery_tool(surface: Any) -> Tool:
         },
         presentation=Presentation(key=("query",)),
     )
-
-
-def compact_result(value: Any) -> str:
-    return json.dumps(value, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
 
 
 # A tool's definition as a message carries it: its name, description and
@@ -197,19 +194,26 @@ _BM25_B = 0.75
 _NAME_WEIGHT = 2.0
 
 
-def _name_field(item: CatalogEntry) -> list[str]:
+def _name_field(item: CatalogEntry) -> str:
     intent = _NATIVE_INTENTS.get(item.name, "") if item.kind == "native" else ""
-    return tokenize(f"{item.name} {intent}")
+    return f"{item.name} {intent}"
 
 
-def _body_field(item: CatalogEntry) -> list[str]:
-    return tokenize(f"{item.id} {item.source} {item.description} {item.search_text}")
+def _body_field(item: CatalogEntry) -> str:
+    return f"{item.id} {item.source} {item.description} {item.search_text} {schema_search_text(item.schema)}"
 
 
-def _bm25(fields: list[list[str]], terms: list[str]) -> list[float]:
+@lru_cache(maxsize=256)
+def _term_counts(text: str) -> Counter[str]:
+    """How often ``text`` has each term, kept for the next search of a chat:
+    256 texts, more than js has tools, take about a megabyte."""
+    return Counter(tokenize(text))
+
+
+def _bm25(fields: list[str], terms: list[str]) -> list[float]:
     """Okapi BM25 score of each document in one field for ``terms``."""
-    counts = [Counter(field) for field in fields]
-    lengths = [len(field) for field in fields]
+    counts = [_term_counts(field) for field in fields]
+    lengths = [count.total() for count in counts]
     average = sum(lengths) / len(fields) or 1.0
     idf = {}
     for term in terms:
@@ -260,7 +264,7 @@ def catalog_result(entries: Iterable[CatalogEntry], query: str, loaded: set[str]
     searching = bool(str(query).strip())
     cap = 8192 if searching else 4096
     result: dict[str, Any] = {"results": [], "total": len(matches), "truncated": False}
-    size = len(compact_result(result).encode("utf-8"))
+    size = len(sorted_json(result).encode("utf-8"))
     cursor = min(offset, len(matches))
     skipped = 0
     while cursor < len(matches):
@@ -270,7 +274,7 @@ def catalog_result(entries: Iterable[CatalogEntry], query: str, loaded: set[str]
         if searching or not item.loadable:
             row["description"] = item.description[:160 if item.loadable else 512]
         # Reserve room for pagination metadata even when identifiers are huge.
-        row_size = len(compact_result(row).encode("utf-8"))
+        row_size = len(sorted_json(row).encode("utf-8"))
         if row_size > cap - 256:
             skipped += 1
             cursor += 1
@@ -287,4 +291,4 @@ def catalog_result(entries: Iterable[CatalogEntry], query: str, loaded: set[str]
         result.update(truncated=True, next_offset=cursor)
     if not matches:
         result["hint"] = 'Browse with an empty query; narrow with kind or source.'
-    return compact_result(result)
+    return sorted_json(result)

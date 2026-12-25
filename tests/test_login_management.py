@@ -259,9 +259,9 @@ def test_deselect_all_keeps_the_model_list_empty_without_network(monkeypatch, ca
     logins.cache_models("mine", ["old"])
     assert js_login(monkeypatch, "a" + ENTER + DRAW + LEAVE, "auth", "models", "mine") == 0
     capsys.readouterr()
-    monkeypatch.setattr(logins, "test_login", lambda *_: pytest.fail("empty curated cache must not fetch"))
+    monkeypatch.setattr(logins, "test_login_with_metadata", lambda *_: pytest.fail("empty curated cache must not fetch"))
     assert listings.print_model_list(None, None) == 0
     assert capsys.readouterr().out == ""
     # The login is still there, and a provider that could not be listed raises.
     assert set(logins.load_logins()) == {"mine"}
-    assert listings.models_json(None) == {"models": []}
+    assert listings.models_json() == {"models": []}

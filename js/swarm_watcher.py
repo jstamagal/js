@@ -210,36 +210,31 @@ def look(model: routing.ModelRoute, values: dict, watcher: persona.PromptSpec, s
     messages = [ai.system_message(watcher.system), ai.user_message(shown)]
     tools = model_client.tool_specs_to_ai_tools(TOOLS)
 
-    def request() -> model_client.ModelStreamResult:
-        return model_client.stream_model(
-            model_id=model.model, provider_id=model.provider_id, provider_base_url=model.base_url,
-            provider_api_key=model.api_key, provider_headers=model_client.turn_headers(model.headers, None),
-            messages=messages, tools=tools,
-            max_output_tokens=watcher.max_output_tokens or values.get("OUTPUT_TOKENS_MAX"),
-            reasoning_effort=model.pick and model.pick.effort or watcher.reasoning_effort or values.get("EFFORT"), on_text=lambda _: None,
-            retry_budget=retry.Budget.from_settings(values), stream_limits=retry.StreamLimits.from_settings(values),
-            settings=values)
-
     def ask() -> model_client.ModelStreamResult:
         nonlocal model
         while True:
             try:
-                return request()
+                return model_client.stream_model(
+                    model_id=model.model, provider_id=model.provider_id, provider_base_url=model.base_url,
+                    provider_api_key=model.api_key, provider_headers=model_client.turn_headers(model.headers, None),
+                    messages=messages, tools=tools,
+                    max_output_tokens=watcher.max_output_tokens or values.get("OUTPUT_TOKENS_MAX"),
+                    reasoning_effort=model.pick and model.pick.effort or watcher.reasoning_effort or values.get("EFFORT"),
+                    on_text=lambda _: None, retry_budget=retry.Budget.from_settings(values),
+                    stream_limits=retry.StreamLimits.from_settings(values), settings=values)
             except Exception as exc:
                 if routing.after_failure(model.asks, model.pick, exc) is None:
                     raise
                 model = now()
 
     result = ask()
-    verdict = verdict_of(result)
-    if verdict is not None:
+    if (verdict := verdict_of(result)) is not None:
         return verdict
     if not result.tool_calls:
         messages.append(result.assistant_message)
     messages.append(ai.user_message(REMINDER))
     result = ask()
-    verdict = verdict_of(result)
-    if verdict is not None:
+    if (verdict := verdict_of(result)) is not None:
         return verdict
     said = " ".join(result.text.split())
     return Verdict("done", said, note="no verdict after a reminder; taken as done")

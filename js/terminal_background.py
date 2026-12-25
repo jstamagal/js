@@ -51,13 +51,8 @@ def parse(reply: bytes) -> str | None:
     """The `#rrggbb` an OSC 11 reply names (`rgb:RRRR/GGGG/BBBB`, one to four
     hex digits a channel), or None."""
     found = _ANSWER.search(reply)
-    if found is None:
-        return None
-    channels = []
-    for digits in found.groups():
-        top = (1 << (4 * len(digits))) - 1
-        channels.append(round(int(digits, 16) * 255 / top))
-    return "#" + "".join(f"{c:02x}" for c in channels)
+    return found and "#" + "".join(f"{round(int(digits, 16) * 255 / (16 ** len(digits) - 1)):02x}"
+                                   for digits in found.groups())
 
 
 def keys_in(reply: bytes) -> str:

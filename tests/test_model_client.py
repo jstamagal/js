@@ -6,6 +6,7 @@ No network calls. All model interactions use a public ``ai.models.Stream``.
 from __future__ import annotations
 
 import base64
+import json
 from types import SimpleNamespace
 
 import ai
@@ -19,13 +20,13 @@ import pytest
 from turn_driver import one_turn
 
 from js import (
+    chat_completions,
     history_record,
     messages as msgs,
     model_client,
     provider_errors,
     setting_values,
     settings,
-    stream_protocols,
     tool_result_messages,
 )
 from js.sampling import Sampling
@@ -190,7 +191,7 @@ def test_resolve_model_gateway_needs_explicit_base_else_errors(monkeypatch):
     assert result.provider.api_key == "sk-explicit"
     assert result.provider.headers.get("X-Test") == "1"
     assert "gateway" not in type(result.provider).__name__.lower()
-    assert isinstance(result.provider.protocol_override, stream_protocols.ReasoningContentProtocol)
+    assert result.provider.reasoning_content and not result.provider.reasoning_blocks
 
     # No key given: keyless local endpoint, never the env decoy.
     keyless = model_client.resolve_model(
@@ -246,16 +247,6 @@ def test_resolve_model_allows_model_outside_static_allowlist():
         provider_api_key="sk-test",
     )
     assert result.id == "glm-5.2"
-
-
-def test_tool_specs_to_ai_tools_requires_function_type():
-    with pytest.raises(ValueError, match="provider"):
-        model_client.tool_specs_to_ai_tools([{"type": "provider"}])
-
-
-def test_tool_specs_to_ai_tools_requires_name():
-    with pytest.raises(ValueError, match="function.name"):
-        model_client.tool_specs_to_ai_tools([{"type": "function", "function": {}}])
 
 
 def test_tool_specs_to_ai_tools_converts_spec():
@@ -469,18 +460,9 @@ def test_a_minimax_model_name_alone_does_not_drop_the_effort(monkeypatch):
     assert _pview(factory.kwargs["params"]) == {"max_tokens": 64, "reasoning_effort": "high"}
 
 
-def test_stream_model_applies_sampling_from_env_for_openai(monkeypatch):
-    """JS_* env sampling is typed before stream_model; OpenAI's own fields go
-    top level and the rest in extra_body."""
-    sampling = Sampling.from_env(
-        {
-            "JS_TEMPERATURE": "1.1",
-            "JS_TOP_P": "0.96",
-            "JS_TOP_K": "64",
-            "JS_REPETITION_PENALTY": "1.05",
-            "JS_PRESENCE_PENALTY": "1.5",
-        }
-    )
+def test_stream_model_applies_sampling_for_openai(monkeypatch):
+    """OpenAI's own fields go top level and the rest in extra_body."""
+    sampling = Sampling(temperature=1.1, top_p=0.96, top_k=64, repetition_penalty=1.05, presence_penalty=1.5)
     factory = _use_fake_stream(monkeypatch, _text_events("ok"))
     model_client.stream_model(
         model_id="test",
@@ -631,7 +613,6 @@ def test_provider_is_closed_when_request_setup_fails(monkeypatch, target):
     """The provider owns an HTTP client from resolve_model on; a failure while
     the request is assembled must still close it."""
     import asyncio
-    from types import SimpleNamespace
 
     class Provider:
         closed = False
@@ -709,17 +690,29 @@ def test_every_model_request_sends_the_scrub_header(tmp_path, monkeypatch):
     assert _sent_headers(tmp_path, monkeypatch, cfg) == {"X-JS-Scrub": "on"}
 
 
-def _cpa_chunk(delta: dict, finish: str | None = None):
-    from openai.types.chat import ChatCompletionChunk
-
-    return ChatCompletionChunk.model_validate({
+def _cpa_chunk(delta: dict, finish: str | None = None) -> dict:
+    return {
         "id": "c1", "object": "chat.completion.chunk", "created": 0, "model": "claude",
         "choices": [{"index": 0, "delta": delta, "finish_reason": finish}],
-    })
+    }
+
+
+def _answering(monkeypatch, chunks) -> list[dict]:
+    """Have a chat-completions server that streams ``chunks``; the bodies it is sent."""
+    sent = []
+
+    def answer(request):
+        sent.append(json.loads(request.content))
+        body = "".join(f"data: {json.dumps(chunk)}\n\n" for chunk in chunks) + "data: [DONE]\n\n"
+        return httpx2.Response(200, headers={"Content-Type": "text/event-stream"}, content=body.encode())
+
+    client = httpx2.AsyncClient(transport=httpx2.MockTransport(answer))
+    monkeypatch.setattr(model_client, "_shared_http_client", lambda _key: client)
+    return sent
 
 
 def test_streamed_reasoning_block_fragments_join_by_index():
-    collected = stream_protocols.ReasoningBlocks()
+    collected = chat_completions.ReasoningBlocks()
     for delta in (
         {"reasoning_blocks": [{"index": 0, "type": "thinking", "thinking": "Let me "}]},
         {"reasoning_blocks": [{"index": 0, "type": "thinking", "thinking": "think."}]},
@@ -727,7 +720,7 @@ def test_streamed_reasoning_block_fragments_join_by_index():
                               {"index": 1, "type": "redacted_thinking", "data": "opaque"}]},
         {"reasoning_blocks": [{"index": 0, "type": "thinking", "signature": "123"}]},
     ):
-        collected.observe(_cpa_chunk(delta))
+        collected.observe({"delta": delta})
     assert collected.blocks() == [
         {"type": "thinking", "thinking": "Let me think.", "signature": "sig-123"},
         {"type": "redacted_thinking", "data": "opaque"},
@@ -747,10 +740,7 @@ def test_narration_over_chat_completions_is_text_and_its_block_is_kept(monkeypat
               fragment(1, "The log points "), fragment(1, "at the parser."), fragment(1, signature=signature(kind)),
               _cpa_chunk({"tool_calls": [{"index": 0, "id": "t1", "type": "function",
                                           "function": {"name": "read", "arguments": "{}"}}]}), _cpa_chunk({}, "tool_calls")]
-    body = "".join(f"data: {chunk.model_dump_json(exclude_none=True)}\n\n" for chunk in chunks) + "data: [DONE]\n\n"
-    client = httpx2.AsyncClient(transport=httpx2.MockTransport(
-        lambda _request: httpx2.Response(200, headers={"Content-Type": "text/event-stream"}, content=body.encode())))
-    monkeypatch.setattr(model_client, "_shared_http_client", lambda _sdk: client)
+    _answering(monkeypatch, chunks)
     spoken, thought = [], []
     result = model_client.stream_model(
         model_id="claude-opus-5-6", provider_id="cliproxyapi", provider_base_url="http://cpa.test/v1", provider_api_key="k",
@@ -769,30 +759,21 @@ def test_narration_over_chat_completions_is_text_and_its_block_is_kept(monkeypat
 
 
 def test_a_non_streaming_reply_gives_its_blocks_whole():
-    collected = stream_protocols.ReasoningBlocks()
-    collected.observe({"choices": [{"message": {"content": "hi", "reasoning_blocks": [
-        {"index": 0, "type": "thinking", "thinking": "t", "signature": "s"}]}}]})
+    collected = chat_completions.ReasoningBlocks()
+    collected.observe({"message": {"content": "hi", "reasoning_blocks": [
+        {"index": 0, "type": "thinking", "thinking": "t", "signature": "s"}]}})
     assert collected.blocks() == [{"type": "thinking", "thinking": "t", "signature": "s"}]
 
 
-async def _wire_messages(protocol, history: list[dict], chunks=()):
-    sent = {}
-
-    async def create(**kwargs):
-        sent.update(kwargs)
-
-        async def gen():
-            for chunk in chunks:
-                yield chunk
-        return gen()
-
-    client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
-    model = ai.Model(id="claude", provider=ai.get_provider("openai", base_url="http://x/v1", api_key="k"))
-    messages = history_record.history_to_ai_messages("sys", history, provider_id=None, model_id="claude")
-    async for _event in protocol.stream(client, model, messages, provider="openai"):
-        pass
-    # As the client builds the body: `extra_body` over the arguments.
-    return {**sent, **sent["extra_body"]}["messages"]
+def _wire_messages(monkeypatch, history: list[dict], *, provider_id=None) -> list[dict]:
+    """The messages a request that replays ``history`` carries."""
+    sent = _answering(monkeypatch, [_cpa_chunk({"content": "ok"}, "stop")])
+    model_client.stream_model(
+        model_id="claude", provider_id=provider_id, provider_base_url="http://x/v1", provider_api_key="k",
+        messages=history_record.history_to_ai_messages("sys", history, provider_id=None, model_id="claude"),
+        tools=None, max_output_tokens=None, reasoning_effort=None, on_text=lambda _c: None)
+    [body] = sent
+    return body["messages"]
 
 
 _BLOCKS = [{"type": "thinking", "thinking": "plan", "signature": "sig"}]
@@ -806,86 +787,127 @@ _HISTORY = [
 ]
 
 
-def test_a_cpa_route_sends_stored_blocks_back_instead_of_reasoning_content():
-    import asyncio
-
-    sent = asyncio.run(_wire_messages(stream_protocols.ReasoningContentProtocol(reasoning_blocks=True), _HISTORY))
+def test_a_cpa_route_sends_stored_blocks_back_instead_of_reasoning_content(monkeypatch):
+    sent = _wire_messages(monkeypatch, _HISTORY, provider_id="cliproxyapi")
     assistant = next(m for m in sent if m["role"] == "assistant")
     assert assistant["reasoning_blocks"] == _BLOCKS
     assert "reasoning_content" not in assistant and "reasoning" not in assistant
 
 
-def test_blocks_are_never_sent_off_cpa():
-    import asyncio
-
-    sent = asyncio.run(_wire_messages(stream_protocols.ReasoningContentProtocol(), _HISTORY))
+def test_blocks_are_never_sent_off_cpa(monkeypatch):
+    sent = _wire_messages(monkeypatch, _HISTORY)
     assistant = next(m for m in sent if m["role"] == "assistant")
     assert "reasoning_blocks" not in assistant
     assert assistant["reasoning_content"] == "plan"
 
 
-def test_content_sent_as_typed_chunks_streams_as_text_and_reasoning():
+@pytest.mark.parametrize("provider_id", [None, "cliproxyapi"])
+def test_a_growing_turn_sends_what_its_history_sent_whole_would(monkeypatch, provider_id):
+    """Each request of a turn keeps the JSON of the messages before; a call
+    left without its result, a second result and thinking blocks included."""
+    from ai.providers import history_utils
+
+    from js.turn_budget import TurnConvo
+
+    def calls(*ids):
+        return {"role": "assistant", "content": "", "reasoning_content": "plan", "reasoning_blocks": _BLOCKS,
+                "reasoning_from": {"provider": provider_id, "model": "claude"},
+                "tool_calls": [{"id": i, "type": "function", "function": {"name": "read", "arguments": "{}"}} for i in ids]}
+
+    def result(i):
+        return {"role": "tool", "tool_call_id": i, "name": "read", "content": f"é {i}"}
+
+    convo = TurnConvo("sys", [{"role": "user", "content": "go"}], provider_id=provider_id, model="claude")
+    sent = _answering(monkeypatch, [_cpa_chunk({"content": "ok"}, "stop")])
+    for batch in ([], [calls("a", "b"), result("a")], [result("b")], [calls("c")], [{"role": "user", "content": "on"}],
+                  [calls("d"), result("d"), {"role": "user", "content": "and"}], [{"role": "assistant", "content": "done"}]):
+        convo.append(*batch)
+        for messages in (convo.ai, list(convo.ai)):
+            model_client.stream_model(
+                model_id="claude", provider_id=provider_id, provider_base_url="http://x/v1", provider_api_key="k",
+                messages=messages, tools=None, max_output_tokens=None, reasoning_effort=None, on_text=lambda _c: None)
+        assert sent[-2] == sent[-1]
+    # An id used again is refused before it goes out: one of a call long sent, and one of the newest.
+    for repeated in ("a", "e"):
+        if repeated == "e":
+            convo = TurnConvo("sys", [{"role": "user", "content": "go"}, calls("e"), result("e")],
+                              provider_id=provider_id, model="claude")
+        convo.append(calls(repeated), result(repeated))
+        before = len(sent)
+        with pytest.raises(history_utils.IntegrityError, match="duplicate-tool-call"):
+            model_client.stream_model(
+                model_id="claude", provider_id=provider_id, provider_base_url="http://x/v1", provider_api_key="k",
+                messages=convo.ai, tools=None, max_output_tokens=None, reasoning_effort=None, on_text=lambda _c: None)
+        assert len(sent) == before
+
+
+def _reply(monkeypatch, chunks, **kwargs):
+    """What js makes of a chat-completions reply of ``chunks``."""
+    _answering(monkeypatch, chunks)
+    return model_client.stream_model(
+        model_id="claude", provider_base_url="http://box:8999/v1", provider_api_key="k",
+        messages=[ai.user_message("hi")], tools=None, max_output_tokens=None, reasoning_effort=None,
+        **{"provider_id": None, "on_text": lambda _c: None, **kwargs})
+
+
+def test_content_sent_as_typed_chunks_streams_as_text_and_reasoning(monkeypatch):
     """Mistral reasoning sends `delta.content` as a list; the thinking chunk is
     reasoning, the text chunks are the reply."""
-    import asyncio
+    text, reasoning = [], []
+    _reply(monkeypatch, [
+        _cpa_chunk({"content": [{"type": "thinking", "thinking": [{"type": "text", "text": "17*23"}]}]}),
+        _cpa_chunk({"content": [{"type": "thinking", "thinking": [{"type": "text", "text": "=391"}], "closed": True},
+                                {"type": "text", "text": "39"}]}),
+        _cpa_chunk({"content": "1"}, finish="stop"),
+    ], on_text=text.append, on_reasoning=reasoning.append)
+    assert ("".join(reasoning), "".join(text)) == ("17*23=391", "391")
 
-    import ai.types.events as events
-    from openai._models import construct_type
-    from openai.types.chat import ChatCompletionChunk
 
-    def chunk(content, finish=None):
-        # Built as the SDK builds a streamed chunk: unvalidated, so a list stays a list.
-        return construct_type(type_=ChatCompletionChunk, value={
-            "id": "c1", "object": "chat.completion.chunk", "created": 0, "model": "m",
-            "choices": [{"index": 0, "delta": {"content": content}, "finish_reason": finish}]})
-
-    chunks = [
-        chunk([{"type": "thinking", "thinking": [{"type": "text", "text": "17*23"}]}]),
-        chunk([{"type": "thinking", "thinking": [{"type": "text", "text": "=391"}], "closed": True},
-               {"type": "text", "text": "39"}]),
-        chunk("1", finish="stop"),
-    ]
-
-    async def drive():
-        async def create(**_kwargs):
-            async def gen():
-                for chunk in chunks:
-                    yield chunk
-            return gen()
-
-        client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
-        model = ai.Model(id="m", provider=ai.get_provider("openai", base_url="http://x/v1", api_key="k"))
-        return [e async for e in stream_protocols.ChatCompletionsProtocol().stream(
-            client, model, [ai.user_message("go")], provider="openai")]
-
-    seen = asyncio.run(drive())
-    assert "".join(e.chunk for e in seen if isinstance(e, events.ReasoningDelta)) == "17*23=391"
-    assert "".join(e.chunk for e in seen if isinstance(e, events.TextDelta)) == "391"
+@pytest.mark.parametrize("content", [[], [{"type": "text", "text": "ok"}]])
+def test_reasoning_beside_a_content_list_is_kept(monkeypatch, content):
+    result = _reply(monkeypatch, [_cpa_chunk({"content": content, "reasoning": "why"}), _cpa_chunk({}, finish="stop")])
+    assert (result.reasoning, result.text) == ("why", "ok" if content else "")
 
 
 def test_the_reply_blocks_reach_the_stream_result(monkeypatch):
-    chunks = [
+    result = _reply(monkeypatch, [
         _cpa_chunk({"content": "hi", "reasoning_blocks": [{"index": 0, "type": "thinking", "thinking": "x"}]}),
         _cpa_chunk({"reasoning_blocks": [{"index": 0, "type": "thinking", "signature": "s"}]}, finish="stop"),
-    ]
-
-    async def create(**kwargs):
-        async def gen():
-            for chunk in chunks:
-                yield chunk
-        return gen()
-
-    model = model_client.resolve_model("claude", provider_id="cliproxyapi",
-                                       provider_base_url="http://box:8999/v1", provider_api_key="k")
-    sdk = model.provider.sdk_client
-    monkeypatch.setattr(sdk.chat.completions, "create", create)
-    monkeypatch.setattr(model_client, "resolve_model", lambda *a, **k: model)
-    result = model_client.stream_model(
-        model_id="claude", provider_id="cliproxyapi", provider_base_url="http://box:8999/v1",
-        provider_api_key="k", messages=[ai.user_message("hi")], tools=None, max_output_tokens=None,
-        reasoning_effort=None, on_text=lambda _c: None,
-    )
+    ], provider_id="cliproxyapi")
     assert result.reasoning_blocks == [{"type": "thinking", "thinking": "x", "signature": "s"}]
+
+
+@pytest.mark.parametrize("ends", [None, b"\r", b"\r\n"])
+@pytest.mark.parametrize("size", [1, 7, 10_000])
+def test_a_chat_reply_reads_the_same_however_the_network_cuts_it(size, ends):
+    """Line ends of every kind, a comment, a line separator inside the JSON
+    and a character split between two reads."""
+    import asyncio
+
+    body = (": ping\r\n\r\ndata: {\"a\": \"h\u00e9\u2028\u0085\"}\r\n\r\n"
+            "event: x\ndata: 1\ndata: 2\n\ndata:[DONE]\n\n").encode()
+    if ends is not None:
+        body = body.replace(b"\r\n", b"\n").replace(b"\n", ends)
+
+    async def received():
+        for start in range(0, len(body), size):
+            yield body[start:start + size]
+
+    async def read():
+        return [data async for data in chat_completions._event_data(received())]
+
+    assert asyncio.run(read()) == ['{"a": "h\u00e9\u2028\u0085"}', "1\n2", "[DONE]"]
+
+
+def test_bytes_after_done_do_not_cost_the_reply(monkeypatch):
+    body = "".join(f"data: {json.dumps(chunk)}\n\n" for chunk in (_cpa_chunk({"content": "whole"}), _cpa_chunk({}, "stop")))
+    client = httpx2.AsyncClient(transport=httpx2.MockTransport(
+        lambda _request: httpx2.Response(200, content=body.encode() + b"data: [DONE]\n\ndata: \xff\xfe\n\n")))
+    monkeypatch.setattr(model_client, "_shared_http_client", lambda _key: client)
+    result = model_client.stream_model(
+        model_id="m", provider_id=None, provider_base_url="http://x/v1", provider_api_key="k",
+        messages=[ai.user_message("hi")], tools=None, max_output_tokens=None, reasoning_effort=None, on_text=lambda _c: None)
+    assert (result.text, result.finish_reason) == ("whole", "stop")
 
 
 def test_a_turn_stores_the_reply_blocks_on_its_assistant_message(monkeypatch, tmp_path):
@@ -918,9 +940,7 @@ def test_compaction_drops_reasoning_blocks_with_the_signed_reasoning():
     assert messages == [{"role": "assistant", "content": "a", "reasoning_content": "x"}]
 
 
-def test_blocks_go_back_on_their_own_message_when_answers_repeat():
-    import asyncio
-
+def test_blocks_go_back_on_their_own_message_when_answers_repeat(monkeypatch):
     history = [
         {"role": "user", "content": "one"},
         {"role": "assistant", "content": "Done.", "reasoning_content": "first"},
@@ -929,7 +949,7 @@ def test_blocks_go_back_on_their_own_message_when_answers_repeat():
          "reasoning_from": _FROM},
         {"role": "user", "content": "three"},
     ]
-    sent = asyncio.run(_wire_messages(stream_protocols.ReasoningContentProtocol(reasoning_blocks=True), history))
+    sent = _wire_messages(monkeypatch, history, provider_id="cliproxyapi")
     first, second = [m for m in sent if m["role"] == "assistant"]
     assert "reasoning_blocks" not in first
     assert second["reasoning_blocks"] == _BLOCKS
@@ -971,8 +991,8 @@ def test_blocks_go_back_only_to_the_model_that_wrote_them(monkeypatch, tmp_path)
 
     same = history_record.history_to_ai_messages("", messages, provider_id=cfg.provider_id, model_id=cfg.model)
     other = history_record.history_to_ai_messages("", messages, provider_id=cfg.provider_id, model_id="other-model")
-    assert stream_protocols._stored_reasoning_blocks(same[-1]) == blocks
-    assert stream_protocols._stored_reasoning_blocks(other[-1]) is None
+    assert chat_completions.stored_reasoning_blocks(same[-1]) == blocks
+    assert chat_completions.stored_reasoning_blocks(other[-1]) is None
 
 
 def test_registered_deepseek_budget_reaches_wire(monkeypatch):

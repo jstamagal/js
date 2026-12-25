@@ -85,7 +85,7 @@ def test_sparse_oversized_file_never_uses_unbounded_read(tmp_path, monkeypatch, 
     assert limits and max(limits) <= 4096
 
 
-def test_text_growth_after_stat_still_uses_bounded_read(tmp_path, monkeypatch, rehydrate):
+def test_a_file_that_grew_is_read_no_further_than_the_budget(tmp_path, monkeypatch, rehydrate):
 
     path = tmp_path / "growth.log"
     path.write_text("x")
@@ -95,14 +95,13 @@ def test_text_growth_after_stat_still_uses_bounded_read(tmp_path, monkeypatch, r
     def grow(target, limit=None):
         limits.append(limit)
         assert limit is not None
-        if len(limits) == 2:
-            target.write_text("LARGE_PAYLOAD" * 10000)
+        target.write_text("LARGE_PAYLOAD" * 10000)
         return original(target, limit)
 
     monkeypatch.setattr(file_bytes, "read_regular_bytes", grow)
     content = rehydrate(path, per_file_tokens=10)
     assert "LARGE_PAYLOAD" not in content
-    assert len(limits) >= 2 and max(limits) <= 4096
+    assert limits and max(limits) <= 4096
 
 
 @pytest.mark.parametrize("text", ["x" * 40, "日" * 20, "😀" * 10])

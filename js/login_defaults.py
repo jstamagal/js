@@ -29,8 +29,6 @@ the resolved values.
 
 from __future__ import annotations
 
-import json
-from dataclasses import replace
 from typing import Any
 
 from . import (
@@ -52,13 +50,16 @@ KEYS: tuple[str, ...] = (
     *(field.upper() for field in SAMPLING_FIELDS),
 )
 
+_TURN_ROWS = tuple(row for row in turn_settings.TURN_SETTINGS if row.key in KEYS)
+
 
 def parse(text: str) -> dict[str, Any]:
     """``NAME=value`` entries split by ',' as setting values, each checked as
     `set` checks it. A name matches in any case. Raises ValueError naming
     the first bad entry."""
     values: dict[str, Any] = {}
-    for entry in _entries(text or ""):
+    # A ',' inside a JSON list or string stays, so a `DRY_SEQUENCE_BREAKERS` list is one entry.
+    for entry in split_entries(text or "", containers="[]"):
         entry = entry.strip()
         if not entry:
             continue
@@ -73,22 +74,9 @@ def parse(text: str) -> dict[str, Any]:
     return values
 
 
-def _entries(text: str) -> list[str]:
-    """``text`` split at each ',' outside a JSON list and outside a JSON
-    string, so a `DRY_SEQUENCE_BREAKERS` list stays one entry."""
-    return split_entries(text, containers="[]")
-
-
 def render(values: dict[str, Any] | None) -> str:
     """``values`` as `parse` reads them."""
-    out = []
-    for key, value in (values or {}).items():
-        if isinstance(value, bool):
-            value = "on" if value else "off"
-        elif isinstance(value, (list, dict)):
-            value = json.dumps(value)
-        out.append(f"{key}={value}")
-    return ", ".join(out)
+    return ", ".join(f"{key}={setting_values.config_value_text(value)}" for key, value in (values or {}).items())
 
 
 def checked(values: Any) -> dict[str, Any]:
@@ -106,12 +94,7 @@ def checked(values: Any) -> dict[str, Any]:
 
 def session_values(settings: dict) -> dict[str, Any]:
     """The `KEYS` values ``settings`` holds."""
-    out: dict[str, Any] = {}
-    for key in KEYS:
-        value = _settings.get_dotted(settings, (key,))
-        if value is not None:
-            out[key] = value
-    return out
+    return {key: settings[key] for key in KEYS if settings.get(key) is not None}
 
 
 def _same_url(a: str | None, b: str | None) -> bool:
@@ -148,13 +131,10 @@ _MODEL_LAYERS = frozenset({"jsrc", "model", "set"})
 def env_layer(env: Any) -> dict[str, Any]:
     """The `KEYS` values the environment sets. A value `set` would refuse is
     left out; the settings loader already warned about it."""
-    out: dict[str, Any] = {}
     missing = object()
-    for key in KEYS:
-        value = setting_layers.env_value(_settings.SPEC_BY_KEY[key], env, missing)
-        if value is not missing:
-            out[key] = value
-    return out
+    values = {spec.key: setting_layers.env_value(spec, env, missing) for spec in setting_layers.env_specs(env)
+              if spec.key in KEYS}
+    return {key: values[key] for key in KEYS if values.get(key, missing) is not missing}
 
 
 def flag_layer(extras: tuple[str, ...]) -> dict[str, Any]:
@@ -233,7 +213,7 @@ def with_agent(cfg: Any, prompt_spec: Any, *, reasoning: bool = True, inherit: b
     if inherit:
         default = {**_layer(cfg, "agent default"), **default}
         agent = {**_layer(cfg, "agent"), **agent}
-    return replace(cfg, layer_agent_default=default, layer_agent=agent)
+    return cfg.changed(layer_agent_default=default, layer_agent=agent)
 
 
 def with_own_effort(cfg: Any) -> Any:
@@ -242,7 +222,7 @@ def with_own_effort(cfg: Any) -> Any:
     the operator set for the chat that starts it."""
     if getattr(cfg, "layer_jsrc", None) is None:
         return cfg
-    return replace(cfg, **{f"layer_{name}": {k: v for k, v in _layer(cfg, name).items() if k != "EFFORT"}
+    return cfg.changed(**{f"layer_{name}": {k: v for k, v in _layer(cfg, name).items() if k != "EFFORT"}
                            for name in ("chat", "env", "flag", "resume", "set")})
 
 
@@ -263,7 +243,7 @@ def for_child(cfg: Any) -> Any:
     resumed = _layer(cfg, "resume")
     if not resumed:
         return cfg
-    return replace(cfg, layer_resume={}, layer_agent={**_layer(cfg, "agent"), **resumed})
+    return cfg.changed(layer_resume={}, layer_agent={**_layer(cfg, "agent"), **resumed})
 
 
 def for_turn(cfg: Any) -> Any:
@@ -278,15 +258,13 @@ def for_turn(cfg: Any) -> Any:
 
     layers = layers_of(cfg)
     values, _sources = resolve(layers)
-    settings = {k: v for k, v in (getattr(cfg, "settings", None) or {}).items() if k not in KEYS}
+    settings = dict(getattr(cfg, "settings", None) or {})
+    for key in KEYS:
+        settings.pop(key, None)
     settings.update(values)
-    projected = turn_settings.project(settings)
-    changes: dict[str, Any] = {
-        row.attr: projected[row.attr] for row in turn_settings.TURN_SETTINGS if row.key in KEYS
-    }
+    changes = turn_settings.project(settings, rows=_TURN_ROWS)
     changes["reasoning_effort"] = _norm_effort(values.get("EFFORT"))
-    return replace(
-        cfg,
+    return cfg.changed(
         **changes,
         settings=settings,
         vision_enabled=vision_enabled_for_model(
@@ -297,13 +275,7 @@ def for_turn(cfg: Any) -> Any:
 def sampling(cfg: Any) -> Sampling:
     """The sampling a model call of ``cfg`` sends: its sampling settings
     resolved over every layer. The one place js assembles sampling."""
-    values, _ = resolve(layers_of(cfg))
-    return Sampling.from_mapping({field: values.get(field.upper()) for field in SAMPLING_FIELDS})
-
-
-def layer_sampling(layer: dict | None) -> Sampling:
-    """The sampling settings one layer sets, for labelling their source."""
-    return Sampling.from_mapping({field: (layer or {}).get(field.upper()) for field in SAMPLING_FIELDS})
+    return Sampling.from_settings(resolve(layers_of(cfg))[0])
 
 
 def sources_of(cfg: Any) -> dict[str, str]:

@@ -5,6 +5,7 @@ from __future__ import annotations
 import html
 import io
 import json
+import os
 import re
 import threading
 import time
@@ -56,7 +57,14 @@ def _start_local_server(path: Path, context: ToolContext) -> tuple[Any, str]:
             except (OSError, RuntimeError):
                 self.send_error(404)
                 return None
-            return super().send_head()
+            served = super().send_head()
+            if jail.active() is not None and isinstance(served, io.BufferedReader):
+                try:    # what was opened: a jailed program can have changed the name for a link by then
+                    context.resolve_path(os.readlink(f"/proc/self/fd/{served.fileno()}"))
+                except (jail.JailError, OSError):
+                    served.close()
+                    return None
+            return served
 
         def list_directory(self, directory: str) -> Any:
             try:
@@ -296,17 +304,9 @@ def browser_probe(
         run_dir.mkdir(parents=True, exist_ok=False)
         with sync_playwright() as playwright, closing(_launch_browser(playwright, context)) as browser:
             page = browser.new_page(viewport={"width": width, "height": height})
-            page.on(
-                "console",
-                lambda message: _record_error(
-                    report, "console_errors", message.text
-                )
-                if message.type == "error"
-                else None,
-            )
-            page.on(
-                "pageerror", lambda error: _record_error(report, "page_errors", error)
-            )
+            page.on("console", lambda message: message.type == "error"
+                    and _record_error(report, "console_errors", message.text))
+            page.on("pageerror", lambda error: _record_error(report, "page_errors", error))
             page.goto(url, wait_until="load", timeout=30_000)
             page.wait_for_timeout(settle)
             report["webgl"] = _webgl_report(page)
@@ -349,29 +349,23 @@ def browser_probe(
                         {"pattern": pattern, "error": f"invalid regex: {exc}"}
                     )
                     break
-                hit = None
-                hit_text = ""
-                for element in (
-                    page.get_by_role("button").all() + page.get_by_role("link").all()
-                ):
+                for element in page.get_by_role("button").all() + page.get_by_role("link").all():
                     try:
                         if not element.is_visible():
                             continue
                         text = (element.inner_text() or element.text_content() or "").strip()
                         if matcher.search(text):
-                            hit = element
-                            hit_text = text[:100]
                             break
                     except Exception:
                         continue
-                if hit is None:
+                else:
                     report["clicked"].append(
                         {"pattern": pattern, "error": "matched no visible button or link"}
                     )
                     break
-                hit.click()
+                element.click()
                 page.wait_for_timeout(settle)
-                report["clicked"].append({"pattern": pattern, "text": hit_text})
+                report["clicked"].append({"pattern": pattern, "text": text[:100]})
                 capture(f"after click {pattern}")
 
             if press:

@@ -22,7 +22,8 @@ The groups, in order, are `GROUPS`; a group name shows one.
 from __future__ import annotations
 
 import asyncio
-import copy
+import functools
+import itertools
 import json
 import re
 import sys
@@ -39,6 +40,7 @@ import httpx2
 
 from . import (
     console,
+    demo_cli,
     display,
     fset,
     keys,
@@ -106,11 +108,11 @@ class Stage:
         self.emit("notice", message=message, fields=fields, stderr=True, flush=True)
 
     def say(self, message: msgs.Message, /, **fields: Any) -> None:
-        print(message.line(colour=msgs.is_terminal(_stdout()), **fields), flush=True)
+        print(message.line(colour=msgs.is_terminal(sys.stdout), **fields), flush=True)
 
     def write(self, text: str) -> None:
-        _stdout().write(text)
-        _stdout().flush()
+        sys.stdout.write(text)
+        sys.stdout.flush()
 
     def group(self, name: str, about: msgs.Message) -> None:
         self.write("\n")
@@ -124,26 +126,6 @@ class Stage:
     def item(self, message: msgs.Message, /, **fields: Any) -> None:
         _settle(self)
         self.say(msgs.DEMO_ITEM, label=message.words(**fields))
-
-    def setting(self, key: str) -> Any:
-        return _settings.knob(self.settings, key)
-
-    def at(self, **values: Any) -> dict:
-        """The live settings with ``values`` set over them."""
-        return {**copy.deepcopy(self.settings), **values}
-
-    def context(self, **values: Any) -> SimpleNamespace:
-        """A tool call's context as the console reads it, on the live
-        settings with ``values`` set over them."""
-        changed = self.at(**values)
-        return SimpleNamespace(config=SimpleNamespace(settings=changed))
-
-    def width(self) -> int:
-        return text_layout.block_width()
-
-
-def _stdout() -> Any:
-    return sys.stdout
 
 
 class _Recorder:
@@ -277,11 +259,11 @@ def shell_result(output: str, *, exit_code: int = 0, seconds: float = 0.4) -> st
     return f"{output}[exit {exit_code}, {seconds:.1f}s]"
 
 
-def read_result(lines: Iterable[str], *, start: int = 1, total: int | None = None) -> str:
+def read_result(lines: Iterable[str], *, total: int | None = None) -> str:
     """A `read` result as the tool writes it: `N|` rows, a paging note when more is left."""
-    rows = [f"{number}|{line}" for number, line in enumerate(lines, start)]
+    rows = [f"{number}|{line}" for number, line in enumerate(lines, 1)]
     if total is not None:
-        rows.append(f"[{total} total lines; continue with start_line={start + len(rows)}]")
+        rows.append(f"[{total} total lines; continue with start_line={len(rows) + 1}]")
     return "\n".join(rows)
 
 
@@ -296,28 +278,31 @@ _SOURCE = ['"""The demo."""', "", "from __future__ import annotations", "", "imp
 _LISTING = "\n".join(f"{n:>4} js/{name}.py" for n, name in ((88, "usage_display"), (230, "status_bar"),
                                                              (651, "display")))
 
-# Arguments and a result for the stock tools a chat calls most, as a model
-# calls them. Any other tool is drawn from its schema (`_generic`).
-SAMPLES: dict[str, tuple[dict, Any]] = {
-    "shell": ({"command": _SCRIPT, "description": "the three longest modules"}, shell_result(_LISTING)),
-    "read": ({"file_path": "js/demo.py", "start_line": 1, "end_line": 6},
-             read_result(_SOURCE, total=640)),
-    "write": ({"file_path": "notes/theme.md", "content": "# Theme notes\n\n- error rows: slot 04\n- ok rows: slot 03\n"},
-              "wrote 52 bytes to notes/theme.md (new file, hash 0d7f3a91c2e4b856)"),
-    "patch": ({"file_path": "js/display.py", "old_string": "def theme():\n",
-               "new_string": "def theme():\n    \"\"\"The colours /fset gives now.\"\"\"\n"},
-              patch_result("js/display.py", _BEFORE, _AFTER)),
-    "fs_search": ({"pattern": "def render_", "path": "js", "output_mode": "content"},
-                  "js/display.py:280:def render_markdown(source: str, width: int) -> str:\n"
-                  "js/tool_display.py:607:def render_exchange(name, args, result=None, *, width=None):"),
-    "fetch": ({"url": "https://no-color.org/"},
-              "NO_COLOR\n\nCommand-line software which adds ANSI color to its output by default should check\n"
-              "for a NO_COLOR environment variable that, when present and not an empty string,\n"
-              "prevents the addition of ANSI color."),
-    "task": ({"tasks": ["List every COLOR_* entry the tool rows read."], "agent_id": "look"},
-             "t1: 1 task done\n[t1.1 look] COLOR_TOOL, COLOR_OK, COLOR_ERROR, COLOR_WARN, COLOR_DIM, COLOR_PANEL"),
-    "kernel": ({"code": _PYTHON}, "display.py\nfset.py\ndemo.py"),
-}
+
+def samples() -> dict[str, tuple[dict, Any]]:
+    """Arguments and a result for the stock tools a chat calls most, as a
+    model calls them. Any other tool is drawn from its schema (`_generic`)."""
+    return {
+        "shell": ({"command": _SCRIPT, "description": "the three longest modules"}, shell_result(_LISTING)),
+        "read": ({"file_path": "js/demo.py", "start_line": 1, "end_line": 6},
+                 read_result(_SOURCE, total=640)),
+        "write": ({"file_path": "notes/theme.md",
+                   "content": "# Theme notes\n\n- error rows: slot 04\n- ok rows: slot 03\n"},
+                  "wrote 52 bytes to notes/theme.md (new file, hash 0d7f3a91c2e4b856)"),
+        "patch": ({"file_path": "js/display.py", "old_string": "def theme():\n",
+                   "new_string": "def theme():\n    \"\"\"The colours /fset gives now.\"\"\"\n"},
+                  patch_result("js/display.py", _BEFORE, _AFTER)),
+        "fs_search": ({"pattern": "def render_", "path": "js", "output_mode": "content"},
+                      "js/display.py:280:def render_markdown(source: str, width: int) -> str:\n"
+                      "js/tool_display.py:607:def render_exchange(name, args, result=None, *, width=None):"),
+        "fetch": ({"url": "https://no-color.org/"},
+                  "NO_COLOR\n\nCommand-line software which adds ANSI color to its output by default should check\n"
+                  "for a NO_COLOR environment variable that, when present and not an empty string,\n"
+                  "prevents the addition of ANSI color."),
+        "task": ({"tasks": ["List every COLOR_* entry the tool rows read."], "agent_id": "look"},
+                 "t1: 1 task done\n[t1.1 look] COLOR_TOOL, COLOR_OK, COLOR_ERROR, COLOR_WARN, COLOR_DIM, COLOR_PANEL"),
+        "kernel": ({"code": _PYTHON}, "display.py\nfset.py\ndemo.py"),
+    }
 
 
 def _sample_value(name: str, schema: dict, *, body: bool = False, lexer: str | None = None) -> Any:
@@ -363,7 +348,7 @@ def _generic(tool: Any) -> tuple[dict, Any]:
 
 def tool_call(tool: Any) -> tuple[dict, Any]:
     """The arguments and result the demo draws ``tool`` with."""
-    return SAMPLES.get(tool.name) or _generic(tool)
+    return samples().get(tool.name) or _generic(tool)
 
 
 def _exchange(stage: Stage, context: Any, name: str, args: dict | None, result: Any = None, *,
@@ -383,7 +368,8 @@ def _settle(stage: Stage) -> None:
 
 
 def draw_tools(stage: Stage) -> None:
-    context = stage.context()
+    # A call's context, as far as the console reads it.
+    context = SimpleNamespace(config=SimpleNamespace(settings=stage.settings))
     stage.section(msgs.DEMO_TOOLS_RUN)
     _run(stage)
     stage.section(msgs.DEMO_TOOLS_STATES)
@@ -401,7 +387,7 @@ def _states(stage: Stage, context: Any) -> None:
     command = {"command": "just test"}
     stage.item(msgs.DEMO_STATE_LIVE)
     live = ["tests/test_display.py ........", "tests/test_fset.py ......", "tests/test_demo.py ..."]
-    stage.pane.exchange().open(
+    stage.pane.exchange().update(
         tool_display.render_exchange("shell", command, settings=context.config.settings, live=live, elapsed="12s")
         if display.debugging() else
         tool_display.render_run([tool_display.RunCall("shell", command, elapsed="12s", tail=live)]))
@@ -455,13 +441,13 @@ def _run(stage: Stage) -> None:
             *(("read", {"file_path": path}, read_result(_SOURCE[:2])) for path in ("js/display.py", "js/fset.py")),
             ("fs_search", {"pattern": "COLOR_OK", "path": "defaults"}, "defaults/etc/fset:20:fset ..."),
             ("shell", {"command": "rg -l COLOUR_ defaults"}, shell_result("", exit_code=1)),
-            ("patch", *SAMPLES["patch"]),
+            ("patch", *samples()["patch"]),
             ("shell", {"command": "just lint"}, shell_result("All checks passed!")),
             ("shell", {"command": "just test"}, shell_result("FAILED tests/test_demo.py", exit_code=1)),
             ("read", {"file_path": "js/missing.py"}, "ERROR: no such file: js/missing.py")):
         calls.append(tool_display.RunCall(name, args))
         calls[-1].finish(tool_output(name, result, args), None)
-    stage.pane.exchange().open(tool_display.render_run(calls))
+    stage.pane.exchange().update(tool_display.render_run(calls))
 
 
 # ---------------------------------------------------------------------------
@@ -657,29 +643,27 @@ def _bar(width: int, *, status: TurnStatus | None = None, turn: bool = True, win
 
 
 def draw_chrome(stage: Stage) -> None:
-    columns = stage.width()
+    columns = text_layout.block_width()
     stage.section(msgs.DEMO_STATUS)
     now = time.monotonic()
-    states = (
-        (msgs.DEMO_BAR_IDLE, columns, lambda width: _bar(width)),
-        (msgs.DEMO_BAR_TURN, columns, lambda width: _bar(width, status=TurnStatus(output_tokens=2410))),
-        (msgs.DEMO_BAR_TOOL, columns,
-         lambda width: _bar(width, status=TurnStatus(tool="shell", tool_extra=2, tool_started=now - 14))),
-        (msgs.DEMO_BAR_COMPACTING, columns, lambda width: _bar(width, status=TurnStatus(compacting=True))),
-        (msgs.DEMO_BAR_FIRST_BYTE, columns, lambda width: _bar(width, status=TurnStatus(waiting_since=now - 7))),
-        (msgs.DEMO_BAR_RETRY, columns,
-         lambda width: _bar(width, status=TurnStatus(retry=2, retry_of=5, retry_at=now + 4))),
-        (msgs.DEMO_BAR_WINDOWS, columns, lambda width: _bar(width, window=2, activity=[3])),
-        (msgs.DEMO_BAR_WARM, columns, lambda width: _bar(width, keepalive="13:04", cost="$0.4210")),
-        (msgs.DEMO_BAR_NARROW, min(columns, 48),
-         lambda width: _bar(width, status=TurnStatus(output_tokens=12800), cost="$0.4210")),
+    bars: tuple[tuple[msgs.Message, dict], ...] = (
+        (msgs.DEMO_BAR_IDLE, {}),
+        (msgs.DEMO_BAR_TURN, {"status": TurnStatus(output_tokens=2410)}),
+        (msgs.DEMO_BAR_TOOL, {"status": TurnStatus(tool="shell", tool_extra=2, tool_started=now - 14)}),
+        (msgs.DEMO_BAR_COMPACTING, {"status": TurnStatus(compacting=True)}),
+        (msgs.DEMO_BAR_FIRST_BYTE, {"status": TurnStatus(waiting_since=now - 7)}),
+        (msgs.DEMO_BAR_RETRY, {"status": TurnStatus(retry=2, retry_of=5, retry_at=now + 4)}),
+        (msgs.DEMO_BAR_WINDOWS, {"window": 2, "activity": [3]}),
+        (msgs.DEMO_BAR_WARM, {"keepalive": "13:04", "cost": "$0.4210"}),
+        (msgs.DEMO_BAR_NARROW, {"status": TurnStatus(output_tokens=12800), "cost": "$0.4210"}),
     )
-    for label, width, status in states:
+    for label, shown in bars:
         stage.item(label)
-        painted = screen.snapshot(_repl_screen(stage, width, 3, status)).split("\n")
+        width = min(columns, 48) if label is msgs.DEMO_BAR_NARROW else columns
+        painted = screen.snapshot(_repl_screen(stage, width, 3, functools.partial(_bar, **shown))).split("\n")
         stage.write("\n".join(painted[1:]))
     stage.section(msgs.DEMO_SPINNER)
-    frames = str(stage.setting("SPINNER_FRAMES") or "")
+    frames = str(_settings.knob(stage.settings, "SPINNER_FRAMES") or "")
     stage.write("  ".join(msgs.STATUS_SPINNER.line(spinner=frame) for frame in frames) + "\n")
     stage.section(msgs.DEMO_SPLIT)
     split, rows = _split(stage)
@@ -706,30 +690,11 @@ def draw_chrome(stage: Stage) -> None:
         pane.help = shown_help
         painted = screen.snapshot(_repl_screen(stage, columns, 40, lambda width: _bar(width), agents=pane))
         # The pane sits above the bar; the empty scrollback above it is left out.
-        rows = painted.split("\n")
-        while rows and not fset.plain(rows[0]).strip():
-            rows.pop(0)
-        stage.write("\n".join(rows))
+        stage.write("\n".join(itertools.dropwhile(lambda row: not fset.plain(row).strip(), painted.split("\n"))))
     stage.section(msgs.DEMO_PICKER_SKILLS)
     stage.write(screen.snapshot(_skills(columns)))
     stage.section(msgs.DEMO_PICKER_MODELS)
     stage.write(screen.snapshot(_models(columns)))
-
-
-class _Running:
-    """A task that has not ended."""
-
-    @staticmethod
-    def done() -> bool:
-        return False
-
-
-class _SampleWindows(screen.Windows):
-    """Allow all six sample windows regardless of the configured limit."""
-
-    @staticmethod
-    def limit() -> int:
-        return 6
 
 
 def _split(stage: Stage) -> tuple[Any, list[dict]]:
@@ -739,7 +704,14 @@ def _split(stage: Stage) -> tuple[Any, list[dict]]:
     finished; window 5 new; and one closed. Their /window list rows."""
     from .subagent_windows import ERROR, OK, SubagentWindow, SubagentWindows
 
-    windows = _SampleWindows()
+    class SampleWindows(screen.Windows):
+        """Allow all six sample windows regardless of the configured limit."""
+
+        @staticmethod
+        def limit() -> int:
+            return 6
+
+    windows = SampleWindows()
     windows.set_main(screen_scrollback.Scrollback())
     owner = SubagentWindows(windows, SimpleNamespace(loop=None))
     windows.view(1).scrollback.append(display.user_line(_USER_LINES[0]))
@@ -758,7 +730,7 @@ def _split(stage: Stage) -> tuple[Any, list[dict]]:
         window = view.owner = SubagentWindow(owner, view, launch, agent="theme", parent=made.get(parent))
         made[key] = window
         if state == "running":
-            window.task = _Running()
+            window.task = SimpleNamespace(done=lambda: False)
             window.started, window.task_text = now - 74, _LABELS[0]
             window.context = SimpleNamespace(turn_status=TurnStatus(tool="shell", tool_started=now - 14))
             window.inbox.append("and the paper theme")
@@ -875,7 +847,7 @@ def draw_colours(stage: Stage) -> None:
         stage.write(_colour_row(name) + "\n")
         stage.drawn["colours"].add(name)
     stage.section(msgs.DEMO_PALETTE)
-    across = max(1, stage.width() // 22)
+    across = max(1, text_layout.block_width() // 22)
     slots = [fset.palette_name(slot) for slot in range(fset.PALETTE_SIZE)]
     for start in range(0, len(slots), across):
         runs: list[fset.Run] = []
@@ -885,7 +857,7 @@ def draw_colours(stage: Stage) -> None:
             stage.drawn["colours"].add(name)
         stage.write(fset.to_ansi(runs).rstrip() + "\n")
     stage.section(msgs.DEMO_SETTINGS)
-    listing = setcmd.show_lines(stage.settings, _settings.DISPLAY_TAB, columns=stage.width())
+    listing = setcmd.show_lines(stage.settings, _settings.DISPLAY_TAB, columns=text_layout.block_width())
     for line in listing.lines:
         print(line)
 
@@ -900,15 +872,13 @@ class Group:
     draw: Callable[[Stage], None]
 
 
-GROUPS: dict[str, Group] = {
-    "conversation": Group(msgs.DEMO_ABOUT_CONVERSATION, draw_conversation),
-    "tools": Group(msgs.DEMO_ABOUT_TOOLS, draw_tools),
-    "notices": Group(msgs.DEMO_ABOUT_NOTICES, draw_notices),
-    "chrome": Group(msgs.DEMO_ABOUT_CHROME, draw_chrome),
-    "colors": Group(msgs.DEMO_ABOUT_COLORS, draw_colours),
-}
-
-ALL = "all"
+GROUPS: dict[str, Group] = dict(zip(demo_cli.GROUPS, (
+    Group(msgs.DEMO_ABOUT_CONVERSATION, draw_conversation),
+    Group(msgs.DEMO_ABOUT_TOOLS, draw_tools),
+    Group(msgs.DEMO_ABOUT_NOTICES, draw_notices),
+    Group(msgs.DEMO_ABOUT_CHROME, draw_chrome),
+    Group(msgs.DEMO_ABOUT_COLORS, draw_colours),
+), strict=True))
 
 
 def parse_groups(words: Iterable[str]) -> tuple[list[str], msgs.Said | None]:
@@ -916,11 +886,11 @@ def parse_groups(words: Iterable[str]) -> tuple[list[str], msgs.Said | None]:
     none or `all`; or why a word names none."""
     chosen: list[str] = []
     for word in words:
-        if word.lower() == ALL:
+        if word.lower() == demo_cli.ALL:
             return list(GROUPS), None
         name = spelling.find(word, GROUPS)
         if name is None:
-            return [], msgs.DEMO_UNKNOWN_GROUP.said(group=word, groups=" ".join([*GROUPS, ALL]))
+            return [], msgs.DEMO_UNKNOWN_GROUP.said(group=word, groups=" ".join([*GROUPS, demo_cli.ALL]))
         chosen.append(name)
     return [name for name in GROUPS if name in chosen] or list(GROUPS), None
 
@@ -973,6 +943,7 @@ class DemoWindow:
     launch = None
     context = None
     fresh = False
+    benchmark = False
 
     def __init__(self, windows: Any, view: screen.View, state: Any, groups: list[str]) -> None:
         self._windows = windows
@@ -984,16 +955,8 @@ class DemoWindow:
         view.scrollback.lines_max = 0
 
     @property
-    def scrollback(self) -> screen_scrollback.Scrollback:
-        return self.view.scrollback
-
-    @property
     def pane(self) -> screen.Pane:
         return self.view.pane
-
-    @property
-    def number(self) -> int:
-        return self.view.number
 
     def busy(self) -> bool:
         return False
@@ -1014,7 +977,7 @@ class DemoWindow:
         names show those groups, drawn off the loop."""
         words = text.split()
         if words == ["q"]:
-            self._windows.windows.kill(self.number)
+            self._windows.windows.kill(self.view.number)
             return
         groups, refused = parse_groups(words)
         if refused is not None:
@@ -1027,7 +990,7 @@ class DemoWindow:
     def draw(self) -> None:
         """Draw the demo in the window again, off the loop. The window
         keeps the row it was on; the first draw starts at the top."""
-        loop, app = self._windows.loop, self._windows.app
+        loop, app, scrollback = self._windows.loop, self._windows.app, self.view.scrollback
         with self._lock:
             kept: dict[str, int] = {}
             first = not self._drawn
@@ -1035,19 +998,19 @@ class DemoWindow:
 
             def start() -> None:
                 rows = self.view.rows() or app.output.get_size().rows - 2
-                kept["row"] = rows - 1 if first else self.scrollback.cursor_row()
-                self.scrollback.clear()
+                kept["row"] = rows - 1 if first else scrollback.cursor_row()
+                scrollback.clear()
 
             def finish() -> None:
-                self.scrollback.flush()
-                row = max(0, min(kept["row"], self.scrollback.line_count - 1))
-                self.scrollback.scroll(row - self.scrollback.cursor_row())
+                scrollback.flush()
+                row = max(0, min(kept["row"], scrollback.line_count - 1))
+                scrollback.scroll(row - scrollback.cursor_row())
                 # Drawn again off screen, it has nothing new to point out.
-                if self.number not in self._windows.windows.visible:
+                if self.view.number not in self._windows.windows.visible:
                     self.view.active = False
                 app.invalidate()
 
-            stage = Stage(self.scrollback, loop, app, self._state.settings, getattr(self._state, "keymap", None))
+            stage = Stage(scrollback, loop, app, self._state.settings, getattr(self._state, "keymap", None))
             loop.call_soon_threadsafe(start)
             with screen.writing(self.pane):
                 draw(stage, self.groups, interactive=True)
@@ -1074,7 +1037,7 @@ async def open_window(state: Any, groups: list[str]) -> msgs.Said | None:
             return msgs.WINDOW_FULL.said(max=windows.windows.limit())
         shown = view.owner = DemoWindow(windows, view, state, groups)
     shown.groups = groups
-    windows.windows.switch(shown.number)
+    windows.windows.switch(shown.view.number)
     await asyncio.to_thread(shown.draw)
     return None
 

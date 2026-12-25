@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import atexit
 import functools
+import itertools
 import os
 import re
 import secrets
@@ -80,7 +81,7 @@ def _filtered_references(command: str, allowed: set[str]) -> list[str]:
 # Keyed by handle id; one table per process, shared across turns so a poll in a
 # later turn finds the job a previous turn started.
 _JOBS: dict[str, _ShellJob] = {}
-_JOB_SEQ = 0
+_JOB_IDS = itertools.count(1)
 _JOBS_LOCK = threading.Lock()
 KEEP_FINISHED_JOBS = 5
 # Handles of finished jobs dropped from _JOBS, and the owner that ran each, so a
@@ -126,22 +127,12 @@ def _spill_prefix(job_id: str, context: ToolContext) -> Path:
     return context.tool_results_dir / f"shell-{job_id}-{secrets.token_hex(4)}"
 
 
-def _next_job_id() -> str:
-    global _JOB_SEQ
-    with _JOBS_LOCK:
-        _JOB_SEQ += 1
-        return str(_JOB_SEQ)
-
-
 def _find_job(handle: str | None, owner: str) -> _ShellJob | None:
     with _JOBS_LOCK:
         mine = [job for job in _JOBS.values() if job.owner == owner]
         if handle:
             return next((job for job in mine if job.id == str(handle)), None)
-        running = [j for j in mine if j.running()]
-        if running:
-            return running[-1]
-        return mine[-1] if mine else None
+        return ([job for job in mine if job.running()] or mine or [None])[-1]
 
 
 def live_tail(context: ToolContext, command: Any, lines: int) -> tuple[list[str], float] | None:
@@ -362,7 +353,7 @@ def shell(
     # A command can create/edit/delete anything, so memoized fs_search results are
     # no longer trustworthy once one has run.
     context.invalidate_search_cache()
-    job_id = _next_job_id()
+    job_id = str(next(_JOB_IDS))
     try:
         path_first = str(TOOLS_DIR) if _managed_path(context, allowed) else ""
         argv, extra_ro = _shell_argv(shell_path, command, path_first), (Path(shell_path),)

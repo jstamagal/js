@@ -53,9 +53,10 @@ colour entry; `a|b` takes the first that resolves to a colour.
 from __future__ import annotations
 
 import contextlib
+import functools
 import os
 import re
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 from time import monotonic
 from typing import Any
@@ -155,12 +156,7 @@ def parse_line(line: str) -> tuple[str, str] | None:
 def read_file(path: Path) -> dict[str, str]:
     """The entries an fset file sets: `fset NAME value` lines; `#` comments and
     blank lines are skipped."""
-    entries: dict[str, str] = {}
-    for line in path.read_text(encoding="utf-8").splitlines():
-        parsed = parse_line(line)
-        if parsed is not None:
-            entries[parsed[0]] = parsed[1]
-    return entries
+    return dict(filter(None, map(parse_line, path.read_text(encoding="utf-8").splitlines())))
 
 
 def _entries(path: Path) -> dict[str, str]:
@@ -189,7 +185,6 @@ def theme_path(name: str) -> Path | None:
     if not name or "/" in name or name in {".", ".."}:
         return None
     return paths.find(Path("themes") / name)
-
 
 
 def theme_entries(name: str) -> dict[str, str]:
@@ -251,7 +246,23 @@ def _layers() -> tuple[dict[str, str], dict[str, str]]:
     return last[2]
 
 
-def lookup(name: str, *, transform_default=None, layers: tuple[dict[str, str], dict[str, str]] | None = None) -> str | None:
+def kept(draw: Callable[..., Any]) -> Callable[..., Any]:
+    """``draw``, whose result follows from the entries and its arguments, with
+    what it gave for the last few of them kept until an entry reads otherwise."""
+    results, drawn_from = functools.lru_cache(8)(draw), None
+
+    @functools.wraps(draw)
+    def again(*args: Any, **kwargs: Any) -> Any:
+        nonlocal drawn_from
+        now = (*_layers(), dict(_overrides), _msgs.BANNER, colour_on())
+        if now != drawn_from:
+            results.cache_clear()
+            drawn_from = now
+        return results(*args, **kwargs)
+    return again
+
+
+def lookup(name: str, *, layers: tuple[dict[str, str], dict[str, str]] | None = None) -> str | None:
     """Entry ``name``'s value: the operator's, the theme's, else the default;
     None when none of them sets it. ``layers`` is a `_layers()` already read."""
     if name in _overrides:
@@ -261,8 +272,7 @@ def lookup(name: str, *, transform_default=None, layers: tuple[dict[str, str], d
     theme, stock = layers or _layers()
     if name in theme:
         return theme[name]
-    value = stock.get(name)
-    return transform_default(value) if value is not None and transform_default is not None else value
+    return stock.get(name)
 
 
 def entry_value(name: str) -> str | None:
@@ -337,7 +347,8 @@ def _is_colour(name: str) -> bool:
         int(name[-2:]) < PALETTE_SIZE
 
 
-def _is_held(name: str) -> bool:
+def is_held(name: str) -> bool:
+    """``name`` is an entry, spelled as js holds it."""
     return name in FIXED or _is_colour(name) or name in _msgs.ENTRIES
 
 
@@ -349,10 +360,10 @@ def name_for(name: str) -> str | None:
     """The entry ``name`` names, in any case and spelling (`js.spelling`):
     `colour_error` is `COLOR_ERROR`. None when it names none."""
     global _folded
-    if _is_held(name):
+    if is_held(name):
         return name
     folded = spelling.fold(name)
-    if _is_held(folded):
+    if is_held(folded):
         return folded
     stamp = (id(_msgs.ENTRIES), len(_msgs.ENTRIES))
     if _folded is None or _folded[:2] != stamp:
@@ -464,6 +475,12 @@ def _rgb(colour: str) -> str:
     return f"{int(colour[1:3], 16)};{int(colour[3:5], 16)};{int(colour[5:7], 16)}"
 
 
+def codes(colour: str | None, ground: int = 38) -> str:
+    """The codes of an escape that paints text in ``colour`` (`#rrggbb`; the
+    terminal's own for None), or what is behind it with ``ground`` 48."""
+    return f"{ground};2;{_rgb(colour)}" if colour else str(ground + 1)
+
+
 def fg(name: str) -> str:
     """The escape that paints text in colour entry ``name``; "" for none, or
     under NO_COLOR."""
@@ -528,16 +545,7 @@ Word = str | list[Run]
 
 def _split_word(value: Word) -> list[Word]:
     """``value`` cut at each single space into words."""
-    if isinstance(value, str):
-        return value.split(" ")
-    words: list[Word] = [[]]
-    for colour, text in value:
-        for index, piece in enumerate(text.split(" ")):
-            if index:
-                words.append([])
-            if piece:
-                words[-1].append((colour, piece))
-    return words
+    return value.split(" ") if isinstance(value, str) else split_lines(value, " ")
 
 
 def words(fields: list[Word]) -> list[Word]:
@@ -670,15 +678,15 @@ def colour_on() -> bool:
     return not os.environ.get("NO_COLOR")
 
 
-def split_lines(parts: list[Run]) -> list[list[Run]]:
-    """Runs cut at each newline into the runs of each line."""
+def split_lines(parts: list[Run], at: str = "\n") -> list[list[Run]]:
+    """Runs cut at each newline, or each ``at``, into the runs of each line."""
     lines: list[list[Run]] = [[]]
     for colour, text in parts:
-        for index, piece in enumerate(text.split("\n")):
-            if index:
-                lines.append([])
-            if piece:
-                lines[-1].append((colour, piece))
+        first, *rest = text.split(at)
+        if first:
+            lines[-1].append((colour, first))
+        for piece in rest:
+            lines.append([(colour, piece)] if piece else [])
     return lines
 
 
@@ -690,7 +698,7 @@ def to_plain(parts: list[Run]) -> str:
 def to_ansi(parts: list[Run]) -> str:
     """Runs as text with 24-bit colour escapes (`38;2;r;g;b`, never a palette
     index), for stdout, stderr and the scrollback."""
-    if not colour_on():
+    if not any(colour for colour, _text in parts) or not colour_on():
         return to_plain(parts)
     return "".join(_ansi_run(colour, text) for colour, text in parts)
 
@@ -702,17 +710,3 @@ def _ansi_run(colour: str, text: str) -> str:
     colour = colour.removeprefix(BOLD_STYLE).strip()
     code = (BOLD if bold else "") + (f"\x1b[38;2;{_rgb(colour)}m" if colour else "")
     return f"{code}{text}{RESET}"
-
-
-def to_rich(parts: list[Run], style: str = "") -> Any:
-    """Runs as a rich `Text` on ``style``, for tool exchanges and the kernel
-    panel; a run's own colour wins over ``style``'s."""
-    from rich.text import Text
-
-    text = Text(style=style)
-    on = colour_on()
-    for colour, piece in parts:
-        text.append(piece, colour if on and colour else None)
-    return text
-
-

@@ -29,7 +29,8 @@
 | `js/config.py` | `vision_enabled_for_model`, the vision name hints, `mark_text_only`, `apply_route`, `Config` |
 | `js/retry.py` | `Budget`, `backoff`, `retry_after_seconds`, `StreamLimits`, `retry.call` |
 | `js/provider_errors.py` | error classes (`StreamIdleError`, `FirstByteTimeoutError`...), `retryable`, `RETRY_STATUSES`, overflow, signed-reasoning and image-rejection detectors, `friendly_provider_error`, `incomplete_reason_from_metadata` |
-| `js/stream_protocols.py` | `AnthropicThinkingProtocol` (thinking, cache breakpoints), `ResponsesProtocol` (checked stream), `ReasoningContentProtocol` (`reasoning_content` / `reasoning_blocks`) |
+| `js/stream_protocols.py` | `AnthropicThinkingProtocol` (thinking, cache breakpoints), `ResponsesProtocol` (checked stream) |
+| `js/chat_completions.py` | OpenAI chat completions without the SDK: `ChatProvider` (headers, body, errors, `reasoning_content` / `reasoning_blocks`), the reply's events |
 | `js/stream_transport.py` | response ownership over httpx2, first-byte wait, the network channel |
 | `js/network_display.py` | outage wording (`NET_OUTAGE_*`) |
 | `js/cache_keepalive.py` | REPL-idle cache refresh for Claude routes |
@@ -44,7 +45,7 @@
 | `js/install.py` | `just install` key prompts (`KEYS`), saved to `etc/auth/.env` (`dotenv.set_value`), default-model check |
 | `js/rotate.py`, `js/rotate_cli.py` | `js rotate`: archives chats and logs (not credentials) |
 | `js/generate_*.py` | `js generate` (cli, route, request, http, files, space, writer) |
-| `defaults/settings.json` | every default, with its help (`/help set NAME`) and its tab and section (`MODEL cpa/claude-opus-5-6`, `EFFORT medium`, retry/timeout/cache values) |
+| `defaults/settings.json` | every default, with its help (`/help set NAME`) and its tab and section (`MODEL default`, `EFFORT medium`, retry/timeout/cache values) |
 
 Tests worth knowing:
 - `test_provider_routes.py` with `fixtures/provider_routes.json` (`UPDATE_SNAPSHOTS=1` to regenerate)

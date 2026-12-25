@@ -52,7 +52,7 @@ def test_a_jailed_write_is_held_and_from_held_writes_it_to_the_suggested_path(ja
     ident = held_id(refused)
     kept = held.load(jailed, ident)
     assert kept.text == CONTENT
-    assert kept.path.parent.parent == jail.active().js_tmp
+    assert tool("shell", jailed, command=f"cat {kept.path}").startswith(CONTENT.rstrip())
     assert stat.S_IMODE(kept.path.stat().st_mode) == 0o600
     corrected = jailed.cwd / "sortsmith" / "sortsmith.py"
     assert json.dumps(str(corrected)) in refused

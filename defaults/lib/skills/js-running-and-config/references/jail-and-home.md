@@ -22,19 +22,25 @@ jail).
 ### What is jailed
 
 - **Under bubblewrap**: every tool that starts a process — `shell`, the
-  Python kernel (and the toolbox on it), `terminal`, `pi_bash`,
+  Python kernel (and the toolbox on it), `terminal`, `pi_bash`, the `rg` of
+  `fs_search`,
   the browsers of `browse` and `browser_probe` (the latter with the GPU:
   `/dev/dri`, and `/sys` read-only),
   MCP stdio servers (one that cannot start in the jail is off
   for the run, and its `tool_discovery` entry says why in one line).
-- **Path-checked** (no bwrap; a path outside is one `ERROR: … is outside the
-  jail` line): `read`, `write`, `patch`, `remove`, `fs_search`,
+- **Path-checked** (a path outside is one `ERROR: … is outside the
+  jail` line, and a link put in a checked path's place since is not
+  followed): `read`, `write`, `patch`, `remove`, `fs_search`,
   `pi_read`/`pi_edit`/`pi_write`, `fetch` `file://` and `save=`, local
   pages for `browse`, the `browser_probe` file server.
 - **Not jailed**: MCP HTTP servers (js does not start them; a jailed agent
-  reaches one over the shared network), `exec` and `on` hooks, inline prompt
-  directives and envctx (they run while the prompt is built), the commit
-  helper's git.
+  reaches one over the shared network), `exec` and `on` hooks, and envctx and
+  the inline directives of a prompt file the jail's tools cannot write (they
+  run while the prompt is built; those of a file in DIR run in the jail). js's own git
+  runs in a jail of its own, with or without `-C` (`js/jailed_git.py`); only
+  `git commit` runs on the host, for the repository's hooks and your signing key.
+- What js itself reads for the model (skills, agents, instruction files,
+  attachments) is not read through a link in DIR that leads out of the jail.
 - File tools see less than the shell: DIR, binds, the private tmp, spilled
   tool results and PATH dirs. `read /etc/passwd` is refused while
   `shell cat /etc/passwd` works (the system is read-only, not hidden).
@@ -69,6 +75,7 @@ jail).
 | `JAIL_BIND` entries, `/jail add` binds | as given (`:ro` default, `:rw`) |
 | `JAIL_HIDE` entries | blanked even inside DIR or a bind |
 | `<home>/tmp` | the private js-tmp (not the real one) |
+| `<home>/var/cache/jail/<pid>-XXXX/` | read-only but for its `tmp/` and `js-tmp/`; js's held writes and a chatless run's `tool-results/` |
 | `<home>/var/sessions/<project>/<chat>/tool-results/` | read-only, so spilled results can be read |
 | `DAEMON_SOCKETS` (`/run/docker.sock`, `/run/docker`, `/run/containerd`, `/run/podman`, `/run/libvirt`, `/run/incus`, incus/lxd `unix.socket`) | visible, but connect() is refused (EACCES), whatever DIR, `JAIL_BIND` and `JAIL_HIDE` say; a socket the daemon makes again later is refused too |
 | a unix socket inside a `JAIL_BIND` or `/jail add` path made outside the jail (e.g. `~/.cache/cua-driver/cua-driver.sock`) | connect() refused; the bind's files stay as given; a bind naming the socket itself keeps it |
@@ -156,8 +163,9 @@ every Continue line.
 
 ```
 <home>/
-  jsrc                  operator settings (only /save and js init write it)
-  jsrc.NAME             presets
+  settings.json         operator settings (only /save and js init write it)
+  jsrc                  commands run at start
+  settings.NAME.json  jsrc.NAME   presets
   JS.md  JS.local.md    global instructions
   tools.yaml            tool rules
   bin/                  saved toolbox tools
@@ -176,7 +184,7 @@ every Continue line.
     lib/                notes/, probes/
     archive/            js rotate / js cleanup output
   tmp/                  scratch; top-level entries older than TMP_AGE_MAX (86400 s) removed at start
-  home/<agent>/<chat>/  the chat's workspace = $JS_WORK (made when named)
+  home/<agent>/<chat>/  the chat's workspace = $JS_WORK (made with the prompt)
 ```
 
 Made at every start (`paths.layout_dirs`): `bin etc etc/agents lib
@@ -237,19 +245,20 @@ files.
 - **Layers**: stock `defaults/` < home (unless isolated) < each `.js/` from
   the root down to the start dir. Nearest wins. An agent or skill directory
   in a nearer layer replaces lower ones whole.
-- **What uses the chain**: `jsrc`, `jsrc.local`, presets `jsrc.NAME`,
+- **What uses the chain**: `settings.json`, `settings.local.json`, `jsrc`,
+  `jsrc.local`, presets,
   agents (`.js/etc/agents`), commands (`.js/etc/commands`), toolbox
   (`.js/bin`), skills (`.js/lib/skills`), `tools.yaml`, instruction files. **Not**: themes, help, fset,
   snippets, scaffold, secret-patterns (stock, then the home's `etc/`), and
   logins, `.env`, keybindings, sessions, logs, cache, tmp (always the home).
-- **Project `.js/` layout**: `jsrc jsrc.local JS.md JS.local.md tools.yaml
-  etc/agents/ etc/commands/ lib/skills/ bin/` + links `agents`, `skills`.
+- **Project `.js/` layout**: `settings.json settings.local.json jsrc
+  jsrc.local JS.md JS.local.md tools.yaml etc/agents/ etc/commands/ lib/skills/ bin/` + links `agents`, `skills`.
   `js init` makes it. A `.js/` that *is* the home is skipped as a project
   layer (a repo rooted at `$HOME` reads `~/.js` once, as the home).
 - **`.isolate`**: an untracked `.isolate` (or `.js/.isolate`) in the start
   dir or a parent is a border: nothing above it is read, **the home
-  included** (no home jsrc, agents, skills, `JS.md`); `/save` writes the
-  border's `.js/jsrc`. The nearest untracked marker wins; a git-tracked one
+  included** (no home settings, agents, skills, `JS.md`); `/save` writes the
+  border's `.js/settings.json`. The nearest untracked marker wins; a git-tracked one
   is ignored with a warning. Outside a repository the marked directory
   becomes the root and the sessions namespace. `--isolate` puts the border
   at the nearest project `.js/`; `--no-isolate` ignores every marker; the
@@ -263,13 +272,13 @@ all · `--isolate` → a/b.
 ## `js init`
 
 - **Project mode** (anywhere but the home): `git init -q` when not inside a
-  work tree, then the `.js/` skeleton (empty `jsrc`, `etc/agents/`,
-  `etc/commands/`, `lib/skills/`, `bin/`, each with `.gitkeep`, and the two
-  links). `--full` adds `README.md`, an MIT `LICENSE`, `.gitignore` from
+  work tree, then the `.js/` skeleton (`settings.json`, an empty `jsrc`,
+  `etc/agents/`, `etc/commands/`, `lib/skills/`, `bin/`, each with
+  `.gitkeep`, and the two links). `--full` adds `README.md`, an MIT `LICENSE`, `.gitignore` from
   `defaults/etc/scaffold/` (replaceable in `<home>/etc/scaffold/`). Never
   overwrites. Refused in `$HOME` itself.
 - **Home mode** when cwd is the home, or holds it as `.js`, **or `--home`
-  is on the command line**: missing layout dirs and an empty `jsrc`; copies
-  no stock files. `-b` / `-a [DIR]` as above (refused while a chat is held).
+  is on the command line**: missing layout dirs, a `settings.json` and an
+  empty `jsrc`; copies no stock files. `-b` / `-a [DIR]` as above (refused while a chat is held).
 - `js agents new NAME` → `<home>/etc/agents/NAME/{agent.yaml,01-prompt.md}` (prompt empty unless `-p`; `-t/-m/-r/--max-tokens/--secondary-model` or `-j JSON` set agent.yaml keys)
   (`a/b` nests). Always the home.

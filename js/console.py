@@ -3,12 +3,19 @@ the window the telemetry has a pane of (`Telemetry.pane`, `screen.Pane`)."""
 
 from __future__ import annotations
 
+import _thread
+import contextlib
 import contextvars
+import errno
 import functools
+import os
+import signal
 import sys
+import termios
 import threading
+import time
 import weakref
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -26,6 +33,7 @@ from . import (
     tool_display,
     toolkit as T,
 )
+from .capped_process import descendants
 from .reasoning_display import ReasoningDisplay, StderrReasoning, whole_thought
 from .screen import Windows, writing_to
 from .toolkit import shell, task_jobs
@@ -44,12 +52,70 @@ def _tool_settings(tool_context: ToolContext | None) -> Any:
     return getattr(getattr(context, "config", None), "settings", None)
 
 
-def _print_trace(telemetry: Any, text: str) -> None:
-    """Write `text` to stdout. Caller holds its `output.lock_of`."""
-    if not text:
-        return
-    sys.stdout.write(msgs.for_stream(text))
-    sys.stdout.flush()
+def closed_terminals() -> list[int]:
+    """Which of stdin, stdout and stderr are on a terminal that has closed."""
+    def closed(fd: int) -> bool:
+        try:
+            termios.tcgetattr(fd)
+        except termios.error as error:
+            return error.args[0] == errno.EIO
+        return False
+
+    return [fd for fd in range(3) if closed(fd)]
+
+
+def leave_closed_terminals() -> None:
+    """Put /dev/null in the place of a terminal that has closed, which fails
+    every write: a run that ends still has things to say on its way out."""
+    with open(os.devnull, "r+b", buffering=0) as nothing:
+        for fd in closed_terminals():
+            os.dup2(nothing.fileno(), fd)
+
+
+# How long a js told to end, or whose terminal has closed, has to end by itself.
+STOP_LIMIT_S = 10
+
+
+def end_within_limit(last: Callable[[], object] = lambda: None) -> None:
+    """Kill this process and all it started STOP_LIMIT_S from now, after
+    ``last``, if it is still there: one that is stuck sees no signal. Called in
+    a signal handler, which may have interrupted `threading` with its lock held."""
+    def end() -> None:
+        time.sleep(STOP_LIMIT_S)
+        with contextlib.suppress(Exception):
+            last()
+        for pid, _group in descendants(os.getpid()):
+            with contextlib.suppress(OSError):
+                os.kill(pid, signal.SIGKILL)
+        os._exit(1)
+
+    _thread.start_new_thread(end, ())
+
+
+@contextlib.contextmanager
+def stopped_like_ctrl_c() -> Iterator[None]:
+    """While it lasts SIGTERM (a runner, `timeout`) and SIGHUP (the terminal
+    closes) end the body like ^C. The first counts: a shell passes on the
+    SIGHUP js gets from the terminal too, and a logout sends both."""
+    previous: dict[int, Any] = {}
+
+    def stop(*_: object) -> None:
+        for number in previous:
+            signal.signal(number, lambda *_: None)
+        end_within_limit()
+        leave_closed_terminals()
+        raise KeyboardInterrupt
+
+    with contextlib.suppress(ValueError):  # not the main thread: no signal hook
+        previous[signal.SIGTERM] = signal.signal(signal.SIGTERM, stop)
+        if signal.getsignal(signal.SIGHUP) is signal.SIG_DFL:  # `nohup` has it ignored
+            previous[signal.SIGHUP] = signal.signal(signal.SIGHUP, stop)
+    try:
+        yield
+    finally:
+        for number, handler in previous.items():
+            if handler is not None:
+                signal.signal(number, handler)
 
 
 # Seconds between redraws of a running command's output, and how long a
@@ -150,7 +216,7 @@ class ToolTrace:
         if run.exchange is not None:
             run.draw(close=True)
         else:
-            _print_trace(self._telemetry, tool_display.render_run(run.calls))
+            print(msgs.for_stream(tool_display.render_run(run.calls)), end="", flush=True)
 
     def _join(self, name: str, args: dict | None) -> _OpenCall:
         """A call that is starting, in the current run. Caller holds its `output.lock_of`."""
@@ -172,7 +238,7 @@ class ToolTrace:
                 self.settle()
                 if self._pane is not None:
                     opened.exchange = self._pane.exchange()
-                    opened.exchange.open(tool_display.render_exchange(name, args, malformed=malformed, settings=settings))
+                    opened.exchange.update(tool_display.render_exchange(name, args, malformed=malformed, settings=settings))
         if self._pane is not None and declared(name).live:
             threading.Thread(target=self._follow, args=(opened, tool_context),
                              name="js-live-output", daemon=True).start()
@@ -239,7 +305,7 @@ class ToolTrace:
                 opened.exchange.close(draw_whole())
             else:
                 self.settle()
-                _print_trace(self._telemetry, draw_whole())
+                print(msgs.for_stream(draw_whole()), end="", flush=True)
 
 
 _SUBAGENT_OUTCOMES = {"ok": msgs.SUBAGENT_OUTCOME_OK, "error": msgs.SUBAGENT_OUTCOME_ERROR,
@@ -417,8 +483,7 @@ class ConsoleSink:
         if repeated is not None and repeated[0][0] == label:
             self._retry_repeat.set(None)
             if repeated[1] > 1:
-                line = msgs.NET_RETRY_RECOVERED.said(count=repeated[1])
-                network_display.always(network_display.LabelledLine(label, line) if label else line)
+                self._say_retry(label, msgs.NET_RETRY_RECOVERED.said(count=repeated[1]))
         said = call_stats_fields(**fields)
         if said is not None:
             msgs.say(msgs.CALL_STATS, flush=True, **said)
@@ -428,6 +493,9 @@ class ConsoleSink:
 
     def _on_network(self, *, line: Any, debug: bool, fallback: bool) -> None:
         network_display.draw(line, debug=debug, fallback=fallback)
+
+    def _say_retry(self, label: str, line: msgs.Said) -> None:
+        network_display.draw(network_display.LabelledLine(label, line) if label else line, fallback=True)
 
     def _on_retry_wait(self, *, n: int, attempts: int, delay: float,
                        error: BaseException, label: str) -> None:
@@ -441,11 +509,8 @@ class ConsoleSink:
         count = previous[1] + 1 if duplicate else 1
         self._retry_repeat.set((key, count))
         template = msgs.NET_OUTAGE_RETRY if network_display.is_outage(failure) else msgs.RETRY_WAIT
-        line = template.said(n=n, of=attempts, seconds=delay, failure=failure)
-        if label:
-            line = network_display.LabelledLine(label, line)
         if not duplicate:
-            network_display.always(line)
+            self._say_retry(label, template.said(n=n, of=attempts, seconds=delay, failure=failure))
         if not label and delay >= 1:
             network_display.countdown_start(
                 lambda left: msgs.RETRY_COUNTDOWN.said(n=n, of=attempts, seconds=left), delay)
@@ -463,8 +528,7 @@ class ConsoleSink:
             network_display.countdown_start(
                 lambda seconds: msgs.FIRST_BYTE_COUNTER.said(waited=msgs.duration(seconds)), waited)
 
-    def _on_first_byte_done(self) -> None:
-        network_display.countdown_end()
+    _on_first_byte_done = _on_retry_done
 
     def _on_retry_gave_up(self, *, n: int, error: BaseException, label: str) -> None:
         record = getattr(self._telemetry, "event", None)
@@ -477,8 +541,7 @@ class ConsoleSink:
         if outage and repeated is not None and repeated[0] == (label, str(failure)):
             failure = msgs.NET_FAILURE_REPEATED.said(failure=failure, count=repeated[1] + 1)
         template = msgs.NET_OUTAGE_STOP if outage else msgs.RETRY_GAVE_UP
-        line = template.said(n=n, failure=failure)
-        network_display.always(network_display.LabelledLine(label, line) if label else line)
+        self._say_retry(label, template.said(n=n, failure=failure))
 
     def _on_subagent_start(self, **fields: Any) -> None:
         self._subagent(msgs.SUBAGENT_STARTED, subagent_started_fields(fields), fields.get("handle", ""))
@@ -508,11 +571,10 @@ class ConsoleSink:
                 row = pane.exchange()
             if not outcome:
                 self._subagents[handle] = row
-            (row.close if outcome else row.open)(f"    {fset.to_ansi(runs)}\n")
+            (row.close if outcome else row.update)(f"    {fset.to_ansi(runs)}\n")
 
     def _on_user_echo(self, *, text: str) -> None:
-        sys.stdout.write(msgs.for_stream(display.user_line(text)))
-        sys.stdout.flush()
+        print(msgs.for_stream(display.user_line(text)), end="", flush=True)
 
     def _on_turn_rule(self) -> None:
         if rule := display.turn_rule():
