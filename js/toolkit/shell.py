@@ -343,23 +343,19 @@ def shell(
     context.invalidate_search_cache()
     job_id = str(next(_JOB_IDS))
     try:
-        name, command_env, profile = Path(shell_path).name, safe_env, None
+        name, command_env, start = Path(shell_path).name, safe_env, None
         argv = jail.wrap([shell_path, *_FLAGS.get(name, ()), "-c"], context, cwd=str(workdir), env=safe_env,
                          extra_ro=(Path(shell_path),), read_only=read_only)
         if name == "bash":
             from . import login_shell
 
-            profile = login_shell.state(argv, safe_env, str(workdir), context)
-        if profile is not None:
+            start = login_shell.start(argv, safe_env)
+        if start is not None:
             argv[-2:] = "--noprofile", "-l", "-c"
-            command_env = profile.environment(safe_env)
+            command_env = start.environment(safe_env)
         # A profile can put its own directories ahead of the managed one.
-        text = command
-        if name in _FLAGS and _managed_path(context, allowed):
-            if profile is not None:
-                command_env["PATH"] = f"{TOOLS_DIR}:{command_env.get('PATH', '')}"
-            else:
-                text = f'PATH={shlex.quote(str(TOOLS_DIR))}:"$PATH"; {command}'
+        text = (f'PATH={shlex.quote(str(TOOLS_DIR))}:"$PATH"; {command}'
+                if name in _FLAGS and _managed_path(context, allowed) else command)
         process = start_capped(
             [*argv, text],
             None,
@@ -368,7 +364,7 @@ def shell(
             cap=cap,
             spill_prefix=_spill_prefix(job_id, context),
             merge_stderr=True,
-            pass_fds=(profile.file.fileno(),) if profile is not None and profile.file is not None else (),
+            pass_fds=tuple(start.fds) if start is not None else (),
         )
     except OSError as exc:
         return f"ERROR: {exc}"

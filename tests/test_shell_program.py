@@ -11,7 +11,7 @@ import shutil
 import pytest
 
 from js.tool_binaries import TOOLS_DIR
-from js.toolkit import ToolContext, outcome, shell
+from js.toolkit import ToolContext, login_shell, outcome, shell
 
 needs_bash = pytest.mark.skipif(shutil.which("bash") is None, reason="bash is not installed")
 needs_zsh = pytest.mark.skipif(shutil.which("zsh") is None, reason="zsh is not installed")
@@ -75,11 +75,23 @@ greet() { echo "${1/+(l)/L} ${#list[@]}"; }
     context = ToolContext(cwd=tmp_path, shell_program="bash")
     command = 'hey; greet hello; printf "%s|" "$OUT" "${list[1]}" "$GONE" "$BASH_ENV"; umask; echo $LINENO'
 
-    for _ in range(2):
+    for _ in range(4):
         assert _output(shell.shell(command, context=context)) == (
             "from an alias\nheLo 2\nx\ny|b\nc|||0027\n1\n")
     (tmp_path / ".more").write_text("greet() { echo changed; }")
     assert _output(shell.shell("greet", context=context)) == "changed\n"
+
+
+@needs_bash
+def test_a_command_handed_the_system_profile_has_what_one_that_reads_it_has(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    context = ToolContext(cwd=tmp_path, shell_program="bash", max_bash_output_bytes=1 << 20)
+    command = "env -u _ | sort; declare -f; declare -F; alias; shopt -p; set +o; umask; trap -p; ulimit -a; pwd"
+
+    handed = [_output(shell.shell(command, context=context)) for _ in range(4)][-1]
+    monkeypatch.setattr(login_shell, "start", lambda argv, env: None)
+
+    assert handed == _output(shell.shell(command, context=context))
 
 
 @pytest.mark.parametrize("program", [p for p in ("bash", "zsh", "/bin/sh") if shutil.which(p)])
