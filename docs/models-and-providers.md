@@ -709,9 +709,8 @@ pickers (e.g. the Go picker), all printing a single line to stdout:
   (saved login with no built-in def).
 - `python -m js auth list --json` — only saved logins, with a `has_api_key`
   boolean. A login with a key link shows the link (`file:PATH:VAR`) as its
-  key. With `PARANOID_MODE on`, other API keys are nulled and
-  provider headers are empty. With it off, other providers'
-  credentials remain available for a picker to reconnect.
+  key; any other key, and each header's value, shows by its ends, as in
+  the plain list. To reconnect, name the login: `js -m NAME/MODEL`.
 - `python -m js models [WORD...] --json` — `{"models": [...]}`, one
   `provider/model` id per model (the exact `--model` value) of every saved
   login and the active provider, cached models when available, else the live

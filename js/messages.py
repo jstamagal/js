@@ -1692,7 +1692,7 @@ AUTH_OPT_NON_INTERACTIVE = Message("never ask; pick a default model if none is g
 AUTH_OPT_TEST = Message("send one short request", banner=False)
 AUTH_OPT_JSON = Message("print one JSON object; never asks", banner=False)
 AUTH_OPT_LOGOUT_NAME = Message("the saved login to remove", banner=False)
-AUTH_OPT_LIST_JSON = Message("print the logins, keys included, as one JSON array", banner=False)
+AUTH_OPT_LIST_JSON = Message("print the logins as one JSON array, keys by their ends", banner=False)
 AUTH_LOGOUT_DESCRIPTION = Message(
     "remove a saved login and its cached models\n"
     "\n"

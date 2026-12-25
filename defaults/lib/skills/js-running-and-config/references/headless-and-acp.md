@@ -158,7 +158,7 @@ js -q --json-stream -p "list the TODOs in src/" </dev/null \
 | `js sessions [WORD...]` | a table, newest first | array newest first of `{agent, name, folder, path, mtime, size, user_turns, in_flight, archived, cwd, caller_key, job_id, model, mode, title}` | refused |
 | `js agents [FILTER]` | a table by namespace | `{"agents": [...]}`, each with `name`, `kind`, `healthy`, `problems`, ... | refused |
 | `js providers` | id, source, name | `[{"id","name","source"}]` | refused |
-| `js auth list` | a table | one object per login (keys masked under `PARANOID_MODE`) | refused |
+| `js auth list` | a table | one object per login, keys by their ends | refused |
 | `--verify [AGENT]` | errors on stderr | optional: `{"ok", "errors"}` | refused |
 
 ## `--loop` and `--lock`

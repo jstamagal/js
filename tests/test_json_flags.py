@@ -74,10 +74,9 @@ def test_providers_json_custom_saved_only_provider_appended(monkeypatch, tmp_log
 # js auth list --json
 # --------------------------------------------------------------------------
 
-def test_logins_json_hides_credentials_when_paranoid_mode_is_on(tmp_logins_dir, monkeypatch, capsys):
-    monkeypatch.setenv("JS_PARANOID_MODE", "on")
+def test_logins_json_never_prints_a_whole_key_or_header(tmp_logins_dir, capsys):
     logins.save_login(logins.Login(
-        provider_id="private-proxy", provider_api_key="key-secret",
+        provider_id="private-proxy", provider_api_key="sk-proxy-key-secret-0123",
         provider_headers={"Authorization": "Bearer header-secret"},
     ))
 

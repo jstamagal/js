@@ -245,17 +245,13 @@ def list_main(argv: list[str]) -> int:
 
 
 def _login_json(provider_id: str, login: logins.Login) -> dict:
-    from . import paranoid
-
     item = asdict(login)
     item["provider_id"] = provider_id
-    item["has_api_key"] = bool(item.get("provider_api_key"))
-    if paranoid.masks(paranoid.mode()):
-        item["provider_api_key"] = None
-        item["provider_headers"] = {}
-    item["api_key_link"] = item.pop("provider_api_key_link")
-    if item["api_key_link"]:
-        item["provider_api_key"] = item["api_key_link"]
+    item["has_api_key"] = bool(login.provider_api_key)
+    item["api_key_link"] = link = item.pop("provider_api_key_link")
+    item["provider_api_key"] = _key_shown(login, always=True) if link or login.provider_api_key else None
+    # A header can hold the key too.
+    item["provider_headers"] = {name: logins.mask_key(value) for name, value in login.provider_headers.items()}
     return item
 
 
