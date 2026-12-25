@@ -10,8 +10,9 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from jail_probe import needs_bwrap
 
-from js import messages as msgs, settings, tool_binaries
+from js import jail, messages as msgs, settings, tool_binaries
 from js.toolkit import ToolContext, fetch
 
 _PAYLOAD = (b"aria2-real-transfer\x00" * (12 * 1024 * 1024 // 20 + 1))[: 12 * 1024 * 1024]
@@ -157,9 +158,13 @@ def _tells_of_the_fallback(err: str) -> bool:
                for part in msgs.URLLIB_FALLBACK.line(colour=False, purpose="PURPOSE").split("PURPOSE"))
 
 
+@pytest.mark.parametrize("jailed", [False, pytest.param(True, marks=needs_bwrap)])
 def test_fetch_saved_response_uses_segmented_aria2_transfer(
-    transfer_server, tmp_path: Path
+    transfer_server, tmp_path: Path, monkeypatch, jailed: bool
 ) -> None:
+    if jailed:
+        monkeypatch.chdir(tmp_path)
+        jail.enter(tmp_path)
     base_url, state = transfer_server
     _clear_server_state(state)
     target = tmp_path / "saved.bin"

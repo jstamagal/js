@@ -37,7 +37,7 @@ blocked.
 | `/model [name]` | Switch the focused chat's model; bare opens the picker for it, in any window. `/window N model [name]` selects window N and shows or switches its model. `/set MODEL` remains main/default. |
 | `/model list [N]`, `/model refresh` | List the provider's models / refresh models.dev. Logins are `js auth` / `js --login`'s; `/set PROVIDER`, `BASE_URL` and `API_KEY` change this session's endpoint. |
 | `/new` | Keep this chat, start a new one of the same kind, re-exec into it with this run's options (`-m`, `--extra`, `--preset`, ...). |
-| `/agent [NAME]`, `/agent prompt` | The agent of the window you are in; with NAME it goes on in a new conversation with NAME (window 1: a new chat, re-exec'd as `/new` is). `prompt`: first 2048 chars of the system prompt. |
+| `/agent [NAME]`, `/agent prompt` | The agent of the window you are in; with NAME the chat goes on with NAME's prompt and tools, on the model and effort it has (an empty one: on NAME's own). `prompt`: the system prompt. |
 | `/session [query]` | Picker; choosing re-execs js there (restoring its `-C`). |
 | `/name [title]` | Session title. |
 | `/rewind [N \| tool]` | Move the focused chat back to before your Nth-last message (default 1), which returns to the input line; `tool` drops only the last tool call. The session file keeps everything; files stay as they are. |

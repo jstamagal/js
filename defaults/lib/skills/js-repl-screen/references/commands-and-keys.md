@@ -46,7 +46,7 @@
 | `/jobs` | `jobs` | supervisor jobs plus the main agent's task handles | `repl_job_commands._cmd_jobs` |
 | `/cancel` | `cancel [id \| queued]` | cancel job `id`, or the background task of that handle; bare cancels the active turn's jobs; `queued` drops the queued prompts and steering lines and leaves the turn running (`Turns.drop`) | `repl_job_commands._cmd_cancel` |
 | `/window` | `window [op [arg]]...` | ircII window ops, chained; bare is `list` | `repl_window_commands._cmd_window` |
-| `/agent` | `agent [NAME \| prompt]` | bare: the agent of the window you are in; NAME: the chat in that window goes on with NAME, refused while a turn runs there (an empty window: the next line starts one; a benchmark agent: its suite, in a window of its own); `prompt`: the system prompt of the window's chat | `repl_window_commands._cmd_agent` |
+| `/agent` | `agent [NAME \| prompt]` | bare: the agent of the window you are in; NAME: the chat in that window goes on with NAME's prompt and tools and keeps its model and effort (nothing in it yet: takes NAME's), refused while a turn runs there (an empty window: the next line starts one; a benchmark agent: its suite, in a window of its own); `prompt`: the system prompt of the window's chat | `repl_window_commands._cmd_agent` |
 | `/fold` | `fold [open\|close]` | bare: `fold_all` on the current window; `open` unfolds every block, `close` folds them all | `repl_window_commands._cmd_fold` |
 | `/demo` | `demo [group]...` | the demo window: one of everything js draws; with no screen, printed | `repl_window_commands._cmd_demo` |
 | `/cd` | `cd [dir]` | print or change the working directory (under `-C`, only to a bound directory); records a workspace mark | `repl_workspace_commands._cmd_cd` |

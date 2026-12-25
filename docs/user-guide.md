@@ -159,8 +159,8 @@ every `provider/model` of the profile's saved model list; beside it are the
 effort and the agent. Each shows what the next prompt runs with: what you
 chose there, else what the chat ran on last, in a terminal too. Choices
 survive a reconnect. An agent chosen after the first message takes over the
-chat, with its own prompt and tools, and with the model and effort its
-`agent.yaml` names unless you chose others there.
+chat with its own prompt and tools; the chat keeps its model and effort unless
+you choose others there.
 
 Each argument gets its own row. For example, to use the stock `slim` agent,
 enter `--acp`, `--agent` and `slim` in three rows. Add `--model` and your
@@ -173,7 +173,8 @@ session has its own saved js conversation, so T3 can resume it after a
 reconnect. A client can also list and open the project's saved chats, the ones
 of the REPL too: in T3, **Settings → Providers → js → Native sessions**.
 Deleting one there takes it off the client's list and keeps it in js. A prompt
-to a chat that is open in a terminal is refused until that js is closed.
+to a chat that is open in a terminal is answered in a read-only copy: a line
+says so, and nothing of it is saved to the chat.
 
 The `/` menu has `/compact`, `/rewind`, `/stats`, `/name` and your command
 files, the `$` menu your skills. `$NAME` anywhere in what you type loads that skill. Any other
@@ -586,9 +587,9 @@ keymap binds it and every op.
 
 Use `/agent NAME` or `/window agent NAME` to change the agent of the window
 you are in. The chat goes on: from the next line it has NAME's system prompt,
-tools, settings and subagents, with everything said so far. A model you chose
-with `-m` or `/model` stays; otherwise an agent with a `model:` of its own
-brings it. The chat is NAME's from then on, also when you reopen it, and
+tools, settings and subagents, with everything said so far. It keeps the model
+and effort it has, until you name others. A chat with nothing in it yet, just
+opened or after `/new`, takes NAME's own. The chat is NAME's from then on, also when you reopen it, and
 `js --agent NAME --session CHAT` does the same to a saved chat. If NAME is gone
 when you reopen it, the chat opens on your default agent and a line says so. In
 an empty window the next line starts a conversation with NAME. An agent with
