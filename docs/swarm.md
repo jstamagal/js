@@ -111,6 +111,11 @@ python -m js.swarm send $ROOT steer kivu "pick up where you left off" --kind res
   wake. The session grows across turns like a REPL session: it is persisted
   before every sleep, and the between-turn compaction trigger runs then too,
   so a long-lived agent compacts the way a REPL session does.
+- **Its own subagents** (`task`) reach it as they reach a main agent: a
+  question one asks, and the result of one it does not wait on, come at its
+  next tool boundary or wake it. While one is out the agent is not marked
+  asleep, so the swarm is not quiet. Those still running when the agent ends
+  are stopped.
 - **Stop.** A message of kind `stop` ends the agent after the turn it lands in
   (or at once, if it arrives while asleep).
 - **Cancel and restart.** These two kinds are for the runner, not the agent:
@@ -132,7 +137,7 @@ ROOT/claims.json          key -> holder and expiry; a task's has no expiry and s
 ROOT/cells.json           the work board: id, title, body, by, status, holder, result
 ROOT/<name>/inbox/        one file per message not yet delivered to <name>
 ROOT/<name>/subs          the kinds <name> subscribed to, one per line
-ROOT/<name>/asleep        present while <name> waits on its inbox
+ROOT/<name>/asleep        present while <name> waits on its inbox, with no subagent of its own out
 ROOT/<name>/spawned       who recruited <name> and the runner's pid
 ROOT/hold                 seconds an asleep agent lets messages not addressed to it pile up
 ROOT/<name>/pid           the process <name> runs in; its mtime is when <name> last stepped

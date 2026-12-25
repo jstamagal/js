@@ -1395,9 +1395,10 @@ class Repl:
                 or self.turns.running_command(None if shown is None else shown.pane) is not None)
 
     def _on_interrupt(self) -> bool:
-        """^C and Esc: stop what runs in the window on screen."""
+        """^C and Esc: stop what runs in the window on screen. A js that ends
+        cuts a subagent off (`_stop_work`), and says so when the chat is resumed."""
         shown, typing = self.windows.on_screen(), bool(self.app.layout.get_buffer_by_name(DEFAULT_BUFFER).text)
-        stopped = (self.turns.interrupt(typing=typing) if shown is None
+        stopped = (self.turns.interrupt(typing=typing) if shown is None or self._closing is not None
                    else shown.cancel() or self.turns.stop_command(shown.pane, typing=typing))
         if not stopped and (tool := self._context_on_screen().turn_status.tool):
             self.windows.windows.hint(msgs.TURN_STILL_STOPPING.body(tool=tool))
@@ -1443,7 +1444,7 @@ class Repl:
         main = runtime.T.STOCK_CONTEXT
         agents = [(worker.handle, worker.label) for job in task_jobs.jobs(main.task_owner)
                   for worker in job.nodes() if worker.running() and not worker.stopped]
-        agents += [(window.launch["handle"] if window.launch else window.agent, window.label()) for window in self.windows.going_on()]
+        agents += [(window.agent, window.label()) for window in self.windows.suites()]
         work = [msgs.QUIT_WORK_AGENT.words(handle=handle, label=label) for handle, label in agents]
         work += [msgs.QUIT_WORK_SHELL.words(command=" ".join(command.split())) for command in shell.left_running()]
         work += [msgs.QUIT_WORK_TERMINAL.words(name=name) for name in main.terminal_sessions]

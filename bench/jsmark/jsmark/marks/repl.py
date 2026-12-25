@@ -893,6 +893,7 @@ def command_cases(sf: dict) -> list[ReplCase]:
                     reset=lambda s: viewed.unlink(missing_ok=True))] if "view" in sf["commands"] else []),
         *([ReplCase("session-commands", "rewind", lambda s: (_chatted(s, 1), s.line("/rewind", c))[1],
                     covers={"command": ["rewind"]}, reset=Session.clear)] if "rewind" in sf["commands"] else []),
+        *([A("session-commands", "say", "/say", covers={"command": ["say"]})] if "say" in sf["commands"] else []),
         L("session-commands", "new-chat", "/new", c, covers={"command": ["new"]}, conditions=("idle", "hammered")),
         ReplCase("compaction", "compact", lambda s: (_chatted(s), s.line("/compact", c))[1],
                  covers={"command": ["compact"]}, samples=2),

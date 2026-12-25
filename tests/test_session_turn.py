@@ -11,18 +11,28 @@ from __future__ import annotations
 import asyncio
 import io
 import json
-from contextlib import contextmanager
+import os
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from task_results import without_digest
 from test_subagent_isolation import make_cfg, prompt_dir
 from test_swarm import _agent_dir, _call, _events, _spec, _text
 
-from js import compaction, context_window, model_metadata, runtime, session_store, swarm, swarm_run
+from js import (
+    compaction,
+    context_window,
+    model_metadata,
+    runtime,
+    session_store,
+    subagent_windows,
+    swarm,
+    swarm_run,
+)
 from js.config import Config
 from js.conversation import Conversation
-from js.toolkit import ToolContext, subagents
+from js.toolkit import ToolContext, subagents, task_jobs
 
 OUTCOMES = ("complete", "raise", "cancel")
 
@@ -211,54 +221,22 @@ def test_a_subagent_task_turn(monkeypatch, tmp_path, checks, outcome):
     assert checks == []
 
 
-class _Window:
-    """A subagent window that keeps the turn a typed line would start."""
-
-    number = 2
-
-    def __init__(self) -> None:
-        self.resume = None
-
-    def telemetry(self, session_file):
-        return runtime.Telemetry(session_file=session_file)
-
-    def running(self, context, task: str = "") -> None:
-        pass
-
-    def notice(self, telemetry, event) -> None:
-        pass
-
-    @contextmanager
-    def writing(self):
-        yield
-
-    def steer(self) -> None:
-        return None
-
-    def finished(self, resume, outcome: str = "ok", *, chat=None) -> None:
-        self.resume = resume
-
-
 @pytest.mark.parametrize("outcome", OUTCOMES)
 def test_a_turn_typed_into_a_subagent_window(monkeypatch, tmp_path, checks, outcome):
     monkeypatch.setattr(runtime.model_client, "stream_model_async", _Model(outcome, before=1))
     context = _parent(tmp_path)
-    window = _Window()
 
-    async def run() -> None:
-        token = subagents.window_opener.set(lambda launch: window)
-        try:
-            assert without_digest(await subagents.task_async(tasks=["work"], agent_id="worker", context=context)) == "ok"
-        finally:
-            subagents.window_opener.reset(token)
-        await window.resume("more")
+    async def run() -> str:
+        assert without_digest(await subagents.task_async(tasks=["work"], agent_id="worker", context=context)) == "ok"
+        [job] = task_jobs.jobs(context.task_owner)
+        worker = subagents.start_typed("more", context, ran=job.workers[0])
+        await asyncio.wait([worker.task])
+        return worker.answer()
 
-    if outcome == "complete":
-        asyncio.run(run())
-    else:
-        with pytest.raises(RuntimeError if outcome == "raise" else asyncio.CancelledError):
-            asyncio.run(run())
+    answer = asyncio.run(run())
 
+    if outcome != "complete":
+        assert ("RuntimeError" if outcome == "raise" else "CancelledError") in answer
     session = _child_session(context)
     assert _roles(session) == ["user", "assistant", "user", *_tool_turn(outcome)]
     assert _user_texts(session) == ["work", "more"]
@@ -266,3 +244,54 @@ def test_a_turn_typed_into_a_subagent_window(monkeypatch, tmp_path, checks, outc
         assert _last_answer(session) == "done"
     assert _stamp(session)["model"] == "offline-test-model"
     assert checks == []
+
+
+@pytest.mark.parametrize("saved", [True, False])
+def test_a_typed_line_runs_in_the_task_tree(monkeypatch, tmp_path, saved):
+    """The handles of the finished run still reach it, it goes on with the
+    chat, and it asks for the effort the chat was set to since."""
+    context = _parent(tmp_path)
+    if not saved:
+        context.config = context.config.changed(session_file=Path(os.devnull))
+    asked: list[tuple[list[str], str | None]] = []
+    typed_runs = asyncio.Event()
+
+    async def model(**kwargs):
+        asked.append((_texts_sent(kwargs), kwargs["reasoning_effort"]))
+        if len(asked) == 2:
+            typed_runs.set()
+            await asyncio.sleep(0.2)
+            return _call("probe", "probe-1")
+        if len(asked) == 3:
+            await asyncio.Event().wait()
+        return _text("ok")
+
+    async def run() -> task_jobs.Worker:
+        await subagents.task_async(tasks=["work"], agent_id="worker", reasoning="high", context=context)
+        [job] = task_jobs.jobs(context.task_owner)
+        ran = job.workers[0]
+        windows = SimpleNamespace(windows=SimpleNamespace(invalidate=lambda: None))
+        window = subagent_windows.SubagentWindow(windows, None, {"agent": ran.agent})
+        window.worker = ran
+        window.set_model_config(ran.chat.cfg.changed(reasoning_effort="low"))
+        worker = subagents.start_typed("more", context, ran=ran)
+        await typed_runs.wait()
+        await subagents.task_async(action="send", handle=ran.handle, message="from the parent", context=context)
+        while len(asked) < 3:
+            await asyncio.sleep(0.01)
+        assert worker.running()
+        await subagents.task_async(action="kill", handle=ran.handle, context=context)
+        return worker
+
+    monkeypatch.setattr(runtime.model_client, "stream_model_async", model)
+    worker = asyncio.run(asyncio.wait_for(run(), 20))
+
+    assert worker.state == "stopped"
+    assert [effort for _texts, effort in asked] == ["high", "low", "low"]
+    assert asked[1][0] == ["work", "more"]
+    assert any("from the parent" in text for text in asked[2][0])
+
+
+def _texts_sent(kwargs: dict) -> list[str]:
+    return ["".join(p.text for p in m.parts if p.kind == "text") for m in kwargs["messages"] if m.role in ("user", "tool")
+            and any(p.kind == "text" for p in m.parts)]
