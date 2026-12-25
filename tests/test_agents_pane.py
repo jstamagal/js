@@ -92,7 +92,7 @@ def test_the_agents_key_brings_the_pane_up_and_m_messages_the_selected_agent():
 
     assert shown[0] is True
     assert view.current().worker is job.workers[1]
-    assert lines == [f"/jobs send {job.workers[1].handle} hello"]
+    assert lines == [f"/agents send {job.workers[1].handle} hello"]
     # Typing at the input line leaves the pane up.
     assert shown[-1] is True
 
@@ -171,7 +171,7 @@ def test_each_key_the_status_bar_names_does_what_it_says(columns):
             msgs.AGENTS_KEY_MESSAGE.words(): lambda: line == view.message_line(),
             msgs.AGENTS_KEY_PAUSE.words(): lambda: first.paused,
             msgs.AGENTS_KEY_STOP.words(): lambda: view.armed == first.handle,
-            msgs.AGENTS_KEY_NEW.words(): lambda: line == "/jobs new ",
+            msgs.AGENTS_KEY_NEW.words(): lambda: line == "/agents new ",
             msgs.AGENTS_KEY_INPUT.words(): lambda: view.shown and line == "",
             msgs.AGENTS_KEY_CLOSE.words(): lambda: not view.shown and line == "",
             msgs.AGENTS_KEY_HELP.words(): lambda: view.help,
@@ -187,7 +187,7 @@ def test_each_key_the_status_bar_names_does_what_it_says(columns):
         assert effect(label, view, job, buffers[-1], opened), (key, label)
 
 
-def test_jobs_open_gives_the_pane_the_focus_and_it_keeps_it_after_the_command(monkeypatch, tmp_path):
+def test_bare_agents_gives_the_pane_the_focus_and_it_keeps_it_after_the_command(monkeypatch, tmp_path):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("JS_MODEL", "offline")
     monkeypatch.chdir(tmp_path)
@@ -218,7 +218,7 @@ def test_jobs_open_gives_the_pane_the_focus_and_it_keeps_it_after_the_command(mo
             try:
                 await _until(ready.is_set)
                 app = seen["app"]
-                pipe.send_text("/jobs open\r")
+                pipe.send_text("/agents\r")
                 await _until(handled.is_set)
                 await asyncio.sleep(0.2)
                 # The command has returned; the pane has the focus and keeps it.

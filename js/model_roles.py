@@ -11,7 +11,7 @@ MODEL_ROLES setting holds them; js ships it empty:
 
 An entry, main or fallback, is a model as `-m` takes it (`provider/model`), a
 family with its lowest version (`gpt-luna >= 6`): the newest one that
-`js models` prints from its cached lists (`model_of`), or a short name.
+`js --list-models` prints from its cached lists (`model_of`), or a short name.
 
 A short name (`opus`, `glm flash`) is the newest model of the families
 SHORT_NAMES gives it, wherever a model is written. It is no role: it borrows
@@ -77,7 +77,7 @@ ROLES: tuple[Role, ...] = (
     Role(DEFAULT, "the main model", (), wired=True),
     Role("tiny", "the smallest jobs: chat titles", ("smol",), wired=True),
     Role("smol", "small cheap jobs: summaries", ()),
-    Role("commit", "js commit", ("smol", DEFAULT), wired=True),
+    Role("commit", "js --commit", ("smol", DEFAULT), wired=True),
     Role("vision", "sees images when the main model cannot"),
     Role("fast", "quick answers where speed beats depth"),
     Role("slow", "the hardest thinking, when time is no object"),
@@ -299,7 +299,7 @@ def cached_lists(provider_id: str | None = None) -> dict[str, list[str]]:
 
 
 def listed(provider_id: str | None = None) -> list[str]:
-    """The `provider/model` lines `js models` prints for a run on
+    """The `provider/model` lines `js --list-models` prints for a run on
     ``provider_id``, from the cached lists alone."""
     return [f"{pid}/{model}" for pid, models in cached_lists(provider_id).items() for model in models]
 
@@ -324,13 +324,6 @@ def _newest(families: Sequence[str], models: Iterable[str], least: tuple[int, ..
     return [model for model, _family, _version in found]
 
 
-def can_mean(text: str | None, model: str) -> bool:
-    """Whether ``text`` is a short name that means ``model``, or did before a
-    list gained a newer one."""
-    name = short_name(text)
-    return name is not None and model_matching.family_version(model)[0] in SHORT_NAMES[name]
-
-
 def families(models: Sequence[str]) -> dict[str, tuple[str, str]]:
     """Every family among ``models`` by name, with its newest version and the
     model that comes first at it."""
@@ -347,8 +340,10 @@ def families(models: Sequence[str]) -> dict[str, tuple[str, str]]:
 _BILLED_HOSTS = {"anthropic": "api.anthropic.com", "openai": "api.openai.com"}
 
 
-def _billed() -> set[str]:
-    """The logins that go straight to a maker's own API."""
+def billed(login: str | None) -> set[str]:
+    """The logins that go straight to a maker's own API, where no name goes that
+    nobody typed for this run: but for ``login``, the one the chat runs on, and
+    with none (None) for a login that is the only one there is."""
     from urllib.parse import urlsplit
 
     from . import logins
@@ -356,27 +351,27 @@ def _billed() -> set[str]:
     saved = logins.load_logins()
     return {name for name in {*saved, *_BILLED_HOSTS}
             if (urlsplit(saved[name].provider_base_url or "").hostname if name in saved and saved[name].provider_base_url
-                else _BILLED_HOSTS.get(name)) in _BILLED_HOSTS.values()}
+                else _BILLED_HOSTS.get(name)) in _BILLED_HOSTS.values()
+            } - {login} - (saved.keys() if login is None and len(saved) == 1 else set())
 
 
-def _by_login(models: Sequence[str], login: str | None) -> list[list[str]]:
-    """``models`` of ``login``, the one the chat runs on, then of the other
-    logins, then of a maker's own API, which bills by the token."""
-    billed = _billed() - {login}
+def _by_login(models: Sequence[str], login: str | None, *, typed: bool = False) -> list[list[str]]:
+    """``models`` of ``login``, the one the chat runs on ("": a URL of its own),
+    then of the other logins. A maker's own API, which bills by the token, comes
+    last, and only for a name somebody ``typed`` (`billed`)."""
+    paid = billed(login)
     groups: list[list[str]] = [[], [], []]
     for model in models:
         at = model.partition("/")[0]
-        groups[0 if at == login else 2 if at in billed else 1].append(model)
-    return groups
+        groups[0 if at == login else 2 if at in paid else 1].append(model)
+    return groups if typed else groups[:2]
 
 
 def model_of(entry: str, login: str | None = None) -> str | None:
     """The model ``entry`` names here by the cached lists: an exact one as it
     is written, listed or not (a list can lack a model its login serves), or
     the newest of a family or a short name, None when no list has one.
-    ``login``'s own comes before those of the other logins (`_by_login`), and
-    a family's from a maker's own API is taken only when the chat runs there,
-    or on nothing yet and no other login has one."""
+    ``login``'s own comes before those of the other logins (`_by_login`)."""
     if short_name(entry) is not None:
         return next(iter(short_models(entry, cached_lists(login), login)), None)
     family = family_from(entry)
@@ -384,20 +379,20 @@ def model_of(entry: str, login: str | None = None) -> str | None:
         return entry
     named = model_matching.family_version(family[1])[0]
     least = model_matching.version_of(named, re.sub(r"(\.0+)+$", "", family[2]))
-    for models in _by_login(listed(login), login)[:2 if login else 3]:
+    for models in _by_login(listed(login), login):
         if found := _newest((named,), models, least):
             return found[0]
     return None
 
 
-def short_models(name: str, lists: Mapping[str, Sequence[str]], login: str | None = None) -> list[str]:
+def short_models(name: str, lists: Mapping[str, Sequence[str]], login: str | None = None, *,
+                 typed: bool = False) -> list[str]:
     """Every `provider/model` the short ``name`` can mean in the model
     ``lists`` of the logins, the one it means on ``login`` first. An id that
-    ``login`` itself lists as ``name`` is that model. A maker's own API comes
-    last, but unlike for a family it is there: the model was asked for."""
+    ``login`` itself lists as ``name`` is that model."""
     models = [f"{provider_id}/{model}" for provider_id in sorted(lists) for model in lists[provider_id]]
     own = [f"{login}/{name}"] if name in lists.get(login or "", ()) else []
-    return own + [model for group in _by_login(models, login) for model in _newest(SHORT_NAMES[short_name(name)], group)]
+    return own + [model for group in _by_login(models, login, typed=typed) for model in _newest(SHORT_NAMES[short_name(name)], group)]
 
 
 # Seconds the servers have to list their models while a short name waits.
@@ -407,8 +402,7 @@ _FETCH_S = 5.0
 def fetch_lists(asked: Iterable[Login]) -> tuple[dict[str, list[str]], list[tuple[str, str]]]:
     """The models the server of each login in ``asked`` lists, by provider id
     and kept in the cached lists, and the logins it got none for, with why.
-    All are asked at once. A login with no provider id is a bare URL, whose
-    list is not kept."""
+    All are asked at once."""
     from . import logins
 
     given: dict[str, tuple[list[str], dict[str, Any]] | Exception] = {}
@@ -433,12 +427,11 @@ def fetch_lists(asked: Iterable[Login]) -> tuple[dict[str, list[str]], list[tupl
         got = given.get(login.provider_id, TimeoutError())
         if isinstance(got, Exception):
             why = msgs.LIST_TOO_SLOW.format(seconds=_FETCH_S) if isinstance(got, TimeoutError) else _why(got)
-            unread.append((login.provider_id or login.provider_base_url or "", why))
+            unread.append((login.provider_id, why))
             continue
         lists[login.provider_id] = got[0]
-        if login.provider_id:
-            with contextlib.suppress(OSError, RuntimeError):
-                logins.cache_models(login.provider_id, *got)
+        with contextlib.suppress(OSError, RuntimeError):
+            logins.cache_models(login.provider_id, *got)
     return lists, unread
 
 

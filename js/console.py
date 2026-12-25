@@ -87,12 +87,19 @@ def end_within_limit(last: Callable[[], object] = lambda: None) -> None:
         time.sleep(STOP_LIMIT_S)
         with contextlib.suppress(Exception):
             last()
-        for pid, _group in descendants(os.getpid()):
-            with contextlib.suppress(OSError):
-                os.kill(pid, signal.SIGKILL)
+        signal_children(signal.SIGKILL)
         os._exit(1)
 
     _thread.start_new_thread(end, ())
+
+
+def signal_children(number: int, group: int | None = None) -> None:
+    """Send signal ``number`` to all this process started, or to those of it in
+    process ``group``."""
+    for pid, its_group in descendants(os.getpid()):
+        if group in (None, its_group):
+            with contextlib.suppress(OSError):
+                os.kill(pid, number)
 
 
 @contextlib.contextmanager

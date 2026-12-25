@@ -59,7 +59,7 @@ from . import (
     screen_scrollback,
     status_bar,
 )
-from .config import Config, apply_route
+from .config import Config, apply_route, route_of
 from .conversation import Conversation, compact_and_say
 from .routing import Ask, ModelRoute
 from .session_catalog import record_model_switch
@@ -257,14 +257,12 @@ class SubagentWindow(_Launched):
         if (role := subagents.role_of(self.agent, parent)) is not None:
             return apply_route(parent, role, asks=role.asks)
         model, source = subagents.choose_model(parent, spec)
-        return parent if source == "parent" else run_assembly.route(parent, model)
+        return parent if source == "parent" else run_assembly.route(parent, model, source)
 
     def set_model_config(self, cfg: Config) -> None:
         """Apply a selected route to an idle window without changing its chat."""
         chat = self._chat
-        self.picked_route = ModelRoute(cfg.model, cfg.provider_id, cfg.provider_base_url,
-                                       cfg.provider_api_key, cfg.provider_headers, pick=cfg.pick, short=cfg.short,
-                                       asks=cfg.asks)
+        self.picked_route = route_of(cfg)
         if chat is not None:
             before = chat.stamp
             chat.cfg = chat.context.config = cfg
@@ -294,7 +292,7 @@ class SubagentWindow(_Launched):
                 with subagents.worker_session(chat.cfg.session_file):
                     chat.catch_up()
                     try:
-                        await subagents.go_on_as(chat, starter, agent, self.picked_route)
+                        await subagents.go_on_as(chat, starter, agent)
                     finally:
                         worker.rest()
                 self.agent = agent

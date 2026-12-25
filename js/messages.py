@@ -422,7 +422,7 @@ SAVED = Message("Saved {lines} to {path}")
 SAVE_SET_BACK = Message("{key}: saved, but {path} sets it back as js starts; edit that file.")
 SAVE_NOTHING = Message("Nothing changed this session. Nothing saved.")
 SAVED_SERVER = Message("Saved {settings} as the {model} defaults of login {provider}")
-SAVE_NO_SERVER = Message("Not saved: no saved login for {provider}. js auth login adds one.")
+SAVE_NO_SERVER = Message("Not saved: no saved login for {provider}. js --login adds one.")
 NO_ALIASES = Message("No aliases.")
 ALIAS_ROW = Message("alias {name} {body}", banner=False)
 NO_ALIAS = Message("No alias {name}.")
@@ -443,8 +443,9 @@ ACP_REPL_COMMAND = Message("{command} works in the js REPL, not in this app. Her
 REPL_ONLY = Message("{command} is unavailable outside the REPL.")
 NO_JOBS = Message("No running jobs.")
 JOB_ROW = Message("[{id}] {kind}{label}", banner=False)
+JOBS_TASKS = Message("Subagents: {summary}. /agents shows them.", banner=False)
 
-# The agents view (`js.agents_view`, `/jobs open`): one row per subagent of the
+# The agents view (`js.agents_view`, `/agents`): one row per subagent of the
 # main agent's tasks, nested under the one that started it.
 AGENTS_HEADER = Message("Agents  {counts}   {tokens}   new work: {defaults}", banner=False)
 AGENTS_NONE = Message("no subagents", banner=False)
@@ -511,18 +512,18 @@ AGENTS_HELP = Message(
     "x x       stop the agent and everything beneath it\n"
     "n         start a new task on the input line: agent, then what to do\n"
     "esc       back to the input line; the view stays up and keeps updating\n"
-    "q         close the view; Ctrl-W a or /jobs open brings it back\n"
+    "q         close the view; /agents or Ctrl-W a brings it back\n"
     "?         these keys", banner=False)
 AGENTS_STOP_ARMED = Message("Press x again to stop {handle}.", banner=False)
 AGENTS_NOTHING_TO_STOP = Message("{handle} is not running ({state}); nothing to stop.", banner=False)
 AGENTS_STOP_ARMED_TREE = Message("Press x again to stop {handle} and the {subagents} beneath it.", banner=False)
 AGENTS_NO_WINDOW = Message("{handle} has no window: none was free when it started.", banner=False)
 AGENTS_WINDOW_SHUT = Message("{handle}'s window is closed; /window reopen {handle} opens it again.", banner=False)
-AGENTS_WINDOW_GONE = Message("{handle}'s window was closed and is no longer kept; /jobs shows its session.", banner=False)
+AGENTS_WINDOW_GONE = Message("{handle}'s window was closed and is no longer kept; /agents list shows its session.", banner=False)
 AGENTS_NO_WINDOWS = Message("{handle} has no window.", banner=False)
 AGENTS_TREE = Message("{tree}", banner=False)
 AGENTS_NO_SUCH = Message("No task or subagent {handle} under the main agent.")
-JOBS_USAGE = Message("/jobs [stop|pause|resume <handle> | restart [handle] | send <handle> <text> | open [handle] | new <agent> <task>]")
+AGENTS_USAGE = Message("/agents [list | stop|pause|resume <handle> | restart [handle] | send <handle> <text> | open <handle> | new <agent> <task>]")
 BOARD_FOLLOW = Message("Subagents post to the board: js board {room} follows it; every board is in {log}")
 
 # Windows on the REPL screen (`js.subagent_windows`, `/window`).
@@ -683,7 +684,6 @@ HELP_GROUP_CHAT = Message("This chat:")
 HELP_GROUP_AGENT = Message("Agent, tools and skills:")
 HELP_GROUP_JOBS = Message("Subagents, jobs and windows:")
 HELP_GROUP_FILES = Message("Directories and shell:")
-HELP_GROUP_UPKEEP = Message("Media, projects and upkeep:")
 HELP_GROUP_ALIASES = Message("Your aliases:")
 HELP_GROUP_COMMAND_FILES = Message("Command files:")
 HELP_GROUP_PROMPT = Message("At the prompt:")
@@ -768,8 +768,8 @@ RUN_MODELS_MANY = Message("{count} models", banner=False)
 SESSION_TITLED = Message("Session titled: {title}")
 SESSION_TITLE = Message("{title}")
 SESSION_UNTITLED = Message("This session has no title. /name <text> gives it one; /name auto has the tiny role write one.")
-SESSION_AUTO_TITLE_NONE = Message("No title written: the tiny role names no model (js auth login, Roles), or the chat has nothing to name yet.")
-SESSION_AUTO_TITLE_FAILED = Message("title: no answer, {error}. /name TEXT names the chat; js auth login, Roles, changes tiny.")
+SESSION_AUTO_TITLE_NONE = Message("No title written: the tiny role names no model (js --login, Roles), or the chat has nothing to name yet.")
+SESSION_AUTO_TITLE_FAILED = Message("title: no answer, {error}. /name TEXT names the chat; js --login, Roles, changes tiny.")
 ROLE_CHOICE_BAD = Message("{role}: {choice!r} is neither provider/model nor a family and its lowest version, like gpt-luna >= 6")
 ROLE_SHAPE_BAD = Message('{role}: write one model, or {{"model": MAIN, "fallback": [NEXT, ...], "effort": WORD}}')
 # A chat's model role (js/model_roles.py): the turn's move past an entry, and
@@ -777,16 +777,16 @@ ROLE_SHAPE_BAD = Message('{role}: write one model, or {{"model": MAIN, "fallback
 ROLE_MOVED = Message("{role}: {passed}; running on {model}")
 ROLE_NOTHING_HERE = Message("{role}: no model to run on: {passed}")
 ROLE_NO_LOGIN = Message("{role}: no model to run on: {passed}. You have no login yet: run `js auth login`.")
-ROLE_NOT_SET = Message("{role}: no model is set; run js auth login")
+ROLE_NOT_SET = Message("{role}: no model is set; run js --login")
 NO_MODEL = Message("no model", banner=False)
-MODEL_NOT_SET = Message("model: none is set; run js auth login")
+MODEL_NOT_SET = Message("model: none is set; run js --login")
 SHORT_NAME_MODEL = Message("{name} → {model}", banner=False)
 SHORT_NAME_NOWHERE = Message(
     "{name}: no login lists a model of that name ({families}). `js auth login` adds a login; "
-    "`js models` prints what yours serve.")
+    "`js --list-models` prints what yours serve.")
 SHORT_NAME_NO_LOGIN = Message("{name}: you have no login yet. Run `js auth login`, then `js -m {name}` runs.")
 SHORT_NAME_UNREAD = Message(
-    "{name}: no login lists a model of that name ({families}), and these model lists could not be read: {unread}.")
+    "{name}: no login lists a model of that name ({families}), and these model lists were not read: {unread}.")
 SESSION_NOT_SAVED_TITLE = Message("This session is not saved. Nothing to title.")
 CWD_IS = Message("{path}")
 CD_DONE = Message("Working directory: {path}")
@@ -821,15 +821,12 @@ TURN_RUNNING = Message("Turn running. {command} would clobber its context. ^C to
 UNKNOWN_COMMAND = Message("{verb} is not a command or an alias.")
 UNKNOWN_SLASH_COMMAND = Message("Unknown command {verb}. /help lists the commands.")
 
-COMMAND_EXITED = Message("{command} exited {status}.")
-COMMANDS_STOPPED = Message("Stopped, as the chat they were typed in closed: {commands}")
-COMMAND_NEEDS_QUOTES = Message("{command}: a quote is left open. Its words are read as a shell reads them: put text with an ' in it in double quotes.")
 
 # --- /help: what each command does -------------------------------------------
 
-CMD_HELP = Message("List the commands, or explain one of them, a setting (set NAME), an /fset entry (fset NAME), "
-                   "/on's events or the window keys.")
-HELP_OPT_TOPIC = Message("a command's name, or set, fset, on or window with what follows it")
+CMD_HELP = Message("Show this list. /help set NAME explains a setting and /help fset NAME an /fset entry, "
+                   "with the values each takes; /help window lists the window keys and ops, /help on what "
+                   "/on ^EVENT keeps back.")
 CMD_SET = Message("Bare, every setting. A group (/set compaction) or a wildcard (/set *_FILE) lists those; "
                   "NAME shows one and the values it takes; NAME value changes it. NAME.key sets one entry "
                   "of a map such as EXTRA_PARAMS. /set -NAME puts back the value the session started with.")
@@ -890,20 +887,26 @@ CMD_STATS = Message("Show this run's summary (tool calls, time, tokens and dolla
                     "then the whole chat's tokens and cost by model, then the messages in context.")
 CMD_COPY = Message("Copy the last answer, or the one N back, to the clipboard as plain text.")
 CMD_VIEW = Message("Open the last answer, or the one N back, in the editor without sending anything.")
+CMD_SESSION = Message("Open the session picker; words after it start a search. Picking another session "
+                      "restarts js in it, in that session's directory.")
 CMD_NAME = Message("Pin a title on this session, or print the one it has. /name auto has the tiny role write one from the whole chat.")
-CMD_JOBS = Message("List the running jobs with the ids /cancel takes, then the tree of subagents. stop, pause or "
-                   "resume HANDLE acts on one; send HANDLE TEXT messages it; restart [HANDLE] reruns "
-                   "interrupted ones; open [HANDLE] shows its window, or the agents pane; new AGENT TASK "
-                   "starts one in the background.")
+CMD_JOBS = Message("List the running jobs (turns, subagents and the rest) with the ids /cancel takes, then "
+                   "how the subagents stand.")
+CMD_AGENTS = Message("Bare, focus the agents pane, or list the subagents where there is none. list prints the "
+                     "tree; stop, pause, resume or open HANDLE acts on one; send HANDLE text messages it; "
+                     "restart [HANDLE] reruns interrupted ones; new AGENT task starts one in the background.")
 CMD_CANCEL = Message("Cancel the active turn, or the job with that id (/jobs lists them). /cancel queued "
                      "drops the prompts queued behind the active turn and the lines typed to steer it; "
                      "the turn goes on.")
 CMD_AGENT = Message("Show this window's agent. /agent NAME goes on with the same chat with that agent: its "
-                    "prompt, tools and settings from the next line on. An agent with benchmarks runs its suite "
+                    "prompt and tools, on the model and effort the chat has. An empty chat takes the agent's own "
+                    "model and effort. An agent with benchmarks runs its suite "
                     "in a window of its own. A busy window refuses. /agent prompt prints the system prompt.")
 CMD_WINDOW = Message("ircII's /window: ops run in order on the current window. A window number or name makes "
                      "it current, so /window 3 kill kills window 3. Bare, the windows and who started each. "
                      "/window help lists every op, /window keys every key.")
+CMD_DEMO = Message("Open a window drawing one of everything js shows, in the theme in force. Name groups to "
+                   "draw only those: conversation, tools, notices, chrome, colors.")
 CMD_FOLD = Message("Bare, unfold every block in the window on screen, or fold them all when none is folded; "
                    "open unfolds them all, close folds them all.")
 CMD_COMPACT = Message("Summarize the focused chat's older messages, keeping the recent ones; it must be idle, "
@@ -994,11 +997,6 @@ GENERATE_OPERATIONS = {
 }
 
 # Why a command of `js.commands` runs on one side only, said on the other.
-WHY_REPL = Message("{name} works on a running REPL. Start js, then type /{name}.")
-WHY_COMPACT = Message("compact works on a running REPL. js --compact SESSION compacts a saved one.")
-WHY_JAIL = Message("jail works on a running REPL. js -C DIR starts one in a jail.")
-WHY_ACP = Message("acp talks to an editor on stdin and stdout, which here are your terminal. The editor starts js acp.")
-WHY_COMPLETIONS = Message("completions prints a script for the shell. Tab already completes here.")
 
 # What a command that runs in the shell too is, as `js --help` and /help list it.
 COMMANDS_HEADING = Message("COMMANDS", banner=False)
@@ -1006,10 +1004,7 @@ COMMANDS_HELP = Message("Show the options of a command.", banner=False)
 COMMANDS_ROW = Message("  js {name}   {summary}", banner=False)
 COMMAND_GENERATE = Message("Generate images, video, music and speech.", banner=False)
 COMMAND_AGENTS = Message("List the agents, show what one is, or make a new one.", banner=False)
-COMMAND_SESSIONS = Message("List the saved chats, search them in the picker, show one or rename it.", banner=False)
-COMMAND_BENCH = Message("Run benchmark agents over their cases and print one row per case.", banner=False)
-COMMAND_COMMIT = Message("Turn a directory's uncommitted work into commits.", banner=False)
-COMMAND_ACP = Message("Serve the Agent Client Protocol on stdin and stdout, for an editor.", banner=False)
+COMMAND_SESSION = Message("List the saved chats, search them in the picker, show one or rename it.", banner=False)
 COMMAND_INIT = Message("Make this directory a js project, or make the js home's directories.", banner=False)
 COMMAND_ROTATE = Message("Move old sessions and logs to ~/.js/var/archive; --restore puts them back.", banner=False)
 COMMAND_CLEANUP = Message("Archive old work in the agent workspaces on a clock, with its junk gone.", banner=False)
@@ -1017,17 +1012,11 @@ COMMAND_SCHEDULE = Message("Run js rotate or js cleanup every day, or js bump-de
                            banner=False)
 COMMAND_BUMP_DEPS = Message("Bump js's dependencies in a worktree; land them when lint and tests pass.", banner=False)
 COMMAND_EXPAND = Message("Print a prompt file, or an agent's whole prompt, expanded as a run sends it.", banner=False)
-COMMAND_DEMO = Message("Show one of everything js draws, in the theme and settings in force.", banner=False)
+COMMAND_DEMO = Message("Print one of everything js draws, in the theme and settings in force.", banner=False)
 COMMAND_BOARD = Message("Follow the agent board: what subagents and swarm agents post while they work.", banner=False)
 COMMAND_SAY = Message("Send a message to a running main agent, or to one of its subagents.", banner=False)
 COMMAND_AUTH = Message("Log in to a provider from flags with no screen, log out, list the logins.", banner=False)
-COMMAND_MODELS = Message("List the models your logins serve, and what each short name means.", banner=False)
 COMMAND_COMPLETIONS = Message("Print the script that completes js at Tab in bash, zsh or fish.", banner=False)
-
-PROVIDERS_DESCRIPTION = Message("List the providers js knows: which have a saved login or a key in the environment.",
-                                banner=False)
-PROVIDERS_OPT_JSON = Message("print one JSON array: id, name, and source, which is login, env, registry or custom",
-                             banner=False)
 
 # `js completions` (`js.shell_completion`).
 COMPLETIONS_DESCRIPTION = Message("Print the script that completes js command lines at Tab: commands, options, and "
@@ -1042,7 +1031,7 @@ BOARD_OPT_WHICH = Message("a room (the start of its name, as `--debug` prints it
                           "only that board", banner=False)
 BOARD_OPT_LINES = Message("how many of the latest entries to print first (default 40)", banner=False)
 BOARD_OPT_NO_FOLLOW = Message("print them and stop", banner=False)
-BOARD_FOLLOWING = Message("Following {log}. ^C stops it, and in the REPL /cancel with its /jobs number.")
+BOARD_FOLLOWING = Message("Following {log}; ^C stops.")
 SAY_DESCRIPTION = Message("Send TEXT to the main agent of the newest running js (a REPL or js -p), or to the "
                           "subagent TARGET names (t1.2). It reads it at its next tool call, or wakes to it.",
                           banner=False)
@@ -1066,10 +1055,12 @@ SHORT_HELP = Message(
     '  js --chat -p "question"              Chat with no tools or environment.\n'
     '  js --session NAME -p "continue"      Resume a session.\n'
     '  js --last -p "continue"              Resume this agent\'s latest session.\n'
+    '  js --list-sessions --json            Inspect saved sessions.\n'
     '  js -m opus -p "question"             Run on the newest model of that name.\n'
-    '  js models                            List runnable provider/model names.\n'
-    '  js models names                      List the short names and the model each means now.\n'
-    '  js models qwen \'<1.00\'               Narrow by words and by blended price:\n'
+    '  js --list-agents                     List agents: what each is for, and whether it works.\n'
+    '  js --list-models                     List runnable provider/model names.\n'
+    '  js --list-models names               List the short names and the model each means now.\n'
+    '  js --list-models qwen \'<1.00\'        Narrow by words and by blended price:\n'
     '                                       3 x input + output, over 4, $ per million tokens.\n'
     '  js auth login                        Sign in to a provider on the login screen.\n'
     '  js auth login --help                 Sign in from flags alone, as an agent does.\n'
@@ -1077,6 +1068,9 @@ SHORT_HELP = Message(
     '  js expand --agent NAME --trace       Show the prompt a run sends, each directive\n'
     '                                       and what it produced.\n'
     '  js expand FILE                       Print one prompt file expanded.\n'
+    '  js --bench AGENT[:NN..MM],...        Run benchmarks: agents, globs, picks.\n'
+    '  js --acp                             Serve Agent Client Protocol over stdio.\n'
+    '  js --commit                          Run the commit agent.\n'
     '  js --compact SESSION                 Compact a session offline, append-only.\n'
     '  js -p "task" --json                  Print one final JSON object.\n'
     '  js -p "task" --json-stream           Stream JSON Lines during the run.\n'
@@ -1112,9 +1106,13 @@ UNKNOWN_OPTION = Message("unknown option {option}")
 BARE_WITH_AGENT = Message("--bare and --agent cannot be used together")
 TOOLS_ENTRY_MATCHES_NOTHING = Message("--tools: {entry!r} matches no tool")
 TOOLS_LIST_ENTRY_MATCHES_NOTHING = Message("tools: {entry!r} matches no tool")
+UNEXPECTED_ARGUMENT = Message("unexpected argument '{word}'")
 OPT_HELP_THIS = Message("Show this help and exit.")
 OPT_HELP = Message("Show the short usage guide and exit.")
 OPT_HELP_FULL = Message("Show the complete option reference and exit.")
+OPT_LOGIN = Message("js auth login under its short name. With no other flag it opens the login screen; with flags it logs in with no screen. js --login --help shows them.")
+OPT_LOGOUT = Message("js auth logout under its short name: remove a saved login and its cached models.")
+OPT_MODELS_EDIT = Message("js auth models under its short name: a saved login's models, on the login screen or from flags.")
 OPT_PROMPT = Message("Run one prompt and print the final answer. Reads stdin when the value is omitted or '-'. "
                      "Numbered, -p1 TEXT, it repeats: each -pN and -fN goes in the message by its number, lowest first.")
 OPT_FILE = Message("Attach a file or image to a one-shot prompt; with no -p, the files are the prompt. Repeatable. '-' reads stdin bytes. "
@@ -1134,7 +1132,7 @@ OPT_URL = Message(
     "Desugars to --extra MODEL/PROVIDER/BASE_URL/API_KEY, "
     "so an explicit --extra still wins.")
 OPT_CD = Message(
-    "Keep the agent in DIR, for every mode: -p, the REPL, js commit and the rest. DIR is the "
+    "Keep the agent in DIR, for every mode: -p, the REPL, --commit and the rest. DIR is the "
     "working directory. Every tool that starts a process runs under bubblewrap: DIR "
     "read-write, the system read-only, /home hidden except PATH directories and JAIL_BIND "
     "entries, a private /tmp, the network on. File tools refuse paths outside DIR and the "
@@ -1192,7 +1190,13 @@ OPT_NO_SKILLS = Message("Disable skill discovery and the skill tool.")
 OPT_NO_MCP = Message("Disable MCP servers.")
 OPT_BARE = Message("Run the slim agent with no envctx, skills or MCP.")
 OPT_VERIFY = Message("Validate configuration, agents, and reachable skills without executing prompts.")
-OPT_LOCK = Message("Refuse to start while another --lock run of the same agent is running.")
+OPT_BENCH = Message(
+    "Benchmark mode: run NN-benchmark.md turns each on a clean slate and saved as a chat "
+    "of its own, measuring TTFT, tok/s and turn time. SELECTOR is comma-separated AGENT[:PICK]: "
+    "AGENT an agent or a glob such as benchmarks/*, PICK NN or NN..MM by file number. "
+    "Repeat --bench to queue more; all run one after another. --session RUN finishes an "
+    "interrupted run. Pair with --stats-json or --stats-csv.")
+OPT_LOCK = Message("Refuse to start while another --lock run of the same agent is running. Works with --bench, --agent, or a bare run.")
 OPT_LOOP = Message(
     "Repeat fresh invocations: a count, minutes as 45M, hours as 3H, or bare until Ctrl-C. "
     "The deadline is checked between invocations; all other options carry through.")
@@ -1217,10 +1221,19 @@ OPT_LAST_PROMPT = Message("--last -p: run one prompt in the most recently used s
 LAST_PROMPT_WITH_PROMPT = Message("-lp already takes the prompt; drop -p")
 PIECE_NEEDS_FILE = Message("{option} needs a file after it")
 PIECES_MIXED = Message("number every -p and -f (-p1 TEXT, -f0 FILE), or none of them")
+OPT_ACP = Message("Serve Agent Client Protocol over stdio.")
+ACP_UNSUPPORTED = Message("--acp cannot be combined with {option}.")
+ACP_HELP_UNSUPPORTED = Message("Run help separately from --acp.")
 OPT_JSON = Message("Print the completed run or listing as one JSON object.")
 OPT_JSON_STREAM = Message("Stream JSON Lines while the run executes.")
+OPT_LIST_SESSIONS = Message("List saved sessions; requires --json.")
+OPT_LIST_AGENTS = Message(
+    "List the agents: what each is for, its kind, its layer and whether it works, with the reason when it does not. "
+    "FILTER is comma-separated terms: a kind, which is subagent, chat, benchmark, stage or none; healthy or "
+    "unhealthy; NS: for a namespace; or a glob over names.")
 JSON_FLAGS_EXCLUSIVE = Message("--json and --json-stream cannot be used together")
 JSON_UNSUPPORTED = Message("{mode} is not supported with {command}")
+LIST_REQUIRES_JSON = Message("{command} requires --json")
 SWARM_CLI = Message("Post on a swarm bus, list who is on it, ask whether it is quiet, see or post work, "
                     "or run a spec of agents in one process.")
 SWARM_SEND = Message("Post a message. A text of - or no text reads stdin.")
@@ -1231,88 +1244,72 @@ SWARM_QUIET = Message("Exit 0 when every agent on the bus is asleep with an empt
 SWARM_CELLS = Message("The work board: open and taken tasks first, done ones last.")
 SWARM_POST = Message("Put a task on the work board. A body of - reads stdin.")
 SWARM_RUN = Message("Run every agent in a JSON spec in this one process; events go to stdout.")
-MODELS_DESCRIPTION = Message(
+OPT_LIST_PROVIDERS = Message("List providers; requires --json.")
+OPT_LIST_LOGINS = Message("List saved logins; requires --json.")
+OPT_LIST_MODELS = Message(
     "List every logged-in provider's models, one provider/model per line, the exact --model value. "
-    "`js models names` lists the short names --model takes too, each with the model it means now "
-    "and the next two it would take.")
-MODELS_OPT_WORD = Message(
-    "Words narrow the list: each line kept contains every word, case-insensitive; ^word matches the "
+    "TERM words narrow it: each line kept contains every word, case-insensitive; ^word matches the "
     "line's start; * and ? glob. A provider name lists that provider's models. "
-    "'<1.00', '<=', '>', '>=' keep models by blended price: 3 x input + output, over 4, per million tokens.")
-MODELS_OPT_JSON = Message("Print one JSON object.")
+    "'<1.00', '<=', '>', '>=' keep models by blended price: 3 x input + output, over 4, per million tokens. "
+    "names alone lists the short names --model takes too, each with the model it means now and the next two.")
 MODELS_NAME = Message("{name}  {model}, then {next}", banner=False)
 MODELS_NAME_ONLY = Message("{name}  {model}", banner=False)
 MODELS_NAME_NOWHERE = Message("{name}  on no login's list", banner=False)
 OPT_REFRESH_MODEL_CATALOG = Message("Force-refresh js's local models.dev catalog now, and opencode-go's price list when you have an opencode-go login.")
+OPT_COMMIT = Message(
+    "Run the built-in commit agent against the target dir, the cwd by default. A missing repo is initialized.")
 OPT_COMPACT = Message("Compact an existing session id or path offline, append-only.")
-# `js bench`, `js commit` and `js acp`.
-BENCH_DESCRIPTION = Message(
-    "Run the NN-benchmark.md cases of benchmark agents, one after another: each starts from a clean context, "
-    "is saved as a chat of its own, and is measured (time to first token, tokens per second, time).", banner=False)
-BENCH_OPT_SELECTOR = Message(
-    "comma-separated AGENT[:PICK]: AGENT an agent or a glob such as 'benchmarks/*', PICK one case NN or a range NN..MM "
-    "by file number", banner=False)
-BENCH_OPT_SESSION = Message("finish the earlier run RUN: cases that finished ok are skipped", banner=False)
-COMMIT_DESCRIPTION = Message(
-    "Run the commit agent over a directory: it splits the uncommitted work into commits and never pushes. The work is "
-    "saved to a git ref first.", banner=False)
-COMMIT_OPT_DIR = Message("the directory, the current one by default; made a git repository when it is none", banner=False)
-COMMIT_OPT_PROMPT = Message("what the agent should know about the work; read from stdin with no TEXT or -", banner=False)
-COMMIT_OPT_SESSION = Message("continue the chat NAME of an earlier js commit", banner=False)
-ACP_DESCRIPTION = Message(
-    "Serve the Agent Client Protocol on stdin and stdout. An editor starts this and talks to it; the options here "
-    "hold for every chat it opens.", banner=False)
-# `js sessions`.
-SESSIONS_USAGE = Message("js sessions [WORD...] [--json]", banner=False)
-SESSIONS_DESCRIPTION = Message(
+# `js session`.
+SESSION_USAGE = Message("js session [WORD...] [--json]", banner=False)
+SESSION_DESCRIPTION = Message(
     "List the saved chats, the newest first. Words search every chat, best match first.\n"
     "\n"
     "commands:\n"
     "  search [WORD...]    open the picker, which continues the chat you choose\n"
     "  show NAME           one chat: its title, agent, model, directory and files\n"
     "  rename NAME TITLE   give a chat a title", banner=False)
-SESSIONS_EPILOG = Message(
+SESSION_EPILOG = Message(
     "examples:\n"
-    "  js sessions today\n"
-    "  js sessions agent:defaultagent 'dir:~/js/**' compaction\n"
-    "  js sessions rename repl-2026-10-04-19-47 framebuffer lag\n"
+    "  js session today\n"
+    "  js session agent:defaultagent 'dir:~/js/**' compaction\n"
+    "  js session rename repl-2026-10-04-19-47 framebuffer lag\n"
     "  js --session repl-2026-10-04-19-47", banner=False)
-SESSIONS_OPT_WORD = Message(
+SESSION_OPT_WORD = Message(
     "text in the chat, a \"phrase\", a day (today, yesterday, week, 2026-10, 2026-10-04), a number of turns ('>10'), "
     "agent:NAME, dir:PATH, model:NAME or mode:MODE", banner=False)
-SESSIONS_OPT_JSON = Message("print one JSON array; without words, every chat, subagent runs included", banner=False)
-SESSIONS_OPT_NAME = Message("the chat, as js --session takes it", banner=False)
-SESSIONS_SHOW_DESCRIPTION = Message("Print what one chat is: its title, agent, model, directory and files.", banner=False)
-SESSIONS_SHOW_OPT_JSON = Message("print it as one JSON object", banner=False)
-SESSIONS_RENAME_DESCRIPTION = Message("Give a chat a title. The name --session takes stays.", banner=False)
-SESSIONS_RENAME_EMPTY = Message("The title is empty.")
-SESSIONS_RENAME_OPT_TITLE = Message("the new title", banner=False)
-SESSIONS_SEARCH_DESCRIPTION = Message("Open the picker: search the chats, read one, continue it or branch it.", banner=False)
-SESSIONS_HEAD_LAST = Message("last", banner=False)
-SESSIONS_HEAD_TURNS = Message("turns", banner=False)
-SESSIONS_HEAD_AGENT = Message("agent", banner=False)
-SESSIONS_HEAD_DIR = Message("dir", banner=False)
-SESSIONS_HEAD_NAME = Message("name", banner=False)
-SESSIONS_HEAD_TITLE = Message("title", banner=False)
-SESSIONS_HEAD_MODEL = Message("model", banner=False)
-SESSIONS_HEAD_MODE = Message("mode", banner=False)
-SESSIONS_HEAD_FILE = Message("file", banner=False)
-SESSIONS_HEAD_TRANSCRIPT = Message("transcript", banner=False)
-SESSIONS_MORE = Message("{count} more. Words narrow the list; --json prints every chat.", banner=False)
-SESSIONS_LEFT_OUT = Message("Left out: {counts}. To see them: {commands}", banner=False)
-SESSIONS_NONE = Message("No saved chats to list.")
-SESSIONS_NONE_MATCH = Message("No chat matches {query!r}.")
-SESSIONS_OPEN_NOW = Message("Open in a running js.", banner=False)
-SESSIONS_ROTATED = Message("Rotated into the archive; continuing it brings it back.", banner=False)
+SESSION_OPT_JSON = Message("print one JSON array; without words, every chat, subagent runs included", banner=False)
+SESSION_OPT_NAME = Message("the chat, as js --session takes it", banner=False)
+SESSION_SHOW_DESCRIPTION = Message("Print what one chat is: its title, agent, model, directory and files.", banner=False)
+SESSION_SHOW_OPT_JSON = Message("print it as one JSON object", banner=False)
+SESSION_RENAME_DESCRIPTION = Message("Give a chat a title. The name --session takes stays.", banner=False)
+SESSION_RENAME_EMPTY = Message("The title is empty.")
+SESSION_RENAME_OPT_TITLE = Message("the new title", banner=False)
+SESSION_SEARCH_DESCRIPTION = Message("Open the picker: search the chats, read one, continue it or branch it.", banner=False)
+SESSION_HEAD_LAST = Message("last", banner=False)
+SESSION_HEAD_TURNS = Message("turns", banner=False)
+SESSION_HEAD_AGENT = Message("agent", banner=False)
+SESSION_HEAD_DIR = Message("dir", banner=False)
+SESSION_HEAD_NAME = Message("name", banner=False)
+SESSION_HEAD_TITLE = Message("title", banner=False)
+SESSION_HEAD_MODEL = Message("model", banner=False)
+SESSION_HEAD_MODE = Message("mode", banner=False)
+SESSION_HEAD_FILE = Message("file", banner=False)
+SESSION_HEAD_TRANSCRIPT = Message("transcript", banner=False)
+SESSION_MORE = Message("{count} more. Words narrow the list; --json prints every chat.", banner=False)
+SESSION_LEFT_OUT = Message("Left out: {counts}. To see them: {commands}", banner=False)
+SESSION_NONE = Message("No saved chats to list.")
+SESSION_NONE_MATCH = Message("No chat matches {query!r}.")
+SESSION_OPEN_NOW = Message("Open in a running js.", banner=False)
+SESSION_ROTATED = Message("Rotated into the archive; continuing it brings it back.", banner=False)
 
 # `js agents`.
-AGENTS_USAGE = Message("js agents [FILTER] [--json]", banner=False)
+AGENTS_COMMAND_USAGE = Message("js agents [FILTER] [--json]", banner=False)
 AGENTS_DESCRIPTION = Message(
     "List the agents: what each is for, its kind, the layer it comes from and whether it works.\n"
     "\n"
     "commands:\n"
     "  show NAME   one agent: its files, model, tools and problems\n"
-    "  new NAME    make an agent in the home", banner=False)
+    "  new NAME    make an agent in the home, as js init agent does", banner=False)
 AGENTS_EPILOG = Message(
     "examples:\n"
     "  js agents subagent,healthy\n"
@@ -1336,8 +1333,8 @@ AGENTS_SHOW_TOOLS = Message("tools", banner=False)
 AGENTS_SHOW_BENCHMARKS = Message("benchmarks", banner=False)
 AGENTS_NEW_DESCRIPTION = Message("Make a new agent NAME in the home's agents directory: an agent.yaml from the "
                                  "scaffold template and an empty 01-prompt.md.")
-AGENTS_NEW_EPILOG = Message("Examples: js agents new -t shell,kernel,toolbox -p \"You review diffs.\" "
-                            "reviewer; js agents new -j '{{\"agent\": \"reviewer\", \"tools\": [\"shell\", \"fetch:lazy\"], "
+AGENTS_NEW_EPILOG = Message("Examples: {command} -t shell,kernel,toolbox -p \"You review diffs.\" "
+                            "reviewer; {command} -j '{{\"agent\": \"reviewer\", \"tools\": [\"shell\", \"fetch:lazy\"], "
                             "\"model\": \"...\", \"reasoning\": \"high\", \"prompt\": \"...\"}}'.")
 AGENTS_NEW_OPT_NAME = Message("The agent's name; a/b makes agent b inside agent a. With -j it may come from the "
                               "object's agent key instead.")
@@ -1361,7 +1358,7 @@ AGENTS_NEW_JSON_NAME_DIFFERS = Message("NAME {name} and the -j agent {agent} dif
 AGENTS_NEW_JSON_PROMPT_NOT_TEXT = Message("the -j prompt must be a string")
 AGENTS_NEW_OPT_KIND = Message(
     "What the agent is written for, its agent.yaml kind: subagent, delegated to by another agent; "
-    "chat, talking with you; benchmark, run with js bench; or stage, one step of a pipeline.")
+    "chat, talking with you; benchmark, run with --bench; or stage, one step of a pipeline.")
 AGENTS_NEW_OPT_DESCRIPTION = Message("What the agent is for, in one line: its agent.yaml description.")
 AGENTS_NEW_EXISTS = Message("Agent {agent} already exists, nothing made: {path}")
 AGENTS_NEW_SHADOWS_STOCK = Message("Agent {agent} shadows the stock agent of that name.")
@@ -1370,7 +1367,8 @@ AGENTS_NEW_MADE = Message("Made agent {agent} at {path}")
 # `js init`.
 INIT_DESCRIPTION = Message("Make the current directory a js project: git init outside a repository, and a .js/ "
                            "with a settings.json, an empty jsrc, etc/agents/, etc/commands/, lib/skills/, bin/ and the links "
-                           "agents -> etc/agents and skills -> lib/skills. Never overwrites.")
+                           "agents -> etc/agents and skills -> lib/skills. Never overwrites. "
+                           "js init agent NAME makes a new agent in the home instead.")
 INIT_EPILOG = Message("In the js home, in the directory holding it as .js, or with --home naming it, js init "
                       "makes the home's directories, a settings.json and an empty jsrc instead; it never runs git there and "
                       "copies no stock files: the shipped defaults/ are read where they are, and a file put "
@@ -1405,6 +1403,7 @@ OPT_IM_A_PUSSY = Message(
     "stay as written instead of running. Inline code runs by default. Set INLINE_CODE off or "
     "JS_INLINE_CODE=0 to make that permanent. {{{{VAR}}}} env expansion and !{{env}}/!{{file}} are "
     "always on.")
+OPT_TARGET = Message("Target path for built-in commit mode.")
 OPT_NO_SHELL_HISTORY = Message(
     "Keep your recent shell commands out of the prompt for this run: envctx skips its recent_shell block. "
     "Set ENVCTX_HIST=0 in your environment to make that permanent.")
@@ -1443,6 +1442,8 @@ CAP_RAN_OUT_TOKENS = Message("--cap {cap} ran out at {spent} tokens: the run sto
 TURN_INTERRUPTED_KEPT = Message("Turn interrupted. Partial work kept.")
 TURN_ABORTED = Message("Turn cancelled before the model answered.")
 NO_ANSWER = Message("The model returned no answer.")
+# What a -p run begins with: its model as --model or -u takes it, and " · EFFORT".
+PROMPT_MODEL = Message("{model}{effort}")
 CONTINUE_HINT = Message("Continue: {command}")
 
 # One-shot: what a turn is doing, while nothing else shows it.
@@ -1450,15 +1451,15 @@ CONTINUE_HINT = Message("Continue: {command}")
 # --- Benchmarks --------------------------------------------------------------
 
 NO_BENCHMARKS = Message("Agent {agent!r} has no NN-benchmark.md files.")
-BENCH_SELECTOR_EMPTY = Message("bench {selector!r}: an item is empty; items are comma-separated AGENT[:PICK]")
-BENCH_PICK_INVALID = Message("bench {item!r}: PICK is NN or NN..MM, not {pick!r}")
-BENCH_PICK_DASH = Message("bench {item!r}: a range is written NN..MM, so {pick!r} is {range}")
-BENCH_PICK_BACKWARDS = Message("bench {item!r}: the range {pick} ends before it starts")
-BENCH_PICK_NONE = Message("bench {item!r}: {agent} has no benchmark in that pick; its numbers are {numbers}")
+BENCH_SELECTOR_EMPTY = Message("--bench {selector!r}: an item is empty; items are comma-separated AGENT[:PICK]")
+BENCH_PICK_INVALID = Message("--bench {item!r}: PICK is NN or NN..MM, not {pick!r}")
+BENCH_PICK_DASH = Message("--bench {item!r}: a range is written NN..MM, so {pick!r} is {range}")
+BENCH_PICK_BACKWARDS = Message("--bench {item!r}: the range {pick} ends before it starts")
+BENCH_PICK_NONE = Message("--bench {item!r}: {agent} has no benchmark in that pick; its numbers are {numbers}")
 BENCH_PICK_DUPLICATE = Message(
-    "bench {item!r}: {agent} has more than one benchmark numbered {number} ({files}), so a pick is ambiguous")
-BENCH_GLOB_NONE = Message("bench {item!r}: no agent matching {pattern} has benchmark files")
-BENCH_RUN_NOT_FOUND = Message("--session {session}: no bench run has that name")
+    "--bench {item!r}: {agent} has more than one benchmark numbered {number} ({files}), so a pick is ambiguous")
+BENCH_GLOB_NONE = Message("--bench {item!r}: no agent matching {pattern} has benchmark files")
+BENCH_RUN_NOT_FOUND = Message("--bench --session {session}: no bench run has that name")
 BENCH_SKIPPED = Message("bench {name}: finished in {session}, skipped")
 BENCH_CONTINUE = Message("bench {name}: continuing {session}")
 BENCH_RESUMED = Message("{name} (resumed)", banner=False)
@@ -1481,7 +1482,7 @@ SURVEY_EXITED = Message("commit_helper survey exited {code}")
 
 # --- Model listing, presets, binaries ---------------------------------------
 
-NO_LOGINS = Message("No providers logged in. Run js auth login <provider>.")
+NO_LOGINS = Message("No providers logged in. Run js --login <provider>.")
 MODEL_LIST_FAILED = Message("{provider}: models not listed: {error}")
 MODEL_NO_MATCH = Message("No model matches {term!r}.")
 MODEL_NO_MATCH_SKIPPED = Message("No model matches {term!r} (not searched: {skipped}).")
@@ -1505,10 +1506,17 @@ QUEUED = Message("Queued. {ahead} ahead.")
 BAD_URL_SPEC = Message("-u: {error}")
 BAD_BASE_URL = Message("JS_BASE_URL: {error}")
 JAIL_REFUSED = Message("{error}")
+JAIL_LEFT_OUT = Message("left out: {error}")
+LIST_EXCLUSIVE = Message(
+    "--list-sessions only lists: run it without -p, --session, --session-key, --agent, --commit, --compact, "
+    "--bench or --target.")
 LAST_WITH_SESSION = Message("--last and {option} are mutually exclusive.")
 NO_PREVIOUS_SESSION = Message("--last: agent {agent} has no session to resume yet. Run without --last to start one.")
 DEBUG_FLAGS_EXCLUSIVE = Message("--debug and --debug-file are mutually exclusive.")
 FILE_NEEDS_PROMPT_MODE = Message("-f/--file works only with a prompt or a pipe. Use @path in the REPL.")
+MODES_EXCLUSIVE = Message("--commit and --compact are mutually exclusive.")
+COMMIT_WITH_AGENT = Message("--commit always uses the built-in commit agent. Omit --agent.")
+BENCH_EXCLUSIVE = Message("--bench is its own mode. Name the agents as --bench SELECTOR, without --agent or a built-in mode.")
 STDIN_TWICE = Message("stdin cannot be both the prompt and an attachment.")
 STDIN_ATTACHMENT_NOT_PIPED = Message("-f - requires piped stdin bytes.")
 # Raised as exception text and shown through FAILED.
@@ -1541,7 +1549,7 @@ EMPTY_SESSION = Message("Empty session. Nothing to resume: {path}")
 # One line per subagent the chat's killed process left mid-turn (`task_records`).
 SUBAGENT_INTERRUPTED = Message("Interrupted subagent {handle} · {label} · {agent} · {folder}")
 SUBAGENT_INTERRUPTED_NO_CHAT = "no chat yet"
-SUBAGENTS_INTERRUPTED_HINT = Message("/jobs restart restarts them all, /jobs restart <handle> one; the agent was told too.")
+SUBAGENTS_INTERRUPTED_HINT = Message("/agents restart restarts them all, /agents restart <handle> one; the agent was told too.")
 PROMPT_CHANGED = Message("Agent prompt changed on disk. Session keeps the one it started with.")
 NO_SUCH_AGENT = Message(
     "No such agent: {agent}. Looked in project .js/etc/agents, {agents_dir}, and repo prompts. "
@@ -1648,7 +1656,9 @@ AUTH_DESCRIPTION = Message(
     "  login [NAME]   save a login, or open the login screen\n"
     "  logout NAME    remove a login and its cached models\n"
     "  list           the saved logins\n"
-    "  models NAME    edit a saved login's models", banner=False)
+    "  models NAME    edit a saved login's models\n"
+    "\n"
+    "js --login, --logout, --models-edit = js auth login, logout, models", banner=False)
 AUTH_EPILOG = Message(
     "examples:\n"
     "  js auth login deepseek --api-key-env DEEPSEEK_API_KEY\n"
@@ -1754,7 +1764,7 @@ AUTH_PICK_FIRST_CHAT = Message("the first chat model cached for {name}", banner=
 AUTH_PICK_FIRST = Message("the first model cached for {name}", banner=False)
 AUTH_DEFAULT_SAME = Message("Default model stays {model}.")
 AUTH_DEFAULT_KEPT = Message("Default model stays {model}, picked as {why}.")
-AUTH_DEFAULT_NONE = Message("model: none is set; give one with --default-model ID, or run js auth login")
+AUTH_DEFAULT_NONE = Message("model: none is set; give one with --default-model ID, or run js --login")
 AUTH_DEFAULT_NOT_SET = Message("Could not set the default model to {model}: {error}")
 AUTH_DEFAULT_OVERRIDDEN = Message("Here MODEL is still {model}: a project setting, a jsrc or JS_MODEL sets it "
                                   "over the home settings.")
@@ -1780,7 +1790,7 @@ LOGIN_TEST_FAILED = Message("Test call to {model} failed: {error}")
 LOGIN_TEST_ANSWER = Message("[assistant] {answer}")
 LOGIN_PLACEHOLDER_KEY = Message("No key given. Storing placeholder '{key}'; local endpoints ignore it.")
 # js auth login's screen: Providers, Keys, Roles and Settings.
-LOGIN_SCREEN_TITLE = Message("auth login", banner=False)
+LOGIN_SCREEN_TITLE = Message("login", banner=False)
 LOGIN_TAB_PROVIDERS = Message("Providers", banner=False)
 LOGIN_TAB_KEYS = Message("Keys", banner=False)
 LOGIN_TAB_ROLES = Message("Roles", banner=False)
@@ -2022,7 +2032,7 @@ LOGIN_FIELD_ROLE_NAME = Message("Role name", banner=False)
 LOGIN_ROLE_DEFAULT_HELP = Message("What the main chat runs on when you don't pass -m.", banner=False)
 LOGIN_ROLE_ABOUT_TINY = Message("Names your chats. Pick the smallest models.", banner=False)
 LOGIN_ROLE_ABOUT_SMOL = Message("Small jobs. tiny uses it when it's empty.", banner=False)
-LOGIN_ROLE_ABOUT_COMMIT = Message("js commit.", banner=False)
+LOGIN_ROLE_ABOUT_COMMIT = Message("js --commit.", banner=False)
 LOGIN_ROLE_ABOUT_VISION = Message("Looks at pictures when the main model can't.", banner=False)
 LOGIN_ROLE_ABOUT_FAST = Message("Quick answers.", banner=False)
 LOGIN_ROLE_ABOUT_SLOW = Message("The hardest thinking, when time and cost are no object.", banner=False)
@@ -2430,7 +2440,7 @@ EXTRA_NOT_KEY_VALUE = Message("--extra expects KEY=VALUE. Got {arg!r}")
 EXTRA_EMPTY_KEY = Message("--extra key is empty: {arg!r}")
 EXTRA_EMPTY_VALUE = Message("--extra value is empty: {arg!r}")
 EXTRA_BAD_VALUE = Message("--extra {key}: {error}")
-UNKNOWN_PROVIDER_ID = Message("unknown provider id: {provider!r}; nearest: {nearest}. Pick a known id or add a custom one with js auth login.")
+UNKNOWN_PROVIDER_ID = Message("unknown provider id: {provider!r}; nearest: {nearest}. Pick a known id or add a custom one with js --login.")
 
 # --- What a setting or /fset entry takes (js/setting_choices.py) --------------
 
@@ -2472,25 +2482,25 @@ CHOICE_JAIL_ROOT_SYSTEM = Message("only JAIL_SYSTEM_DIRS of the host's /", banne
 # --- Provider failures -------------------------------------------------------
 
 # Raised as exception text and shown through FAILED.
-NO_PROVIDER_SET = Message("No provider set: prefix the model with one, as provider/model, set PROVIDER, or run js auth login.")
+NO_PROVIDER_SET = Message("No provider set: prefix the model with one, as provider/model, set PROVIDER, or run js --login.")
 PROVIDER_NOT_LOGGED_IN = Message(
-    "Provider {provider!r} is not logged in. Run `js auth login {provider}`. `js models` lists what is runnable.")
+    "Provider {provider!r} is not logged in. Run `js --login {provider}`. `js --list-models` lists what is runnable.")
 MODEL_UNCONFIGURED = Message(
     "Model {model!r} has no provider and no login, and is no short name ({names}). Set PROVIDER or JS_PROVIDER, "
-    "run `js auth login`, or prefix a logged-in provider. `js models` lists what is runnable.")
+    "run `js --login`, or prefix a logged-in provider. `js --list-models` lists what is runnable.")
 PROVIDER_NEEDS_KEY = Message(
-    "Provider {provider!r} needs an API key. Run `js auth login {provider}` or `set API_KEY <value>`.")
+    "Provider {provider!r} needs an API key. Run `js --login {provider}` or `set API_KEY <value>`.")
 PROVIDER_NO_AUTH_METHOD = Message(
     "Provider {provider!r} needs an API key: the SDK found no way to authenticate. "
-    "Run `js auth login {provider}` or `set API_KEY <value>`.")
+    "Run `js --login {provider}` or `set API_KEY <value>`.")
 PROVIDER_UNKNOWN = Message(
-    "Unknown provider {provider!r}. Run `js auth login {provider}`. `js models` lists what is runnable.")
+    "Unknown provider {provider!r}. Run `js --login {provider}`. `js --list-models` lists what is runnable.")
 PROVIDER_AUTH_FAILED = Message(
     "Provider {provider!r} authentication failed: {detail}. "
-    "Run `js auth login {provider}` or `set API_KEY <value>`.")
+    "Run `js --login {provider}` or `set API_KEY <value>`.")
 PROVIDER_NOT_CONFIGURED = Message(
     "Provider {provider!r} is not configured: {detail}. "
-    "Run `js auth login {provider}` or `set API_KEY <value>`.")
+    "Run `js --login {provider}` or `set API_KEY <value>`.")
 
 # --- Tool policy table (/tools) ----------------------------------------------
 
@@ -2630,12 +2640,12 @@ SETTINGS_FILE_NEW_COMMENT = Message("Your js settings. Every setting, what it do
 
 # --- The model picker --------------------------------------------------------
 
-PICK_HELP = Message("tab panes • ↑↓ move • enter select • f fetch • js auth login adds providers • esc/q quit")
-PICK_NO_LOGINS = Message("No logged-in providers. Use js auth login.")
+PICK_HELP = Message("tab panes • ↑↓ move • enter select • f fetch • js --login adds providers • esc/q quit")
+PICK_NO_LOGINS = Message("No logged-in providers. Use js --login.")
 PICK_NO_MODELS = Message("No cached models. Press f to fetch.")
 PICK_NO_CACHED = Message("{provider}: no cached models. Press f to fetch.")
 PICK_PROVIDER_DETAIL = Message("{provider} [{source}]: {models}")
-PICK_NOT_LOGGED_IN = Message("{provider}: not logged in. Use js auth login first.")
+PICK_NOT_LOGGED_IN = Message("{provider}: not logged in. Use js --login first.")
 PICK_FETCH_FAILED = Message("Fetch failed: {error}")
 PICK_FETCHING = Message("Fetching…")
 PICK_PROVIDERS = Message("Providers")
@@ -2656,7 +2666,7 @@ SKILLS_OFF = Message("[ ]", banner=False)
 # The picker itself is the js-sessions binary (rust/sessions); these are what js says around it.
 SESSIONS_BINARY_MISSING = Message("The session picker is not built: {path} is missing. Build it with `just install` (or `just rust-build`) in {repo}.")
 SESSIONS_INDEXING = Message("Indexing {count} sessions for the picker…")
-SESSIONS_NEEDS_TERMINAL = Message("The session picker needs a terminal. js sessions lists the chats; --session NAME continues one.")
+SESSIONS_NEEDS_TERMINAL = Message("The session picker needs a terminal. Name a session: --session NAME.")
 SESSIONS_ALREADY_HERE = Message("Already in that session.")
 SESSIONS_SWITCHING = Message("Switching to session {name} in {dir}")
 SESSIONS_DIR_GONE = Message("The session's directory is gone: {dir} Resuming in: {cwd}")
@@ -2743,7 +2753,7 @@ DEMO_WINDOW_LIST = Message("/window list: the tree of who started whom", banner=
 DEMO_WINDOW_CLOSED = Message("/window closed", banner=False)
 DEMO_WINDOW_KEYS = Message("/window keys", banner=False)
 DEMO_WINDOW_HELP = Message("/window help, and /window help OP", banner=False)
-DEMO_AGENTS = Message("the agents pane, /jobs open: the subagent tree", banner=False)
+DEMO_AGENTS = Message("the agents pane, /agents: the subagent tree", banner=False)
 DEMO_AGENTS_HELP = Message("the agents pane with its keys, ?", banner=False)
 DEMO_PICKER_SKILLS = Message("the skill picker, /skill", banner=False)
 DEMO_PICKER_MODELS = Message("the model picker, /model", banner=False)
@@ -3106,7 +3116,7 @@ LOGIN_SHAPE_ANTHROPIC = "Anthropic-compatible endpoint"
 
 LOGIN_SHAPE_PROXY = "CLIProxyAPI / OpenAI-compatible proxy with optional headers"
 
-PROVIDER_ENDPOINT_PROVIDER_HAS_NO_BASE_URL_CONFIGURED_REFUSING = "provider {id!r} has no base URL configured; refusing to fall back to the {sdk!r} SDK default endpoint and credentials. Run `js auth login {id2}` or {hint}."
+PROVIDER_ENDPOINT_PROVIDER_HAS_NO_BASE_URL_CONFIGURED_REFUSING = "provider {id!r} has no base URL configured; refusing to fall back to the {sdk!r} SDK default endpoint and credentials. Run `js --login {id2}` or {hint}."
 
 PROVIDER_ENDPOINT_ENV_HINT = Message("set {value}", banner=False)
 
@@ -3200,9 +3210,9 @@ CATALOG_MODEL_UNROUTED = "model {model}: {error}"
 
 CATALOG_MODEL_NO_PROVIDER = "model {model} names no provider and none is configured"
 
-CATALOG_MODEL_UNLISTED = "model {model} goes to {provider}, which does not list {model_id}; `js models {provider}` lists what it serves"
+CATALOG_MODEL_UNLISTED = "model {model} goes to {provider}, which does not list {model_id}; `js --list-models {provider}` lists what it serves"
 
-CATALOG_MODEL_UNCHECKED = "model {model} not checked: no model list of {provider} is cached; `js models {provider}` fetches it"
+CATALOG_MODEL_UNCHECKED = "model {model} not checked: no model list of {provider} is cached; `js --list-models {provider}` fetches it"
 
 ROLE_EMPTY_ANSWER = "it answered nothing"
 
@@ -3211,11 +3221,13 @@ ROLE_ENTRY_FAILED = "failed ({error})"
 ROLE_ENTRY_NO_LOGIN = "has no login"
 
 # After a provider's refusal of a model named by one word.
-MODEL_NO_SHORT_NAME = "{model!r} is no short name of js either: {names}. `js models` prints every model."
+MODEL_NO_SHORT_NAME = "{model!r} is no short name of js either: {names}. `js --list-models` prints every model."
 
-ROLE_ENTRY_UNREAD = "is on no list js could read ({unread})"
+ROLE_ENTRY_UNREAD = "is on no list js read ({unread})"
 
-LIST_NOT_READ = "is not read yet, `js models` reads it"
+LOGIN_BILLED = "bills by the token: write `{name}/…` to go there"
+
+LIST_NOT_READ = "is not read yet, `js --list-models` reads it"
 
 LIST_TOO_SLOW = "gave no answer in {seconds:g} s"
 
@@ -3227,7 +3239,7 @@ ROLE_FAILED = "{model} failed"
 
 ROLE_MORE_FAILED = "{model} and {more} more failed"
 
-ROLE_RUNS_NOWHERE = "MODEL_ROLES {role}: nothing here runs {entry}; `js models` lists what your logins serve"
+ROLE_RUNS_NOWHERE = "MODEL_ROLES {role}: nothing here runs {entry}; `js --list-models` lists what your logins serve"
 
 CATALOG_TOOL_UNMATCHED = "tool entry {entry} matches no tool"
 
@@ -3323,6 +3335,10 @@ EVENT_HOOK_UNKNOWN_EVENT = "unknown event {event}; the events are {known}"
 EVENT_HOOK_ON_NEEDS_A_HANDLER = "on needs a handler"
 
 AGENT_LOCK_ANOTHER_LOCK_RUN_OF_AGENT_IS_RUNNING = "another --lock run of agent {agent_id!r} is running ({path})"
+
+JAIL_LINK_OUTSIDE = "{path} links to {target}, outside the jail; JAIL_BIND lets it in"
+
+JAIL_LINK_HIDDEN = "{path} links to {target}, hidden in the jail (JAIL_HIDE)"
 
 JAIL_SETTING_EMPTY_BIND = "empty bind: {spec!r}"
 

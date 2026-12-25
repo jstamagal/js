@@ -651,7 +651,7 @@ def test_timed_wait_lends_slot_and_zero_timeout_keeps_it(main, repl_loop, monkey
 
 
 def test_usage_poll_during_finalization(main, monkeypatch, tmp_path):
-    # /jobs reads it on a command's thread while the loop ends the run.
+    # /agents list reads it on a command's thread while the loop ends the run.
     job = task_jobs.TaskJob("t1", "worker", 1, 0, tmp_path / "result")
     worker = task_jobs.Worker(job, 1, "one")
     worker._usage_live = task_jobs.Usage(calls=1, input_tokens=10)

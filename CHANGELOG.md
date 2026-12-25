@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- **A closed terminal or a kill loses no message and no answer.** When the terminal closed, or js got SIGTERM, `/quit` or `^D` before the model had begun its answer, your message, or a finished subagent's result, was taken out of the chat; it stays now. What the model had said so far is saved before the `on turn_end` commands run: with one that took over 10 seconds, a killed `js -p` lost it.
+
+- **A picker or an editor that is open ends with js.** With one open SIGTERM took 10 seconds and js was then killed, and so did a closed terminal with the session picker open; under `nohup` js and the picker stayed behind for good.
+
+- **A terminal of 3 columns no longer shows an error in place of the completion menu.**
+
+- **`jswarm` ends as on ^C when its terminal closes or it gets SIGTERM**: every chat saved, exit 130. The commands its agents were running went on after a closed terminal. `nohup jswarm` runs on.
+
+- **An MCP server that will not stop ends with `js -p`** also when ^C comes twice; it was left running.
+
+- **js runs with stdin, stdout or stderr closed.** `js -p hi <&-` ended in a traceback.
+
+- **A stuck js that is killed gives the terminal back whole.** The shell after it showed nothing of what you typed.
+
 - **A command in the jail cannot reach out of it through the next one.** Under `js -C`, a command could change the folder js keeps for the jail so that the command after it could read and write anywhere you can. Update js wherever you use `-C`.
 
 - **js takes far less of the processor.** Measured in instructions, the REPL costs 70% less, building a prompt 60% less, subagents 52%, tools 47% and shell commands 39%. A js at rest takes a third of what it did, and in a very long chat the first message goes out after 0.2 seconds instead of 2.
@@ -50,18 +64,29 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **JS Mark has a baseline for each CPU, and `just jsmark` runs on the freer of your machines.** 100 is js at 0d9fbf24 on the CPU the run is on. A run says how much of the machine other programs took and is marked noisy over 10%; a run of every mark adds its line to `bench/jsmark/scores.md`. The other machines go in `~/.config/jsmark/machines.toml`. `--record-reference` is now `--record-baseline`, and `--save-baseline` and `--baseline` are `--save` and `--compare`. `--counts FILE` writes the instructions each case took, which other programs hardly change, and `bench/jsmark/counts.py A B` compares two such files.
 
-- **`/agent NAME` changes the agent in the middle of a chat.** The conversation goes on in its window with NAME's system prompt, tools, settings and subagents, in window 1 and in a subagent's window. It used to start a new one and move the old one to another slot. A model you chose with `-m` or `/model` stays; otherwise an agent with a model of its own brings it. An agent with benchmark files still gets a window of its own.
+- **`/agent NAME` changes the agent in the middle of a chat.** The conversation goes on in its window with NAME's system prompt and tools, in window 1 and in a subagent's window. It used to start a new one and move the old one to another slot; for a new chat, type `/new` first. The chat keeps the model and effort it has, until you name others. A chat with nothing in it yet takes NAME's own. `js --agent NAME --session CHAT` and the agent picker of an editor do the same. An agent with benchmark files still gets a window of its own.
 
-- **A saved chat knows its agent.** `js --session NAME` opens it with the agent it had last, not with the default one. `js --agent OTHER --session NAME` hands it to OTHER for good, with OTHER's system prompt; it sent the old agent's prompt with the new one's tools. `js --agent NAME --last` opens the last chat that is NAME's now. A chat whose agent is gone opens on the default agent, and a line names the missing one.
+- **A saved chat knows its agent.** `js --session NAME` opens it with the agent it had last, not with the default one. `js --agent OTHER --session NAME` hands it to OTHER for good, with OTHER's system prompt, on the model and effort the chat has; it sent the old agent's prompt with the new one's tools. `js --agent NAME --last` opens the last chat that is NAME's now. A chat whose agent is gone opens on the default agent, and a line names the missing one.
 
 - **`/save` writes an `OUTPUT_TOKENS_MAX` you set to the agent's own `max_tokens`.** It took your number for the agent's and left it out.
 
-- **`js NAME` in a shell and `/NAME` in the REPL are one command**, with the same words, help and work: `/bench`, `/commit`, `/expand`, `/models` run beside the chat, on its model, key, effort, settings and jail as they are at that moment. Flags that were commands are commands: `js auth login`, `logout` and `list`, `js providers`, `js agents` (`show`, `new`), `js sessions` (`show`, `rename`, `search`), `js bench`, `js commit`, `js acp`. `--login`, `--logout`, `--models-edit`, `--list-logins`, `--list-providers`, `--list-agents`, `--list-sessions`, `--bench`, `--commit`, `--acp` and `js init agent` are gone; `/agents` is `/jobs`, `/session` is `/sessions search`.
-- **A command typed in the REPL ends with the REPL**, also when the window is closed or js is killed, and a key that the chat has for one address does not go to another that its line names. A key, URL or provider set while `/model NAME` still reads a model list no longer drops the name.
+- **`just install` compiles js's Rust programs once per source and downloads only what is missing.** After a pull that changed only Python it takes about two seconds, without network or compiler, and it says in plain English what happened and what to type.
 
-- **A short name is enough for a model: `js -m opus`, `-m sol`, `-m "glm flash"`.** It runs the newest model of that name your logins have, wherever a model's name goes: `/model opus`, `JS_MODEL`, `MODEL`, an agent.yaml, the task tool, inside `MODEL_ROLES`. `js models names` shows what each means now and what comes next; `"MODEL_ROLES": {"opus": "cpa/claude-opus-5-5"}` pins one. A chat stays on the model it found until you ask for the name again. With no such model js says so and stops, never on your default model instead.
+- **js never goes to a maker's own paid API by itself**, not for a short name like `sonnet` in a role, `MODEL`, an agent.yaml or the task tool, and not when your other logins cannot be reached: only for a name that says so (`anthropic/…`), one you type for this run (`-m`, `/model`), a chat that is on it already, or when it is your only login.
 
-- **`js models [WORD...]` lists the models**, with the same words and `--json`. `--list-models` is gone.
+- **A model name goes out as typed to a server you named** with `-u`, `BASE_URL` or `PROVIDER`: with `"BASE_URL": "http://box:8080/v1"`, `js -m qwen` asks for `qwen`.
+
+- **`js -C DIR` starts when `AGENTS.md`, an agent or `.env` is a link out of DIR.** One line says what was left out and that `JAIL_BIND` lets it in.
+
+- **`js -C DIR`: a large download that is saved uses several connections again** and goes on where it stopped.
+
+- **`js -p` begins with the model it runs on and its effort.** The `js_session` line shows only to programs. Every Continue and Resume line names the model or its role, except for a benchmark run over several agents.
+
+- **`js agents` lists the agents, `js agents show NAME` shows one, `js agents new NAME` makes one, as `js init agent NAME` does. `js session` lists the saved chats, with `search`, `show` and `rename`.**
+
+- **A benchmark suite in a window ends with the REPL**, also when the window is closed or js is killed. A key, URL or provider set while `/model NAME` still reads a model list no longer drops the name.
+
+- **A short name is enough for a model: `js -m opus`, `-m sol`, `-m "glm flash"`.** It runs the newest model of that name your logins have, wherever a model's name goes: `/model opus`, `JS_MODEL`, `MODEL`, an agent.yaml, the task tool, inside `MODEL_ROLES`. `js --list-models names` shows what each means now and what comes next; `"MODEL_ROLES": {"opus": "cpa/claude-opus-5-5"}` pins one. A chat stays on the model it found until you ask for the name again. With no such model js says so and stops, never on your default model instead.
 
 - **js ships no model: you name yours, by role.** A role is a main model, fallbacks in order, as many as you like, and an effort: `"tiny": {"model": "cpa/gpt-6-luna", "fallback": ["claude-haiku >= 5.5"], "effort": "low"}` in `MODEL_ROLES`, or `"tiny": "cpa/gpt-6-luna"`. Its name works wherever a model's does: `js -m tiny -p "say hi"`, `/model tiny`, `JS_MODEL`, `model:` in an agent.yaml, the task tool. `MODEL` is now the role `default`; a plain model there still works, without fallbacks. With nothing set a prompt says `model: none is set; run js --login`, and chats get no title. `js --login` shows each role's main model and fallbacks: Enter sets the first, `f` opens the rest, and the first login you save offers to fill `default`.
 

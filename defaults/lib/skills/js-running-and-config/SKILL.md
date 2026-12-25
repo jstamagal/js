@@ -51,7 +51,7 @@ in `references/`; the map of source files is at the end.
 
 | You want | Invocation | Notes |
 |---|---|---|
-| One answer, from a script | `js -q -p "task" </dev/null` | stdout = the answer only; stderr = header, tool lines, `Continue:`. |
+| One answer, from a script | `js -q -p "task" </dev/null` | stdout = the answer only; stderr = `js_session`, the model, tool lines. |
 | Prompt from stdin | `js -p - < prompt.md` / `cmd \| js` | `cmd \| js -p "TEXT"` sends `TEXT\n\nSTDIN`. |
 | Files as the prompt | `js -f a.py -f shot.png -p "review"` | `-f` alone is a run too. |
 | Machine-readable | `--json` (one object) / `--json-stream` (JSON Lines) | `--json` drops the error text; the stream has an `error` event. |
@@ -59,9 +59,9 @@ in `references/`; the map of source files is at the end.
 | Throwaway | `js -n -p "…"` | No chat saved (logs still written). |
 | Confined to a directory | `js -C DIR -p "…"` | Tools under bubblewrap; see below. |
 | Interactive | `js` | REPL; `/help`. |
-| Editor/IDE client | `js acp` | ACP over stdio, each prompt a fresh worker. |
-| Commit work | `js commit [DIR] [-p context]` | Built-in commit agent; never pushes. |
-| Benchmark agents | `js bench AGENT[:NN..MM]... --stats-json out.json` | Runs their `NN-benchmark.md`; globs like `benchmarks/*`; `--session RUN` finishes a stopped run. |
+| Editor/IDE client | `js --acp` | ACP over stdio, each prompt a fresh worker. |
+| Commit work | `js --commit [DIR] [-p context]` | Built-in commit agent; never pushes. |
+| Benchmark agents | `js --bench AGENT[:NN..MM]... --stats-json out.json` | Runs their `NN-benchmark.md`; globs like `benchmarks/*`; `--session RUN` finishes a stopped run. |
 | Media | `js generate --t2i -p "…" -o x.png` | Own parser: `js generate --help`. |
 | Check config | `js --verify [AGENT] [--json]` | Read-only. |
 
@@ -148,7 +148,7 @@ the older `JS_CONTEXT_WINDOW` is still read), and per model
 
 `js --session NAME` (create or resume) · `js --last` / `js -lp "…"` (this
 agent's latest) · bare `js --session` (picker, needs a TTY, re-applies `-C`)
-· `js sessions [WORD...] [--json]` · `--session-key KEY` (stable
+· `js --list-sessions --json` · `--session-key KEY` (stable
 `derived-<hash>` per agent+cwd+key). A typo in NAME starts an empty chat.
 
 ## Settings in one screen
@@ -207,8 +207,9 @@ references/jail-and-home.md.
    hangs. Use `</dev/null`.
 5. Expecting a REPL from a non-TTY: you get headless and `Prompt is empty.`
 6. `--json` and looking for the error text: it is on stderr only.
-7. No listing takes `--json-stream`.
-8. A command written as a flag (`js --init`, `js --rotate`) does not exist: `js init`, `js rotate`.
+7. `--list-sessions`, `--list-providers`, `--list-logins` without `--json`
+   (refused). No listing takes `--json-stream`.
+8. `js acp`, `js --init`, `js --rotate`: these do not exist. Use `js --acp`, `js init`, `js rotate`.
 9. A command after an option: `js -q rotate`. The command must be the first
    word (only `--home` may precede it).
 10. `js -a AGENT -p …` on an agent with `NN-benchmark.md` files benches it
@@ -258,7 +259,7 @@ references/jail-and-home.md.
 | `js/cli.py` | `main`: home, startup, commands, login words, refusals, `_setup` (`-u`, `.env`, jail), mode dispatch (`_run_args`), `_run_headless`. |
 | `js/command_line.py` | The argparse parser (every option, groups, help) and argv re-writing helpers. |
 | `js/cli_options.py` | `RunOptions`: the prompt-shaping switches (`--chat`, `--you-are`, `--tools` …) and what each turns off. |
-| `js/commands.py` | The one table of commands, `js NAME` and `/NAME` → `agents_cli`, `auth_cli`, `generate_cli`, `init_cli`, `rotate_cli`, ... |
+| `js/commands.py` | The `js <command>` table → `generate_cli`, `init_cli`, `rotate_cli`, `cleanup_cli`, `schedule_cli`. |
 | `js/home_cli.py` | `--home` extraction. |
 | `js/prompt_run.py` | The `-p` run: prompt assembly, the turns, the answer, the Continue line. |
 | `js/headless.py` | `--json` / `--json-stream` event writer and final object. |
@@ -266,8 +267,8 @@ references/jail-and-home.md.
 | `js/loop_controller.py`, `js/agent_lock.py` | `--loop`, `--lock`. |
 | `js/acp_agent.py`, `js/acp_turn.py` | ACP server; per-prompt worker. |
 | `js/repl.py`, `js/repl_*_commands.py`, `js/repl_commands.py` | REPL loop; the slash command table. |
-| `js/run_opening.py` | A session opened for `-p`, the REPL, `--compact` and `js bench`: settled run, history, notices. |
-| `js/run_assembly.py` | Config + agent + model → a settled run (shared by `-p`, REPL, `js bench`, swarm). |
+| `js/run_opening.py` | A session opened for `-p`, the REPL, `--compact` and `--bench`: settled run, history, notices. |
+| `js/run_assembly.py` | Config + agent + model → a settled run (shared by `-p`, REPL, `--bench`, swarm). |
 | `js/settings.py` | `REGISTRY`, env names, `defaults/settings.json` loading and layout (tab, section, doc), `knob`/`live_value`. |
 | `js/turn_settings.py` | `TurnSetting` rows → `Config` / `ToolContext` fields, subagent inheritance. |
 | `js/setting_layers.py` | Layer collection: settings files, jsrc files, env, `--extra`; `set -KEY` baselines. |

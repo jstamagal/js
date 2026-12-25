@@ -323,9 +323,9 @@ def _outside(kind: str, root: Path, outside: Path) -> str:
         return str(prompt_commands.discover(root).get("c"))
     if kind == "agent":
         link(".js/etc/agents/a", "a")
-        return persona.load_agent_prompt_spec("a", (layer / "etc" / "agents",)).system
+        return persona.load_agent_prompt_spec("a", (outside / "home", layer / "etc" / "agents")).system
     if kind == "AGENTS.md":
-        return persona.system_file_text(link("AGENTS.md", "f.txt"))
+        return persona.load_agent_prompt_spec("a", (outside / "home",), agents_files=[link("AGENTS.md", "f.txt")]).system
     if kind == "attachment":
         return attach.build_user_message("", [str(link("at.txt", "f.txt"))], make_cfg(root, "a", root))["content"]
     if kind == "image":
@@ -342,7 +342,7 @@ def _outside(kind: str, root: Path, outside: Path) -> str:
         return str(generate_writer.attachments(a, vision=True))
     if kind == ".env":
         link(".env", ".env")
-        dotenv.load(root, {}, jailed=True)
+        dotenv.load_jailed(root)
         return str(paranoid.tool_environment(ToolContext(cwd=root), ()))
     assert kind == "saved tool"
     link(".js/bin/t.py", "t.py")
@@ -357,7 +357,7 @@ def _outside(kind: str, root: Path, outside: Path) -> str:
 def test_a_link_out_of_dir_is_not_read_to_the_model(jailed, tmp_path, kind):
     outside = tmp_path / "outside"
     for name, text in {"f.txt": SECRET, "plan.json": f'"{SECRET}"', ".env": f"KEY={SECRET}", "s/SKILL.md": f"---\nname: s\ndescription: d\n---\n{SECRET}",
-                       "a/01-prompt.md": SECRET, "t.py": f"def t():\n    return '{SECRET}'\n"}.items():
+                       "a/01-prompt.md": SECRET, "home/a/01-prompt.md": "the agent", "t.py": f"def t():\n    return '{SECRET}'\n"}.items():
         (outside / name).parent.mkdir(parents=True, exist_ok=True)
         (outside / name).write_text(text)
 
@@ -367,6 +367,8 @@ def test_a_link_out_of_dir_is_not_read_to_the_model(jailed, tmp_path, kind):
         found = str(refused)
 
     assert SECRET not in found
+    # A run goes on without the link, an agent as the layer below has it.
+    assert kind not in ("agent", "AGENTS.md") or found == "the agent\n"
     assert SECRET in (outside / "t.py").read_text()
 
 

@@ -131,8 +131,8 @@ tools=None, expand_prompt=True) -> SettledRun`, step by step:
 
 1. `load_spec(cfg)` loads the agent prompt spec, unexpanded.
 2. For a fresh session, `persona.agent_ask` is agent.yaml's `model:`. A resumed
-   session stays on its stamped model unless the run names one, or another agent
-   takes it over (`Resume.left`) and brings its own.
+   session stays on its stamped model unless the run names one, also when another
+   agent takes it over (`Resume.left`); one with no messages counts as fresh then.
 3. `start_route(cfg, spec, resumed)` adds the agent's, the stamp's and the run's
    own ask to `cfg.asks`; `routing.resolve` → `config.apply_route`.
 4. `for_model(spec, cfg)` reloads the spec when the routed model matches
@@ -154,7 +154,7 @@ model did not route: `cause` is the exception, `shown` what the owner is told.
 from the home, project chain and env.
 
 `run_opening.open_run(session, sources, mode, save=...)` is how `-p`, the REPL,
-`--compact` and `js bench` do all of this for a session: config, `resume`,
+`--compact` and `js --bench` do all of this for a session: config, `resume`,
 `settle_for(mode, ...)`, holding the chat, its history, the recorded system
 prompt. It returns `notices` for the owner and `reminders` for the next user
 message, and prints nothing.
@@ -258,7 +258,7 @@ From sync code, use `owning_loop.run_owning_loop(coro)` (as
   run started by hand, `--json` / `--json-stream` report `ok`, because
   `after_run` has already mapped HALT to 0. A run a loop controller started
   reports `ok: false` with `exit_code` 75/76 (`headless.json_run`). The REPL,
-  subagents, swarm and `js bench` call `initialize` too and simply continue
+  subagents, swarm and `js --bench` call `initialize` too and simply continue
   after it returns.
 - Then `cli._main` → `loop_controller.after_run(code, argv, ...)`. For a run
   started by hand, 76 → exit 0, and 75 → re-run the same command line as fresh

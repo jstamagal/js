@@ -1,6 +1,6 @@
 """How every mode opens a run: `open_run` reads the config, settles the run
 on what its session last ran on, holds the session's chat, and reads its
-history. `-p`, the REPL, `--compact` and `js bench` call it, and show the
+history. `-p`, the REPL, `--compact` and `js --bench` call it, and show the
 notices it returns their own way."""
 
 from __future__ import annotations
@@ -156,7 +156,8 @@ def _handover(settled: run_assembly.SettledRun) -> list[dict]:
         return []
     cfg, spec = settled.config, settled.prompt_spec
     stamp = M.config_stamp(login_defaults.for_turn(replace(
-        login_defaults.with_agent(cfg, spec), layer_resume=settled.resume.layer)))
+        login_defaults.with_agent(cfg, spec, reasoning=settled.resume.stamp is None),
+        layer_resume=settled.resume.layer)))
     if settled.effort:
         stamp["reasoning"] = settled.effort
     return M.agent_marks(session_catalog.agent_of(cfg), stamp, settled.system, spec.source)
