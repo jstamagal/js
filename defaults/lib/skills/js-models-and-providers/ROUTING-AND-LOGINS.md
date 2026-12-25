@@ -22,12 +22,12 @@ How one ask moves the route:
 
 1. **A provider** (`PROVIDER`): another provider than the current one leaves the URL, key and headers behind.
 2. **A URL** (`BASE_URL`): another URL than the current one leaves the key and headers behind.
-3. **A key** (`API_KEY`) is for one address: the provider and URL its own ask names, else the ones in use, and goes to no other. An ask with only a model and a key gives it to the server that model leads to, and so does `-m` with a key alone in `--extra` (`routing.flag_key_for`). One for a model whose provider has no login is that provider's. Asked for before any address, it is for the first one. Back at an address, its key counts again; a typed one is forgotten when the chat leaves (`repl_state.ask_route`).
+3. **A key** (`API_KEY`). While nothing sets a PROVIDER or BASE_URL (`routing.sets_server`) it is the general key: it goes to whichever provider a model id names, in place of that login's key, but for a request beside the chat's own (a role's, a compaction summary's: `Ask.beside`). Once something sets one, a key is for one address and goes to no other: a settings layer's for the PROVIDER or BASE_URL set there or below, else for the server its model leads to, and a typed one for the server in use. Back at an address, its key counts again; a typed one is forgotten when the chat leaves (`repl_state.ask_route`).
 4. **A model id.** `providers.parse_model_prefix` splits on the first `/`.
    - The first segment must match `[A-Za-z0-9_.-]+`, else `ValueError: Invalid provider name`.
    - It splits only if the segment names a provider js knows, and the rest is non-empty: builtins (`_BUILTINS` in `providers.py`, aliases, any case), then models.dev providers the `ai` SDK supports (`_catalog_providers`), then a saved login.
    - The prefix of the provider in use is dropped.
-   - Another prefix moves the route there when it has a saved login, when a key was asked for it, or when no PROVIDER is set and its own env key may route it (`env_key_routes_prefix`: only `openrouter`).
+   - Another prefix moves the route there when it has a saved login, when there is a general key or one asked for it, or when no PROVIDER is set and its own env key may route it (`env_key_routes_prefix`: only `openrouter`).
    - Otherwise, under a PROVIDER, the **whole** string goes there as the model id (`anthropic/claude-x` on a gateway like `omp`). `/model` and `/set MODEL` also send it whole to a bare BASE_URL (`Ask.here`). A model role, agent.yaml in the catalog check and `js generate` never do (`Ask.strict`).
    - A role's name (`model_roles.is_role`) goes through the role's entries, each read as a model id, and stops at the first that leads somewhere and has not failed in this run. `ModelRoute.pick` says which, and what it passed over.
    - A short name (`model_roles.short_name`: `opus`, `glm flash`) that is no role takes the newest model of that name among the logins' lists (`model_roles.short_models`). Only saved logins count, and the provider in use. With PROVIDER, BASE_URL or `-u` set (`routing._server_named`) it goes to that server as typed. `resolve(..., fetch=True)` asks for a list never read, 5 s at most; without `fetch` the route has `unread`. The ask keeps what it found (`Ask.found`), a family's model too, so a chat stays on it until the name is asked for again, its login is gone, or another PROVIDER or BASE_URL is set; where the default model leads does not count. `ModelRoute.short` keeps the name. With no such model the route is refused; it never falls back on `default`.
@@ -324,10 +324,11 @@ layers: above jsrc, below agent.yaml, env and flags.
 
 **Precedence.** `os.environ.setdefault`, so the real environment always wins.
 Each file is a settings layer of its own under the environment
-(`setting_layers.FROM_DOTENV`): a `JS_API_KEY` in it is for the server that the
-file, or the settings below it, name, also when a nearer file or the
-environment names another. Then it is not put into the environment, so that no
-js a program starts elsewhere sends it there (`setting_layers.hand_on_key`).
+(`setting_layers.FROM_DOTENV`): where a PROVIDER or BASE_URL is set, a
+`JS_API_KEY` in it is for the server that the file, or the settings below it,
+name, also when a nearer file or the environment names another. Then it is not
+put into the environment, so that no js a program starts elsewhere sends it
+there (`setting_layers.hand_on_key`).
 
 **What it accepts.** Any `NAME=value`; there is no allow-list.
 - `export ` prefix allowed. Double quotes take JSON escapes; single quotes are literal. An unquoted value ends at ` #`.

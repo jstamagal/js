@@ -113,8 +113,8 @@ def environment() -> Mapping[str, str]:
 def hand_on_key(files: list[Path]) -> None:
     """Put the key `environment` has from a `.env` into `os.environ`, for the
     programs js starts. A js among them that finds no `.env` takes it for the
-    server the variables name: where that is another one than the key is for
-    here, with the settings ``files``, it stays out."""
+    server the variables name: where PROVIDER or BASE_URL is set and that is
+    another one than the key is for here, with the settings ``files``, it stays out."""
     env = environment()
     if env is os.environ:
         return
@@ -127,11 +127,16 @@ def hand_on_key(files: list[Path]) -> None:
 
 
 def _key_server(files: list[Path], env: Mapping[str, str], dotenvs: list[dict[str, str]]) -> Any:
-    """The address the key in ``env`` is for (`routing.Ask.key_at`)."""
+    """The address the key in ``env`` is for (`routing.Ask.key_at`), "" with no
+    server set: a key goes with any model then."""
+    from . import routing
+
     asks: list[routing.Ask] = []
     env = {name: env[name] for name in (KEY_VARIABLE, *_SERVER_VARIABLES) if name in env}
     with aside():
         apply_env_overrides(collect_files(files, asks=asks), env, asks, dotenvs)
+    if not any(map(routing.sets_server, asks)):
+        return ""
     return next((ask.key_at for ask in reversed(asks) if ask.api_key), None)
 
 
