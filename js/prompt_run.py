@@ -107,8 +107,9 @@ class PromptInputs:
     stdin_attachment: bytes | None = None
     stats_json: str | None = None
     stats_csv: str | None = None
-    # A plain `js -p`: under --debug it ends with the session summary's lines. A
-    # side mode that runs its turn through here (`js --commit`) leaves it False.
+    # A plain `js -p`: it begins with its model, and under --debug ends with the
+    # session summary's lines. A side mode that runs its turn through here
+    # (`js --commit`) leaves it False.
     plain: bool = False
     caller_key: str | None = None
     events: headless.JsonEvents | None = None
@@ -155,12 +156,17 @@ def _prompt_run(inputs: PromptInputs, at_exit: contextlib.ExitStack) -> int:
         msgs.warn(msgs.CHAT_OPEN_ELSEWHERE, pid=held.pid, path=session_store.chat_of(held.held))
         session_catalog.close_read_only(opened.config.session_file)
         return 2
-    if inputs.save and inputs.session is None and os.environ.get("JS_SESSION") is None:
+    if (inputs.save and inputs.session is None and os.environ.get("JS_SESSION") is None
+            and not sys.stderr.isatty()):
         session_catalog.announce_generated_session(opened.config)
+    run = _Run(inputs, opened)
+    if inputs.plain and inputs.client is None and not display_mod.debugging(run.cfg.settings):
+        # Under --debug the run line says it.
+        msgs.warn(msgs.PROMPT_MODEL, model=run_assembly.model_words(run.cfg, inputs.sources.explicit_endpoint)[-1],
+                  effort=f" · {run.effort}" if run.effort else "")
     for notice in opened.notices:
         if notice.message not in _REPL_NOTICES:
             output.notice(notice.message, **notice.fields)
-    run = _Run(inputs, opened)
     # A read-only run is in no chat it could be resumed from.
     if opened.saved and inputs.show_continue:
         at_exit.callback(run.say_continue)

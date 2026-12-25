@@ -527,10 +527,10 @@ def test_sessions_rename_titles_only_the_chat_it_names(monkeypatch, tmp_path, ca
     _repl(monkeypatch, ["--session", "kept"], ["hello"], [])
     before = _all_sessions()
 
-    assert cli.main(["sessions", "rename", "kept", "fbcon", "lag"]) == 0
-    assert cli.main(["sessions", "rename", "missing", "fbcon"]) == 1
+    assert cli.main(["session", "rename", "kept", "fbcon", "lag"]) == 0
+    assert cli.main(["session", "rename", "missing", "fbcon"]) == 1
     with pytest.raises(SystemExit):
-        cli.main(["sessions", "rename", "kept", " "])
+        cli.main(["session", "rename", "kept", " "])
 
     assert _all_sessions() == before
     assert session_title(session_store.folder_for(Path.cwd()) / "kept" / "session.jsonl") == "fbcon lag"

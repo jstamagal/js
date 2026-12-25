@@ -29,7 +29,7 @@ last line from a crashed writer is closed with `\n` before the next record.
 `{"id","parent","kind":"session_metadata","version":3,"ts","cwd","home","caller_key","job_id","agent","model", "provider"?, "mode"?, "command"?, "chat"?, "by_hand"?, "parent_session"?, "branched_from"?}`
 
 - `cwd`: resolved start directory. The **first** start record is the chat's
-  origin; `js sessions --json` reports the **last** one's fields.
+  origin; `js session --json` reports the **last** one's fields.
 - `agent`: agent id, `"none"` for `--chat` without `--agent`.
 - `model`: bare model id at launch. Not necessarily the model a resume uses (see
   `last stamp` below).
