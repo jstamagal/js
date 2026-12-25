@@ -293,9 +293,12 @@ def test_model_cache_metadata_parser_prefers_served_limit_over_n_ctx_train(tmp_l
     assert metadata["train-only"].training_context_window == 262144
 
 
-def test_runtime_resolves_server_cached_metadata_before_catalog(monkeypatch, tmp_logins_dir):
+@pytest.mark.parametrize("provider", ["vllm", "a saved login"])
+def test_runtime_resolves_server_cached_metadata_before_catalog(monkeypatch, tmp_logins_dir, provider):
+    logins.save_login(logins.Login(provider_id=provider, shape_provider_id="openai-completions",
+                                   provider_base_url="http://box.test/v1", provider_api_key="k"))
     logins.cache_models(
-        "vllm",
+        provider,
         ["served-model", "train-only"],
         metadata={
             "served-model": logins.ModelCacheMetadata(
@@ -310,9 +313,9 @@ def test_runtime_resolves_server_cached_metadata_before_catalog(monkeypatch, tmp
     monkeypatch.setattr(model_metadata, "context_window", lambda model, _provider: 500000 if model == "train-only" else 999999)
     monkeypatch.setattr(model_metadata, "max_output_tokens", lambda _model, _provider: 1234)
 
-    assert context_window.resolve_context_window("served-model", "vllm") == 32768
-    assert model_metadata.resolve_max_output("served-model", "vllm") == 4096
-    assert context_window.resolve_context_window("train-only", "vllm") == 262144
+    assert context_window.resolve_context_window("served-model", provider) == 32768
+    assert model_metadata.resolve_max_output("served-model", provider) == 4096
+    assert context_window.resolve_context_window("train-only", provider) == 262144
 
 
 def test_runtime_does_not_use_n_ctx_train_as_context_without_fallback(monkeypatch, tmp_logins_dir):

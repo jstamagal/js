@@ -80,7 +80,7 @@ def resolve_context_window(
     provider_id: str | None,
     provider_base_url: str | None = None,
 ) -> int | None:
-    """Use explicit overrides, local runtime allocation, then models.dev."""
+    """Use explicit overrides, local runtime allocation, the server's listing, then models.dev."""
     override = _context_window_override(model, provider_id)
     if override is not None:
         return override
@@ -99,11 +99,12 @@ def resolve_context_window(
         )
         if probed is not None:
             return probed
-        cached = model_metadata.cached_server_limits(model, provider_id)
-        if cached is not None and cached.context_window is not None:
-            return cached.context_window
+    # What the server's own model listing said, kept with a saved login.
+    cached = model_metadata.cached_server_limits(model, provider_id)
+    if cached is not None and cached.context_window is not None:
+        return cached.context_window
     catalog = model_metadata.context_window(model, provider_id)
-    ceiling = model_metadata.cached_server_context_ceiling(model, provider_id) if local_runtime else None
+    ceiling = model_metadata.cached_server_context_ceiling(model, provider_id)
     return min(catalog, ceiling) if catalog is not None and ceiling is not None else catalog
 
 

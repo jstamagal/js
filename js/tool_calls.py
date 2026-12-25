@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import itertools
 import json
+from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -186,16 +187,18 @@ def normalize_tool_call_batch(
     calls: list[PendingToolCall],
     registry: ToolRegistry,
     context: ToolContext | None = None,
+    used_ids: Iterable[str] = (),
 ) -> tuple[list[PendingToolCall], _ToolBatchStats]:
     """Canonicalize, deduplicate and validate one assistant batch. A call
     with the tool and arguments of one before it in the batch is answered by
-    that one: it is dropped, not run twice."""
+    that one: it is dropped, not run twice. ``used_ids`` are those of the
+    chat's calls so far: some servers number the calls of each reply from 0."""
     retained: list[PendingToolCall] = []
     seen: set[tuple[str, str]] = set()
     duplicate = invalid = 0
     repaired: list[tuple[str, str]] = []
     reserved_ids = {call.id for call in calls}
-    assigned_ids: set[str] = set()
+    assigned_ids = set(used_ids)
     for source_index, call in enumerate(calls):
         tool = registry.resolve(call.name)
         if tool is None and (repaired_name := registry.repaired_name(call.name)):
@@ -245,7 +248,7 @@ def normalize_tool_call_batch(
                 validation_error += held.hold_failed_call(context, raw_args, arguments)
 
         # A second call under an id already given out gets the id with a
-        # suffix no call in the batch has, so each result answers one call.
+        # suffix no other call has, so each result answers one call.
         identifier = call.id
         if identifier in assigned_ids:
             taken = assigned_ids | reserved_ids
