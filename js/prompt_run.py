@@ -108,7 +108,7 @@ class PromptInputs:
     stats_json: str | None = None
     stats_csv: str | None = None
     # A plain `js -p`: under --debug it ends with the session summary's lines. A
-    # side mode that runs its turn through here (`js commit`) leaves it False.
+    # side mode that runs its turn through here (`js --commit`) leaves it False.
     plain: bool = False
     caller_key: str | None = None
     events: headless.JsonEvents | None = None
@@ -127,7 +127,8 @@ def run(prompt: str | None, **kwargs) -> int:
     line prints on every exit: an answer, no answer, an error, ^C; once its
     turns start, session_end fires before it."""
     inputs = PromptInputs(prompt, **kwargs)
-    with output.unbroken_stdio(), contextlib.ExitStack() as at_exit:
+    # Outermost, so that a signal finds it while a session_end handler runs too.
+    with console.stopped_like_ctrl_c(), output.unbroken_stdio(), contextlib.ExitStack() as at_exit:
         code = _prompt_run(inputs, at_exit)
         events = inputs.events
         if events is not None and code not in (0, *loop_controller.CONTROL_EXITS) and not events.errored:
@@ -169,8 +170,7 @@ def _prompt_run(inputs: PromptInputs, at_exit: contextlib.ExitStack) -> int:
         msgs.warn(msgs.FAILED, error=exc)
         return 2
     run.emit_start()
-    with console.stopped_like_ctrl_c():
-        code = run.turns(at_exit)
+    code = run.turns(at_exit)
     return run.finish() if code is None else code
 
 

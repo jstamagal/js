@@ -447,7 +447,7 @@ def test_a_pinned_latest_id_takes_its_own_catalog_row(monkeypatch):
 
 
 def test_a_command_that_loads_no_config_leaves_a_stale_catalog_alone_with_auto_refresh_off(monkeypatch, tmp_path):
-    """`js providers` reads the catalog without `config.from_env`."""
+    """`js --list-providers` reads the catalog without `config.from_env`."""
     settings_file = paths.global_settings_file()
     settings_file.parent.mkdir(parents=True, exist_ok=True)
     settings_file.write_text('{"MODEL_CATALOG_AUTO_REFRESH": false}', encoding="utf-8")

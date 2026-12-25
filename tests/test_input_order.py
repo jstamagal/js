@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import signal
 import threading
 from dataclasses import replace
@@ -29,6 +30,7 @@ from js import (
     runtime,
     session_catalog,
     session_index,
+    session_text,
     settings_watch,
     subagent_windows,
     turn_dispatch,
@@ -522,6 +524,8 @@ def test_the_screen_goes_on_while_a_new_title_is_indexed(monkeypatch, cfg):
     async def script(live):
         await live.enter("hello")
         monkeypatch.setattr(session_index, "store", slow_store)
+        # A title alone does not make a chat grow enough to be indexed at once.
+        monkeypatch.setattr(session_text, "refresh_soon", functools.partial(session_text.refresh_soon, index=0))
         live._pipe.send_text("/name Red kites\r")
         await thread_event(started, "the index to be written")
         await until(lambda: "Red kites" in live.scrollback.text, "the title to be said")

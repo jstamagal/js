@@ -194,7 +194,7 @@ def stub_screen(monkeypatch, lines, *, wait: bool = False, screen_parts: dict | 
     `wait` each line is sent once the turns before it have ended, as at an
     idle prompt.
 
-    Once the REPL closes its screen, as `exit` or a chosen `/sessions search` does,
+    Once the REPL closes its screen, as `exit` or a chosen `/session` does,
     no further line is typed and no EOF follows.
 
     `lines` may instead be an async function; it is called with the Enter

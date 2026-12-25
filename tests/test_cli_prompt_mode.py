@@ -25,6 +25,7 @@ from js import (
     compaction_settings,
     context_window,
     conversation,
+    listings,
     messages as msgs,
     model_metadata,
     owning_loop,
@@ -34,7 +35,6 @@ from js import (
     runtime,
     screen,
     session_store,
-    sessions_cli,
     settings,
     snippets,
 )
@@ -342,7 +342,7 @@ def test_positional_target_reaches_commit_mode(monkeypatch, tmp_path):
     seen = {}
     monkeypatch.setattr(commit_cli, "run_commit", lambda target, **kw: seen.setdefault("target", target) and 0)
 
-    assert cli.main(["commit", "some/path"]) == 0
+    assert cli.main(["--commit", "some/path"]) == 0
     assert seen["target"] == "some/path"
 
 
@@ -828,7 +828,7 @@ def test_warn_missing_binaries_once_per_binary(monkeypatch, capsys):
     cli.reset_warnings()
 
     def missing_named():
-        assert js(monkeypatch, "--compact", "some-session", "-f", "x") == 2
+        assert js(monkeypatch, "--commit", "--compact", "some-session") == 2
         lines = capsys.readouterr().err.splitlines()
         return sorted(name for name in ("rg", "fd", "bat", "fzf") for line in lines if name in line.split())
 
@@ -909,7 +909,7 @@ def test_commit_mode_defaults_to_cwd_and_uses_prompt_as_operator_context(monkeyp
 
     monkeypatch.setattr(prompt_run, "run", run_prompt_stub)
 
-    actual = cli.main(["commit", "-p", "almost all housekeeping tasks", "-n"])
+    actual = cli.main(["--commit", "-p", "almost all housekeeping tasks", "-n"])
 
     assert actual == 0
     prompt = calls[0]["prompt"]
@@ -919,7 +919,7 @@ def test_commit_mode_defaults_to_cwd_and_uses_prompt_as_operator_context(monkeyp
     assert "almost all housekeeping tasks" in prompt
     assert calls[0]["agent"] == "util/commit"
     assert calls[0]["save"] is False
-    assert calls[0]["resume_prefix"] == f"js commit {tmp_path}"
+    assert calls[0]["resume_prefix"] == f"js --commit {tmp_path}"
 
 
 def test_commit_mode_accepts_target_dir_and_pipe_context(monkeypatch, tmp_path):
@@ -934,7 +934,7 @@ def test_commit_mode_accepts_target_dir_and_pipe_context(monkeypatch, tmp_path):
     monkeypatch.setattr(prompt_run, "run", run_prompt_stub)
     monkeypatch.setattr(cli.sys, "stdin", io.TextIOWrapper(io.BytesIO(b"mostly docs cleanup\n")))
 
-    actual = cli.main(["commit", str(target), "-p", "-"])
+    actual = cli.main(["--commit", str(target), "-p", "-"])
 
     assert actual == 0
     prompt = calls[0]["prompt"]
@@ -943,12 +943,13 @@ def test_commit_mode_accepts_target_dir_and_pipe_context(monkeypatch, tmp_path):
     assert calls[0]["agent"] == "util/commit"
 
 
-def test_commit_mode_rejects_a_missing_target(monkeypatch, tmp_path):
+def test_commit_mode_rejects_agent_override_and_missing_target(monkeypatch, tmp_path):
     missing = tmp_path / "missing"
     monkeypatch.setattr(prompt_run, "run", lambda *a, **k: pytest.fail("ran the commit agent"))
     monkeypatch.setattr(cli.sys.stdin, "isatty", lambda: True)
 
-    assert cli.main(["commit", str(missing)]) == 2
+    assert cli.main(["--commit", "--agent", "autocoder"]) == 2
+    assert cli.main(["--commit", str(missing)]) == 2
 
 
 def test_resumed_prompt_model_override_is_used_and_preserved_in_continue_hint(monkeypatch, tmp_path, capsys):
@@ -1407,7 +1408,7 @@ def test_list_json_covers_nested_records_without_config(monkeypatch, tmp_path, c
     record_session_start(nested, cwd=tmp_path, caller_key="job-key", job_id=9, agent="agent")
     monkeypatch.setattr(run_assembly, "from_env", lambda *_args, **_kwargs: pytest.fail("list loaded config"))
 
-    assert sessions_cli.main(["--json"]) == 0
+    assert listings.print_session_list() == 0
     records = json.loads(capsys.readouterr().out)
     assert {(item["agent"], item["name"]) for item in records} == {
         (None, "legacy"),
@@ -1432,9 +1433,17 @@ def test_list_is_newest_first_across_folders(monkeypatch, tmp_path, capsys):
         path.write_text('{"role":"user","content":"hi"}\n', encoding="utf-8")
         os.utime(path, (now - age, now - age))
 
-    assert sessions_cli.main(["--json"]) == 0
+    assert listings.print_session_list() == 0
     records = json.loads(capsys.readouterr().out)
     assert [item["name"] for item in records] == ["b-new", "a-mid", "b-old"]
+
+
+def test_list_flag_prints_the_session_list(monkeypatch):
+    calls: list[bool] = []
+    monkeypatch.setattr(listings, "print_session_list", lambda: calls.append(True) or 0)
+
+    assert cli.main(["--list-sessions", "--json"]) == 0
+    assert calls == [True]
 
 
 def test_list_reports_subprocess_session_live_only_while_process_alive(monkeypatch, tmp_path, capsys):
@@ -1457,13 +1466,13 @@ def test_list_reports_subprocess_session_live_only_while_process_alive(monkeypat
         while not ready.exists() and time.monotonic() < deadline:
             time.sleep(0.01)
         assert ready.exists()
-        assert sessions_cli.main(["--json"]) == 0
+        assert listings.print_session_list() == 0
         assert json.loads(capsys.readouterr().out)[0]["in_flight"] is True
     finally:
         process.terminate()
         process.wait(timeout=5)
 
-    assert sessions_cli.main(["--json"]) == 0
+    assert listings.print_session_list() == 0
     assert json.loads(capsys.readouterr().out)[0]["in_flight"] is False
 
 

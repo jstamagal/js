@@ -15,7 +15,7 @@ chat's start record holds the directory it started in. A generated name is
 `<kind>-YYYY-MM-DD-HH-MM` in local time, `-2`, `-3` for later chats of that
 kind in that minute; js claims it by creating the directory. A name a caller
 gives (`--session NAME`, a swarm spec's `session`) is the directory's name
-as given. A swarm run and a `js bench` run each have a directory of their
+as given. A swarm run and a `js --bench` run each have a directory of their
 own, kind `swarm` or `bench`, holding one directory per member and no record
 of its own (`RUN_KINDS`).
 
@@ -396,7 +396,7 @@ def find(session: str, relative: Path, current: Path, start: Path | None = None)
 
 
 def find_run(name: str, current: Path, start: Path | None = None) -> Path | None:
-    """The `js bench` run directory named `name`
+    """The `js --bench` run directory named `name`
     (`bench-YYYY-MM-DD-HH-MM[-N]`), or None, looked for as `find` looks for
     a chat."""
     if chat_kind(name) != "bench":

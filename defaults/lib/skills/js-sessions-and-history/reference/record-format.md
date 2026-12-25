@@ -61,7 +61,7 @@ last line from a crashed writer is closed with `\n` before the next record.
 
 | `marker` | written when | effect on replay |
 |---|---|---|
-| `session_reset` | `js bench` starts an unfinished setup over; chats from before `/new` also have it from the old `/reset` | **clears** the history |
+| `session_reset` | `js --bench` starts an unfinished setup over; chats from before `/new` also have it from the old `/reset` | **clears** the history |
 | `rollback_to:N` | any save whose live list no longer matches the replay (aborted turn, failed unstarted turn, edit of the last message, microcompact rewriting tool results) | heals tool pairs, then **keeps the first N** messages |
 | `compaction:{json}` | `/compact`, `js --compact`, auto/in-turn/idle compaction | **replaces** the history (below) |
 | `system:{"system":"…"}` | first saved launch (REPL, `-p`, a subagent) | none; the newest one is the system prompt a resume sends byte for byte |

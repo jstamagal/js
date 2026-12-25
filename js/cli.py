@@ -1,7 +1,7 @@
 """The `js` command line: a command (`js.commands`) when the first argument
 names one; else parse it, settle the run's setup, and run the mode it names:
-a listing, --compact, a -p run (`js.prompt_run`), or the REPL (`js.repl`).
-`js bench` and `js commit` are runs too, and come back here (`run_command`)."""
+a listing, --bench, --compact, --commit, a -p run (`js.prompt_run`), or the
+REPL (`js.repl`). --acp serves an editor instead (`js.acp_cli`)."""
 
 from __future__ import annotations
 
@@ -50,7 +50,6 @@ from .config import (
     InvocationSources,
     _preset_config_paths,
     derive_session_name,
-    invocation as invocation_in_force,
     resolve_agent_id,
     resolve_session_file,
     run_settings,
@@ -94,7 +93,7 @@ def _last_typed(args: argparse.Namespace) -> str | None:
 
 
 def _invocation_agent(args: argparse.Namespace, sources: InvocationSources) -> str:
-    """The agent this invocation runs: --agent, `js commit`'s, then the `DEFAULT_AGENT`
+    """The agent this invocation runs: --agent, --commit, then the `DEFAULT_AGENT`
     setting, resolved as `from_env` resolves it."""
     agent = args.agent
     if args.commit:
@@ -135,37 +134,32 @@ def enter_run_directory(cd: str | None) -> int | None:
     """The directory a run works in: unset env names filled from .env, the
     run's directory (DIR under -C) upward, then ~/.js/etc/auth/.env, the real
     environment always winning; then under -C the jail, entered and made the
-    working directory. A command typed in a jailed chat has that chat's jail
-    and stays in the directory it was typed in. In a jail, DIR's own .env fills
-    only the environment of the jailed commands (`dotenv.load`). An exit code
-    when the jail cannot be entered."""
-    chat = invocation_in_force().chat
-    root, binds = (cd, ()) if cd or chat is None or chat.jail is None else chat.jail
+    working directory. Under -C, DIR's own .env fills only the environment of
+    the jailed commands (`dotenv.load`). An exit code when the jail cannot
+    be entered."""
     # `just run` already loads .env via the justfile's dotenv-load; this gives
     # a bare `js` on PATH the same keys. Every setting source is loaded before
     # the jail below is checked and built.
-    dotenv.load(Path(root).expanduser() if root else None, jailed=bool(root))
+    dotenv.load(Path(cd).expanduser() if cd else None, jailed=bool(cd))
     loop_controller.clear_session_env()
-    if not root:
+    if not cd:
         return None
     # -C is the jail: every tool that starts a process runs under
     # bubblewrap, and the file tools stay inside DIR and the bound paths.
     # The self-test builds the jail this run uses: its JAIL_BIND and JAIL_HIDE.
     try:
-        jail_settings = run_settings(Path(root).expanduser())
+        jail_settings = run_settings(Path(cd).expanduser())
     except ValueError as exc:
         msgs.warn(msgs.FAILED, error=exc)
         return 2
     try:
-        jailed = _jail.enter(Path(root).expanduser(),
+        jailed = _jail.enter(Path(cd).expanduser(),
                              setting=settings.knob(jail_settings, "JAIL_BIND") or (),
-                             hide=settings.knob(jail_settings, "JAIL_HIDE"),
-                             added=_jail.parse_binds(binds))
+                             hide=settings.knob(jail_settings, "JAIL_HIDE"))
     except _jail.JailError as exc:
         msgs.warn(msgs.JAIL_REFUSED, error=exc)
         return 2
-    if cd:
-        os.chdir(jailed.root)
+    os.chdir(jailed.root)
     # STOCK_CONTEXT is built at import (before this chdir), so its cwd is
     # stale; rebind it so -p/REPL turns (which fall back to it) run in DIR.
     runtime.T.STOCK_CONTEXT.cwd = Path.cwd()
@@ -175,22 +169,13 @@ def enter_run_directory(cd: str | None) -> int | None:
 def invocation_sources(args: argparse.Namespace) -> InvocationSources:
     """What the parsed command line adds to settings: --debug as a setting, its
     --extra values, its --preset names split at commas, and its
-    --no-*-config switches, over those of the chat it was typed in."""
-    chat = invocation_in_force().chat
+    --no-*-config switches."""
     return InvocationSources(
         extras=(*(("DEBUG=true",) if args.debug else ()), *args.extras),
-        presets=(*(chat.presets if chat else ()),
-                 *(name for spec in args.presets for name in spec.split(",") if name.strip())),
-        ignore_local_config=args.no_local_config or bool(chat and chat.ignore_local_config),
-        ignore_global_config=args.no_global_config or bool(chat and chat.ignore_global_config),
-        chat=chat,
+        presets=tuple(name for spec in args.presets for name in spec.split(",") if name.strip()),
+        ignore_local_config=args.no_local_config,
+        ignore_global_config=args.no_global_config,
     )
-
-
-def configure_isolate(args: argparse.Namespace) -> None:
-    """--isolate or --no-isolate, else as the chat this was typed in has it."""
-    chat = invocation_in_force().chat
-    _paths.configure_isolate(True if args.isolate else False if args.no_isolate else chat.isolate if chat else None)
 
 
 # What this run read from its stdin, which a repeat of the run reads in turn;
@@ -284,14 +269,18 @@ def _compact(args: argparse.Namespace, setup: Setup) -> int:
 
 
 def _commit(args: argparse.Namespace, setup: Setup) -> int:
-    """`js commit [DIR]`: -p TEXT and piped stdin are extra context for its agent."""
+    """`js --commit [TARGET]`. It runs the commit agent, so --agent beside it
+    exits 2. -p TEXT and piped stdin are extra context for the agent."""
+    if args.agent:
+        msgs.warn(msgs.COMMIT_WITH_AGENT)
+        return 2
     extra_context = args.prompt
     if args.prompt is not None:
         extra_context = _read_stdin_if_piped() if args.prompt == "-" else _with_piped(args.prompt)
     session_catalog.session_leases.start["mode"] = "commit"
     from . import commit_cli
 
-    return commit_cli.run_commit(args.directory, model=args.model, debug=args.debug, debug_file=args.debug_file,
+    return commit_cli.run_commit(args.target, model=args.model, debug=args.debug, debug_file=args.debug_file,
                        session=args.session, save=not args.no_save,
                        reasoning=args.reasoning, extra_context=extra_context, sources=setup.sources)
 
@@ -384,40 +373,51 @@ def _main(argv: list[str] | None = None) -> int:
     if command is not None:
         # In a home of the layout before etc/ and var/ (only `js init` runs
         # there) the jsrc and the .env are not read.
-        if not commands.COMMANDS[command].starts_run and not _home.previous_layout():
+        if command not in commands.START_A_RUN and not _home.previous_layout():
             dotenv.load()
-        return commands.run(command, dispatch_argv[1:])
+        return commands.entry(command)(dispatch_argv[1:])
+    options_end = dispatch_argv.index("--") if "--" in dispatch_argv else len(dispatch_argv)
+    if "--acp" in dispatch_argv[:options_end]:
+        from . import acp_cli
+
+        return acp_cli.main(dispatch_argv)
+    # --login, --logout and --models-edit are `js auth login/logout/models`
+    # (`auth_cli`); the words after one are that command's own. First on the
+    # line they run before argparse, so they need no valid agent or config;
+    # none of them takes -C, so the cwd is already final and .env loads here.
+    auth = _auth_short_name(dispatch_argv)
+    if auth is not None and auth[0] == 0:
+        dotenv.load()
+        from . import auth_cli
+        return auth_cli.short_name(auth[1], auth[2])
+    if auth is not None:
+        # js options before it (--extra, --preset, ...) go through argparse
+        # and setup; the command gets its own words, and a --json among the
+        # options before it.
+        prefix = dispatch_argv[:auth[0]]
+        auth_argv = auth[2] + (["--json"] if "--json" in prefix else [])
+        dispatch_argv = [word for word in prefix if word != "--json"] + [f"--{auth[1]}="]
     parser = command_line.parser()
     try:
         parse_argv, pieces = command_line.take_pieces(dispatch_argv)
     except ValueError as exc:
         parser.error(str(exc))
     _validate_output_argv(parser, parse_argv)
-    args = command_line.parse_run(parser, parse_argv)
+    args = command_line.parse(parse_argv)
     args.pieces = pieces
+    args.auth_argv = [] if auth is None else auth_argv
     if pieces and (args.prompt is not None or args.files or args.last_prompt is not None):
         parser.error(msgs.PIECES_MIXED.text())
     if sum(piece.value == "-" for piece in pieces) > 1:
         parser.error(msgs.STDIN_TWICE.text())
     _validate_output_flags(parser, args)
-    return _launch(parser, args, dispatch_argv)
-
-
-def run_command(name: str, parser: argparse.ArgumentParser, argv: list[str]) -> int:
-    """`js NAME ...` for a command that is a mode of a run: ``argv`` read by
-    its own ``parser``, the rest as for a js command line."""
-    args = command_line.parse_run(parser, argv)
-    args.pieces = []
-    return _launch(parser, args, [name, *argv])
-
-
-def _launch(parser: argparse.ArgumentParser, args: argparse.Namespace, dispatch_argv: list[str]) -> int:
-    """Run the parsed command line ``dispatch_argv``, repeated under --loop."""
-    configure_isolate(args)
+    _paths.configure_isolate(True if args.isolate else False if args.no_isolate else None)
     if args.last_prompt is not None:
         if args.prompt is not None:
             parser.error(msgs.LAST_PROMPT_WITH_PROMPT.text())
         args.last, args.prompt = True, args.last_prompt
+    if args.target is not None and not args.commit:
+        parser.error(msgs.UNEXPECTED_ARGUMENT.text(word=args.target))
     if args.bare and args.agent is not None:
         parser.error(msgs.BARE_WITH_AGENT.text())
     if args.cap:
@@ -433,7 +433,7 @@ def _launch(parser: argparse.ArgumentParser, args: argparse.Namespace, dispatch_
                 loop_settings = run_settings(Path(args.cd).expanduser() if args.cd else None,
                                              sources=invocation_sources(args))
                 return loop_controller.run(
-                    dispatch_argv, args.loop, prompt=args.prompt, settings=loop_settings,
+                    dispatch_argv, args.loop, bench=args.bench, prompt=args.prompt, settings=loop_settings,
                     relay=None if headless.active is None else headless.active.relay,
                 )
             except (ValueError, OSError) as exc:
@@ -459,6 +459,9 @@ def _launch(parser: argparse.ArgumentParser, args: argparse.Namespace, dispatch_
             if _json_run_requested(args):
                 return headless.json_run(run, stream=args.json_stream)
             return run()
+    except KeyboardInterrupt:
+        msgs.warn(msgs.TURN_INTERRUPTED)
+        return 130
     except (ValueError, OSError) as exc:
         msgs.warn(msgs.FAILED, error=exc)
         return 2
@@ -476,9 +479,34 @@ def _start_cap(parser: argparse.ArgumentParser, args: argparse.Namespace) -> Non
         caps = run_cap.parse(args.cap)
     except ValueError as exc:
         parser.error(str(exc))
-    if mode := _first_given(args, ("loop", "compact", "verify")):
+    if mode := _first_given(args, ("loop", "bench", "commit", "compact", "verify")):
         parser.error(msgs.CAP_MODE.text(option=command_line.flag(mode)))
     run_cap.start(caps)
+
+
+# The options that are `js auth`'s commands, by dest: the command each one is.
+_AUTH_DESTS = {"login": "login", "logout": "logout", "models_edit": "models-edit"}
+
+
+def _auth_short_name(argv: list[str]) -> tuple[int, str, list[str]] | None:
+    """Where `argv` names --login, --logout or --models-edit (or, first on
+    the line, login, logout or models-edit): (the index of its first word,
+    the command, the words that are that command's own), else None."""
+    if argv and argv[0] in _AUTH_DESTS.values():
+        return 0, argv[0], argv[1:]
+    try:
+        read = command_line.read(argv)
+    except ValueError:
+        return None
+    at = 0
+    for arg in read:
+        if arg.option is None and arg.value == "--":
+            return None
+        if arg.dest in _AUTH_DESTS:
+            own = [arg.value] if arg.value is not None else []
+            return at, _AUTH_DESTS[arg.dest], own + argv[at + len(arg.words):]
+        at += len(arg.words)
+    return None
 
 
 def _startup(command: str | None = None) -> int | None:
@@ -511,6 +539,8 @@ def _startup(command: str | None = None) -> int | None:
 
 def _validate_output_argv(parser: argparse.ArgumentParser, argv: list[str]) -> None:
     flags = {word.partition("=")[0] for word in argv[:argv.index("--") if "--" in argv else len(argv)]}
+    if {"--json", "--json-stream"} <= flags:
+        parser.error(msgs.JSON_FLAGS_EXCLUSIVE.words())
     if flags & {"--json", "--json-stream"}:
         for command in ("--help", "-h", "--help-full"):
             if command in flags:
@@ -520,13 +550,15 @@ def _validate_output_argv(parser: argparse.ArgumentParser, argv: list[str]) -> N
 
 # The modes that print one JSON object or a listing under --json, and refuse
 # --json-stream; and the modes that refuse both.
-_LISTINGS = ("verify",)
-_PLAIN_MODES = ("compact", "refresh_model_catalog")
+_LISTINGS = ("list_sessions", "list_providers", "list_logins", "list_agents", "list_models", "verify")
+_PLAIN_MODES = ("commit", "compact", "login", "logout", "refresh_model_catalog")
 # The modes that resume no chat --last, --session-key or JS_SESSION names.
-_NO_CHAT = (*_LISTINGS, "compact", "refresh_model_catalog", "bench")
+_NO_CHAT = (*_LISTINGS, "compact", "login", "logout", "models_edit", "refresh_model_catalog", "bench")
 
 
 def _validate_output_flags(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
+    if not args.json and (name := _first_given(args, ("list_sessions", "list_providers", "list_logins"))):
+        parser.error(msgs.LIST_REQUIRES_JSON.words(command=command_line.flag(name)))
     mode = "--json-stream" if args.json_stream else "--json" if args.json else None
     if mode and (name := _first_given(args, (*(_LISTINGS if args.json_stream else ()), *_PLAIN_MODES))):
         parser.error(msgs.JSON_UNSUPPORTED.words(mode=mode, command=command_line.flag(name)))
@@ -638,11 +670,6 @@ def _setup(args: argparse.Namespace, dispatch_argv: list[str]) -> Setup | int:
     launched = set(os.environ)
     if (code := enter_run_directory(args.cd)) is not None:
         return code
-    if sources.chat is not None and sources.chat.jail is not None and not args.cd:
-        # Recorded as -C records it, so that a resume of the run is jailed too.
-        root = sources.chat.jail[0]
-        session_catalog.session_leases.start["command"] += ["-C", root]
-        session_catalog.session_leases.start["cwd"] = root
     if (not args.cd and args.session is None and _first_given(args, _NO_CHAT) is None
             and _restore_unnamed_jail(args, sources)):
         # This is a `js -C DIR` run after all: what the .env files here filled
@@ -656,12 +683,7 @@ def _setup(args: argparse.Namespace, dispatch_argv: list[str]) -> Setup | int:
         # Prepended, not appended, so an explicit --extra on the same command
         # line still overrides a field the spec filled in.
         try:
-            env = os.environ
-            if sources.chat is not None:
-                # An open chat's settings have its key, JS_API_KEY too, beside the server it is for.
-                keys = settings.env_names_for(settings.SPEC_BY_KEY["API_KEY"])
-                env = {name: value for name, value in env.items() if name not in keys}
-            endpoint = endpoint_uri.parse(args.url, settings=run_settings(sources=sources), env=env)
+            endpoint = endpoint_uri.parse(args.url, settings=run_settings(sources=sources), env=os.environ)
         except endpoint_uri.EndpointSpecError as exc:
             msgs.warn(msgs.BAD_URL_SPEC, error=exc)
             return 2
@@ -743,7 +765,10 @@ def _prepare_run(args: argparse.Namespace, setup: Setup) -> Setup | int:
             msgs.warn(msgs.FAILED, error=e)
             return 2
 
-    if (args.files or args.pieces) and args.compact:
+    if args.commit and args.compact:
+        msgs.warn(msgs.MODES_EXCLUSIVE)
+        return 2
+    if (args.files or args.pieces) and (args.commit or args.compact):
         msgs.warn(msgs.FILE_NEEDS_PROMPT_MODE)
         return 2
     return replace(setup, agent=cli_agent)
@@ -759,8 +784,21 @@ def _run_args(args: argparse.Namespace, dispatch_argv: list[str]) -> int:
         from . import verify
 
         return verify.run_verify(args)
+    if args.list_sessions:
+        from . import listings
+
+        return listings.run_list_sessions(args)
     if (code := _settle_session(args, setup)) is not None:
         return code
+    if auth := _first_given(args, _AUTH_DESTS):
+        from . import auth_cli
+
+        return auth_cli.short_name(_AUTH_DESTS[auth], args.auth_argv)
+    if _first_given(args, _LISTINGS):
+        from . import listings
+
+        return listings.run(args, lambda: run_assembly.from_env(
+            args.session, save_session=False, sources=setup.sources, agent_id=args.agent))
     if args.refresh_model_catalog and (code := model_metadata.run_refresh_model_catalog(args)) is not None:
         return code
     setup = _prepare_run(args, setup)
@@ -769,7 +807,7 @@ def _run_args(args: argparse.Namespace, dispatch_argv: list[str]) -> int:
     if args.bench:
         from . import bench
 
-        return bench.run_agent_bench(args.bench, args, setup.sources)
+        return bench.run_bench_mode(args, setup.sources)
     if args.compact:
         return _compact(args, setup)
     if args.commit:
@@ -781,7 +819,7 @@ def _run_args(args: argparse.Namespace, dispatch_argv: list[str]) -> int:
     if args.prompt is not None or args.files or args.pieces or not sys.stdin.isatty() or exchanges_only:
         return _run_headless(args, setup, exchanges_only=exchanges_only)
     if args.json or args.json_stream:
-        msgs.warn(msgs.FAILED, error="--json/--json-stream requires -p, -f, a pipe, an agent run, or js bench")
+        msgs.warn(msgs.FAILED, error="--json/--json-stream requires -p, -f, a pipe, an agent run, or --bench")
         return 2
     from . import repl
 
