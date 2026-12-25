@@ -15,6 +15,11 @@ from ai.providers.openai.protocol import OpenAIResponsesProtocol
 from . import messages as msgs
 
 
+def _field(value: Any, name: str) -> Any:
+    """``value[name]``, or None where the server sent something else than an object."""
+    return value.get(name) if isinstance(value, dict) else None
+
+
 def _with_metadata(message: ai.messages.Message, vendor: str, change: Callable[[Any, dict], dict | None]) -> ai.messages.Message:
     """``message`` with the ``vendor`` metadata of each part as ``change`` gives it, None for as it is."""
     def changed(part: Any) -> Any:
@@ -87,24 +92,26 @@ class AnthropicThinkingProtocol(AnthropicMessagesProtocol):
                     yield skipped
                 redacted.clear()
                 if isinstance(event, ai.events.StreamEnd) and event.usage and event.usage.reasoning_tokens is None:
-                    details = (event.usage.raw or {}).get("output_tokens_details") or {}
-                    usage = event.usage.model_copy(update={"reasoning_tokens": details.get("thinking_tokens")})
-                    event = event.model_copy(update={"usage": usage})
+                    thinking = _field(_field(event.usage.raw, "output_tokens_details"), "thinking_tokens")
+                    if isinstance(thinking, int) and thinking >= 0:
+                        usage = event.usage.model_copy(update={"reasoning_tokens": thinking})
+                        event = event.model_copy(update={"usage": usage})
                 yield event
 
 
 async def _responses_events(stream: Any, provider: str):
     async with stream:
         async for event in stream:
-            if event.type in ("response.failed", "error"):
+            kind = getattr(event, "type", None)
+            if kind in ("response.failed", "error"):
                 # ai's own error would leave out the body, param and type.
                 body = event.model_dump(exclude_none=True)
-                error = body if event.type == "error" else body["response"].get("error") or {}
+                error = body if kind == "error" else _field(body.get("response"), "error")
                 raise ai.ProviderAPIError(
-                    error.get("message") or msgs.RESPONSES_STREAM_FAILED.words(), provider=provider, body=body,
-                    code=error.get("code"), param=error.get("param"), error_type=error.get("type"))
+                    _field(error, "message") or msgs.RESPONSES_STREAM_FAILED.words(), provider=provider, body=body,
+                    code=_field(error, "code"), param=_field(error, "param"), error_type=_field(error, "type"))
             # ai ends the part here and then skips the finished item with its encrypted_content.
-            if event.type != "response.reasoning_summary_part.done":
+            if kind != "response.reasoning_summary_part.done":
                 yield event
 
 
