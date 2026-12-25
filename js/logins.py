@@ -357,12 +357,11 @@ def _read_store(*, strict: bool = False) -> _Store:
     raises for the last two instead: rewriting a file that could not be read
     would drop every login in it."""
     global _loaded
-    _loaded = _EMPTY_STORE
     path = _logins_path()
     try:
         ident = _file_ident(path)
         if ident is None:
-            return _loaded
+            return _EMPTY_STORE
         with path.open("rb") as f:
             tables = tomllib.load(f)
     except (OSError, ValueError) as exc:
@@ -370,9 +369,10 @@ def _read_store(*, strict: bool = False) -> _Store:
             raise LoginsCorruptError(
                 msgs.LOGIN_STORE_EXISTS_BUT_FAILED_TO_PARSE_AS_TOML.format(path=path, exc=exc)) from exc
         _tell_once(str(path), exc, msgs.LOGINS_UNREADABLE, path=path)
-        return _loaded
-    _loaded = _parse_store(ident, tables)
-    return _loaded
+        return _EMPTY_STORE
+    # Other threads read `_loaded` at any time: it only ever holds a whole read.
+    store = _loaded = _parse_store(ident, tables)
+    return store
 
 
 def _current_store() -> _Store:
@@ -383,7 +383,8 @@ def _current_store() -> _Store:
         ident = None
     if ident is None:
         return _EMPTY_STORE
-    return _loaded if _loaded.ident == ident else _read_store()
+    held = _loaded
+    return held if held.ident == ident else _read_store()
 
 
 def _tell_once(which: str, exc: Exception, message: msgs.Message, **fields: Any) -> None:
