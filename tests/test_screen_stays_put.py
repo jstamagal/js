@@ -38,7 +38,6 @@ from js import (
     screen_scrollback,
     settings_watch,
     snippets,
-    stream_transport,
 )
 from js.control_sequences import SGR
 from js.screen import capture_stdio
@@ -324,7 +323,6 @@ def test_what_js_does_by_itself_prints_nothing_in_the_chat(monkeypatch, tmp_path
         asked.append(args)
         error = OSError("the service is down")
         output.emit(output.event("retry_wait", n=1, attempts=3, delay=0.0, error=error, label=""))
-        stream_transport.say(stream_transport.Failure(error))
         raise error
 
     async def compact_now(*args, **kwargs):

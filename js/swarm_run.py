@@ -73,6 +73,8 @@ from . import (
     headless,
     memory,
     messages as msgs,
+    model_roles,
+    network_display,
     owning_loop,
     paths,
     run_assembly,
@@ -206,8 +208,11 @@ class AgentEvents(headless.JsonEvents):
         super().__init__(runner.out)
         self.runner = runner
         self.agent = agent
+        self.last_error = ""
 
     def emit(self, kind: str, **fields: Any) -> None:
+        if kind == "error":
+            self.last_error = fields["message"]
         super().emit(kind, agent=self.agent, **fields)
 
     def _write_event(self, kind: str, line: str) -> None:
@@ -471,6 +476,8 @@ class Runner:
         if msg.kind == swarm.RESTART and name in self.ended:
             spec = self.ended[name]
             events.emit("restart", seq=msg.seq, sender=msg.sender)
+            if self.room.by_hand(msg):
+                model_roles.limited.clear()
             self.add(replace(spec, opener=msg.body or spec.opener))
             return
         events.emit("dropped", seq=msg.seq, message_kind=msg.kind, sender=msg.sender)
@@ -611,7 +618,9 @@ class Runner:
             reason = "error"
             if self.code == 0:
                 self.code = 1
-            events.emit("error", message=f"{type(exc).__name__}: {exc}", retryable=False)
+            said = msgs.words_of(network_display.error_text(exc))
+            if said != events.last_error:  # a turn that failed on its model said so
+                events.emit("error", message=said, retryable=False)
         finally:
             if agent is not None:
                 with contextlib.suppress(OSError):
