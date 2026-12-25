@@ -45,7 +45,7 @@ guide; `js --help-full` prints this list with the parser's own wording.
 Sampling and run flags (`-r`, `--max-out`,
 `--template-kwargs`, `--temperature` …) are turned into `--extra` entries
 appended **after** yours, so a flag beats an `--extra` of the same key.
-`-u SPEC` becomes MODEL/PROVIDER/BASE_URL/API_KEY entries **prepended**, so
+`-u SPEC` becomes MODEL/PROVIDER/BASE_URL entries, and API_KEY when it has a key, **prepended**, so
 an explicit `--extra` beats `-u`. Both beat env and every jsrc.
 
 ## Options by purpose
@@ -59,7 +59,7 @@ Short forms that exist: `-h -p -lp -f -a -m -u -C -d -s -n -q -r -i`.
 | `--help-full` | Every option, grouped as here. |
 | `-a`, `--agent AGENT` | Agent by name; `/` separates nested directories (`-a meta/workflow-creator`). Default: the agent of the saved chat it opens, else setting `DEFAULT_AGENT` (stock `defaultagent`). |
 | `-m`, `--model MODEL` | Model for this run, `provider/model` or a bare id. |
-| `-u`, `--url SPEC` | Endpoint with no saved login: `[wire+]scheme://model[:key]@host/path`. Wire `openai+`, `responses+` or `anthropic+`; none means a path ending `/v1` is OpenAI chat-completions, anything else Anthropic. The text after the last `:` is the key only when it looks like a secret, so `qwen3:27b` and `x:free` stay model ids. No key: `JS_API_KEY`, else a dummy. No `@`: the model is `JS_MODEL`. E.g. `-u http://qwen3:27b@box:11434/v1`. |
+| `-u`, `--url SPEC` | Endpoint with no saved login: `[wire+]scheme://model[:key]@host/path`. Wire `openai+`, `responses+` or `anthropic+`; none means a path ending `/v1` is OpenAI chat-completions, anything else Anthropic. The text after the last `:` is the key only when it looks like a secret, so `qwen3:27b` and `x:free` stay model ids. Give such a key with `--extra API_KEY=x`. No key: a dummy. No `@`: the model is `JS_MODEL`. E.g. `-u http://qwen3:27b@box:11434/v1`. |
 | `-C DIR` | Work in DIR with every tool jailed there (bubblewrap). Every mode. See jail-and-home.md. |
 | `--max-out N` | Output token cap per call. |
 | `--cap TIME\|TOKENS` | Hard budget for the run, REPL or `-p`: time `90s`/`60m`/`2h`, tokens `100k`/`1.5M`/bare number; repeat to give both, the first to run out wins. Tokens: the run's model calls, subagents included, uncached input + cache writes + output (cache reads not counted). Meter: REPL status bar; `-p` one stderr line per model call. At zero: stops as ^C does (turn and subagents cancelled, chat saved), one line names the cap, exit 124. Refused with `--loop`, `--compact`, `--verify`; `js bench`, `js commit` and `js acp` do not take it. `js/run_cap.py`. |

@@ -34,6 +34,7 @@ from typing import Any
 from . import (
     logins,
     messages as msgs,
+    providers,
     setting_layers,
     setting_values,
     settings as _settings,
@@ -97,10 +98,6 @@ def session_values(settings: dict) -> dict[str, Any]:
     return {key: settings[key] for key in KEYS if settings.get(key) is not None}
 
 
-def _same_url(a: str | None, b: str | None) -> bool:
-    return bool(a and b) and a.rstrip("/") == b.rstrip("/")
-
-
 def login_for(provider_id: str | None, base_url: str | None) -> Any:
     """The saved login a route to ``provider_id`` at ``base_url`` uses, or
     None. The URL decides first: a saved login with that base URL, the
@@ -110,10 +107,10 @@ def login_for(provider_id: str | None, base_url: str | None) -> Any:
     own = logins.get_login(provider_id) if provider_id else None
     if not base_url:
         return own
-    if own is not None and _same_url(own.provider_base_url, base_url):
+    if own is not None and providers.same_url(own.provider_base_url, base_url):
         return own
     for login in logins.load_logins().values():
-        if _same_url(login.provider_base_url, base_url):
+        if providers.same_url(login.provider_base_url, base_url):
             return login
     if own is not None and own.provider_base_url is None:
         return own

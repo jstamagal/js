@@ -407,10 +407,10 @@ def agent_ask(cfg, prompt_spec, model: str | None, *, config_pins: bool = True,
     --extra and the open chat the run was typed in pin unless ``run_pins`` is
     False, for a run before this one; a `MODEL` in the settings files other
     than the stock one pins only when ``config_pins``."""
-    first = routing.asks_of(cfg)[0]
-    pinned = (run_pins and (first.source in (routing.ENV, routing.FLAG) or cfg.layer_chat is not None)
-              or config_pins and first.source == routing.CONFIG
-              and first.model != settings.default_value("MODEL"))
+    named = routing.settings_model(routing.asks_of(cfg))
+    pinned = (run_pins and (named.source in (routing.ENV, routing.FLAG) or cfg.layer_chat is not None)
+              or config_pins and named.source == routing.CONFIG
+              and named.model != settings.default_value("MODEL"))
     if model is not None or not prompt_spec.model or pinned:
         return None
     return routing.Ask(f"{routing.AGENT} {cfg.agent_id}", model=prompt_spec.model)

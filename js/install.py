@@ -80,16 +80,18 @@ def default_model(environ: Mapping[str, str]) -> tuple[str | None, bool]:
     """The model js starts with outside a project (`MODEL`, or the entry the
     role it names is on, by the home's config files under the environment;
     None when nothing sets one), and whether it routes to a provider."""
-    settings = setting_layers.collect_settings(paths.home_config_files(), env=dict(environ))
-    ask = config.configured_ask(settings, environ, config.InvocationSources())
+    layers: list[setting_layers.RouteLayer] = []
+    settings = setting_layers.collect_settings(paths.home_config_files(), env=dict(environ), layers=layers)
+    asks = config.configured_asks(layers, settings)
+    named = routing.settings_model(asks).model
     try:
-        route = routing.resolve([ask], environ, fetch=True)
+        route = routing.resolve(asks, environ, fetch=True)
     except ValueError:  # `@cf/model`: no provider can have that name
-        return ask.model, False
+        return named, False
     if (pick := route.pick) is not None:
         passed = pick.role if pick.short else pick.passed[0][0] if pick.passed else None
         return pick.entry or passed, bool(pick.entry)
-    return route.model and ask.model, route.unlogged is None and bool(route.provider_id or route.base_url)
+    return route.model and named, route.unlogged is None and bool(route.provider_id or route.base_url)
 
 
 def _say_unrouted(model_id: str | None) -> None:

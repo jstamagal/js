@@ -51,6 +51,14 @@ neither it is an error. Direct
 providers use their default endpoint and official SDK env vars (`OPENAI_API_KEY`,
 `ANTHROPIC_API_KEY`, `DEEPSEEK_API_KEY`, `OPENROUTER_API_KEY`, etc.).
 
+A key goes to the server it was given for and to no other. An `API_KEY` is for
+the `PROVIDER` or `BASE_URL` set beside it, else for the server in use where it
+is set: the one named by the files below it, or, for `/set API_KEY`, the one the
+chat is on. Naming another server leaves it behind, whether a project file,
+`JS_BASE_URL`, `-u`, `-m`, `/set` or `/model` does it. A saved login's key and
+headers go to that login's address only, and `OPENAI_API_KEY` and its like to
+their provider's own. At any other address js sends `ENDPOINT_DEFAULT_KEY`.
+
 Provider env overrides (always win over the config files):
 
 | Variable | Effect |
@@ -80,7 +88,9 @@ Provider env overrides (always win over the config files):
   `~/.js/etc/secret-patterns`) calls it a secret or it is a UUID; otherwise it
   stays in the model,
   so `:free`, `:27b` and `:Q4_K_M` survive. A key it misses goes in
-  `JS_API_KEY`. No key: `JS_API_KEY`, else `ENDPOINT_DEFAULT_KEY`.
+  `--extra API_KEY=x` beside `-u`, or in `JS_API_KEY` beside `JS_BASE_URL`.
+  No key: `ENDPOINT_DEFAULT_KEY`. `JS_API_KEY` goes to a `-u` address only when
+  the settings name no other server.
 - No `@`: the model is `JS_MODEL`; with no `JS_MODEL` it is an error.
 - A `[` is an error: the wire goes in the scheme and effort goes in `-r`.
 - `-u` beats `JS_MODEL`, `JS_API_KEY` and `JS_PROVIDER`. In `JS_BASE_URL`, a
@@ -92,9 +102,10 @@ Provider env overrides (always win over the config files):
 - The run line shows `model=`, `key=set` or `key=none`, and `wire=`; never the
   key.
 
-Official SDK env vars (`AI_GATEWAY_API_KEY`, `OPENAI_API_KEY`,
-`OPENAI_BASE_URL`, `ANTHROPIC_API_KEY`) are read by the provider clients
-themselves and do not need to be copied into `API_KEY` or `BASE_URL`.
+Official env vars (`OPENAI_API_KEY`, `OPENAI_BASE_URL`, `ANTHROPIC_API_KEY`)
+are used for their own provider and do not need to be copied into `API_KEY` or
+`BASE_URL`. `OPENAI_API_KEY` goes to `OPENAI_BASE_URL` or api.openai.com, not to
+a `BASE_URL` set in js.
 
 ### Login store and REPL model picker
 
@@ -191,7 +202,7 @@ and the cached models from those logins. Use `js auth login` (or
 provider's model cache.
 
 For quick one-off REPL changes without saving a provider, set its parts for
-this session:
+this session, the key last: it is for the server the chat is on when you type it.
 
 ```text
 /set PROVIDER ollama

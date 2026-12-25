@@ -137,7 +137,7 @@ def test_no_picture_when_off_or_off_screen(picture, sent, chafa):
 
 def test_the_model_gets_the_paths_and_no_picture(picture, sent, chafa, monkeypatch, tmp_path):
     monkeypatch.setattr(generate_cli, "run",
-                        lambda a, values=None: generate_cli.Generated(outputs=[picture], cost_ticks=None))
+                        lambda a, values=None, asks=(): generate_cli.Generated(outputs=[picture], cost_ticks=None))
     tool = build_default_registry().resolve("generate")
     text = call_tool(tool, {"operation": "t2i", "prompt": "owl"}, ToolContext(cwd=tmp_path))
     assert text == str(picture)
@@ -231,7 +231,7 @@ async def _sixel_frames(picture):
 def test_js_generate_draws_the_picture_on_a_terminal_only(picture, monkeypatch, capsys):
     monkeypatch.setenv("JS_GENERATE_PREVIEW", "kitty")
     monkeypatch.setattr(generate_cli, "run",
-                        lambda a, values=None: generate_cli.Generated(outputs=[picture], cost_ticks=None))
+                        lambda a, values=None, asks=(): generate_cli.Generated(outputs=[picture], cost_ticks=None))
     assert entry.main(["generate", "--t2i", "-p", "owl"]) == 0
     assert capsys.readouterr().out == f"{picture}\n"
 
@@ -248,7 +248,7 @@ def test_js_generate_draws_the_picture_on_a_terminal_only(picture, monkeypatch, 
 def test_off_draws_nothing_on_a_terminal(picture, monkeypatch):
     monkeypatch.setenv("JS_GENERATE_PREVIEW", "off")
     monkeypatch.setattr(generate_cli, "run",
-                        lambda a, values=None: generate_cli.Generated(outputs=[picture], cost_ticks=None))
+                        lambda a, values=None, asks=(): generate_cli.Generated(outputs=[picture], cost_ticks=None))
     terminal = io.StringIO()
     terminal.isatty = lambda: True  # type: ignore[method-assign]
     monkeypatch.setattr(sys, "stdout", terminal)

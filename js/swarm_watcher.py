@@ -85,18 +85,21 @@ class Verdict:
     note: str = ""   # what the log says besides: a verdict that was not given
 
 
-def settings() -> dict:
-    """The watcher's settings: stock, the home and the environment."""
-    # Not config.run_settings(): the swarm can write its directory's .js/ and .isolate.
-    return setting_layers.collect_settings()
+def settings() -> tuple[dict, tuple[routing.Ask, ...]]:
+    """The watcher's settings, and what they ask of the route: stock, the home
+    and the environment."""
+    # Not config.run_asks(): the swarm can write its directory's .js/ and .isolate.
+    layers: list[setting_layers.RouteLayer] = []
+    values = setting_layers.collect_settings(layers=layers)
+    return values, config.configured_asks(layers, values)
 
 
-def route(model: str, values: dict) -> routing.ModelRoute:
+def route(model: str, values: dict, asks: tuple[routing.Ask, ...]) -> routing.ModelRoute:
     """The watcher's route: ``model`` as `-m` takes it, or an endpoint URL as `-u` does."""
     if "://" in model:
-        return generate_route.resolve(url=model, explicit_model=None, default_model=None, values=values,
+        return generate_route.resolve(asks=asks, url=model, explicit_model=None, default_model=None, values=values,
                                       missing="the watcher's URL names no model")
-    return generate_route.resolve(url=None, explicit_model=model, default_model=None, values=values,
+    return generate_route.resolve(asks=asks, url=None, explicit_model=model, default_model=None, values=values,
                                   missing="the watcher needs a model")
 
 
@@ -204,7 +207,7 @@ def look(model: routing.ModelRoute, values: dict, watcher: persona.PromptSpec, s
     """One look: the verdict of the agent ``watcher`` on the digest ``shown``.
     A role in ``model`` goes on to its next entry when a request fails for good."""
     def now() -> routing.ModelRoute:
-        return route(model.asks[-1].model, values) if model.pick is not None else model
+        return generate_route.routed(model.asks, values) if model.pick is not None else model
 
     model = now()
     messages = [ai.system_message(watcher.system), ai.user_message(shown)]

@@ -17,7 +17,7 @@ import os
 import re
 from pathlib import Path
 
-from . import atomic, config, paranoid, paths as _paths, settings as _settings
+from . import atomic, config, paranoid, paths as _paths, setting_layers, settings as _settings
 
 FILENAME = ".env"
 
@@ -159,6 +159,7 @@ def load(cwd: Path | None = None, environ: dict[str, str] | None = None, *, sett
     env = os.environ if environ is None else environ
     inside = (cwd or Path.cwd()).resolve(strict=False) / FILENAME if jailed else None
     applied: list[Path] = []
+    given: dict[str, int] = {}
     for path in candidate_files(cwd, settings=settings):
         if path == inside and not path.resolve().is_relative_to(path.parent):
             continue    # a link out, which a jailed program may have made
@@ -174,5 +175,9 @@ def load(cwd: Path | None = None, environ: dict[str, str] | None = None, *, sett
             paranoid.give_jailed(values)
             continue
         for name, value in values.items():
-            env.setdefault(name, value)
+            # A js started by js has the names its parent filled already.
+            if env.setdefault(name, value) == value:
+                given.setdefault(name, len(applied))
+    if env is os.environ:
+        setting_layers.FROM_DOTENV = given
     return applied

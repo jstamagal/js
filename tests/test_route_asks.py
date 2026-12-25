@@ -5,7 +5,9 @@ and /model may move, and that a key stays with the endpoint it was set for."""
 from __future__ import annotations
 
 import asyncio
+import itertools
 import json
+import os
 from dataclasses import replace
 
 import pytest
@@ -13,6 +15,8 @@ import pytest
 from js import (
     commit_cli,
     config,
+    dotenv,
+    endpoint_uri,
     login_defaults,
     logins,
     memory as M,
@@ -23,7 +27,6 @@ from js import (
     repl_settings_commands,
     run_assembly,
     session_catalog,
-    setting_layers,
     settings_watch,
 )
 from js.config import InvocationSources, OpenChat, config_files, from_env
@@ -32,7 +35,7 @@ from js.repl import live_state
 from js.repl_commands import run_rc_commands
 from js.repl_state import ReplState
 from js.routing import Ask, ProviderNotLoggedInError, asks_of, resolve
-from js.setting_layers import collect_settings
+from js.setting_layers import RouteLayer
 
 ALPHA = ("https://alpha.test/v1", "alpha-key")
 BETA = ("https://beta.test/v1", "beta-key")
@@ -166,14 +169,7 @@ def test_a_key_typed_for_an_endpoint_does_not_follow_a_switch(home, held):
         chat.model("beta/n") if line == "/model" else chat.set(line)
         assert chat.route[1:] == ("beta", *BETA)
         assert chat.state.settings["API_KEY"] is None
-        assert before[3] == ALPHA[1]
-
-
-def test_a_key_typed_on_its_own_follows_a_model_but_not_a_provider(home):
-    configure(home, MODEL="alpha/m")
-    chat = Chat(start()).set("API_KEY typed-key")
-    assert chat.model("beta/n").route == ("n", "beta", BETA[0], "typed-key")
-    assert chat.set("PROVIDER alpha").route[1:] == ("alpha", *ALPHA)
+        assert before[3] == (ALPHA[1] if "PROVIDER" in held else endpoint_uri.DUMMY_KEY)
 
 
 @pytest.mark.parametrize("held", [{"PROVIDER": "alpha"}, {"BASE_URL": "http://one.test/v1"}])
@@ -211,10 +207,10 @@ def test_no_other_key_takes_the_place_of_one_that_stayed_behind(home, tmp_path, 
 @pytest.mark.parametrize("line", ["BASE_URL=http://two.test/v1", "PROVIDER=beta", "MODEL=beta/m"])
 @pytest.mark.parametrize("held", ["environment", "settings file", "command line", "/set"])
 def test_the_key_of_a_chat_does_not_go_to_the_server_a_run_typed_in_it_names(home, monkeypatch, held, line):
-    configure(home, MODEL="alpha/m", **({"API_KEY": "the-key"} if held == "settings file" else {}))
+    configure(home, MODEL="m", BASE_URL="http://one.test/v1", **({"API_KEY": "the-key"} if held == "settings file" else {}))
     if held == "environment":
         monkeypatch.setenv("JS_API_KEY", "the-key")
-    chat = Chat(start(*(["API_KEY=the-key"] if held == "command line" else []))).set("BASE_URL http://one.test/v1")
+    chat = Chat(start(*(["API_KEY=the-key"] if held == "command line" else [])))
     if held == "/set":
         chat.set("API_KEY the-key")
     assert route(from_env(save_session=False, sources=chat.typed()))[2:] == ("http://one.test/v1", "the-key")
@@ -233,7 +229,7 @@ def test_a_model_named_for_a_typed_commit_is_the_chats_providers(home, extras, m
 
 
 @pytest.mark.parametrize("line, then", [
-    ("API_KEY new-key", ("claude-haiku-5-1", "beta", BETA[0], "new-key")),
+    ("API_KEY new-key", ("claude-haiku-5-1", "beta", *BETA)),
     ("MODEL alpha/other", ("other", "alpha", *ALPHA)),
 ])
 def test_only_another_model_takes_the_place_of_a_name_whose_list_is_being_read(home, monkeypatch, line, then):
@@ -251,16 +247,15 @@ def test_only_another_model_takes_the_place_of_a_name_whose_list_is_being_read(h
     assert bool(said) == line.startswith("MODEL")
 
 
-def test_a_typed_key_and_a_typed_url_go_together_in_either_order(home):
+def test_a_typed_key_is_for_the_url_in_use_when_it_was_typed(home):
     configure(home, MODEL="m", PROVIDER="alpha", BASE_URL="http://one.test/v1", API_KEY="one-key")
-    lines = ["API_KEY typed-key", "BASE_URL http://two.test/v1"]
-    for order in (lines, lines[::-1]):
+    lines = ["BASE_URL http://two.test/v1", "API_KEY typed-key"]
+    for order, key in (lines, "typed-key"), (lines[::-1], endpoint_uri.DUMMY_KEY):
         chat = Chat(start())
         for line in order:
             chat.set(line)
-        assert chat.route[2:] == ("http://two.test/v1", "typed-key")
-        assert chat.set("BASE_URL http://three.test/v1").route[2] == "http://three.test/v1"
-        assert chat.route[3] not in ("typed-key", "one-key", ALPHA[1])
+        assert chat.route[2:] == ("http://two.test/v1", key)
+        assert chat.set("BASE_URL http://three.test/v1").route[2:] == ("http://three.test/v1", endpoint_uri.DUMMY_KEY)
 
 
 @pytest.mark.parametrize("change", [{"PROVIDER": "beta"}, {"BASE_URL": "https://two.test/v1"}])
@@ -290,14 +285,13 @@ def test_a_repl_starts_on_the_same_endpoint_and_key_as_a_prompt_run(home, tmp_pa
     state = live_state(cfg, agent(""), messages=[])
     assert run_rc_commands(state, cfg, config_files(tmp_path, InvocationSources())) == []
     assert route(state.config_for_turn(cfg)) == route(cfg) == ("m", None, "http://project.test/v1", "sk-dummy-key")
-    assert state.settings["API_KEY"] == "sk-dummy-key"
 
 
-def test_a_key_on_its_own_goes_to_the_provider_the_model_names(home):
+def test_a_key_on_its_own_goes_to_the_provider_the_model_beside_it_names(home):
     configure(home, MODEL="alpha/m", API_KEY="general-key")
     chat = Chat(start())
     assert chat.route == ("m", "alpha", ALPHA[0], "general-key")
-    assert chat.model("beta/n").route == ("n", "beta", BETA[0], "general-key")
+    assert chat.model("beta/n").route == ("n", "beta", *BETA)
     assert chat.set("MODEL alpha/m").route == ("m", "alpha", ALPHA[0], "general-key")
 
 
@@ -306,10 +300,11 @@ def test_a_reloaded_key_stays_with_the_configured_provider(home):
     chat = Chat(start())
     chat.model("beta/n")
     chat.state.settings["API_KEY"] = "two"
-    reload = settings_watch.Reload(settings=dict(chat.state.settings), keys=("API_KEY",), entries={}, error=None)
+    reload = settings_watch.Reload(settings=dict(chat.state.settings), keys=("API_KEY",), entries={}, error=None,
+                                   layers=[RouteLayer("config", {"MODEL": "m", "PROVIDER": "alpha", "API_KEY": "two"})])
     repl_settings_commands.apply_reload(reload, chat.state, chat.cfg)
     assert chat.route == ("n", "beta", *BETA)
-    assert chat.model("alpha/m").route[1:] == ("alpha", *ALPHA)
+    assert chat.model("alpha/m").route[1:] == ("alpha", ALPHA[0], "two")
 
 
 # -- who wins ----------------------------------------------------------------
@@ -365,14 +360,6 @@ def test_a_stamp_that_cannot_route_leaves_the_configured_model(home):
     resumed = run_assembly.resume(kept, None, None)
     assert resumed.unreachable == "anthropic/claude"
     assert settled(kept, agent("beta/of-agent"), config_pins=False) == ("m", "alpha", *ALPHA)
-
-
-def test_a_general_key_still_goes_where_a_resumed_chats_subagent_does(home):
-    configure(home, MODEL="alpha/m", API_KEY="general-key")
-    cfg = stamped(start(), "x", "beta")
-    cfg = run_assembly.start_route(cfg, agent(""), run_assembly.resume(cfg, None, None), config_pins=True)
-    assert route(cfg) == ("x", "beta", *BETA)
-    assert route(run_assembly.route(cfg, "openrouter/y"))[1::2] == ("openrouter", "general-key")
 
 
 def test_a_resumed_model_id_is_the_endpoints_own(home):
@@ -437,7 +424,7 @@ def test_a_role_needs_its_own_providers_login(home, held):
     model id, nor is the chat's key sent to that vendor."""
     configure(home, MODEL="alpha/m", MODEL_ROLES={"title": "anthropic/small"}, **held)
     def target():
-        return resolve((*start().asks, Ask("title", model="title", strict=True, beside=True)))
+        return resolve((*start().asks, Ask("title", model="title", strict=True)))
 
     assert target().pick.passed == (("anthropic/small", msgs.ROLE_ENTRY_NO_LOGIN),)
     configure(home, MODEL="alpha/m", MODEL_ROLES={"title": "beta/small"}, **held)
@@ -463,13 +450,12 @@ def test_a_layer_that_repeats_the_url_keeps_it_for_its_own_provider(home, tmp_pa
     assert (cfg.provider_id, cfg.provider_base_url, cfg.provider_api_key) == tuple(named.values())
 
 
-def test_a_layer_can_clear_the_url_and_the_key_below(tmp_path):
-    low, high = tmp_path / "low.json", tmp_path / "high.json"
-    low.write_text(json.dumps({"BASE_URL": "http://box.test/v1", "API_KEY": "k", "EFFORT": "high"}))
-    for cleared, kept in (({"API_KEY": None}, {"BASE_URL": "http://box.test/v1"}), ({"BASE_URL": None}, {})):
-        high.write_text(json.dumps(cleared))
-        found = collect_settings([low, high], env={})
-        assert {key: found[key] for key in ("BASE_URL", "API_KEY") if key in found} == kept
+def test_a_layer_can_clear_the_url_and_the_key_below(home, tmp_path):
+    configure(home, MODEL="alpha/m", BASE_URL="http://box.test/v1", API_KEY="k", PROVIDER="alpha")
+    (tmp_path / ".js").mkdir()
+    for cleared, there in (({"API_KEY": None}, ("http://box.test/v1", endpoint_uri.DUMMY_KEY)), ({"BASE_URL": None}, ALPHA)):
+        (tmp_path / ".js" / "settings.json").write_text(json.dumps(cleared))
+        assert route(start())[2:] == there
 
 
 @pytest.mark.parametrize("model", ["qwen", "alpha/qwen"])
@@ -482,13 +468,12 @@ def test_the_env_endpoint_takes_the_general_key_of_the_files(home, monkeypatch, 
 
 # -- JS_BASE_URL in the -u form ------------------------------------------------
 
-def test_the_env_endpoint_takes_the_users_key(monkeypatch):
-    env = {"JS_BASE_URL": "http://qwen@box.test/v1"}
-    held = {"API_KEY": "real-key", "ENDPOINT_DEFAULT_KEY": "my-default"}
-    assert setting_layers.apply_env_overrides(dict(held), env)["API_KEY"] == "real-key"
-    assert setting_layers.apply_env_overrides({**held, "API_KEY": None}, env)["API_KEY"] == "my-default"
-    # A key set with a provider or a URL is that endpoint's.
-    assert setting_layers.apply_env_overrides({**held, "PROVIDER": "alpha"}, env)["API_KEY"] == "my-default"
+@pytest.mark.parametrize("held, key", [({"API_KEY": "real-key"}, "real-key"), ({}, "my-default"),
+                                       ({"API_KEY": "real-key", "PROVIDER": "alpha"}, "my-default")])
+def test_the_env_endpoint_takes_a_key_set_for_nowhere_else(home, monkeypatch, held, key):
+    configure(home, ENDPOINT_DEFAULT_KEY="my-default", **held)
+    monkeypatch.setenv("JS_BASE_URL", "http://qwen@box.test/v1")
+    assert route(start())[2:] == ("http://box.test/v1", key)
 
 
 # -- the record --------------------------------------------------------------
@@ -499,3 +484,60 @@ def test_a_typed_switch_is_recorded_before_the_next_turn(home, line):
     cfg = stamped(start(), "m", "alpha")
     Chat(cfg).set(line)
     assert session_catalog.last_stamp(cfg.session_file)["provider"] == "beta"
+
+
+# -- every way in pairs --------------------------------------------------------
+
+LAYERS = ("home", "project", "jsrc", "preset", ".env", "environment", "flags", "chat")
+KINDS = {"MODEL": "{login}/m", "PROVIDER": "{login}", "BASE_URL": "https://url{n}.test/v1", "API_KEY": "given-{n}"}
+WAYS = [(layer, kind) for layer in LAYERS for kind in KINDS] + [
+    ("flags", "-m"), ("flags", "-u"), ("environment", "-u"), (".env", "-u"), ("chat", "/model")]
+
+
+def led(home, project, ways):
+    """The URL and key of a chat's next turn when ``ways`` set, one by one,
+    what they stand for, over a home on alpha."""
+    asked = {layer: {} for layer in LAYERS}
+    asked["home"]["MODEL"] = "alpha/m"
+    for n, (layer, kind) in enumerate(ways):
+        word = {"-u": "http://m@url{n}.test/v1", "-m": KINDS["MODEL"], "/model": KINDS["MODEL"]}.get(kind) or KINDS[kind]
+        asked[layer]["BASE_URL" if kind == "-u" and layer != "flags" else kind] = word.format(n=n, login=("alpha", "beta")[n])
+    (home / "settings.json").write_text(json.dumps(asked["home"]), encoding="utf-8")
+    (project / ".js" / "settings.json").write_text(json.dumps(asked["project"]), encoding="utf-8")
+    for path, layer in ((project / ".js" / "jsrc", "jsrc"), (home / "jsrc.pre", "preset")):
+        path.write_text("".join(f"set {key} {value}\n" for key, value in asked[layer].items()), encoding="utf-8")
+    (project / ".env").write_text("".join(f"JS_{key}={value}\n" for key, value in asked[".env"].items()), encoding="utf-8")
+    flags, kept = asked["flags"], dict(os.environ)
+    model, url = flags.pop("-m", None), flags.pop("-u", None)
+    try:
+        os.environ.update({f"JS_{key}": value for key, value in asked["environment"].items()})
+        dotenv.load(project)
+        extras = [f"{key}={value}" for key, value in flags.items()]
+        extras = endpoint_uri.parse(url).under(extras) if url else extras
+        chat = Chat(run_assembly.route(from_env(save_session=False, sources=InvocationSources(
+            extras=tuple(extras), presets=("pre",), explicit_endpoint=bool(url))), model))
+        for key, value in asked["chat"].items():
+            chat.model(value) if key == "/model" else chat.set(f"{key} {value}")
+        return chat.route[2:]
+    finally:
+        os.environ.clear()
+        os.environ.update(kept)
+
+
+def test_no_pair_of_ways_takes_a_key_to_a_server_it_was_not_given_for(home, tmp_path):
+    project = tmp_path / "home" / "project"
+    (project / ".js").mkdir(parents=True)
+    os.chdir(project)
+    alone = {way: led(home, project, [way]) for way in WAYS}
+    wrong = []
+    for low, high in itertools.product(WAYS, repeat=2):
+        if LAYERS.index(low[0]) > LAYERS.index(high[0]) or low == high:
+            continue
+        url, key = led(home, project, [low, high])
+        of_its_own = {ALPHA[1]: ALPHA[0], BETA[1]: BETA[0]}
+        if low[0] != high[0] or low[0] == "chat":
+            # A key set below, or typed before, is for the server there was then.
+            of_its_own["given-0"] = alone[low][0]
+        if of_its_own.get(key, url) != url:
+            wrong.append((low, high, url, key))
+    assert wrong == []

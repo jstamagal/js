@@ -675,16 +675,11 @@ def _setup(args: argparse.Namespace, dispatch_argv: list[str]) -> Setup | int:
         # Prepended, not appended, so an explicit --extra on the same command
         # line still overrides a field the spec filled in.
         try:
-            env = os.environ
-            if sources.chat is not None:
-                # An open chat's settings have its key, JS_API_KEY too, beside the server it is for.
-                keys = settings.env_names_for(settings.SPEC_BY_KEY["API_KEY"])
-                env = {name: value for name, value in env.items() if name not in keys}
-            endpoint = endpoint_uri.parse(args.url, settings=run_settings(sources=sources), env=env)
+            endpoint = endpoint_uri.parse(args.url, env=os.environ)
         except endpoint_uri.EndpointSpecError as exc:
             msgs.warn(msgs.BAD_URL_SPEC, error=exc)
             return 2
-        sources = replace(sources, extras=(*endpoint.as_settings(), *sources.extras), explicit_endpoint=True)
+        sources = replace(sources, extras=endpoint.under(sources.extras), explicit_endpoint=True)
         set_invocation(sources)
     else:
         # The env layer reads a JS_BASE_URL in the -u form; one it cannot

@@ -37,7 +37,6 @@ if Path(sys.prefix).resolve() != VENV.resolve() and (VENV / "bin" / "python").ex
     os.execv(python, [python, str(Path(__file__).resolve()), *sys.argv[1:]])
 
 from js import endpoint_uri, paths, session_store, swarm_run, swarm_watcher  # noqa: E402 - after the move into js's venv
-from js.config import run_settings  # noqa: E402
 from js.swarm import Inbox, Room  # noqa: E402
 
 EXAMPLES = """examples:
@@ -152,13 +151,13 @@ def read_task(args: argparse.Namespace) -> str:
     return "\n\n".join(p.strip() for p in parts if p.strip())
 
 
-def seat_model(entry: tuple[str, str], settings: dict) -> tuple[str | None, dict]:
-    """The spec's `model` and the opts one -m or -u entry gives an agent."""
-    kind, value = entry
-    if kind == "model":
-        return value, {}
-    endpoint = endpoint_uri.parse(value, settings=settings, env=os.environ)
-    return None, dict(item.split("=", 1) for item in endpoint.as_settings())
+def seat_model(entry: tuple[str, str] | None, extras: list[str]) -> tuple[str | None, dict]:
+    """The spec's `model` and the opts one -m or -u entry gives an agent, with
+    the --extra settings over them."""
+    kind, value = entry or ("model", None)
+    if kind == "url":
+        value, extras = None, endpoint_uri.parse(value, env=os.environ).under(extras)
+    return value, dict(item.split("=", 1) for item in extras)
 
 
 def new_spec(args: argparse.Namespace, task: str, work: Path, chat: Path) -> dict:
@@ -166,18 +165,14 @@ def new_spec(args: argparse.Namespace, task: str, work: Path, chat: Path) -> dic
     count = max(args.n, len(args.pool or ()))
     names = [f"a{i}" for i in range(1, count + 1)]
     lead = names[0]
-    settings = run_settings(work)
-    opts: dict[str, str] = {}
     for item in args.extra:
-        key, sep, value = item.partition("=")
-        if not sep:
+        if "=" not in item:
             raise SystemExit(f"jswarm: --extra wants KEY=VALUE, not {item!r}")
-        opts[key.strip()] = value
     seats = chat / "seats"
     seats.mkdir(exist_ok=True)
     agents = []
     for i, name in enumerate(names):
-        model, endpoint = seat_model(pool[i % len(pool)], settings) if pool[0] else (None, {})
+        model, opts = seat_model(pool[i % len(pool)], args.extra)
         roster = ", ".join(n for n in names if n != name)
         seat = seats / f"{name}.md"
         seat.write_text(SEAT.format(name=name, count=count, work=work, roster=roster or "no one else",
@@ -185,7 +180,7 @@ def new_spec(args: argparse.Namespace, task: str, work: Path, chat: Path) -> dic
         opener = task if count == 1 else (LEAD if name == lead else PEER).format(task=task, work=work, lead=lead)
         agents.append({"name": name, "opener": opener, "agent": args.agent, "model": model,
                        "effort": args.reasoning, "cwd": str(work), "seat_file": str(seat),
-                       "opts": {**endpoint, **opts}})
+                       "opts": opts})
     spec = {"root": str(chat / "bus"), "jail": str(work), "agents": agents, "task": task,
             "start_head": swarm_watcher.head(work)}
     if args.slots is not None:
@@ -584,9 +579,9 @@ def main() -> int:
     swarm = Swarm(args, spec, chat)
     if args.watcher:
         jail = Path(spec["jail"])
-        values = swarm_watcher.settings()
+        values, asks = swarm_watcher.settings()
         try:
-            swarm.watcher_route = swarm_watcher.route(args.watcher, values)
+            swarm.watcher_route = swarm_watcher.route(args.watcher, values, asks)
             swarm.watcher_agent = swarm_watcher.agent(swarm.watcher_route, values, jail)
         except (ValueError, OSError) as exc:
             ap.error(f"-W: {exc}")

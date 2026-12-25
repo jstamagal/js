@@ -163,6 +163,7 @@ class Collected:
     fset: dict[str, str]
     sources: dict[str, Path | str] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
+    layers: list[setting_layers.RouteLayer] = field(default_factory=list)
 
     def value(self, entry: Entry) -> Any:
         if entry.fset:
@@ -188,24 +189,26 @@ def collect(cwd: Path | None = None) -> Collected:
     settings = _s.seed_defaults()
     sources: dict[str, Path | str] = {}
     warnings: list[str] = []
+    layers: list[setting_layers.RouteLayer] = []
     before = _values(settings)
     for path in files:
         if not path.exists():
             continue
         try:
-            warnings.extend(setting_layers.load_config_files([path], settings))
+            warnings.extend(setting_layers.load_config_files([path], settings, layers=layers))
         except FileNotFoundError as exc:
             warnings.append(str(exc))
         after = _values(settings)
         sources.update((name, path) for name, value in after.items() if value != before[name])
         before = after
+    setting_layers.apply_env_overrides(copy.deepcopy(settings), layers=layers)
     for spec in _s.REGISTRY:
         value = setting_layers.env_value(spec, os.environ, REMOVE)
         if value is not REMOVE:
             settings[spec.key] = value
             sources[spec.key] = "env"
     shown = {name: fset.lookup(name) or "" for name in fset.FIXED}
-    return Collected(settings, shown, sources, warnings)
+    return Collected(settings, shown, sources, warnings, layers)
 
 
 def stock(entry: Entry) -> Any:

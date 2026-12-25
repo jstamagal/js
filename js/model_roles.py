@@ -540,7 +540,7 @@ async def ask(role: str, prompt: str, cfg: Any, *, system: str | None = None,
     from . import output, routing, stream_transport
 
     asks = (*routing.asks_of(cfg), routing.Ask(role, model=role, roles=table(getattr(cfg, "settings", None)),
-                                               strict=True, beside=True))
+                                               strict=True))
     failed: list[tuple[str, str]] = []
 
     async def request(route: ModelRoute) -> str:

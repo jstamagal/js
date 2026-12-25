@@ -11,35 +11,44 @@ route came from (`cfg.asks`), the REPL holds those plus the `/set` and `/model`
 lines typed since (`ReplState.asked`, `ReplState.typed`), and each turn resolves
 them again. So undoing a `/set` is dropping its ask.
 
-A run's asks, in order: what its settings ask (`config.configured_ask`: MODEL,
-PROVIDER, BASE_URL and API_KEY after the files, env and `--extra` are layered),
-agent.yaml's `model:`, the resumed chat's stamp, `-m`, then `/set` and `/model`.
-Subagents, model roles, compaction and `js generate -m` add their own ask.
+A run's asks, in order: what its settings ask (`config.configured_asks`), one
+ask for each layer that sets MODEL, PROVIDER, BASE_URL or API_KEY
+(`setting_layers.RouteLayer`: each settings file, jsrc and preset, each `.env`,
+the environment, the command line's `--extra` and `-u`), then agent.yaml's
+`model:`, the resumed chat's stamp, `-m`, then `/set` and `/model`. Subagents,
+model roles, compaction and `js generate -m` add their own ask.
 
 How one ask moves the route:
 
 1. **A provider** (`PROVIDER`): another provider than the current one leaves the URL, key and headers behind.
-2. **A URL** (`BASE_URL`): another URL than the current one leaves the key behind.
-3. **A key** (`API_KEY`): belongs to the provider and URL in use. Asked for with neither, it is the general key, and goes to whichever provider a model id names.
+2. **A URL** (`BASE_URL`): another URL than the current one leaves the key and headers behind.
+3. **A key** (`API_KEY`) is for one address: the provider and URL its own ask names, else the ones in use, and goes to no other. An ask with only a model and a key, with no PROVIDER or BASE_URL in use, gives it to the provider that model leads to. Asked for before any address, it is for the first one. Back at an address, its key counts again; a typed one is forgotten when the chat leaves (`repl_state.ask_route`).
 4. **A model id.** `providers.parse_model_prefix` splits on the first `/`.
    - The first segment must match `[A-Za-z0-9_.-]+`, else `ValueError: Invalid provider name`.
    - It splits only if the segment names a provider js knows, and the rest is non-empty: builtins (`_BUILTINS` in `providers.py`, aliases, any case), then models.dev providers the `ai` SDK supports (`_catalog_providers`), then a saved login.
    - The prefix of the provider in use is dropped.
-   - Another prefix moves the route there when it has a saved login, when there is a general key, or when no PROVIDER is set and its own env key may route it (`env_key_routes_prefix`: only `openrouter`).
+   - Another prefix moves the route there when it has a saved login, when a key was asked for it, or when no PROVIDER is set and its own env key may route it (`env_key_routes_prefix`: only `openrouter`).
    - Otherwise, under a PROVIDER, the **whole** string goes there as the model id (`anthropic/claude-x` on a gateway like `omp`). `/model` and `/set MODEL` also send it whole to a bare BASE_URL (`Ask.here`). A model role, agent.yaml in the catalog check and `js generate` never do (`Ask.strict`).
    - A role's name (`model_roles.is_role`) goes through the role's entries, each read as a model id, and stops at the first that leads somewhere and has not failed in this run. `ModelRoute.pick` says which, and what it passed over.
    - A short name (`model_roles.short_name`: `opus`, `glm flash`) that is no role takes the newest model of that name among the logins' lists (`model_roles.short_models`). Only saved logins count, and the provider in use. `resolve(..., fetch=True)` asks for a list never read, 5 s at most; without `fetch` the route has `unread`. The ask keeps what it found (`Ask.found`), a family's model too, so a chat stays on it until the name is asked for again, its login is gone, or another PROVIDER or BASE_URL is set; where the default model leads does not count. `ModelRoute.short` keeps the name. With no such model the route is refused; it never falls back on `default`.
    - Otherwise the route is `unlogged`, and `routing.require` raises `ProviderNotLoggedInError`.
    - A model from a `-u` URL or a chat's stamp is the endpoint's own id and is never split (`Ask.whole`).
 
-The same rule holds between settings layers (`setting_layers.one_layer`): a
-file, the environment or `--extra` that names another PROVIDER does not take the
-URL and key of the layers below, nor one that names another BASE_URL their key.
+A layer that empties a setting (`null`, `""`) takes what the layers below asked
+of it back out, and with a provider its URL and key, with a URL its key
+(`routing.without`).
 
-Last, what nobody asked for is filled in:
+Last, what nobody asked for is filled in (`routing._filled`):
 
-- from the saved login: base URL, key, headers;
-- from the provider definition: `provider_base_url` (first set `base_url_env`, else `default_base_url`) and `provider_api_key` (first set `api_key_env`, else `default_api_key`). With the role `default` empty, the `*_MODEL` env var of a pinned PROVIDER names the model.
+- the URL: the saved login's, else the provider's (`provider_base_url`: first set `base_url_env`, else `default_base_url`);
+- the saved login's key and headers, at the login's own URL only;
+- the provider's first set `api_key_env`, at the URL its `base_url_env` or `default_base_url` gives only;
+- at any other URL `ENDPOINT_DEFAULT_KEY`: no login's key and no key of the environment goes to a `BASE_URL` it was not given for. With the role `default` empty, the `*_MODEL` env var of a pinned PROVIDER names the model.
+
+A request that a server redirects to another origin goes there without the key
+and without the login's headers (`stream_transport.stay_home`); the same host's
+https in place of its http keeps them. A base URL's `?query` stays at the end of
+every request's URL (`providers.sdk_provider`).
 
 Then `model_client.resolve_model` builds the SDK model:
 
@@ -80,21 +89,21 @@ Verified with `endpoint_uri.parse`:
 
 | Input | model | key | base | provider |
 | --- | --- | --- | --- | --- |
-| `http://qwen27b@foo:8080/v1` | qwen27b | sk-dummy-key | http://foo:8080/v1 | openai-completions |
-| `http://qwen27b@foo:8080` | qwen27b | sk-dummy-key | http://foo:8080 | **anthropic-custom** |
+| `http://qwen27b@foo:8080/v1` | qwen27b | — | http://foo:8080/v1 | openai-completions |
+| `http://qwen27b@foo:8080` | qwen27b | — | http://foo:8080 | **anthropic-custom** |
 | `http://qwen27b:sk-no-key@foo/v1` | qwen27b | sk-no-key | http://foo/v1 | openai-completions |
-| `http://qwen3:27b@box:11434/v1` | qwen3:27b | sk-dummy-key | http://box:11434/v1 | openai-completions |
-| `http://m:Q4_K_M@h/v1` | m:Q4_K_M | sk-dummy-key | http://h/v1 | openai-completions |
-| `http://m:x@h/v1` | **m:x** | sk-dummy-key | http://h/v1 | openai-completions |
+| `http://qwen3:27b@box:11434/v1` | qwen3:27b | — | http://box:11434/v1 | openai-completions |
+| `http://m:Q4_K_M@h/v1` | m:Q4_K_M | — | http://h/v1 | openai-completions |
+| `http://m:x@h/v1` | **m:x** | — | http://h/v1 | openai-completions |
 | `anthropic+http://claude-sonnet-5:sk-foo-bar-baz@localhost:8317` | claude-sonnet-5 | sk-foo-bar-baz | http://localhost:8317 | anthropic-custom |
 
 Rules:
 
 - **Model and key** are everything between `://` and the last `@`. The text after the last `:` is the key only when `secret_patterns.is_secret` says so: a known key prefix (from `defaults/etc/secret-patterns`, or `~/.js/etc/secret-patterns`), or high entropy. A UUID is a key too.
-- **Defaults.** No key: `JS_API_KEY`, else an `API_KEY` set with no PROVIDER or BASE_URL, else `ENDPOINT_DEFAULT_KEY` (`sk-dummy-key`). No `@`: the model comes from `JS_MODEL`, and is an error if that is unset.
+- **Defaults.** No key: one given on the same layer (`--extra API_KEY=…` beside `-u`, `JS_API_KEY` beside `JS_BASE_URL`), else a key set with no model, provider or URL anywhere below, else `ENDPOINT_DEFAULT_KEY` (`sk-dummy-key`). `JS_API_KEY` beside `-u` is for the server the settings name, and goes to the URL only when they name none. No `@`: the model comes from `JS_MODEL`, and is an error if that is unset.
 - **Errors.** `[` in the scheme or userinfo is refused (no bracket syntax); use the `wire+` prefix. An empty text after `:` (`model:@host`) is an error. Only `http` and `https` schemes are allowed.
-- **What it sets.** `-u` becomes `--extra MODEL=… PROVIDER=… BASE_URL=… API_KEY=…` (`EndpointSpec.as_settings`), so it beats jsrc and env.
-- **`JS_BASE_URL` in this form** (detected by a `+` in the scheme or an `@`) sets the same four. A `JS_MODEL`, `JS_API_KEY` or `JS_PROVIDER` that contradicts the URL is an error naming both. The jsrc `BASE_URL` setting is a plain base URL only.
+- **What it sets.** `-u` becomes `--extra MODEL=… PROVIDER=… BASE_URL=…`, and `API_KEY=…` when the URL has a key (`EndpointSpec.under`), so it beats jsrc and env.
+- **`JS_BASE_URL` in this form** (detected by a `+` in the scheme or an `@`) sets the same. A `JS_MODEL`, `JS_API_KEY` or `JS_PROVIDER` that contradicts the URL is an error naming both. The jsrc `BASE_URL` setting is a plain base URL only.
 - **Errors print safely.** `shown()` masks the key as `***`.
 - **Continue and Resume lines.** They record the `-u` with its resolved wire (`js -u openai+http://...`), also for a base URL that is no provider's or login's own; any other route is `--model provider/model`.
 
@@ -106,7 +115,7 @@ Rules:
 | ollama | `js -u http://qwen3:27b@host:11434/v1` | `js auth login ollama` (default key `ollama`) |
 | vLLM / SGLang / LM Studio / TabbyAPI / TGI / ... | `-u ...` | `js auth login vllm` etc. (builtins with default local ports) |
 | Any OpenAI-compatible server | `-u http://m@host/v1` | `js auth login` → `<add custom provider>` → shape `openai-completions` |
-| Anthropic-compatible proxy (CLIProxyAPI, DeepSeek `/anthropic`) | `JS_API_KEY=x js -u anthropic+http://m@host:8317` | custom provider, shape `anthropic-custom` |
+| Anthropic-compatible proxy (CLIProxyAPI, DeepSeek `/anthropic`) | `js -u anthropic+http://m@host:8317 --extra API_KEY=x` | custom provider, shape `anthropic-custom` |
 | CLIProxyAPI on the OpenAI wire | — | custom provider, shape `cliproxyapi` (adds the optional headers prompt, `include_reasoning`, `reasoning_blocks`, `prompt_cache_key`) |
 
 Context window on a local server comes from `model_metadata.probe_local_context_window` (3 s cap, `MODEL_CONTEXT_PROBE on`):
@@ -313,6 +322,9 @@ layers: above jsrc, below agent.yaml, env and flags.
 3. `$JS_HOME/etc/auth/.env`, last.
 
 **Precedence.** `os.environ.setdefault`, so the real environment always wins.
+Each file is a settings layer of its own under the environment
+(`setting_layers.FROM_DOTENV`): a `JS_API_KEY` in it is for the server that the
+file, or the settings below it, name.
 
 **What it accepts.** Any `NAME=value`; there is no allow-list.
 - `export ` prefix allowed. Double quotes take JSON escapes; single quotes are literal. An unquoted value ends at ` #`.

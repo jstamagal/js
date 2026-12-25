@@ -82,7 +82,7 @@ The model-output-limit nudge text is the snippet `output-limit-resume` ("Output 
 | `Invalid provider name: '...'` | first slash segment has characters outside `[A-Za-z0-9_.-]` | quote or fix the model id |
 | `provider 'omp' has no base URL configured; refusing to fall back to the 'openai' SDK default endpoint and credentials.` | borrowed-SDK provider (`omp`, `cliproxyapi`, `openai-completions`, custom login) without a base URL | set its `*_BASE_URL`, `BASE_URL`, or the login URL |
 | Requests go to `/v1/messages` and 404 | `-u` URL without `/v1` → Anthropic wire | add `/v1` or the `openai+` prefix |
-| `-u http://m:x@h/v1` sends model `m:x` | `x` is not a secret, so it stays in the model | real key, or `JS_API_KEY=x` |
+| `-u http://m:x@h/v1` sends model `m:x` | `x` is not a secret, so it stays in the model | real key, or `--extra API_KEY=x` |
 | `ProviderNotFound` / "Could not list the models" at `js auth login` | wrong shape or URL; the login is saved anyway, exit 1 | `js auth login <id> --base-url URL --all-models` |
 | `The login screen needs a terminal` | `js auth login` with no flags and no TTY | log in with flags: `js auth login --help` |
 | `--base-url is needed: ...` / `--api-key or --api-key-env is needed: ...` | `js auth login` could not ask: no TTY, `--non-interactive` or `--json` | give that flag |

@@ -152,7 +152,7 @@ def _report(done: Any) -> str:
 
 def generate(context: ToolContext | None = None, **args: Any) -> str:
     assert context is not None
-    from .. import config, generate_cli, generate_http
+    from .. import config, generate_cli, generate_http, routing
 
     try:
         a = generate_cli.read_args(argv(args, context), _parser())
@@ -164,9 +164,11 @@ def generate(context: ToolContext | None = None, **args: Any) -> str:
         # be changed as a whole, and a file beside it may be written.
         a.base, a.say = context.resolve_path("."), lambda _line: None
         a.writable = lambda path: context.resolve_path(path, write=True)
-        values = getattr(context.config, "settings", None) or config.run_settings(context.cwd)
+        values = getattr(context.config, "settings", None)
+        asks = routing.asks_of(context.config) if values else ()
+        values = values or config.run_settings(context.cwd)
         with context.stoppable(a.network.abort):
-            return _report(generate_cli.run(a, values))
+            return _report(generate_cli.run(a, values, asks))
     except Exception as exc:  # noqa: BLE001 - any failure of the run is the call's error, as js generate reports it
         error = "cancelled" if a.network.aborted.is_set() else exc
         # A Charged error names the charge itself.

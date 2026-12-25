@@ -186,7 +186,7 @@ def read_args(argv, p=None):
 
 def media_route(a, values):
     key = a.kind.upper() + "_MODEL"
-    return generate_route.resolve(url=a.url, explicit_model=a.model, default_model=values.get(key),
+    return generate_route.resolve(asks=a.asks, url=a.url, explicit_model=a.model, default_model=values.get(key),
                                   values=values, missing=f"set JS_{key} or pass -m MODEL", media=True)
 
 
@@ -202,13 +202,14 @@ class Generated:
     cost_ticks: int | None = None
 
 
-def run(a, values=None):
-    """Run ``a`` (`read_args`) on settings ``values`` (default the
-    invocation's). ``a.fmt`` becomes the output's format and ``a.route`` the
+def run(a, values=None, asks=()):
+    """Run ``a`` (`read_args`) on settings ``values`` and what they ``asks`` of
+    the route (default the invocation's). ``a.fmt`` becomes the output's format and ``a.route`` the
     media model's route (none for a Space). A run that fails leaves the cost
     the provider reported in ``a.cost_ticks``."""
     if values is None:
-        values = config.run_settings(sources=config.InvocationSources())
+        values, asks = config.run_asks()
+    a.asks = asks or config.asks_of_store(values)
     model = a.model or values.get(a.kind.upper() + "_MODEL") or ""
     if not a.space and not a.url and model.startswith("hf.space/"):
         a.space = model.removeprefix("hf.space/")
@@ -282,8 +283,8 @@ def main(argv):
     a = None
     try:
         a = read_args(argv)
-        values = config.run_settings(sources=config.InvocationSources())
-        done = run(a, values)
+        values, asks = config.run_asks()
+        done = run(a, values, asks)
     except KeyboardInterrupt:
         report_cost(a)
         return 130

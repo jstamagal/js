@@ -338,7 +338,8 @@ Default values are the values in `defaults/settings.json`.
 
 A provider's own env vars (`OPENAI_API_KEY`, `OPENAI_BASE_URL`,
 `ANTHROPIC_API_KEY`, ...) fill its key and base URL when the login and the
-settings leave them unset (`js/providers.py`). They do not stand in for a
+settings leave them unset (`js/providers.py`); the key goes only to that base
+URL or the provider's own. They do not stand in for a
 login, `PROVIDER` or `BASE_URL`: a model with none of them is refused.
 
 The agent of a new chat is the `DEFAULT_AGENT` setting (`JS_DEFAULT_AGENT`,

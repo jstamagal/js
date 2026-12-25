@@ -219,10 +219,14 @@ def _go_on_as(cfg: Any, prompt_spec: P.PromptSpec, resumed: Resume, *, config_pi
 def route(cfg: Any, model: str | None, source: str = routing.MODEL_FLAG) -> Any:
     """``cfg`` on the model this run names (-m, a task's or an agent's model).
     The id ``cfg`` was given as its endpoint's own is not read as
-    `provider/model` when it is named again."""
+    `provider/model` when it is named again. A key the command line names on
+    its own is for the model it names."""
     if model is None:
         return cfg
-    return config.asked(cfg, routing.Ask(source, model=model,
+    key = next((ask.api_key for ask in reversed(routing.asks_of(cfg)) if ask.source in (routing.FLAG, routing.TYPED)
+                and ask.api_key and not (ask.model or ask.provider_id or ask.base_url)),
+               None) if source == routing.MODEL_FLAG else None
+    return config.asked(cfg, routing.Ask(source, model=model, api_key=key,
                                          whole=model == cfg.model and routing.whole_model(cfg)))
 
 

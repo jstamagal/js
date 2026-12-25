@@ -391,6 +391,7 @@ def run_rc_commands(state: ReplState, cfg: Config, paths: list[Path]) -> list[st
     live = state.settings
     found = setting_layers.collect_again(paths)
     layer = settings.seed_defaults()
+    layers: list[setting_layers.RouteLayer] = []
     _fset.reset()
     state.settings = layer
     state.rc_replay = True
@@ -400,7 +401,7 @@ def run_rc_commands(state: ReplState, cfg: Config, paths: list[Path]) -> list[st
                 continue
             if settings_file.is_settings_file(path):
                 # A settings file holds no commands: its settings lie under the jsrc beside it.
-                with setting_layers.one_layer(layer):
+                with setting_layers.recorded_layer(layer, layers):
                     settings_file.apply_file(path, layer, errors)
                 continue
             try:
@@ -408,9 +409,9 @@ def run_rc_commands(state: ReplState, cfg: Config, paths: list[Path]) -> list[st
             except (OSError, UnicodeError):
                 continue
             state.load_stack = (path.resolve(strict=False),)
-            state.rc_baseline = copy.deepcopy(state.settings)
             try:
-                with setting_layers.one_layer(layer):
+                with setting_layers.recorded_layer(layer, layers):
+                    state.rc_baseline = copy.deepcopy(layer)
                     for lineno, raw in enumerate(lines, 1):
                         with contextlib.redirect_stdout(io.StringIO()):
                             error = finished_here(_run_script_line(raw, state, cfg))
@@ -423,7 +424,7 @@ def run_rc_commands(state: ReplState, cfg: Config, paths: list[Path]) -> list[st
         state.rc_replay = False
         state.rc_baseline = None
     if isinstance(live, dict):
-        ran = setting_layers.over_jsrc_layer(paths, layer)
+        ran = setting_layers.over_jsrc_layer(paths, layer, layers)
         changed: list[str] = []
         for spec in settings.REGISTRY:
             value = ran.get(spec.key)
@@ -433,6 +434,6 @@ def run_rc_commands(state: ReplState, cfg: Config, paths: list[Path]) -> list[st
         # The model, provider and the rest of the state follow only what the
         # run changed: the flags and the resumed session stay over the jsrc.
         repl_settings_commands.apply_reloaded(
-            setcmd.CommandResult(handled=True, changed=bool(changed), changed_keys=changed), state, cfg)
+            setcmd.CommandResult(handled=True, changed=bool(changed), changed_keys=changed), state, cfg, layers)
         msgs.set_banner(str(settings.knob(live, "BANNER")))
     return errors

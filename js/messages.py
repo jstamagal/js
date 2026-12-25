@@ -403,6 +403,7 @@ SUMMARY_SPLIT = Message("Summary too large. Summarizing both halves, depth {dept
 
 MODEL_SET = Message("Model: {model}")
 MODEL_DROPPED = Message("/model {name}: dropped, another model was chosen while its list was read.")
+TYPED_KEY_LEFT = Message("API_KEY: not taken along to this server, /set API_KEY gives it its own")
 MODELS_LIMIT_NOT_A_NUMBER = Message("/model list: {value!r} is not a count; give a whole number from 1.")
 NO_PROVIDER = Message("No provider set. Pick a model with /model.")
 MODELS_NOT_LISTED = Message("Models not listed: {error}")
@@ -871,7 +872,7 @@ CMD_ALIAS = Message("Bare, list the aliases; /alias name shows one and /alias na
                     "the command is what you type after the alias; without $*, that goes on the end. "
                     "/alias -name removes one. A command's own name cannot be an alias.")
 CMD_MODEL = Message("Switch the focused chat's model, or to a model role by its name. Bare, open the picker. provider/name changes provider too "
-                    "when it has a saved login or API_KEY is set. /model list [N] lists the provider's models, "
+                    "when it has a saved login. /model list [N] lists the provider's models, "
                     "the first 50 or N. /model refresh refreshes the models.dev catalog now, and opencode-go's "
                     "prices with an opencode-go login. In main, /save keeps the change.")
 CMD_NEW = Message("Start a new chat: js restarts in it with the same agent and options, and the current "
@@ -1128,7 +1129,7 @@ OPT_URL = Message(
     "Reach an endpoint with no saved login in one string: [wire+]scheme://model[:key]@host/path. "
     "Wire is openai+, responses+ or anthropic+; with none, a path ending in /v1 is OpenAI "
     "chat-completions and anything else is Anthropic. The text after the last colon is the key "
-    "when it looks like one; otherwise it stays in the model. No key: JS_API_KEY, else a dummy. "
+    "when it looks like one; otherwise it stays in the model, and the key goes in --extra API_KEY=x. No key: a dummy. "
     "No @: the model is JS_MODEL. E.g. http://qwen3:27b@box:11434/v1  |  "
     "anthropic+https://deepseek-v4-pro:sk-xxxx@api.deepseek.com/anthropic. "
     "Desugars to --extra MODEL/PROVIDER/BASE_URL/API_KEY, "

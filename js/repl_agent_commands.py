@@ -112,11 +112,12 @@ def _settled_as(state: ReplState, cfg: Config, agent: str) -> run_assembly.Settl
     if cli_options.current().chat:
         cli_options.restore_chat(agent)
     now = state.config_for_turn(cfg)
-    first, rest = now.asks[0], state.loaded(cfg)[1:]
+    given, rest = routing.of_settings(state.loaded(cfg))
+    given = (replace(given[0], roles=now.asks[0].roles), *given[1:])
     chosen = (any(ask.source == routing.MODEL_FLAG for ask in rest)
               or any(ask.model or ask.provider_id or ask.base_url for ask in state.typed))
     if not chosen:
-        now = config.apply_route(now, routing.resolve((first,)), asks=(first,))
+        now = config.apply_route(now, routing.resolve(given), asks=given)
     now = login_defaults.for_turn(run_assembly.as_agent(replace(now, layer_agent={}, layer_agent_default={}), agent))
     return run_assembly.settle_for(run_assembly.REPL, now, resumed=run_assembly.Resume(
         ask=next((ask for ask in rest if ask.source == routing.RESUME), None),

@@ -100,7 +100,7 @@ def attachments(a, vision):
 def setup(a, values, target):
     name = a.agent or stock_writer(a.kind, target)
     spec = persona.load_agent_prompt_spec(name, paths.agent_roots(), env=False)
-    route = generate_route.resolve(url=a.enhance_url, explicit_model=a.enhance_model,
+    route = generate_route.resolve(asks=a.asks, url=a.enhance_url, explicit_model=a.enhance_model,
                                    default_model=spec.model or values.get("MODEL"), values=values,
                                    missing="supply --enhance-model or a model in --enhance-url")
     return name, spec, route

@@ -43,7 +43,7 @@ A known prefix **routes only when it is authorized** (`routing.resolve`):
 
 1. a saved login exists for it (`js auth login <id>`). This beats a pinned `PROVIDER`;
 2. or it equals the pinned `PROVIDER` / `JS_PROVIDER`;
-3. or an `API_KEY` is set with no `PROVIDER` or `BASE_URL`: that general key goes to the provider the id names;
+3. or an `API_KEY` comes with it, on the same layer (one settings file, the environment, the command line) and with no `PROVIDER` or `BASE_URL` in use;
 4. or no `PROVIDER` is pinned, it is `openrouter` and `OPENROUTER_API_KEY` is set (the only provider with `env_key_routes_prefix`).
 
 An unauthorized known prefix gives a login error when no provider is pinned. Otherwise the pinned gateway receives the whole model ID, including the prefix.
@@ -109,8 +109,9 @@ prefix, a path ending in `/v1` is OpenAI chat completions and anything else is
 the Anthropic wire.** So `http://m@box:8080` (no `/v1`) is sent as Anthropic
 Messages. Text after the last `:` counts as a key only when the secret
 detector calls it a secret: `qwen3:27b`, `:free` and `:Q4_K_M` stay in the
-model id. With no key, js uses `JS_API_KEY`, then `ENDPOINT_DEFAULT_KEY`
-(`sk-dummy-key`). `JS_BASE_URL` accepts the same form. Details are in `ROUTING-AND-LOGINS.md`.
+model id. Give such a key with `--extra API_KEY=x`. With no key js sends
+`ENDPOINT_DEFAULT_KEY` (`sk-dummy-key`): a key set for another server, and
+`JS_API_KEY` when the settings name a server, do not go to the URL. `JS_BASE_URL` accepts the same form. Details are in `ROUTING-AND-LOGINS.md`.
 
 ## Logins: where and what
 
@@ -203,7 +204,7 @@ appended after the `--extra` entries. Settings in general:
 | --- | --- |
 | Expecting `ANTHROPIC_API_KEY` in env to make `anthropic/claude-...` work | `js auth login anthropic --api-key-env ANTHROPIC_API_KEY`, or `JS_PROVIDER=anthropic` with a bare id |
 | `-u http://model@box:8080` for llama-server | `-u http://model@box:8080/v1`, or `openai+http://...` |
-| `-u http://model:x@box/v1` expecting key `x` | `x` is not a secret, so it stays in the model (`model:x`). Use a real-looking key, or `JS_API_KEY=x` |
+| `-u http://model:x@box/v1` expecting key `x` | `x` is not a secret, so it stays in the model (`model:x`). Use a real-looking key, or add `--extra API_KEY=x` |
 | Looking for an OAuth login or token refresh | There is none. Codex-style models come through CLIProxyAPI (`cpa` login, `cliproxyapi` shape) |
 | `js rotate` to rotate a key | `js auth login <id> --api-key-env VAR` |
 | Setting `parallel_tool_calls` somewhere in js | js never sends it. Add `EXTRA_PARAMS {"parallel_tool_calls": false}`. `PARALLEL_TOOLS_MAX` (8) is how many js *runs* at once |

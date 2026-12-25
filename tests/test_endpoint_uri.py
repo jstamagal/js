@@ -37,7 +37,7 @@ def isolated(monkeypatch, tmp_path):
 
 @pytest.mark.parametrize("spec, model, key, base, provider", [
     ("http://qwen3:27b@box:11434/v1",
-     "qwen3:27b", DUMMY_KEY, "http://box:11434/v1", "openai-completions"),
+     "qwen3:27b", None, "http://box:11434/v1", "openai-completions"),
     ("http://qwen3.8-27b:sk-foo-bar@box/v1",
      "qwen3.8-27b", "sk-foo-bar", "http://box/v1", "openai-completions"),
     ("https://nex-agi/nex-n2.5-pro:free:sk-or-xxxx@openrouter.ai/api/v1",
@@ -96,7 +96,7 @@ def test_unknown_wire_is_exit_2(capsys):
 def test_a_tag_after_the_last_colon_stays_in_the_model(tag):
     got = parse(f"http://qwen3:{tag}@box/v1")
     assert got.model == f"qwen3:{tag}"
-    assert got.api_key == DUMMY_KEY
+    assert got.api_key is None
 
 
 @pytest.mark.parametrize("key", ["3f2504e0-4f89-41d3-9a0c-0305e82c3301", "3F2504E0-4F89-41D3-9A0C-0305E82C3301"])
@@ -117,16 +117,6 @@ def test_the_last_at_splits_model_from_host():
     assert got.base_url == "http://h/v1"
 
 
-def test_a_key_the_detector_misses_comes_from_js_api_key():
-    got = parse("http://m@h/v1", env={"JS_API_KEY": "plainword"})
-    assert got.model == "m"
-    assert got.api_key == "plainword"
-
-
-def test_no_key_is_the_endpoint_default_key():
-    assert parse("http://m@h/v1", settings={"ENDPOINT_DEFAULT_KEY": "local-key"}).api_key == "local-key"
-
-
 def test_no_at_takes_the_model_from_js_model():
     assert parse("http://box/v1", env={"JS_MODEL": "qwen3:27b"}).model == "qwen3:27b"
 
@@ -143,12 +133,11 @@ def test_the_flag_beats_js_model_and_js_api_key():
 
 
 def test_settings_are_emitted_in_the_form_extra_accepts():
-    assert parse("responses+https://m:sk-abcdefgh@h/v1").as_settings() == [
-        "MODEL=m",
-        "PROVIDER=openai-responses",
-        "BASE_URL=https://h/v1",
-        "API_KEY=sk-abcdefgh",
-    ]
+    url = parse("responses+https://m:sk-abcdefgh@h/v1")
+    given = ("MODEL=m", "PROVIDER=openai-responses", "BASE_URL=https://h/v1")
+    assert url.under(()) == (*given, "API_KEY=sk-abcdefgh")
+    # Its key does not go to another server that --extra names.
+    assert url.under(("BASE_URL=https://other/v1",)) == (*given, "BASE_URL=https://other/v1")
 
 
 # ---- refusals -----------------------------------------------------------------

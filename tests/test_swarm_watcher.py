@@ -127,6 +127,14 @@ def _watcher_events(s) -> list[dict]:
     return [e for e in events if e["type"] == "watcher"]
 
 
+def test_the_key_of_a_url_does_not_go_to_a_server_the_settings_beside_it_name():
+    seat = _jswarm().seat_model
+    url = ("url", "http://m:sk-abcdefgh@one.test/v1")
+    model, opts = seat(url, ["limits.x=1"])
+    assert (model, opts["BASE_URL"], opts["API_KEY"], opts["limits.x"]) == (None, "http://one.test/v1", "sk-abcdefgh", "1")
+    assert "API_KEY" not in seat(url, ["BASE_URL=http://two.test/v1"])[1]
+
+
 def test_quiet_and_done_ends_the_run(run, monkeypatch):
     model = Model(monkeypatch, _call("done", evidence="hello.py prints hi; test passes"))
     _sleep_all(run)

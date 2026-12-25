@@ -289,14 +289,14 @@
       "label": "Server Address",
       "help": "Empty uses the login's address.",
       "example": "http://localhost:8080/v1",
-      "details": "The web address model requests go to, starting with http:// or https://, such as a llama-server or vLLM on your network. With no Default Provider it is treated as an OpenAI-compatible server, and a model whose prefix names a different login uses that login's address instead. Empty: the login's or provider's usual address.",
+      "details": "The web address model requests go to, starting with http:// or https://, such as a llama-server or vLLM on your network. It needs its own API Key: a login's key goes to that login's address only. With no Default Provider it is treated as an OpenAI-compatible server, and a model whose prefix names a different login uses that login's address instead. Empty: the login's or provider's usual address.",
       "when": "new_agents"
     },
     "API_KEY": {
       "label": "API Key",
       "help": "For Default Provider or Server Address. Empty uses the saved login's key.",
       "example": "sk-or-...",
-      "details": "The key sent on Default Provider's route or to Server Address; with neither set, it goes to whichever provider the model's prefix names. Empty uses the key saved by js auth login, then the provider's own variable, such as DEEPSEEK_API_KEY. Get one from your provider's account page; it is always shown masked.",
+      "details": "The key for Default Provider or Server Address, or with neither set for the provider the model beside it names. It goes to no other server: a project that names another one needs its own key. Empty uses the key saved by js auth login, then the provider's own variable, such as DEEPSEEK_API_KEY. Get one from your provider's account page; it is always shown masked.",
       "when": "new_agents"
     },
     "EXTRA_HEADERS": {
@@ -317,7 +317,7 @@
       "label": "Fallback Key for -u URLs",
       "help": "Used when you don't give one.",
       "example": "sk-local",
-      "details": "The key js sends when you start it with js -u URL, or with JS_BASE_URL in that form, and neither the URL, JS_API_KEY nor API Key gives one. Most OpenAI-style local servers ignore the key but still want one sent, so any text works, and the run line then shows key=none. js generate -u falls back to it too.",
+      "details": "The key js sends to a server you name by its address (js -u URL, JS_BASE_URL, Server Address) without giving a key for it. Your logins' keys never go there. Most OpenAI-style local servers ignore the key but still want one sent, so any text works, and the run line then shows key=none. js generate -u falls back to it too.",
       "when": "restart"
     },
     "LOCAL_API_KEY_PLACEHOLDER": {

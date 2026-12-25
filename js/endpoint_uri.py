@@ -18,15 +18,14 @@ the last colon is the key when the shared secret detector
 (``js/secret_patterns.py``) calls it a secret or it is a UUID, which some
 servers hand out as keys; otherwise it is part of the
 model, so ``:free``, ``:27b`` and ``:Q4_K_M`` stay in the model id. With no
-key, the key is ``JS_API_KEY`` when set, else the configured ``API_KEY`` when it
-goes with no provider or URL, else ``ENDPOINT_DEFAULT_KEY``. With
-no ``@``, the model is ``JS_MODEL``.
+key, `routing.resolve` says which one goes there: one given beside the URL,
+else ``ENDPOINT_DEFAULT_KEY``. With no ``@``, the model is ``JS_MODEL``.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
@@ -72,18 +71,25 @@ class EndpointURL:
 @dataclass(frozen=True)
 class EndpointSpec:
     model: str
-    api_key: str
+    api_key: str | None
     base_url: str
     provider_id: str
 
-    def as_settings(self) -> list[str]:
-        """``key=value`` pairs in the form ``--extra`` already accepts."""
-        return [
-            f"MODEL={self.model}",
-            f"PROVIDER={self.provider_id}",
-            f"BASE_URL={self.base_url}",
-            f"API_KEY={self.api_key}",
-        ]
+    def settings(self) -> dict[str, str]:
+        """The settings it sets; API_KEY only when the URL has a key."""
+        key = {"API_KEY": self.api_key} if self.api_key else {}
+        return {"MODEL": self.model, "PROVIDER": self.provider_id, "BASE_URL": self.base_url, **key}
+
+    def under(self, extras: Sequence[str]) -> tuple[str, ...]:
+        """The settings as ``--extra`` arguments, under ``extras``, which beat
+        them. A BASE_URL there that names another server gets no key of this one."""
+        from .setting_values import setting_at
+
+        given = self.settings()
+        named = [(setting_at(key.strip())[1], value) for key, _is, value in (arg.partition("=") for arg in extras)]
+        if any(path == ("BASE_URL",) and value != self.base_url for path, value in named):
+            given.pop("API_KEY", None)
+        return (*(f"{key}={value}" for key, value in given.items()), *extras)
 
 
 def shown(text: str) -> str:
@@ -149,28 +155,19 @@ def _env(env: Mapping[str, str], key: str) -> str | None:
     return next((env[name] for name in names if env.get(name)), None)
 
 
-def _general_key(settings: dict | None) -> str:
-    """The key for an endpoint named without one: ``settings``' API_KEY when
-    it was set for no provider or URL, else ENDPOINT_DEFAULT_KEY."""
-    held = settings or {}
-    general = None if held.get("PROVIDER") or held.get("BASE_URL") else held.get("API_KEY")
-    return general or _settings.knob(settings, "ENDPOINT_DEFAULT_KEY")
-
-
-def parse(spec: str, *, settings: dict | None = None, env: Mapping[str, str] | None = None) -> EndpointSpec:
-    """The ``-u`` spec as the four settings it sets. The flag beats
-    ``JS_MODEL`` and ``JS_API_KEY``; each fills only what the URL leaves out."""
+def parse(spec: str, *, env: Mapping[str, str] | None = None) -> EndpointSpec:
+    """The ``-u`` spec as the settings it sets. The flag beats ``JS_MODEL``,
+    which fills in the model the URL leaves out."""
     env = {} if env is None else env
     url = split(spec)
     model = url.model or _env(env, "MODEL")
     if not model:
         raise EndpointSpecError(msgs.ENDPOINT_NO_MODEL.format(spec=shown(spec.strip())))
-    api_key = url.api_key or _env(env, "API_KEY") or _general_key(settings)
-    return EndpointSpec(model=model, api_key=api_key, base_url=url.base_url, provider_id=url.provider_id)
+    return EndpointSpec(model=model, api_key=url.api_key, base_url=url.base_url, provider_id=url.provider_id)
 
 
-def from_env(env: Mapping[str, str], *, settings: dict | None = None) -> EndpointSpec | None:
-    """``JS_BASE_URL`` in the ``-u`` form as the four settings it sets; None
+def from_env(env: Mapping[str, str]) -> EndpointSpec | None:
+    """``JS_BASE_URL`` in the ``-u`` form as the settings it sets; None
     for a plain base URL. A model, key or provider in another JS_ variable
     that contradicts the URL is an error naming both."""
     raw = env.get("JS_BASE_URL")
@@ -190,8 +187,7 @@ def from_env(env: Mapping[str, str], *, settings: dict | None = None) -> Endpoin
     if not model:
         raise EndpointSpecError(msgs.ENDPOINT_ENV_NO_MODEL.format())
     provider = url.provider_id if url.wire or not env_provider else env_provider
-    api_key = url.api_key or env_key or _general_key(settings)
-    return EndpointSpec(model=model, api_key=api_key, base_url=url.base_url, provider_id=provider)
+    return EndpointSpec(model=model, api_key=url.api_key, base_url=url.base_url, provider_id=provider)
 
 
 _URL = r"(?i)[a-z][a-z0-9+.-]*://[^\s<>\"\\]+"

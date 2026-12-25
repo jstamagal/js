@@ -38,7 +38,7 @@ from js import (
     settings,
     snippets,
 )
-from js.config import Config, InvocationSources
+from js.config import Config, InvocationSources, from_env
 from js.memory import load_replay_messages
 from js.repl_state import ReplState
 from js.routing import Ask
@@ -504,10 +504,12 @@ def test_the_url_option_takes_its_model_and_key_from_dotenv(monkeypatch, tmp_pat
     (tmp_path / ".env").write_text("JS_MODEL=from-dotenv\nJS_API_KEY=dotenv-key\n")
     (tmp_path / "work").mkdir()
     seen = []
-    monkeypatch.setattr(prompt_run, "run", lambda prompt, **kwargs: seen.extend(kwargs["sources"].extras) or 0)
+    monkeypatch.setattr(prompt_run, "run", lambda prompt, **kwargs: seen.append(
+        from_env(save_session=False, sources=kwargs["sources"])) or 0)
     jail = ["-C", "work"] if source == "jail" else []
     assert cli.main([*jail, "-u", "http://127.0.0.1:9/v1", "-n", "-p", "hi"]) == 0
-    assert {"MODEL=from-dotenv", "API_KEY=dotenv-key", "BASE_URL=http://127.0.0.1:9/v1"} <= set(seen)
+    assert [(cfg.model, cfg.provider_base_url, cfg.provider_api_key) for cfg in seen] == [
+        ("from-dotenv", "http://127.0.0.1:9/v1", "dotenv-key")]
 
 
 def test_an_error_inside_a_loop_is_not_a_usage_error(monkeypatch, capsys):

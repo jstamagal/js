@@ -287,7 +287,7 @@ async def summarize(cfg: Config, model: str, messages: list[dict], focus: str, g
     current history. When `replay_messages` can extend that request to
     ``history``, the summary request replays it."""
 
-    ask = routing.Ask("compaction", model=model, whole=model == cfg.model, here=True, beside=True)
+    ask = routing.Ask("compaction", model=model, whole=model == cfg.model, here=True)
     return await model_roles.run((*routing.asks_of(cfg), ask), lambda route: _summarize_on(
         route, cfg, messages, focus, guidance, cached=cached, history=history))
 
