@@ -397,19 +397,6 @@ def test_task_rejects_non_string_task_items(tmp_path):
     assert actual.startswith("ERROR") and "tasks" in _words(actual)
 
 
-def test_subagent_boolean_task_max_depth_falls_back_to_default(monkeypatch, tmp_path):
-    prompts = prompt_dir(tmp_path, "worker", "tools: []\n", "WORKER\n")
-    patch_from_env(monkeypatch, tmp_path, prompts.parent.parent)
-    parent = ToolContext(cwd=tmp_path)
-    parent.task_depth = 1
-    parent.task_max_depth = True
-
-    monkeypatch.setattr(runtime.model_client, "stream_model_async", lambda **kwargs: _fake_stream_result("BOOL_DEPTH_DONE"))
-
-    actual = task(["work"], agent_id="worker", context=parent)
-
-    assert "BOOL_DEPTH_DONE" in actual
-
 def test_subagent_does_not_inherit_parent_read_set(monkeypatch, tmp_path):
     prompts = prompt_dir(tmp_path, "worker", "tools:\n  - write:lazy\n")
     patch_from_env(monkeypatch, tmp_path, prompts.parent.parent, file_require_read=True)

@@ -188,12 +188,6 @@ def _effort_from(cfg: Any, prompt_spec: Any, reasoning: str) -> str:
     return _EFFORT_LAYER_SOURCE.get(source, source or "default")
 
 
-def _depth_cap(context: Any) -> int:
-    """SUBAGENT_DEPTH_MAX as ``context`` has it."""
-    return int_or_default(getattr(context, "task_max_depth", None),
-                          _settings.default_value("SUBAGENT_DEPTH_MAX"), minimum=1)
-
-
 def _without_fan_out(registry: Any) -> Any:
     """``registry`` without the tools that start subagents: the surface of a
     subagent at the deepest level."""
@@ -244,7 +238,7 @@ def _place_note(total: int, parent: ToolContext, tree: tuple[int, int], delegate
             LIMITS=limits).strip()
     siblings = "" if total <= 1 else f" with {total - 1} other{'s' if total > 2 else ''} in one call"
     place = snippets.render("subagent-place", PARENT=who, SIBLINGS=siblings, DEPTH=parent.task_depth + 1,
-                            DEPTH_MAX=_depth_cap(parent), BUDGET=budget).strip()
+                            DEPTH_MAX=parent.task_max_depth, BUDGET=budget).strip()
     return f"{place}\n\n{snippets.render('subagent-board', PARENT=who).strip()}"
 
 
@@ -440,7 +434,7 @@ def _settle(parent_context: ToolContext, parent_cfg: Any, full_registry: Any, ag
         cfg = cfg.changed(reasoning_effort=reasoning)
     registry = full_registry.select(prompt_spec.tool_selectors, agent_id=agent,
                                     tool_aliases=prompt_spec.tool_aliases, subagents=prompt_spec.subagents, read_only=prompt_spec.read_only)
-    if parent_context.task_depth + 1 >= _depth_cap(parent_context):
+    if parent_context.task_depth + 1 >= parent_context.task_max_depth:
         registry = _without_fan_out(registry)
     elif _starts_subagents(registry):
         registry = _own_task_tool(registry, getattr(parent_cfg, "prompt_roots", None), prompt_spec.subagents)
@@ -866,7 +860,7 @@ def _prepare_fan_out(
             "ERROR: session_id runs one task per session. Pass a single task, or omit "
             "session_id so each parallel worker gets its own fresh session.")
 
-    max_depth = _depth_cap(context)
+    max_depth = context.task_max_depth
     if context.task_depth >= max_depth:
         raise task_jobs.Refused(f"ERROR: task recursion depth limit reached ({max_depth})")
 

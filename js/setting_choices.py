@@ -151,7 +151,7 @@ _SETTING_BOUNDS: dict[str, Bound] = {
     ), _NONNEGATIVE),
     # Integer settings whose readers take only 1 and up.
     **dict.fromkeys((
-        "SUBAGENT_WORKERS_MAX",
+        "SUBAGENT_DEPTH_MAX", "SUBAGENT_WORKERS_MAX",
         "GENERATE_PREVIEW_ROWS_MAX",
         "TERMINAL_COLUMNS", "TERMINAL_ROWS", "PARALLEL_TOOLS_MAX", "HISTORY_SIZE",
         "CONTEXT_SIZE_UNKNOWN", "COMPACTION_KEEP_RECENT_TOKENS", "COMPACTION_MIN_SAVINGS_TOKENS",
