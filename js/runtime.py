@@ -633,7 +633,8 @@ async def _run_turn(cfg: Config, system: str, messages: list[dict], telemetry: T
     alias_map = base_registry.public_aliases
     vision = vision_enabled_for_model(model, getattr(cfg, "settings", None),
                                       provider_id=provider_id, base_url=request.base_url)
-    convo = TurnConvo(system, messages, provider_id=provider_id, model=model, vision=vision, tool_aliases=alias_map)
+    convo = TurnConvo(system, messages, provider_id=provider_id, model=model, vision=vision, tool_aliases=alias_map,
+                      before=getattr(tool_context.cached_request, "convo", None))
     active_context = tool_context
     owns_mcp_host = mcp_host is None
     if owns_mcp_host and ceiling is None and getattr(cfg, "mcp", None) is not None and getattr(cfg.mcp, "servers", ()):

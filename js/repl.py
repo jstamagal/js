@@ -724,7 +724,7 @@ class Turns:
         """The user message of ``text`` and its attachments, after ``before``."""
         return attach.build_user_message(
             text, attachments, turn_cfg, missing_ok=True, reference_over=turn_cfg.attachment_inline_max,
-            room=_attachment_room(turn_cfg, self.state, before))
+            room=lambda: _attachment_room(turn_cfg, self.state, before))
 
     async def _take_steer(self, turn_cfg: Config) -> dict | None:
         """What the running turn takes at a tool boundary: the lines typed

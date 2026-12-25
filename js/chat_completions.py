@@ -25,6 +25,7 @@ import ai
 import ai.errors
 import anyio
 import httpx2
+import pydantic_core
 from ai.providers import history_utils
 from ai.providers.openai.protocol import (
     _FINISH_REASONS,
@@ -33,7 +34,7 @@ from ai.providers.openai.protocol import (
     _tools_to_openai,
 )
 
-from . import history_record
+from . import history_record, loading
 from .history_record import JS_METADATA_KEY, valid_reasoning_blocks
 
 BASE_URL = "https://api.openai.com/v1"
@@ -260,10 +261,14 @@ class ChatProvider:
         return b",".join(filter(None, (kept.json, await self._entries(open_))))
 
     async def _entries(self, messages: list[ai.messages.Message]) -> bytes:
-        entries = await _messages_to_openai(messages)
-        if self.reasoning_content:
-            self._name_reasoning(entries, messages)
-        return _json(entries)[1:-1]
+        with loading.growing():
+            entries = await _messages_to_openai(messages)
+            if self.reasoning_content:
+                self._name_reasoning(entries, messages)
+            try:
+                return pydantic_core.to_json(entries)[1:-1]     # the bytes of `_json` at half the work
+            except ValueError:
+                return _json(entries)[1:-1]
 
     def _name_reasoning(self, entries: list[dict[str, Any]], messages: list[ai.messages.Message]) -> None:
         # Each assistant message the history keeps is one assistant entry, in

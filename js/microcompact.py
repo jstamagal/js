@@ -16,7 +16,7 @@ from . import (
 from .compaction_attempt import CompactionAttempt, attempt
 from .config import Config
 
-MICROCOMPACT_CLEARED_MESSAGE = '[old tool result cleared]'
+MICROCOMPACT_CLEARED_MESSAGE = M.RESULT_CLEARED
 SKILL_CONTENT_PREFIX = '<skill_content name="'
 
 
@@ -78,7 +78,9 @@ def _clear_and_save(attempt: CompactionAttempt, messages: list[dict], keep_recen
                     again: Callable[[], bool] = lambda: False) -> tuple[int, int, bool]:
     """Clear old tool results, with half as many kept intact each time for as
     long as ``again()`` says so and more than one is, and save what each round
-    left. Returns (results_cleared, chars_reclaimed, the last ``again()``)."""
+    left; once ``again()`` still says so at the end, only what there was: a
+    summary comes next, and none of what it replaces is written for it.
+    Returns (results_cleared, chars_reclaimed, the last ``again()``)."""
     file, stamp = attempt.cfg.session_file, M.config_stamp(attempt.cfg)
     # Clearing changes no call and no id, so a whole history stays one. Of
     # another, a save reads back more than it wrote (a result for each call
@@ -100,7 +102,9 @@ def _clear_and_save(attempt: CompactionAttempt, messages: list[dict], keep_recen
             if not (more := again()) or keep_recent <= 1:
                 break
             keep_recent = max(1, keep_recent // 2)
-        if earlier:
+        if earlier and more:
+            M.persist_messages(file, first, stamp=stamp)
+        elif earlier:
             M.persist_messages(file, messages, stamp=stamp, earlier=earlier)
     except BaseException:
         # The session on disk did not take the clearing; neither does the live history.

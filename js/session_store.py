@@ -506,24 +506,34 @@ def loads(text: str | bytes) -> Any:
 _BLOCK = 1 << 20
 
 
-def records(stream: IO[bytes], start: int = 0) -> Iterator[tuple[int, bytes, dict[str, Any] | None]]:
+def records(stream: IO[bytes], start: int = 0,
+            mend: Callable[[dict], dict] | None = None) -> Iterator[tuple[int, bytes, dict[str, Any] | None]]:
     """Each line of the session file open as ``stream`` from the byte
     ``start`` on: the offset it ends at, its bytes and its record, None when it
     holds none. Every reader of a session file goes through here. Only LF ends
     a line, and bytes that are not UTF-8 (a torn character from a crashed
     writer) are replaced, so they never make the file unreadable. A last line
     with no LF is left out unless it holds a record: a writer may still be in
-    it."""
+    it. ``mend`` gets each record that may hold a lone surrogate, which
+    pydantic's parser refuses, and gives the one to use."""
     stream.seek(start)
     while lines := stream.readlines(_BLOCK):
         if stream.tell() - start >= _BLOCK:
-            import pydantic_core  # noqa: F401 - what it saves `loads` on this much repays its import
+            import pydantic_core  # noqa: F401 - what it saves on this much repays its import
+        fast = getattr(sys.modules.get("pydantic_core"), "from_json", None)
         for line in lines:
             start += len(line)
             try:
-                record = loads(line)
+                if fast is None:
+                    raise ValueError
+                record = fast(line)
             except ValueError:
-                record = None
+                try:
+                    record = json.loads(line.decode("utf-8", "replace"))
+                except ValueError:
+                    record = None
+                if mend is not None and isinstance(record, dict):
+                    record = mend(record)
             if not isinstance(record, dict):
                 if not line.endswith(b"\n"):
                     return

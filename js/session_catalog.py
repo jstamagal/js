@@ -222,7 +222,9 @@ def record_session_start(
     }
     record |= {key: value for key, value in optional.items() if value is not None}
     session_store.append_all(session_file, [record, *handover], sync=False)
-    session_text.refresh(session_file, index=None)
+    # A chat that has its text gets it anew with the message that follows.
+    if not session_store.text_path(session_file).exists():
+        session_text.refresh(session_file, index=None)
 
 
 def append_title(session_file: Path, title: str, *, auto: bool = False) -> None:

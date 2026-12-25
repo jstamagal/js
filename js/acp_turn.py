@@ -464,7 +464,7 @@ class _Client:
             return None
         if not files:
             return {"role": "user", "content": text}
-        return attach.build_user_message(text, files, cfg, missing_ok=True, room=room(),
+        return attach.build_user_message(text, files, cfg, missing_ok=True, room=room,
                                          reference_over=cfg.attachment_inline_max)
 
 

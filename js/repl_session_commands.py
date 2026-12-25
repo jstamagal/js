@@ -324,14 +324,14 @@ def _append_closing_note(cfg: Config, state: ReplState, reminder: str) -> None:
         M.append_message(cfg.session_file, message)
         return
 
-    last_user = messages[-1]
-    content = last_user.get("content")
+    content = messages[-1].get("content")
     if isinstance(content, str):
-        last_user["content"] = f"{content}\n\n{reminder}"
+        content = f"{content}\n\n{reminder}"
     elif isinstance(content, list):
-        last_user["content"] = [*content, {"type": "text", "text": reminder}]
+        content = [*content, {"type": "text", "text": reminder}]
     else:
-        last_user["content"] = reminder
+        content = reminder
+    messages[-1] = {**messages[-1], "content": content}
     M.replace_last_message(cfg.session_file, messages)
 
 

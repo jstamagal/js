@@ -31,6 +31,7 @@ title, stamps and marks.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import functools
 import itertools
 import os
@@ -43,7 +44,16 @@ from datetime import datetime
 from pathlib import Path
 from typing import IO, Any
 
-from . import archive, atomic, history_record, memory, session_index, session_store, settings
+from . import (
+    archive,
+    atomic,
+    history_record,
+    loading,
+    memory,
+    session_index,
+    session_store,
+    settings,
+)
 from .text_bytes import byte_size, elide, well_formed
 from .toolkit import outcome as _outcomes
 
@@ -358,17 +368,28 @@ class _Transcript:
         """The agent that wrote the newest reply in the replayed history."""
         return next((light["_agent"] for light in reversed(self.replay) if "_agent" in light), None)
 
-    def read(self, stream: IO[bytes]) -> None:
-        """Take in the records of ``stream`` from `offset` on."""
-        for self.offset, line, record in session_store.records(stream, self.offset):
-            if record is None:
-                continue
+    def read(self, stream: IO[bytes], found: list[dict] | None = None) -> None:
+        """Take in the records of ``stream`` from `offset` on; ``found`` gets
+        each as the file holds it."""
+        mended = None
+
+        def mend(record: dict) -> dict:
             # A lone surrogate (surrogateescape tool output, half an emoji
             # pair) is read as `?`: neither the `.txt` nor sqlite takes one. A
             # mark keeps its own, which may name a file.
-            if (b"\\ud" in line or b"\\uD" in line) and record.get("kind") != "mark":
-                record = _well_formed(record)
-            self.feed(record)
+            nonlocal mended
+            if record.get("kind") == "mark":
+                return record
+            if found is not None:
+                found.append(record)
+            mended = _well_formed(record)
+            return mended
+
+        for self.offset, _, record in session_store.records(stream, self.offset, mend):
+            if record is not None:
+                self.feed(record)
+                if found is not None and record is not mended:
+                    found.append(record)
 
     def feed(self, record: dict[str, Any]) -> None:
         kind = record.get("kind")
@@ -681,8 +702,11 @@ class _Parsed:
     transcript: _Transcript = field(default_factory=_Transcript)
     lock: threading.RLock = field(default_factory=threading.RLock)
 
-    def catch_up(self, session_file: Path) -> None:
-        """Read what was appended since the last time, up to the last whole line."""
+    def catch_up(self, session_file: Path, *, opening: bool = False) -> None:
+        """Read what was appended since the last time, up to the last whole
+        line. ``opening`` keeps the records of a first reading for the chat's
+        history (`handed_over`)."""
+        global _handed
         info = os.stat(session_file)
         if self.file != (info.st_dev, info.st_ino) or info.st_size < self.transcript.offset:
             self.file = info.st_dev, info.st_ino
@@ -690,8 +714,11 @@ class _Parsed:
             self.transcript = _Transcript()
         self.mtime_ns = info.st_mtime_ns
         if info.st_size != self.transcript.offset:
-            with open(session_file, "rb") as stream:
-                self.transcript.read(stream)
+            found = [] if opening and not self.transcript.offset else None
+            with open(session_file, "rb") as stream, loading.growing():
+                self.transcript.read(stream, found)
+            if found is not None:
+                _handed = self.transcript, self.transcript.offset, found
         self.size = max(info.st_size, self.transcript.offset)
 
 
@@ -712,13 +739,33 @@ def _entry(session_file: Path) -> _Parsed:
     return parsed
 
 
+# The records of the chat `current` read last from its start, up to an offset,
+# until its history takes them: opening a chat asks for its marks first.
+_handed: tuple[_Transcript, int, list[dict]] | None = None
+
+
+def handed_over(session_file: Path) -> tuple[list[dict], int]:
+    """The records `current` has just read of ``session_file``, once, and the
+    offset they end at; none and 0 when it has not."""
+    global _handed
+    handed, _handed = _handed, None
+    if handed is not None:
+        transcript, offset, found = handed
+        parsed = _entry(session_file)
+        with parsed.lock, contextlib.suppress(OSError):
+            info = os.stat(session_file)
+            if parsed.transcript is transcript and parsed.file == (info.st_dev, info.st_ino) and info.st_size >= offset:
+                return found, offset
+    return [], 0
+
+
 def current(session_file: Path) -> _Transcript:
     """The parse of `session_file` as it is now. A rotated file is read from
     its archive each time; one that is not there reads as empty."""
     parsed = _entry(session_file)
     with parsed.lock:
         try:
-            parsed.catch_up(session_file)
+            parsed.catch_up(session_file, opening=True)
         except OSError:
             try:
                 return parse(session_file)
@@ -775,6 +822,8 @@ def refresh(session_file: Path, *, index: float | None = 0) -> None:
     Only a `.jsonl` gets one. A failure to read or write leaves the `.txt` as
     it was: it is derived, and the record is what matters."""
 
+    global _handed
+    _handed = None    # a chat that is written to has its history, or never will
     if not settings.live_value("SESSION_TEXT_AUTO_REFRESH") or not session_store.is_session_file(session_file):
         return
     parsed = _entry(session_file)

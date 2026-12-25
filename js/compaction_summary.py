@@ -194,7 +194,7 @@ def replay_messages(cached: CachedRequest, history: Sequence[dict]) -> list | No
     if len(history) < len(sent) or any(a != b for a, b in zip(sent, history, strict=False)):
         return None
     added = list(history[len(sent):])
-    return [*cached.messages, *(cached.render(added) if added else [])]
+    return [*cached.messages, *(cached.convo.render(added) if added else [])]
 
 
 def _replay_prompt(history: Sequence[dict], extra: str) -> str:

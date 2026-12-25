@@ -14,6 +14,7 @@ prompt cache as broken.
 from __future__ import annotations
 
 import asyncio
+import operator
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -26,6 +27,7 @@ from . import (
     compaction_settings,
     context_window,
     history_record,
+    loading,
     messages as msgs,
     microcompact,
     output,
@@ -44,10 +46,12 @@ class TurnConvo:
     """``ai`` is the SDK form of ``messages`` for one turn, built when it is
     first asked for. A rewrite of the history replaces ``ai`` with a new list,
     so a request trace holding the old list keeps what was sent before the
-    rewrite."""
+    rewrite. ``before`` is the convo of the chat's turn before: a history that
+    only adds to its records goes on with its ``ai``."""
 
     def __init__(self, system: str, messages: list[dict], *, provider_id: str | None, model: str,
-                 vision: bool = False, tool_aliases: Mapping[str, str] | None = None):
+                 vision: bool = False, tool_aliases: Mapping[str, str] | None = None,
+                 before: TurnConvo | None = None):
         self.system = system
         self.messages = messages
         self._provider_id = provider_id
@@ -55,19 +59,42 @@ class TurnConvo:
         self.vision = vision
         self._tool_aliases = tool_aliases or {}
         self.rebuild()
+        self._before = before
 
     def rebuild(self) -> None:
         """Have ``ai`` built again from the history, and trace the next
         request from its first message with the tool schemas."""
         self._ai: history_record.SentMessages | None = None
+        # The records ``ai`` was built from.
+        self._built: list[dict] = []
+        self._before: TurnConvo | None = None
         self.sent = 0
         self.schemas = True
 
     @property
     def ai(self) -> history_record.SentMessages:
         if self._ai is None:
-            self._ai = history_record.SentMessages(self._render_history(self.system, self.messages))
+            before, self._before = self._before, None
+            if before is None or not self._go_on(before):
+                with loading.growing():
+                    self._ai = history_record.SentMessages(self._render_history(self.system, self.messages))
+                self._built = list(self.messages)
         return self._ai
+
+    def _go_on(self, before: TurnConvo) -> bool:
+        """Take over the ``ai`` of ``before`` and add what the history gained;
+        False when it would not be what this convo builds."""
+        built, added = before._built, self.messages[len(before._built):]
+        if (before._ai is None or len(built) > len(self.messages) or any(map(operator.is_not, built, self.messages))
+                # The media of a batch follow all of its results.
+                or (added and added[0].get("role") == "tool")
+                or any(getattr(self, name) != getattr(before, name)
+                       for name in ("system", "_provider_id", "_model", "vision", "_tool_aliases"))):
+            return False
+        self._ai, self._built = before._ai, built
+        self._ai.extend(self.render(added))
+        built += added
+        return True
 
     async def build(self) -> None:
         """Build ``ai``, that of a long chat beside the loop: 500 messages
@@ -87,6 +114,7 @@ class TurnConvo:
         the batch's tool messages."""
         if self._ai is not None:
             self._ai.extend(self.render(list(records)))
+            self._built += records
         self.messages.extend(records)
 
     def render(self, records: list[dict]) -> list[Any]:

@@ -29,6 +29,7 @@ from . import (
     endpoint_uri,
     history_record,
     jail,
+    loading,
     media,
     message_times,
     messages as msgs,
@@ -42,6 +43,8 @@ SCHEMA_VERSION = 1
 
 # The result of a call that js ended before it returned.
 NOT_RECORDED = "ERROR: tool result was not recorded (session interrupted)"
+# What stands in place of a tool result `js.microcompact` cleared.
+RESULT_CLEARED = "[old tool result cleared]"
 
 # A file's device, inode and size.
 _Revision = tuple[int, int, int]
@@ -82,36 +85,38 @@ def _revision(path: Path) -> _Revision:
 _ROLES = frozenset({"user", "assistant", "tool", "system"})
 
 
-def is_current(record: dict) -> bool:
-    """Whether a message or mark record is on SCHEMA_VERSION. A version bump
-    should teach the readers to upgrade an older record instead of skipping
-    it; until then a load counts what it skips, so none is dropped silently.
-    Only these two kinds are judged: the file also carries records from other
-    writers, each versioning itself independently."""
-    return type(record.get("version")) is int and record["version"] == SCHEMA_VERSION
-
-
 def replays(record: dict) -> bool:
     """Whether replay reads ``record``: a mark, or a message whose role a
-    history holds, on the current schema version."""
-    kind = record.get("kind")
-    if kind not in ("message", "mark") or not is_current(record):
+    history holds, on SCHEMA_VERSION. A version bump should teach the readers
+    to upgrade an older record instead of skipping it; until then a load
+    counts what it skips, so none is dropped silently. Only these two kinds
+    are judged: the file also carries records from other writers, each
+    versioning itself independently."""
+    if type(version := record.get("version")) is not int or version != SCHEMA_VERSION:
         return False
+    kind = record.get("kind")
+    if kind != "message":
+        return kind == "mark"
     message = record.get("message")
-    return kind == "mark" or (isinstance(message, dict) and isinstance(message.get("role"), str)
-                              and message["role"] in _ROLES)
+    return isinstance(message, dict) and isinstance(role := message.get("role"), str) and role in _ROLES
 
 
 def _history_records(stream: IO[bytes], start: int, chat: str) -> Iterator[tuple[int, dict]]:
     """Each message and mark record of the session file open as ``stream``
-    from the byte ``start`` on, with the offset it ends at. A tool result names a file
-    of the chat by its path in ``chat`` (`_swap_paths`)."""
-    token = paths.CHAT_TOKEN + "/"
+    from the byte ``start`` on, with the offset it ends at, as the history
+    holds it (`_placed`)."""
     for end, _, record in session_store.records(stream, start):
         if record is not None and record.get("kind") in ("message", "mark"):
-            if isinstance(record.get("message"), dict):
-                record["message"] = _swap_paths(record["message"], token, chat)
-            yield end, record
+            yield end, _placed(record, chat)
+
+
+def _placed(record: dict, chat: str) -> dict:
+    """``record`` with a tool result naming a file of the chat by its path in
+    ``chat`` (`_swap_paths`)."""
+    message = record.get("message")
+    if isinstance(message, dict) and message.get("role") == "tool":
+        record["message"] = _swap_paths(message, paths.CHAT_TOKEN + "/", chat)
+    return record
 
 
 def _call_id(call: object) -> str | None:
@@ -271,9 +276,14 @@ def load_replay_messages(memory_file: Path) -> list[dict]:
     with session_store.journal(memory_file) as stream:
         if stream is None:
             return _Snapshot([], key, None, [])
-        records = [record for _, record in _history_records(stream, 0, _chat_prefix(memory_file))]
+        chat = _chat_prefix(memory_file)
+        with loading.growing():
+            handed, start = session_text.handed_over(memory_file)
+            records = [_placed(record, chat) for record in handed]
+            records += [record for _, record in _history_records(stream, start, chat)]
         revision = _revision(memory_file)
-    if skipped := sum(not is_current(record) for record in records):
+    if skipped := sum([
+            type(version := record.get("version")) is not int or version != SCHEMA_VERSION for record in records]):
         output.notice(msgs.SESSION_RECORDS_SKIPPED, path=memory_file,
                   records=msgs.plural(skipped, "record"), version=SCHEMA_VERSION)
     messages, _ = _replay(records)
@@ -504,10 +514,11 @@ def _apply(records: list[dict], base: list[dict], *,
                 call_ids = {call_id for message in messages for call_id in tool_call_ids(message)}
             continue
         message = record["message"]
-        for call_id in tool_call_ids(message):
-            if call_id in call_ids:
-                repeated.add(epoch)
-            call_ids.add(call_id)
+        if "tool_calls" in message:
+            for call_id in tool_call_ids(message):
+                if call_id in call_ids:
+                    repeated.add(epoch)
+                call_ids.add(call_id)
         if undo is not None:
             undo.append(message)
         else:
@@ -614,6 +625,36 @@ def persist_messages(memory_file: Path, messages: list[dict], stamp: dict | None
         session_text.refresh_soon(memory_file)
 
 
+def _cleared(old: dict, new: dict) -> bool:
+    """Whether ``new`` is ``old`` with its tool result cleared, or without its
+    signed reasoning."""
+    if old.get("role") == "tool":
+        return new.get("content") == RESULT_CLEARED and new.get("tool_call_id") == old.get("tool_call_id")
+    bare = [old]
+    history_record.drop_signed_reasoning(bare)
+    return bare[0] == new
+
+
+def persist_compaction(memory_file: Path, messages: list[dict], marker: str, stamp: dict | None = None) -> None:
+    """Save the live history ``messages`` and the mark ``marker`` that compacts
+    it (`compaction_mark`). A message cleared since the last save is not
+    written for that: the mark goes by a message's place, and the next save
+    writes those the compaction kept."""
+    memory_file = Path(memory_file)
+    if str(memory_file) == os.devnull:
+        return
+    with session_store.journal(memory_file) as stream:
+        saved = _on_disk(memory_file, stream, messages)
+        as_saved = messages
+        changed = [(old, new) for old, new in zip(saved, messages) if old is not new]
+        if (changed and len(saved) <= len(messages) and all(_cleared(old, new) for old, new in changed)
+                and whole(messages)):
+            as_saved = messages.copy()
+            as_saved[:len(saved)] = saved
+        persist_messages(memory_file, as_saved, stamp, refresh_text=False)
+        append_mark(memory_file, marker)
+
+
 def _on_disk(memory_file: Path, stream: IO[bytes] | None, messages: list[dict]) -> list[dict]:
     """The history the session file open as ``stream`` (None: there is none)
     replays to. For a live history of that file only the records appended
@@ -673,8 +714,8 @@ def _rollback_marker(keep: int) -> str:
 
 
 def replace_last_message(memory_file: Path, messages: list[dict]) -> None:
-    """Record that the last message of the live history ``messages`` changed
-    in place: a rollback to the history before it, then the message as it is
+    """Record that the last message of the live history ``messages`` is
+    another: a rollback to the history before it, then the message as it is
     now, so a reload sees what ``messages`` holds."""
     append_mark(memory_file, _rollback_marker(len(messages) - 1))
     append_message(memory_file, messages[-1])

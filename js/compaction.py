@@ -338,8 +338,7 @@ async def compact_now(
                     compaction_attempt.notice(paused.message, **paused.fields)
             attempt.finish("skipped", result)
             return result
-        M.persist_messages(cfg.session_file, messages, stamp=M.config_stamp(cfg))
-        M.append_mark(cfg.session_file, marker)
+        M.persist_compaction(cfg.session_file, messages, marker, stamp=M.config_stamp(cfg))
         messages[:] = after
         tokens.reset()
         context.summary_failures = 0

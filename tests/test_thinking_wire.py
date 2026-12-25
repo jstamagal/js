@@ -694,7 +694,7 @@ def test_a_latest_message_the_provider_calls_modified_is_restarted_with_its_visi
                          _SIGNED_BLOCK, {"type": "text", "text": "ok"}]
     messages = [{"role": "user", "content": "first"}]
     _turn(cfg, messages, context)
-    messages[1]["reasoning_parts"] = messages[1]["reasoning_parts"][1:]
+    messages[1] = {**messages[1], "reasoning_parts": messages[1]["reasoning_parts"][1:]}
     messages.append({"role": "user", "content": "next"})
     _turn(cfg, messages, context)
 

@@ -521,9 +521,9 @@ def test_split_repl_attachments_quoted_path_with_spaces_still_works(tmp_path, mo
     assert "my file.png" not in prompt
 
 
-def _room(tokens: int) -> context_window.AttachmentRoom:
+def _room(tokens: int):
     """A room of ``tokens`` for a message after an empty chat."""
-    return context_window.AttachmentRoom(tokens, 0)
+    return lambda: context_window.AttachmentRoom(tokens, 0)
 
 
 def _inlined(tmp_path, data: bytes, tokens: int, marker: str) -> bool:

@@ -52,6 +52,7 @@ from . import (
 )
 
 if TYPE_CHECKING:
+    from .turn_budget import TurnConvo
     from .turn_call import ModelRequest
 
 # How often the idle loop looks at the clock, in seconds.
@@ -70,9 +71,10 @@ _OUTPUT_CAPS = {"max_tokens", "max_completion_tokens", "max_output_tokens"}
 class CachedRequest:
     """One main-conversation model request as it went out. ``sent_at`` is when
     it was sent; ``meter`` the usage meter it was charged under. ``history``
-    holds the history records ``messages`` were built from, and ``render``
-    builds the SDK messages of records added after them, so a compaction
-    summary can extend this request (`compaction_summary.replay_messages`)."""
+    holds the history records ``messages`` were built from, and ``convo`` the
+    turn's, which builds the SDK messages of records added after them: a
+    compaction summary extends this request (`compaction_summary.replay_messages`),
+    and the next turn goes on with it."""
 
     request: ModelRequest
     stream_limits: retry.StreamLimits | None
@@ -81,17 +83,16 @@ class CachedRequest:
     sent_at: float
     meter: usage_mod.Meter | None
     history: tuple
-    render: Callable[[list[dict]], list]
+    convo: TurnConvo | None = None
 
 
-def remember(context: Any, request: ModelRequest, *, messages: list, tools: list | None,
-             stream_limits: retry.StreamLimits, history: list[dict],
-             render: Callable[[list[dict]], list]) -> None:
+def remember(context: Any, request: ModelRequest, convo: TurnConvo, *, tools: list | None,
+             stream_limits: retry.StreamLimits) -> None:
     """Record on ``context`` the request a turn is about to send."""
     context.cached_request = CachedRequest(
-        request=request, stream_limits=stream_limits, messages=tuple(messages),
+        request=request, stream_limits=stream_limits, messages=tuple(convo.ai),
         tools=tuple(tools) if tools else None, sent_at=time.time(), meter=usage_mod.current_meter(),
-        history=tuple(history), render=render,
+        history=tuple(convo.messages), convo=convo,
     )
 
 

@@ -393,9 +393,7 @@ class ModelCaller:
             tool_count=len(specs),
             tool_names=[spec["function"]["name"] for spec in specs],
         )
-        cache_keepalive.remember(self._context, request, messages=convo.ai, tools=ai_tools,
-                                 stream_limits=self._limits.stream, history=convo.messages,
-                                 render=convo.render)
+        cache_keepalive.remember(self._context, request, convo, tools=ai_tools, stream_limits=self._limits.stream)
         pending = model_client.stream_model_async(
             **request.call_arguments(),
             messages=convo.ai,

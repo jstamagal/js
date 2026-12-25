@@ -24,6 +24,8 @@ from .reasoning import narrates
 # of a word with any letter outside ASCII, two characters.
 _TOKENISH_RE = re.compile(r"\w{1,6}|[^\w\s]")
 _WORD_RE = re.compile(r"\w+")
+# Each ASCII byte as `_TOKENISH_RE` takes it: of a word, white space, or a token by itself.
+_KINDS = bytes(32 if chr(byte).isspace() else 119 if chr(byte).isalnum() or byte == 95 else 46 for byte in range(256))
 
 
 @dataclass(frozen=True)
@@ -119,10 +121,23 @@ def _tokens(text: Any, ratio: float) -> int:
     return found
 
 
+def _ascii_tokens(s: str) -> int:
+    """How many tokens `_TOKENISH_RE` finds in ASCII text, at a seventh of its work."""
+    kinds = s.encode("ascii").translate(_KINDS)
+    ends = kinds.replace(b"wwwwww", b"")    # of each word, what is left after its whole sixes
+    return (kinds.count(b".") + (len(kinds) - len(ends)) // 6
+            + ends.count(b" w") + ends.count(b".w") + ends.startswith(b"w"))
+
+
 def _count_str(s: str, ratio: float) -> int:
-    lexical = len(_TOKENISH_RE.findall(s))
-    if not s.isascii():
-        for word in _WORD_RE.findall(s):
+    if s.isascii():
+        lexical = _ascii_tokens(s)
+    else:
+        lines = s.split("\n")
+        lexical = _ascii_tokens("\n".join([line for line in lines if line.isascii()]))
+        rest = "\n".join([line for line in lines if not line.isascii()])
+        lexical += len(_TOKENISH_RE.findall(rest))
+        for word in _WORD_RE.findall(rest):
             if not word.isascii():
                 lexical += math.ceil(len(word) / 2) - math.ceil(len(word) / 6)
     return max(1, math.ceil(len(s) / ratio), lexical)

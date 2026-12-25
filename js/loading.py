@@ -7,9 +7,11 @@ import contextlib
 import gc
 import importlib
 import threading
+from collections.abc import Iterator
 
 # About what js and an SDK make before the first request.
 _START_OBJECTS = 200_000
+_MANY = 10_000
 
 
 def start() -> None:
@@ -26,6 +28,24 @@ def start() -> None:
 
     gc.callbacks.append(over)
     gc.set_threshold(_START_OBJECTS, *thresholds[1:])
+
+
+@contextlib.contextmanager
+def growing() -> Iterator[None]:
+    """No collection while the block makes objects that stay, a chat's
+    messages: collections start by the number of new objects, and each would
+    look through all of these again. A block that makes more than `_MANY`
+    leaves them, and what else there is then, out of the later ones: garbage
+    in a cycle at that moment stays, so a turn's own work has to be below it."""
+    enabled, before = gc.isenabled(), gc.get_count()[0]
+    gc.disable()
+    try:
+        yield
+    finally:
+        if gc.get_count()[0] - before > _MANY:
+            gc.freeze()
+        if enabled:
+            gc.enable()
 
 
 # What the first prompt, its answer and its first tool call import, the first

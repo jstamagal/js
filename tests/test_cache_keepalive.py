@@ -30,7 +30,7 @@ def _request(*, model="claude-opus-5-5", provider_id="cliproxyapi", thinking_bud
             "effort": "high", "max_out": 4096, "thinking_budget": thinking_budget, "settings": settings_, **fields,
         }),
         stream_limits=None, messages=(ai.user_message("hi"),), tools=None, sent_at=sent_at,
-        meter=None, history=(), render=lambda _added: [],
+        meter=None, history=(),
     )
 
 
