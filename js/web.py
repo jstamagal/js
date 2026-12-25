@@ -240,13 +240,15 @@ def _same_user(connection: socket.socket) -> bool:
     """Whether the other end of a connection inside this machine is this user's.
     Both ends are looked up: two users' connections may share one port.
     Android does not say whose it is."""
-    ends = connection.getpeername(), connection.getsockname()
-    want = [*(f"{socket.inet_aton(host)[::-1].hex().upper()}:{port:04X}" for host, port in ends), str(os.getuid())]
     try:
+        ends = connection.getpeername(), connection.getsockname()
+        want = [*(f"{socket.inet_aton(host)[::-1].hex().upper()}:{port:04X}" for host, port in ends), str(os.getuid())]
         with open("/proc/net/tcp", encoding="ascii") as rows:
             return any([row[1], row[2], row[7]] == want for row in map(str.split, rows))
     except PermissionError:
         return True
+    except OSError:  # it hung up. Raised from here, it would end the server
+        return False
 
 
 class Server(ThreadingHTTPServer):

@@ -4,6 +4,8 @@ import contextlib
 import json
 import re
 import signal
+import socket
+import struct
 import subprocess
 import sys
 import time
@@ -97,6 +99,16 @@ def test_only_its_own_page_is_answered(tmp_path, monkeypatch):
         assert page.ask("/say", [], Host="evil.example", Origin="http://evil.example") == 403
         for path in "/../web.py", "/%2e%2e/web.py", "//etc/passwd", "/fonts/../../web.py":
             assert page.ask(path) == 404, path
+
+
+def test_a_connection_that_is_reset_at_once_leaves_the_server_up(tmp_path, monkeypatch):
+    workspace = _workspace(tmp_path, monkeypatch, "http://127.0.0.1:9/v1")
+    with _web(workspace, monkeypatch) as (_, page):
+        address = page.base.removeprefix("http://").split(":")
+        for _ in range(50):
+            with socket.create_connection((address[0], int(address[1]))) as gone:
+                gone.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+        assert page.ask("/themes") == 200
 
 
 def test_the_network_is_the_private_one():
