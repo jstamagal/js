@@ -269,7 +269,7 @@ def test_model_picker_draws_on_a_narrow_terminal(tmp_path: Path):
         _reset_logins()
 
 
-def test_keys_typed_after_a_picker_closes_reach_the_app_under_it(tmp_path: Path):
+def test_keys_typed_after_a_picker_closes_reach_the_app_under_it_and_one_open_ends_with_that_app(tmp_path: Path):
     logins.set_config_dir(tmp_path)
 
     async def scenario() -> str:
@@ -278,14 +278,24 @@ def test_keys_typed_after_a_picker_closes_reach_the_app_under_it(tmp_path: Path)
             host = Application(Layout(Window(BufferControl(line))), input=pipe, output=DummyOutput())
             running = asyncio.ensure_future(host.run_async())
             await asyncio.sleep(0.05)
-            app = picker.ModelPicker().application(input=pipe, output=DummyOutput())
-            with set_app(host):
-                modal = asyncio.ensure_future(asyncio.to_thread(picker.run_modal, app))
-            await asyncio.sleep(0.2)
+
+            async def opened() -> asyncio.Future:
+                app = picker.ModelPicker().application(input=pipe, output=DummyOutput())
+                with set_app(host):
+                    modal = asyncio.ensure_future(asyncio.to_thread(picker.run_modal, app))
+                await asyncio.sleep(0.2)
+                return modal
+
+            modal = await opened()
             pipe.send_text("\x03quit")
             assert await asyncio.wait_for(modal, timeout=10) is None
+            modal = await opened()
             host.exit()
-            await running
+            ended, _ = await asyncio.wait([running], timeout=10)
+            if not ended:
+                pipe.send_text("\x03")
+            await asyncio.wait([running, modal])
+            assert ended, "the app under the picker waited for it"
             return line.text
 
     try:

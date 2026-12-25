@@ -165,7 +165,7 @@ class Mouse:
 
     def give_back(self) -> None:
         """The terminal gets its own screen, paste, mouse and line editing
-        back from a js that is stuck, before it is killed."""
+        back, from a js that is stuck or a program that died on it."""
         os.write(self._app.output.fileno(), b"\x1b[?1006l\x1b[?1002l\x1b[?2004l\x1b[?1049l\x1b[?25h")
         if self._terminal is not None:
             termios.tcsetattr(self._app.input.fileno(), termios.TCSANOW, self._terminal)

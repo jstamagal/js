@@ -169,7 +169,8 @@ Ctrl-C (`interrupt`) does several things depending on state (`screen._ctrl_c`):
 Ctrl-D quits on an empty line. `exit`/EOF cancel a running turn first, and the
 screen closes only after it ends, so its output lands in the scrollback. A
 terminal that closes (SIGHUP) and a SIGTERM end the session the same way
-(`Repl._on_hangup`), waiting 3 s at most for a call nothing can interrupt; a js
+(`Repl._on_hangup`), with whatever has the terminal then (a picker, an editor),
+waiting 3 s at most for a call nothing can interrupt; a js
 still there after 10 s is killed with all it started
 (`console.end_within_limit`).
 
