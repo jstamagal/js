@@ -208,7 +208,7 @@ class TurnUpdates:
         locations = None
         if path is not None and kind in {"read", "edit", "delete", "search"}:
             line = args.get("start_line")
-            locations = [{"path": path, "line": line} if isinstance(line, int) and line > 0 else {"path": path}]
+            locations = [{"path": path, "line": line} if type(line) is int and line > 0 else {"path": path}]
         return dict(title=self._title(name, arguments, path), name=name, kind=kind, rawInput=_finite(arguments),
                     locations=locations)
 

@@ -32,15 +32,15 @@
   - Redraws are capped at one per 0.1 s; a trailing timer draws anything that arrived in between.
   - In a hidden window it draws once, which marks the window active, then collects the text (`HIDDEN_TEXT_MAX`) until the window is shown or the answer ends.
 - **Plain mode** (`MARKDOWN off`): `_PlainFlow` word-wraps the text under the speaker mark as it arrives.
-- **`render_markdown`** is a rich `Console` that renders to a string, in truecolor, with no colour under `NO_COLOR`.
-  - It uses markdown-it with HTML off and tables and strikethrough on.
-  - `_Markdown` keeps `*`, `_`, `~~`, escapes and entities as written. `**x**` becomes bold with its stars removed.
+- **`rich_text.render_markdown`** lays the parser's tokens out as rows of `(codes, text)` pieces (`js/pieces.py`) and paints them, in truecolor, with no colour under `NO_COLOR`. rich draws nothing; `pieces.look` asks it only for a style setting that is more than attributes and `#rrggbb` colours, and one it cannot read is no style.
+  - It uses markdown-it with HTML off and tables and strikethrough on. `rich_text.Reading` parses an answer that grows: text inside a block that is as it was keeps its tokens.
+  - `_Page` keeps `*`, `_`, `~~`, escapes and entities as written. `**x**` becomes bold with its stars removed.
   - Inline code gets `MARKDOWN_INLINE_PADDING` on each side.
   - With `MARKDOWN_HARD_BREAKS on`, a single newline breaks the line.
-  - Tables are `_FoldingTable`: cells wrap, and a table that still does not fit is drawn one row at a time, with `TABLE_RULE` between rows.
-  - Styles come from `_markdown_styles(theme())`.
+  - Tables (`_Page._table`): cells wrap, and a table that still does not fit is drawn one row at a time, with `TABLE_RULE` between rows.
+  - A top-level code block goes to `render_code_fence`: every line at column 0 and never broken, coloured by `code_colours.coloured`, which matches a Pygments lexer's rules as one regex a state.
 - **Speaker marks** come from the fset entries `MARK_USER`, `MARK_AGENT` and `MARK_GAP`, drawn in `COLOR_USER_MARK` / `COLOR_AGENT_MARK`. `display.prompt()` is the user mark, and it is also the input prompt.
-- **`display._THEME_ROLES`** maps the `COLOR_*` entries to rich roles.
+- **`pieces._ROLES`** names the `COLOR_*` entry of each colour an answer or a tool exchange is drawn in; `pieces.Theme` looks one up when a drawing asks for it.
 
 ### REPL vs `-p`
 
@@ -149,7 +149,7 @@ The calm look hides it; Ctrl-O on the run or the answer it led to shows it (`rea
 | `DISPLAY_ELLIPSIS` | `…` | cut mark |
 | `DIFF_HUNK_GAP` | `⋯` | row between hunks |
 | `EXCHANGE_RAIL`, `EXCHANGE_MARK_RUNNING/OK/NO/FAILED` | `▌` `…` `✓` `−` `✗` | rail and marks |
-| `EXCHANGE_HEADER_STYLE`, `EXCHANGE_ARGUMENT_STYLE` | bold, bold | rich styles |
+| `EXCHANGE_HEADER_STYLE`, `EXCHANGE_ARGUMENT_STYLE` | bold, bold | styles (`pieces.look`) |
 | `MARKDOWN` | on | pretty vs plain answer |
 | `MARKDOWN_HARD_BREAKS` | on | single newline breaks |
 | `MARKDOWN_INLINE_PADDING` | `""` | inline-code padding |
@@ -159,7 +159,7 @@ The calm look hides it; Ctrl-O on the run or the answer it led to shows it (`rea
 | `BANNER` | `***` | the `%G` glyph |
 | `MOTD_FILE`, `MOTD_DIR` | unset | startup art (fortune-style file, or a directory of `.ANS` files) |
 | `SCROLLBACK_LINES_MAX` | 5000 | scrollback trim |
-| `SCREEN_REDRAWS_MAX` | 30 | redraws per second cap (`min_redraw_interval`) |
+| `SCREEN_REDRAWS_MAX` | 30 | redraws per second cap for text that arrives (`min_redraw_interval`); a key draws at once |
 | `WINDOW_MAX`, `WINDOW_CLOSE` | 100, ended | windows |
 | `SPINNER_FRAMES` | `⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏` | status bar throbber |
 | `NO_COLOR` (env) | | every colour escape off |

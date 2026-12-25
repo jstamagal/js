@@ -70,4 +70,6 @@ def continuing(name: str, token: str) -> str | None:
     case, ``name`` itself first; None when none does. `COLOU` continues as
     `COLOUR_ERROR`, `COLO` as `COLOR_ERROR`."""
     start = token.upper()
+    if name.upper().startswith(start):
+        return name
     return next((spelled for spelled in spellings(name) if spelled.upper().startswith(start)), None)

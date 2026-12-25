@@ -38,13 +38,15 @@ handler.
 
 `build_default_registry()` concatenates:
 
-1. filesystem tools (`fs_tools.py`)
-2. shell and fetch (`shell.py`, `fetch.py`)
-3. web search, docs search and browse (`web_search.py`)
-4. jev, terminal session and browser probe tools (`jev.py`, `terminal.py`, `browser.py`)
-5. skill and task (`skill.py`, `subagents.py`)
-6. kernel and toolbox tools (`python_kernel.py`, `toolbox.py`)
-7. swarm bus tools (`bus_tools.py`)
+1. the Pi tools (`pi_files.py`, `pi_bash.py`)
+2. filesystem tools (`fs_tools.py`)
+3. shell and fetch (`shell.py`, `fetch.py`)
+4. web search, docs search and browse (`web_search.py`)
+5. jev, terminal session and browser probe tools (`jev.py`, `terminal.py`, `browser.py`)
+6. skill and task (`skill.py`, `subagents.py`)
+7. media generation (`generate.py`)
+8. kernel and toolbox tools (`python_kernel.py`, `toolbox.py`)
+9. swarm bus tools, and a subagent's `post` and `ask` (`bus_tools.py`)
 
 The registry stores canonical names and resolves model-facing aliases case-insensitively.
 

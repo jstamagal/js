@@ -60,21 +60,23 @@ def _cmd_exec(arg: str, state: ReplState | None, cfg: Config) -> Outcome:
         except OSError as error:
             return error
 
-    if call is not None:
-        # What a handler's command says can decide the event, so it is waited for here.
-        return _exec_ended(command, timeout, call, state, run())
-
-    async def typed() -> str | None:
+    async def beside() -> str | None:
         stop = threading.Event()
         running = asyncio.ensure_future(asyncio.to_thread(run, stop))
         try:
-            return _exec_ended(command, timeout, None, state, await asyncio.shield(running))
+            return _exec_ended(command, timeout, call, state, await asyncio.shield(running))
         except asyncio.CancelledError:
             stop.set()
             await running
             raise
 
-    return typed()
+    if call is None:
+        return beside()
+    # What a handler's command says can decide the event, so it is waited for.
+    if call.awaited and state is not None:
+        call.slow = beside()
+        return None
+    return _exec_ended(command, timeout, call, state, run())
 
 
 def _exec_ended(command: str, timeout: int, call: events.HandlerCall | None, state: ReplState | None,

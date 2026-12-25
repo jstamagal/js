@@ -1,6 +1,7 @@
 # Models And Providers
 
-`js` uses the Vercel AI Python SDK (`ai`) as the provider adapter. js ships no
+`js` uses the Vercel AI Python SDK (`ai`) as the provider adapter, and speaks
+OpenAI chat completions itself (`js/chat_completions.py`). js ships no
 model: `MODEL` is the name of the role `default` (see [Model Roles](#model-roles)),
 which is empty until you set it on `js auth login`'s Roles tab, and until then a
 prompt says `model: none is set; run js auth login`. Stock `EFFORT` is `medium`. A
@@ -92,8 +93,8 @@ Provider env overrides (always win over the config files):
   key.
 
 Official SDK env vars (`AI_GATEWAY_API_KEY`, `OPENAI_API_KEY`,
-`OPENAI_BASE_URL`, `ANTHROPIC_API_KEY`) are read directly by `ai-python`
-providers and do not need to be copied into `API_KEY` or `BASE_URL`.
+`OPENAI_BASE_URL`, `ANTHROPIC_API_KEY`) are read by the provider clients
+themselves and do not need to be copied into `API_KEY` or `BASE_URL`.
 
 ### Login store and REPL model picker
 
@@ -655,8 +656,8 @@ the second-priority env-var family for the single `omp` provider.
 
 Because `omp` and `cliproxyapi` ride another vendor's SDK (`sdk=openai`) under
 their own provider id, js refuses to route them with no base URL. With
-`base_url` unset the OpenAI SDK would silently fall back to its own default
-endpoint (`api.openai.com`) and `OPENAI_API_KEY`, sending the prompt and key to
+`base_url` unset a request would go to OpenAI's own endpoint
+(`api.openai.com`) with `OPENAI_API_KEY`, sending the prompt and key to
 the wrong service, so the runtime raises instead and tells you to run
 `js auth login <provider>` or set the provider's base-url env var.
 
@@ -795,6 +796,6 @@ Current behavior:
   back to PATH only when that binary is absent.
 - `browse` likewise prefers `tools/bin/obscura`.
 - Large downloads of `fetch` resolve `aria2c` through the same
-  managed-path-then-PATH resolver. Ordinary API calls
+  managed-path-then-PATH resolver, but not to `save=` under `-C`. Ordinary API calls
   and rendered browsing do not spawn it.
 - `shell` can run `rg`, `fzf`, `bat`, or anything else on PATH when installed.

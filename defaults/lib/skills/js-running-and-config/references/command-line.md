@@ -104,17 +104,17 @@ name for this run).
 | `-s`, `--session NAME` | Resume NAME (this project's sessions first, then all); not found → start a new chat named NAME. A name shaped like a generated one (`prompt-2026-11-29-11-42`) that matches nothing is an error instead. |
 | `-s` (bare) | Session picker. Needs a terminal; a script gets exit 2. |
 | `--session-key KEY` | Stable chat `derived-<sha256(agent, cwd, KEY)>`. |
-| `-n`, `--no-save` | No chat is saved, so it cannot be resumed. stderr says `Session not saved. Resume unavailable.` |
-| `--last` | This agent's most recently started session. |
+| `-n`, `--no-save` | No chat is saved, so it cannot be resumed. stderr says `-n: not saved, so this run cannot be resumed.` |
+| `--last` | This agent's most recently used session. |
 
 ### CONFIG
 | Option | Meaning |
 |---|---|
 | `--home DIR` | The whole js profile; beats `JS_HOME`, then `~/.js`. |
-| `--extra KEY=VALUE` | One setting for this run (repeatable). Beats env and every jsrc. Unknown key → exit 2, or 1 under `--json*` (checked only when settings load). |
-| `--preset NAME[,NAME…]` | Layer `jsrc.NAME` files (home, then each chain `.js/`) above the jsrc files, below env. Missing → warning. |
-| `--no-local-config` | Ignore project `.js/jsrc` and `.js/jsrc.local`. |
-| `--no-global-config` | Ignore the home `jsrc`. |
+| `--extra KEY=VALUE` | One setting for this run (repeatable). Beats env and every config file. Unknown key → exit 2 (checked only when settings load). |
+| `--preset NAME[,NAME…]` | Layer `settings.NAME.json` and `jsrc.NAME` files (home, then each chain `.js/`) above the config files, below env. Missing → warning. |
+| `--no-local-config` | Ignore each project `.js/` layer's `settings.json`, `jsrc` and their `.local` files. |
+| `--no-global-config` | Ignore the home's `settings.json`, `jsrc` and presets. |
 | `--isolate` / `--no-isolate` | Border at the nearest project `.js/` / ignore every `.isolate`. |
 
 ### OUTPUT & DEBUG
@@ -153,18 +153,21 @@ REPL runs the same table as `/NAME ...`.
 | `js generate` | Images, video, speech, STT, music, SFX on a saved login, `-u` endpoint or HF Space. No agent loop. | `js generate --t2i -p "a pelican" -o pelican.png`; op flags `--t2i --i2i --t2v --i2v --r2v --v2v --tts --stt --music --sfx --extend-video`; model from `-m` or `IMAGE_MODEL`/`VIDEO_MODEL`/`TTS_MODEL`/`STT_MODEL`/`MUSIC_MODEL`/`SFX_MODEL`; `--enhance` rewrites the prompt with a writer under `media/` first (the `generate` tool does the same for the model); `--dry-run` previews. |
 | `js auth` | Logins: `login [NAME]` (flags: no screen; none: the login screen, needs a TTY), `logout NAME`, `list`, `models NAME`. | `js auth login deepseek --api-key-env VAR --test`; `js auth list --json`. |
 | `js providers` | Every provider js knows and where its key comes from: `login`, `env`, `registry`, `custom`. | `js providers [--json]`. |
+| `js models` | Every logged-in provider's models, one `provider/model` a line; `names` lists the short names. | `js models [names \| WORD...] [--json]`. |
 | `js agents` | The agent catalog: each agent's kind, layer, description and problems, grouped by namespace; FILTER takes kinds and health words, `NS/` and globs. `show NAME` prints one: files, model, tools, problems, notes. `new NAME` makes `<home>/etc/agents/NAME/` with an empty `01-prompt.md`; `-t "*:ban, tool glob*, tool:lazy"` (agent.yaml's entries, commas or spaces, bare = `:eager`), `-m`, `-r`, `--max-tokens`, `--secondary-model`, `--kind`, `--description` set agent.yaml keys, `-p` the prompt, `-j JSON` all of it as one object. | `js agents subagent,healthy`; `js agents --json` gives `{"agents": [...]}`; `js agents show defaultagent [--json]`. |
 | `js sessions` | The saved chats. Without words the ones the picker shows, and a last line that counts the kinds left out; `WORD...` searches every chat (the picker's query language: words, `today`, `'>10'`, `agent:NAME`, `dir:PATH`, `mode:MODE`), `show NAME`, `rename NAME TITLE`, `search [WORD...]` the picker (needs a TTY). | `js sessions week compaction`; `js sessions --json` is every chat. |
 | `js bench` | Run the `NN-benchmark.md` turns of benchmark agents (`js/bench.py`), each on a clean slate and saved as its own chat in the run's `bench-…` directory. SELECTORs are comma-separated `AGENT[:NN]` or `AGENT[:NN..MM]`, AGENT an id or a glob like `benchmarks/*`, run in order. `--session RUN` finishes that run: finished benchmarks are skipped, an interrupted one is continued. | `js bench codebench:03..06 -m P/M --stats-json out.json`; takes `--json`, `--loop`, `--lock`, `-C`, `-n` and the run options; not `-a`, `-p`, `-f`, `--cap`. |
 | `js commit` | The commit agent on DIR (cwd by default); `git init` when missing. | `js commit [DIR] [-p context] [-m M] [--session NAME]`; not `-a`, `-f`, `--json`, `--cap`. |
 | `js acp` | Agent Client Protocol over stdio, for an editor (headless-and-acp.md). | `js acp [--agent A] [-m P/M]`. |
-| `js init` | In a project: `git init` if needed, then `.js/` skeleton (`jsrc`, `etc/agents`, `etc/commands`, `lib/skills`, `bin`, links); `--full` adds README, MIT LICENSE, .gitignore. In the home: missing dirs and an empty `jsrc`; `-b` moves the home aside, `-a [DIR]` also tars and verifies it. | Never overwrites. `js --home X init` always means the home; for a project with a test home use `JS_HOME=X js init`. Refused in `$HOME` itself. |
+| `js init` | In a project: `git init` if needed, then `.js/` skeleton (`settings.json`, `jsrc`, `etc/agents`, `etc/commands`, `lib/skills`, `bin`, links); `--full` adds README, MIT LICENSE, .gitignore. In the home: missing dirs, a `settings.json` and an empty `jsrc`; `-b` moves the home aside, `-a [DIR]` also tars and verifies it. | Never overwrites. `js --home X init` always means the home; for a project with a test home use `JS_HOME=X js init`. Refused in `$HOME` itself. |
 | `js rotate` | Move sessions and logs older than AGE (`ROTATE_AGE`, stock `30d`) to `<home>/var/archive`, compressed; they stay listable and resume restores them. | `js rotate [--dry-run] [--restore [SESSION]] [AGE]`. Refuses an old-layout home. |
 | `js cleanup` | Archive old work in the agent workspaces (`<home>/home/<agent>`, or `CLEANUP_DIRS`, or DIR args) on a clock; a jailed `util/cleanup` agent describes what moved. | `js cleanup [--dry-run] [--no-model] [-m M] [-r R] [DIR…]`. |
 | `js schedule` | Run `rotate` or `cleanup` daily, or `bump-deps` on the 1st of every month, via systemd user timers, else crontab. Nothing is scheduled unless asked. | `js schedule [--at HH:MM] [--remove] [--allow-unattended-cleanup] [rotate\|cleanup\|bump-deps]`; no JOB lists. |
 | `js bump-deps` | Bump js's own dependencies in a fresh worktree of the checkout's main (`js/bump_deps.py`): `uv lock --upgrade`, floors follow the lock, patch version up, `just lint` + `just test-all`; green lands on main, pushes and runs `just install`; a failure lands nothing and appends a line to `BUMP_DEPS_THREADS_FILE`. Runs no model. | `js bump-deps [--repo DIR] [--dry-run] [--extra K=V]`. One run at a time per checkout. |
-| `js expand` | Print a prompt file, or an agent's whole prompt, expanded as a run would send it (`js/expand_cli.py`); runs no model. | `js expand [FILE…] [-a AGENT] [-m M] [-C DIR] [-s SESSION] [-p TEXT] [--mode repl\|prompt] [--messages] [--trace] [--json]`. |
+| `js expand` | Print a prompt file, or an agent's whole prompt, expanded as a run would send it (`js/expand_cli.py`); runs no model. | `js expand [FILE…] [-a AGENT] [-m M] [-C DIR] [-s SESSION] [-p TEXT] [--mode repl\|headless] [--messages] [--trace] [--json]`. |
 | `js demo` | Print one of everything js draws, through the code a chat draws with, in the theme and settings in force (`js/demo.py`); `/demo` is the same in a REPL window. | `js demo [GROUP…] [-o FILE] [--width N] [--theme NAME] [--extra K=V]`; groups `conversation tools notices chrome colors`. |
+| `js board` | The board log's latest entries, then what agents post. | `js board [WHICH] [-n N] [--no-follow]`. |
+| `js say` | Send a message to a running js's main agent, or to the subagent TARGET names. | `js say [--room ROOM] [TARGET] TEXT`. |
 | `js completions` | Print the script that completes `js` at Tab, made from js's own parsers (`js/shell_completion.py`); `just install` writes all three. | `js completions bash\|zsh\|fish`. |
 
 A command is a word, never a flag: `js init`, not `js --init`.

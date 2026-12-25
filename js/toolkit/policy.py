@@ -49,6 +49,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass, field
 from fnmatch import fnmatchcase
 from pathlib import Path
@@ -74,13 +75,20 @@ class ToolPolicyError(ValueError):
     """A chain entry, tag or tools.yaml that cannot be resolved."""
 
 
-def load_yaml(text: str) -> Any:
-    """The YAML in ``text``. A text the C parser refuses goes to the Python
-    one, whose errors quote the line."""
+def load_yaml(text: str, *others: str) -> Any:
+    """The YAML in ``text``, or in the first of ``others`` that is any. What
+    the C parser refuses goes to the slow Python one, whose errors quote the
+    line; the error is that of ``text``."""
+    for one in (text, *others):
+        with suppress(yaml.YAMLError):
+            return yaml.load(one, Loader=yaml.CSafeLoader)
     try:
-        return yaml.load(text, Loader=yaml.CSafeLoader)
-    except yaml.YAMLError:
         return yaml.safe_load(text)
+    except yaml.YAMLError:
+        if others:
+            with suppress(yaml.YAMLError):
+                return load_yaml(*others)
+        raise
 
 
 def tools_config_path() -> Path:

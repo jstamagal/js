@@ -77,7 +77,7 @@ async def run_turn_async(cfg, system, messages, telemetry,
 1. `sampling` defaults to `login_defaults.sampling(cfg)`.
 2. `cfg = login_defaults.for_turn(cfg)` applies the saved login defaults of
    cfg's model.
-3. `model_metadata.bind_settings(cfg.settings)`.
+3. `settings.bind_live_settings(cfg.settings)`: what `settings.live_value` reads in this turn.
 4. `request = _turn_request(cfg, ...)` builds a frozen `turn_call.ModelRequest`
    (model, provider_id, base_url, api_key, effort, max_out, thinking_budget,
    headers, extra, sampling, cache_key, settings). `_cache_key` hashes agent id +
@@ -86,7 +86,7 @@ async def run_turn_async(cfg, system, messages, telemetry,
    - `tool_context.tool_ceiling` set (a subagent's ceiling): `registry.within(ceiling)`, and the MCP host is dropped.
    - `tool_calls.resolve_alias_profile(settings["TOOL_ALIASES"], model, provider)` → `with_public_aliases`.
 6. `TurnConvo(system, messages, provider_id=, model=, vision=, tool_aliases=)`
-   renders the history into SDK messages (`convo.ai`).
+   holds the history as SDK messages (`convo.ai`), rendered when first asked for.
 7. A turn creates and owns an `MCPHost` only when no host was passed, there is
    no ceiling, and `cfg.mcp.servers` is non-empty. It closes the host in
    `finally`. Then comes the rest of the narrowing, which needs the host:
@@ -97,7 +97,7 @@ async def run_turn_async(cfg, system, messages, telemetry,
    surface saved under the agent in the session file (in any directory, so
    it survives `/cd`), then journals every change.
 9. `_prepare_turn_context(context, cfg, request, registry, event_hooks, approve)`:
-   - `context.config = replace(cfg, model=..., effort=..., max_output_tokens=..., vision_enabled=...)`: what subagents inherit
+   - `context.config`: `cfg` with the request's effort, output cap and vision; what subagents inherit
    - `turn_settings.install(context, cfg)`: the on-context TurnSetting rows
    - resets the per-turn counters (`last_*`, `context_tokens`, `turn_status`)
    - `context.tool_call_hooks = event_hooks` (subagents answer to these)
@@ -305,7 +305,7 @@ call of the batch a result, and the loop goes on.
 | ACP | `PromptClient.steer` in the js child (`prompt_run`); the parent's `acp_turn.TurnInput.steer` writes it to the child's stdin | a prompt that arrives within `ACP_STEER_TIMEOUT` after a `cancel` |
 
 `STEER_MODE` values: `now` (default), `batch`, `one`
-(`setting_values.STEER_MODES`). A steer can only arrive at a tool boundary, and
+(`setting_choices.STEER_MODES`). A steer can only arrive at a tool boundary, and
 one that waits brings it on (`StopScope.wake`). A
 turn that answers without tool calls takes none, and in `now` mode the
 leftover lines run as the next message.
@@ -318,11 +318,14 @@ leftover lines run as the next message.
   loop, then a filter for the SDK's asyncgen-shutdown noise.
 - The REPL sets a 32-thread default executor (`js-dispatch`) for commands and
   `run_in_executor` work.
-- Tool dispatch does not use the default executor. `dispatch_batch` opens a
-  one-thread `ThreadPoolExecutor` (`js-runtime-leaf`) per group of sync calls.
-  Inside it, read-only groups use a `js-runtime-read` pool, and a non-fan-out
-  tool literally named `task` uses `js-runtime-task`. `checkpoint` runs on
-  `asyncio.to_thread`.
+- Tool dispatch does not use the default executor. Sync calls run on the
+  `js-tool-call` threads (`turn_dispatch._call_threads`), one executor kept for
+  the life of the process, with no most: a call that never returns keeps its
+  thread. A group of sync calls takes one, and a read-only group up to
+  `PARALLEL_TOOLS_MAX`. `checkpoint` runs on `asyncio.to_thread`.
+- `owning_loop.one_per_pass` lets one waiting turn through per pass of the loop,
+  before a request is made ready and after a reply came: many subagents there at
+  once leave the loop time to read keys and draw.
 - Fan-out stays on the loop so that a parent turn never parks a dispatch thread
   its own descendants need (`subagents.dispatch_fan_out_async`).
 - `Approval` decisions run on the loop of the turn that took them. Subagents

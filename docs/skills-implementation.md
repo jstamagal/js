@@ -23,8 +23,8 @@ reference implementation, not as the target.
 
 `defaults/lib/skills/<name>/SKILL.md` ships in the package (`pyproject.toml`
 package-data) and is the lowest layer, so a global or project skill with the
-same name shadows it. The built-in set is only the `js-*` skills, written in
-this repository about js itself. Third-party skills are not shipped; install
+same name shadows it. The built-in set is the `js-*` skills, written in
+this repository about js itself, and `herdr`. Third-party skills are not shipped; install
 them into `~/.js/lib/skills` (or a project's `.js/lib/skills`).
 
 ## The spec (agentskills.io)

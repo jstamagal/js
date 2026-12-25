@@ -5,23 +5,23 @@
 `build_app(...)` returns `(Application, window-1 Scrollback)`. It is called
 from `Repl.run` with these arguments:
 - `prompt=display.prompt`, `history`, `completer`;
-- the callbacks `on_line`, `on_interrupt`, `on_eof`, `on_ex`;
-- `turn_active=sup.turn_active`, `status=Repl.status`;
-- `editing_mode` (read from `EDITING_MODE` on every render);
-- `echo=_echoes`;
-- `quits=_quits`: the lines that skip the wait. Every other sent line waits until `on_line` has returned for the one before it;
-- `running=lambda: state.running`: once it is false, or while a quitting line is handled, a line whose turn comes is dropped;
+- the callbacks `on_line`, `on_interrupt`, `on_eof`, `on_escape`, `on_ex`;
+- `turn_active` (`_bar_turning`: the window on screen runs a turn), `status=Repl.status`, `topbar=Repl.topbar`;
+- `editing_mode` (`EDITING_MODE`);
+- `echo`: whether a line shows in the scrollback (`_echoes`; nothing once the session ends);
 - `key_bindings`: paste and clipboard image, merged after the screen's own;
-- `keymap=state.keymap`, `windows`.
+- `keymap=state.keymap`, `windows`, `agents` (the agents pane), `board` (the board panel).
+
+A sent line is echoed and handed to `on_line` as its Enter is read, before the keys after it.
 
 Tests swap parts through the hooks `application_factory` and
 `handler_factory`.
 
 The layout is an `HSplit` inside a `FloatContainer`. Top to bottom:
 
-0. The board panel (`screen._board_panel`, `js/board_panel.py`), only while it has a row to show: see "The board panel" below.
-1. `windows.container(...)`: one pane per visible window. Each is a `ScrollbackWindow` over that window's `Scrollback`, kept by its view. It lays out only the lines on screen, keeps their rows while they are, and writes the same row objects into the next frame, which prompt_toolkit's diff then skips (`screen._write_changed_rows`).
-2. The status bar: one row, style `class:status`.
+0. The top bar, then the board panel (`screen._board_panel`, `js/board_panel.py`), only while it has a row to show: see "Top bar" and "The board panel" below.
+1. `windows.container(...)`: one pane per visible window. Each is a `ScrollbackWindow` over that window's `Scrollback`, kept by its view. It lays out only the lines on screen, keeps their rows while they are, and writes the same row objects into the next frame, which the comparison with the last frame then skips (`frame._write_changed_rows`, in place of prompt_toolkit's). The bars, the labels and the panes keep their rows the same way (`frame.Text`, `frame.Lines`). A row is a `screen_scrollback.Row`, never changed once laid out: draw over a copy.
+2. The agents pane while it is open, then the status bar: one row, style `class:status`.
 3. The input buffer:
    - It wraps, and grows up to half the screen (at least 10 rows) before it scrolls.
    - The prompt mark is on the first row; wrapped rows are indented to the mark's width.
@@ -32,10 +32,12 @@ The layout is an `HSplit` inside a `FloatContainer`. Top to bottom:
 7. A float: `MultiColumnCompletionsMenu` at the cursor.
 
 Application flags:
-- `full_screen=True` and `mouse_support=True`: `js.mouse` takes the mouse's events (see [The mouse](#the-mouse-jsmousepy)); prompt_toolkit turns the reporting off on exit, on suspend and while a program has the terminal, `Mouse.given_back` on SIGTERM.
+- `full_screen=True` and `mouse_support=True`: `js.mouse` takes the mouse's events (see [The mouse](#the-mouse-jsmousepy)); prompt_toolkit turns the reporting off on exit, on suspend and while a program has the terminal; `Mouse.give_back` does for a stuck js that is killed.
 - `color_depth=DEPTH_24_BIT` always. Without it, `TERM=linux` would snap colours to 16.
-- `min_redraw_interval = 1/SCREEN_REDRAWS_MAX`.
-- `style=DynamicStyle`: the status style (`COLOR_STATUS_TEXT` on `COLOR_STATUS_BACKGROUND`, bold) and the screen background (`COLOR_BACKGROUND`), re-read on every repaint. Under `NO_COLOR`, the bar is `bold reverse`.
+- `min_redraw_interval = 1/SCREEN_REDRAWS_MAX`: it paces text that arrives. A key gets its frame at once, and for 30 ms after one no frame is held back (`KEY_CAUSES_S`).
+- `style=DynamicStyle`: the status style (`COLOR_STATUS_TEXT` on `COLOR_STATUS_BACKGROUND`, bold); the screen background is `COLOR_BACKGROUND`. Under `NO_COLOR`, the bar is `bold reverse`.
+
+**What a frame reads.** The bars, the prompt, the labels, the panes, the styles and the settings of the frame are texts wrapped in `_watched`, and a frame draws them as last read. `_before_render` has them read again for a frame that something other than the input line asked for (`windows.invalidate`, a change of focus, a clean screen). A letter typed and a running turn's output do not: the tick reads what a running turn changes ten times a second and the rest once a second (`_refresh`), and asks for a frame when one reads otherwise. So whatever changes what a bar shows calls `windows.invalidate`, not `app.invalidate`.
 
 ## Getting text onto the screen
 
@@ -50,8 +52,8 @@ no redraw.
 |---|---|---|
 | `print(text)`, `flush()` | appended text | anything printed |
 | `reply(markdown)` | a `Reply` (with Markdown on), else appended text | the streamed answer, as a `display.Display`; `width()` = columns − 1, at least 20 |
-| `reasoning(level)` | a `ReasoningBlock`: `append` / `answer_started` / `finish` | reasoning |
-| `exchange()` | an `Exchange`: `open` / `update` / `close` | tool exchanges, redrawn in place |
+| `reasoning()` | a `ReasoningBlock`: `append` / `answer_started` / `finish` | reasoning |
+| `exchange()` | an `Exchange`: `update` / `close` | tool exchanges, redrawn in place |
 | `folded(folded, whole)` | an `Exchange` that is closed already | the kernel panel, unfolded with Ctrl-O |
 
 **An open reply is the last block.** Whatever else is drawn while it streams
@@ -95,8 +97,8 @@ the life of the app, for what is printed without a pane in hand:
 One row above the scrollback, drawn by `screen.build_app(topbar=...)` in the
 status bar's style (`class:status`, so a theme recolours both). Its format is the
 /fset entry `TOPBAR_FORMAT`, the same %-codes as the status bar plus `%T` (the
-chat's `/name` title, read by `repl._title_at`, cached on the file's mtime and
-size) and `%D` (the working directory, `~`-shortened, the first field to give
+chat's `/name` title, `repl._top_title` from `session_text.title_shown`, which
+never waits for a thread that is reading the chat) and `%D` (the working directory, `~`-shortened, the first field to give
 way). Stock: `%{*COLOR_STATUS_ACCENT}js%C — %T%|%D`. `TOPBAR_FORMAT none` hides
 the row. The title usually comes from `js/chat_title.py`: after a saved turn the
 REPL calls `chat_title.after_turn`, which asks the `tiny` model role
@@ -162,16 +164,17 @@ the codes.
 - **Right:** `STATUS_BELOW` while output landed under a scrolled-up view (it never gives way), `STATUS_ACTIVITY` `[Act: …]` (hidden windows with unseen output), `STATUS_WHO` agent/session, `STATUS_KEEPALIVE` (the next idle cache refresh), `STATUS_CACHE`, `STATUS_COST`, then `STATUS_CAP` (what is left of `--cap`, only with it; it does not give way).
 - **When it does not fit,** these steps run in order until it fits:
   1. drop the keepalive;
-  2. drop the cache field;
-  3. cut the model to its last 12 characters;
-  4. drop the provider;
-  5. drop the output count;
-  6. drop the cost;
-  7. drop the agent.
+  2. cut the activity list to its first 3 runs of numbers;
+  3. drop the cache field;
+  4. cut the model to its last 12 characters;
+  5. drop the provider;
+  6. drop the output count;
+  7. drop the cost;
+  8. drop the agent.
 
   If it still does not fit, the session name is elided, then the left group is cut.
 - **In a subagent's window,** the bar shows that subagent's model, agent, session, context and busy state.
-- **Repaint rate:** `status_bar.tick` invalidates every 0.1 s while a turn or subagent runs, else every 1 s.
+- **Repaint rate:** `status_bar.tick` looks every 0.1 s while the window on screen runs a turn, else every 1 s, and repaints only when a line reads otherwise (`Windows.refresh`).
 
 Every field is a `/fset` format (`STATUS_*` in `js/messages.py`), so its text and colours can be changed without touching code.
 
@@ -181,7 +184,7 @@ Every field is a `/fset` format (`STATUS_*` in `js/messages.py`), so its text an
 - **Opening.** `open()` numbers a new window with the lowest free number from 2, up to `WINDOW_MAX` (100) open at once. A new window starts hidden. When every window is open, `SubagentWindows.reclaim` closes the first `closable` one (ended, off screen, not named; those with nothing unseen first).
 - **On screen and current.** `visible` lists the windows on screen, top to bottom; the others keep running. `current` is the visible window that typed lines, scroll keys, Ctrl-O and the status bar act on. `previous` is used by `back`.
 - **Activity.** Output to a hidden window marks it `active`, and it shows in `[Act: …]` until you view it.
-- **Splitting the screen.** With several windows visible, each pane gets a label row (`WINDOW_LABEL`: `[N*] who  state  doing  task`, who being the run's handle and path as its subagent lines name it, with the window of whoever started it when that is not window 1) under it, if there are enough rows. With fewer than visible + 3 rows, only the current window shows.
+- **Splitting the screen.** With several windows visible, each pane gets a label row (`WINDOW_LABEL`: `[N*] who  state  doing  task`, who being the run's handle and path as its subagent lines name it, with the window of whoever started it when that is not window 1) under it, if there are enough rows. With fewer than visible + 3 rows, those of the board panel and the agents pane not counted, only the current window shows.
 - **Output to a hidden window costs no redraw**; a window on screen asks for its own (`Scrollback.changed`, `on_screen`). A subagent line written while a reply streams in its window waits for the reply to end (`Scrollback.notice`).
 
 ### `/window` ops (`js/repl_window_commands.py`)
@@ -216,8 +219,7 @@ window name means `refnum`.
 | `keys` | | every window key as the keymap binds it, then every op |
 | `help` | [op] | every op, one line each; with an op, its argument and an example |
 
-There is no `close` op. The op is `kill`. Window ops run on the loop through
-`repl_job_commands._on_loop`. Keys: `c-w 1`…`9`, `c-w n` `p` `b` `+` (next window with output not seen) `u` (up) `g` (`/window` on the input line) `l` (list) `?` (keys) `h` `k`, and `c-w a` for the agents pane. `/agent` bare names the agent of the window you are in; `/agent NAME` is the `agent` op on it.
+There is no `close` op. The op is `kill`. Window ops run on the loop. Keys: `c-w 1`…`9`, `c-w n` `p` `b` `+` (next window with output not seen) `u` (up) `g` (`/window` on the input line) `l` (list) `?` (keys) `h` `k`, and `c-w a` for the agents pane. `/agent` bare names the agent of the window you are in; `/agent NAME` is the `agent` op on it.
 
 ### Subagent windows (`js/subagent_windows.py`)
 
@@ -246,7 +248,7 @@ before. `board_panel.tick` polls every `swarm.POLL_S` and invalidates when
 one came.
 
 - Rows: `BOARD_LINES_MAX` (`/set`, default 4, 0 hides it), at most a quarter of the screen: the subagents heard from last.
-- Colours: `COLOR_BOARD_TEXT` (white) on `COLOR_BOARD_BACKGROUND` (teal) (`status_bar.board_style`, read each frame). An empty background is `status_bar.band_background`: a hair off `COLOR_BACKGROUND`, else off the background the terminal reported (`js/terminal_background.py`, OSC 11 asked once before the screen starts, a real terminal only), else `#1c1c24` / `#ebebef`. The agents pane's empty `COLOR_PANE_BG` takes the same path.
+- Colours: `COLOR_BOARD_TEXT` (white) on `COLOR_BOARD_BACKGROUND` (teal) (`status_bar.board_style`). An empty background is `status_bar.band_background`: a hair off `COLOR_BACKGROUND`, else off the background the terminal reported (`js/terminal_background.py`, OSC 11 asked once before the screen starts, a real terminal only), else `#1c1c24` / `#ebebef`. The agents pane's empty `COLOR_PANE_BG` takes the same path.
 
 ### The agents pane (`js/agents_view.py`, `/jobs open`, Ctrl-W a)
 

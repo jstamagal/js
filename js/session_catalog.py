@@ -229,6 +229,8 @@ def append_title(session_file: Path, title: str, *, auto: bool = False) -> None:
     """Pin `title` as the session's name; ``auto``: js wrote it, and may replace it."""
     session_store.append(session_file, {"kind": _TITLE_KIND, "ts": time.time(), "title": title,
                                         **({"auto": True} if auto else {})})
+    # Taken in here: the top bar is drawn again before the thread has read it.
+    session_text.title_shown(session_file)
     session_text.refresh_soon(session_file)
 
 

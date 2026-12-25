@@ -145,9 +145,11 @@ def _drive(proc: subprocess.Popen, stdin_bytes: bytes, *, timeout: float, cap: i
     if not timed_out and exited_at is None:
         # Every stream closed but the shell still runs: wait out the rest.
         while proc.poll() is None and not timed_out:
-            if stop.wait(_POLL_S):
+            if stop.is_set():
                 raise InterruptedError
-            timed_out = deadline is not None and time.monotonic() >= deadline
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                proc.wait(_POLL_S)
+            timed_out = proc.returncode is None and deadline is not None and time.monotonic() >= deadline
     if timed_out:
         _kill(proc)
     return ExecOutcome(None if timed_out else proc.wait(),
