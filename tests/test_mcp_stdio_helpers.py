@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import signal
 import sys
 import textwrap
 import time
@@ -50,7 +51,7 @@ def running(pid: int) -> bool:
 
 @pytest.mark.skipif(not os.path.exists("/proc/self/stat"), reason="a session's processes are read from /proc")
 @pytest.mark.parametrize("end", ["exits", "stays", "crashes"])
-def test_a_stopped_server_leaves_none_of_its_helpers_behind(end, tmp_path, caplog):
+def test_a_stopped_server_leaves_none_of_its_session_behind(end, tmp_path, caplog):
     script, pids = tmp_path / "server.py", tmp_path / "pids"
     script.write_text(SERVER)
 
@@ -66,9 +67,14 @@ def test_a_stopped_server_leaves_none_of_its_helpers_behind(end, tmp_path, caplo
         await client.close()
 
     asyncio.run(drive())
-    helpers = list(map(int, pids.read_text().split()))    # a child, one in its own group, one in its own session
-    deadline = time.monotonic() + 2
-    while any(map(running, helpers)) and time.monotonic() < deadline:
-        time.sleep(0.01)
-    assert not any(map(running, helpers))
+    child, own_group, own_session = map(int, pids.read_text().split())
+    try:
+        deadline = time.monotonic() + 2
+        while (running(child) or running(own_group)) and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert not running(child) and not running(own_group)
+        # One that made a session of its own meant to stay, as after a shell command.
+        assert running(own_session)
+    finally:
+        os.kill(own_session, signal.SIGKILL)
     assert not caplog.records    # js would print what asyncio warns of

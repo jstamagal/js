@@ -3,13 +3,13 @@
 Each ToolContext has a kernel of its own, a process (`kernel_process.py`)
 that starts with the first cell. A thread here reads what it prints and what
 it says over their socket pair, so a call only waits: a cell that outlives the
-wait goes on and is come back to by its handle. Ending is closing the socket:
-the kernel's guard process kills the kernel and all its cells started, also
-when js itself is killed.
+wait goes on and is come back to by its handle. When the socket closes, also
+because js was killed, the kernel's guard process kills the kernel.
 """
 
 from __future__ import annotations
 
+import atexit
 import base64
 import contextlib
 import contextvars
@@ -36,7 +36,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import events, jail, tool_result_messages
-from ..capped_process import _StreamCapture, descendants, kill_pids
+from ..capped_process import _StreamCapture, descendants, kill_pids, session_members
 from . import subagents
 from .core import (
     MESSAGE_WAIT_S,
@@ -119,6 +119,15 @@ def _shape(context: ToolContext) -> tuple:
     return jail.shape(context), mapped
 
 
+def _in_group(pid: int, group: int) -> bool:
+    """Whether ``pid`` is in process group ``group`` and does not ignore SIGHUP."""
+    try:
+        ignored = Path(f"/proc/{pid}/status").read_text().partition("\nSigIgn:")[2].split()[0]
+        return os.getpgid(pid) == group and not int(ignored, 16) & 1 << signal.SIGHUP - 1
+    except (OSError, IndexError):
+        return False
+
+
 class Kernel:
     """The kernel process of one ToolContext."""
 
@@ -153,6 +162,7 @@ class Kernel:
                 bufsize=0, cwd=str(context.cwd), env=env, start_new_session=True)
         self._reader = threading.Thread(target=self._read, daemon=True, name="js-kernel")
         self._reader.start()
+        atexit.register(self.end)
 
     def _begin_collecting(self) -> None:
         """Where output and pictures go from now on: to the next cell, so what
@@ -261,12 +271,17 @@ class Kernel:
         return told
 
     def end(self) -> None:
-        """End the kernel and all its cells started."""
+        """End the kernel and the process group it leads, as a terminal that
+        closes would: what ignores SIGHUP (`nohup`) or left the group stays."""
+        atexit.unregister(self.end)
+        if self.process.poll() is None:
+            with contextlib.suppress(ProcessLookupError):
+                group = self._host_pid()
+                os.killpg(group, signal.SIGHUP)
+                kill_pids(pid for pid in session_members(group) if _in_group(pid, group))
         with contextlib.suppress(OSError):
             self.sock.shutdown(socket.SHUT_RDWR)
         self._reader.join(3)
-        if self.process.poll() is None:
-            kill_pids([*(pid for pid, _group in descendants(self.process.pid)), self.process.pid])
 
     # --- from the kernel -----------------------------------------------------
 
