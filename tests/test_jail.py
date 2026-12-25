@@ -1151,7 +1151,7 @@ def test_jail_env_masks_inherited_destination_when_source_has_no_value(monkeypat
 def test_jailed_kernel_refreshes_mapped_environment(tmp_path, monkeypatch):
     monkeypatch.setattr(jail, "active", lambda: SimpleNamespace(argv=lambda argv, **_: argv,
                                                                guard=lambda *_: None,
-                                                               confine=lambda path, **_: path))
+                                                               confine=lambda path, **_: path, added=()))
     monkeypatch.setenv("JS_TEST_DEST", "inherited")
     monkeypatch.setenv("JS_TEST_SOURCE", "original")
     context = ToolContext(cwd=tmp_path)
@@ -1182,7 +1182,7 @@ def test_jailed_kernel_refreshes_mapped_environment(tmp_path, monkeypatch):
 def test_jailed_kernel_environment_follows_paranoid_mode_and_restarts_on_a_flip(tmp_path, monkeypatch):
     monkeypatch.setattr(jail, "active", lambda: SimpleNamespace(argv=lambda argv, **_: argv,
                                                                guard=lambda *_: None,
-                                                               confine=lambda path, **_: path))
+                                                               confine=lambda path, **_: path, added=()))
     monkeypatch.setenv("JS_TEST_SECRET_X", "reached")
     context = ToolContext(cwd=tmp_path, paranoid_mode="off")
     context.shell_env_allow = ("PATH",)
@@ -1239,12 +1239,17 @@ def test_ctrl_c_in_a_jailed_terminal_reaches_the_program_alone(jailed):
 
 
 @needs_bwrap
-def test_terminal_started_under_other_paranoid_mode_is_stopped(jailed):
+@pytest.mark.parametrize("change", [
+    lambda context, path: setattr(context, "paranoid_mode", "on"),
+    lambda context, path: jail.active().drop(path),
+], ids=["PARANOID_MODE", "/jail drop"])
+def test_terminal_started_under_another_jail_is_stopped(jailed, tmp_path, change):
     jailed.paranoid_mode = "off"
+    jail.active().add(jail.Bind(tmp_path, True))
     try:
         started = terminal.terminal_session(action="start", session="t", command="sleep 30", wait_ms=0,
                                             context=jailed)
-        jailed.paranoid_mode = "on"
+        change(jailed, tmp_path)
         refused = terminal.terminal_session(action="look", session="t", context=jailed)
     finally:
         terminal.close_terminal_sessions(jailed)

@@ -1228,16 +1228,18 @@ def root_view(source: object) -> str:
 def shape(source: object) -> tuple:
     """The settings a long-running jailed process (a kernel, a terminal
     session) is built from, as its record or a tool context holds them:
-    JAIL_BIND, JAIL_HIDE, the kept environment (None for all of it, with
+    JAIL_BIND, the /jail add binds, JAIL_HIDE, the kept environment (None for all of it, with
     PARANOID_MODE off), JAIL_ENV and the root view. A process started under another shape
     than the context's now must not run anything more. Without a jail there
     is nothing they shape."""
-    if active() is None:
+    jail = active()
+    if jail is None:
         return ()
     hide = getattr(source, "jail_hide", None)
     kept = (tuple(getattr(source, "shell_env_allow", None) or getattr(source, "env_allow", ()) or ())
             if paranoid.filters_environment(source) else None)
     return (tuple(getattr(source, "jail_bind", ()) or ()),
+            tuple(jail.added),
             tuple(hide) if hide is not None else None,
             kept,
             tuple(getattr(source, "jail_env", ()) or ()) if kept is None else (),
