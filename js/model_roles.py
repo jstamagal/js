@@ -11,7 +11,7 @@ MODEL_ROLES setting holds them; js ships it empty:
 
 An entry, main or fallback, is a model as `-m` takes it (`provider/model`), a
 family with its lowest version (`gpt-luna >= 6`): the newest one that
-`js models` prints from its cached lists (`model_of`), or a short name.
+`js --list-models` prints from its cached lists (`model_of`), or a short name.
 
 A short name (`opus`, `glm flash`) is the newest model of the families
 SHORT_NAMES gives it, wherever a model is written. It is no role: it borrows
@@ -77,7 +77,7 @@ ROLES: tuple[Role, ...] = (
     Role(DEFAULT, "the main model", (), wired=True),
     Role("tiny", "the smallest jobs: chat titles", ("smol",), wired=True),
     Role("smol", "small cheap jobs: summaries", ()),
-    Role("commit", "js commit", ("smol", DEFAULT), wired=True),
+    Role("commit", "js --commit", ("smol", DEFAULT), wired=True),
     Role("vision", "sees images when the main model cannot"),
     Role("fast", "quick answers where speed beats depth"),
     Role("slow", "the hardest thinking, when time is no object"),
@@ -299,7 +299,7 @@ def cached_lists(provider_id: str | None = None) -> dict[str, list[str]]:
 
 
 def listed(provider_id: str | None = None) -> list[str]:
-    """The `provider/model` lines `js models` prints for a run on
+    """The `provider/model` lines `js --list-models` prints for a run on
     ``provider_id``, from the cached lists alone."""
     return [f"{pid}/{model}" for pid, models in cached_lists(provider_id).items() for model in models]
 
@@ -359,24 +359,24 @@ def _billed() -> set[str]:
                 else _BILLED_HOSTS.get(name)) in _BILLED_HOSTS.values()}
 
 
-def _by_login(models: Sequence[str], login: str | None) -> list[list[str]]:
-    """``models`` of ``login``, the one the chat runs on, then of the other
-    logins, then of a maker's own API, which bills by the token."""
+def _by_login(models: Sequence[str], login: str | None, *, typed: bool = False) -> list[list[str]]:
+    """``models`` of ``login``, the one the chat runs on ("": a URL of its own),
+    then of the other logins. A maker's own API, which bills by the token, comes
+    last, and only for a name somebody ``typed`` or a chat that runs on nothing
+    yet (None): no role goes there by itself."""
     billed = _billed() - {login}
     groups: list[list[str]] = [[], [], []]
     for model in models:
         at = model.partition("/")[0]
         groups[0 if at == login else 2 if at in billed else 1].append(model)
-    return groups
+    return groups if typed or login is None else groups[:2]
 
 
 def model_of(entry: str, login: str | None = None) -> str | None:
     """The model ``entry`` names here by the cached lists: an exact one as it
     is written, listed or not (a list can lack a model its login serves), or
     the newest of a family or a short name, None when no list has one.
-    ``login``'s own comes before those of the other logins (`_by_login`), and
-    a family's from a maker's own API is taken only when the chat runs there,
-    or on nothing yet and no other login has one."""
+    ``login``'s own comes before those of the other logins (`_by_login`)."""
     if short_name(entry) is not None:
         return next(iter(short_models(entry, cached_lists(login), login)), None)
     family = family_from(entry)
@@ -384,20 +384,20 @@ def model_of(entry: str, login: str | None = None) -> str | None:
         return entry
     named = model_matching.family_version(family[1])[0]
     least = model_matching.version_of(named, re.sub(r"(\.0+)+$", "", family[2]))
-    for models in _by_login(listed(login), login)[:2 if login else 3]:
+    for models in _by_login(listed(login), login):
         if found := _newest((named,), models, least):
             return found[0]
     return None
 
 
-def short_models(name: str, lists: Mapping[str, Sequence[str]], login: str | None = None) -> list[str]:
+def short_models(name: str, lists: Mapping[str, Sequence[str]], login: str | None = None, *,
+                 typed: bool = False) -> list[str]:
     """Every `provider/model` the short ``name`` can mean in the model
     ``lists`` of the logins, the one it means on ``login`` first. An id that
-    ``login`` itself lists as ``name`` is that model. A maker's own API comes
-    last, but unlike for a family it is there: the model was asked for."""
+    ``login`` itself lists as ``name`` is that model."""
     models = [f"{provider_id}/{model}" for provider_id in sorted(lists) for model in lists[provider_id]]
     own = [f"{login}/{name}"] if name in lists.get(login or "", ()) else []
-    return own + [model for group in _by_login(models, login) for model in _newest(SHORT_NAMES[short_name(name)], group)]
+    return own + [model for group in _by_login(models, login, typed=typed) for model in _newest(SHORT_NAMES[short_name(name)], group)]
 
 
 # Seconds the servers have to list their models while a short name waits.
@@ -407,8 +407,7 @@ _FETCH_S = 5.0
 def fetch_lists(asked: Iterable[Login]) -> tuple[dict[str, list[str]], list[tuple[str, str]]]:
     """The models the server of each login in ``asked`` lists, by provider id
     and kept in the cached lists, and the logins it got none for, with why.
-    All are asked at once. A login with no provider id is a bare URL, whose
-    list is not kept."""
+    All are asked at once."""
     from . import logins
 
     given: dict[str, tuple[list[str], dict[str, Any]] | Exception] = {}
@@ -433,12 +432,11 @@ def fetch_lists(asked: Iterable[Login]) -> tuple[dict[str, list[str]], list[tupl
         got = given.get(login.provider_id, TimeoutError())
         if isinstance(got, Exception):
             why = msgs.LIST_TOO_SLOW.format(seconds=_FETCH_S) if isinstance(got, TimeoutError) else _why(got)
-            unread.append((login.provider_id or login.provider_base_url or "", why))
+            unread.append((login.provider_id, why))
             continue
         lists[login.provider_id] = got[0]
-        if login.provider_id:
-            with contextlib.suppress(OSError, RuntimeError):
-                logins.cache_models(login.provider_id, *got)
+        with contextlib.suppress(OSError, RuntimeError):
+            logins.cache_models(login.provider_id, *got)
     return lists, unread
 
 

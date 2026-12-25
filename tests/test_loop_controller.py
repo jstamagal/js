@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from js.loop_controller import _fresh_argv, _stop_child, child_argv, parse_limit
+from js.loop_controller import _stop_child, child_argv, parse_limit
 
 
 def _ended(pid: int) -> bool:
@@ -30,16 +30,11 @@ def test_limit_and_argv_contract():
     assert child_argv(["-C", "/tmp", "--loop", "10", "-m", "sol", "--extra", "x=y"]) == [
         "-C", "/tmp", "-m", "sol", "--extra", "x=y",
     ]
-    assert child_argv(["bench", "any-agent", "--loop=45M"]) == ["bench", "any-agent"]
+    assert child_argv(["--bench", "any-agent", "--loop=45M"]) == ["--bench", "any-agent"]
     assert child_argv(["--loop", "10", "-p", "--loop"]) == ["-p"]
     assert child_argv(["-p", "--loop", "--loop", "10"]) == ["-p"]
     assert child_argv(["--loop", "10", "--", "--loop", "45M"]) == ["--", "--loop", "45M"]
     assert child_argv(["-p", "--loop"]) == ["-p"]
-
-
-def test_a_jailed_repeat_of_a_command_is_still_that_command():
-    argv = ["bench", "any-agent", "-C", "here", "--session", "bench-2026-01-01-00-00"]
-    assert _fresh_argv(argv, "/jail") == ["bench", "-C", "/jail", "any-agent"]
 
 
 def test_count_runs_real_fresh_children(tmp_path: Path):
@@ -47,7 +42,7 @@ def test_count_runs_real_fresh_children(tmp_path: Path):
     child = ("import os,sys;"
              "f=open(sys.argv[1],'a');f.write(str(os.getpid())+' '+os.getcwd()+'\\n');f.close()")
     controller = ("import sys;from js.loop_controller import run;"
-                  "sys.exit(run(['--loop','3','--extra','x=y'],'3',prompt='task',"
+                  "sys.exit(run(['--loop','3','--extra','x=y'],'3',bench=None,prompt='task',"
                   "child_command=[sys.executable,'-c',sys.argv[1],sys.argv[2]]))")
     result = subprocess.run([sys.executable, "-c", controller, child, str(output)],
                             cwd=tmp_path, input=b"", capture_output=True, timeout=10)
@@ -61,7 +56,7 @@ def test_count_runs_real_fresh_children(tmp_path: Path):
     pipe_child = ("import pathlib,sys;"
                   "pathlib.Path(sys.argv[1]).write_text(sys.stdin.read()+'\\n'+str(sys.argv[2:]))")
     pipe_controller = ("import sys;from js.loop_controller import run;"
-                       "sys.exit(run(['--loop','1'],'1',prompt=None,"
+                       "sys.exit(run(['--loop','1'],'1',bench=None,prompt=None,"
                        "child_command=[sys.executable,'-c',sys.argv[1],sys.argv[2]]))")
     result = subprocess.run([sys.executable, "-c", pipe_controller, pipe_child, str(pipe_output)],
                             cwd=tmp_path, input=b"meaningful pipe", capture_output=True, timeout=10)
@@ -74,7 +69,7 @@ def test_interrupt_reaps_owned_sleep_child(tmp_path: Path):
     child = ("import os,sys,time;"
              "open(sys.argv[1],'w').write(str(os.getpid()));time.sleep(30)")
     controller = ("import sys;from js.loop_controller import run;"
-                  "sys.exit(run(['--loop','10'],'10',prompt='task',"
+                  "sys.exit(run(['--loop','10'],'10',bench=None,prompt='task',"
                   "child_command=[sys.executable,'-c',sys.argv[1],sys.argv[2]]))")
     parent = subprocess.Popen([sys.executable, "-c", controller, child, str(pid_path)],
                               cwd=tmp_path, stdin=subprocess.DEVNULL,
@@ -107,7 +102,7 @@ def test_interrupt_reaps_detached_capped_child(tmp_path: Path):
     js_child = ("import sys;from js.promptexpand import expand_prompt;"
                 "expand_prompt('!{sh '+sys.argv[1]+'}',allow_code=True,timeout_s=30)")
     controller = ("import sys;from js.loop_controller import run;"
-                  "sys.exit(run(['--loop','10'],'10',prompt='task',"
+                  "sys.exit(run(['--loop','10'],'10',bench=None,prompt='task',"
                   "child_command=[sys.executable,'-c',sys.argv[1],sys.argv[2]]))")
     parent = subprocess.Popen([sys.executable, "-c", controller, js_child, shell_body],
                               cwd=tmp_path, stdin=subprocess.DEVNULL,
@@ -198,7 +193,7 @@ def test_interrupt_kills_detached_group_when_js_ignores_signals(tmp_path: Path):
                 "start_capped([sys.executable,'-c',sys.argv[1],sys.argv[2]], None,cwd=None,cap=1024);"
                 "time.sleep(30)")
     controller = ("import sys;from js.loop_controller import run;"
-                  "sys.exit(run(['--loop','10'],'10',prompt='task',"
+                  "sys.exit(run(['--loop','10'],'10',bench=None,prompt='task',"
                   "child_command=[sys.executable,'-c',sys.argv[1],sys.argv[2],sys.argv[3]]))")
     parent = subprocess.Popen([sys.executable, "-c", controller, js_child, detached, str(pid_path)],
                               cwd=tmp_path, stdin=subprocess.DEVNULL,
@@ -235,7 +230,7 @@ def test_registered_loop_failure_limit_stops_without_another_child(monkeypatch):
     monkeypatch.setattr(loop_controller.subprocess, "Popen", start)
     monkeypatch.setattr(loop_controller.sys, "stdin", SimpleNamespace(isatty=lambda: True))
     monkeypatch.setattr(loop_controller.time, "sleep", lambda _delay: None)
-    assert loop_controller.run([], "", prompt="work", settings={"LOOP_FAILURES_MAX": 1}) == 7
+    assert loop_controller.run([], "", bench=None, prompt="work", settings={"LOOP_FAILURES_MAX": 1}) == 7
     assert len(calls) == 1
 
 
@@ -258,7 +253,7 @@ def _children(monkeypatch, codes):
 
 def test_halt_exit_ends_a_loop_with_success(monkeypatch):
     loop_controller, calls = _children(monkeypatch, [0, loop_controller_codes()[0], loop_controller_codes()[1], 0])
-    assert loop_controller.run([], "", prompt="work", settings={}) == 0
+    assert loop_controller.run([], "", bench=None, prompt="work", settings={}) == 0
     assert len(calls) == 3
     assert all(marked_as_child for _command, marked_as_child in calls)
 
@@ -266,7 +261,7 @@ def test_halt_exit_ends_a_loop_with_success(monkeypatch):
 def test_a_loop_started_by_the_word_ends_with_the_run_that_does_not_ask_again(monkeypatch):
     loop_exit = loop_controller_codes()[0]
     loop_controller, calls = _children(monkeypatch, [loop_exit, loop_exit, 0, loop_exit])
-    assert loop_controller.run(["-a", "ralph"], "", prompt=None, settings={}, while_looping=True) == 0
+    assert loop_controller.run(["-a", "ralph"], "", bench=None, prompt=None, settings={}, while_looping=True) == 0
     assert [command[-2:] for command, _marker in calls] == [["-a", "ralph"]] * 3
 
 

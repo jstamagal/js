@@ -1,23 +1,23 @@
-"""The REPL's side of the command table (`js.commands`): the dispatcher every
-typed command, rc line, /load line, `on` handler and ex command goes through,
-/help, /load, aliases and the startup run of the jsrc files."""
+"""The REPL's slash commands: the command table, the dispatcher, /help, /load,
+aliases and the startup run of the jsrc files."""
 
 from __future__ import annotations
 
 import contextlib
 import contextvars
 import copy
+import importlib
 import inspect
 import io
 import itertools
 import re
 import textwrap
-from collections.abc import Coroutine, Iterator
+from collections.abc import Callable, Coroutine, Iterator
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from pathlib import Path
 
 from . import (
-    commands,
     events,
     fset as _fset,
     jsrc_line,
@@ -26,7 +26,6 @@ from . import (
     prompt_commands,
     repl_session_commands,
     repl_settings_commands,
-    repl_shell_commands,
     repl_state,
     repl_window_commands,
     setcmd,
@@ -37,9 +36,89 @@ from . import (
     skills,
     text_layout,
 )
-from .commands import COMMANDS, Command
 from .config import Config
 from .repl_state import Outcome, ReplState
+
+# --------------------------------------------------------------------------
+# The command table. Every REPL command, rc line, /load line, `on` handler
+# and ex command dispatches through COMMANDS; completion and /help read it.
+# --------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class Command:
+    """One command. ``run`` names its function, `module.function`, loaded when
+    the command first runs: ``(arg, state, cfg)`` on the REPL's loop, where the
+    live state is read and changed. What would hold up the screen (a program,
+    a request, a picker) it leaves to the coroutine it returns, which waits
+    for it off the loop."""
+
+    usage: str
+    doc: msgs.Message
+    group: msgs.Message  # its heading in /help
+    run: str
+    complete: str | None = None  # argument completion source (see replcomplete)
+    turn_state: bool = False     # clears/rotates/compacts the live message list
+    # Reads and changes no REPL state: runs with a ``state`` of None, as an
+    # `on` handler of a run outside the REPL.
+    stands_alone: bool = False
+    # Acts on the chat of the window it is typed in: there it is called as
+    # ``(arg, state, cfg, window)``.
+    in_window: bool = False
+
+    def handler(self) -> Callable[..., Outcome]:
+        """What ``run`` names."""
+        module, name = self.run.split(".")
+        return getattr(importlib.import_module(f"{__package__}.{module}"), name)
+
+
+# Under /help's headings, in the order they are shown.
+COMMANDS: dict[str, Command] = {
+    "alias": Command("alias [name [command]]", msgs.CMD_ALIAS, msgs.HELP_GROUP_SETTINGS, "repl_commands._cmd_alias"),
+    "debug": Command("debug [on|off]", msgs.CMD_DEBUG, msgs.HELP_GROUP_SETTINGS, "repl_settings_commands._cmd_debug"),
+    "fset": Command("fset [NAME [value] | -NAME]", msgs.CMD_FSET, msgs.HELP_GROUP_SETTINGS,
+                    "repl_settings_commands._cmd_fset", complete="fset"),
+    "help": Command("help [set|fset NAME | on | window]", msgs.CMD_HELP, msgs.HELP_GROUP_SETTINGS,
+                    "repl_commands._cmd_help"),
+    "load": Command("load <file>", msgs.CMD_LOAD, msgs.HELP_GROUP_SETTINGS, "repl_commands._cmd_load", complete="path"),
+    "on": Command("on [[^]EVENT command]", msgs.CMD_ON, msgs.HELP_GROUP_SETTINGS,
+                  "repl_hook_commands._cmd_on", complete="events"),
+    "save": Command("save [server]", msgs.CMD_SAVE, msgs.HELP_GROUP_SETTINGS, "repl_settings_commands._cmd_save"),
+    "set": Command("set [NAME [value] | -NAME]", msgs.CMD_SET, msgs.HELP_GROUP_SETTINGS,
+                   "repl_settings_commands.cmd_set", complete="set"),
+    "model": Command("model [[provider/]name | list [N] | refresh]", msgs.CMD_MODEL, msgs.HELP_GROUP_MODEL,
+                     "repl_model_commands._cmd_model", complete="models", in_window=True),
+    "compact": Command("compact [-m model] [focus] | auto on|off", msgs.CMD_COMPACT, msgs.HELP_GROUP_CHAT,
+                       "repl_session_commands._cmd_compact", turn_state=True, in_window=True),
+    "copy": Command("copy [N]", msgs.CMD_COPY, msgs.HELP_GROUP_CHAT, "repl_session_commands._cmd_copy", in_window=True),
+    "name": Command("name [title]", msgs.CMD_NAME, msgs.HELP_GROUP_CHAT,
+                    "repl_session_commands._cmd_name", stands_alone=True),
+    "new": Command("new", msgs.CMD_NEW, msgs.HELP_GROUP_CHAT, "repl_session_commands._cmd_new", turn_state=True),
+    "quit": Command("quit [note]", msgs.CMD_QUIT, msgs.HELP_GROUP_CHAT, "repl_session_commands._cmd_quit"),
+    "session": Command("session [query]", msgs.CMD_SESSION, msgs.HELP_GROUP_CHAT,
+                       "repl_session_commands._cmd_session", turn_state=True),
+    "stats": Command("stats", msgs.CMD_STATS, msgs.HELP_GROUP_CHAT,
+                     "repl_session_commands._cmd_stats", stands_alone=True, in_window=True),
+    "view": Command("view [N]", msgs.CMD_VIEW, msgs.HELP_GROUP_CHAT, "repl_session_commands._cmd_view", in_window=True),
+    "agent": Command("agent [NAME | prompt]", msgs.CMD_AGENT, msgs.HELP_GROUP_AGENT,
+                     "repl_window_commands._cmd_agent", complete="agents"),
+    "skill": Command("skill [name [request]]", msgs.CMD_SKILL, msgs.HELP_GROUP_AGENT, "repl_agent_commands._cmd_skill"),
+    "tools": Command("tools [verb [NAME...]]", msgs.CMD_TOOLS, msgs.HELP_GROUP_AGENT, "repl_agent_commands._cmd_tools"),
+    "agents": Command("agents [op [handle [text]]]", msgs.CMD_AGENTS, msgs.HELP_GROUP_JOBS,
+                      "repl_job_commands._cmd_agents"),
+    "cancel": Command("cancel [id | queued]", msgs.CMD_CANCEL, msgs.HELP_GROUP_JOBS, "repl_job_commands._cmd_cancel"),
+    "demo": Command("demo [group]...", msgs.CMD_DEMO, msgs.HELP_GROUP_JOBS,
+                    "repl_window_commands._cmd_demo", complete="demo"),
+    "fold": Command("fold [open|close]", msgs.CMD_FOLD, msgs.HELP_GROUP_JOBS, "repl_window_commands._cmd_fold"),
+    "jobs": Command("jobs", msgs.CMD_JOBS, msgs.HELP_GROUP_JOBS, "repl_job_commands._cmd_jobs"),
+    "window": Command("window [op [arg]]...", msgs.CMD_WINDOW, msgs.HELP_GROUP_JOBS,
+                      "repl_window_commands._cmd_window"),
+    "cd": Command("cd [dir]", msgs.CMD_CD, msgs.HELP_GROUP_FILES,
+                  "repl_workspace_commands._cmd_cd", complete="path", turn_state=True),
+    "exec": Command("exec <command>", msgs.CMD_EXEC, msgs.HELP_GROUP_FILES,
+                    "repl_hook_commands._cmd_exec", complete="path", stands_alone=True),
+    "jail": Command("jail add <path>[:ro|:rw] | drop <path>", msgs.CMD_JAIL, msgs.HELP_GROUP_FILES,
+                    "repl_workspace_commands._cmd_jail", complete="path"),
+}
 
 _MAX_ALIAS_DEPTH = 16
 
@@ -168,33 +247,20 @@ def _help_on() -> None:
             events=", ".join(event for event in events.CANONICAL_EVENT_NAMES if event not in printed)), 72)])
 
 
-def help_topic(arg: str, state: ReplState) -> tuple[bool, str | None]:
-    """/help's topics that are more than one command's help: whether ``arg``
-    is one, and what it was refused with."""
+def _cmd_help(arg: str, state: ReplState, cfg: Config) -> str | None:
     topic, _, rest = arg.strip().partition(" ")
     if topic.lower() == "set":
-        return True, _help_set(rest.strip())
+        return _help_set(rest.strip())
     if topic.lower() == "fset":
-        return True, _help_fset(rest.strip())
+        return _help_fset(rest.strip())
     if topic.lower() == "on":
-        return True, _help_on()
+        return _help_on()
     if topic.lower() == "window":
         repl_window_commands.say_lines(repl_window_commands.key_lines(repl_window_commands.keymap_of(state)))
-        return True, None
-    return False, None
-
-
-def _cmd_help(arg: str, state: ReplState, cfg: Config) -> Outcome:
-    known, refused = help_topic(arg, state)
-    if known:
-        return refused
-    if name := arg.strip().lower().lstrip("/"):
-        return (run_command(f"{name} --help", state, cfg)[1] if name in COMMANDS
-                else msgs.UNKNOWN_COMMAND.said(verb=name))
+        return None
     groups: dict[msgs.Message, list[tuple[str, msgs.Said]]] = {}
     for command in COMMANDS.values():
-        if command.in_repl:
-            groups.setdefault(command.group, []).append((f"/{command.usage}", command.doc.said()))
+        groups.setdefault(command.group, []).append((f"/{command.usage}", command.doc.said()))
     sections = list(groups.items())
     sections.append((msgs.HELP_GROUP_ALIASES, [(f"/{name}", msgs.HELP_ALIAS.said(body=body))
                                                for name, body in sorted(state.aliases.items())]))
@@ -233,13 +299,8 @@ def standalone(line: str) -> Command | None:
 
 def waits_for_turn(command: Command, arg: str) -> bool:
     """Whether ``command`` with ``arg`` is refused while a turn runs: a
-    `turn_state` command, but for `/compact auto on|off`, which sets a setting,
-    and /sessions with no picker."""
-    if command is COMMANDS["compact"]:
-        return not repl_session_commands.sets_auto(arg)
-    if command is COMMANDS["sessions"]:
-        return repl_session_commands.opens_picker(arg)
-    return command.turn_state
+    `turn_state` command, but for `/compact auto on|off`, which sets a setting."""
+    return command.turn_state and not (command is COMMANDS["compact"] and repl_session_commands.sets_auto(arg))
 
 
 async def finished(outcome: Outcome) -> str | None:
@@ -290,15 +351,6 @@ def run_command(line: str, state: ReplState, cfg: Config, depth: int = 0, *,
         expanded = body.replace("$*", arg) if "$*" in body else f"{body} {arg}".strip()
         handled, outcome = run_command(expanded, state, cfg, depth + 1, window=window)
         return True, outcome if handled else msgs.ALIAS_UNKNOWN_COMMAND.said(name=verb, verb=expanded.split()[0])
-    if not command.in_repl:
-        return True, command.why.said(name=verb)
-    if commands.asks_help(arg.split()) and not command.in_shell:
-        for text in commands.help_lines(verb):
-            msgs.say(msgs.HELP_GROUP_LINE, text=text)
-        return True, None
-    if command.repl is None or (command.in_shell and any(word.startswith("-") for word in arg.split())):
-        # The shell's words, so the shell's code.
-        return True, repl_shell_commands.run(verb, arg, state, cfg, window)
     run = command.handler()
     if window is not None and command.in_window:
         return True, run(arg, state, cfg, window)

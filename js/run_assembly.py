@@ -8,7 +8,7 @@ spec is reloaded for the model it settled on (`for_model`), the registry is
 narrowed to the spec's tools, the agent and login layers resolve, and the
 system prompt is expanded last (`expand`). The run's tools and persona follow
 the model it settled on. `settle` composes these steps for -p, the REPL,
-`js bench` and swarm agents; a subagent composes the same steps with its own
+`js --bench` and swarm agents; a subagent composes the same steps with its own
 model choice, its own layers and the registry its parent hands it.
 
 `resume` and `settle` read the agent files, the session's last stamp and its
@@ -28,6 +28,7 @@ from typing import Any
 from . import (
     command_line,
     config,
+    endpoint_uri,
     jail,
     login_defaults,
     memory as M,
@@ -146,6 +147,15 @@ def stamp_model(stamp: dict, cfg: Any) -> str | None:
     return None if model == cfg.model else model
 
 
+def _stamp_says_more(stamp: dict, model: str, cfg: Any) -> bool:
+    """Whether ``model`` is the stamp's own, as a Continue line names it, and
+    -m would lose the role whose other models take over from it, or a provider
+    only an environment key reaches, which a set PROVIDER takes the id from."""
+    provider = stamp.get("provider")
+    return (model == f"{provider}/{stamp.get('model')}" and unreachable_stamp(stamp, cfg) is None
+            and (stamp.get("role") is not None or routing._saved_login(provider) is None))
+
+
 def resume(cfg: Any, model: str | None, reasoning: str | None, *, explicit_endpoint: bool = False) -> Resume:
     """What ``cfg``'s session resumes for a run that names ``model`` and
     ``reasoning``: the stamp's model when the run names none, and the stamp's
@@ -161,7 +171,7 @@ def resume(cfg: Any, model: str | None, reasoning: str | None, *, explicit_endpo
     unreachable = None
     from_stamp = False
     ask = None
-    if model is None and not explicit_endpoint:
+    if not explicit_endpoint and (model is None or left is None and _stamp_says_more(stamp, model, cfg)):
         unreachable = unreachable_stamp(stamp, cfg)
         model = stamp_model(stamp, cfg)
         from_stamp = model is not None
@@ -254,7 +264,7 @@ def resume_command(cfg: Any, *, prefix: str | None = None, flags: Iterable[str] 
     stock = settings.default_value("DEFAULT_AGENT")
     if not prefix and (cfg.agent_id != stock or settings.knob(cfg.settings, "DEFAULT_AGENT") != stock):
         words += ["--agent", cfg.agent_id]
-    words += [*_model_words(cfg, explicit_endpoint), *flags, *command_line.options_argv(current())]
+    words += [*resume_model_words(cfg, explicit_endpoint), *flags, *command_line.options_argv(current())]
     if (active_jail := jail.active()) is not None:
         words += ["-C", str(active_jail.root)]
     words += command_line.argv(("--home", str(paths.home()) if paths.custom_home() else None),
@@ -263,26 +273,32 @@ def resume_command(cfg: Any, *, prefix: str | None = None, flags: Iterable[str] 
     return shlex.join(words)
 
 
-def _model_words(cfg: Any, explicit_endpoint: bool) -> list[str]:
-    """The flag that puts a resumed run back on ``cfg``'s model: its endpoint
-    without credentials when the run was given one, or when no provider or
-    login has that URL; none when --model would route it elsewhere, which
-    leaves it to the session's stamp, as a role does, which the stamp names."""
-    if getattr(cfg, "pick", None) is not None:
-        return []
+def resume_model_words(cfg: Any, explicit_endpoint: bool) -> list[str]:
+    """The flag that puts a resumed run back on ``cfg``'s model: the role it
+    was asked for by, or the model itself for `default`, which nobody typed,
+    and for a role that by its name would start on another model or effort."""
+    pick = getattr(cfg, "pick", None)
+    if (pick is not None and not explicit_endpoint and pick.role != model_roles.DEFAULT
+            and pick.effort in (None, cfg.reasoning_effort)
+            and (pick.entry,) == model_roles.entries(pick.role, model_roles.table(cfg.settings))[:1]):
+        return ["--model", pick.role]
+    return model_words(cfg, explicit_endpoint)
+
+
+def model_words(cfg: Any, explicit_endpoint: bool) -> list[str]:
+    """The flag that names ``cfg``'s model itself: its endpoint without
+    credentials when the run was given one, or when no provider or login has
+    that URL. One on a wire -u has no name for has its URL from the settings."""
     provider = providers.get_provider(cfg.provider_id)
     url = cfg.provider_base_url
     login = login_defaults.login_for(cfg.provider_id, url)
     own_url = (login is not None and login.provider_id == cfg.provider_id) or (
         provider is not None and providers.provider_base_url(provider, None, os.environ) == url)
-    if url and (explicit_endpoint or not own_url):
+    wire = routing.resolve_wire(cfg.provider_id).name
+    if url and (explicit_endpoint or not own_url) and wire in endpoint_uri.WIRES:
         scheme, _, host = url.partition("://")
-        return ["-u", f"{routing.resolve_wire(cfg.provider_id).name}+{scheme}://{cfg.model}@{host}"]
-    if cfg.provider_id is not None:
-        # A configured PROVIDER beats a prefix whose key is only in the environment.
-        return [] if routing.has_prefix_env_key(provider, os.environ) else ["--model", f"{cfg.provider_id}/{cfg.model}"]
-    # An id that starts with a provider's name would be sent to that provider.
-    return [] if providers.parse_model_prefix(cfg.model)[0] else ["--model", cfg.model]
+        return ["-u", f"{wire}+{scheme}://{cfg.model}@{host}"]
+    return ["--model", f"{cfg.provider_id}/{cfg.model}" if cfg.provider_id is not None else cfg.model]
 
 
 def load_spec(cfg: Any) -> P.PromptSpec:

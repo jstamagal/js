@@ -637,25 +637,25 @@ def test_agents_open_tracks_the_conversation_through_renumber_close_and_reuse(mo
         await on_line("/window new")
         replacement = windows.view(2)
         assert windows.view() is replacement
-        await on_line(f"/jobs open {handle}")
+        await on_line(f"/agents open {handle}")
         assert windows.view() is worker.view
         await on_line("/window kill")
         assert windows.view() is replacement
-        await on_line(f"/jobs open {handle}")
+        await on_line(f"/agents open {handle}")
         assert windows.view() is replacement
         await on_line(f"/window reopen {handle}")
         assert windows.view() is worker.view
         await on_line("/agent subagents/helper")
         await _until(lambda: worker.agent == "subagents/helper" and not worker.busy())
         await on_line("/window 1")
-        await on_line(f"/jobs open {handle}")
+        await on_line(f"/agents open {handle}")
         assert windows.view() is worker.view
 
     monkeypatch.setenv("JS_WINDOW_CLOSE", "never")
     _repl(monkeypatch, tmp_path, script, child)
 
 
-@pytest.mark.parametrize("stop", ["/jobs kill", "^C"])
+@pytest.mark.parametrize("stop", ["/agents stop", "^C"])
 def test_lines_whose_run_has_not_started_come_back_when_it_is_stopped(monkeypatch, tmp_path, stop):
     release, ran, back = asyncio.Event(), [], []
 
@@ -681,7 +681,7 @@ def test_lines_whose_run_has_not_started_come_back_when_it_is_stopped(monkeypatc
         if stop == "^C":
             window.cancel()
         else:
-            await on_line(f"/jobs kill {window.worker.handle}")
+            await on_line(f"/agents stop {window.worker.handle}")
         await _until(window.ended_here)
         release.set()
         await on_line("three")

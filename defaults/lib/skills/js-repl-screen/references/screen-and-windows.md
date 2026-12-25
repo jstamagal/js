@@ -230,7 +230,7 @@ There is no `close` op. The op is `kill`. Window ops run on the loop. Keys: `c-w
   - A chat has one window: when somebody else goes on with it (`send`), that run shows in the same window, opened again if it was closed. A line typed while that run waits for its slot goes to it.
   - `/set EFFORT` typed there also sets the effort of its conversation (`set_effort`), as `/model` there sets its model.
   - A table command typed there runs as anywhere, with its output in that window.
-- **Ctrl-C in a subagent's window** cancels that subagent and gives the lines in its inbox back to the input line, with the one whose run had not started. `/jobs kill` of such a run does too. It does not touch the main turn. Esc there stops the subagent's running tool first, as in window 1.
+- **Ctrl-C in a subagent's window** cancels that subagent and gives the lines in its inbox back to the input line, with the one whose run had not started. `/agents stop` of such a run does too. It does not touch the main turn. Esc there stops the subagent's running tool first, as in window 1.
 - **Closing.** A window closes by itself once its agent has finished, failed or been cancelled, as `WINDOW_CLOSE` says: `ended` (default) at once when off screen, or when you leave it; `seen` once its output has been on screen too; `never` only by `kill` or `kill_finished`. A named window stays. A closed window that had a conversation is kept for `/window closed` and `reopen`.
 - **No free window.** When `WINDOW_MAX` windows are open and none can be reclaimed, the subagent runs with no window; only the first of a fan-out to find none says so.
 - **A window that runs no agent.** `screen.View.owner` may be another kind of owner: the `/demo` window (`js.demo.DemoWindow`). It names itself on the list (`who`, `state`), counts as no agent, and `/window agent` refuses it.
@@ -252,7 +252,7 @@ one came.
 - Rows: `BOARD_LINES_MAX` (`/set`, default 4, 0 hides it), at most a quarter of the screen: the subagents heard from last.
 - Colours: `COLOR_BOARD_TEXT` (white) on `COLOR_BOARD_BACKGROUND` (teal) (`status_bar.board_style`). An empty background is `status_bar.band_background`: a hair off `COLOR_BACKGROUND`, else off the background the terminal reported (`js/terminal_background.py`, OSC 11 asked once before the screen starts, a real terminal only), else `#1c1c24` / `#ebebef`. The agents pane's empty `COLOR_PANE_BG` takes the same path.
 
-### The agents pane (`js/agents_view.py`, `/jobs open`, Ctrl-W a)
+### The agents pane (`js/agents_view.py`, `/agents`, Ctrl-W a)
 
 A pane above the status bar, half the screen at most (all but four rows while
 the `?` help or the selected row opened needs more), that stays up while you
@@ -272,19 +272,19 @@ N` shows only while the window is open, so o can show it; a finished
 agent's window closes by itself (`WINDOW_CLOSE`), and then the row and o both
 say `/window reopen HANDLE` opens it again.
 
-Bare `/jobs open` and Ctrl-W a give the pane the focus; it keeps it once the
+Bare `/agents` and Ctrl-W a give the pane the focus; it keeps it once the
 command is done (`screen.KeysPane.asked`, re-applied after `on_line`) until
 esc, q or Ctrl-W a. While it has the focus the status bar is replaced by its
 keys, `AGENTS: ↑↓ move · enter fold · o window · m message · p pause · x stop
 · n new · esc input · q close · ? keys`, built from the same table that binds
 them (`screen._agents_pane`, `screen.pane_keys`); the normal bar comes back
 when the focus leaves. Another focusable pane gets the same by adding a
-`screen.KeysPane` to `build_app`'s ``panes``. k/j move too, m puts `/jobs
+`screen.KeysPane` to `build_app`'s ``panes``. k/j move too, m puts `/agents
 send HANDLE ` on the input line, p pauses or resumes it and what is beneath
 it, x twice stops them (any other key between the two calls the stop off; x
-on an agent that has ended says so), n puts `/jobs new ` on the input line,
+on an agent that has ended says so), n puts `/agents new ` on the input line,
 ? shows the long keys list in the pane (`agents_view.help_lines`, wrapped under
-its text column, never cut). Every action is also a `/jobs` command, by
+its text column, never cut). Every action is also an `/agents` command, by
 handle.
 
 A window is the original conversation, a subagent chat or a demo. Each chat
@@ -294,9 +294,9 @@ not change existing workers.
 ## Pickers
 
 - **Bare `/model`, in any window:** `js/picker.py`, a prompt_toolkit picker over saved logins and their cached model lists; it applies its choice to the focused chat.
-- **`/sessions search`, `js sessions search` and a bare `js --session`:** `js/session_picker.py`. It lists sessions, `/` searches, and `b` browses messages. The list data comes from `js/session_index.py`.
+- **`/session`, `js session search` and a bare `js --session`:** `js/session_picker.py`. It lists sessions, `/` searches, and `b` browses messages. The list data comes from `js/session_index.py`.
 - **Bare `/skill`:** `js/skill_picker.py`, which toggles skills and writes `SKILLS_DISABLED`.
-- **`js auth login`** is its own full-screen prompt_toolkit app outside the REPL: `js/login_tui.py` (the screen, Keys and Roles), `js/login_tui_providers.py`, `js/login_tui_settings.py`, `js/login_tui_models.py`, drawn with `js/login_tui_kit.py`. The REPL does not use it.
+- **`js --login`** is its own full-screen prompt_toolkit app outside the REPL: `js/login_tui.py` (the screen, Keys and Roles), `js/login_tui_providers.py`, `js/login_tui_settings.py`, `js/login_tui_models.py`, drawn with `js/login_tui_kit.py`. The REPL does not use it.
 
 ## Startup banner and resume
 

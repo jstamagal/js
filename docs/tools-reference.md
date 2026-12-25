@@ -269,9 +269,11 @@ lxd), to unix sockets inside a `JAIL_BIND` or `/jail add` path, or to abstract
 unix sockets (X11), made outside the jail. `kernel` and
 `terminal_session` run in the same jail. The file tools
 refuse paths outside DIR and the bound paths with one `ERROR` line, `fs_search`'s
-ripgrep runs in the jail, and `fetch` saves without aria2c. A skill, command, agent,
-`AGENTS.md`, `.env`, attachment or saved tool that is a link from DIR to a place
-the jail does not show is not read; `JAIL_BIND` that place to have it.
+ripgrep runs in the jail, and aria2c gives `fetch` a saved download by way of js's own
+`~/.js/tmp`. A skill, command, agent, `AGENTS.md`, `.env`, attachment or saved tool
+that is a link from DIR to a place the jail does not show is not read; `JAIL_BIND`
+that place to have it. js starts without it and says so in one line; an agent is
+then the one the layer below has.
 
 ### `fetch`
 
@@ -370,7 +372,7 @@ Base URL and key come from the saved `cpa` login (CLIProxyAPI); the model is
 Without that login or that model it returns one ERROR line
 saying so, and is left off the agent's tools; otherwise it sends the request
 and a wrong endpoint answers with its own error. The endpoint is checked once,
-by `js auth login`: a `cpa` login whose `GET /` does not answer
+by `js --login`: a `cpa` login whose `GET /` does not answer
 `"CLI Proxy API Server"` is saved with a warning that grok_search and other
 cpa-only features will not work through it.
 

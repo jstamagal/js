@@ -425,19 +425,15 @@ def locate_session_file(sessions_dir: Path, session: str, *, create: bool = Fals
 
 @dataclass(frozen=True)
 class OpenChat:
-    """The chat a command was typed in, as the run that command starts has it
-    (`js.repl_child`): ``asks`` lead to its model and endpoint, ``settings``
+    """The chat a window's suite was started in, as the suite has it
+    (`js.repl_benchmark`): ``asks`` lead to its model and endpoint, ``settings``
     are its live ones, and ``layer`` holds its login-default settings
-    (`login_defaults.chat_layer`). ``presets``, ``ignore_local_config``,
-    ``ignore_global_config`` and ``isolate`` are the options its js was started
+    (`login_defaults.chat_layer`). ``isolate`` is the option its js was started
     with, and ``jail`` is the DIR of its jail with what `/jail add` gave it."""
 
     asks: tuple[_routing.Ask, ...]
     settings: dict
     layer: dict
-    presets: tuple[str, ...] = ()
-    ignore_local_config: bool = False
-    ignore_global_config: bool = False
     isolate: bool | None = None
     jail: tuple[str, tuple[str, ...]] | None = None
 
@@ -447,7 +443,7 @@ class InvocationSources:
     """What a command line adds to the settings a run loads: ``extras`` from
     --extra and the flags turned into it, ``presets`` from --preset (one name
     each, in order), and the --no-local-config / --no-global-config switches.
-    ``chat`` is the open chat a run typed in the REPL starts from: its settings
+    ``chat`` is the open chat a window's suite starts from: its settings
     and its route stand under what the command line names, in place of the
     config files'."""
 
@@ -502,19 +498,17 @@ def run_settings(cwd: Path | None = None, *, sources: InvocationSources | None =
     project_dir = (cwd or Path.cwd()).resolve(strict=False)
     with _fset.held() if held else contextlib.nullcontext():
         found = setting_layers.collect_settings(config_paths=config_files(project_dir, sources), extras=sources.extras)
-        return found if sources.chat is None else over_chat(sources, project_dir)[0]
+        return found if sources.chat is None else over_chat(sources)[0]
 
 
-def over_chat(sources: InvocationSources, project_dir: Path) -> tuple[dict, tuple[_routing.Ask, ...], dict]:
+def over_chat(sources: InvocationSources) -> tuple[dict, tuple[_routing.Ask, ...], dict]:
     """The settings, the asks and the login-default layer of a run started
-    from ``sources.chat``: the chat's, under what the command line names in a
-    --preset of its own, -u, --extra and the flags turned into it."""
+    from ``sources.chat``: the chat's, under what the command line names in
+    -u, --extra and the flags turned into it."""
     chat = sources.chat
     settings = copy.deepcopy(chat.settings)
     # Taken out, so that what stands there afterwards is the command line's.
     ours = {key: settings.pop(key, None) for key in (*_routing.FIELDS, *_login_defaults.KEYS)}
-    own_presets = replace(sources, presets=sources.presets[len(chat.presets):])
-    setting_layers.load_config_files(_preset_config_paths(own_presets, project_dir), settings)
     setting_layers.apply_cli_extras(settings, sources.extras)
     named = {key: settings[key] for key in ours if settings.get(key) is not None}
     asks = chat.asks
@@ -577,7 +571,7 @@ def instruction_files_for(project_dir: Path, setup_names: list[str], project_nam
 
 
 def agent_from_settings(settings: dict, agent_id: str | None = None) -> str:
-    """The agent a run uses: ``agent_id`` (from --agent or `js commit`) when
+    """The agent a run uses: ``agent_id`` (from --agent or `js --commit`) when
     given, else the ``DEFAULT_AGENT`` setting from ``settings``."""
     return validate_agent_id(agent_id or _settings.knob(settings, "DEFAULT_AGENT"))
 
@@ -640,7 +634,7 @@ def from_env(
     - Unknown slashy model ids pass through unchanged.
     - `JS_PROVIDER`, `JS_BASE_URL`, and `JS_API_KEY` are the override knobs.
     - Provider-specific env vars are scanned so a fresh shell with
-      `DEEPSEEK_API_KEY` works without `js auth login`.
+      `DEEPSEEK_API_KEY` works without `js --login`.
     """
     env = os.environ
     project_dir = (cwd or Path.cwd()).resolve(strict=False)
@@ -653,7 +647,7 @@ def from_env(
     setting_layers.overlay(js_root_settings, config_paths, extras=sources.extras)
     layer_chat = None
     if sources.chat is not None:
-        js_root_settings, asks, layer_chat = over_chat(sources, project_dir)
+        js_root_settings, asks, layer_chat = over_chat(sources)
     agent_id = agent_from_settings(js_root_settings, agent_id)
     msgs.set_banner(str(_settings.knob(js_root_settings, "BANNER")))
 
