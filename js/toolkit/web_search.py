@@ -253,10 +253,8 @@ def serper_search(
     return truncate("\n\n".join(parts) or "no results", context)
 
 
-# Seconds from the start of the lookup in which the logins list their models, and
-# the part of them a first request waits when no silent login is known for a Grok.
+# Seconds from the start of the lookup in which the logins list their models.
 _GROK_LOOKUP_S = 2.0
-_GROK_BRIEF_S = 0.3
 
 
 class GrokLookup:
@@ -269,9 +267,9 @@ class GrokLookup:
         self.models, self.user_agent = models, user_agent
         self.lists: dict[str, list[str]] = {}
         self.routes: dict[str, ModelRoute] = {}
-        self.silent: set[str] | None = None  # None: the logins are not read yet
+        self.silent: set[str] = set()
         self.offered: bool | None = None
-        self.heard = threading.Event()
+        self.asked, self.heard = threading.Event(), threading.Event()
         self.begun = time.monotonic()
         threading.Thread(target=self._run, daemon=True).start()
 
@@ -291,11 +289,13 @@ class GrokLookup:
         try:
             routes = self.routes = _grok_logins(self.models)
             self.silent = set(routes)
+            self.asked.set()
             for login in routes.items():
                 threading.Thread(target=ask, args=login, daemon=True).start()
             if routes:
                 self.heard.wait(self._left(_GROK_LOOKUP_S))
         finally:
+            self.asked.set()
             self.heard.set()
         path, known = _grok_known()
         now = (known & routes.keys()) - self.lists.keys() | {name for name, _ in self.places()}
@@ -314,12 +314,17 @@ class GrokLookup:
         return [place for entry in self.models if self.lists for place in self._places_of(entry, routes)]
 
     def settle(self) -> None:
-        """Settle whether the chat has grok_search, for a request that is about to go out."""
-        if not self.heard.wait(self._left(_GROK_BRIEF_S)) and not self.places():
+        """Settle whether the chat has grok_search, for a request that is about
+        to go out. It waits only for a login known to have listed one, or named by
+        the setting."""
+        self.asked.wait()
+        if self.silent and not self.places():
             # A list kept with the login can be cut down to a few models, or old.
-            known = _grok_known()[1] | {name for entry in self.models
-                                        for name, _ in model_roles.placed(entry, model_roles.cached_lists())}
-            if self.silent is None or self.silent & known:
+            cached = model_roles.cached_lists()
+            known = _grok_known()[1] | {name for entry in self.models for name in (
+                *dict(model_roles.placed(entry, cached)),
+                *(name for name in self.routes if model_roles.names_login(entry, name)))}
+            if self.silent & known:
                 self.heard.wait(self._left(_GROK_LOOKUP_S))
         if self.offered is None:
             self.offered = bool(self.places())
