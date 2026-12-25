@@ -271,7 +271,8 @@ unix sockets (X11), made outside the jail. `kernel` and
 refuse paths outside DIR and the bound paths with one `ERROR` line, `fs_search`'s
 ripgrep runs in the jail, and `fetch` saves without aria2c. A skill, command, agent,
 `AGENTS.md`, `.env`, attachment or saved tool that is a link from DIR to a place
-the jail does not show is not read; `JAIL_BIND` that place to have it.
+the jail does not show is not read; `JAIL_BIND` that place to have it. js starts
+without it and says so in one line; an agent is then the one the layer below has.
 
 ### `fetch`
 

@@ -151,7 +151,7 @@ def enter_run_directory(cd: str | None) -> int | None:
     run's directory (DIR under -C) upward, then ~/.js/etc/auth/.env, the real
     environment always winning; then under -C the jail, entered and made the
     working directory. Under -C, DIR's own .env fills only the environment of
-    the jailed commands (`dotenv.load`). An exit code when the jail cannot
+    the jailed commands (`dotenv.load_jailed`). An exit code when the jail cannot
     be entered."""
     # `just run` already loads .env via the justfile's dotenv-load; this gives
     # a bare `js` on PATH the same keys. Every setting source is loaded before
@@ -176,6 +176,7 @@ def enter_run_directory(cd: str | None) -> int | None:
         msgs.warn(msgs.JAIL_REFUSED, error=exc)
         return 2
     os.chdir(jailed.root)
+    dotenv.load_jailed(jailed.root)
     # STOCK_CONTEXT is built at import (before this chdir), so its cwd is
     # stale; rebind it so -p/REPL turns (which fall back to it) run in DIR.
     runtime.T.STOCK_CONTEXT.cwd = Path.cwd()
@@ -689,7 +690,7 @@ def _setup(args: argparse.Namespace, dispatch_argv: list[str]) -> Setup | int:
     if (not args.cd and args.session is None and _first_given(args, _NO_CHAT) is None
             and _restore_unnamed_jail(args, sources)):
         # This is a `js -C DIR` run after all: what the .env files here filled
-        # goes, as one inside DIR may not configure it (`dotenv.load`).
+        # goes, as one inside DIR may not configure it (`dotenv.load_jailed`).
         for name in os.environ.keys() - launched:
             del os.environ[name]
         if (code := enter_run_directory(args.cd)) is not None:
