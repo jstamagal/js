@@ -151,8 +151,6 @@ def test_a_change_outside_a_workers_folder_is_posted_shell_edits_included(tmp_pa
     (outside / "deep" / "agent.yaml").write_text("model: a\n")
     (outside / "notes.md").write_text("old\n")
     (outside / "gone.txt").write_text("old\n")
-    (outside / "read-only.txt").write_text("old\n")
-    os.utime(outside / "read-only.txt", (1, 1))
     context = ToolContext(cwd=own)
     context.seat = worker
     board_watch.watch(worker, context)
@@ -165,7 +163,6 @@ def test_a_change_outside_a_workers_folder_is_posted_shell_edits_included(tmp_pa
         script = (f"sed -i s/a/b/ {outside / 'deep' / 'agent.yaml'}; echo hi > {outside / 'notes.md'}; "
                   f"rm {outside / 'gone.txt'}; mkdir -p {outside / 'new' / 'inner'}; echo x > {outside / 'new' / 'f'}; "
                   f"echo mine > {own / 'mine.txt'}; echo scratch > {scratch}; "
-                  f"exec 3<>{outside / 'read-only.txt'}; "
                   f"python3 -c \"open({str(outside / 'made.txt')!r}, 'w').write('x')\"")
         subprocess.run(["bash", "-c", script], env=env, check=True)
         [msg] = _until(lambda: main.inbox.drain(), "a changed line")
@@ -219,6 +216,12 @@ def test_a_burst_of_20000_writes_posts_only_the_final_changes_quickly(tmp_path):
     # Removed and then written: it is said to be written, as the other is.
     assert outside["outside"] == inside["own/mine"]
     assert elapsed < 0.2
+    # A write noted a minute after the file last changed: opened for writing, left as it was.
+    with board_watch.log_of(worker).open("a") as log:
+        log.write(f"write\t{tmp_path}/outside\n")
+    assert board_watch._take(watched, time.monotonic() + 60)
+    board_watch.post_changes(watched)
+    assert len(_logged(main, worker, board.CHANGED)) == 2
 
 
 def test_a_workers_file_tool_change_outside_its_folder_is_posted(tmp_path):
@@ -322,9 +325,10 @@ def test_a_workers_git_repository_and_the_worktrees_it_adds_are_its_own(tmp_path
     _worker_runs(worker, context, "mkdir -p ../pkg.egg-info && echo x > ../pkg.egg-info/PKG-INFO && echo b >> ../README"
                                   " && git -c user.name=t -c user.email=t@t worktree add -q -b wt ~/wt"
                                   " && mkdir ~/wt/results && echo r > ~/wt/results/r.txt && echo c > ~/wt/README"
-                                  " && echo d > ~/other/README")
+                                  " && echo d > ~/other/README"
+                                  " && touch -d '1 hour ago' old.txt && mv old.txt ~/other")
     [msg] = main.inbox.drain()
-    assert set(_changes(msg)) == {"other/README"}
+    assert set(_changes(msg)) == {"other/README", "other/old.txt"}
     assert (session.parent / "own-folders").read_text() == f"{tmp_path / 'wt'}\n"
     # Adding the worktree made its branch and moved nothing.
     [said] = _logged(main, worker, board.GIT)

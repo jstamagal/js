@@ -63,7 +63,7 @@ TICK_S = 0.5
 SETTLE_S = 1.5
 # A change is posted at most this long after it was made, however long its burst.
 BURST_MAX_S = 10.0
-# A file noted as written whose content is older than this was opened for
+# A file noted as written that last changed before this was opened for
 # writing and left as it was (a read-write open): not a change.
 FRESH_S = 30.0
 # How many paths one board line names.
@@ -285,7 +285,7 @@ def post_changes(watched: _Watched) -> None:
         if _within(path, made):
             continue
         try:
-            changed = os.lstat(path).st_mtime >= fresh
+            changed = os.lstat(path).st_ctime >= fresh  # a moved file keeps its mtime
             exists = True
         except OSError:
             changed = exists = False
