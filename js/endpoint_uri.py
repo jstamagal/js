@@ -95,6 +95,11 @@ def shown(text: str) -> str:
     return f"{head}://{model}:***@{host}" if colon else text
 
 
+def is_key(word: str) -> bool:
+    """Whether ``word``, where a key can stand, is one."""
+    return re.fullmatch(_HEX_KEY, word) is not None or secret_patterns.is_secret(word)
+
+
 def split(text: str) -> EndpointURL:
     """Read ``[wire+]scheme://model[:key]@host...`` into its parts."""
     text = (text or "").strip()
@@ -122,7 +127,7 @@ def split(text: str) -> EndpointURL:
         model, colon, tail = userinfo.rpartition(":")
         if colon and not tail:
             raise EndpointSpecError(msgs.ENDPOINT_EMPTY_AFTER_COLON.format(spec=spec))
-        if colon and (re.fullmatch(_HEX_KEY, tail) or secret_patterns.is_secret(tail)):
+        if colon and is_key(tail):
             api_key = tail
         else:
             model = userinfo

@@ -206,9 +206,14 @@ def test_a_line_that_sets_a_secret_is_not_kept(tmp_path):
     for line in ("/set API_KEY sk-typed", "/set apikey sk-typed", " /SET serper_api_key sk-typed", "/set MODEL some/model",
                  "/auth login box --base-url http://box/v1 --api-key sk-typed", "/auth login box --api-key=sk-typed",
                  "/auth login box --header X-Key=sk-typed", "/set BASE_URL http://model:sk-typed@box/v1",
-                 "/auth login box --api-key-env BOX_KEY", "what does --api-key do?"):
+                 "/auth login box sk-typed", "/auth login box 3f2504e04f8941d39a0c0305e82c3301",
+                 "/set API_KEY=sk-typed", "/exec curl -H 'Authorization: Bearer sk-typed1'"):
+        history.append_string(line)
+    kept = ["/auth login box --api-key-env BOX_KEY", "what does --api-key do?", "/home/me/app.py takes --api-key now",
+            "/exec curl --header 'Accept: text/html' https://me@example.com/a", "/exec pip install hf_transfer",
+            "/set BASE_URL http://qwen3:27b@box/v1", "/cd /home/me/projects/2026/a-directory-with-a-long-name/and-another"]
+    for line in kept:
         history.append_string(line)
 
-    assert history.get_strings() == [
-        "/set MODEL some/model", "/auth login box --api-key-env BOX_KEY", "what does --api-key do?"]
+    assert history.get_strings() == ["/set MODEL some/model", *kept]
     assert "sk-typed" not in path.read_text(encoding="utf-8")

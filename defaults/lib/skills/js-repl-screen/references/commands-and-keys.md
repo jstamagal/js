@@ -200,4 +200,4 @@ processes:
 - js loads the newest `HISTORY_SIZE` (10000) entries;
 - `HISTORY_ORDER cwd` puts this directory's lines first when you browse with Up;
 - a collapsed paste is written out whole;
-- a command with a secret in it is not kept (`_holds_secret`): `/set` of a secret setting, `--api-key`, `--header`, a URL with a key.
+- a command with a secret in it is not kept (`_holds_secret`): `/set` of a secret setting, `/auth login` with `--api-key` or `--header`, a URL with a password, a word `secret-patterns` calls a key.

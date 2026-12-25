@@ -936,7 +936,8 @@ incremental search over all of them: type to narrow, Ctrl-R again for the next
 older match, Enter or Esc to take it into the input line, Ctrl-G to give up.
 The newest `HISTORY_SIZE` prompts are loaded. A collapsed paste is
 written out whole. A command with a secret in it is not kept: `/set` of a key,
-`/auth login` with `--api-key` or `--header`, a URL with a key.
+`/auth login` with `--api-key` or `--header`, a URL with a password, or any word
+that `secret-patterns` calls a key.
 
 The mouse wheel scrolls the window it is over, three rows a notch, also while
 a reply streams; over the agents pane it moves the row, and it never touches

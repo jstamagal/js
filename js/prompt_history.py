@@ -20,6 +20,7 @@ import fcntl
 import json
 import math
 import os
+import re
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass
@@ -27,7 +28,7 @@ from pathlib import Path
 
 from prompt_toolkit.history import History
 
-from . import endpoint_uri, jsrc_line, pastes, settings
+from . import endpoint_uri, jsrc_line, pastes, secret_patterns, settings
 
 
 @dataclass(frozen=True)
@@ -126,21 +127,37 @@ def append_entry(path: Path, entry: Entry) -> None:
         os.close(fd)
 
 
-# The options of a command that take a secret: those of `js auth login`.
-_SECRET_OPTIONS = frozenset({"--api-key", "--header"})
+# The parts of a path, a URL, a NAME=VALUE or a quoted text are words of their own.
+_WORD = re.compile(r"[\w.~+-]+")
 
 
 def _holds_secret(line: str) -> bool:
     """Whether ``line`` is a command with a secret in it: the value of a
-    setting that is one, a login's key or header, or the key in a URL."""
+    setting that is one, a login's key or header, a password in a URL, or a
+    word that is a key. With a secret-patterns file that does not read, every
+    command may hold one."""
     line = line.strip()
     verb, arg = (line.startswith("/") and jsrc_line.split_command(line)) or ("", "")
     if not verb:
         return False
-    spec = settings.spec_for(jsrc_line.first_word(arg)[0] if verb == "set" else verb)
-    return (spec is not None and spec.secret
-            or any(word.partition("=")[0] in _SECRET_OPTIONS for word in arg.split())
-            or endpoint_uri.mask_credentials(arg) != arg)
+    spec = settings.spec_for(jsrc_line.first_word(arg)[0].partition("=")[0] if verb == "set" else verb)
+    if spec is not None and spec.secret:
+        return True
+    if verb == "auth" and any(word.partition("=")[0] in ("--api-key", "--header") for word in arg.split()):
+        return True
+    routes = verb in ("auth", "set")
+    # Before a URL's @ these take a model, `qwen3:27b@`; elsewhere a name alone is no secret.
+    urls = re.sub(r"://[^\s/@]*@" if routes else r"://[^\s/:@]*@", "://", arg)
+    if endpoint_uri.mask_credentials(urls) != urls:
+        return True
+    words = _WORD.findall(line)
+    try:
+        if routes:
+            return any(map(endpoint_uri.is_key, words))
+        # `sk-learn` and `hf_transfer` begin as keys do, and have no digit.
+        return any(secret_patterns.is_secret(word) for word in words if any(map(str.isdigit, word)))
+    except secret_patterns.SecretPatternsError:
+        return True
 
 
 class PromptHistory(History):
