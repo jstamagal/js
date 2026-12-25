@@ -163,6 +163,16 @@ def test_issuer_table_knows_openai_o_series_and_meta():
     assert M.issuer_rank(row("meta", "llama-4", None, "2026-01-01", 1)) == 1
 
 
+@pytest.mark.parametrize("name", ["qwen3.8-2.4t-a95b", "accounts/fireworks/models/qwen3p8-2p4t-a95b"])
+def test_the_point_of_a_size_is_not_the_version_s(name):
+    assert M.family_version(name) == ("qwen-2-4t-a95b", (3, 8))
+
+
+def test_nvidia_makes_the_nemotrons_named_after_llama():
+    assert M.makers("llama-3.1-nemotron-70b-instruct") == ("nvidia",)
+    assert M.makers("llama-3.1-70b-instruct") == ("meta",)
+
+
 # The catalog's qwen4-35b family as models.dev lists it (2026-12): the maker's
 # row, resellers, and the family's own derivative rows.
 QWEN4 = (
