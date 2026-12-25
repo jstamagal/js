@@ -27,7 +27,7 @@ from pathlib import Path
 
 from prompt_toolkit.history import History
 
-from . import jsrc_line, pastes, settings
+from . import endpoint_uri, jsrc_line, pastes, settings
 
 
 @dataclass(frozen=True)
@@ -126,18 +126,27 @@ def append_entry(path: Path, entry: Entry) -> None:
         os.close(fd)
 
 
-def _sets_secret(line: str) -> bool:
-    """Whether ``line`` is a `/set` of a setting whose value is a secret."""
+# The options of a command that take a secret: those of `js auth login`.
+_SECRET_OPTIONS = frozenset({"--api-key", "--header"})
+
+
+def _holds_secret(line: str) -> bool:
+    """Whether ``line`` is a command with a secret in it: the value of a
+    setting that is one, a login's key or header, or the key in a URL."""
     line = line.strip()
     verb, arg = (line.startswith("/") and jsrc_line.split_command(line)) or ("", "")
-    spec = settings.spec_for(jsrc_line.first_word(arg)[0]) if verb == "set" else None
-    return spec is not None and spec.secret
+    if not verb:
+        return False
+    spec = settings.spec_for(jsrc_line.first_word(arg)[0] if verb == "set" else verb)
+    return (spec is not None and spec.secret
+            or any(word.partition("=")[0] in _SECRET_OPTIONS for word in arg.split())
+            or endpoint_uri.mask_credentials(arg) != arg)
 
 
 class PromptHistory(History):
     """The prompt history file as the input line's history. ``origin()`` is
-    read when an entry is stored and when the history loads. A line that sets
-    a secret, an API key say, is not kept."""
+    read when an entry is stored and when the history loads. A command with a
+    secret in it is not kept (`_holds_secret`)."""
 
     def __init__(self, path: Path, origin: Callable[[], Origin], *,
                  cwd_first: bool = True, limit: int | None = None) -> None:
@@ -152,7 +161,7 @@ class PromptHistory(History):
         return browse_order(entries, self._origin().cwd, cwd_first=self._cwd_first)
 
     def append_string(self, string: str) -> None:
-        if not _sets_secret(string):
+        if not _holds_secret(string):
             super().append_string(string)
 
     def store_string(self, string: str) -> None:

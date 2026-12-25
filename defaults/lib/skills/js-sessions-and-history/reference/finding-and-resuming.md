@@ -223,8 +223,8 @@ REPL re-execs js on it (`Switching to session NAME in DIR`).
 ## Prompt history
 
 `HISTORY_FILE` (unset → `var/sessions/history.jsonl`), one line per REPL prompt:
-`{"ts","cwd","session","agent","text"}`, pastes expanded. `-p` prompts are not
-stored. `HISTORY_SIZE` (10000) entries are loaded; `HISTORY_ORDER` `last` (newest
+`{"ts","cwd","session","agent","text"}`, pastes expanded. `-p` prompts and
+commands with a secret in them are not stored. `HISTORY_SIZE` (10000) entries are loaded; `HISTORY_ORDER` `last` (newest
 first) or `cwd` (this directory first). Ctrl-R searches them.
 
 ## Branches, and "diverged"

@@ -199,4 +199,5 @@ A large paste and a clipboard image are each one *part* of the input line (`js/p
 processes:
 - js loads the newest `HISTORY_SIZE` (10000) entries;
 - `HISTORY_ORDER cwd` puts this directory's lines first when you browse with Up;
-- a collapsed paste is written out whole.
+- a collapsed paste is written out whole;
+- a command with a secret in it is not kept (`_holds_secret`): `/set` of a secret setting, `--api-key`, `--header`, a URL with a key.

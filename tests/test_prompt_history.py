@@ -203,8 +203,12 @@ def test_a_line_that_sets_a_secret_is_not_kept(tmp_path):
     path = tmp_path / "history.jsonl"
     history = _history(path)
 
-    for line in ("/set API_KEY sk-typed", "/set apikey sk-typed", " /SET serper_api_key sk-typed", "/set MODEL some/model"):
+    for line in ("/set API_KEY sk-typed", "/set apikey sk-typed", " /SET serper_api_key sk-typed", "/set MODEL some/model",
+                 "/auth login box --base-url http://box/v1 --api-key sk-typed", "/auth login box --api-key=sk-typed",
+                 "/auth login box --header X-Key=sk-typed", "/set BASE_URL http://model:sk-typed@box/v1",
+                 "/auth login box --api-key-env BOX_KEY", "what does --api-key do?"):
         history.append_string(line)
 
-    assert history.get_strings() == ["/set MODEL some/model"]
+    assert history.get_strings() == [
+        "/set MODEL some/model", "/auth login box --api-key-env BOX_KEY", "what does --api-key do?"]
     assert "sk-typed" not in path.read_text(encoding="utf-8")
