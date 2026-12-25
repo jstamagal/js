@@ -116,6 +116,11 @@ def _declared_types(schema: dict) -> list[str]:
     return [*types, *(name for branch in _branches(schema) for name in _declared_types(branch))]
 
 
+def _refuses_null(schema: object) -> bool:
+    types = _declared_types(schema) if isinstance(schema, dict) else []
+    return bool(types) and "null" not in types
+
+
 def coerce_to_schema(value: object, schema: object) -> object:
     """Convert arguments a model serialized as *strings* to the type its
     schema declares.
@@ -129,8 +134,9 @@ def coerce_to_schema(value: object, schema: object) -> object:
     Only a property whose declared type excludes ``string`` is touched: a
     container only when the string parses to exactly that container, a scalar
     only when the string parses as that integer, number, boolean or null (``"1.5"``
-    is not an integer; ``"yes"`` is not a boolean). Anything else is returned
-    unchanged, so a genuinely wrong argument still fails validation.
+    is not an integer; ``"yes"`` is not a boolean). A null for an optional
+    property that takes none is dropped. Anything else is returned unchanged,
+    so a genuinely wrong argument still fails validation.
     """
     if _settings.live_value("TOOL_ARGUMENT_STRICT") or not isinstance(schema, dict):
         return value
@@ -156,9 +162,12 @@ def coerce_to_schema(value: object, schema: object) -> object:
     if isinstance(value, dict):
         properties = schema.get("properties")
         if isinstance(properties, dict):
+            required = schema["required"] if isinstance(schema.get("required"), list) else []
             value = {
                 key: coerce_to_schema(item, properties[key]) if key in properties else item
                 for key, item in value.items()
+                # A model that fills in every field sends null for one it leaves out.
+                if item is not None or key in required or not _refuses_null(properties.get(key))
             }
     if isinstance(value, list):
         items = schema.get("items")

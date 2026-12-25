@@ -39,3 +39,10 @@ def test_nullable_nested_arguments_and_union_branches():
 def test_strict_mode_preserves_stringified_null(monkeypatch):
     monkeypatch.setattr(settings, "live_value", lambda key: True)
     assert tool_args.coerce_to_schema("null", {"type": ["integer", "null"]}) == "null"
+
+
+def test_null_leaves_out_an_optional_argument_and_no_other():
+    schema = {"type": "object", "required": ["path"], "properties": {
+        "path": {"type": "string"}, "limit": {"type": "number"}, "until": {"type": ["number", "null"]}, "any": {}, "all": True}}
+    sent = dict.fromkeys(["path", "limit", "until", "any", "all", "unknown"])
+    assert tool_args.coerce_to_schema(sent, schema) == dict.fromkeys(["path", "until", "any", "all", "unknown"])

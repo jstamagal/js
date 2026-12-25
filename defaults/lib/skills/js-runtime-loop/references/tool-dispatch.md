@@ -66,6 +66,7 @@ except for unavailable calls, and traces it.
 - `coerce_to_schema(value, schema)`: only for a property whose declared types
   exclude `string`. `"[...]"` becomes a list or object when it parses to exactly
   that, and `"15"` becomes an int/number/bool/null when it parses as that type.
+  A null for an optional property that takes none is dropped.
   It walks `properties` / `items` / `anyOf` / `oneOf` and leaves `$ref`
   unresolved.
 - `TOOL_ARGUMENT_STRICT on` turns off repair and coercion (plain `json.loads`,
