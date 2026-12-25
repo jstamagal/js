@@ -12,9 +12,10 @@ from js.config import from_env
 from js.endpoint_uri import (
     DUMMY_KEY,
     EndpointSpecError,
+    as_extras,
     from_env as endpoint_from_env,
-    parse,
     shown,
+    split,
 )
 from js.logins import Login
 
@@ -46,7 +47,7 @@ def isolated(monkeypatch, tmp_path):
      "deepseek-v4-pro", "sk-xxxx", "https://api.deepseek.com/anthropic", "anthropic-custom"),
 ])
 def test_ledger_examples(spec, model, key, base, provider):
-    got = parse(spec)
+    got = split(spec)
     assert (got.model, got.api_key, got.base_url, got.provider_id) == (model, key, base, provider)
 
 
@@ -59,12 +60,12 @@ def test_ledger_examples(spec, model, key, base, provider):
     ("anthropic+", "anthropic-custom"),
 ])
 def test_an_explicit_wire_prefix_wins_over_the_path(prefix, provider):
-    assert parse(f"{prefix}http://m@h/v1").provider_id == provider
-    assert parse(f"{prefix}http://m@h/anthropic").provider_id == provider
+    assert split(f"{prefix}http://m@h/v1").provider_id == provider
+    assert split(f"{prefix}http://m@h/anthropic").provider_id == provider
 
 
 def test_the_prefix_is_stripped_from_the_base_url():
-    assert parse("responses+https://m@gw.example/v1").base_url == "https://gw.example/v1"
+    assert split("responses+https://m@gw.example/v1").base_url == "https://gw.example/v1"
 
 
 @pytest.mark.parametrize("path, provider", [
@@ -76,12 +77,12 @@ def test_the_prefix_is_stripped_from_the_base_url():
     ("/v1beta", "anthropic-custom"),
 ])
 def test_without_a_prefix_a_v1_path_is_openai_and_anything_else_anthropic(path, provider):
-    assert parse(f"http://m@box:8317{path}").provider_id == provider
+    assert split(f"http://m@box:8317{path}").provider_id == provider
 
 
 def test_an_unknown_wire_prefix_is_named():
     with pytest.raises(EndpointSpecError, match="bogus"):
-        parse("bogus+http://m@h/v1")
+        split("bogus+http://m@h/v1")
 
 
 def test_unknown_wire_is_exit_2(capsys):
@@ -94,50 +95,50 @@ def test_unknown_wire_is_exit_2(capsys):
 
 @pytest.mark.parametrize("tag", ["free", "27b", "Q4_K_M", "auto"])
 def test_a_tag_after_the_last_colon_stays_in_the_model(tag):
-    got = parse(f"http://qwen3:{tag}@box/v1")
+    got = split(f"http://qwen3:{tag}@box/v1")
     assert got.model == f"qwen3:{tag}"
     assert got.api_key is None
 
 
 @pytest.mark.parametrize("key", ["3f2504e0-4f89-41d3-9a0c-0305e82c3301", "3F2504E0-4F89-41D3-9A0C-0305E82C3301"])
 def test_a_uuid_after_the_last_colon_is_the_key(key):
-    got = parse(f"http://qwen3:27b:{key}@box/v1")
+    got = split(f"http://qwen3:27b:{key}@box/v1")
     assert got.model == "qwen3:27b"
     assert got.api_key == key
 
 
 def test_slashes_in_the_model_are_fine():
-    assert parse("http://antigravity/gemini-3.8-flash@box:8317/v1").model == "antigravity/gemini-3.8-flash"
+    assert split("http://antigravity/gemini-3.8-flash@box:8317/v1").model == "antigravity/gemini-3.8-flash"
 
 
 def test_the_last_at_splits_model_from_host():
-    got = parse("http://team@corp/m:sk-abcdefgh@h/v1")
+    got = split("http://team@corp/m:sk-abcdefgh@h/v1")
     assert got.model == "team@corp/m"
     assert got.api_key == "sk-abcdefgh"
     assert got.base_url == "http://h/v1"
 
 
 def test_no_at_takes_the_model_from_js_model():
-    assert parse("http://box/v1", env={"JS_MODEL": "qwen3:27b"}).model == "qwen3:27b"
+    assert "MODEL=qwen3:27b" in as_extras("http://box/v1", {"JS_MODEL": "qwen3:27b"})
 
 
 def test_no_at_and_no_js_model_is_an_error():
     with pytest.raises(EndpointSpecError, match="JS_MODEL"):
-        parse("http://box/v1")
+        as_extras("http://box/v1", {})
     assert cli.main(["-u", "http://box/v1", "-p", "hi"]) == 2
 
 
 def test_the_flag_beats_js_model_and_js_api_key():
-    got = parse("http://m:sk-abcdefgh@h/v1", env={"JS_MODEL": "other", "JS_API_KEY": "k2"})
-    assert (got.model, got.api_key) == ("m", "sk-abcdefgh")
+    got = as_extras("http://m:sk-abcdefgh@h/v1", {"JS_MODEL": "other", "JS_API_KEY": "k2"})
+    assert (got[0], got[-1]) == ("MODEL=m", "API_KEY=sk-abcdefgh")
 
 
 def test_settings_are_emitted_in_the_form_extra_accepts():
-    url = parse("responses+https://m:sk-abcdefgh@h/v1")
+    url = "responses+https://m:sk-abcdefgh@h/v1"
     given = ("MODEL=m", "PROVIDER=openai-responses", "BASE_URL=https://h/v1")
-    assert url.under(()) == (*given, "API_KEY=sk-abcdefgh")
+    assert as_extras(url, {}) == (*given, "API_KEY=sk-abcdefgh")
     # Its key does not go to another server that --extra names.
-    assert url.under(("BASE_URL=https://other/v1",)) == (*given, "BASE_URL=https://other/v1")
+    assert as_extras(url, {}, ("BASE_URL=https://other/v1",)) == (*given, "BASE_URL=https://other/v1")
 
 
 # ---- refusals -----------------------------------------------------------------
@@ -151,7 +152,7 @@ def test_settings_are_emitted_in_the_form_extra_accepts():
 ])
 def test_a_bracket_is_refused(spec):
     with pytest.raises(EndpointSpecError) as exc:
-        parse(spec)
+        split(spec)
     assert str(exc.value) == msgs.ENDPOINT_BRACKET.format(spec=shown(spec))
     assert cli.main(["-u", spec, "-p", "hi"]) == 2
 
@@ -167,12 +168,12 @@ def test_a_bracket_is_refused(spec):
 ])
 def test_unreadable_specs_are_errors(spec):
     with pytest.raises(EndpointSpecError):
-        parse(spec)
+        split(spec)
 
 
 def test_an_error_never_prints_the_key():
     with pytest.raises(EndpointSpecError) as exc:
-        parse("ftp://m:sk-abcdefgh@h/v1")
+        split("ftp://m:sk-abcdefgh@h/v1")
     assert "sk-abcdefgh" not in str(exc.value)
 
 
@@ -247,12 +248,12 @@ def test_matching_js_variables_are_fine():
     got = endpoint_from_env({"JS_BASE_URL": "anthropic+https://m:sk-abcdefgh@h/x",
                              "JS_MODEL": "m", "JS_API_KEY": "sk-abcdefgh",
                              "JS_PROVIDER": "anthropic-custom"})
-    assert (got.model, got.api_key, got.provider_id) == ("m", "sk-abcdefgh", "anthropic-custom")
+    assert got == {"MODEL": "m", "API_KEY": "sk-abcdefgh", "PROVIDER": "anthropic-custom", "BASE_URL": "https://h/x"}
 
 
 def test_js_provider_picks_the_wire_when_the_url_has_no_prefix():
     got = endpoint_from_env({"JS_BASE_URL": "https://m@h/v1", "JS_PROVIDER": "openai-responses"})
-    assert got.provider_id == "openai-responses"
+    assert got["PROVIDER"] == "openai-responses"
 
 
 def test_a_plain_js_base_url_is_not_rewritten():

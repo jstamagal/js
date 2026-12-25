@@ -16,14 +16,7 @@ import asyncio
 import contextlib
 import contextvars
 import time
-from collections.abc import (
-    AsyncGenerator,
-    AsyncIterable,
-    AsyncIterator,
-    Callable,
-    Iterator,
-    Mapping,
-)
+from collections.abc import AsyncGenerator, AsyncIterable, AsyncIterator, Callable, Iterator
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
 from typing import Any
@@ -252,12 +245,12 @@ _KEPT_AWAY = frozenset({"host", "accept", "accept-encoding", "connection", "cont
                         "transfer-encoding", "user-agent"})
 
 
-def stay_home(base_url: Any, headers: Mapping[str, str] | None = None) -> Callable[[Any], Any]:
+def stay_home(base_url: Any, headers: dict[str, str] | None = None) -> Callable[[Any], Any]:
     """A request hook for the client of ``base_url``: ``headers`` go on every
     request to that origin, over what is there. A request redirected to another
     one loses them, the key and all else of the login's. The same host's https
     in place of its http is the same origin, as httpx has it."""
-    home, laid = httpx2.URL(str(base_url)), dict(headers or {})
+    home, laid = httpx2.URL(str(base_url)), headers or {}
     named = {name.lower() for name in laid}
 
     async def settle(request: Any) -> None:

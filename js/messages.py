@@ -403,7 +403,6 @@ SUMMARY_SPLIT = Message("Summary too large. Summarizing both halves, depth {dept
 
 MODEL_SET = Message("Model: {model}")
 MODEL_DROPPED = Message("/model {name}: dropped, another model was chosen while its list was read.")
-TYPED_KEY_LEFT = Message("API_KEY: not taken along to this server, /set API_KEY gives it its own")
 MODELS_LIMIT_NOT_A_NUMBER = Message("/model list: {value!r} is not a count; give a whole number from 1.")
 NO_PROVIDER = Message("No provider set. Pick a model with /model.")
 MODELS_NOT_LISTED = Message("Models not listed: {error}")

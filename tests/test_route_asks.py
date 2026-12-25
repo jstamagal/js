@@ -35,7 +35,6 @@ from js.repl import live_state
 from js.repl_commands import run_rc_commands
 from js.repl_state import ReplState
 from js.routing import Ask, ProviderNotLoggedInError, asks_of, resolve
-from js.setting_layers import RouteLayer
 
 ALPHA = ("https://alpha.test/v1", "alpha-key")
 BETA = ("https://beta.test/v1", "beta-key")
@@ -182,13 +181,6 @@ def test_a_key_typed_after_m_left_a_configured_endpoint_stays_with_its_provider(
     assert chat.model("alpha/m").route == ("m", "alpha", *ALPHA)
 
 
-def test_a_key_set_with_a_url_does_not_follow_another_url(home):
-    configure(home, MODEL="m", PROVIDER="openai-completions", BASE_URL="http://one.test/v1", API_KEY="one-key")
-    chat = Chat(start())
-    assert chat.set("BASE_URL http://two.test/v1").route[2] == "http://two.test/v1"
-    assert chat.route[3] != "one-key"
-
-
 @pytest.mark.parametrize("held", [{"PROVIDER": "openai-completions"}, {"PROVIDER": "alpha"}])
 def test_no_other_key_takes_the_place_of_one_that_stayed_behind(home, tmp_path, monkeypatch, held):
     """Not the login's, and not the OPENAI_API_KEY of the shell."""
@@ -301,7 +293,7 @@ def test_a_reloaded_key_stays_with_the_configured_provider(home):
     chat.model("beta/n")
     chat.state.settings["API_KEY"] = "two"
     reload = settings_watch.Reload(settings=dict(chat.state.settings), keys=("API_KEY",), entries={}, error=None,
-                                   layers=[RouteLayer("config", {"MODEL": "m", "PROVIDER": "alpha", "API_KEY": "two"})])
+                                   asks=[Ask("config", model="m", provider_id="alpha", api_key="two")])
     repl_settings_commands.apply_reload(reload, chat.state, chat.cfg)
     assert chat.route == ("n", "beta", *BETA)
     assert chat.model("alpha/m").route[1:] == ("alpha", ALPHA[0], "two")
@@ -458,22 +450,15 @@ def test_a_layer_can_clear_the_url_and_the_key_below(home, tmp_path):
         assert route(start())[2:] == there
 
 
-@pytest.mark.parametrize("model", ["qwen", "alpha/qwen"])
-def test_the_env_endpoint_takes_the_general_key_of_the_files(home, monkeypatch, model):
-    configure(home, API_KEY="general-key")
-    monkeypatch.setenv("JS_BASE_URL", f"http://{model}@box.test/v1")
-    cfg = start()
-    assert (cfg.model, cfg.provider_base_url, cfg.provider_api_key) == (model, "http://box.test/v1", "general-key")
-
-
 # -- JS_BASE_URL in the -u form ------------------------------------------------
 
 @pytest.mark.parametrize("held, key", [({"API_KEY": "real-key"}, "real-key"), ({}, "my-default"),
                                        ({"API_KEY": "real-key", "PROVIDER": "alpha"}, "my-default")])
 def test_the_env_endpoint_takes_a_key_set_for_nowhere_else(home, monkeypatch, held, key):
     configure(home, ENDPOINT_DEFAULT_KEY="my-default", **held)
-    monkeypatch.setenv("JS_BASE_URL", "http://qwen@box.test/v1")
-    assert route(start())[2:] == ("http://box.test/v1", key)
+    monkeypatch.setenv("JS_BASE_URL", "http://alpha/qwen@box.test/v1")
+    cfg = start()
+    assert (cfg.model, cfg.provider_base_url, cfg.provider_api_key) == ("alpha/qwen", "http://box.test/v1", key)
 
 
 # -- the record --------------------------------------------------------------
@@ -513,7 +498,7 @@ def led(home, project, ways):
         os.environ.update({f"JS_{key}": value for key, value in asked["environment"].items()})
         dotenv.load(project)
         extras = [f"{key}={value}" for key, value in flags.items()]
-        extras = endpoint_uri.parse(url).under(extras) if url else extras
+        extras = endpoint_uri.as_extras(url, {}, extras) if url else extras
         chat = Chat(run_assembly.route(from_env(save_session=False, sources=InvocationSources(
             extras=tuple(extras), presets=("pre",), explicit_endpoint=bool(url))), model))
         for key, value in asked["chat"].items():

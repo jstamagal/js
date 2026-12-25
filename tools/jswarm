@@ -156,7 +156,7 @@ def seat_model(entry: tuple[str, str] | None, extras: list[str]) -> tuple[str | 
     the --extra settings over them."""
     kind, value = entry or ("model", None)
     if kind == "url":
-        value, extras = None, endpoint_uri.parse(value, env=os.environ).under(extras)
+        value, extras = None, endpoint_uri.as_extras(value, os.environ, extras)
     return value, dict(item.split("=", 1) for item in extras)
 
 

@@ -202,14 +202,12 @@ class Generated:
     cost_ticks: int | None = None
 
 
-def run(a, values=None, asks=()):
-    """Run ``a`` (`read_args`) on settings ``values`` and what they ``asks`` of
-    the route (default the invocation's). ``a.fmt`` becomes the output's format and ``a.route`` the
+def run(a, values, asks):
+    """Run ``a`` (`read_args`) on settings ``values`` and what they ask of the
+    route. ``a.fmt`` becomes the output's format and ``a.route`` the
     media model's route (none for a Space). A run that fails leaves the cost
     the provider reported in ``a.cost_ticks``."""
-    if values is None:
-        values, asks = config.run_asks()
-    a.asks = asks or config.asks_of_store(values)
+    a.asks = asks
     model = a.model or values.get(a.kind.upper() + "_MODEL") or ""
     if not a.space and not a.url and model.startswith("hf.space/"):
         a.space = model.removeprefix("hf.space/")
@@ -283,7 +281,7 @@ def main(argv):
     a = None
     try:
         a = read_args(argv)
-        values, asks = config.run_asks()
+        values, asks = config.layered(config.config_files(Path.cwd()))
         done = run(a, values, asks)
     except KeyboardInterrupt:
         report_cost(a)

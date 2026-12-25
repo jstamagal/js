@@ -36,7 +36,6 @@ if TYPE_CHECKING:
     from .persona import PromptSpec
     from .repl import Turns
     from .session_picker import SessionTarget
-    from .setting_layers import RouteLayer
     from .subagent_windows import SubagentWindows
     from .toolkit.registry import ToolRegistry
 
@@ -53,7 +52,7 @@ class ReplState:
     # /model asked for since.
     asked: tuple[routing.Ask, ...] | None = None
     # The route fields a `/set KEY ""` empties, of what the settings ask.
-    emptied: tuple[str, ...] = ()
+    emptied: frozenset[str] = frozenset()
     typed: tuple[routing.Ask, ...] = ()
     # The last /model while its model list is read; None once a model was chosen.
     asking: routing.Ask | None = None
@@ -193,13 +192,11 @@ def ask_route(state: ReplState, cfg: Config, typed: Iterable[routing.Ask]) -> No
     in the settings store too: it belongs to the endpoint it was set with. So
     is an effort when the chat moves to a role that brings its own."""
     before, was = _typed(state.typed), state.route(cfg).pick
-    state.typed = asked = tuple(typed)
+    state.typed = tuple(typed)
     route = state.route(cfg)
     sources, pick = route.sources, route.pick
     state.typed = tuple(_without(state.typed, *(
         routing.FIELDS[key] for key in ("BASE_URL", "API_KEY") if sources.get(key) != routing.SET)))
-    if "api_key" in _typed(asked) - _typed(state.typed):
-        msgs.say(msgs.TYPED_KEY_LEFT)
     baseline = cfg.settings if isinstance(cfg.settings, dict) else {}
     for key, name in routing.FIELDS.items():
         if name in before - _typed(state.typed):
@@ -219,37 +216,34 @@ def set_route(state: ReplState, cfg: Config, key: str, *, unset: bool) -> None:
         state.asking = None
     if value is not None and not unset:
         typed = [*state.typed, routing.Ask(routing.SET, here=True, **{name: value})]
-        state.emptied = tuple(each for each in state.emptied if each != name)
+        state.emptied -= {name}
     else:
         at = next((at for at, ask in enumerate(state.typed) if name in _typed([ask])), len(state.typed))
-        follows = {"provider_id": ("base_url", "api_key"), "base_url": ("api_key",)}.get(name, ())
-        typed = [*state.typed[:at], *_without(state.typed[at:], name, *follows)]
+        typed = [*state.typed[:at], *_without(state.typed[at:], name, *routing.FOLLOWS.get(name, ()))]
         if name == "model":
             # The store held the picked model as it holds a /set one.
             typed = [ask for ask in typed if ask.source != routing.PICK]
         else:
             # `/set KEY ""` empties what the run loaded; `/set -KEY` puts it back.
-            state.emptied = (*(each for each in state.emptied if each != name), *(() if unset else (name,)))
+            state.emptied = state.emptied - {name} if unset else state.emptied | {name}
     ask_route(state, cfg, typed)
     state.settings[key] = value
 
 
-def reload_route(state: ReplState, cfg: Config, keys: Iterable[str], layers: Iterable[RouteLayer]) -> None:
-    """The settings files changed ``keys``, as the store has them now, and give
-    ``layers`` of the route. A new URL or key stands where the old one did; a
+def reload_route(state: ReplState, cfg: Config, keys: Iterable[str], asks: Iterable[routing.Ask]) -> None:
+    """The settings files changed ``keys``, as the store has them now, and ask
+    ``asks`` of the route. A new URL or key stands where the old one did; a
     new MODEL or PROVIDER, with the URL it goes with, comes over what was
     chosen since the start."""
-    given = configured_asks(layers, state.settings, explicit_endpoint=state.explicit_endpoint)
+    given = configured_asks(asks, state.settings, explicit_endpoint=state.explicit_endpoint)
     state.asked = (*given, *routing.of_settings(state.loaded(cfg))[1])
-    new = {name: state.settings.get(key) or None for key, name in routing.FIELDS.items()}
-    changed = {name: new[name] for key, name in routing.FIELDS.items() if key in keys}
-    if "model" in changed and not changed["model"]:
-        del changed["model"]
+    changed = {name: value for key, name in routing.FIELDS.items() if key in keys
+               if (value := state.settings.get(key) or None) or name != "model"}
     if not changed:
         return
     if "model" in changed:
         state.asking = None
-    state.emptied = tuple(name for name in state.emptied if name not in changed)
+    state.emptied -= changed.keys()
     typed = [replace(ask, **dict.fromkeys(changed)) if ask.source in (routing.SET, routing.CONFIG) else ask
              for ask in state.typed]
     over = {name: changed[name] for name in ("model", "provider_id") if changed.get(name)}

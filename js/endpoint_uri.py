@@ -68,28 +68,9 @@ class EndpointURL:
         return WIRES["openai"] if path.endswith("/v1") else WIRES["anthropic"]
 
 
-@dataclass(frozen=True)
-class EndpointSpec:
-    model: str
-    api_key: str | None
-    base_url: str
-    provider_id: str
-
-    def settings(self) -> dict[str, str]:
-        """The settings it sets; API_KEY only when the URL has a key."""
-        key = {"API_KEY": self.api_key} if self.api_key else {}
-        return {"MODEL": self.model, "PROVIDER": self.provider_id, "BASE_URL": self.base_url, **key}
-
-    def under(self, extras: Sequence[str]) -> tuple[str, ...]:
-        """The settings as ``--extra`` arguments, under ``extras``, which beat
-        them. A BASE_URL there that names another server gets no key of this one."""
-        from .setting_values import setting_at
-
-        given = self.settings()
-        named = [(setting_at(key.strip())[1], value) for key, _is, value in (arg.partition("=") for arg in extras)]
-        if any(path == ("BASE_URL",) and value != self.base_url for path, value in named):
-            given.pop("API_KEY", None)
-        return (*(f"{key}={value}" for key, value in given.items()), *extras)
+def _settings_of(model: str, url: EndpointURL, provider_id: str) -> dict[str, str]:
+    return {"MODEL": model, "PROVIDER": provider_id, "BASE_URL": url.base_url,
+            **({"API_KEY": url.api_key} if url.api_key else {})}
 
 
 def shown(text: str) -> str:
@@ -155,18 +136,24 @@ def _env(env: Mapping[str, str], key: str) -> str | None:
     return next((env[name] for name in names if env.get(name)), None)
 
 
-def parse(spec: str, *, env: Mapping[str, str] | None = None) -> EndpointSpec:
-    """The ``-u`` spec as the settings it sets. The flag beats ``JS_MODEL``,
-    which fills in the model the URL leaves out."""
-    env = {} if env is None else env
+def as_extras(spec: str, env: Mapping[str, str], extras: Sequence[str] = ()) -> tuple[str, ...]:
+    """The settings the ``-u`` spec sets as ``--extra`` arguments, under
+    ``extras``, which beat them: a BASE_URL there that names another server
+    gets no key of this one. ``JS_MODEL`` fills in the model the URL leaves out."""
+    from .setting_values import setting_at
+
     url = split(spec)
     model = url.model or _env(env, "MODEL")
     if not model:
         raise EndpointSpecError(msgs.ENDPOINT_NO_MODEL.format(spec=shown(spec.strip())))
-    return EndpointSpec(model=model, api_key=url.api_key, base_url=url.base_url, provider_id=url.provider_id)
+    given = _settings_of(model, url, url.provider_id)
+    named = {setting_at(key.strip())[1]: value for key, _is, value in (arg.partition("=") for arg in extras)}
+    if named.get(("BASE_URL",), url.base_url) != url.base_url:
+        given.pop("API_KEY", None)
+    return (*(f"{key}={value}" for key, value in given.items()), *extras)
 
 
-def from_env(env: Mapping[str, str]) -> EndpointSpec | None:
+def from_env(env: Mapping[str, str]) -> dict[str, str] | None:
     """``JS_BASE_URL`` in the ``-u`` form as the settings it sets; None
     for a plain base URL. A model, key or provider in another JS_ variable
     that contradicts the URL is an error naming both."""
@@ -186,8 +173,7 @@ def from_env(env: Mapping[str, str]) -> EndpointSpec | None:
     model = url.model or env_model
     if not model:
         raise EndpointSpecError(msgs.ENDPOINT_ENV_NO_MODEL.format())
-    provider = url.provider_id if url.wire or not env_provider else env_provider
-    return EndpointSpec(model=model, api_key=url.api_key, base_url=url.base_url, provider_id=provider)
+    return _settings_of(model, url, url.provider_id if url.wire or not env_provider else env_provider)
 
 
 _URL = r"(?i)[a-z][a-z0-9+.-]*://[^\s<>\"\\]+"

@@ -675,11 +675,11 @@ def _setup(args: argparse.Namespace, dispatch_argv: list[str]) -> Setup | int:
         # Prepended, not appended, so an explicit --extra on the same command
         # line still overrides a field the spec filled in.
         try:
-            endpoint = endpoint_uri.parse(args.url, env=os.environ)
+            extras = endpoint_uri.as_extras(args.url, os.environ, sources.extras)
         except endpoint_uri.EndpointSpecError as exc:
             msgs.warn(msgs.BAD_URL_SPEC, error=exc)
             return 2
-        sources = replace(sources, extras=endpoint.under(sources.extras), explicit_endpoint=True)
+        sources = replace(sources, extras=extras, explicit_endpoint=True)
         set_invocation(sources)
     else:
         # The env layer reads a JS_BASE_URL in the -u form; one it cannot

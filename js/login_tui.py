@@ -97,7 +97,6 @@ from .login_tui_providers import (
     open_models,
 )
 from .login_tui_settings import Collected, SettingsView, collect, entries
-from .setting_layers import RouteLayer
 from .text_layout import elide
 
 TABS = ("providers", "keys", "roles", "settings")
@@ -319,10 +318,10 @@ def _route(asks: tuple[routing.Ask, ...]) -> tuple[routing.ModelRoute, str]:
         return routing.ModelRoute("", None, None, None), str(exc)
 
 
-def role_rows(settings: dict, layers: Iterable[RouteLayer] = ()) -> list[RoleRow]:
+def role_rows(settings: dict, asks: Iterable[routing.Ask] = ()) -> list[RoleRow]:
     """Every role `model_roles.names` gives, in its order, on the ``settings``
-    that ``layers`` made."""
-    main = config.configured_asks(layers, settings)
+    whose layers asked ``asks`` of the route."""
+    main = config.configured_asks(asks, settings)
     return [RoleRow(name, role.use if (role := model_roles.BY_NAME.get(name)) else "", model_roles.own(name, settings),
                     *_route((*main, routing.Ask("role", model=name)))) for name in model_roles.names(settings)]
 
@@ -678,7 +677,7 @@ class LoginScreen:
         # As a run started here would: every layer, the environment and the
         # command line's --extra.
         self.hidden = paranoid.masks(paranoid.mode())
-        self.roles = role_rows(self.collected.settings, self.collected.layers)
+        self.roles = role_rows(self.collected.settings, self.collected.asks)
         self.pal = palette()
 
     def refresh(self) -> None:
@@ -687,7 +686,7 @@ class LoginScreen:
         self.known = {pid: providers.provider_for_login(pid) for pid in self.saved}
         self.cache = logins.load_model_cache()
         self.listed = model_roles.listed()
-        self.roles = role_rows(self.collected.settings, self.collected.layers)
+        self.roles = role_rows(self.collected.settings, self.collected.asks)
         self.file_values = _read_env(self.env_file)
         self.keys = key_rows(self.file_values, self.environ)
 

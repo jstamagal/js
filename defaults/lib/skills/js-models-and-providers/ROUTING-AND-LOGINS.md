@@ -13,7 +13,7 @@ them again. So undoing a `/set` is dropping its ask.
 
 A run's asks, in order: what its settings ask (`config.configured_asks`), one
 ask for each layer that sets MODEL, PROVIDER, BASE_URL or API_KEY
-(`setting_layers.RouteLayer`: each settings file, jsrc and preset, each `.env`,
+(`setting_layers.asking`: each settings file, jsrc and preset, each `.env`,
 the environment, the command line's `--extra` and `-u`), then agent.yaml's
 `model:`, the resumed chat's stamp, `-m`, then `/set` and `/model`. Subagents,
 model roles, compaction and `js generate -m` add their own ask.
@@ -85,7 +85,7 @@ wire:   openai+  (-> provider openai-completions)
 none:   path ends in /v1 -> openai-completions, else -> anthropic-custom
 ```
 
-Verified with `endpoint_uri.parse`:
+Verified with `endpoint_uri.split`:
 
 | Input | model | key | base | provider |
 | --- | --- | --- | --- | --- |
@@ -102,7 +102,7 @@ Rules:
 - **Model and key** are everything between `://` and the last `@`. The text after the last `:` is the key only when `secret_patterns.is_secret` says so: a known key prefix (from `defaults/etc/secret-patterns`, or `~/.js/etc/secret-patterns`), or high entropy. A UUID is a key too.
 - **Defaults.** No key: one given on the same layer (`--extra API_KEY=…` beside `-u`, `JS_API_KEY` beside `JS_BASE_URL`), else a key set with no model, provider or URL anywhere below, else `ENDPOINT_DEFAULT_KEY` (`sk-dummy-key`). `JS_API_KEY` beside `-u` is for the server the settings name, and goes to the URL only when they name none. No `@`: the model comes from `JS_MODEL`, and is an error if that is unset.
 - **Errors.** `[` in the scheme or userinfo is refused (no bracket syntax); use the `wire+` prefix. An empty text after `:` (`model:@host`) is an error. Only `http` and `https` schemes are allowed.
-- **What it sets.** `-u` becomes `--extra MODEL=… PROVIDER=… BASE_URL=…`, and `API_KEY=…` when the URL has a key (`EndpointSpec.under`), so it beats jsrc and env.
+- **What it sets.** `-u` becomes `--extra MODEL=… PROVIDER=… BASE_URL=…`, and `API_KEY=…` when the URL has a key (`endpoint_uri.as_extras`), so it beats jsrc and env.
 - **`JS_BASE_URL` in this form** (detected by a `+` in the scheme or an `@`) sets the same. A `JS_MODEL`, `JS_API_KEY` or `JS_PROVIDER` that contradicts the URL is an error naming both. The jsrc `BASE_URL` setting is a plain base URL only.
 - **Errors print safely.** `shown()` masks the key as `***`.
 - **Continue and Resume lines.** They record the `-u` with its resolved wire (`js -u openai+http://...`), also for a base URL that is no provider's or login's own; any other route is `--model provider/model`.

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import functools
 import json
+from pathlib import Path
 from typing import Any
 
 from .. import messages as msgs
@@ -164,11 +165,11 @@ def generate(context: ToolContext | None = None, **args: Any) -> str:
         # be changed as a whole, and a file beside it may be written.
         a.base, a.say = context.resolve_path("."), lambda _line: None
         a.writable = lambda path: context.resolve_path(path, write=True)
-        values = getattr(context.config, "settings", None)
-        asks = routing.asks_of(context.config) if values else ()
-        values = values or config.run_settings(context.cwd)
+        cfg = context.config
+        ran = ((cfg.settings, routing.asks_of(cfg)) if getattr(cfg, "settings", None)
+               else config.layered(config.config_files(Path(context.cwd))))
         with context.stoppable(a.network.abort):
-            return _report(generate_cli.run(a, values, asks))
+            return _report(generate_cli.run(a, *ran))
     except Exception as exc:  # noqa: BLE001 - any failure of the run is the call's error, as js generate reports it
         error = "cancelled" if a.network.aborted.is_set() else exc
         # A Charged error names the charge itself.

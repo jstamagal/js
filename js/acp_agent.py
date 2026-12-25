@@ -230,8 +230,8 @@ class Agent:
         sources = cli.invocation_sources(self.args)
         try:
             if self.args.url:
-                endpoint = endpoint_uri.parse(self.args.url, env=os.environ)
-                sources = replace(sources, extras=endpoint.under(sources.extras), explicit_endpoint=True)
+                extras = endpoint_uri.as_extras(self.args.url, os.environ, sources.extras)
+                sources = replace(sources, extras=extras, explicit_endpoint=True)
             with cli_options.invocation(replace(self.run_options, agent=agent)):
                 cfg = (config.from_env(save_session=False, inherit_session=False, sources=sources, agent_id=agent)
                        if chat is None else

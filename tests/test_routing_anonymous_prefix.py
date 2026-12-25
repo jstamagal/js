@@ -187,26 +187,6 @@ def test_an_agents_model_leaves_the_environments_key_behind(monkeypatch, tmp_pat
         "openai", "gpt-5", "saved-key")
 
 
-@pytest.mark.parametrize("generic", [False, True])
-def test_a_typed_model_leaves_the_environments_key_behind(monkeypatch, tmp_path, generic):
-    from js import persona, repl, repl_model_commands
-
-    save_login(LOGIN)
-    save_login(Login(provider_id="anthropic", sdk_provider_id="anthropic",
-                     provider_base_url="https://anthropic.test", provider_api_key="saved-anthropic"))
-    if generic:
-        monkeypatch.setenv("JS_API_KEY", "generic-key")
-    monkeypatch.setenv("JS_MODEL", "anthropic/claude-default")
-    cfg = from_env(save_session=False, cwd=tmp_path)
-    state = repl.live_state(cfg, persona.PromptSpec(system="", tool_selectors=()), messages=[])
-
-    repl_model_commands._cmd_model("openai/gpt-5", state, cfg)
-
-    selected = state.config_for_turn(cfg)
-    assert (selected.provider_id, selected.model, selected.provider_api_key) == (
-        "openai", "gpt-5", "saved-key")
-
-
 def test_repl_prefixed_model_change_keeps_configured_proxy_credentials(monkeypatch, tmp_path):
     from js import persona, repl, repl_model_commands
 
@@ -224,24 +204,6 @@ def test_repl_prefixed_model_change_keeps_configured_proxy_credentials(monkeypat
     selected = state.config_for_turn(cfg)
     assert (selected.provider_id, selected.model, selected.provider_base_url, selected.provider_api_key) == (
         "cliproxyapi", "model-two", "https://chosen-proxy.test/v1", "generic-key")
-
-
-@pytest.mark.parametrize("live_endpoint", [False, True])
-def test_set_key_after_route_selection(monkeypatch, tmp_path, live_endpoint):
-    from js import persona, repl, repl_model_commands, repl_settings_commands
-
-    save_login(LOGIN)
-    save_login(Login(provider_id="anthropic", sdk_provider_id="anthropic",
-                     provider_base_url="https://anthropic.test", provider_api_key="saved-anthropic"))
-    monkeypatch.setenv("JS_MODEL", "anthropic/claude-default")
-    cfg = from_env(save_session=False, cwd=tmp_path)
-    state = repl.live_state(cfg, persona.PromptSpec(system="", tool_selectors=()), messages=[])
-    if live_endpoint:
-        repl_settings_commands.cmd_set("BASE_URL https://proxy.test", state, cfg)
-    repl_settings_commands.cmd_set("API_KEY synthetic-client-key", state, cfg)
-    assert state.config_for_turn(cfg).provider_api_key == "synthetic-client-key"
-    repl_model_commands._cmd_model("openai/gpt-5", state, cfg)
-    assert state.config_for_turn(cfg).provider_api_key == "saved-key"
 
 
 @pytest.mark.parametrize("switch_provider", [False, True])

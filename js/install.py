@@ -31,7 +31,6 @@ from . import (
     paranoid,
     paths,
     routing,
-    setting_layers,
 )
 
 # The keys js reads from the environment, and what each one is for.
@@ -80,9 +79,7 @@ def default_model(environ: Mapping[str, str]) -> tuple[str | None, bool]:
     """The model js starts with outside a project (`MODEL`, or the entry the
     role it names is on, by the home's config files under the environment;
     None when nothing sets one), and whether it routes to a provider."""
-    layers: list[setting_layers.RouteLayer] = []
-    settings = setting_layers.collect_settings(paths.home_config_files(), env=dict(environ), layers=layers)
-    asks = config.configured_asks(layers, settings)
+    _settings, asks = config.layered(paths.home_config_files(), dict(environ))
     named = routing.settings_model(asks).model
     try:
         route = routing.resolve(asks, environ, fetch=True)

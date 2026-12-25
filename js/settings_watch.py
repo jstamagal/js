@@ -17,7 +17,7 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import fset, messages as msgs, setting_layers, settings as _s, settings_file
+from . import fset, messages as msgs, routing, setting_layers, settings as _s, settings_file
 
 # Seconds between two looks at the files.
 POLL_S = 1.0
@@ -31,7 +31,7 @@ class Reload:
     naming why nothing is taken; else the settings whose value changed with
     ``settings`` holding their new values, and the /fset entries that
     changed, None for one no file sets now; ``unknown``, a line for each name
-    in the files that js does not have; ``layers``, what each layer sets of the
+    in the files that js does not have; ``asks``, what the files ask of the
     route now."""
 
     error: str | None = None
@@ -39,7 +39,7 @@ class Reload:
     settings: dict = field(default_factory=dict)
     entries: dict[str, str | None] = field(default_factory=dict)
     unknown: list[str] = field(default_factory=list)
-    layers: list[setting_layers.RouteLayer] = field(default_factory=list)
+    asks: list[routing.Ask] = field(default_factory=list)
 
 
 def _stamp(path: Path) -> tuple | None:
@@ -63,10 +63,10 @@ class SettingsWatch:
     def _now(self) -> dict[Path, tuple | None]:
         return {path: _stamp(path) for path in self.watched}
 
-    def _collect(self, layers: list[setting_layers.RouteLayer] | None = None) -> tuple[dict, dict[str, str]]:
+    def _collect(self, asks: list[routing.Ask] | None = None) -> tuple[dict, dict[str, str]]:
         """What the files give now."""
         with setting_layers.aside():
-            return setting_layers.collect_again(self.paths, layers), fset.overrides()
+            return setting_layers.collect_again(self.paths, asks), fset.overrides()
 
     def saw_own_write(self) -> None:
         """js wrote a settings file itself (`/save`): what is in the files now
@@ -86,9 +86,9 @@ class SettingsWatch:
                 unknown += settings_file.read(path).unknown
             except settings_file.SettingsFileError as exc:
                 return Reload(error=msgs.SETTINGS_FILE_KEPT.said(error=str(exc)))
-        layers: list[setting_layers.RouteLayer] = []
+        asks: list[routing.Ask] = []
         try:
-            found, entries = self._collect(layers)
+            found, entries = self._collect(asks)
         except (FileNotFoundError, ValueError) as exc:
             return Reload(error=msgs.SETTINGS_FILE_KEPT.said(error=str(exc)))
         keys = [spec.key for spec in _s.REGISTRY
@@ -96,4 +96,4 @@ class SettingsWatch:
         names = {name: entries.get(name) for name in set(entries) | set(self._entries)
                  if entries.get(name) != self._entries.get(name)}
         self._settings, self._entries = found, entries
-        return Reload(keys=keys, settings=found, entries=names, unknown=unknown, layers=layers)
+        return Reload(keys=keys, settings=found, entries=names, unknown=unknown, asks=asks)
