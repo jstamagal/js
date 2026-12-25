@@ -1,4 +1,4 @@
-"""The REPL's session and conversation commands: /new, /stats, /copy, /view,
+"""The REPL's session and conversation commands: /say, /new, /stats, /copy, /view,
 /session, /name, /rewind, /compact and /quit."""
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ from . import (
     command_line,
     compaction,
     conversation,
+    display,
     events,
     exline,
     history_record,
@@ -44,6 +45,28 @@ from .repl_state import Outcome, ReplState
 from .session_catalog import append_title, session_title
 from .subagent_windows import SubagentWindow
 from .toolkit import task_jobs
+
+
+def cmd_say(arg: str, state: ReplState, cfg: Config, window: SubagentWindow | None = None) -> Outcome:
+    """Send ``arg`` as the user's message, to the agent of the window it is
+    typed in. What an `on` handler says is the handler's one say until a turn
+    ends cleanly (`EventHooks.spend`)."""
+    if not arg:
+        return msgs.USAGE.said(usage="/say TEXT")
+    call = events.current_call()
+    if call is not None:
+        state.events.spend(call.hook)
+    if window is not None:
+        print(display.user_line(arg), end="")
+        window.send(arg)
+    elif state.turns is None:
+        state.to_say.append(arg)
+    elif call is not None:
+        state.turns.say(arg)
+    else:
+        print(display.user_line(arg), end="")
+        state.turns.send(arg)
+    return None
 
 
 async def _name_auto(state: ReplState, cfg: Config) -> str | None:
@@ -222,7 +245,10 @@ def _cmd_view(arg: str, state: ReplState | None, cfg: Config, window=None) -> Ou
 
 def _cmd_new(arg: str, state: ReplState, cfg: Config) -> str | None:
     """Start over in a new chat: the one this was is left as it is, whole,
-    and js starts again in a new chat of its kind in the same project."""
+    and js starts again in a new chat of its kind in the same project. A
+    session_start handler's would do so without end."""
+    if (call := events.current_call()) is not None and call.emission.event == "session_start":
+        return msgs.EVENT_HANDLER_COMMAND_UNSUPPORTED.said(value="new")
     state.messages, state.left_out = [], None
     task_jobs.forget(runtime.T.STOCK_CONTEXT.task_owner)
     compaction.history_rewritten(runtime.T.STOCK_CONTEXT)
@@ -305,7 +331,8 @@ def _cmd_compact(arg: str, state: ReplState, cfg: Config, window=None) -> Outcom
     options = _compact_options(arg, state)
     if options is None:
         return msgs.USAGE.said(usage="/compact [-m model] [focus] | auto on|off")
-    model_roles.limited.clear()
+    if events.current_call() is None:  # typed: a handler asks a limited login nothing
+        model_roles.limited.clear()
     if window is None:
         return _compact(state, cfg, *options)
     if not isinstance(window, SubagentWindow):

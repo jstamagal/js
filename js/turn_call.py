@@ -520,6 +520,6 @@ class ModelCaller:
             if partial_shown:
                 stream_transport.say_or_print_for_caller(msgs.RETRY_DROPS_PARTIAL_REPLY.said())
             raise ModelMovedError(cfg, self._events) from error
-        self._events.emit("error", error=msgs.words_of(network_display.error_text(error)),
-                          retryable=getattr(error, "is_retryable", False))
-        self._events.end("error")
+        # First, as a `^` handler of it keeps back what js says of it.
+        await self._events.failed(error, to_sink=True)
+        await self._events.end_waiting("error", error=msgs.words_of(network_display.error_text(error)))
