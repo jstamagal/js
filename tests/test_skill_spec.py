@@ -109,16 +109,6 @@ def test_loaded_skill_names_its_directory_and_bundled_files(tmp_path):
     assert "references/spec.md" in result and "scripts/extract.py" in result
 
 
-def test_user_invocation_carries_the_skill_directory(tmp_path):
-    path = _write(tmp_path / "global", "notes", "---\nname: notes\ndescription: notes\n---\nTake notes.\n")
-
-    message = skills.expand_user_invocation(_catalog(tmp_path), "/skill notes now")
-
-    assert str(path.parent) in message and "Take notes." in message
-    assert message.endswith("now")
-    assert skills.user_invoked_skill(message) == "notes"
-
-
 def test_off_spec_names_warn_and_still_load(tmp_path, capsys):
     skills.reset_warnings()
     odd = _write(tmp_path / "global", "My_Skill", "---\ndescription: odd name\n---\nbody\n")

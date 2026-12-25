@@ -667,9 +667,7 @@ def _write_model_cache_records(records: dict[str, dict[str, Any]]) -> None:
 
 
 def _write_raw_model_cache(payload: dict[str, Any]) -> None:
-    _ensure_config_dir()
-    path = _cache_path()
-    atomic.write(path, json.dumps(payload, indent=2).encode("utf-8"), mode=0o600)
+    atomic.write(_cache_path(), json.dumps(payload, indent=2).encode("utf-8"), mode=0o600)
 
 
 def load_model_cache() -> dict[str, list[str]]:

@@ -11,6 +11,7 @@ from js.skills import (
     discover_skills,
     expand_user_invocation,
     load_skill,
+    user_invoked_skill,
 )
 
 
@@ -294,6 +295,7 @@ def test_user_invocation_loads_user_only_skill_with_request(tmp_path):
     assert "user-only body" in message
     assert message.rstrip().endswith("sharpen this plan")
     assert str(path.parent) in message
+    assert user_invoked_skill(message) == "secret"
     assert "description: Only when asked" not in message
 
 
