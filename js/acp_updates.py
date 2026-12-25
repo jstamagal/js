@@ -29,7 +29,7 @@ _TITLES = {
     "fetch": ("Fetch", "url"), "browse": ("Open", "url"), "browser_probe": ("Open", "url"),
     "serper_search": ("Search the web for", "query"), "grok_search": ("Search the web for", "question"),
     "context7": ("Look up", "topic"), "skill": ("Skill", "name"), "kernel": ("Python:", "code"),
-    "terminal_session": ("Terminal:", "command"), "generate": ("Generate", "operation"),
+    "ptyd": ("Terminal:", "command"), "generate": ("Generate", "operation"),
 }
 TITLE_CHARS = 200
 # Among the tools a session allows: all of them.

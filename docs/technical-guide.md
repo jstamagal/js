@@ -184,8 +184,8 @@ with paths and text, as a copy of Pi 1.11.0's rules in its words
 (`LICENSE-PI`). `js/toolkit/pi_text.py` calls it through ctypes, loaded by the
 first file call. It opens nothing but a descriptor js hands it.
 
-`rust/term` is `js-term`, the terminal engine behind `terminal_session` and
-`terminal_snapshot` (`js/toolkit/terminal.py`). It is ptyd
+`rust/term` is `js-term`, the terminal engine behind the `ptyd` tool
+(`js/toolkit/terminal.py`). It is ptyd
 (github.com/jstamagal/ptyd, the engine's source of truth; `rust/Cargo.lock`
 pins the commit) built without its MCP server: a program on a PTY, Ghostty's
 VT core (libghostty-vt, built with the Zig 0.15.2 `scripts/ghostty-zig.sh`

@@ -1546,16 +1546,22 @@ class Repl:
 def start_repl(args: argparse.Namespace, sources: InvocationSources, agent: str | None) -> int:
     os.environ["JS_MODE"] = "repl"
     session_catalog.session_leases.start["mode"] = "repl"
+    # The screen, which opens later, covers what is printed now.
+    held: list[output.OutputEvent] = []
     try:
-        opened = run_opening.open_run(args.session, sources, run_assembly.REPL, save=not args.no_save, agent_id=agent,
-                                      model=args.model, reasoning=args.reasoning, caller_key=args.session_key)
+        with output.using_sink(SimpleNamespace(emit=held.append)):
+            opened = run_opening.open_run(args.session, sources, run_assembly.REPL, save=not args.no_save, agent_id=agent,
+                                          model=args.model, reasoning=args.reasoning, caller_key=args.session_key)
     except run_assembly.RunNotSettled as e:
+        for event in held:
+            output.emit(event)
         msgs.warn(msgs.FAILED, error=e.shown)
         return 2
     cfg, settled, resumed, prompt_spec = opened.config, opened.settled, opened.settled.resume, opened.settled.prompt_spec
     M.append_mark(cfg.session_file, "session_start")
     # They go out with the banner, which the screen shows before its prompt.
-    notices = [msgs.line_for(notice.message, **notice.fields) for notice in opened.notices]
+    said = [event.fields["message"].said(**event.fields["fields"]) for event in held if event.name == "notice"]
+    notices = [msgs.line_for(notice.message, **notice.fields) for notice in (*said, *opened.notices)]
     if resumed.from_stamp:
         args.model = resumed.model
     # The live state resolves the agent and login layers every turn. Compared

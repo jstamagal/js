@@ -45,6 +45,7 @@ from .repl_state import Outcome, ReplState, disabled_skills
 from .session_catalog import append_title, session_title
 from .subagent_windows import SubagentWindow
 from .toolkit import task_jobs
+from .toolkit.terminal import close_terminal_sessions
 
 
 def cmd_say(arg: str, state: ReplState, cfg: Config, window: SubagentWindow | None = None) -> Outcome:
@@ -249,6 +250,7 @@ def _cmd_new(arg: str, state: ReplState, cfg: Config) -> str | None:
     state.messages, state.left_out = [], None
     task_jobs.forget(runtime.T.STOCK_CONTEXT.task_owner)
     compaction.history_rewritten(runtime.T.STOCK_CONTEXT)
+    close_terminal_sessions(runtime.T.STOCK_CONTEXT)
     if cfg.session_file == Path(os.devnull):
         runtime.T.STOCK_CONTEXT.unsaved_surfaces.clear()
         msgs.say(msgs.WIPE_NOTHING)

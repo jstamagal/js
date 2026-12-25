@@ -823,12 +823,12 @@ CMD_VIEW = Message("Open the last answer, or the one N back, in the editor witho
 CMD_SESSION = Message("Open the session picker; words after it start a search. Picking another session "
                       "restarts js in it, in that session's directory.")
 CMD_NAME = Message("Pin a title on this session, or print the one it has. /name auto has the tiny role write one from the whole chat.")
-CMD_JOBS = Message("List the running jobs (turns, subagents and the rest) with the ids /cancel takes, then "
-                   "how the subagents stand.")
+CMD_JOBS = Message("List the running jobs (turns, subagents and the rest) and the programs in the agent's "
+                   "terminals, with the ids /cancel takes, then how the subagents stand.")
 CMD_AGENTS = Message("Bare, focus the agents pane, or list the subagents where there is none. list prints the "
                      "tree; stop, pause, resume or open HANDLE acts on one; send HANDLE text messages it; "
                      "restart [HANDLE] reruns interrupted ones; new AGENT task starts one in the background.")
-CMD_CANCEL = Message("Cancel the active turn, or the job with that id (/jobs lists them). /cancel queued "
+CMD_CANCEL = Message("Cancel the active turn, or the job or terminal program with that id (/jobs lists them). /cancel queued "
                      "drops the prompts queued behind the active turn and the lines typed to steer it; "
                      "the turn goes on.")
 CMD_AGENT = Message("Show this window's agent. /agent NAME goes on with the same chat with that agent: its "

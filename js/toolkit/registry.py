@@ -4,6 +4,7 @@ import asyncio
 import difflib
 import os
 import re
+import sys
 import threading
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -152,8 +153,12 @@ class ToolRegistry:
         # {{#unless fs_search}} block never reaches the model unresolved.
         # `jail` is on when the run is jailed (`-C`); {{JAIL_DIR}} is its DIR.
         # `read_only` is on for a tool that writes nothing on this surface.
+        # `repl` is on in the REPL, where js goes on after the answer: a `-p`
+        # run and an editor's prompt (`js acp`) end then, and load no supervisor.
         # `cell_tools` is on when a kernel cell can call others; {{CELL_TOOLS}} names them.
         present = frozenset(self.by_name)
+        if (supervisor := sys.modules.get("js.supervisor")) and supervisor.get_current() is not None:
+            present |= {"repl"}
         cell_tools = kernel.callable_tools(self.tools) if "kernel" in present else []
         if cell_tools:
             present |= {"cell_tools"}
