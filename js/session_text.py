@@ -367,8 +367,11 @@ class _Transcript:
     # The ids of the tool calls in `replay`, and whether one came a second time.
     call_ids: set[str] = field(default_factory=set)
     repeats: bool = False
-    # Record id -> message number, for naming a branch point by its number.
-    numbers: dict[str, int] = field(default_factory=dict)
+    # Record id -> message number, for naming a branch point by its number;
+    # None for a record that is no message. `leaf` is the last path record's
+    # (`session_store.on_path`).
+    numbers: dict[str, int | None] = field(default_factory=dict)
+    leaf: str | None = None
 
     def _mark(self, marker: str) -> None:
         held = len(self.replay)
@@ -432,6 +435,10 @@ class _Transcript:
     def feed(self, record: dict[str, Any]) -> bool:
         """Take in ``record``. Whether replay reads it (`memory.replays`)."""
         kind = record.get("kind")
+        if kind != "message" and isinstance(record_id := record.get("id"), str):
+            self.numbers.setdefault(record_id)
+            if kind == "mark":
+                self.leaf = record_id
         if kind == "tags":
             # Older sessions hold `tags` records written after the session
             # ended; their time is not the session's.
@@ -448,7 +455,8 @@ class _Transcript:
                 self.first_ts = ts
         if kind == "message" or kind == "mark":
             replayed = memory.replays(record)
-            self.skipped += not replayed and not memory.is_current(record)
+            if not replayed:
+                self.skipped += not memory.is_current(record)
             if kind == "message":
                 if isinstance(message := record.get("message"), dict):
                     self._message(message, ts, record, replayed=replayed)
@@ -532,40 +540,37 @@ class _Transcript:
         record_id = record.get("id")
         if isinstance(record_id, str):
             self.numbers[record_id] = number
+            self.leaf = record_id
         else:
             record_id = None
         role = message.get("role")
-        raw_calls = message.get("tool_calls")
-        calls = (
-            [call for call in raw_calls
-             if isinstance(call, dict) and isinstance(call.get("function"), dict)]
-            if isinstance(raw_calls, list) else []
-        )
-        light = {"role": role, "_entry": number}
-        model = None
-        if role == "assistant":
+        model, calls = None, []
+        light: dict[str, Any] = {"role": role, "_entry": number}
+        if role == "tool":
+            light["tool_call_id"] = call_id = message.get("tool_call_id")
+            if self.task_calls and call_id in self.task_calls:
+                self.tasks.append(record)
+        elif role == "assistant":
             if "kind" in record and (stamp := self._stamp(record.get("stamp"), number)) is not None:
                 light["_stamp"] = stamp
                 model = stamp["model"]
             if self.last_agent is not None:
                 light["_agent"] = self.last_agent
+            if isinstance(raw_calls := message.get("tool_calls"), list):
+                calls = [call for call in raw_calls if isinstance(call, dict) and isinstance(call.get("function"), dict)]
             if calls:
-                light["tool_calls"] = [
-                    {"id": call.get("id"), "function": {"name": call["function"].get("name", "")}}
-                    for call in calls]
-                for call in light["tool_calls"]:
-                    if (call_id := memory.call_id(call)) is None:
+                light["tool_calls"] = asked = []
+                for call in calls:
+                    call_id, name = call.get("id"), call["function"].get("name", "")
+                    asked.append({"id": call_id, "function": {"name": name}})
+                    if not call_id or not isinstance(call_id, str):
                         continue
                     if replayed:
                         self.repeats = self.repeats or call_id in self.call_ids
                         self.call_ids.add(call_id)
-                    if call["function"]["name"] == "task":
+                    if name == "task":
                         self.task_calls.add(call_id)
                         self.tasks.append(record)
-        elif role == "tool":
-            light["tool_call_id"] = message.get("tool_call_id")
-            if self.task_calls and light["tool_call_id"] in self.task_calls:
-                self.tasks.append(record)
         elif role == "user":
             text = _content_text(message.get("content"))
             # Before js named an author, its own message was a reminder alone. A
@@ -822,6 +827,8 @@ class _Parsed:
                     self.transcript.recent = deque(maxlen=_COMPARED)
             with open(session_file, "rb") as stream, loading.growing():
                 self.transcript.read(stream, found)
+                if found is not None and self.transcript.offset:
+                    session_store.know_ids(session_file, stream, self.transcript.offset, self.transcript.numbers, self.transcript.leaf)
             skipped, offset = self.transcript.skipped, self.transcript.offset
             if text is not None and not self.transcript.go_on(text) or self.transcript.lost:
                 self.make_rows(session_file)

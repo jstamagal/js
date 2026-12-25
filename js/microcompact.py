@@ -88,7 +88,7 @@ def _clear_and_save(attempt: CompactionAttempt, messages: list[dict], results: l
     # Clearing changes no call and no id, so a whole history stays one. Of
     # another, a save reads back more than it wrote (a result for each call
     # without one), which the next round has to start from.
-    whole = M.whole(messages)
+    whole = M.whole(messages, M.known_whole(messages))
     first, earlier = messages.copy(), []
     total = reclaimed = 0
     try:

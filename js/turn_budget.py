@@ -28,6 +28,7 @@ from . import (
     context_window,
     history_record,
     loading,
+    memory as M,
     messages as msgs,
     microcompact,
     output,
@@ -325,7 +326,7 @@ class TurnBudget:
         ``check`` then holds what it is over and that history."""
         before, now = check.history, self._convo.messages
         if len(before) == len(now):
-            changed = [(old, new) for old, new in zip(before, now) if old is not new]
+            changed = M.replaced(before, now)
             before, now = [old for old, _ in changed], [new for _, new in changed]
         check.excess -= self._tokens.estimate(before) - self._tokens.estimate(now)
         check.history = list(self._convo.messages)

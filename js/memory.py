@@ -18,6 +18,7 @@ from __future__ import annotations
 import contextlib
 import errno
 import hashlib
+import itertools
 import json
 import operator
 import os
@@ -166,6 +167,22 @@ def whole(messages: list[dict], start: int = 0) -> bool:
     rest = messages[start:]
     healed = balance_orphaned_tool_calls(rest)
     return len(healed) == len(rest) and all(a is b for a, b in zip(healed, rest))
+
+
+def known_whole(messages: list[dict]) -> int:
+    """How many messages at the front of a live history are still those of its
+    last save, which was `whole`: the same, or with another text."""
+    saved = messages.saved if isinstance(messages, _Snapshot) else None
+    if saved is None or len(saved) > len(messages):
+        return 0
+    same = all(old.get(key) == new.get(key) for old, new in replaced(saved, messages)
+               for key in ("role", "tool_call_id", "tool_calls"))
+    return len(saved) if same else 0
+
+
+def replaced(old: list[dict], new: list[dict]) -> list[tuple[dict, dict]]:
+    """The pairs of messages at one place that are not the same object."""
+    return list(itertools.compress(zip(old, new), map(operator.is_not, old, new)))
 
 
 def balance_orphaned_tool_calls(messages: list[dict], healthy: int = 0) -> list[dict]:
@@ -666,7 +683,7 @@ def persist_compaction(memory_file: Path, messages: list[dict], marker: str, sta
     with session_store.journal(memory_file) as stream:
         saved = _on_disk(memory_file, stream, messages)
         as_saved = messages
-        changed = [(old, new) for old, new in zip(saved, messages) if old is not new]
+        changed = replaced(saved, messages)
         if (changed and len(saved) <= len(messages) and all(_cleared(old, new) for old, new in changed)
                 and whole(messages, len(saved))):
             as_saved = messages.copy()
@@ -940,7 +957,7 @@ def compaction_mark(live: list[dict], keep_from: int, *, summary: str, forced: b
         payload["trigger"] = trigger
     marker = "compaction:" + json.dumps(payload, separators=(",", ":"))
     after = list(live)
-    rewrite_history(after, marker)
+    rewrite_history(after, marker, known_whole(live))
     return marker, after
 
 

@@ -47,7 +47,7 @@ import sys
 import threading
 import time
 from collections import OrderedDict
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -589,6 +589,17 @@ class _Chain:
 # another must not wait for this one's fsync.
 _chains_lock = threading.Lock()
 _chains: OrderedDict[str, _Chain] = OrderedDict()
+
+
+def know_ids(session_file: Path, stream: IO[bytes], offset: int, ids: Iterable[str], leaf: str | None) -> None:
+    """Take from a reader of the file open as ``stream`` what an append would
+    read it again for: its ``ids`` and that of its last path record, up to ``offset``."""
+    stream.seek(offset - 1)
+    if stream.read(1) != b"\n":
+        return
+    info = os.fstat(stream.fileno())
+    with _chains_lock:
+        _chains.setdefault(file_key(str(session_file)), _Chain(info.st_dev, info.st_ino, offset, set(ids), leaf))
 
 
 def _chain(key: str, stream: IO[bytes]) -> tuple[_Chain, int]:

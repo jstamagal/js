@@ -65,7 +65,7 @@ def with_reasoning_blocks(message: ai.messages.Message, blocks: list[dict[str, A
 # What an assistant record keeps only for the provider and model it came from:
 # the reasoning parts with their provider metadata, that provider and model
 # (`reasoning.reasoning_origin`), and where each part of the reply stood.
-SIGNED_REASONING_KEYS = ("reasoning_parts", "reasoning_from", "reasoning_blocks", "reasoning_layout", "part_metadata")
+SIGNED_REASONING_KEYS = frozenset({"reasoning_parts", "reasoning_from", "reasoning_blocks", "reasoning_layout", "part_metadata"})
 
 
 def _kept_metadata(part: Any) -> dict | None:
@@ -411,7 +411,7 @@ def drop_signed_reasoning(messages: list[dict], start: int = 0) -> int:
     changed = 0
     for index in range(max(0, start), len(messages)):
         msg = messages[index]
-        if isinstance(msg, dict) and any(key in msg for key in SIGNED_REASONING_KEYS):
+        if isinstance(msg, dict) and not SIGNED_REASONING_KEYS.isdisjoint(msg):
             messages[index] = {k: v for k, v in (msg | {"content": said(msg)}).items() if k not in SIGNED_REASONING_KEYS}
             changed += 1
     return changed
