@@ -208,6 +208,7 @@ def test_an_interrupted_run_resumes_where_it_stopped(bucket, monkeypatch, tmp_pa
              "--stats-json", "stats.json", "--stats-csv", "stats.csv"]
     assert cli.main(first) == 130
     assert [call["last"] for call in seen] == ["codebench case 02", "codebench case 03", "codebench case 04"]
+    ran = seen[0]["model"]
     interrupted = json.loads((tmp_path / "stats.json").read_text())["benchmarks"][-1]
     assert interrupted["error"] == "interrupted" and not interrupted["ok"]
     resume = _resume_command(capsys.readouterr().err)
@@ -215,6 +216,8 @@ def test_an_interrupted_run_resumes_where_it_stopped(bucket, monkeypatch, tmp_pa
     assert resume[resume.index("--session") + 1] == run
     assert resume[:2] == ["--bench", "codebench:02..05"]
     assert "--stats-json" in resume and "BENCH_FRESH_DIR=benchmark" in resume
+    # The run goes on where it was, whatever the settings say by then.
+    monkeypatch.setenv("JS_MODEL", "another-model")
 
     seen.clear()
     assert cli.main(resume) == 0
@@ -224,6 +227,7 @@ def test_an_interrupted_run_resumes_where_it_stopped(bucket, monkeypatch, tmp_pa
     assert continued["history"][:2] == ["codebench case 04", "half an answer"]
     assert len(continued["history"]) == 3 and continued["last"] == snippets.render("bench-resume")
     assert continued["cwd"] == Path(interrupted["directory"])
+    assert {call["model"] for call in seen} == {ran}
     assert fresh["last"] == "codebench case 05" and fresh["history"] == ["codebench case 05"]
     payload = json.loads((tmp_path / "stats.json").read_text())
     assert payload["session"] == run

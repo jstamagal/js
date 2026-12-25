@@ -78,7 +78,8 @@ error, a crash) or never reached prints, on stderr:
 *** Resume: js --bench 'benchmarks/mix1:01' -m cpa/claude-haiku-5-5 --session bench-2026-12-02-22-40
 ```
 
-It is the same command line with the run named. Running it:
+It is the same command line with the run named, and with the model and effort
+of a run of one agent that named none. Running it:
 
 - skips each benchmark whose last result is ok, reusing its row in the stats;
 - continues each one that has a chat but no ok result from that chat: its
