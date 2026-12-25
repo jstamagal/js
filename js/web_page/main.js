@@ -302,14 +302,17 @@ function shape() {
 // ---- talking to js
 const talk = new Talk(box, {
   now,
-  waiting: (c) => waiting.filter((w) => w.c === c && !chats.asked.has(w.id) && !w.done),
+  waiting: (c) => waiting.filter((w) => w.chat === c.id),
 });
 // the scenery rests while you scroll, but not while the talk follows its own end
 document.removeEventListener('scroll', stage.rest, true);
 document.addEventListener('scroll', () => {
   if (!talk.stick) stage.rest();
 }, true);
-let waiting = [], due = false, live = false;
+// what you said and the server has not repeated yet, before this page was loaded again too
+let waiting = JSON.parse(mine('waiting') || '[]').map((w) => ({ ...w, k: 'user', old: true })),
+  due = false,
+  live = false;
 const paint = () => {
   if (!due) {
     due = true;
@@ -342,6 +345,7 @@ const wire = new Wire((got) => {
     if (e.n >= S.last) live = true;
   }
   if (live) {
+    for (const w of waiting.toReversed()) if (w.old) giveBack(w);
     begin();
     if (!gather) gather = setTimeout(settle, Math.max(0, settled + 30 - performance.now()));
   }
@@ -424,6 +428,7 @@ async function watch() {
 }
 const load = (c) =>
   wire.call('session/load', { sessionId: c.id, cwd: c.cwd || listed(c.id)?.cwd || S.cwd, mcpServers: [] });
+const opened = async (c) => c.open || busy(c) || await (c.opening ??= load(c).finally(() => c.opening = null));
 function show(id) {
   const old = S.chat;
   if (old && old !== id) S.drafts[old] = say.value;
@@ -433,8 +438,9 @@ function show(id) {
   S.file = '';
   S.sheet = S.menu = '';
   S.rename = false;
-  if (old !== id && old !== null) say.value = S.drafts[id] || '';
-  else if (!say.value) say.value = S.drafts[id] || '';
+  if (here()?.cwd) mine('cwd', here().cwd);
+  if (old === null) say.value = [S.drafts[id], say.value].filter(Boolean).join('\n');
+  else if (old !== id) say.value = S.drafts[id] || '';
   grow();
   talk.show(chats.map.get(id));
   talk.later();
@@ -447,14 +453,14 @@ function show(id) {
 async function goTo(id) {
   const c = chats.get(id);
   show(id);
-  if (!c.of && !c.open && !c.loading && !busy(c) && chats.up) {
+  if (!c.of && chats.up) {
     try {
-      await load(c);
+      await opened(c);
     } catch {
       // nothing was said in it, and js keeps no empty chat
-      if (!listed(id) && !c.items.some((i) => i.k === 'user')) {
-        chats.map.delete(id);
-        if (S.chat === id) return fresh();
+      if (!listed(id) && !c.items.some((i) => i.k === 'user') && chats.map.delete(id) && S.chat === id) {
+        S.chat = null; // what stands in the box goes along
+        return fresh(mine('cwd') || S.cwd);
       }
     }
   }
@@ -481,51 +487,57 @@ async function fresh(cwd = S.cwd) {
   paint();
   if (!thin.matches) say.focus();
 }
-async function speak(text = say.value) {
-  const c = here();
-  text = text.trim();
+// words js did not take stand in the box again, before what was typed since
+function giveBack(w) {
+  waiting = waiting.filter((x) => x !== w);
+  const at = w.old || chats.map.has(w.chat) && here()?.id !== w.chat ? w.chat : null,
+    was = at ? S.drafts[at] : say.value;
+  const text = [w.text, was].filter(Boolean).join('\n');
+  if (at) S.drafts[at] = text;
+  else say.value = text;
+  S.pics = [...w.pics, ...S.pics];
+  grow();
+  talk.later();
+  paint();
+}
+async function speak(command) {
+  const c = here(), text = command || say.value.trim();
   if (!text && !S.pics.length || elsewhere(c)) return;
   if (!c) {
     S.eager = true; // js is still coming up
     return;
   }
-  if (!chats.up) {
-    await wire.start();
-    return;
+  if (!chats.up) return wire.start();
+  const w = { id: wire.id(), chat: c.id, k: 'user', text, pics: command ? [] : S.pics, how: 'unsent' };
+  if (!command) {
+    say.value = '';
+    S.pics = [];
+    S.past = null;
   }
-  if (!c.open) {
-    await goTo(c.id);
-    if (!c.open) return;
-  }
-  const prompt = [
-      ...(text ? [{ type: 'text', text }] : []),
-      ...S.pics.map((p) => ({ type: 'image', mimeType: p.type, data: p.data })),
-    ],
-    id = wire.id(),
-    pics = S.pics;
   if (S.chat !== c.id) show(c.id);
-  say.value = '';
-  S.pics = [];
-  S.drafts[c.id] = '';
-  S.past = null;
+  waiting.push(w);
   grow();
-  waiting.push({ c, id, k: 'user', text, pics: pics.map((p) => p.url), how: 'unsent', dirty: true });
   talk.toEnd();
   paint();
-  const steer = busy(c) ? { _meta: { js: { steer: true } } } : {};
-  const after = () => list().then(watch);
-  wire.waits.set(id, { ok: after, no: after });
-  wire.send({ id, method: 'session/prompt', params: { sessionId: c.id, prompt, ...steer } }).catch((e) => {
-    waiting = waiting.filter((w) => w.id !== id);
-    S.trouble = why(e);
-    if (!say.value) {
-      say.value = text;
-      S.pics = pics;
-    }
-    grow();
-    talk.later();
-    paint();
-  });
+  try {
+    await opened(c);
+    await wire.call('session/prompt', {
+      sessionId: c.id,
+      prompt: [
+        ...(text ? [{ type: 'text', text }] : []),
+        ...w.pics.map((url) => ({
+          type: 'image',
+          mimeType: url.slice(5, url.indexOf(';')),
+          data: url.slice(url.indexOf(',') + 1),
+        })),
+      ],
+    }, w.id);
+  } catch (e) {
+    if (e instanceof Error) S.trouble = why(e); // it did not get as far as js
+    if (waiting.includes(w)) giveBack(w);
+  }
+  await list();
+  watch();
 }
 const halt = () => {
   const c = here();
@@ -1377,7 +1389,7 @@ async function pin(files) {
         S.trouble = 'Three pictures at a time.';
         break;
       }
-      S.pics = [...S.pics, { type: url.slice(5, url.indexOf(';')), data: url.slice(url.indexOf(',') + 1), url }];
+      S.pics = [...S.pics, url];
     } catch {
       S.trouble = 'That is no picture this browser can read.';
     }
@@ -1387,7 +1399,7 @@ async function pin(files) {
 const drawPins = () =>
   fill(
     pinned,
-    S.pics.map((p) => p.data.length + p.data.slice(-20)).join(),
+    S.pics.map((p) => p.length + p.slice(-20)).join(),
     () =>
       S.pics.map((p) =>
         el('button', {
@@ -1397,7 +1409,7 @@ const drawPins = () =>
             S.pics = S.pics.filter((x) => x !== p);
             paint();
           },
-        }, el('img', { src: p.url, alt: 'picture to send' }))
+        }, el('img', { src: p, alt: 'picture to send' }))
       ),
   );
 say.addEventListener('paste', (e) => {
@@ -1415,6 +1427,7 @@ root.addEventListener('drop', (e) => {
 addEventListener('pagehide', () => {
   if (S.chat) S.drafts[rootOf(chats.map.get(S.chat))?.id || S.chat] = say.value;
   mine('drafts', JSON.stringify(S.drafts));
+  mine('waiting', JSON.stringify(waiting.map(({ id, chat, text, pics }) => ({ id, chat, text, pics }))));
 });
 
 // once a second while something runs, once a minute for the clock, and not at all when nobody looks

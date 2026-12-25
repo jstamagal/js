@@ -112,8 +112,7 @@ export class Wire {
   id() {
     return `${tab}-${++this.n}`;
   }
-  call(method, params) {
-    const id = this.id();
+  call(method, params, id = this.id()) {
     return new Promise((ok, no) => {
       this.waits.set(id, { ok, no });
       this.send({ id, method, params }).catch((e) => {
