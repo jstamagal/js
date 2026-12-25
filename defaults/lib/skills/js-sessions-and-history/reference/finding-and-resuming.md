@@ -119,10 +119,10 @@ saved. Resume unavailable.`
 | usage totals | continue from the newest `usage` record |
 | cut-off last turn | queues the `turn-cut-off` reminder on the next message |
 
-## `js sessions --json`
+## `--list-sessions --json`
 
 ```bash
-js sessions --json | jq -r '.[] | select(.folder=="-home-me-js") | "\(.mtime|strflocaltime("%F %R")) \(.agent) \(.mode) \(.user_turns) \(.name)"' | head
+js --list-sessions --json | jq -r '.[] | select(.folder=="-home-me-js") | "\(.mtime|strflocaltime("%F %R")) \(.agent) \(.mode) \(.user_turns) \(.name)"' | head
 ```
 
 - With words (`js sessions week agent:reviewer --json`) only the chats the
@@ -210,7 +210,7 @@ REPL re-execs js on it (`Switching to session NAME in DIR`).
 
 | command | effect |
 |---|---|
-| `/sessions [WORD...]` | the list, `show NAME`, `rename NAME TITLE`; `search [WORD...]` is the picker (refused while a turn runs) |
+| `/session [query]` | the picker (refused while a turn runs) |
 | `/name [title]` | append a `title` record; bare prints it |
 | `/new` | leave this chat whole, claim a new chat of the same kind, re-exec into it |
 | `/compact [-m model] [focus]` | compact now (see `compaction-and-context.md`) |

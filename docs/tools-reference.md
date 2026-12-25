@@ -371,7 +371,7 @@ Base URL and key come from the saved `cpa` login (CLIProxyAPI); the model is
 Without that login or that model it returns one ERROR line
 saying so, and is left off the agent's tools; otherwise it sends the request
 and a wrong endpoint answers with its own error. The endpoint is checked once,
-by `js auth login`: a `cpa` login whose `GET /` does not answer
+by `js --login`: a `cpa` login whose `GET /` does not answer
 `"CLI Proxy API Server"` is saved with a warning that grok_search and other
 cpa-only features will not work through it.
 

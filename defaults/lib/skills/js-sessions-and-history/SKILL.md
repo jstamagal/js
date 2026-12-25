@@ -44,7 +44,7 @@ var/sessions/<project-slug>/<chat>/
   exit 2). Its old chats stay in
   `<home>/sessions/<slug>/<chat>/` (index `<home>/cache/sessions.sqlite`), while
   chats made since go to `var/sessions/`. **Search both roots**;
-  `js sessions` and `--session` see only `var/sessions/`.
+  `--list-sessions` and `--session` see only `var/sessions/`.
 
 ## Recipe: what the user said and what the agent did in session X
 
@@ -67,7 +67,7 @@ var/sessions/<project-slug>/<chat>/
      rg -l -i --glob session.txt 'words they used' "${roots[@]}"
    fi
    js sessions words they used                 # best match first; agent:NAME dir:PATH today '>10' narrow it
-   js sessions --json | jq -r '.[] | "\(.mtime|strflocaltime("%F %R")) \(.agent) \(.mode) \(.user_turns) \(.name)"' | head
+   js --list-sessions --json | jq -r '.[] | "\(.mtime|strflocaltime("%F %R")) \(.agent) \(.mode) \(.user_turns) \(.name)"' | head
    for db in "$H/var/cache/sessions.sqlite" "$H/cache/sessions.sqlite"; do [ -f "$db" ] &&
      sqlite3 -readonly "$db" "SELECT s.path FROM docs JOIN sessions s ON s.id=docs.rowid
        WHERE docs MATCH '\"exact phrase\"' ORDER BY bm25(docs) LIMIT 10;"; done   # the picker's FTS index
@@ -119,7 +119,7 @@ lines: `reference/record-format.md`.
   named chat. A generated-looking name that misses is an error.
 - `js sessions [WORD...]` lists chats, `js sessions show NAME` prints one and its files,
   `js sessions rename NAME TITLE` titles it.
-- `js sessions search [WORD...]`, bare `js --session`, or `/sessions search` in the REPL opens the picker:
+- `js sessions search [WORD...]`, bare `js --session`, or `/session [query]` in the REPL opens the picker:
   search, browse messages, branch, resume.
 - `js --last` / `-lp "…"`: the default agent's most recently used session, whichever
   agent it is with now; with `--agent NAME`, the last one that is NAME's now. The
@@ -243,7 +243,7 @@ automatically when opened. Details: `reference/disk-layout.md`.
 | `js/session_index.py` | `var/cache/sessions.sqlite` (summaries, message rows, FTS5); `catch_up` |
 | `js/session_picker.py`, `rust/sessions/` | the picker: js runs the `js-sessions` binary; it also serves `js sessions` (`js/sessions_cli.py`) |
 | `js/resume_view.py`, `js/message_times.py` | redraw on resume; message timestamps |
-| `js/repl_session_commands.py`, `js/repl_workspace_commands.py` | `/sessions /name /new /compact /stats /copy /view /quit`, `/cd /jail` |
+| `js/repl_session_commands.py`, `js/repl_workspace_commands.py` | `/session /name /new /compact /stats /copy /view /quit`, `/cd /jail` |
 | `js/run_assembly.py` | what a resume restores (model, effort, prompt, chat mode) |
 | `js/prompt_run.py`, `js/repl.py`, `js/cli.py`, `js/config.py`, `js/command_line.py` | `-p` run and Continue line; REPL resume; picker launch; `locate_session_file`; flags |
 | `js/compaction.py`, `compaction_summary.py`, `compaction_settings.py`, `compaction_attempt.py`, `microcompact.py` | compaction |

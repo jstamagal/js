@@ -90,7 +90,7 @@ def main(argv: list[str]) -> int:
         return 1
 
 
-def _catalog() -> str:
+def catalog() -> str:
     """Every chat as one JSON array, newest file first (`js-sessions list`,
     whose README names the fields)."""
     session_index.catch_up()
@@ -100,7 +100,7 @@ def _catalog() -> str:
 def _picked(query: str) -> tuple[list[dict], Counter[str]]:
     """The rows of the chats a picker lists, in its order, and how many of
     each hidden kind it leaves out. A ``query`` looks at every chat."""
-    rows = {row["path"]: row for row in json.loads(_catalog())}
+    rows = {row["path"]: row for row in json.loads(catalog())}
     args = ["query", *session_picker.query_args(Path.cwd(), query)]
     every = session_binary.run_json([*args, "--all"])
     shown = every if query else session_binary.run_json(args)
@@ -110,7 +110,7 @@ def _picked(query: str) -> tuple[list[dict], Counter[str]]:
 
 def _list(query: str, *, as_json: bool) -> int:
     if as_json:
-        sys.stdout.write(_catalog() if not query else json.dumps(_picked(query)[0]) + "\n")
+        sys.stdout.write(catalog() if not query else json.dumps(_picked(query)[0]) + "\n")
         return 0
     rows, left_out = _picked(query)
     code = _print_table(rows, query)
@@ -153,7 +153,7 @@ def _file(name: str) -> Path:
 
 def _show(name: str, *, as_json: bool) -> int:
     path = _file(name).resolve()
-    row = next((row for row in json.loads(_catalog()) if Path(row["path"]) == path), None)
+    row = next((row for row in json.loads(catalog()) if Path(row["path"]) == path), None)
     if row is None:
         msgs.warn(msgs.SESSIONS_NONE_MATCH, query=name)
         return 1

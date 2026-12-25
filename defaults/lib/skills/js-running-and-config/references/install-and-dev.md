@@ -44,7 +44,7 @@ environment.
 | `python -m js` | Same entry as `js` (`js.entry:main`). |
 | `just sync` | Rebuild the env from `uv.lock` (+ test extra, Chromium, binaries). The fix for a broken env. Does not touch the launcher, keys or rc files. |
 | `just shell` | bash with the project env active. |
-| `just commit` | `js commit` with **no arguments** (just reads extra words as recipe names). |
+| `just commit` | `js --commit` with **no arguments** (just reads extra words as recipe names). |
 
 Package changes go through uv (`uv add`, `just lock`, `just upgrade`);
 `uv.lock` is the truth. A `pip install` into `.venv` survives

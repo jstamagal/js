@@ -124,8 +124,9 @@ class StdioTransport:
 
     async def close(self) -> None:
         """Stop the server: its stdin closes and it has ``close_timeout``
-        seconds to exit, then SIGTERM and ``terminate_timeout`` more. Then
-        what is left of it, helpers it started included, is killed."""
+        seconds to exit, then SIGTERM and ``terminate_timeout`` more. Then, or
+        at once when this is cancelled, what is left of it, helpers it started
+        included, is killed."""
         async with self._process_lock:
             self._closed = True
             process = self.process
@@ -134,16 +135,18 @@ class StdioTransport:
             # Not wait_closed(): it waits for buffered writes to drain, and can
             # hang forever when the child does not read stdin.
             process.stdin.close()
-            # A server that closed its stdout is not waited for: it cannot answer.
-            if not await self._exits(process, 0 if process.stdout.at_eof() else self._close_timeout):
-                with contextlib.suppress(ProcessLookupError):
-                    process.terminate()
-                await self._exits(process, self._terminate_timeout)
-            _signal_tree(process._transport.get_extra_info("subprocess"), self._mark)
-            # A helper that left the session can still hold the pipes.
-            process._transport.close()
-            await process.wait()
-            self._stderr_task.cancel()
+            try:
+                # A server that closed its stdout is not waited for: it cannot answer.
+                if not await self._exits(process, 0 if process.stdout.at_eof() else self._close_timeout):
+                    with contextlib.suppress(ProcessLookupError):
+                        process.terminate()
+                    await self._exits(process, self._terminate_timeout)
+            finally:
+                _signal_tree(process._transport.get_extra_info("subprocess"), self._mark)
+                # A helper that left the session can still hold the pipes.
+                process._transport.close()
+                await process.wait()
+                self._stderr_task.cancel()
 
     async def _drain(self, stderr: asyncio.StreamReader) -> None:
         with contextlib.suppress(OSError):

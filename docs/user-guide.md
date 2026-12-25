@@ -52,9 +52,8 @@ an option takes.
 | `-a`, `--verify` | agents: stock, the home's, the project's |
 | `-m` | `provider/model`, from the logins' cached model lists |
 | `-s`, `--compact` | this project's chats |
-| `js help` | the commands |
-| `js auth login` | saved logins and every provider js knows |
-| `js auth logout`, `js auth models` | saved logins |
+| `--login`, `js auth login` | saved logins and every provider js knows |
+| `--logout`, `--models-edit`, `js auth logout`, `js auth models` | saved logins |
 | `--preset`, `--extra`, `-r` | presets, `KEY=` of every setting, effort words |
 | `-f` and any option that takes a file, `-C` and any that takes a directory | files, directories |
 
@@ -75,10 +74,10 @@ option completes after the next install:
 ## Basic Configuration
 Once you have a login, a short name is enough: `js -m opus`, `js -m sol`,
 `js -m "glm flash"`. It runs the newest model of that name your logins have;
-`js models names` shows what each means now
+`js --list-models names` shows what each means now
 ([Short Names](models-and-providers.md#short-names)).
 
-js ships no model. Set the role `default` on `js auth login`'s Roles tab, with as
+js ships no model. Set the role `default` on `js --login`'s Roles tab, with as
 many fallbacks as you like; `JS_MODEL`, `MODEL` in `~/.js/settings.json` or
 `--model` for one run name another role, a short name or a plain `provider/model`
 ([Model Roles](models-and-providers.md#model-roles)).
@@ -150,10 +149,10 @@ js --agent slim -p "inspect the runtime and report risks"
 
 ## Agent Client Protocol
 
-`js acp` speaks ACP v1 over stdin and stdout. T3 Code launches it on the
+`js --acp` speaks ACP v1 over stdin and stdout. T3 Code launches it on the
 machine hosting the selected environment. In **Settings → Providers → Add
 provider → Show more → Local ACP command**, enter the path from
-`command -v js` as the executable, `acp` as an argument, and `js` as the
+`command -v js` as the executable, `--acp` as an argument, and `js` as the
 display name. Open a thread in the project and select the js provider. The
 model picker has the model a new chat would run on, marked `(default)`, and
 every `provider/model` of the profile's saved model list; beside it are the
@@ -164,7 +163,7 @@ chat, with its own prompt and tools, and with the model and effort its
 `agent.yaml` names unless you chose others there.
 
 Each argument gets its own row. For example, to use the stock `slim` agent,
-enter `acp`, `--agent` and `slim` in three rows. Add `--model` and your
+enter `--acp`, `--agent` and `slim` in three rows. Add `--model` and your
 `provider/model` as two more rows to pin the model for that provider instance.
 Use an absolute path for a custom `--home`. Provider logins, API keys and project settings come from the
 same sources as a terminal run.
@@ -204,7 +203,7 @@ In Zed, add js to `settings.json` and pick it in the agent panel's `+` menu:
 ```json
 {
   "agent_servers": {
-    "js": {"type": "custom", "command": "js", "args": ["acp"], "env": {}}
+    "js": {"type": "custom", "command": "js", "args": ["--acp"], "env": {}}
   }
 }
 ```
@@ -226,27 +225,26 @@ current terminal session.
 Provider login:
 
 ```bash
-js auth login                 # providers, keys, model roles and settings on one screen
-js auth login deepseek        # the DeepSeek form; offers DEEPSEEK_API_KEY if set
-js auth login openrouter      # offers OPENROUTER_API_KEY if set
-js auth login ollama          # local Ollama defaults
-js auth login llama.cpp       # local llama.cpp defaults
-js auth login mimo            # Xiaomi MiMo API
-js auth login mimo-token-plan # Xiaomi MiMo Token Plan
+js --login                 # providers, keys, model roles and settings on one screen
+js --login deepseek        # the DeepSeek form; offers DEEPSEEK_API_KEY if set
+js --login openrouter      # offers OPENROUTER_API_KEY if set
+js --login ollama          # local Ollama defaults
+js --login llama.cpp       # local llama.cpp defaults
+js --login mimo            # Xiaomi MiMo API
+js --login mimo-token-plan # Xiaomi MiMo Token Plan
 js auth login deepseek --api-key-env DEEPSEEK_API_KEY --test   # no screen
 js auth login --provider ollama --base-url http://127.0.0.1:11434/v1 --all-models
 js auth login mybox --api openai-completions \
   --base-url http://box:8080/v1 --api-key-env BOX_KEY --non-interactive
-js auth list                  # saved logins
-js auth logout deepseek       # remove saved login and cached models
+js auth list               # saved logins
+js --logout deepseek       # remove saved login and cached models
 ```
 
 `js auth login` with flags logs in with no screen, the way an agent does;
-`js auth login --help` lists every flag. In the REPL, `/auth login` is the same
-command. `js providers` lists every provider js knows, and which have a login or
-a key in the environment.
+`js auth login --help` lists every flag. `js --login`, `js --logout` and
+`js --models-edit` are `js auth login`, `logout` and `models` under short names.
 
-In `js auth login`, open a saved provider and press `p` to set inference
+In `js --login`, open a saved provider and press `p` to set inference
 parameters for the server. For one model, press `m` to open Models, select
 that model and press `p`. Empty values use the server's parameters.
 
@@ -273,7 +271,7 @@ REPL commands:
 /agent prompt                  print the system prompt
 /tools                         the model's tools now; /tools rules: each tool's state and the rule behind it
 /tools session *:ban, shell    this chat's tools: agent.yaml entries applied in order, a later one winning
-/sessions [word...]            list the saved chats; /sessions search opens the picker, rename NAME TITLE names one
+/session [query]               open the session picker
 /skill                         open the skill picker: switch each skill on or off (SKILLS_DISABLED)
 /stats                         this run's summary box, the chat's tokens and cost by model, the messages in context
 /compact auto on|off           turn auto-compaction on or off
@@ -287,26 +285,12 @@ quit
 ```
 
 The `/model` picker lists your saved logins, not every possible SDK provider.
-`js auth logout <provider>` removes that provider and its cached models from the
+`js --logout <provider>` removes that provider and its cached models from the
 picker.
 
-`/NAME ...` in the REPL and `js NAME ...` in a shell are the same command:
-the same words, the same `--help`, the same work. `/auth login`, `/expand FILE`
-and `/schedule` run in the REPL as they do in a shell, beside the chat: `/jobs`
-lists one that still runs and `/cancel ID` stops it. `/new` and `/quit` stop
-them too, and name what they stopped. Closing the window or killing js stops
-them as well. The words are read as a shell reads them,
-so text with an `'` in it goes in double quotes. `/bench`, `/commit` and
-`/expand` run on what the chat you type them in has now: its model, endpoint,
-key, effort, `/set` settings and jail. A `commit` role goes before the chat's
-model for `/commit`, and what the line itself names goes before both. A
-key that the chat has for one address stays there when the line names another,
-as with `/set BASE_URL`. `/models` and `/agents` answer for that chat too. A command that needs an
-open chat says so in a shell, and `/completions` says why it is for a shell.
-Every command is a row in one table, `COMMANDS` in `js/commands.py`; `js
---help`, `/help` and both Tab completions read it, so a new row there is a new
-command everywhere. The leading `/` is required at the input line and optional
-in files of commands.
+Every command is a row in one table, `COMMANDS` in `js/repl_commands.py`; `/help`
+and Tab completion read it, so a new row there is a new command everywhere. The
+leading `/` is required at the input line and optional in files of commands.
 
 `/load <file>` runs each line of the file through that table, in order, so a
 file may hold any command (`model`, `alias`, `on`, `set`, ...).
@@ -398,7 +382,7 @@ handler queues during a turn reaches the model with the next user message.
 `exec` commands are the operator's, not the model's: under `-C` they run on
 the host, outside the jail, with js's own environment.
 
-`-p`, a pipe and `js commit` run the `on` lines of the jsrc files (and the
+`-p`, a pipe and `--commit` run the `on` lines of the jsrc files (and the
 files they `load`) too, on the same events in the same order: `session_start`,
 `input`, the turn's events, `pre_compact`/`post_compact`, `session_end`. They
 replay nothing else of the jsrc, so only a handler whose command stands alone
@@ -866,7 +850,7 @@ The terminal must send bracketed paste, which every common terminal does.
 
 ### The agents view
 
-**Ctrl-W `a`** (or `/jobs open`) brings up a pane above the status bar with
+`/agents` (or **Ctrl-W `a`**) brings up a pane above the status bar with
 every subagent the main agent's tasks started, at every depth, live:
 
 ```
@@ -901,9 +885,9 @@ folds it: an opened row lists its task, tools, latest text (drawn as
 Markdown, a few rows), session and window, one a line, each after its
 label; `window: N` shows only while that window is open. `o` shows its
 window, or says it is closed and `/window reopen HANDLE` opens it again,
-`m` puts `/jobs send HANDLE ` on the input line, `p` pauses it and everything beneath it at their next tool call (they give up
+`m` puts `/agents send HANDLE ` on the input line, `p` pauses it and everything beneath it at their next tool call (they give up
 their slots while held) and again resumes them, `x` twice stops it and
-everything beneath it, `n` puts `/jobs new ` on the input line, Esc goes
+everything beneath it, `n` puts `/agents new ` on the input line, Esc goes
 back to the input line with the pane still up and updating, `q` closes it,
 `?` lists the keys. Ctrl-W `a` moves between the pane and the input line.
 
@@ -911,15 +895,14 @@ Every key is a command too, by the handle the pane shows:
 
 | Command | |
 |---|---|
-| `/jobs` | The running jobs, then the tree as the main agent's `task` list gives it |
-| `/jobs stop HANDLE` | Stop a task (`t1`) or a subagent (`t2.1`) and everything beneath it; says what stopped |
-| `/jobs pause HANDLE`, `/jobs resume HANDLE` | Hold it and everything beneath it at the next tool call, or let them go on |
-| `/jobs send HANDLE TEXT` | A message to it, read at its next tool call; a finished one answers it in a new turn; `t1` reaches every running subagent of the task |
-| `/jobs open HANDLE` | Show its window |
-| `/jobs restart [HANDLE]` | Run an interrupted subagent again; with no handle, all of them |
-| `/jobs new AGENT TASK` | Start a background task as the main agent's; its result reaches the main agent |
+| `/agents list` | Print the tree as the main agent's `task` list gives it |
+| `/agents stop HANDLE` | Stop a task (`t1`) or a subagent (`t2.1`) and everything beneath it; says what stopped |
+| `/agents pause HANDLE`, `/agents resume HANDLE` | Hold it and everything beneath it at the next tool call, or let them go on |
+| `/agents send HANDLE TEXT` | A message to it, read at its next tool call; a finished one answers it in a new turn; `t1` reaches every running subagent of the task |
+| `/agents open HANDLE` | Show its window |
+| `/agents new AGENT TASK` | Start a background task as the main agent's; its result reaches the main agent |
 
-The view, `/jobs` and the main agent's `task` list read the same
+The view, `/jobs`' count and the main agent's `task` list read the same
 live jobs, so what you see and what the agent is told agree.
 
 ### Prompt history and keys
@@ -1012,8 +995,8 @@ it: the turn and every running subagent are cancelled, the chat is saved so
 it resumes, one line names the cap (`*** --cap 20s ran out after 20s: the run
 stopped.`), and js exits 124, the code of `timeout(1)`; the REPL closes. The
 model is told nothing about the cap. `--cap` is refused with `--loop`,
-`--compact` and `--verify`, and `js bench`, `js commit` and `js acp` do not
-take it. A `/sessions search` switch carries what is left of the cap into the js it starts.
+`--bench`, `--commit`, `--compact`, `--verify` and `--acp`. A `/session`
+switch carries what is left of the cap into the js it starts.
 
 `--json` writes one final JSON object with the answer, session, provider, model,
 effort and usage. `--json-stream` writes JSON Lines as the run proceeds, with
@@ -1021,16 +1004,15 @@ effort and usage. `--json-stream` writes JSON Lines as the run proceeds, with
 `end` events. The final event contains the same result as `--json`. Other output
 goes to stderr. The flags are mutually exclusive. See [Headless JSON](headless-json.md).
 
-`js models` and `js agents` print text, or JSON with `--json`.
-`js models deepseek flash` keeps the `provider/model` lines that
+`--list-models` and `--list-agents` print text, or JSON with `--json`.
+`js --list-models deepseek flash` keeps the `provider/model` lines that
 contain every word, case-insensitive, like `grep -i deepseek | grep -i flash`;
 `^cpa` matches the line's start and `*`, `?` glob. A quoted `'<1.00'`,
 `'<=0.5'`, `'>5'` or `'>=5'` keeps the models whose blended price, (3 x input +
 output) / 4 dollars per million tokens at the lowest tier, is in range; an
 unpriced model drops out. A provider that cannot be
 listed is skipped, and no match prints one line saying so and exits 1.
-`js sessions`, `js providers` and `js auth list` print text or, with `--json`,
-JSON.
+`--list-sessions`, `--list-providers` and `--list-logins` require `--json`.
 `--verify --json` reports configuration errors as JSON. A command without the
 requested JSON form exits 2 and names the command.
 
@@ -1088,15 +1070,15 @@ The Continue command carries the effective route, effort, samplers, home and
 prompt/tool options; endpoint keys are omitted. Resuming a chat session keeps
 chat mode without needing to repeat `--chat`.
 
-`js bench` takes selectors: comma-separated `AGENT[:PICK]` items, one or more
-words of them. Everything runs one after another, in the order given:
+`--bench` takes a selector: comma-separated `AGENT[:PICK]` items, and the flag
+may be repeated. Everything runs one after another, in the order given:
 
 ```bash
-js bench codebench3                            # every benchmark of one agent
-js bench codebench:03..06                      # its benchmarks 03 to 06
-js bench "benchmarks/web*"                     # every agent of the bucket whose name starts web
-js bench "benchmarks/*:01"                     # the first benchmark of every agent in the bucket
-js bench "benchmarks/mix1:02..06,benchmarks/mix2:03..07" codebench3
+js --bench codebench3                          # every benchmark of one agent
+js --bench codebench:03..06                    # its benchmarks 03 to 06
+js --bench "benchmarks/web*"                   # every agent of the bucket whose name starts web
+js --bench "benchmarks/*:01"                   # the first benchmark of every agent in the bucket
+js --bench "benchmarks/mix1:02..06,benchmarks/mix2:03..07" --bench codebench3
 ```
 
 A glob skips the agents it matches that have no benchmark files. A pick is
@@ -1109,9 +1091,9 @@ as a chat of its own inside the run's directory, `bench-YYYY-MM-DD-HH-MM[-N]`
 in the start directory's project, named `<agent>-<file stem>` (`/` in the agent
 written `__`), with its `session.jsonl` and `session.txt`; an
 agent's setup exchange is one more such chat, the `setup` row of the JSON.
-`js sessions mode:bench` lists them, and `--session bench-.../NAME` selects one for a
+`--list-sessions` lists them, and `--session bench-.../NAME` selects one for a
 follow-up. A run that stops early (Ctrl-C, a crash, a provider error) prints
-`Resume: js bench ... --session bench-...`; running it skips the benchmarks
+`Resume: js --bench ... --session bench-...`; running it skips the benchmarks
 that finished, continues the interrupted one from its chat and runs the rest.
 A continued benchmark's row says `resumed: true`, and its line says
 `(resumed)`. `--no-save` runs setup and cases in memory and still writes
@@ -1119,7 +1101,7 @@ requested stats. Its JSON keeps its existing metrics and adds `tools`, in call
 order, with repeats (unknown tool names have a `?` prefix), `agent`,
 `resumed`, and `session`, the chat name or null with `--no-save`; the object's
 own `session` names the run. Relative stats paths resolve from the run
-directory. `js bench SELECTOR --json` prints that object alone; `--json-stream`
+directory. `--bench SELECTOR --json` prints that object alone; `--json-stream`
 streams events and ends with it.
 
 `--debug` shows everything, as `/debug` does in the REPL: every tool call whole,
@@ -1171,7 +1153,7 @@ what each directive produced ([prompt expansion](inline-directives.md)).
 ## Working Directory And Config Scoping
 
 These flags bind where `js` runs and which config files it reads. They apply to
-every mode (`-p`, REPL, `js commit`, ...):
+every mode (`-p`, REPL, `--commit`, ...):
 
 ```bash
 js -C /path/to/repo -p "summarize this repo"
@@ -1538,9 +1520,9 @@ js generate --stt -m mistral/voxtral-mini-latest --audio-file line.mp3 --diarize
 ```bash
 js init                  # this directory becomes a js project
 js init --full           # the same, plus README.md, LICENSE and .gitignore
-js agents new NAME       # a new agent in the home
-js agents new -t shell,kernel,patch:lazy -m MODEL -r high -p "prompt" NAME
-js agents new -j '{"agent": "NAME", "tools": ["shell", "fetch:lazy"], "prompt": "..."}'
+js init agent NAME       # a new agent in the home
+js init agent -t shell,kernel,patch:lazy -m MODEL -r high -p "prompt" NAME
+js init agent -j '{"agent": "NAME", "tools": ["shell", "fetch:lazy"], "prompt": "..."}'
 ```
 
 In the js home, in the directory that holds it as `.js` (`~` for `~/.js`), or
@@ -1583,7 +1565,7 @@ that is unset), and a `.gitignore` for secrets (`.env`, `.env.*` but not
 `.env.example`), `.js/jsrc.local`, `.js/settings.local.json`, editor and OS files, Python and Node caches,
 build output and logs.
 
-`js agents new NAME` makes `etc/agents/NAME/` in the home (`--home` and `JS_HOME`
+`js init agent NAME`, or `js agents new NAME`, makes `etc/agents/NAME/` in the home (`--home` and `JS_HOME`
 apply) with the scaffold `agent.yaml` and an empty `01-prompt.md`, so `js -a NAME`
 right away runs with the scaffold's tools and no prompt. Flags set agent.yaml
 keys over the scaffold's: `-t` the tools, replacing the scaffold's list, in
@@ -1617,23 +1599,22 @@ The built-in commit workflow is a shortcut for the prompt-directory commit
 agent:
 
 ```bash
-js commit
-js commit /path/to/repo
-js commit -p "almost all housekeeping tasks"
-git diff --stat | js commit . -p -
+js --commit
+js --commit /path/to/repo
+js --commit -p "almost all housekeeping tasks"
+git diff --stat | js --commit . -p -
 ```
 
 Semantics:
 
-- `js commit` targets the current directory.
-- `js commit <dir>` targets that directory.
+- `js --commit` targets the current directory.
+- `js --commit <dir>` targets that directory.
 - `-p "text"` adds operator context.
 - `-p -` reads operator context from stdin.
 - It always uses the built-in `util/commit` agent; there is no `--agent`.
 - `-m`, `--session`, `--no-save`, `--debug-file`, `--reasoning`, and
   `--max-out` still work.
-- It runs on the `commit` role. `/commit` in the REPL runs on the chat's model
-  when neither `commit` nor `smol`, the role it falls back to, is set.
+- It runs on the `commit` role.
 
 The commit agent prompt tells the model to inspect the target repo, group
 changes into logical commits, avoid junk, write missing README/CHANGELOG only
@@ -1755,14 +1736,14 @@ agents under a `subagents/` directory (stock `defaults/etc/agents/subagents/`, o
 description lists them. `media/` holds the prompt writers only `js
 generate` and the `generate` tool run, and `util/` the agents js commands run
 by name (`util/commit`, `util/cleanup`, `util/swarm-watcher`). Every other
-agent is yours to run with `-a`, `/agent` or `js bench`; no agent is a tool.
+agent is yours to run with `-a`, `/agent` or `--bench`; no agent is a tool.
 
-`js agents` is the agent catalog: every agent across those layers, grouped
+`js --list-agents` is the agent catalog: every agent across those layers, grouped
 by namespace, with its kind, its layer, what it is for and whether it works.
 Under an agent that does not work, each `!` line is a reason: an empty
 directory, no prompt (naming the `.md` files js does not read), a symlink to
 nothing, files that do not load, a pinned model that is not logged in or that
-its provider does not list (from the cached lists `js models` shows), a
+its provider does not list (from the cached lists `js --list-models` shows), a
 or a `tools:` entry that selects nothing. A `?` line is what could not be checked. A kind
 in parentheses comes from the agent's benchmark files, not its agent.yaml.
 `--json` gives the same as `{"agents": [...]}`, each with `name`, `namespace`,
@@ -1771,10 +1752,10 @@ in parentheses comes from the agent's benchmark files, not its agent.yaml.
 the same problems as errors.
 
 ```bash
-js agents subagent,healthy   # what to delegate to
-js agents unhealthy          # what is broken, and why
-js agents benchmarks/        # one namespace and those below it
-js agents 'troop-*' --json
+js --list-agents subagent,healthy   # what to delegate to
+js --list-agents unhealthy          # what is broken, and why
+js --list-agents benchmarks/        # one namespace and those below it
+js --list-agents 'troop-*' --json
 js agents show NAME          # one agent: its files, model, tools and problems
 ```
 
@@ -1806,7 +1787,7 @@ and a bare `NAME` is `NAME:eager`. Names can be globs (`"*:ban"`,
 `terminal_*:lazy`) and `tag:NAME` pulls in a tag from `~/.js/tools.yaml`. A tool no
 entry matches is not available; no entries means the model gets no tools.
 `/tools rules` shows the resolved table. The same entries are what
-`js --tools LIST` (replacing the agent's list for one run), `js agents new -t`
+`js --tools LIST` (replacing the agent's list for one run), `js init agent -t`
 and `/tools session` take.
 
 The tools of the `MCP_SERVERS` servers are the other way round: every agent
@@ -1875,7 +1856,7 @@ directory, as an absolute path with `/` and `_` replaced by `-`. Use
 `--session NAME` to continue a saved session from any directory, and `/name
 <text>` to title one. `js sessions` lists your chats and says how many empty,
 very short, subagent and script ones it left out; `js sessions WORD...` looks
-at every chat. A bare `js --session`, or `js sessions search`, opens
+at every chat. A bare `js --session`, `js sessions search`, or `/session` in the REPL, opens
 the session picker: every session, the one last written to first, with search. See [configuration-and-sessions.md](configuration-and-sessions.md).
 
 The memory layer is append-only JSONL plus control marks:
