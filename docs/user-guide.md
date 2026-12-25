@@ -361,9 +361,9 @@ that fails is reported and the next one runs. One that changes the chat itself
 (`compact`, `new`) waits until the turn the event came from has ended, and what
 is said after it waits for that.
 
-A handler that used `/say` does not run again until a turn after that has ended
-without an error, so one that says something about an error cannot go round for
-ever: the second time the error shows.
+A handler that used `/say` does not run again until a turn has ended without an
+error and nothing a handler said still waits, so one that says something about an
+error cannot go round for ever: the second time the error shows.
 
 `/echo TEXT` prints a line the model never sees. `/xecho` is `/echo` with ircII's
 flags: `-b` puts js's banner before the text, `-w WINDOW` prints in that window
@@ -445,7 +445,9 @@ tool calls and a kernel cell's `tools.<name>(...)` calls go through the same
 seconds (30, 0 for no limit; it is killed with all it runs), prints one `exec:`
 line and queues nothing. A handler's command holds up the event that ran it
 until the shell exits, and typing goes on meanwhile. Ctrl-C ends the command with
-the turn; for one that runs because the turn was stopped, press it again. What it starts in the background (`cmd &`) keeps
+the turn; for one that runs because the turn was stopped, press it again. A
+handler of `session_start` or `error` loses its command alone: your waiting line
+goes out, and js's own error line shows. What it starts in the background (`cmd &`) keeps
 running, and its output is read for a moment after the shell exits and then
 dropped. `EXEC_OUTPUT_MAX` caps what is kept of each stream. What a
 handler queues during a turn reaches the model with the next user message.

@@ -88,14 +88,14 @@ first and only then raises.
   (telemetry `event_handler_error`) and never aborts the turn. An event
   emitted by a handler reaches the observers but runs no handler, so a hook
   cannot loop. One that used `/say` starts a turn, so `EventHooks.spend` sets it
-  aside until a turn that came after its message ends with `stop`.
+  aside until a turn ends with `stop` while no handler's message waits (`says_wait`).
 - `emit` keeps its thread until a handler's `exec` has ended, `emit_waiting` leaves the
   loop free. On the REPL's loop only `emit_waiting` is used, or typing would freeze. Code
   that cannot await has `TurnEvents.emit_started` (the caller gets what to await: the
   `stream` event, whose wait `model_client` keeps out of the provider's time limit) and
   `emit_beside` (nothing waits but `turn_end`: the MCP events).
-- `EventHooks.stop` ends the commands that run: a second Ctrl-C, and a quit while a turn is
-  being cancelled.
+- `EventHooks.stop` ends the commands that run: a second Ctrl-C, a quit while a turn is
+  being cancelled, and the first Ctrl-C for those of `session_start` and `error`.
 - A `turn_state` command of a handler runs once the turn has ended (`repl_commands._after_the_turn`).
 - Only `tool_call` (`REFUSABLE_EVENTS`) carries a refusal or a rewrite back
   (see tool-dispatch.md §3).

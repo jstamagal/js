@@ -860,7 +860,7 @@ HELP_ON_PATTERN = Message("A PATTERN is held against the event's text, in any ca
                           "the alphabet; a handler with no pattern runs every time.", banner=False)
 HELP_ON_BLOCK = Message("A {{ }} block ends a command at a new line or a ; and skips a line that starts with #. In a jsrc "
                         "it may go over several lines. \\; \\{{ and \\}} are the plain characters. A handler that used /say "
-                        "does not run again until a turn after that has ended without an error.", banner=False)
+                        "does not run again until what it said has been answered without an error.", banner=False)
 HELP_ON_EVENT = Message("^{event:<14} {output}", banner=False)
 HELP_ON_NOTHING = Message("^ changes nothing for {events}: js prints nothing for them.", banner=False)
 ON_KEEPS_BACK = {
