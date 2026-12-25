@@ -69,11 +69,9 @@ def _rg_stream(
     treats that as a successful match. Streaming with an early stop keeps memory
     bounded (a pattern matching millions of lines never buffers them all).
 
-    The deadline is enforced by a watchdog that kills rg, NOT by a check inside
-    the read loop: `for line in proc.stdout` blocks until rg emits something, so a
-    loop-side check can only fire while output is already flowing — exactly the
-    case that does not need a timeout. A long scan that matches nothing emits no
-    lines at all, and used to run unbounded.
+    The deadline is a watchdog that kills rg, not a check in the read loop: a
+    read blocks until rg writes something, and a long scan that matches nothing
+    writes nothing.
 
     The child gets its own session so the watchdog can signal the whole group.
     Killing only the direct child leaves any grandchild holding the write end of
@@ -90,8 +88,8 @@ def _rg_stream(
         )
     except OSError as exc:
         return [], 2, str(exc), False
-    lines: list[str] = []
-    stopped_early = False
+    chunks: list[bytes] = []
+    newlines = 0
     expired = threading.Event()
 
     def _expire() -> None:
@@ -109,17 +107,10 @@ def _rg_stream(
     assert proc.stdout is not None
     try:
         with context.stoppable(lambda: _kill_search_process(proc)):
-            # Split the raw bytes on b"\n" only. Text-mode universal newlines would
-            # turn a bare CR inside a matched line (a file with CR line endings) into
-            # a break, splitting one match into several lines; decoding with
-            # backslashreplace renders bytes that are not valid UTF-8 as \xNN escapes
-            # instead of dropping them to U+FFFD.
-            for raw in proc.stdout:
-                lines.append(raw.rstrip(b"\n").decode("utf-8", errors="backslashreplace"))
-                if len(lines) >= want:
-                    stopped_early = True
-                    break
-            if stopped_early:
+            while newlines < want and (chunk := proc.stdout.read1(1 << 16)):
+                chunks.append(chunk)
+                newlines += len(chunk) - len(chunk.replace(b"\n", b""))   # faster than `count`
+            if newlines >= want:
                 _kill_search_process(proc)
             proc.wait()
             reader.join()
@@ -130,10 +121,13 @@ def _rg_stream(
         proc.stdout.close()
         proc.stderr.close()
         watchdog.cancel()
+    # Split on "\n" only: a matched line of a file with CR line endings holds
+    # bare CRs. Bytes that are not UTF-8 show as \xNN.
+    lines = b"".join(chunks).decode("utf-8", errors="backslashreplace").split("\n")
+    if not lines[-1]:
+        lines.pop()
     stderr = b"".join(stderr_chunks).decode("utf-8", errors="replace")
-    timed_out = expired.is_set()
-    rc = None if stopped_early else proc.returncode
-    return lines, rc, stderr, timed_out
+    return lines[:want], None if newlines >= want else proc.returncode, stderr, expired.is_set()
 
 
 def _rg_walk_errors(stderr: str) -> list[str] | None:

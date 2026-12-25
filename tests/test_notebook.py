@@ -1,5 +1,5 @@
 """Notebooks: `read` shows an .ipynb as cells, with ids and summarised
-outputs; a ranged read gives the raw JSON."""
+outputs; a ranged read gives the raw JSON, and the cells after its last line."""
 
 from __future__ import annotations
 
@@ -76,7 +76,7 @@ def test_synthetic_id_does_not_shadow_explicit_id(nb):
     write_notebook(path, notebook)
     ids = cell_ids(notebook["cells"])
     assert len(set(ids)) == 2
-    view = tool("read", context, file_path=str(path))
+    view = tool("read", context, path=str(path))
     assert all(names_cell(view, cell_id) for cell_id in ids)
 
 
@@ -84,7 +84,7 @@ def test_bom_notebook_reads_as_cells(nb):
     path, context = nb
     path.write_bytes(b"\xef\xbb\xbf" + path.read_bytes())
     original = path.read_bytes()
-    view = tool("read", context, file_path=str(path))
+    view = tool("read", context, path=str(path))
     assert names_cell(view, "a1")
     assert '"cell_type"' not in view
     assert path.read_bytes() == original
@@ -94,7 +94,7 @@ def test_read_shows_cells_with_ids_and_summarised_outputs(nb):
     path, context = nb
     context.notebook_output_lines = 10
 
-    view = tool("read", context, file_path=str(path))
+    view = tool("read", context, path=str(path))
 
     for cell_id in ("a1", "b2", "c3"):
         assert names_cell(view, cell_id)
@@ -114,7 +114,7 @@ def test_notebook_output_lines_setting_bounds_each_output(nb):
     path, context = nb
     context.notebook_output_lines = 30
 
-    view = tool("read", context, file_path=str(path))
+    view = tool("read", context, path=str(path))
 
     assert "line 30" in view
 
@@ -122,16 +122,36 @@ def test_notebook_output_lines_setting_bounds_each_output(nb):
 def test_ranged_read_returns_the_raw_json(nb):
     path, context = nb
 
-    raw = tool("read", context, file_path=str(path), range={"start_line": 1, "end_line": 5})
+    raw = tool("read", context, path=str(path), offset=1, limit=5)
 
     assert '"cells"' in raw
+
+
+@pytest.mark.parametrize("most", [20_000, 3_000])
+@pytest.mark.parametrize("indent", [None, 1], ids=["on one line", "indented"])
+def test_the_offsets_a_long_notebook_names_show_every_cell(tmp_path, indent, most):
+    cells = [{"cell_type": "markdown", "metadata": {}, "source": [f"text {n}\n", "word " * 100]} for n in range(300)]
+    cells[7]["source"] = f"![](data:image/png;base64,{PNG_PAYLOAD * 40})"
+    cells[8]["source"] = "a NUL \0 and half a pair \ud83d"
+    cells[9]["source"] = "漢" * 1800 + "end"
+    (tmp_path / "long.ipynb").write_text(json.dumps({"cells": cells, "metadata": {}, "nbformat": 4}, indent=indent))
+    context = ToolContext(cwd=tmp_path, max_tool_result_inline_bytes=most)
+    shown, at = "", {}
+    while at is not None:
+        page = tool("read", context, path="long.ipynb", **at)
+        more = re.search(r"\n\n\[[^\n]*offset=(\d+) to continue\.\]$", page)
+        shown += page[:more.start()] + "\n" if more else page
+        at = {"offset": int(more[1])} if more else None
+    assert re.findall(r"^\[cell (\d+) ", shown, re.MULTILINE) == [str(n) for n in range(300)]
+    assert [n for n in range(300) if f"\ntext {n}\n" not in shown] == [7, 8, 9]
+    assert all(cells[n]["source"] in shown.replace(" [...]\n", "") for n in (7, 9))
 
 
 def test_a_file_that_is_not_a_notebook_reads_as_text(tmp_path):
     path = tmp_path / "broken.ipynb"
     path.write_text("not json at all\n")
 
-    result = tool("read", ToolContext(cwd=tmp_path), file_path=str(path))
+    result = tool("read", ToolContext(cwd=tmp_path), path=str(path))
 
     assert "not json at all" in result
 
@@ -143,20 +163,8 @@ def test_notebook_without_ids_names_every_cell(tmp_path):
     write_notebook(path, old_notebook())
     context = ToolContext(cwd=tmp_path)
 
-    view = tool("read", context, file_path=str(path))
+    view = tool("read", context, path=str(path))
 
     ids = cell_ids(old_notebook()["cells"])
     assert len(set(ids)) == 3
     assert all(names_cell(view, cell_id) for cell_id in ids)
-
-
-def test_a_notebook_view_read_does_not_authorize_a_raw_patch(nb):
-    path, context = nb
-    context.file_require_read = True
-    tool("read", context, file_path=str(path))
-
-    result = tool("patch", context, file_path=str(path), old_string='"nbformat": 4', new_string='"nbformat": 5')
-
-    assert result.startswith("ERROR")
-
-

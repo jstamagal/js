@@ -48,7 +48,7 @@ def test_summarize_counts_calls_errors_turns_and_bytes(tmp_path):
         message(101.0, role="user", content="fix it"),
         message(102.0, role="assistant", content="", tool_calls=[
             {"id": "1", "type": "function", "function": {"name": "shell", "arguments": json.dumps({"command": "cat a.py && cd src"})}},
-            {"id": "2", "type": "function", "function": {"name": "read", "arguments": json.dumps({"file_path": "a.py"})}},
+            {"id": "2", "type": "function", "function": {"name": "read", "arguments": json.dumps({"path": "a.py"})}},
         ]),
         message(103.0, role="tool", tool_call_id="1", name="shell", content="ok"),
         message(103.5, role="tool", tool_call_id="2", name="read", content="ERROR: no such file"),

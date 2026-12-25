@@ -67,7 +67,7 @@ def test_permission_matches_call_and_uses_effective_arguments(response, allowed,
 
 
 @pytest.mark.parametrize(("name", "kind"), [
-    ("patch", "edit"), ("pi_edit", "edit"), ("read", "read"), ("remove", "delete"),
+    ("edit", "edit"), ("patch", "edit"), ("read", "read"), ("remove", "delete"),
 ])
 def test_file_tool_location_and_id(tmp_path, name, kind):
     async def check():

@@ -37,7 +37,7 @@ from .capped_process import descendants, end_started
 from .reasoning_display import ReasoningDisplay, StderrReasoning, whole_thought
 from .screen import Windows, writing_to
 from .toolkit import shell, task_jobs
-from .toolkit.core import ToolContext
+from .toolkit.core import Output, Page, ToolContext
 from .toolkit.reads import CALL_ID
 from .toolkit.tool_screen import ScreenResult, declared, tool_output
 
@@ -691,6 +691,9 @@ def trace_result(telemetry: Telemetry, tool_context: ToolContext | None, name: s
     """Show a finished call. `exchange` is what `trace_call` returned for it;
     without one the call is shown whole now. `view` is what the tool handed
     the screen beside its result (`toolkit.core.view`)."""
+    if isinstance(result, Page):
+        # The screen keeps what it shows, and a page holds the file it is of.
+        result = Output(result)
     screen = tool_output(name, result, args) if traced else None
     with output.lock_of(telemetry):
         if exchange is None:

@@ -50,7 +50,7 @@ class SkillMetadata:
     # skill is absent from the model's catalog and only the user loads it.
     model_invocable: bool = True
     # Frontmatter ``paths:`` globs, relative to the session's working
-    # directory. The first read, patch or write of a matching file offers the
+    # directory. The first read, edit or write of a matching file offers the
     # skill to the model once per session.
     paths: tuple[str, ...] = ()
 

@@ -22,7 +22,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from .. import board, capped_process, jail, paranoid, paths
+from .. import board, capped_process, jail, paranoid, paths, tool_binaries
 from . import fs
 from .core import MESSAGE_WAIT_S, Tool, ToolContext
 from .descriptions import load_description
@@ -37,11 +37,6 @@ WAIT_MS_MAX = 120_000
 # How long past its own wait a request may take before the engine counts as hung.
 _REPLY_SLACK_S = 30.0
 _UNTIL = re.compile(r"settle|exit|gone|quiet:\d+|fg:\S+")
-
-
-def engine_path() -> Path:
-    """Where `just rust-build` puts the engine in this checkout."""
-    return paths.defaults_dir().parent / "rust" / "target" / "release" / ENGINE
 
 
 class EngineError(RuntimeError):
@@ -243,10 +238,10 @@ def _file_name(session: str) -> str:
 
 def _start(context: ToolContext, sessions: dict[str, _Session], session: str, command: str,
            cwd: str, width: int, height: int, until: dict | None, wait: int) -> str:
-    engine = engine_path()
-    if not engine.is_file():
-        return (f"ERROR: the terminal engine is not built: {engine} is missing. Build it with "
-                f"`just install` (or `just rust-build`) in {paths.defaults_dir().parent}.")
+    try:
+        engine = tool_binaries.built(ENGINE)
+    except tool_binaries.NotBuilt as exc:
+        return f"ERROR: {exc}"
     workdir = context.resolve_path(cwd) if cwd else context.cwd.resolve()
     if not workdir.is_dir():
         return f"ERROR: no such directory: {workdir}"
@@ -269,7 +264,7 @@ def _start(context: ToolContext, sessions: dict[str, _Session], session: str, co
     try:
         with (record / "engine.log").open("wb") as log:
             # Its own session: ^C at js's terminal is not for the engine.
-            process = subprocess.Popen([str(engine)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            process = subprocess.Popen([engine], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                        stderr=log, start_new_session=True)
         capped_process.put_mark(process.pid, mark)
     except OSError as exc:
@@ -456,7 +451,7 @@ def terminal_snapshot(
             target.write_bytes(png)
         except OSError as exc:
             return f"ERROR: could not write terminal snapshot: {exc}"
-    return fs.fs_read(file_path=str(target), context=context)
+    return fs.read(path=str(target), context=context)
 
 
 _CLICK = {

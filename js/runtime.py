@@ -27,7 +27,6 @@ from . import (
     context_window,
     display,
     events as event_mod,
-    held,
     history_record,
     login_defaults,
     memory,
@@ -113,6 +112,11 @@ class Telemetry:
     # shares the terminal's (`output.lock_of`).
     lock: Any = field(default=None, repr=False)
 
+    @property
+    def watched(self) -> bool:
+        """Whether an event the chat does not record (`_RECORDED_EVENTS`) reaches anybody."""
+        return self.event_observer is not None or self.trace_sink is not None
+
     def event(self, kind: str, **fields: Any) -> None:
         if self.event_observer is not None:
             self.event_observer(kind, fields)
@@ -131,22 +135,6 @@ def _notice(telemetry: Telemetry, message: msgs.Message, *, stderr: bool = False
             **fields: Any) -> None:
     """``message`` as a notice event: a line for stdout, or for stderr."""
     console.emit_event(telemetry, "notice", message=message, fields=fields, stderr=stderr, flush=flush)
-
-
-# --------------------------------------------------------------------------
-# Tool dispatch
-# --------------------------------------------------------------------------
-
-def _tool_results_in(messages: list[dict]) -> dict[str, str]:
-    """The text result each tool call id holds in ``messages``."""
-    return {
-        message["tool_call_id"]: message["content"]
-        for message in messages
-        if isinstance(message, dict)
-        and message.get("role") == "tool"
-        and isinstance(message.get("tool_call_id"), str)
-        and isinstance(message.get("content"), str)
-    }
 
 
 # --------------------------------------------------------------------------
@@ -306,9 +294,7 @@ async def _record_assistant(reply: ModelReply, *, cfg: Config, request: ModelReq
     incomplete_reason = result.incomplete_reason
     message, reasoning_blocks = result.assistant_message, result.reasoning_blocks
     if incomplete_reason and pending_calls and dangling_arguments(pc.arguments() for pc in pending_calls):
-        notice = tool_calls.truncated_tool_call_notice(incomplete_reason, pending_calls) + "".join(
-            held.hold_failed_call(context, pc.arguments(), None) for pc in pending_calls
-            if tool_calls.canonical_tool_call_name(pc.name, registry) == "write")
+        notice = tool_calls.truncated_tool_call_notice(incomplete_reason, pending_calls)
         telemetry.event(
             "tool_call_dropped",
             reason="incomplete_truncated_args",
@@ -428,9 +414,6 @@ async def _record_tool_results(pending_calls: list[tool_calls.PendingToolCall], 
     # thread so the shared loop stays free while they execute. Fan-out (task)
     # calls are awaited ON the loop instead, so a parent turn
     # never parks a dispatch thread its descendants need (see turn_dispatch.dispatch_batch).
-    # A read that repeats an earlier one returns a stub naming it only
-    # while that earlier result is still in the history the model sees.
-    context.reads.keep_shown(_tool_results_in(messages))
     progress = turn_dispatch.DispatchProgress()
     context.turn_status.tool_begin([tool_calls.canonical_tool_call_name(pc.name, registry) for pc in pending_calls])
     stopped = False
@@ -457,6 +440,8 @@ async def _record_tool_results(pending_calls: list[tool_calls.PendingToolCall], 
             if pc.id not in progress.records:
                 progress.record(pc, {}, "")
     finally:
+        # The task holds every result whole, and an idle window may stay for days.
+        context.stops.batch = None
         context.turn_status.tool_end()
         # Also runs on cancellation, before the REPL persists the turn
         # and balances genuinely unanswered calls with orphan markers.
@@ -468,9 +453,8 @@ async def _record_tool_results(pending_calls: list[tool_calls.PendingToolCall], 
             context=context,
         )
         reconciled: list[tuple[tool_calls.PendingToolCall, dict, Any]] = []
-        for (pc, args, old_result), new_result in zip(dispatch_records, capped, strict=True):
+        for (pc, args, _whole), new_result in zip(dispatch_records, capped, strict=True):
             name = tool_calls.canonical_tool_call_name(pc.name, registry)
-            turn_dispatch.reconcile_read_delivery(name, args, old_result, new_result, context, pc.id)
             # Told after the caps, so no cut takes it away.
             if (reminder := repeats.reminder(name, pc.arguments())) is not None:
                 new_result = tool_calls.with_reminder(new_result, reminder)
@@ -480,7 +464,6 @@ async def _record_tool_results(pending_calls: list[tool_calls.PendingToolCall], 
                 telemetry.event("tool_call_stopped", tool=name, call_id=pc.id)
             reconciled.append((pc, args, new_result))
         dispatch_records = reconciled
-        context.reads.settle()
         records: list[dict] = []
         for pc, _args, result_value in dispatch_records:
             name = tool_calls.canonical_tool_call_name(pc.name, registry)
@@ -491,7 +474,8 @@ async def _record_tool_results(pending_calls: list[tool_calls.PendingToolCall], 
         convo.append(*records)
         for pc, _args, result_value in dispatch_records:
             name = tool_calls.canonical_tool_call_name(pc.name, registry)
-            await events.emit_waiting("tool_result", id=pc.id, name=name, result=result_value)
+            await events.emit_waiting("tool_result", id=pc.id, name=name,
+                                      result=result_value if pc.told is None else pc.told)
     return dispatch_records
 
 

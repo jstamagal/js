@@ -541,7 +541,7 @@ def test_a_tool_call_guard_vets_a_subagents_calls(monkeypatch, tmp_path):
         if text == "root":
             return _fake_tool_result("task", json.dumps({"tasks": ["write it"], "agent_id": "worker"}), "p")
         if text == "write it":
-            return _fake_tool_result("write", json.dumps({"file_path": str(target), "content": "x\n"}), "c")
+            return _fake_tool_result("write", json.dumps({"path": str(target), "content": "x\n"}), "c")
         if tool == "write":
             child_results.append(last.parts[0].get_model_input())
             return _fake_stream_result("CHILD_DONE")

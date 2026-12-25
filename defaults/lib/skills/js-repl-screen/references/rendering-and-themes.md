@@ -106,7 +106,7 @@ What the demo draws as a sample sets its own look with `settings.sampling(DEBUG=
   - shell: `key=("command",)`, `body="command"`, `result="command"`, `counts=command_counts`, `live=True`.
   - read: `note="range"`, `result="file"`.
   - write: `body="content"`, `body_is_file=True`, `counts="edit"`.
-  - patch: `result="diff"`, `counts="edit"`.
+  - edit: `result="diff"`, `counts="edit"`.
 
 `tool_screen.tool_output` parses the result:
 - it strips the `<retry>` note;
