@@ -51,9 +51,13 @@ async def edit_buffer(editor: InputEditor, argv: list[str], path: Path | None = 
     try:
         if not await editor.run([*argv, str(path)]) and path.is_file():
             text = pastes.literal(path.read_text(encoding="utf-8").removesuffix("\n"))
-            for image in pastes.parts(editor.text) if temp else ():
-                if isinstance(image, pastes.Image):
-                    text = text.replace(image, image.char, 1)
+            held = pastes.parts(pastes.expand(editor.text)) if temp else []
+            # From the end: typed text can read like the label, so an image is the one with as many before it.
+            for at in reversed(range(len(held))):
+                image = held[at]
+                if isinstance(image, pastes.Image) and len(cut := text.split(image)) > 1:
+                    before = min("".join(held[:at]).count(image) + 1, len(cut) - 1)
+                    text = image.join(cut[:before]) + image.char + image.join(cut[before:])
             editor.text = text
     finally:
         if temp:
@@ -86,11 +90,12 @@ async def run_ex(line: str, editor: InputEditor, *, is_command: Callable[[str], 
             notes = paths.notes_dir() / NOTES_FILE
             argv = [] if arg else editor_argv()
             notes.parent.mkdir(parents=True, exist_ok=True)
-            with notes.open("a", encoding="utf-8") as fh:
-                if arg:
-                    stamp = datetime.now().strftime(fset.setting_value("NOTE_TIMESTAMP_FORMAT"))
+            if arg:
+                stamp = datetime.now().strftime(fset.setting_value("NOTE_TIMESTAMP_FORMAT"))
+                with notes.open("a", encoding="utf-8") as fh:
                     fh.write(f"[{stamp}] {pastes.shown(arg)}\n")
-            if argv:
+            else:
+                notes.touch()
                 await editor.run([*argv, str(notes)])
         elif verb == "q":
             dispatch(f"/quit {arg}".rstrip())

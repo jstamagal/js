@@ -87,7 +87,7 @@ def test_ex_file_operations_include_collapsed_paste_content(tmp_path, monkeypatc
 def test_an_external_edit_leaves_labels_that_are_typed_or_quoted_as_text(monkeypatch):
     monkeypatch.setattr(pastes, "_kept", [])
     image = pastes.keep_image(b"png")
-    typed = f"{image} is not the typed {pastes.shown(image)}\n"
+    typed = f"the typed {pastes.shown(image)} is not {image}, nor is {pastes.shown(image)}\n"
     other = pastes.shown(pastes.keep("other pasted content", 10))
     pasted = f"quoted label: {other}\n" + "row\n" * 12 + "last row"
     editor = FakeEditor(typed + pastes.keep(pasted, 10))
