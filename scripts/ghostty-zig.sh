@@ -6,9 +6,9 @@
 #   Zig 0.15.2: a newer system Zig (0.17.x) refuses it. js does not use
 #   Zig for anything else.
 #
-# Who runs this: `just rust-build`, `just rust-test`, `just rust-lint` (so
-#   `just install`), and tests/conftest.py before the test suite. Each puts
-#   the directory this prints at the front of PATH for cargo.
+# Who runs this: scripts/rust-build.sh when it has to compile, `just rust-test`
+#   and `just rust-lint`. Each puts the directory this prints at the front of
+#   PATH for cargo.
 #
 # What it does: prints the directory that holds Zig 0.15.2, trying in order
 #   1. a zig on PATH that is already 0.15.2;
@@ -42,8 +42,7 @@ fi
 mkdir -p "$root"
 tmp="$(mktemp -d "$root/.fetch.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
-echo "fetching Zig $version for Ghostty's VT core into $root" >&2
-curl -fL --retry 3 -o "$tmp/$name.tar.xz" "https://ziglang.org/download/$version/$name.tar.xz"
+curl -fsSL --retry 3 -o "$tmp/$name.tar.xz" "https://ziglang.org/download/$version/$name.tar.xz"
 echo "$sum  $tmp/$name.tar.xz" | sha256sum -c --quiet - >&2
 tar -xJf "$tmp/$name.tar.xz" -C "$tmp"
 mv "$tmp/$name" "$root/$name"
