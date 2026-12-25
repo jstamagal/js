@@ -652,10 +652,10 @@ async def _run_turn(cfg: Config, system: str, messages: list[dict], telemetry: T
         runnable_registry, left_out = base_registry.runnable(active_context, model)
         for name, reason in left_out.items():
             telemetry.event("tool_unpublished", tool=name, reason=reason)
-        def pool() -> ToolRegistry:
-            # Every tool js has, for the operator's `/tools session NAME`.
+        def pool(name: str) -> Any:
+            # Any tool js has, for the operator's `/tools session NAME`.
             everything = registry_for_roots(getattr(cfg, "prompt_roots", ()) or (), flags=tool_policy.schema_flags(cfg))
-            return everything.runnable(active_context, model)[0]
+            return everything.runnable_tool(name, active_context, model)
 
         active_registry = runnable_registry.lazy_surface(
             active_context.cwd, mcp_host=mcp_host, disabled_skills=cfg.skills_disabled,

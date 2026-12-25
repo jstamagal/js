@@ -29,7 +29,7 @@ from js import (
     runtime,
     snippets,
 )
-from js.toolkit import ToolContext, policy as tool_policy
+from js.toolkit import ToolContext, policy as tool_policy, web_search
 from js.toolkit.descriptions import render_tool_name_sections
 from js.toolkit.registry import build_default_registry, reload_descriptions
 from js.turn_surface import SurfaceJournal
@@ -151,7 +151,9 @@ def test_star_ban_leaves_no_tools_and_tells_the_model(chat):
     assert note_parts(note) == {"now": set(), "removed": {"shell", "read", "fs_search", "tool_discovery"}}
 
 
-def test_a_bare_name_adds_a_tool_the_agent_does_not_have(chat):
+def test_a_bare_name_adds_a_tool_the_agent_does_not_have(chat, monkeypatch):
+    # Only grok_search asks the logins for their models.
+    monkeypatch.setattr(web_search, "grok_lookup", None)
     said = chat.run("/tools session generate")
 
     assert names_of(said, msgs.TOOLS_ADDED) == {"generate"}

@@ -80,7 +80,7 @@ def _next_surface(state: ReplState, cfg: Config) -> tuple[TurnToolSurface, Surfa
         getattr(turn_cfg, "settings", {}) or {}, turn_cfg.model, turn_cfg.provider_id, base))
     surface = base.runnable(context, turn_cfg.model)[0].lazy_surface(
         context.cwd, mcp_host=state.mcp_host, disabled_skills=turn_cfg.skills_disabled,
-        pool=lambda: full.runnable(context, turn_cfg.model)[0])
+        pool=lambda name: full.runnable_tool(name, context, turn_cfg.model))
     journal = SurfaceJournal(turn_cfg.session_file, agent_id=turn_cfg.agent_id, registry=surface)
     surface.restore_known(journal.saved)
     return surface, journal, full
@@ -222,7 +222,7 @@ def _entry_names(rule: tool_policy.Rule, known: list[str], surface: TurnToolSurf
             return named
     named = []
     for name in known:
-        tool = surface.tool_for(name) or full.by_name.get(name)
+        tool = full.by_name.get(name) or surface.tool_for(name)
         public = surface.public_name(name)
         if rule.matches(tool, also=(public,)) if tool is not None else rule.matches_name(name, public):
             named.append(name)
@@ -468,17 +468,24 @@ def _tools_edit(arg: str, state: ReplState, cfg: Config) -> Outcome:
 
 def _cmd_tools(arg: str, state: ReplState, cfg: Config) -> Outcome:
     """`/tools [VERB [NAME...]]`. The eager MCP servers the REPL connects as
-    it starts are waited for: their tools count."""
-    ready, host = state.mcp_eager_ready, state.mcp_host
-    if ready is None or host is None or ready.is_set():
+    it starts are waited for: their tools count. So is the look for a Grok,
+    which a change of the role `grok` starts again."""
+    ready, host, turn = state.mcp_eager_ready, state.mcp_host, state.config_for_turn(cfg)
+    registry = run_assembly.registry_for(turn) if "grok" in arg else state.tool_registry
+    lookup = registry.grok_lookup(turn, turn.model) if registry is not None else None
+    waits = [(lookup.done, None)] if lookup is not None and not lookup.done.is_set() else []
+    if ready is not None and host is not None and not ready.is_set():
+        waits.append((ready, 2 * host.request_timeout))
+    if not waits:
         return _tools(arg, state, cfg)
 
-    async def once_connected() -> str | None:
-        await asyncio.to_thread(ready.wait, 2 * host.request_timeout)
+    async def once_ready() -> str | None:
+        for event, seconds in waits:
+            await asyncio.to_thread(event.wait, seconds)
         outcome = _tools(arg, state, cfg)
         return await outcome if asyncio.iscoroutine(outcome) else outcome
 
-    return once_connected()
+    return once_ready()
 
 
 def _tools(arg: str, state: ReplState, cfg: Config) -> Outcome:
