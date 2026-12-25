@@ -537,7 +537,9 @@ def _append(memory_file: Path, records: list[dict], *, sync: bool = True) -> Non
     _written.setdefault(file, set()).update(record["id"] for record in written if _changes_history(record))
     if _awaited:
         for record, saved in zip(records, written, strict=True):
-            for name in _names(record.get("message") or {}):
+            if "message" not in record or _swap_paths(saved["message"], paths.CHAT_TOKEN + "/", chat) != record["message"]:
+                continue  # it spells the token itself: the file reads as another text
+            for name in _names(record["message"]):
                 if (waiting := _awaited.pop((file, *name), None)) is not None:
                     waiting.saved(record["message"], (start, saved["id"]))
 
