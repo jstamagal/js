@@ -112,6 +112,12 @@ def test_the_tools_of_a_chat_stay_as_its_first_lookup_left_them(monkeypatch: pyt
     assert not _offered(ToolContext(cwd=tmp_path))
 
 
+def test_a_search_the_reply_lists_counts_without_a_count_or_a_link(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    found = {"type": "message", "content": [{"type": "output_text", "text": "Nothing was published on it."}]}
+    _servers(monkeypatch, {"box": [_LISTED]}, {"box": (200, {"output": [{"type": "web_search_call"}, found]})})
+    assert web_search.grok_search("anything", context=ToolContext(cwd=tmp_path)) == "Nothing was published on it."
+
+
 _FROM_MEMORY = {"output": [{"type": "message", "content": [{"type": "output_text", "text": "From memory."}]}],
                 "usage": {"num_server_side_tools_used": 0}}
 

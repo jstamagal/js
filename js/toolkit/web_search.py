@@ -402,29 +402,18 @@ def _ask_grok(route: ModelRoute, payload: dict[str, Any], context: ToolContext) 
         broke = (f"the Grok login on {proxy}" if _GROK_LOGIN_BROKEN.search(reply) else
                  model if re.match("ERROR: HTTP 4(?!0[13])", reply) else proxy)
         return f"ERROR: {broke} failed: {reply.removeprefix('ERROR: ')}"
-    texts: list[str] = []
-    urls: list[str] = []
-    for item in reply.get("output") or []:
-        if not isinstance(item, dict) or item.get("type") != "message":
-            continue
-        for part in item.get("content") or []:
-            if not isinstance(part, dict):
-                continue
-            text = str(part.get("text") or "").strip()
-            if text:
-                texts.append(text)
-            for note in part.get("annotations") or []:
-                link = str(note.get("url") or "").strip() if isinstance(note, dict) else ""
-                if link and link not in urls:
-                    urls.append(link)
+    items = reply.get("output") or []
+    said = [part for item in items if item["type"] == "message" for part in item.get("content") or []]
+    texts = [text for part in said if (text := (part.get("text") or "").strip())]
+    urls = list(dict.fromkeys(note["url"] for part in said for note in part.get("annotations") or [] if note.get("url")))
     status = str(reply.get("status") or "")
     if not texts:
         error = reply.get("error")
         detail = f": {error.get('message') or error}" if isinstance(error, dict) else (f": {error}" if error else "")
         return f"ERROR: {model} gave no answer (status {status or 'unknown'}){detail}"
-    usage = reply.get("usage")
-    searches = usage.get("num_server_side_tools_used") if isinstance(usage, dict) else None
-    if not searches and not urls:
+    searches = (reply.get("usage") or {}).get("num_server_side_tools_used")
+    # A web_search_call or the like is a search: the request has no other tools.
+    if not (searches or urls or any(item["type"].endswith("_call") for item in items)):
         return f"ERROR: {model} answered without searching, so its answer is left out"
     parts = ["\n\n".join(texts)]
     if urls:
