@@ -1572,7 +1572,9 @@ def demo_cases(sf: dict) -> list[ReplCase]:
         return []
 
     def chat_prompt(sc: Screen) -> bool:
-        # The demo has its own input line and omits the live chat's status bar.
+        # The demo's window has the number after the chat's, and in some versions no status bar.
+        if current_window(sc) not in (None, 1):
+            return False
         for row in range(len(sc.lines) - 1, 0, -1):
             if sc.lines[row].lstrip().startswith(PROMPT):
                 return bool(re.match(r"^\[\d\d:\d\d\].*\bctx ", sc.lines[row - 1]))
