@@ -90,10 +90,6 @@ def test_stock_file_leaves_these_alone(token):
     assert not secret_patterns.load(STOCK).is_secret(token)
 
 
-def test_longest_prefix_names_the_match():
-    assert secret_patterns.load(STOCK).prefix("sk-ant-api03-abcdefgh") == "sk-ant-"
-
-
 def test_home_file_replaces_the_stock_file(tmp_path, monkeypatch):
     monkeypatch.setattr(paths, "home", lambda: tmp_path)
     assert secret_patterns.patterns_file() == STOCK

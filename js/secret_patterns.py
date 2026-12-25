@@ -7,149 +7,88 @@ at the top of ``defaults/etc/secret-patterns``.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import re
 from pathlib import Path
+from typing import NamedTuple
 
 from . import paths
 
 FILE_NAME = "secret-patterns"
 # The file envctx reads; js exports it before expanding a prompt.
 ENV_VAR = "JS_SECRET_PATTERNS"
+_FIELDS = {"class": 2, "prefix": 4, "entropy": 3, "exempt": 2}
 
 
 class SecretPatternsError(ValueError):
-    """A secret-patterns file js cannot read, naming the file and line."""
+    pass
 
 
-@dataclass(frozen=True)
-class PrefixRule:
-    prefix: str
-    min: int
-    max: int
-    chars: frozenset[str]
+class SecretPatterns(NamedTuple):
+    """The rules of each kind: its fields, the class as its set of characters."""
 
-
-@dataclass(frozen=True)
-class EntropyRule:
-    min: int
-    kinds: int
-    chars: frozenset[str]
-
-
-@dataclass(frozen=True)
-class ExemptRule:
-    length: int
-    chars: frozenset[str]
-
-
-@dataclass(frozen=True)
-class SecretPatterns:
-    prefixes: tuple[PrefixRule, ...]
-    entropy: tuple[EntropyRule, ...]
-    exempt: tuple[ExemptRule, ...]
-
-    def prefix(self, token: str) -> str | None:
-        """The longest prefix rule matching ``token``, or None."""
-        matching = [rule.prefix for rule in self.prefixes if token.startswith(rule.prefix)
-                    and rule.min <= len(token) - len(rule.prefix) <= rule.max
-                    and rule.chars.issuperset(token[len(rule.prefix):])]
-        return max(matching, key=len, default=None)
-
-    def high_entropy(self, token: str) -> bool:
-        chars = set(token)
-        if any(len(token) == rule.length and chars <= rule.chars for rule in self.exempt):
-            return False
-        if not any(c.isdigit() for c in token):
-            return False
-        kinds = 1 + any(c.islower() for c in token) + any(c.isupper() for c in token)  # the digits are one
-        return any(len(token) >= rule.min and kinds >= rule.kinds and chars <= rule.chars
-                   for rule in self.entropy)
+    prefix: list[tuple]
+    entropy: list[tuple]
+    exempt: list[tuple]
 
     def is_secret(self, token: str) -> bool:
-        return self.prefix(token) is not None or self.high_entropy(token)
+        if any(token.startswith(prefix) and low <= len(token) - len(prefix) <= high
+               and allowed.issuperset(token[len(prefix):]) for prefix, low, high, allowed in self.prefix):
+            return True
+        chars = set(token)
+        if not any(map(str.isdigit, chars)) or any(len(token) == length and chars <= allowed for length, allowed in self.exempt):
+            return False
+        kinds = 1 + any(map(str.islower, chars)) + any(map(str.isupper, chars))  # the digits are one
+        return any(len(token) >= low and kinds >= mixed and chars <= allowed for low, mixed, allowed in self.entropy)
 
 
 def patterns_file() -> Path:
-    """``~/.js/etc/secret-patterns`` when it exists, else the stock defaults file."""
+    """The home's file; the stock one when there is none."""
     return paths.find(FILE_NAME) or paths.stock_etc_dir() / FILE_NAME
 
 
-def _charset(spec: str) -> frozenset[str]:
+def _charset(spec: str) -> set[str]:
     out: set[str] = set()
-    i = 0
-    while i < len(spec):
-        if i + 2 < len(spec) and spec[i + 1] == "-":
-            lo, hi = spec[i], spec[i + 2]
-            if hi < lo:
-                raise ValueError(f"backwards range: {spec}")
-            out.update(chr(c) for c in range(ord(lo), ord(hi) + 1))
-            i += 3
-        else:
-            out.add(spec[i])
-            i += 1
-    return frozenset(out)
+    for low, high, single in re.findall("(.)-(.)|(.)", spec):
+        if high < low:
+            raise ValueError(f"backwards range: {spec}")
+        out.update(single or map(chr, range(ord(low), ord(high) + 1)))
+    return out
 
 
 def parse(text: str, source: str) -> SecretPatterns:
-    classes: dict[str, frozenset[str]] = {}
-    prefixes: list[PrefixRule] = []
-    entropy: list[EntropyRule] = []
-    exempt: list[ExemptRule] = []
-
+    classes: dict[str, set[str]] = {}
+    rules = SecretPatterns([], [], [])
     for number, line in enumerate(text.splitlines(), 1):
-        fields = line.split()
-        if not fields or fields[0].startswith("#"):
+        kind, *args = line.split() or "#"
+        if kind.startswith("#"):
             continue
-
-        def fail(what: str) -> SecretPatternsError:
-            return SecretPatternsError(f"{source}:{number}: {what}")
-
-        def num(value: str) -> int:
-            if not (value.isascii() and value.isdigit()):
-                raise fail(f"not a number: {value}")
-            return int(value)
-
-        def cls(name: str) -> frozenset[str]:
-            if name not in classes:
-                raise fail(f"unknown class: {name}")
-            return classes[name]
-
-        kind, args = fields[0], fields[1:]
-        shapes = {"class": 2, "prefix": 4, "entropy": 3, "exempt": 2}
-        if kind not in shapes:
-            raise fail(f"unknown rule: {kind}")
-        if len(args) != shapes[kind]:
-            raise fail(f"{kind} takes {shapes[kind]} fields, got {len(args)}")
-        if kind == "class":
-            try:
+        try:
+            if kind not in _FIELDS:
+                raise ValueError(f"unknown rule: {kind}")
+            if len(args) != _FIELDS[kind]:
+                raise ValueError(f"{kind} takes {_FIELDS[kind]} fields, got {len(args)}")
+            if kind == "class":
                 classes[args[0]] = _charset(args[1])
-            except ValueError as exc:
-                raise fail(str(exc)) from None
-        elif kind == "prefix":
-            prefixes.append(PrefixRule(args[0], num(args[1]), num(args[2]), cls(args[3])))
-        elif kind == "entropy":
-            entropy.append(EntropyRule(num(args[0]), num(args[1]), cls(args[2])))
-        else:
-            exempt.append(ExemptRule(num(args[0]), cls(args[1])))
-
-    return SecretPatterns(tuple(prefixes), tuple(entropy), tuple(exempt))
-
-
-_cache: dict[tuple[str, int], SecretPatterns] = {}
+                continue
+            text_fields = 1 if kind == "prefix" else 0
+            for value in args[text_fields:-1]:
+                if not (value.isascii() and value.isdigit()):
+                    raise ValueError(f"not a number: {value}")
+            if args[-1] not in classes:
+                raise ValueError(f"unknown class: {args[-1]}")
+            getattr(rules, kind).append((*args[:text_fields], *map(int, args[text_fields:-1]), classes[args[-1]]))
+        except ValueError as exc:
+            raise SecretPatternsError(f"{source}:{number}: {exc}") from None
+    return rules
 
 
 def load(path: Path | None = None) -> SecretPatterns:
     path = path or patterns_file()
     try:
-        stat = path.stat()
-        key = (str(path), stat.st_mtime_ns)
-        if key not in _cache:
-            _cache[key] = parse(path.read_text(encoding="utf-8"), str(path))
-        return _cache[key]
-    except OSError as exc:
-        raise SecretPatternsError(f"{path}: cannot read the secret-patterns file: {exc.strerror}") from None
-    except UnicodeError as exc:
-        raise SecretPatternsError(f"{path}: cannot read the secret-patterns file: {exc}") from None
+        return parse(path.read_text(encoding="utf-8"), str(path))
+    except (OSError, UnicodeError) as exc:
+        reason = getattr(exc, "strerror", exc)
+        raise SecretPatternsError(f"{path}: cannot read the secret-patterns file: {reason}") from None
 
 
 def is_secret(token: str) -> bool:
