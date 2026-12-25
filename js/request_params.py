@@ -121,7 +121,10 @@ def build_request_params(
             if plan.effort is not None:
                 reasoning_params = ai_params.ReasoningParams(effort=plan.effort)
         thinking = extra_body.get("thinking")
-        if isinstance(thinking, dict) and thinking.get("type") != "disabled":
+        if (reasoning._claude_version(model_name) or (0, 0)) >= (4, 7):
+            # These take none of the three, thinking or not.
+            sampling = replace(sampling, temperature=None, top_k=None, top_p=None)
+        elif isinstance(thinking, dict) and thinking.get("type") != "disabled":
             # Thinking takes no temperature or top_k, on a budget or adaptive:
             # Anthropic answers either with a 400.
             sampling = replace(sampling, temperature=None, top_k=None)

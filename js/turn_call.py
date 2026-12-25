@@ -312,8 +312,9 @@ class ModelCaller:
         await owning_loop.one_per_pass()
         if self._mcp_host is not None:
             await self._mcp_host.refresh()
-        self._tell_definitions()
+        # The list first: a tool it is published again with needs no telling.
         specs = self._alias(self._request_specs())
+        self._tell_definitions()
         if self._on_first_specs is not None:
             on_first_specs, self._on_first_specs = self._on_first_specs, None
             on_first_specs(specs)
@@ -375,7 +376,7 @@ class ModelCaller:
         if not self._convo.vision or not provider_errors.is_image_rejection(error):
             return False
         model = self._request.model
-        mark_text_only(model)
+        mark_text_only(model, self._request.provider_id, self._request.base_url)
         self._context.vision_enabled = False
         self._convo.drop_vision()
         compaction.history_rewritten(self._context)

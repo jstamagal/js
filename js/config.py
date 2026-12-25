@@ -60,12 +60,12 @@ def _vision_by_name(model: str) -> bool:
 
 
 # Models whose endpoint refused a request for carrying an image, this process.
-_TEXT_ONLY_MODELS: set[str] = set()
+_TEXT_ONLY_MODELS: set[tuple[str, str | None, str | None]] = set()
 
 
-def mark_text_only(model: str) -> None:
-    """``model``'s endpoint refused images: send it none for the rest of the run."""
-    _TEXT_ONLY_MODELS.add(model)
+def mark_text_only(model: str, provider_id: str | None, base_url: str | None) -> None:
+    """``model`` refused images at this endpoint: send it none for the rest of the run."""
+    _TEXT_ONLY_MODELS.add((model, provider_id, base_url))
 
 
 def vision_enabled_for_model(
@@ -92,7 +92,7 @@ def vision_enabled_for_model(
         explicit = _settings.get_dotted(settings, ("VISION",))
     if isinstance(explicit, bool):
         return explicit
-    if model in _TEXT_ONLY_MODELS:
+    if (model, provider_id, base_url) in _TEXT_ONLY_MODELS:
         return False
 
     try:
@@ -393,8 +393,8 @@ def locate_session_file(sessions_dir: Path, session: str, *, create: bool = Fals
         return concrete_path
 
     found = (
-        _existing_tail_match(sessions_dir, relative_path, resolved_sessions_dir)
-        or _existing_tail_match(root, relative_path, resolved_root, first=0)
+        _existing_tail_match(root, relative_path, resolved_root, first=0)
+        or _existing_tail_match(sessions_dir, relative_path, resolved_sessions_dir)
         or _session_store.find(session, relative_path, sessions_dir, Path.cwd() if start is None else start)
     )
     if found is not None:

@@ -241,7 +241,7 @@ class SkillInvocationError(ValueError):
     """A ``/skill`` line that names no skill, or one the catalog lacks."""
 
 
-_USER_INVOCATION = re.compile(r"/skill(?:\s+(\S+))?(?:\s+(.*))?", re.DOTALL)
+_USER_INVOCATION = re.compile(r"/skill(?:\s+(\S+))?(?:\s+(.*))?", re.DOTALL | re.IGNORECASE)
 
 
 def match_user_invocation(text: str) -> re.Match | None:
@@ -455,19 +455,21 @@ def _quote_plain_description(yaml_text: str) -> str:
 
 
 _YAML_SPECIAL = re.compile(r"[{}\[\]*&#!|>%@`]|: ")
-_PATHS_LINE = re.compile(r"^(paths:[ \t]*)(.*?)[ \t]*$")
-_ITEM_LINE = re.compile(r"^([ \t]*-[ \t]+)(.+?)[ \t]*$")
+_PATHS_LINE = re.compile(r"^(paths:[ \t]*)(.*?)(?:[ \t]+#.*)?[ \t]*$")
+_ITEM_LINE = re.compile(r"^([ \t]*-[ \t]+)(.+?)(?:[ \t]+#.*)?[ \t]*$")
 
 
 def _quote_path_globs(yaml_text: str) -> str:
     """``yaml_text`` with each unquoted glob of the ``paths:`` field (its
     inline value, or the ``- item`` lines under it) that holds a YAML
     indicator character written as a double-quoted string, as Claude Code
-    reads it."""
+    reads it. A ``[a, b]`` list becomes one string, ``a, b``."""
 
     def quoted(lead: str, value: str) -> str:
         if (len(value) > 1 and value[0] in "'\"" and value[-1] == value[0]) or not _YAML_SPECIAL.search(value):
             return f"{lead}{value}"
+        if value[0] + value[-1] == "[]":
+            value = re.sub("['\"]", "", value[1:-1])
         escaped = value.replace("\\", "\\\\").replace('"', '\\"')
         return f'{lead}"{escaped}"'
 

@@ -181,7 +181,7 @@ def test_a_change_outside_a_workers_folder_is_posted_shell_edits_included(tmp_pa
     # A file that went is not said to be written.
     assert changes.pop("outside/gone.txt") not in changes.values()
     # What it made and what it wrote in its own folder are for the board alone.
-    [mine] = [m for m in _logged(main, worker, board.CHANGED) if m.seq != msg.seq]
+    [mine] = _until(lambda: [m for m in _logged(main, worker, board.CHANGED) if m.seq != msg.seq], "its own changes on the board")
     assert set(_changes(mine)) == {"outside/new", "own/mine.txt"}
     assert main.inbox.drain() == []
 

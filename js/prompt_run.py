@@ -188,6 +188,8 @@ class _Remarks:
     def emit(self, event: output.OutputEvent) -> None:
         if event.name == "answer" and not event.fields["suppressed"]:
             self.text += event.fields["text"]
+        elif getattr(event.fields.get("line"), "message", None) is msgs.RETRY_DROPS_PARTIAL_REPLY:
+            self.text = ""
         elif event.name == "call_stats":
             text, self.text = self.text.strip(), ""
             if text and event.fields["tool_calls"]:

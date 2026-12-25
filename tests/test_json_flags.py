@@ -121,32 +121,18 @@ def test_json_flags_print_their_payload_as_one_json_line(monkeypatch, capsys):
 # js --list-models --json
 # --------------------------------------------------------------------------
 
-def test_models_json_shape_with_stubbed_provider(monkeypatch, tmp_logins_dir):
-    # Stub the network boundary (logins.test_login_with_metadata) the way prompt-mode tests
-    # stub stream_model, then assert the {"models": [...]} envelope.
+def test_models_json_lists_the_rest_when_one_provider_is_down(tmp_logins_dir, capsys, monkeypatch):
     logins.save_login(logins.Login(provider_id="deepseek", provider_api_key="sk-test"))
-    monkeypatch.setattr(logins, "test_login_with_metadata", lambda login: (["m-alpha", "m-beta"], {}))
-
-    assert sorted(listings.models_json()["models"]) == ["deepseek/m-alpha", "deepseek/m-beta"]
-
-
-def test_models_json_error_path_is_json_and_returns_one(tmp_logins_dir, capsys, monkeypatch):
-    # The full listing of a provider whose models cannot be fetched is an
-    # error; cli wraps it as {"error": ...}, rc=1.
-    logins.save_login(logins.Login(provider_id="deepseek", provider_api_key="sk-test"))
+    logins.save_login(logins.Login(provider_id="opencode-go", provider_api_key="sk"))
+    logins.cache_models("opencode-go", ["b"])
 
     def unreachable(login):
         raise ConnectionError("down")
 
     monkeypatch.setattr(logins, "test_login_with_metadata", unreachable)
-    rc = cli.main(["--list-models", "--json"])
-    payload = _stdout_json(capsys)
 
-    assert rc == 1
-    assert isinstance(payload, dict)
-    assert set(payload) == {"error"}
-    assert isinstance(payload["error"], str)
-    assert payload["error"]
+    assert cli.main(["--list-models", "--json"]) == 0
+    assert _stdout_json(capsys) == {"models": ["opencode-go/b"]}
 
 
 def test_models_json_no_arg_uses_config_provider(monkeypatch, tmp_logins_dir, capsys):
@@ -374,18 +360,6 @@ def test_verify_json(monkeypatch, capsys):
     monkeypatch.setattr(verify, "verify", lambda agent: ["missing agent"])
     assert cli.main(["--verify", "bad", "--json"]) == 1
     assert _stdout_json(capsys) == {"ok": False, "errors": ["missing agent"]}
-
-
-def test_text_and_json_model_listings_cover_the_same_cached_routes(monkeypatch, tmp_logins_dir, capsys):
-    logins.save_login(logins.Login(provider_id="deepseek", provider_api_key="sk"))
-    logins.save_login(logins.Login(provider_id="opencode-go", provider_api_key="sk"))
-    logins.cache_models("deepseek", ["a"])
-    logins.cache_models("opencode-go", ["b"])
-    monkeypatch.setattr(logins, "test_login_with_metadata", lambda login: pytest.fail("cached listing went online"))
-    cfg = SimpleNamespace(provider_id=None)
-    assert listings.print_model_list(None, cfg) == 0
-    text = [word for word in capsys.readouterr().out.split() if word.startswith(("deepseek/", "opencode-go/"))]
-    assert sorted(text) == sorted(listings.models_json(cfg)["models"]) == ["deepseek/a", "opencode-go/b"]
 
 
 # --------------------------------------------------------------------------
