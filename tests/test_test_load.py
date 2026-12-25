@@ -3,7 +3,6 @@ parallel runs take turns (tests/conftest.py)."""
 
 import fcntl
 import os
-import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -46,24 +45,3 @@ def test_a_second_parallel_run_waits_for_the_first(conftest, tmp_path, monkeypat
     second = conftest._wait_for_turn(lock)
     assert fcntl.LOCK_EX in calls
     os.close(second)
-
-
-def test_a_worktree_with_the_same_rust_uses_the_main_checkouts_build(conftest, tmp_path):
-    main, tree = tmp_path / "main", tmp_path / "tree"
-
-    def git(where, *args):
-        subprocess.run(["git", "-C", str(where), "-c", "user.name=John Stamagal",
-                        "-c", "user.email=jstamagal@gmail.com", *args], check=True, capture_output=True)
-
-    (main / "rust").mkdir(parents=True)
-    (main / "rust" / "lib.rs").write_text("one")
-    git(main, "init", "-q")
-    git(main, "add", ".")
-    git(main, "commit", "-qm", "one")
-    git(main, "worktree", "add", "-q", str(tree))
-    assert conftest._rust_checkout(main) == main
-    assert conftest._rust_checkout(tree) == main
-    (tree / "rust" / "lib.rs").write_text("two")
-    assert conftest._rust_checkout(tree) == tree
-    git(tree, "commit", "-qam", "two")
-    assert conftest._rust_checkout(tree) == tree

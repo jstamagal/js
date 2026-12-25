@@ -277,8 +277,7 @@ def asking(settings: dict, asks: list[routing.Ask] | None, source: str = routing
             elif below[key]:
                 asks[:] = routing.without(asks, name)
         model, now = settings.get("MODEL"), settings.get("MODEL_ROLES")
-        if "model" not in fields and now != roles and model_roles.is_role(model, now) and (
-                model_roles.entries(model, roles) != model_roles.entries(model, now)):
+        if "model" not in fields and model_roles.changed_role(model, roles, now):
             fields["model"] = model
             asks[:] = [routing.changed(ask, model=None) if ask.model == model else ask for ask in asks]
         if fields:

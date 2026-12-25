@@ -130,12 +130,15 @@ class ReplState:
 
     def asks(self, cfg: Config) -> tuple[routing.Ask, ...]:
         """Everything the route of a turn started now is resolved from, the
-        roles as the live settings have them."""
+        roles as the live settings have them. A role in MODEL that they give
+        other models is named again, over the settings' PROVIDER and URL."""
         given, rest = routing.of_settings(self.loaded(cfg))
         for name in self.emptied:
             given = routing.without(given, name)
-        first, *more = given
-        return (routing.changed(first, roles=model_roles.table(self.settings)), *more, *rest, *self.typed)
+        roles, role = model_roles.table(self.settings), routing.settings_model(given).model
+        if model_roles.changed_role(role, given[0].roles, roles):
+            given = (*routing.without(given, "model"), routing.Ask(routing.CONFIG, model=role))
+        return (routing.changed(given[0], roles=roles), *given[1:], *rest, *self.typed)
 
     def loaded(self, cfg: Config) -> tuple[routing.Ask, ...]:
         """The asks the run started with, first what its settings ask."""

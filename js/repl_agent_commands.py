@@ -107,21 +107,22 @@ async def connect_eager_mcp(state: ReplState, cfg: Config) -> None:
 
 def _settled_as(state: ReplState, cfg: Config, agent: str) -> run_assembly.SettledRun:
     """The main chat settled as ``agent``'s, as `run_assembly.settle_for` does
-    for one reopened with --agent: only here what the run was started with and
-    what was typed since stand for what a chat's file and a command line say."""
+    for one reopened with --agent: it stays on its model (`Resume.stamp`) and
+    effort. With nothing in it yet, on the model the run or the user named,
+    else on ``agent``'s own, as a fresh one."""
     if cli_options.current().chat:
         cli_options.restore_chat(agent)
     now = state.config_for_turn(cfg)
-    given, rest = routing.of_settings(state.loaded(cfg))
-    given = (replace(given[0], roles=now.asks[0].roles), *given[1:])
-    chosen = (any(ask.source == routing.MODEL_FLAG for ask in rest)
-              or any(ask.model or ask.provider_id or ask.base_url for ask in state.typed))
-    if not chosen:
-        now = config.apply_route(now, routing.resolve(given), asks=given)
+    stamp, effort = M.config_stamp(now), run_assembly.stamped_effort(M.config_stamp(now))
+    if not state.messages:
+        effort, (given, rest) = None, routing.of_settings(state.loaded(cfg))
+        if not (any(ask.source == routing.MODEL_FLAG for ask in rest)
+                or any(ask.model or ask.provider_id or ask.base_url for ask in state.typed)):
+            given = (replace(given[0], roles=now.asks[0].roles), *given[1:])
+            stamp, now = None, config.apply_route(now, routing.resolve(given), asks=given)
     now = login_defaults.for_turn(run_assembly.as_agent(replace(now, layer_agent={}, layer_agent_default={}), agent))
     return run_assembly.settle_for(run_assembly.REPL, now, resumed=run_assembly.Resume(
-        ask=next((ask for ask in rest if ask.source == routing.RESUME), None),
-        layer=state.live_resume, left=cfg.agent_id, stays=chosen))
+        stamp=stamp, layer={"EFFORT": effort} if effort else {}, left=cfg.agent_id))
 
 
 async def go_on_as(state: ReplState, agent: str) -> str | None:
@@ -143,13 +144,14 @@ async def go_on_as(state: ReplState, agent: str) -> str | None:
             break
     spec, resumed = settled.prompt_spec, settled.resume
     now = run_assembly.as_agent(cfg, agent)
-    if not resumed.stays:
+    if resumed.stamp is None:
         asks = settled.config.asks
         now, state.asked = config.apply_route(now, routing.resolve(asks), asks=asks), None
-    brought_effort = resumed.layer != state.live_resume
-    if brought_effort:
-        state.live_resume, state.settings["EFFORT"] = resumed.layer, (cfg.settings or {}).get("EFFORT")
-    repl_settings_commands.mark_brought(state, now, model=not resumed.stays, effort=brought_effort)
+    was = state.settings.get("EFFORT")
+    state.settings["EFFORT"] = resumed.layer.get("EFFORT") or (
+        (cfg.settings or {}).get("EFFORT") if state.live_resume else was)
+    state.live_resume = resumed.layer
+    repl_settings_commands.mark_brought(state, now, model=resumed.stamp is None, effort=state.settings["EFFORT"] != was)
     turns.cfg = now
     state.system, state.prompt_spec = settled.system, spec
     state.tool_registry, state.tool_selectors = settled.registry, spec.tool_selectors

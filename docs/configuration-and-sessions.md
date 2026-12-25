@@ -662,7 +662,8 @@ js --session repl-2026-11-28-15-35/agents/explore-01 -p "go on"
 
 A resumed session continues on the model, provider and reasoning level of its
 last stamp (see below) unless the run names them with `--model` or
-`--reasoning`; `--model` beats the stamp. When the stamped provider is neither
+`--reasoning`; `--model` beats the stamp. That holds when `--agent` gives the
+chat to another agent too, unless nothing was said in it yet. When the stamped provider is neither
 the configured one nor logged in, the session runs on the configured model
 and js prints one line naming the stamped model and the one it continues on.
 `--last` resumes the agent's most recently used session, wherever it is
