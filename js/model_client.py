@@ -182,7 +182,7 @@ def resolve_model(
     elif wire.responses:
         protocol = stream_protocols.ResponsesProtocol()
     settings = {"base_url": provider_base_url, "api_key": api_key, "headers": headers or None, "protocol": protocol}
-    provider = ai.get_provider(wire.sdk, client=client, **settings)
+    provider = providers.sdk_provider(wire.sdk, client=client, **settings)
     if not provider.api_key and client is not None:
         # ai streams from a provider with no key only through an SDK client the
         # caller hands it. A keyless route (llama-server, a local proxy) is
@@ -246,19 +246,16 @@ def tool_specs_to_ai_tools(specs: list[dict]) -> list[ai.types.tools.Tool]:
     ]
 
 
-def _lay_headers(sdk_client: Any, headers: dict[str, str]):
-    """A request hook that settles each outgoing request's headers once the
-    SDK has added its own: ``headers`` (the login's, EXTRA_HEADERS) replace
-    the SDK's defaults under any spelling, then the SDK's auth header from
-    the login's key replaces any configured one. Each name goes out once."""
-    auth = {name: value for name, value in dict(getattr(sdk_client, "auth_headers", None) or {}).items()
-            if value}
-
-    async def lay(request: Any) -> None:
-        for name, value in (*headers.items(), *auth.items()):
-            request.headers[name] = value
-
-    return lay
+def _own_headers(model: ai.Model, sdk_client: Any) -> dict[str, str]:
+    """The headers a request to ``model`` goes out with over the SDK's own:
+    the login's and EXTRA_HEADERS replace the SDK's defaults under any
+    spelling, then the SDK's auth header from the login's key replaces any
+    configured one. Each name goes out once. js.chat_completions lays its own."""
+    headers = {} if sdk_client is None else dict(getattr(model.provider, "headers", None) or {})
+    if not headers:
+        return {}
+    return with_extra_headers(headers, {
+        name: value for name, value in dict(getattr(sdk_client, "auth_headers", None) or {}).items() if value})
 
 
 def _sdk_client(model: ai.Model) -> Any:
@@ -316,13 +313,12 @@ async def _open_stream(
                 params = replace(params, extra_headers={**extra_headers, **omissions})
         http_client = _http_client(model)
         if http_client is not None:
-            # js.chat_completions lays its own.
-            headers = {} if sdk_client is None else dict(getattr(model.provider, "headers", None) or {})
             await cleanup.enter_async_context(stream_transport.own_responses(
                 http_client, call,
                 on_request=on_request, on_bytes=on_bytes,
                 timeout={"connect": connect_timeout, "read": None},
-                request_hooks=(_lay_headers(sdk_client, headers),) if headers else (),
+                request_hooks=(stream_transport.stay_home((sdk_client or model.provider).base_url,
+                                                          _own_headers(model, sdk_client)),),
             ))
         if isinstance(model.provider, chat_completions.ChatProvider) and isinstance(messages, history_record.SentMessages):
             model.provider.sent = messages

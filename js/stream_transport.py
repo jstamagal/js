@@ -16,7 +16,14 @@ import asyncio
 import contextlib
 import contextvars
 import time
-from collections.abc import AsyncGenerator, AsyncIterable, AsyncIterator, Callable, Iterator
+from collections.abc import (
+    AsyncGenerator,
+    AsyncIterable,
+    AsyncIterator,
+    Callable,
+    Iterator,
+    Mapping,
+)
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
 from typing import Any
@@ -238,6 +245,31 @@ class _OwnedCoreStream:
                 await self._iterator.aclose()
         finally:
             await self._stream.aclose()
+
+
+# The only headers that go along when a request is redirected to another origin.
+_KEPT_AWAY = frozenset({"host", "accept", "accept-encoding", "connection", "content-type", "content-length",
+                        "transfer-encoding", "user-agent"})
+
+
+def stay_home(base_url: Any, headers: Mapping[str, str] | None = None) -> Callable[[Any], Any]:
+    """A request hook for the client of ``base_url``: ``headers`` go on every
+    request to that origin, over what is there. A request redirected to another
+    one loses them, the key and all else of the login's. The same host's https
+    in place of its http is the same origin, as httpx has it."""
+    home, laid = httpx2.URL(str(base_url)), dict(headers or {})
+    named = {name.lower() for name in laid}
+
+    async def settle(request: Any) -> None:
+        there = request.url
+        if there.origin == home.origin or (
+                (home.scheme, home.origin.port) == ("http", 80) and there.origin == home.copy_with(scheme="https", port=443).origin):
+            request.headers.update(laid)
+            return
+        for name in {name for name in request.headers if name not in _KEPT_AWAY or name in named}:
+            del request.headers[name]
+
+    return settle
 
 
 # The hooks of the model request running in this context. A client carries

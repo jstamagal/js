@@ -6,6 +6,7 @@ import tomllib
 from dataclasses import replace
 from pathlib import Path
 
+import ai
 import httpx2
 import pytest
 
@@ -179,7 +180,7 @@ def test_test_login_uses_effective_provider_id(monkeypatch, tmp_logins_dir):
         captured.update(kwargs)
         return Provider()
 
-    monkeypatch.setattr(logins.ai, "get_provider", fake_get_provider)
+    monkeypatch.setattr("ai.get_provider", fake_get_provider)
     models, _ = logins.test_login_with_metadata(
         logins.Login(
             provider_id="my-proxy",
@@ -210,8 +211,8 @@ def test_test_login_with_metadata_reads_ids_and_limits_from_one_listing(monkeypa
             {"id": "plain-model", "object": "model"},
         ]})
 
-    get_provider = logins.ai.get_provider
-    monkeypatch.setattr(logins.ai, "get_provider", lambda *args, **kwargs: get_provider(
+    get_provider = ai.get_provider
+    monkeypatch.setattr(ai, "get_provider", lambda *args, **kwargs: get_provider(
         *args, **kwargs, client=httpx2.AsyncClient(transport=httpx2.MockTransport(respond))))
 
     models, metadata = logins.test_login_with_metadata(

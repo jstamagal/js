@@ -18,7 +18,6 @@ from dataclasses import asdict, dataclass, field, fields, replace
 from pathlib import Path
 from typing import Any
 
-import ai
 import tomli_w
 from ai.providers.openai import errors as openai_errors
 from ai.providers.openai.provider import OpenAICompatibleProvider
@@ -480,11 +479,13 @@ def cliproxyapi_problem(base_url: str | None) -> str:
     by what its root GET / answers; else one line saying it is not and why."""
     import urllib.request
 
-    root = (base_url or "").strip().rstrip("/").removesuffix("/v1")
+    from .model_metadata import _join_url, _server_root_url
+
+    root = _server_root_url((base_url or "").strip())
     if not root:
         return "the login has no base URL, so it is not a CLIProxyAPI endpoint"
     try:
-        with urllib.request.urlopen(root + "/", timeout=10) as resp:
+        with urllib.request.urlopen(_join_url(root, ""), timeout=10) as resp:
             answer = json.loads(resp.read())
     except Exception as exc:  # noqa: BLE001 - whatever failed, it was not shown to be CLIProxyAPI
         return f"{root} is not a CLIProxyAPI endpoint (GET / failed: {type(exc).__name__}: {exc})"
@@ -722,18 +723,19 @@ async def fetch_models_with_metadata(login: Login) -> tuple[list[str], dict[str,
     # The shape selects a protocol for a new login. The login's own provider
     # determines which environment credentials the endpoint can use.
     api_key = providers.sdk_api_key(sdk, provider_def, login.provider_api_key)
-    provider = ai.get_provider(
-        sdk,
-        base_url=login.provider_base_url,
-        api_key=api_key,
-        headers=login.provider_headers or None,
-    )
+    provider = providers.sdk_provider(
+        sdk, base_url=login.provider_base_url, api_key=api_key, headers=login.provider_headers or None)
     metadata: dict[str, ModelCacheMetadata] = {}
     # No client-side allowlist: the live API list is the source of truth, so the
     # login picker shows exactly what the endpoint serves (e.g. opencode-go's
     # glm-5.2) instead of a curated tuple that goes stale the moment a model ships.
     try:
         omissions = providers.sdk_keyless_headers(sdk, login.provider_headers) if api_key == "" else None
+        client = getattr(provider, "sdk_client", None)
+        if (http := getattr(client, "_client", None)) is not None:
+            from . import stream_transport
+
+            http.event_hooks["request"].append(stream_transport.stay_home(client.base_url))
         if isinstance(provider, OpenAICompatibleProvider):
             from openai import OpenAIError
 
