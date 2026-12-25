@@ -135,7 +135,7 @@ class _Codes(dict):
 
     def __missing__(self, token: _TokenType) -> str:
         if not self._style.styles_token(token):
-            self[token] = self[token.parent]
+            self[token] = (self._back if self._colour else "") or self[token.parent]
             return self[token]
         look, back = self._style.style_for_token(token), self._back
         codes = [code for code, name in (("1", "bold"), ("3", "italic"), ("4", "underline")) if look[name]]
