@@ -33,6 +33,7 @@ from prompt_toolkit.key_binding import merge_key_bindings
 from . import (
     agent_messages,
     agents_view,
+    allocator,
     attach,
     board,
     board_panel,
@@ -654,6 +655,8 @@ class Turns:
     def _turn_ended(self, task: asyncio.Task) -> None:
         self.on_end(None if task.cancelled() else task.exception())
         self.advance()
+        if not self.busy():
+            allocator.trim()
 
     def _command_ended(self, command: _Command, task: asyncio.Task) -> None:
         self.waiting.remove(command)

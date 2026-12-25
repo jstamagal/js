@@ -455,6 +455,7 @@ async def _record_tool_results(pending_calls: list[tool_calls.PendingToolCall], 
             if pc.id not in progress.records:
                 progress.record(pc, {}, "")
     finally:
+        context.stops.batch = None
         context.turn_status.tool_end()
         # Also runs on cancellation, before the REPL persists the turn
         # and balances genuinely unanswered calls with orphan markers.
