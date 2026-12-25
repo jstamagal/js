@@ -192,6 +192,13 @@ def test_xais_own_paid_api_is_asked_only_by_its_name(
         assert "502" in result and set(asked) == {"box.test"}
 
 
+def test_a_model_only_xais_own_api_could_have_says_how_to_name_it(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    _logins(monkeypatch, xai="https://api.x.ai/v1")
+    monkeypatch.setattr(web_search, "urlopen", lambda *given: pytest.fail("a request went out"))
+    refused = web_search.grok_search("anything", context=ToolContext(cwd=tmp_path, grok_search_model="grok-4.7"))
+    assert refused.startswith("ERROR") and "xai/MODEL" in refused
+
+
 def test_cancelling_the_turn_aborts_a_grok_search_waiting_on_its_answer(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     asked, release = threading.Event(), threading.Event()
 

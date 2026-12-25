@@ -356,6 +356,8 @@ list the agent does not get it, and the first screen says so:
 *** grok_search disabled: no login lists grok-4.7
 ```
 
+When the only login it could be on is xAI's own API, the line says how to name it.
+
 An answer given without a search is an error. A failed request is one that names
 what broke: the proxy, the Grok login on it, or the model. The next login or
 model is asked then, and its answer ends with what failed before it.

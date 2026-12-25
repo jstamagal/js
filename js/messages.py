@@ -792,6 +792,8 @@ ROLE_MOVED = Message("{passed}; going on with {model}")
 ROLE_NOTHING_HERE = Message("{role}: no model to run on: {passed}")
 ROLE_NO_LOGIN = Message("{role}: no model to run on: {passed}. You have no login yet: run `js auth login`.")
 GROK_OFF = Message("grok_search disabled: no login lists {model}")
+GROK_BY_NAME = Message("grok_search disabled: xAI's own API is asked only for a model written {login}/MODEL, "
+                       "and no other login lists {model}")
 ROLE_NOT_SET = Message("{role}: no model is set; run js --login")
 NO_MODEL = Message("no model", banner=False)
 MODEL_NOT_SET = Message("model: none is set; run js --login")

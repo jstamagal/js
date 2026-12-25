@@ -347,7 +347,13 @@ class GrokLookup:
         if self.offered is None:
             self.heard.wait()
             self.settle()
-        return None if self.offered else msgs.GROK_OFF.said(model=self.models[0])
+        return None if self.offered else self.why_not()
+
+    def why_not(self) -> msgs.Said:
+        """The line that says why no login gives grok_search."""
+        paid = _grok_routes(self.models).keys() - _grok_logins(self.models).keys()
+        return (msgs.GROK_BY_NAME.said(login=min(paid), model=self.models[0]) if paid else
+                msgs.GROK_OFF.said(model=self.models[0]))
 
 
 def _grok_known() -> tuple[Path, set[str]]:
@@ -373,15 +379,19 @@ def grok_lookup(source: Any) -> GrokLookup | None:
     return _grok_lookup(role and model_roles.entries(role, roles) or (setting,), source.user_agent)
 
 
-def _grok_logins(models: tuple[str, ...]) -> dict[str, ModelRoute]:
-    """The address and key of each login that may be asked for one of
-    ``models``: the saved ones, and XAI_API_KEY for one that says `xai/`.
-    A login with no address of its own is Anthropic's or OpenAI's API."""
+def _grok_routes(models: tuple[str, ...]) -> dict[str, ModelRoute]:
+    """The address and key of each saved login, and of XAI_API_KEY for one of
+    ``models`` that says `xai/`. A login with no
+    address of its own is Anthropic's or OpenAI's API."""
     named = any(model_roles.names_login(entry, "xai") for entry in models)
     names = {*_logins.load_logins(), *(["xai"] if named and _logins.env_key(providers.get_provider("xai")) else [])}
     routes = {name: routing.resolve([routing.Ask(routing.CONFIG, provider_id=name)]) for name in names}
-    return {name: route for name, route in routes.items()
-            if route.base_url and any(_may_ask(entry, name, route) for entry in models)}
+    return {name: route for name, route in routes.items() if route.base_url}
+
+
+def _grok_logins(models: tuple[str, ...]) -> dict[str, ModelRoute]:
+    """Those that may be asked for one of ``models``."""
+    return {name: route for name, route in _grok_routes(models).items() if any(_may_ask(entry, name, route) for entry in models)}
 
 
 def _may_ask(entry: str, name: str, route: ModelRoute) -> bool:
