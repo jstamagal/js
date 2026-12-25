@@ -90,9 +90,9 @@ Provider env overrides (always win over the config files):
   `~/.js/etc/secret-patterns`) calls it a secret or it is 32 hex
   digits, dashed as a UUID or not; otherwise it stays in the model,
   so `:free`, `:27b` and `:Q4_K_M` survive. A key it misses goes in
-  `--extra API_KEY=x` beside `-u`, or in `JS_API_KEY` beside `JS_BASE_URL`.
-  No key: `ENDPOINT_DEFAULT_KEY`. `JS_API_KEY` goes to a `-u` address only when
-  the settings name no other server.
+  `JS_API_KEY`. No key: `JS_API_KEY`, else `ENDPOINT_DEFAULT_KEY`. A
+  `JS_API_KEY` in a `.env` is for the server of that `.env`, not for a `-u`
+  address.
 - No `@`: the model is `JS_MODEL`; with no `JS_MODEL` it is an error.
 - A `[` is an error: the wire goes in the scheme and effort goes in `-r`.
 - `-u` beats `JS_MODEL`, `JS_API_KEY` and `JS_PROVIDER`. In `JS_BASE_URL`, a

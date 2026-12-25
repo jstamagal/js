@@ -15,7 +15,7 @@ def resolve(*, asks, url, explicit_model, default_model, values, missing, media=
     settings themselves."""
     model = explicit_model or default_model
     if url:
-        endpoint = endpoint_uri.split(url)
+        endpoint = endpoint_uri.typed(url, os.environ)
         if explicit_model and endpoint.model and explicit_model != endpoint.model:
             raise ValueError("the explicit model and the model embedded in its endpoint URL disagree")
         model = explicit_model or endpoint.model or default_model

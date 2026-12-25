@@ -1161,7 +1161,7 @@ OPT_URL = Message(
     "Reach an endpoint with no saved login in one string: [wire+]scheme://model[:key]@host/path. "
     "Wire is openai+, responses+ or anthropic+; with none, a path ending in /v1 is OpenAI "
     "chat-completions and anything else is Anthropic. The text after the last colon is the key "
-    "when it looks like one; otherwise it stays in the model, and the key goes in --extra API_KEY=x. No key: a dummy. "
+    "when it looks like one; otherwise it stays in the model. No key: JS_API_KEY, else a dummy. "
     "No @: the model is JS_MODEL. E.g. http://qwen3:27b@box:11434/v1  |  "
     "anthropic+https://deepseek-v4-pro:sk-xxxx@api.deepseek.com/anthropic. "
     "Desugars to --extra MODEL/PROVIDER/BASE_URL/API_KEY, "

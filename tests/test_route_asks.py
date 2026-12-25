@@ -482,7 +482,7 @@ def led(home, project, ways, *, empty=False):
         os.environ.update({f"JS_{key}": value for key, value in asked["environment"].items()})
         dotenv.load(project)
         extras = [f"{key}={value}" for key, value in flags.items()]
-        extras = endpoint_uri.as_extras(url, {}, extras) if url else extras
+        extras = endpoint_uri.as_extras(url, os.environ, extras) if url else extras
         chat = Chat(run_assembly.route(from_env(save_session=False, sources=InvocationSources(
             extras=tuple(extras), presets=("pre",), explicit_endpoint=bool(url))), model))
         for key, value in asked["chat"].items():
@@ -509,6 +509,8 @@ def test_no_pair_of_ways_takes_a_key_to_a_server_it_was_not_given_for(home, tmp_
             of_its_own["given-0"] = alone[low][0]
         elif named := {"PROVIDER": BETA[0], "BASE_URL": "https://url1.test/v1"}.get(high[1]):
             of_its_own["given-0"] = named
+        if (low, high) == (("environment", "API_KEY"), ("flags", "-u")):  # typed for that URL
+            of_its_own["given-0"] = "http://url1.test/v1"
         if of_its_own.get(key, url) != url:
             wrong.append((low, high, url, key))
     assert wrong == []
@@ -581,6 +583,24 @@ def test_a_js_started_from_js_has_the_key_of_the_dotenv_with_its_server_only(hom
     assert route(start())[2:] == here
     monkeypatch.setenv("JS_API_KEY", "given")
     assert route(start())[3] == "given"
+
+
+def test_a_key_typed_beside_u_goes_to_that_address_and_no_other(home, monkeypatch):
+    configure(home, MODEL="alpha/m", API_KEY="alphas")
+
+    def on(url):
+        return Chat(from_env(save_session=False, sources=InvocationSources(
+            extras=endpoint_uri.as_extras(url, os.environ), explicit_endpoint=True)))
+
+    assert on("http://m@box.test/v1").route[2:] == ("http://box.test/v1", endpoint_uri.DUMMY_KEY)
+    monkeypatch.setenv("JS_API_KEY", "typed")
+    chat = on("http://m@box.test/v1")
+    assert chat.route[2:] == ("http://box.test/v1", "typed")
+    assert chat.model("alpha/m").route[2:] == (ALPHA[0], "alphas")
+    monkeypatch.setenv("JS_BASE_URL", "http://other.test/v1")
+    assert on("http://m@box.test/v1").route[2:] == ("http://box.test/v1", "typed")
+    monkeypatch.setenv("JS_MODE", "repl")  # started by js, with the key and address of its .env
+    assert on("http://m@box.test/v1").route[2:] == ("http://box.test/v1", endpoint_uri.DUMMY_KEY)
 
 
 def test_a_key_beside_a_short_name_waits_for_the_model_lists(home, monkeypatch):

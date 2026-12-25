@@ -18,15 +18,16 @@ the last colon is the key when the shared secret detector
 (``js/secret_patterns.py``) calls it a secret or it is 32 hex digits, dashed as
 a UUID or not, which some servers hand out as keys; otherwise it is part of the
 model, so ``:free``, ``:27b`` and ``:Q4_K_M`` stay in the model id. With no
-key, `routing.resolve` says which one goes there: one given beside the URL,
-else ``ENDPOINT_DEFAULT_KEY``. With no ``@``, the model is ``JS_MODEL``.
+key, a ``-u`` URL takes the shell's ``JS_API_KEY`` (`typed`); else
+`routing.resolve` says which one goes there: one given beside the URL, else
+``ENDPOINT_DEFAULT_KEY``. With no ``@``, the model is ``JS_MODEL``.
 """
 
 from __future__ import annotations
 
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from . import messages as msgs, secret_patterns, settings as _settings
@@ -141,13 +142,28 @@ def _env(env: Mapping[str, str], key: str) -> str | None:
     return next((env[name] for name in names if env.get(name)), None)
 
 
+def typed(spec: str, env: Mapping[str, str]) -> EndpointURL:
+    """`split` for the URL of a ``-u``. One without a key gets the JS_API_KEY
+    of the shell, which one from a `.env` is not. A js started by js can have
+    its parent's from there, beside its server (`setting_layers.hand_on_key`)."""
+    from . import providers, setting_layers
+
+    url = split(spec)
+    if url.api_key:
+        return url
+    provider, base_url, model, key = (setting_layers.shell_value(env, name) for name in (
+        "JS_PROVIDER", "JS_BASE_URL", "JS_MODEL", setting_layers.KEY_VARIABLE))
+    handed_on = "JS_MODE" in env and (provider or base_url or url.model and providers.parse_model_prefix(model)[0])
+    return url if handed_on or not key else replace(url, api_key=key)
+
+
 def as_extras(spec: str, env: Mapping[str, str], extras: Sequence[str] = ()) -> tuple[str, ...]:
     """The settings the ``-u`` spec sets as ``--extra`` arguments, under
     ``extras``, which beat them: a BASE_URL there that names another server
     gets no key of this one. ``JS_MODEL`` fills in the model the URL leaves out."""
     from .setting_values import setting_at
 
-    url = split(spec)
+    url = typed(spec, env)
     model = url.model or _env(env, "MODEL")
     if not model:
         raise EndpointSpecError(msgs.ENDPOINT_NO_MODEL.format(spec=shown(spec.strip())))

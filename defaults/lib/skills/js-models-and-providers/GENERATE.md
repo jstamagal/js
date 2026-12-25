@@ -52,7 +52,7 @@ would pay twice. A connection lost after the request went out may have cost too,
 so the same model is not asked again, only the next one.
 
 - **`-m provider/model`** routes like chat models (`routing.resolve`): it needs a saved login, a pinned `PROVIDER`, or `OPENROUTER_API_KEY`. `elevenlabs/<id>` with no login goes to `https://api.elevenlabs.io/v1` with `ELEVENLABS_API_KEY`.
-- **`-u URL`** is the same `model[:key]@host/path` form as chat `-u`. Key order: the URL, an `API_KEY` set for that same URL or for no server at all, `ELEVENLABS_API_KEY` (for the ElevenLabs host), `ENDPOINT_DEFAULT_KEY`. `EXTRA_HEADERS` are added.
+- **`-u URL`** is the same `model[:key]@host/path` form as chat `-u`. Key order: the URL, `JS_API_KEY`, an `API_KEY` set for that same URL or for no server at all, `ELEVENLABS_API_KEY` (for the ElevenLabs host), `ENDPOINT_DEFAULT_KEY`. `EXTRA_HEADERS` are added.
 - **Spaces.** `--space owner/name`, or model `hf.space/owner/name`, is a Hugging Face Gradio Space (token `HF_TOKEN`); images and video only.
 - **Base URL fallbacks** when the route has none: `openai` → api.openai.com/v1, `mistral` → api.mistral.ai/v1, `elevenlabs` → api.elevenlabs.io/v1. Any other provider needs a base URL.
 

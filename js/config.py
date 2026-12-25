@@ -579,8 +579,13 @@ def configured_asks(asks: Iterable[_routing.Ask], settings: dict, *,
                     explicit_endpoint: bool = False) -> tuple[_routing.Ask, ...]:
     """``asks`` of the layers ``settings`` were collected from as a run starts
     with them. With no MODEL, or an empty JS_MODEL, the stock one is asked for
-    last. A -u URL names the endpoint's own id."""
-    asks = [replace(ask, whole=True) if explicit_endpoint and ask.source == _routing.FLAG else ask for ask in asks]
+    last. A -u URL names the endpoint's own id, and the JS_API_KEY it took
+    (`endpoint_uri.typed`) is for no other server."""
+    if explicit_endpoint:
+        taken = {ask.api_key for ask in asks if ask.source == _routing.FLAG}
+        asks = [replace(ask, whole=True) if ask.source == _routing.FLAG
+                else replace(ask, api_key=None) if ask.source == _routing.ENV and ask.api_key in taken else ask
+                for ask in asks]
     if not any(ask.model for ask in asks):
         asks.append(_routing.Ask(_routing.CONFIG, model=_settings.default_value("MODEL")))
     asks[0] = replace(asks[0], stand_in=_settings.knob(settings, "ENDPOINT_DEFAULT_KEY"),
