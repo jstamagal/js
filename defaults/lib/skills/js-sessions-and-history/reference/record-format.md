@@ -58,7 +58,8 @@ last line from a crashed writer is closed with `\n` before the next record.
 | `marker` | written when | effect on replay |
 |---|---|---|
 | `session_reset` | `js bench` starts an unfinished setup over; chats from before `/new` also have it from the old `/reset` | **clears** the history |
-| `rollback_to:N` | any save whose live list no longer matches the replay (aborted turn, failed unstarted turn, edit of the last message, microcompact rewriting tool results) | heals tool pairs, then **keeps the first N** messages |
+| `rollback_to:N` | any save whose live list no longer matches the replay (aborted turn, failed unstarted turn, edit of the last message, microcompact rewriting tool results), and `/rewind` | heals tool pairs, then **keeps the first N** messages |
+| `rollback_to:N:K` | `/rewind` to a message from before the last K compactions | puts back the messages the first of those K summarized, then **keeps the first N** of them; inert when there were fewer compactions |
 | `compaction:{json}` | `/compact`, `js --compact`, auto/in-turn/idle compaction | **replaces** the history (below) |
 | `system:{"system":"…"}` | first saved launch (REPL, `-p`, a subagent) | none; the newest one is the system prompt a resume sends byte for byte |
 | `prompt_seen:<sha256[:16]>` | a saved launch (REPL, `-p`, a subagent) whose prompt files differ from the last hash; written once the model has the reminder | none; a changed hash adds the `prompt-changed` reminder |
@@ -124,6 +125,9 @@ OpenAI-shaped, plus js's own keys. Roles: `user`, `assistant`, `tool`, `system`.
 - `author`: who wrote it when the user did not: `js`, or an agent's name
   (`history_record.js_message`). Absent on the user's own messages, and on
   everything written before the field existed. Never sent to a provider.
+- `typed`: the line the user typed, where `content` says something else (an
+  `@file`, a pasted image, a skill or command file); `/rewind` gives it back.
+  Never sent to a provider.
 - `steered: true`: injected into a running turn (typed while it ran,
   background-task completions, swarm messages).
 - `resume_nudge: true`: js's "Output token limit hit. Resume directly…" after a
@@ -162,7 +166,8 @@ records; replay builds them from the compaction mark.
 3. `message` → append (expanding `$JS_CHAT/`).
 4. `mark` → `rewrite_history`:
    - `session_reset` → clear.
-   - `rollback_to:N` → heal, then cut to N.
+   - `rollback_to:N` → heal, then cut to N. With `:K`, go back to the messages the
+     Kth-last compaction summarized first, and cut those.
    - `compaction:` → heal, clamp `keep_from`, then
      `[{"role":"user","content":"<compaction-summary>\n…\n</compaction-summary>"}, rehydrated?, *history[keep_from:]]`,
      with signed reasoning dropped from the tail.
@@ -195,6 +200,7 @@ twice); js repairs those epochs (`memory._Reappends`).
 | ^C after progress | the turn's messages + `turn_interrupted` |
 | ^C before progress / failed unstarted turn | `rollback_to:<user msg index>` + `turn_aborted` or `error: …` |
 | `/new` | nothing in this chat; a new chat directory is claimed |
+| `/rewind` | pending messages, then the `rollback_to:` mark |
 | compaction | pending messages, then the `compaction:` mark |
 | microcompact clearing | `rollback_to:k` + every message from the first cleared one on, appended again |
 | `/name`, `/model` | `title`, `model_switch` |

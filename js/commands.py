@@ -99,6 +99,8 @@ COMMANDS: dict[str, Command] = {
                    repl="repl_session_commands._cmd_new", why=msgs.WHY_REPL, turn_state=True),
     "quit": Command("quit [note]", msgs.CMD_QUIT, msgs.HELP_GROUP_CHAT,
                     repl="repl_session_commands._cmd_quit", why=msgs.WHY_REPL),
+    "rewind": Command("rewind [N | tool]", msgs.CMD_REWIND, msgs.HELP_GROUP_CHAT,
+                      repl="repl_session_commands._cmd_rewind", why=msgs.WHY_REPL, turn_state=True, in_window=True),
     "sessions": Command("sessions [WORD... | search [WORD...] | show NAME | rename NAME TITLE]", msgs.COMMAND_SESSIONS,
                         msgs.HELP_GROUP_CHAT, shell="sessions_cli", repl="repl_session_commands.cmd_sessions",
                         turn_state=True),

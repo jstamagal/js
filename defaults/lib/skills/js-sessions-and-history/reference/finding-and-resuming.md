@@ -213,6 +213,7 @@ REPL re-execs js on it (`Switching to session NAME in DIR`).
 | `/sessions [WORD...]` | the list, `show NAME`, `rename NAME TITLE`; `search [WORD...]` is the picker (refused while a turn runs) |
 | `/name [title]` | append a `title` record; bare prints it |
 | `/new` | leave this chat whole, claim a new chat of the same kind, re-exec into it |
+| `/rewind [N \| tool]` | move this chat back to before the user's Nth-last message, or before the last step's tool calls; one `rollback_to:` mark |
 | `/compact [-m model] [focus]` | compact now (see `compaction-and-context.md`) |
 | `/stats` | this run's summary box (also printed when the REPL ends); usage totals by kind and model; message count |
 | `/copy [N]` | Nth last answer to the clipboard (`COPY_COMMAND`, `wl-copy`, `xclip`, OSC 52) |

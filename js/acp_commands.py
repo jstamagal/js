@@ -19,7 +19,8 @@ if TYPE_CHECKING:
 # The REPL commands that make sense with no terminal: what the client says of
 # each, and what it needs. The model, the effort and the agent are session
 # options of the protocol.
-OFFERED = {"compact": (msgs.ACP_COMPACT, ""), "stats": (msgs.ACP_STATS, ""), "name": (msgs.ACP_NAME, "the new title")}
+OFFERED = {"compact": (msgs.ACP_COMPACT, ""), "rewind": (msgs.ACP_REWIND, "N or tool"), "stats": (msgs.ACP_STATS, ""),
+           "name": (msgs.ACP_NAME, "the new title")}
 # A client may cut a longer description in the middle of a word.
 DESCRIPTION_CHARS = 1_000
 # `$NAME` anywhere in a prompt names a skill; `/skill NAME` and `/NAME` start one.

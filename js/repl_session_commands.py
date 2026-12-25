@@ -1,5 +1,5 @@
 """The REPL's session and conversation commands: /new, /stats, /copy, /view,
-/sessions, /name, /compact and /quit."""
+/sessions, /name, /rewind, /compact and /quit."""
 
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ from . import (
     command_line,
     compaction,
     conversation,
+    events,
     exline,
     history_record,
     jail,
@@ -255,6 +256,26 @@ def start_new_chat(state: ReplState, cfg: Config) -> tuple[Path, Path]:
         jailed=active is not None, options=tuple(command_line.run_option_words(command_line.INVOKED)))
     state.running = False
     return left, fresh
+
+
+def _cmd_rewind(arg: str, state: ReplState, cfg: Config, window=None) -> str | None:
+    """Move the chat back before the user's Nth-last message, or before the
+    last tool call. An `on` handler's waits for the turn it runs in."""
+    word = arg.strip().lower() or "1"
+    if word != "tool" and not (word.isdecimal() and int(word)):
+        return msgs.USAGE.said(usage="/rewind [N | tool]")
+    back = None if word == "tool" else int(word)
+    if window is not None:
+        return window.rewind(back) if isinstance(window, SubagentWindow) else msgs.REWIND_NO_CHAT.said()
+    if state.turns is not None:
+        state.turns.rewind(back, typed=events.current_call() is None)
+        return None
+    try:
+        removed, line = conversation.rewind(cfg, state.messages, runtime.T.STOCK_CONTEXT, back)
+    except (OSError, ValueError) as exc:
+        return msgs.of_error(exc)
+    conversation.say_rewound(back, removed, line)
+    return None
 
 
 def _compact_options(arg: str, state: ReplState) -> tuple[str | None, str, bool] | None:

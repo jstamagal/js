@@ -40,6 +40,7 @@ blocked.
 | `/agent [NAME]`, `/agent prompt` | The agent of the window you are in; with NAME its chat goes on with NAME: prompt, tools, settings, subagents, and its model unless you chose one. `prompt`: that agent's system prompt. |
 | `/sessions [WORD...]` | The saved chats, as `js sessions` prints them; `show NAME`, `rename NAME TITLE`; `search [WORD...]` is the picker, and choosing re-execs js there (restoring its `-C`). |
 | `/name [title]` | Session title. |
+| `/rewind [N \| tool]` | Move the focused chat back to before your Nth-last message (default 1), which returns to the input line; `tool` drops only the last tool call. The session file keeps everything; files stay as they are. |
 | `/compact [-m model] [focus]` | Compact the focused idle chat (workers need a saved chat); focus `up to here` forces it. |
 | `/compact auto on\|off` | `set COMPACTION_AUTO`, in any window and mid-turn. |
 | `/stats` | This run's summary box; the calls, tokens and cost by model of the chat in the window you are in; its message count in context. |

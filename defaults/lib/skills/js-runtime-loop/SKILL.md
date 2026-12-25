@@ -226,8 +226,8 @@ parent through `inherit()` (`subagents._child_context`). How to add one:
   `dataclasses.replace`). The context gets `context.config`, this turn's, which
   is what subagents inherit.
 - **Editing `messages` from another task mid-turn.** The turn owns the list
-  until it returns. The REPL refuses `turn_state` commands (`/new`, `/sessions search`,
-  `/cd`) and `/jail drop` while a main turn runs. `/compact` checks the chat
+  until it returns. The REPL refuses `turn_state` commands (`/new`, `/rewind`,
+  `/sessions search`, `/cd`) and `/jail drop` while a main turn runs. `/compact` checks the chat
   it targets: the main chat or the worker in the focused window.
 - **Expecting a per-turn `TOOL_ARGUMENT_STRICT`.** It has no TurnSetting row:
   `tool_args` reads it with `_settings.live_value`, so a subagent's or a

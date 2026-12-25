@@ -234,11 +234,13 @@ def standalone(line: str) -> Command | None:
 def waits_for_turn(command: Command, arg: str) -> bool:
     """Whether ``command`` with ``arg`` is refused while a turn runs: a
     `turn_state` command, but for `/compact auto on|off`, which sets a setting,
-    and /sessions with no picker."""
+    /sessions with no picker, and an `on` handler's /rewind, which waits."""
     if command is COMMANDS["compact"]:
         return not repl_session_commands.sets_auto(arg)
     if command is COMMANDS["sessions"]:
         return repl_session_commands.opens_picker(arg)
+    if command is COMMANDS["rewind"] and events.current_call() is not None:
+        return False
     return command.turn_state
 
 

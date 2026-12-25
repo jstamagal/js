@@ -438,7 +438,8 @@ def test_repl_at_file_attaches_text_file(monkeypatch, tmp_path, capsys):
     assert seen and "summarize " in seen[0]
     assert str(note) in seen[0] and f"@{note}" not in seen[0]
     assert "repl attachment" in seen[0]
-    assert load_replay_messages(cfg.session_file)[0] == {"role": "user", "content": seen[0]}
+    assert load_replay_messages(cfg.session_file)[0] == {
+        "role": "user", "content": seen[0], "typed": f"summarize @{note}"}
 
 
 def test_prompt_file_binary_attachment_uses_descriptor(monkeypatch, tmp_path, capsys):

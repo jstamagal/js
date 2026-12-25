@@ -8,7 +8,7 @@ CHAT_DIR is a js chat directory (holding session.jsonl), or the session.jsonl
 itself; a rotated `session.jsonl.xz` / `.gz` is read too.
 
 Default view ("retained", like js.memory.retained_messages): every message
-record in file order, minus the ones a `rollback_to:N` mark took back out.
+record in file order, minus the ones a `rollback_to:` mark took back out.
 Compaction and a session_reset mark take nothing out of this view (the history
 before them was really said).  --live prints instead the history js would send the model
 on resume (js.memory.load_replay_messages): reset clears, compaction replaces
@@ -114,6 +114,7 @@ def replay(path: Path):
     read: list[Entry] = []
     removed: set[int] = set()
     history: list[Entry] = []
+    compacted: list[list[Entry]] = []                             # what each compaction summarized
     events: list[tuple[int, float | None, str]] = []   # (position among message records, ts, text)
     metadata: list[dict] = []
     seen_calls: set[str] = set()
@@ -161,14 +162,22 @@ def replay(path: Path):
                 continue
             if marker == "session_reset":
                 history = []
+                compacted = []
                 seen_calls = set()
                 events.append((len(read), record.get("ts"), "history cleared (session_reset)"))
             elif marker.startswith("rollback_to:"):
                 try:
-                    keep = max(0, int(marker.split(":", 1)[1]))
+                    keep, undone = (max(0, int(number)) for number in f"{marker}:0".split(":")[1:3])
                 except ValueError:
                     continue
+                if undone > len(compacted):
+                    continue
                 history = heal(history)
+                if undone:                                        # back to before the last `undone` compactions
+                    back = compacted[-undone:]
+                    del compacted[-undone:]
+                    removed.update(e.index for later in (*back[1:], history) for e in later if e.index is not None)
+                    history = back[0]
                 removed.update(e.index for e in history[keep:] if e.index is not None)
                 del history[keep:]
                 seen_calls = {cid for e in history for cid in call_ids(e.message)}
@@ -194,6 +203,7 @@ def replay(path: Path):
                 head = [Entry(None, {"role": "user", "content": f"<compaction-summary>\n{data['summary']}\n</compaction-summary>"})]
                 if isinstance(data.get("rehydrated"), dict):
                     head.append(Entry(None, data["rehydrated"]))
+                compacted.append(history[:keep_from])
                 history = head + history[keep_from:]
                 phase = (data.get("trigger") or {}).get("phase", "manual") if isinstance(data.get("trigger"), dict) else "manual"
                 events.append((len(read), record.get("ts"), f"compaction ({phase}, kept from #{keep_from}, summary {len(data['summary'])} chars)"))

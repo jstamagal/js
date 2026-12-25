@@ -220,3 +220,58 @@ def test_ctrl_c_in_a_subagents_window_gives_its_queued_lines_back(monkeypatch, c
         input_of(live).reset()
 
     run_on_screen(monkeypatch, cfg, script)
+
+
+@pytest.mark.parametrize("back, line", [(1, "read @note.txt again"), (2, "go")])
+def test_a_rewound_message_comes_back_as_it_was_typed(monkeypatch, cfg, tmp_path, back, line):
+    (tmp_path / "note.txt").write_text("the note")
+    turn = Turn(monkeypatch)
+    turn.answer = True
+    turn.release.set()
+
+    async def script(live):
+        await live.enter("go")
+        await live.enter("read @note.txt again")
+        live._pipe.send_text(f"/rewind {back}\r")
+        await until(lambda: input_of(live).text == line, "the message to come back")
+        assert repl.M.load_replay_messages(cfg.session_file) == live.session.state.messages
+        live._pipe.send_text("\r")
+        await until(lambda: input_of(live).text == "", "the line to be sent")
+        await live.idle()
+
+    run_on_screen(monkeypatch, cfg, script)
+
+    def sent_in(call):
+        return [[getattr(part, "text", part.kind) for part in message.parts] for message in turn.asked[call]]
+
+    # Sent again, the message is what it was, after the same messages.
+    assert sent_in(-1) == sent_in({1: 2, 2: 0}[back])
+
+
+@pytest.mark.parametrize("tools", [False, True])
+def test_a_handler_rewinds_the_turn_that_failed_and_not_the_line_that_waits(monkeypatch, cfg, tools):
+    asked, sessions = [], []
+
+    async def model(**kwargs):
+        asked.append([message.parts for message in kwargs["messages"]])
+        if "XYZZY" not in str(asked[-1]):
+            return reply(text="ok")
+        assert len(asked) < 5, "the failed message is still sent"
+        if tools and len(asked) == 2:
+            return reply(("c1", "nothing", "{}"))
+        sessions[0].turns.send("later")
+        raise ValueError("refused")
+
+    monkeypatch.setattr(runtime.model_client, "stream_model_async", model)
+
+    async def script(live):
+        sessions.append(live.session)
+        await live.enter("first")
+        await live.enter("/on error rewind 1")
+        await live.enter("XYZZY")
+        assert input_of(live).text == ""
+
+    state = run_on_screen(monkeypatch, cfg, script)
+
+    assert [m["content"] for m in state.messages if m["role"] == "user"] == ["first", "later"]
+    assert "XYZZY" not in str(asked[-1])

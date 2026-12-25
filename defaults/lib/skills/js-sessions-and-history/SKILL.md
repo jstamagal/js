@@ -102,8 +102,8 @@ Every line: `{"id":<8 hex>,"parent":<id|null>,"kind":…,"ts":<epoch float>,…}
 | kind | holds |
 |---|---|
 | `session_metadata` | one per launch/resume: `version` 3, `cwd`, `home`, `agent`, `model`, `provider`, `mode` (`repl -p pipe commit subagent swarm bench`), `command`, `caller_key`, `parent_session`, `branched_from` |
-| `message` | `version` 1, `message` (OpenAI-shaped: `role`, `content`, `tool_calls[].function.arguments` as a JSON string, `tool_call_id`, `name`, `media`, `author`, `steered`, `resume_nudge`, reasoning keys), `stamp` `{model,provider,reasoning}` on assistant messages |
-| `mark` | `version` 1, `marker`: `session_reset`, `rollback_to:N`, `compaction:{json}` change history; `system:{…}`, `prompt_seen:…`, `turn_mode:…`, `workspace:{…}`, `tool_surface:{…}`, `tool_list:{…}`, `agent:{…}` (the chat goes on with another agent), `session_start`, `turn_interrupted`, `turn_aborted`, `error: …`, `event:{…}` are notes |
+| `message` | `version` 1, `message` (OpenAI-shaped: `role`, `content`, `tool_calls[].function.arguments` as a JSON string, `tool_call_id`, `name`, `media`, `author`, `typed`, `steered`, `resume_nudge`, reasoning keys), `stamp` `{model,provider,reasoning}` on assistant messages |
+| `mark` | `version` 1, `marker`: `session_reset`, `rollback_to:N` or `rollback_to:N:K`, `compaction:{json}` change history; `system:{…}`, `prompt_seen:…`, `turn_mode:…`, `workspace:{…}`, `tool_surface:{…}`, `tool_list:{…}`, `agent:{…}` (the chat goes on with another agent), `session_start`, `turn_interrupted`, `turn_aborted`, `error: …`, `event:{…}` are notes |
 | `usage` | per model call: `call` tokens/cost, `totals` running (the last one is the session total; subagent calls are also charged to every parent) |
 | `title`, `model_switch` | `/name`, `/model` |
 
@@ -194,7 +194,7 @@ Details: `reference/attachments-and-reminders.md`.
 - Looking for chats in `var/sessions/<project>/<id>.jsonl` (an older layout) or
   only in `var/sessions/` on a previous-layout home.
 - Editing or truncating `session.jsonl` to "fix" history. Use `/new`,
-  `/compact`, or a branch; js appends marks. An edited record breaks replay of
+  `/rewind`, `/compact`, or a branch; js appends marks. An edited record breaks replay of
   every later mark index.
 - Summing `usage` across a chat and its `agents/` runs (double counts).
 - Expecting `session.txt` to hold tool output.
@@ -243,7 +243,7 @@ automatically when opened. Details: `reference/disk-layout.md`.
 | `js/session_index.py` | `var/cache/sessions.sqlite` (summaries, message rows, FTS5); `catch_up` |
 | `js/session_picker.py`, `rust/sessions/` | the picker: js runs the `js-sessions` binary; it also serves `js sessions` (`js/sessions_cli.py`) |
 | `js/resume_view.py`, `js/message_times.py` | redraw on resume; message timestamps |
-| `js/repl_session_commands.py`, `js/repl_workspace_commands.py` | `/sessions /name /new /compact /stats /copy /view /quit`, `/cd /jail` |
+| `js/repl_session_commands.py`, `js/repl_workspace_commands.py` | `/sessions /name /new /rewind /compact /stats /copy /view /quit`, `/cd /jail` |
 | `js/run_assembly.py` | what a resume restores (model, effort, prompt, chat mode) |
 | `js/prompt_run.py`, `js/repl.py`, `js/cli.py`, `js/config.py`, `js/command_line.py` | `-p` run and Continue line; REPL resume; picker launch; `locate_session_file`; flags |
 | `js/compaction.py`, `compaction_summary.py`, `compaction_settings.py`, `compaction_attempt.py`, `microcompact.py` | compaction |

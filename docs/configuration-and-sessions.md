@@ -936,7 +936,9 @@ without an fsync of their own: the next message's covers the whole file.
 
 `rollback_to:N` truncates the loaded message list to `N`. The REPL writes this
 when a turn is aborted or a runtime exception happens after the user message was
-already appended.
+already appended, and `/rewind` when it moves the chat back. `rollback_to:N:K`
+first undoes the last `K` compactions: `N` then counts in the messages the first
+of them summarized.
 
 `compaction:{...}` marks rebuild loaded context as one `<compaction-summary>` user message plus a safe tail.
 
@@ -1045,6 +1047,14 @@ layout is an /fset format (`SUMMARY_*`, `RUN_*`) and every colour a
 `/new` leaves the chat exactly where it is, whole, and the REPL continues
 in a new chat of the same kind in the same project directory (`repl` for a
 named chat). Nothing is moved; the line it prints names both chats.
+
+## Rewind
+
+`/rewind [N]` moves the chat back to before the Nth-last message you wrote (the
+last one by default), and `/rewind tool` to before the last turn's last tool
+call, or all the calls of that step. It appends one `rollback_to:` mark: the
+session file keeps every message, and what stays in the chat is sent as it was,
+so the provider's cache of it still holds.
 
 ## Rotation
 

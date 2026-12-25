@@ -176,8 +176,8 @@ of the REPL too: in T3, **Settings → Providers → js → Native sessions**.
 Deleting one there takes it off the client's list and keeps it in js. A prompt
 to a chat that is open in a terminal is refused until that js is closed.
 
-The `/` menu has `/compact`, `/stats`, `/name` and your command files, the `$`
-menu your skills. `$NAME` anywhere in what you type loads that skill. Any other
+The `/` menu has `/compact`, `/rewind`, `/stats`, `/name` and your command
+files, the `$` menu your skills. `$NAME` anywhere in what you type loads that skill. Any other
 REPL command answers that it works in the REPL.
 
 Text, reasoning and tool activity stream into the thread: the diff of an edit,
@@ -468,6 +468,17 @@ working directory back, and under the same `-C` it puts the `/jail add` paths ba
 `/new` leaves the chat as it is, whole, and continues in a new chat in the
 same project; the old one resumes like any chat. A session that is not saved
 (`js -n`) is only cleared.
+
+`/rewind` takes the chat back to before your last message, `/rewind 3` to before
+the third-last one, also where a compaction has summarized it since. The message
+goes back in the input line, with its pastes and pictures, to edit and send
+again. A line you sent into a running turn counts as a message; what js or a
+subagent wrote does not. `/rewind tool` drops only the last turn's last tool call
+(all of them when it made several at once) and what came after it. Files stay
+as they are, a subagent that runs goes on without reporting to the rewound
+chat, and in a subagent's window it is that chat that goes back. It is refused
+while a turn runs. As a handler, `on error rewind 1`, it waits for the turn to
+end and leaves the input line alone.
 
 The agent's reasoning is hidden. **Ctrl-O** on the row of the tool calls or the
 answer it led to shows it (see [Folds](#folds)), and `/debug` streams it as it
@@ -1864,7 +1875,8 @@ the session picker: every session, the one last written to first, with search. S
 The memory layer is append-only JSONL plus control marks:
 
 - `session_reset`: future loads ignore earlier messages in that file.
-- `rollback_to:N`: future loads truncate the loaded message list to `N`.
+- `rollback_to:N`: future loads truncate the loaded message list to `N`; with
+  `:K` after it, the list from before the last `K` compactions.
 - `compaction:{...}`: future loads rebuild context as the unchanged system
   prompt, one `<compaction-summary>` user message, and a safe recent tail.
 - `agent:{...}`: the chat is another agent's from here on; future loads drop the

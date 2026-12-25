@@ -38,9 +38,11 @@ def test_an_offered_command_does_its_job_and_the_model_is_not_asked(tmp_path, mo
         workspace = _workspace(tmp_path, monkeypatch, base_url)
         # What a client puts beside a command is no argument of it.
         offered, answers, updates = _chat(workspace, "hello", [*_said("/name My chat"), *_said("client notes")],
-                                          "/stats", "/compact", "/set FOO bar")
-    assert {"name", "stats", "compact"} <= set(offered)
-    assert len(requests) == 1
+                                          "/stats", "/compact", "/set FOO bar", "/rewind", "again")
+    assert {"name", "stats", "compact", "rewind"} <= set(offered)
+    first, second = ([message["content"] for message in body["messages"] if message["role"] == "user"]
+                     for _path, body in requests)
+    assert len(first) == len(second) == 1 and second[0].startswith("again")
     assert [each.title for each in updates if isinstance(each, acp.SessionInfoUpdate)] == ["My chat"]
     assert all(answers)
 

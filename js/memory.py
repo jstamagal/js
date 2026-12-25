@@ -34,6 +34,7 @@ from . import (
     messages as msgs,
     output,
     paths,
+    resume_view,
     session_store,
     session_text,
 )
@@ -234,6 +235,21 @@ HARNESS_USER_TAGS = ("js-reminder", "compaction-summary", "post-compaction-files
 HARNESS_USER_PREFIXES = tuple(f"<{tag}>" for tag in HARNESS_USER_TAGS)
 
 
+def user_wrote(message: dict) -> str | None:
+    """What the user typed as ``message``, "" for an image alone; None when
+    js or an agent wrote it. The reminders js put after it are left out."""
+    if message.get("role") != "user" or history_record.author(message) is not None:
+        return None
+    if isinstance(typed := message.get("typed"), str):
+        return typed
+    text = resume_view.content_text(message.get("content"))
+    if text.startswith(HARNESS_USER_PREFIXES):
+        return None
+    while text.endswith("</js-reminder>") and (at := text.rfind("<js-reminder>")) >= 0:
+        text = text[:at].rstrip()
+    return text
+
+
 def turn_cut_off(messages: list[dict]) -> bool:
     """Whether the last turn in `messages` ended without a finished reply.
 
@@ -276,7 +292,7 @@ def load_replay_messages(memory_file: Path) -> list[dict]:
     if skipped := sum(not is_current(record) for record in records):
         output.notice(msgs.SESSION_RECORDS_SKIPPED, path=memory_file,
                   records=msgs.plural(skipped, "record"), version=SCHEMA_VERSION)
-    messages, _ = _replay(records)
+    messages = _replay(records)[0]
     return _Snapshot(messages, key, revision, messages)
 
 
@@ -369,9 +385,10 @@ def tool_call_ids(message: dict) -> list[str]:
     return [cid for cid in (_call_id(call) for call in calls) if cid]
 
 
-def _replay(records: list[dict]) -> tuple[list[dict], list[dict]]:
-    """The history a whole file's message and mark ``records`` add up to, and
-    the messages its rollbacks and the undoing of repeated runs took out.
+def _replay(records: list[dict]) -> tuple[list[dict], list[dict], list[list[dict]]]:
+    """The history a whole file's message and mark ``records`` add up to, the
+    messages its rollbacks and the undoing of repeated runs took out, and what
+    each compaction summarized (`rewrite_history`).
 
     An epoch is the stretch of records between two marks that rewrite the
     history (session_reset, rollback_to:, compaction:). An epoch whose message
@@ -382,7 +399,7 @@ def _replay(records: list[dict]) -> tuple[list[dict], list[dict]]:
     flagged: frozenset[int] = frozenset()
     tried: set[frozenset[int]] = set()
     while True:
-        messages, found, taken_out = _apply(records, [], undo_epochs=flagged)
+        messages, found, taken_out, compacted = _apply(records, [], undo_epochs=flagged)
         # Repairing an epoch changes what the next one starts from (a
         # compaction keeps a different tail), so an epoch flagged against the
         # unrepaired history may be clean against the repaired one. Read again
@@ -392,10 +409,10 @@ def _replay(records: list[dict]) -> tuple[list[dict], list[dict]]:
             break
         tried.add(flagged)
         if found in tried:
-            messages, _, taken_out = _apply(records, [], undo_epochs=frozenset().union(*tried, found))
+            messages, _, taken_out, compacted = _apply(records, [], undo_epochs=frozenset().union(*tried, found))
             break
         flagged = found
-    return balance_orphaned_tool_calls(messages), taken_out
+    return balance_orphaned_tool_calls(messages), taken_out, compacted
 
 
 def retained_messages(memory_file: Path) -> list[dict]:
@@ -423,7 +440,7 @@ def retained_messages(memory_file: Path) -> list[dict]:
     return [message for number, message in enumerate(messages) if number not in gone]
 
 
-def rewrite_history(history: list[dict], marker: object) -> list[dict] | None:
+def rewrite_history(history: list[dict], marker: object, compacted: list[list[dict]]) -> list[dict] | None:
     """Rewrite ``history`` in place as the mark ``marker`` rewrites a session's history.
 
     A session_reset empties it. An agent mark (`agent_marks`) keeps every
@@ -436,6 +453,10 @@ def rewrite_history(history: list[dict], marker: object) -> list[dict] | None:
     (`balance_orphaned_tool_calls`), the list the writer held, so the history
     is healed before it is cut.
 
+    ``compacted`` holds the messages each compaction so far summarized, oldest
+    first. ``rollback_to:N:K`` puts back what the last K of them did, then
+    keeps the first N messages: N counts in what the first of those K summarized.
+
     Returns None when ``marker`` leaves the history as it is: not one of these
     marks, or one whose payload no writer produces. Otherwise the messages the
     heal dropped and a rollback cut: what a reset or a compaction leaves out
@@ -444,15 +465,19 @@ def rewrite_history(history: list[dict], marker: object) -> list[dict] | None:
         return None
     if marker == "session_reset":
         history.clear()
+        compacted.clear()
         return []
     if marker.startswith(_AGENT_MARK):
         history_record.drop_signed_reasoning(history)
         return []
     keep = data = None
+    undone = 0
     if marker.startswith("rollback_to:"):
         try:
-            keep = max(0, int(marker.split(":", 1)[1]))
+            keep, undone = (max(0, int(number)) for number in f"{marker}:0".split(":")[1:3])
         except ValueError:
+            return None
+        if undone > len(compacted):
             return None
     else:
         data = _json_dict(marker.removeprefix("compaction:")) if marker.startswith("compaction:") else None
@@ -467,8 +492,14 @@ def rewrite_history(history: list[dict], marker: object) -> list[dict] | None:
     kept = {id(message) for message in healed}
     taken_out = [message for message in history if id(message) not in kept]
     if data is None:
+        if undone:
+            back = compacted[-undone:]
+            del compacted[-undone:]
+            taken_out += [message for later in (*back[1:], healed) for message in later]
+            healed = back[0]
         history[:] = healed[:keep]
         return taken_out + healed[keep:]
+    compacted.append(healed[:max(0, keep_from)])
     tail = healed[max(0, keep_from):]
     history_record.drop_signed_reasoning(tail)
     rehydrated = data.get("rehydrated")
@@ -478,14 +509,17 @@ def rewrite_history(history: list[dict], marker: object) -> list[dict] | None:
 
 
 def _apply(records: list[dict], base: list[dict], *,
-           undo_epochs: frozenset[int] = frozenset()) -> tuple[list[dict], frozenset[int], list[dict]]:
+           undo_epochs: frozenset[int] = frozenset(),
+           ) -> tuple[list[dict], frozenset[int], list[dict], list[list[dict]]]:
     """The history the message and mark ``records`` make of the history
     ``base``, unhealed, the epochs whose message records repeat a tool-call
-    id, and the messages taken out (`_replay`). Runs the old writer appended
-    twice are undone in ``undo_epochs`` only."""
+    id, the messages taken out, and what each compaction summarized
+    (`_replay`). Runs the old writer appended twice are undone in
+    ``undo_epochs`` only."""
     messages = list(base)
     epoch = 0
     taken_out: list[dict] = []
+    compacted: list[list[dict]] = []
     undo = _Reappends(messages, taken_out) if epoch in undo_epochs else None
     call_ids: set[str] = set()
     repeated: set[int] = set()
@@ -495,7 +529,7 @@ def _apply(records: list[dict], base: list[dict], *,
         if record["kind"] == "mark":
             if undo is not None:
                 undo.finish()
-            dropped = rewrite_history(messages, record.get("marker"))
+            dropped = rewrite_history(messages, record.get("marker"), compacted)
             if dropped is not None:
                 taken_out += dropped
                 epoch += 1
@@ -514,7 +548,7 @@ def _apply(records: list[dict], base: list[dict], *,
             messages.append(message)
     if undo is not None:
         undo.finish()
-    return messages, frozenset(repeated), taken_out
+    return messages, frozenset(repeated), taken_out, compacted
 
 
 def _append(memory_file: Path, records: list[dict], *, sync: bool = True) -> None:
@@ -638,6 +672,9 @@ def _on_disk(memory_file: Path, stream: IO[bytes] | None, messages: list[dict]) 
         if live is not None and end > seen and _changes_history(record) and record.get("id") not in own:
             raise OSError(errno.ESTALE, "session changed; reload before saving", str(memory_file))
         records.append(record)
+    if since and any(_undoes_compaction(record) for record in records):
+        # What the compaction summarized is not in the live history.
+        since, records = False, [record for _, record in _history_records(stream, 0, _chat_prefix(memory_file))]
     if not since:
         return _replay(records)[0]
     if not records:
@@ -667,9 +704,58 @@ def append_event(memory_file: Path, kind: str, **fields: Any) -> None:
             _append(memory_file, [_mark_record(EVENT_MARK + endpoint_uri.mask_credentials(payload))], sync=False)
 
 
-def _rollback_marker(keep: int) -> str:
-    """The mark that cuts the history back to its first ``keep`` messages."""
-    return f"rollback_to:{keep}"
+def _rollback_marker(keep: int, undone: int = 0) -> str:
+    """The mark that cuts the history back to its first ``keep`` messages,
+    those of before the last ``undone`` compactions."""
+    return f"rollback_to:{keep}:{undone}" if undone else f"rollback_to:{keep}"
+
+
+def _undoes_compaction(record: dict) -> bool:
+    marker = record.get("marker")
+    return isinstance(marker, str) and marker.startswith("rollback_to:") and marker.count(":") > 1
+
+
+def rewind(memory_file: Path, messages: list[dict], back: int | None) -> list[dict]:
+    """Move the head of the live history ``messages`` to before the message
+    the user wrote ``back`` messages ago, over compactions too; with None, to
+    before the last turn's last step that called tools. Returns the messages
+    the history no longer holds, oldest first. ValueError, with nothing
+    changed, when there is no such place."""
+    persist_messages(memory_file, messages, refresh_text=False)
+    # The live history, then what each compaction summarized, newest first.
+    levels = [messages]
+    undone = 0
+    if back is None:
+        keep = next((at for at in reversed(range(len(messages)))
+                     if messages[at].get("tool_calls") or history_record.opens_turn(messages[at])), None)
+        if keep is None or not messages[keep].get("tool_calls"):
+            raise ValueError(msgs.REWIND_NO_TOOL.said())
+    else:
+        written = _places_written(levels)
+        if back > len(written) and str(memory_file) != os.devnull:
+            with session_store.journal(memory_file) as stream:
+                records = [record for _, record in _history_records(stream, 0, _chat_prefix(memory_file))] if stream else []
+            levels += reversed(_replay(records)[2])
+            written = _places_written(levels)
+        if back > len(written):
+            raise ValueError(msgs.REWIND_TOO_FAR.said(messages=msgs.plural(len(written), "message")))
+        undone, keep = written[back - 1]
+    kept = levels[undone][:keep]
+    removed = levels[undone][keep:] + [message for level in reversed(levels[:undone]) for message in level]
+    if undone:
+        append_mark(memory_file, _rollback_marker(keep, undone))
+        messages[:] = kept
+    else:
+        del messages[keep:]
+        persist_messages(memory_file, messages)
+    return removed
+
+
+def _places_written(levels: list[list[dict]]) -> list[tuple[int, int]]:
+    """Where each message the user wrote is, newest first: its history in
+    ``levels`` and its place there."""
+    return [(level, at) for level, history in enumerate(levels)
+            for at in reversed(range(len(history))) if user_wrote(history[at]) is not None]
 
 
 def replace_last_message(memory_file: Path, messages: list[dict]) -> None:
@@ -877,7 +963,7 @@ def compaction_mark(live: list[dict], keep_from: int, *, summary: str, forced: b
         payload["trigger"] = trigger
     marker = "compaction:" + json.dumps(payload, separators=(",", ":"))
     after = list(live)
-    rewrite_history(after, marker)
+    rewrite_history(after, marker, [])
     return marker, after
 
 
