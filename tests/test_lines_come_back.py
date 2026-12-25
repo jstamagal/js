@@ -272,8 +272,9 @@ def test_a_rewind_waits_for_the_compaction_sent_before_it(monkeypatch, cfg):
     assert held == [True]
 
 
+@pytest.mark.parametrize("by_js", [False, True])
 @pytest.mark.parametrize("tools", [False, True])
-def test_a_handler_rewinds_the_turn_that_failed_and_not_the_line_that_waits(monkeypatch, cfg, tools):
+def test_a_handler_rewinds_the_turn_that_failed_and_not_the_line_that_waits(monkeypatch, cfg, tools, by_js):
     asked, sessions = [], []
 
     async def model(**kwargs):
@@ -292,7 +293,11 @@ def test_a_handler_rewinds_the_turn_that_failed_and_not_the_line_that_waits(monk
         sessions.append(live.session)
         await live.enter("first")
         await live.enter("/on error rewind 1")
-        await live.enter("XYZZY")
+        if by_js:
+            live.session.turns._add(repl._Prompt(repl.history_record.js_message("XYZZY")))
+            await live.idle()
+        else:
+            await live.enter("XYZZY")
         assert input_of(live).text == ""
 
     state = run_on_screen(monkeypatch, cfg, script)

@@ -34,6 +34,7 @@ from . import (
     messages as msgs,
     output,
     pastes,
+    resume_view,
     runtime,
     session_catalog,
     session_text,
@@ -174,12 +175,13 @@ class Conversation:
         self.save(refresh_text=False)
 
 
-def rewind(cfg: Config, messages: list[dict], context: ToolContext, back: int | None) -> tuple[list[dict], str]:
+def rewind(cfg: Config, messages: list[dict], context: ToolContext, back: int | None,
+           own: dict | None = None) -> tuple[list[dict], str]:
     """`memory.rewind` of the chat of ``cfg``, whose live history is
     ``messages`` and whose turns run on ``context``: the messages it no longer
     holds, and what the user typed as the first of them (with ``back`` None,
     as any of them), as the input line takes it."""
-    removed = memory.rewind(cfg.session_file, messages, back)
+    removed = memory.rewind(cfg.session_file, messages, back, own)
     context_window.token_state(cfg, context).reset()
     context.last_prompt_tokens = context.last_output_tokens = context.context_tokens = 0
     compaction.history_rewritten(context)
@@ -196,7 +198,7 @@ def say_rewound(back: int | None, removed: list[dict], line: str) -> None:
         msgs.say(msgs.REWOUND_TOOL, names=", ".join(names))
     else:
         msgs.say(msgs.REWOUND, messages=msgs.plural(back, "message"),
-                 text=elide(" ".join(pastes.shown(line).split()), _REWOUND_SHOWN))
+                 text=elide(" ".join((pastes.shown(line) or resume_view.content_text(removed[0]["content"])).split()), _REWOUND_SHOWN))
 
 
 _MODE_PLACES = {"repl": 'in interactive chat', "-p": 'as a one-shot run'}

@@ -715,12 +715,13 @@ def _undoes_compaction(record: dict) -> bool:
     return isinstance(marker, str) and marker.startswith("rollback_to:") and marker.count(":") > 1
 
 
-def rewind(memory_file: Path, messages: list[dict], back: int | None) -> list[dict]:
+def rewind(memory_file: Path, messages: list[dict], back: int | None, own: dict | None = None) -> list[dict]:
     """Move the head of the live history ``messages`` to before the message
     the user wrote ``back`` messages ago, over compactions too; with None, to
-    before the last turn's last step that called tools. Returns the messages
-    the history no longer holds, oldest first. ValueError, with nothing
-    changed, when there is no such place."""
+    before the last turn's last step that called tools. The message ``own``
+    counts as one the user wrote. Returns the messages the history no longer
+    holds, oldest first. ValueError, with nothing changed, when there is no
+    such place."""
     persist_messages(memory_file, messages, refresh_text=False)
     # The live history, then what each compaction summarized, newest first.
     levels = [messages]
@@ -731,12 +732,12 @@ def rewind(memory_file: Path, messages: list[dict], back: int | None) -> list[di
         if keep is None or not messages[keep].get("tool_calls"):
             raise ValueError(msgs.REWIND_NO_TOOL.said())
     else:
-        written = _places_written(levels)
+        written = _places_written(levels, own)
         if back > len(written) and str(memory_file) != os.devnull:
             with session_store.journal(memory_file) as stream:
                 records = [record for _, record in _history_records(stream, 0, _chat_prefix(memory_file))] if stream else []
             levels += reversed(_replay(records)[2])
-            written = _places_written(levels)
+            written = _places_written(levels, own)
         if back > len(written):
             raise ValueError(msgs.REWIND_TOO_FAR.said(messages=msgs.plural(len(written), "message")))
         undone, keep = written[back - 1]
@@ -751,11 +752,11 @@ def rewind(memory_file: Path, messages: list[dict], back: int | None) -> list[di
     return removed
 
 
-def _places_written(levels: list[list[dict]]) -> list[tuple[int, int]]:
-    """Where each message the user wrote is, newest first: its history in
-    ``levels`` and its place there."""
+def _places_written(levels: list[list[dict]], own: dict | None) -> list[tuple[int, int]]:
+    """Where ``own`` and each message the user wrote are, newest first: the
+    history in ``levels`` and the place there."""
     return [(level, at) for level, history in enumerate(levels)
-            for at in reversed(range(len(history))) if user_wrote(history[at]) is not None]
+            for at in reversed(range(len(history))) if history[at] is own or user_wrote(history[at]) is not None]
 
 
 def replace_last_message(memory_file: Path, messages: list[dict]) -> None:
