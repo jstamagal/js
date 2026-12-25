@@ -1,4 +1,4 @@
-"""`js sessions`: the saved chats, listed, shown, renamed, and picked from.
+"""`js session`: the saved chats, listed, shown, renamed, and picked from.
 
 js brings the session index up to date and the `js-sessions` binary
 (`js.session_binary`) answers from it, with the picker's own query grammar and
@@ -33,34 +33,34 @@ _TITLE_CELLS = 60
 
 
 def parser() -> argparse.ArgumentParser:
-    p = msgs.ArgumentParser(prog="js sessions", allow_abbrev=False, usage=msgs.SESSIONS_USAGE.words(),
-                            description=msgs.SESSIONS_DESCRIPTION.words(), epilog=msgs.SESSIONS_EPILOG.words(),
+    p = msgs.ArgumentParser(prog="js session", allow_abbrev=False, usage=msgs.SESSION_USAGE.words(),
+                            description=msgs.SESSION_DESCRIPTION.words(), epilog=msgs.SESSION_EPILOG.words(),
                             formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("words", nargs="*", metavar="WORD", help=msgs.SESSIONS_OPT_WORD.words())
-    p.add_argument("--json", action="store_true", help=msgs.SESSIONS_OPT_JSON.words())
+    p.add_argument("words", nargs="*", metavar="WORD", help=msgs.SESSION_OPT_WORD.words())
+    p.add_argument("--json", action="store_true", help=msgs.SESSION_OPT_JSON.words())
     return p
 
 
 def show_parser() -> argparse.ArgumentParser:
-    p = msgs.ArgumentParser(prog="js sessions show", allow_abbrev=False,
-                            description=msgs.SESSIONS_SHOW_DESCRIPTION.words())
-    p.add_argument("name", metavar="NAME", help=msgs.SESSIONS_OPT_NAME.words())
-    p.add_argument("--json", action="store_true", help=msgs.SESSIONS_SHOW_OPT_JSON.words())
+    p = msgs.ArgumentParser(prog="js session show", allow_abbrev=False,
+                            description=msgs.SESSION_SHOW_DESCRIPTION.words())
+    p.add_argument("name", metavar="NAME", help=msgs.SESSION_OPT_NAME.words())
+    p.add_argument("--json", action="store_true", help=msgs.SESSION_SHOW_OPT_JSON.words())
     return p
 
 
 def rename_parser() -> argparse.ArgumentParser:
-    p = msgs.ArgumentParser(prog="js sessions rename", allow_abbrev=False,
-                            description=msgs.SESSIONS_RENAME_DESCRIPTION.words())
-    p.add_argument("name", metavar="NAME", help=msgs.SESSIONS_OPT_NAME.words())
-    p.add_argument("title", nargs="+", metavar="TITLE", help=msgs.SESSIONS_RENAME_OPT_TITLE.words())
+    p = msgs.ArgumentParser(prog="js session rename", allow_abbrev=False,
+                            description=msgs.SESSION_RENAME_DESCRIPTION.words())
+    p.add_argument("name", metavar="NAME", help=msgs.SESSION_OPT_NAME.words())
+    p.add_argument("title", nargs="+", metavar="TITLE", help=msgs.SESSION_RENAME_OPT_TITLE.words())
     return p
 
 
 def search_parser() -> argparse.ArgumentParser:
-    p = msgs.ArgumentParser(prog="js sessions search", allow_abbrev=False,
-                            description=msgs.SESSIONS_SEARCH_DESCRIPTION.words())
-    p.add_argument("words", nargs="*", metavar="WORD", help=msgs.SESSIONS_OPT_WORD.words())
+    p = msgs.ArgumentParser(prog="js session search", allow_abbrev=False,
+                            description=msgs.SESSION_SEARCH_DESCRIPTION.words())
+    p.add_argument("words", nargs="*", metavar="WORD", help=msgs.SESSION_OPT_WORD.words())
     return p
 
 
@@ -81,7 +81,7 @@ def main(argv: list[str]) -> int:
             args = parsing.parse_args(argv[1:])
             title = " ".join(" ".join(args.title).split())
             if not title:
-                parsing.error(msgs.SESSIONS_RENAME_EMPTY.text())
+                parsing.error(msgs.SESSION_RENAME_EMPTY.text())
             return _rename(args.name, title)
         args = parser().parse_args(argv)
         return _list(" ".join(args.words), as_json=args.json)
@@ -115,18 +115,18 @@ def _list(query: str, *, as_json: bool) -> int:
     rows, left_out = _picked(query)
     code = _print_table(rows, query)
     if left_out:
-        msgs.say(msgs.SESSIONS_LEFT_OUT, counts=", ".join(f"{count} {kind}" for kind, count in left_out.items()),
-                 commands=", ".join(f"js sessions mode:{kind}" for kind in left_out))
+        msgs.say(msgs.SESSION_LEFT_OUT, counts=", ".join(f"{count} {kind}" for kind, count in left_out.items()),
+                 commands=", ".join(f"js session mode:{kind}" for kind in left_out))
     return code
 
 
 def _print_table(rows: list[dict], query: str) -> int:
     if not rows:
-        msgs.warn(msgs.SESSIONS_NONE_MATCH if query else msgs.SESSIONS_NONE, query=query)
+        msgs.warn(msgs.SESSION_NONE_MATCH if query else msgs.SESSION_NONE, query=query)
         return 1 if query else 0
     table = [tuple(head.words() for head in (
-        msgs.SESSIONS_HEAD_LAST, msgs.SESSIONS_HEAD_TURNS, msgs.SESSIONS_HEAD_AGENT, msgs.SESSIONS_HEAD_DIR,
-        msgs.SESSIONS_HEAD_NAME, msgs.SESSIONS_HEAD_TITLE))]
+        msgs.SESSION_HEAD_LAST, msgs.SESSION_HEAD_TURNS, msgs.SESSION_HEAD_AGENT, msgs.SESSION_HEAD_DIR,
+        msgs.SESSION_HEAD_NAME, msgs.SESSION_HEAD_TITLE))]
     table += [(_when(row), str(row["user_turns"]), row["agent"] or "-", _directory(row), row["name"],
                text_layout.elide(row["title"] or "", _TITLE_CELLS)) for row in rows[:_SHOWN]]
     widths = [max(text_layout.cells(row[at]) for row in table) for at in range(len(table[0]))]
@@ -134,7 +134,7 @@ def _print_table(rows: list[dict], query: str) -> int:
         print("  ".join(cell + " " * (width - text_layout.cells(cell))
                         for cell, width in zip(row, widths, strict=True)).rstrip())
     if len(rows) > _SHOWN:
-        msgs.say(msgs.SESSIONS_MORE, count=len(rows) - _SHOWN)
+        msgs.say(msgs.SESSION_MORE, count=len(rows) - _SHOWN)
     return 0
 
 
@@ -155,28 +155,28 @@ def _show(name: str, *, as_json: bool) -> int:
     path = _file(name).resolve()
     row = next((row for row in json.loads(catalog()) if Path(row["path"]) == path), None)
     if row is None:
-        msgs.warn(msgs.SESSIONS_NONE_MATCH, query=name)
+        msgs.warn(msgs.SESSION_NONE_MATCH, query=name)
         return 1
     if as_json:
         print(json.dumps(row))
         return 0
     transcript = path.with_name(paths.TEXT_FILE)
     rows = [
-        (msgs.SESSIONS_HEAD_TITLE, row["title"]),
-        (msgs.SESSIONS_HEAD_AGENT, row["agent"]),
-        (msgs.SESSIONS_HEAD_MODEL, (session_catalog.last_stamp(path) or {}).get("model") or row["model"]),
-        (msgs.SESSIONS_HEAD_MODE, row["mode"]),
-        (msgs.SESSIONS_HEAD_DIR, _directory(row)),
-        (msgs.SESSIONS_HEAD_TURNS, str(row["user_turns"])),
-        (msgs.SESSIONS_HEAD_LAST, _when(row)),
-        (msgs.SESSIONS_HEAD_FILE, str(path)),
-        *([(msgs.SESSIONS_HEAD_TRANSCRIPT, str(transcript))] if transcript.is_file() else []),
+        (msgs.SESSION_HEAD_TITLE, row["title"]),
+        (msgs.SESSION_HEAD_AGENT, row["agent"]),
+        (msgs.SESSION_HEAD_MODEL, (session_catalog.last_stamp(path) or {}).get("model") or row["model"]),
+        (msgs.SESSION_HEAD_MODE, row["mode"]),
+        (msgs.SESSION_HEAD_DIR, _directory(row)),
+        (msgs.SESSION_HEAD_TURNS, str(row["user_turns"])),
+        (msgs.SESSION_HEAD_LAST, _when(row)),
+        (msgs.SESSION_HEAD_FILE, str(path)),
+        *([(msgs.SESSION_HEAD_TRANSCRIPT, str(transcript))] if transcript.is_file() else []),
     ]
     print(row["name"])
     width = max(len(label.words()) for label, _value in rows)
     for label, value in rows:
         print(f"{label.words().ljust(width)}  {value or '-'}")
-    for state, said in ((row["in_flight"], msgs.SESSIONS_OPEN_NOW), (row["archived"], msgs.SESSIONS_ROTATED)):
+    for state, said in ((row["in_flight"], msgs.SESSION_OPEN_NOW), (row["archived"], msgs.SESSION_ROTATED)):
         if state:
             msgs.say(said)
     return 0
