@@ -62,9 +62,9 @@ def run_list_sessions(args: argparse.Namespace) -> int:
 
 def print_session_list() -> int:
     """Every session as one JSON array, newest file first."""
-    from . import sessions_cli
+    from . import session_cli
 
-    sys.stdout.write(sessions_cli.catalog())
+    sys.stdout.write(session_cli.catalog())
     return 0
 
 
