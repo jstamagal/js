@@ -120,10 +120,8 @@ names MCP. The list turns them off with a ban, in the same grammar:
 - `github:ban`: every tool of server `github`, by the server's normalized
   name. A server called like one of js's own tools is named by `NAME__*`
   instead: with a server `fetch`, `fetch:ban` bans js's `fetch` and
-  `fetch__*:ban` the server. That entry ranks as the server's name does, but
-  a glob before it over some of its tools still decides on those
-  (`[fetch__put_*:ban, fetch__*:lazy]`). js says so when a list bans the one
-  and not the other without naming the server
+  `fetch__*:ban` the server. It is a glob, so `mcp:ban` goes before it:
+  `[fetch__*:lazy, "*__*:ban"]` is `fetch` alone of all servers
 - `github__create_issue:ban`: that one tool; `github__*:ban`: a glob over tool names
 - `mcp_resource_read:ban`: that one control; a control works only on the
   servers the list does not ban

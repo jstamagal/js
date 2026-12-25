@@ -313,7 +313,6 @@ fset URLLIB_FALLBACK %C07%G%C aria2c unavailable. $0- falls back to urllib: no s
 fset SESSION_RECORDS_SKIPPED %C07%G%C $0: skipped $1 from an incompatible schema version. No migration to $2- yet. History may be incomplete.
 fset AGENT_DIR_UNREADABLE %C07%G%C Agent directory $0 not read: $1-. Its agents are left out.
 fset TOOL_ENTRY_UNMATCHED %C07%G%C Tool entry $0 in $1- names no tool; ignored.
-fset TOOL_ENTRY_NOT_THE_SERVER %C07%G%C Tool entry $0 in $1 is js's own $2, not the MCP server $2: that is $3-
 fset DESCRIPTION_PROBLEM %C07%G%C $0-
 fset ENV_SETTING_IGNORED %C07%G%C $0: $1-. Ignored.
 fset DIRECTIVE_NOT_EXPANDED %C07%G%C Directive not expanded: $0-

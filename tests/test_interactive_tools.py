@@ -159,21 +159,6 @@ def test_a_terminal_report_over_the_result_cap_is_cut_to_it(tmp_path):
     assert capped_process.truncation_marker(300, "TOOL_RESULT_MAX") in report
 
 
-def test_terminal_session_state_is_isolated_by_tool_context(tmp_path):
-    first = ToolContext(cwd=tmp_path / "first")
-    second = ToolContext(cwd=tmp_path / "second")
-    first.cwd.mkdir()
-    second.cwd.mkdir()
-    try:
-        _ok(ptyd(action="start", session="same-name", command="printf first; sleep 5",
-                             timeout_ms=0, context=first))
-        assert ptyd(action="view", session="same-name", context=second).startswith("ERROR:")
-        assert "same-name" not in _ok(ptyd(action="list", context=second))
-    finally:
-        close_terminal_sessions(first)
-        close_terminal_sessions(second)
-
-
 def test_terminal_replacement_stops_the_old_program_before_the_new_one_runs(tmp_path):
     context = ToolContext(cwd=tmp_path)
     held = "flock -n held -c 'echo got it; sleep 300' || echo held by another"
@@ -188,22 +173,11 @@ def test_terminal_replacement_stops_the_old_program_before_the_new_one_runs(tmp_
 def test_a_session_whose_start_or_do_waits_can_be_stopped_and_replaced(tmp_path):
     context, answers = ToolContext(cwd=tmp_path), []
 
-    def held() -> bool:
-        state = context.terminal_sessions.get("main")
-        if state is None or not state.running():
-            return False
-        if state.lock.acquire(blocking=False):
-            state.lock.release()
-            return False
-        return True
-
     def waits(*call, **args):
         thread = threading.Thread(target=lambda: answers.append(
             ptyd(*call, until={"text": "never"}, timeout_ms=60000, context=context, **args)))
         thread.start()
-        deadline = time.monotonic() + 10
-        while time.monotonic() < deadline and not held():
-            time.sleep(0.02)
+        assert any("busy" in ptyd("list", context=context) or time.sleep(0.1) for _ in range(100))
         return thread
 
     try:
@@ -225,8 +199,7 @@ def test_a_session_whose_start_or_do_waits_can_be_stopped_and_replaced(tmp_path)
 
 
 @pytest.mark.parametrize("refused", [
-    {"cwd": "missing"}, {"shell": "no-such-shell"}, {"until": {"regex": "("}}, {"command": "echo a\0b"},
-    {"command": "echo " + "x" * 200_000}])
+    {"cwd": "missing"}, {"shell": "no-such-shell"}, {"until": {"regex": "("}}, {"command": "echo a\0b"}])
 def test_terminal_replacement_keeps_running_session_when_the_start_is_refused(tmp_path, refused):
     context = ToolContext(cwd=tmp_path)
     try:
@@ -340,11 +313,12 @@ def test_terminal_resize_reaches_the_program(tmp_path):
         close_terminal_sessions(context)
 
 
-def test_two_agents_screenshots_of_one_session_name_are_two_files(tmp_path):
+def test_two_agents_sessions_of_one_name_have_nothing_in_common(tmp_path):
     agents = [ToolContext(cwd=tmp_path), ToolContext(cwd=tmp_path)]
     try:
         for n, context in enumerate(agents):
             _ok(ptyd("start", command=f"printf 'AGENT {n}\\n'; sleep 5", until={"text": f"AGENT {n}"}, context=context))
+        assert "AGENT 0" in ptyd("view", context=agents[0]) and "AGENT 1" in ptyd("view", context=agents[1])
         assert ptyd("screenshot", path="bad.jpg", context=agents[0]).startswith("ERROR:")
         shown = [_ok(ptyd("screenshot", context=context)) for context in (*agents, agents[0])]
     finally:

@@ -195,15 +195,12 @@ class ToolRegistry:
         `subagents` (agent.yaml `subagents:`) limits the task tool to the
         agents it names. `read_only` (agent.yaml `read_only:`) keeps what the
         tools can do without writing (`Tool.reading`), and no MCP tool.
-        `warn` prints the one-line notices for entries that match no tool, or
-        a tool where an MCP server of that name was likely meant.
+        `warn` prints the one-line notice for entries that match no tool.
         A selected pi tool takes pi's own name (`pi_bash` is `bash`) when the
         native tool it stands in for is not selected, unless `tool_aliases`
         names it otherwise or another tool holds that name."""
         config = config if config is not None else policy.load_tools_config()
         chosen = policy.select(self.tools, entries or (), config, agent_id=agent_id, warn=warn)
-        if warn and not read_only:
-            policy.warn_of_servers(chosen.mcp)
         # An empty `subagents:` leaves the task tool nothing to start: it is left off.
         selected = tuple(subagents_module.narrowed(tool, subagents) if subagents_module.is_fan_out_handler(tool.handler)
                          else tool for tool in self.tools if tool.name in chosen.eager | chosen.lazy
