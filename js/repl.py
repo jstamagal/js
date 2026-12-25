@@ -436,9 +436,6 @@ class Turns:
         # Puts the message a typed /rewind took back in the input line, "" for
         # none, and shows how the chat ends now.
         self.rewound: Callable[[str], None] = lambda typed: None
-        # Set when the history holds nothing of the last turn: the line it was
-        # of, "" when js began that turn or the line is back in the input line.
-        self._left_out: str | None = None
         # The message js began the last turn with.
         self._own: dict | None = None
         # Messages of this run, each with the queued reminders in it.
@@ -522,7 +519,7 @@ class Turns:
     async def _rewind(self, back: int | None, typed: bool) -> None:
         """The last turn is the first message a handler goes back over, also
         one that js began or that the history holds nothing of."""
-        state, left_out = self.state, self._left_out
+        state, left_out = self.state, self.state.left_out
         if typed and back is not None:
             left_out = left_out or None
         try:
@@ -540,7 +537,7 @@ class Turns:
             if isinstance(exc, OSError) and exc.errno == errno.ESTALE:
                 state.messages = M.load_replay_messages(self.cfg.session_file)
             return
-        self._left_out = None
+        state.left_out = None
         if not removed and not line:
             return
         gone = {id(message) for message in removed}
@@ -743,7 +740,7 @@ class Turns:
         run its turn. The files it names are read off the loop."""
         cfg, state = self.cfg, self.state
         typed = isinstance(message, str)
-        self._left_out, self._own = "", None
+        state.left_out, self._own = "", None
         text, attachments = attach.split_repl_attachments(message) if typed else (message["content"], [])
         self._greeting = True
         try:
@@ -776,7 +773,7 @@ class Turns:
             # routing error from re-resolving the live model: degrade to one friendly
             # line, keep the REPL.
             msgs.say(msgs.FAILED, error=e)
-            self._left_out = message if typed else ""
+            state.left_out = message if typed else ""
             return
         user_message = conversation.note_mode_switch(cfg, user_message, "repl")
         user_message = conversation.noted(user_message, conversation.switch_notes(turn_cfg, state.messages))
@@ -784,7 +781,7 @@ class Turns:
         user_message = conversation.noted(user_message, notes)
         notes = [mode_note, *notes] if mode_note else notes
         self._carry(user_message, notes)
-        self._left_out, self._own = None, None if typed else user_message
+        state.left_out, self._own = None, None if typed else user_message
         state.messages[:] = M.balance_orphaned_tool_calls(state.messages)
         await self.run_turn(user_message, turn_cfg, notes, message if typed else "")
 
@@ -889,7 +886,7 @@ class Turns:
                 state.messages = M.load_replay_messages(turn_cfg.session_file)
                 return
             if self._discard_unstarted(chat, user_message, notes, prior_request):
-                self._left_out = typed
+                state.left_out = typed
             M.append_mark(cfg.session_file, f"error: {msgs.words_of(network_display.error_text(e))}")
 
     def _untake(self, chat: conversation.Conversation) -> str:
@@ -919,7 +916,7 @@ class Turns:
             del messages[index:]
         chat.save()
         self.state.pending_notes = [*notes, *self.state.pending_notes]
-        self._left_out = ""
+        self.state.left_out = ""
         return True
 
 

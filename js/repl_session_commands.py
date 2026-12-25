@@ -216,7 +216,7 @@ def _cmd_view(arg: str, state: ReplState | None, cfg: Config, window=None) -> Ou
 def _cmd_new(arg: str, state: ReplState, cfg: Config) -> str | None:
     """Start over in a new chat: the one this was is left as it is, whole,
     and js starts again in a new chat of its kind in the same project."""
-    state.messages = []
+    state.messages, state.left_out = [], None
     task_jobs.forget(runtime.T.STOCK_CONTEXT.task_owner)
     compaction.history_rewritten(runtime.T.STOCK_CONTEXT)
     if cfg.session_file == Path(os.devnull):

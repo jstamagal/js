@@ -69,6 +69,9 @@ class ReplState:
     # What the chat's turns report to and draw through.
     telemetry: runtime.Telemetry | None = None
     aliases: dict[str, str] = field(default_factory=dict)
+    # Set when the history holds nothing of the last turn: the line it was of,
+    # "" when js began that turn or the line is back in the input line.
+    left_out: str | None = None
     # Reminders queued for the next user message.
     pending_notes: list[str] = field(default_factory=list)
     # The tools the model last saw, while a `/tools` note waits in pending_notes.
