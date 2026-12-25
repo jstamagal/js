@@ -256,6 +256,18 @@ def test_back_closes_the_sheet_then_goes_to_the_chat_before(tmp_path, monkeypatc
             title.get_by_text("the first").wait_for()
 
 
+def test_a_theme_chosen_while_another_arrives_is_drawn(tmp_path, monkeypatch, browser):
+    workspace = _workspace(tmp_path, monkeypatch, "http://127.0.0.1:9/v1")
+    with _web(workspace, monkeypatch) as (_, page):
+        tab, wrong = browser.new_page(viewport={"width": 1300, "height": 900}), []
+        tab.on("pageerror", lambda error: wrong.append(error.stack))
+        tab.goto(page.base)
+        for theme in "dusk", "fog", "3am", "exit":
+            tab.get_by_role("button", name=theme, exact=True).click()
+        tab.wait_for_timeout(1000)
+    assert wrong == []
+
+
 def test_hostile_text_stays_text(tmp_path, monkeypatch, browser):
     text = f"# {HOSTILE}\n\n{HOSTILE}\n\n- {HOSTILE}\n\n|a|\n|-|\n|{HOSTILE}|\n\n```html\n{HOSTILE}\n```\n"
     replies = _script(_call("read", file_path=HOSTILE), _call("shell", command=f"cat <<'E'\n{HOSTILE}\nE"),

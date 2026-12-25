@@ -112,6 +112,10 @@ export class Stage {
       this.fit(true);
       return;
     }
+    if (this.next) { // pressed again while one arrives: that one is here at once
+      Object.assign(this.S, this.next);
+      this.P.length = 64;
+    }
     const old = { S: this.S, P: this.P };
     this.S = null;
     this.fit(true);
@@ -133,11 +137,12 @@ export class Stage {
     this.cells();
     this.draw(true);
     clearTimeout(this.timer);
-    this.turn();
+    this.turn(N);
   }
-  turn() {
+  turn(N) {
+    if (N !== this.S) return this.run(); // the window or the theme changed meanwhile
     this.k = Math.min(1, this.k + .07);
-    const N = this.S, o = this.order, q = this.next;
+    const o = this.order, q = this.next;
     for (let i = 0; i < o.length; i++) {
       if (o[i] <= this.k && N.f[i] > 63) {
         N.g[i] = q.g[i];
@@ -147,7 +152,7 @@ export class Stage {
     }
     this.cells();
     this.draw(true);
-    if (this.k < 1) requestAnimationFrame(() => setTimeout(() => this.turn(), 16));
+    if (this.k < 1) requestAnimationFrame(() => setTimeout(() => this.turn(N), 16));
     else {
       this.next = this.old = null;
       this.P.length = 64;
@@ -178,6 +183,7 @@ export class Stage {
       const sc = SCENES[this.R.WEB_BACKDROP] || SCENES.js, S = new Screen(cols, rows);
       sc.draw(S, this.room(W, H, 8 * z, cols, rows));
       this.S = S;
+      this.next = this.old = null;
       this.scene = sc;
       this.dw = cols * 8;
       this.dh = rows * 16;
