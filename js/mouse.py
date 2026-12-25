@@ -53,8 +53,8 @@ _WHEEL = {MouseEventType.SCROLL_UP: -1, MouseEventType.SCROLL_DOWN: 1}
 _PASTE, _PASTE_END = "\x1b[200~", "\x1b[201~"
 # The start of a sequence at the end of what came, or nothing.
 _UNFINISHED = re.compile(r"(?:\x1b(?:\[[<\d;]*|\](?:1(?:1(?:;[\w:/]*\x1b?)?)?)?)?)?\Z")
-# What comes after an Esc that was only the first piece of a sequence.
-_REST = re.compile(r"\[(?:200~|<\d+;)|\]11;")
+# A sequence whose first piece acted as Esc, Alt-[ or Alt-] before the rest came.
+_LATE = re.compile(r"\x1b(?:\[(?:200~|<\d+;)|\]11;)")
 # The background the terminal answers with; or a paste, in which it would be text.
 _ANSWER = re.compile(r"\x1b\[200~.*?\x1b\[201~|(\x1b\]11;[\w:/]*(?:\x07|\x1b\\))", re.DOTALL)
 _WORD = re.compile(r"[\w@%+~./:=?&#$-]+")
@@ -70,16 +70,18 @@ def report_drags(output: Output) -> None:
     output.disable_mouse_support = lambda: output.write_raw("\x1b[?1006l\x1b[?1002l")  # type: ignore[method-assign]
 
 
-def _hold_unfinished(parser: Vt100Parser, answered: Callable[[str], None]) -> None:
+def _hold_unfinished(parser: Vt100Parser, answered: Callable[[str], None], bound: Callable[[str], bool]) -> None:
     """Give ``parser`` a key's sequence once all of it came: over a slow line it
     comes in pieces, and the parser soon reads the first as Esc and typed text.
     A paste too, as the parser looks through all it has of one again at every
     kilobyte that comes. The terminal's answer to `terminal_background.ASK`,
-    which may come late, is no key: ``answered`` gets it."""
+    which may come late, is no key: ``answered`` gets it. Alt-[ and Alt-] start
+    alike: one that is ``bound`` acts as soon as Esc does, else it would be a
+    bracket typed ahead of a late paste or answer, and waits for what follows."""
     feed, flush = parser.feed, parser.flush
     held: list[str] = []
-    pasting = escaped = False
-    tail = ""
+    pasting = False
+    acted = tail = ""
 
     def give(data: str) -> None:
         parser.feed = feed  # type: ignore[method-assign]  # it calls itself with what follows a paste
@@ -87,10 +89,10 @@ def _hold_unfinished(parser: Vt100Parser, answered: Callable[[str], None]) -> No
         parser.feed = take  # type: ignore[method-assign]
 
     def take(data: str) -> None:
-        nonlocal pasting, escaped, tail
-        if escaped and _REST.match(data):
-            data = "\x1b" + data
-        escaped = False
+        nonlocal pasting, acted, tail
+        if acted and _LATE.match(acted + data):
+            data = acted + data
+        acted = ""
         if not held and "\x1b" not in data:
             give(data)
             return
@@ -115,11 +117,10 @@ def _hold_unfinished(parser: Vt100Parser, answered: Callable[[str], None]) -> No
         tail = tail[-len(_PASTE_END):]
 
     def give_up() -> None:
-        nonlocal escaped
-        if held == ["\x1b"]:
-            held.clear()
-            feed("\x1b")
-            escaped = True
+        nonlocal acted
+        if held and (held[0] == "\x1b" or held[0] in ("\x1b[", "\x1b]") and bound(held[0][1])):
+            acted = held.pop()
+            feed(acted)
         flush()
 
     parser.feed = take  # type: ignore[method-assign]
@@ -196,7 +197,14 @@ class Mouse:
         keys.feed_multiple = lambda presses, first=False: feed(self.take(presses), first)  # type: ignore[method-assign]
         keys.before_key_press += lambda _: self._clear()
         if (parser := getattr(app.input, "vt100_parser", None)) is not None:
-            _hold_unfinished(parser, self._background)
+            _hold_unfinished(parser, self._background, self._bound)
+
+    def _bound(self, key: str) -> bool:
+        """Whether Alt with ``key`` does something now, alone or after the keys pressed."""
+        processor = self._app.key_processor
+        return any(Keys.Any not in binding.keys and binding.filter()
+                   for pressed in ([], [press.key for press in processor.key_buffer])
+                   for binding in processor._bindings.get_bindings_for_keys((*pressed, Keys.Escape, key)))
 
     def _background(self, answer: str) -> None:
         terminal_background.answered(answer)
