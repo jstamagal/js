@@ -955,7 +955,7 @@ class _Kernel:
     def __init__(self):
         self.shut = 0
 
-    def shutdown(self):
+    def end(self):
         self.shut += 1
 
 
@@ -966,7 +966,7 @@ def test_an_ended_swarm_agent_shuts_its_kernel_down(tmp_path, monkeypatch):
     real_turn = runtime.run_turn_async
 
     async def turn_with_kernel(*args, **kwargs):
-        kwargs["tool_context"].kernel_session = kernel
+        kwargs["tool_context"].kernel = kernel
         return await real_turn(*args, **kwargs)
 
     def stream(**kwargs):

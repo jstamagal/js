@@ -615,6 +615,8 @@ def kernel_cases(env: Env) -> list[ToolCase]:
     jobs: dict = {}
 
     def job(e, ctx, code="import time; time.sleep(30)"):
+        # The one the case before left running.
+        e.js.call_tool(e.registry.resolve(K), {"action": "interrupt"}, ctx)
         text = result_text(e.js, e.js.call_tool(e.registry.resolve(K), {"code": code, "timeout": 1}, ctx))
         jobs["handle"] = _handle_of(text)
 
