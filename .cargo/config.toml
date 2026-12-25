@@ -1,0 +1,3 @@
+# js loads js-files into itself, and a static musl build makes no libraries.
+[target.'cfg(target_env = "musl")']
+rustflags = ["-C", "target-feature=-crt-static"]

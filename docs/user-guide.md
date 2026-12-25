@@ -505,7 +505,10 @@ argument N or `text`; `${@:-text}` all of them or `text`; `${@:N}` and
 `${@:N:L}` the arguments from the Nth on, or L of them. Text an argument
 brings in is not substituted again. YAML frontmatter may give a
 `description`, which `/help` shows; without one the first line is shown. Tab
-completes the names. A built-in command or an alias of the same name wins.
+completes the names. In the REPL a built-in command or an alias of the same
+name wins. `js -p "/NAME args"` and `js -p "/skill NAME request"` send the same
+message the REPL sends for that line; a prompt whose first word names neither
+goes as it is.
 
 ```text
 $ cat ~/.js/etc/commands/review.md
@@ -1042,7 +1045,9 @@ current directory first, newest first, then the rest. **Ctrl-R** opens an
 incremental search over all of them: type to narrow, Ctrl-R again for the next
 older match, Enter or Esc to take it into the input line, Ctrl-G to give up.
 The newest `HISTORY_SIZE` prompts are loaded. A collapsed paste is
-written out whole.
+written out whole. A command with a secret in it is not kept: `/set` of a key,
+`/auth login` with `--api-key` or `--header`, a URL with `name:password@`, or a
+word that looks like a key.
 
 The mouse wheel scrolls the window it is over, three rows a notch, also while
 a reply streams; over the agents pane it moves the row, and it never touches
@@ -1325,7 +1330,7 @@ see `<dir>`, and it puts the tools in a jail:
   (the system bus, nix, tailscale). bwrap's `no_new_privs` stops `sudo`,
   `pkexec` and every setuid program. TCP listeners on the host stay
   reachable, since the network is shared.
-- The file tools (`read`, `write`, `patch`, `remove`, `fs_search`,
+- The file tools (`read`, `write`, `edit`, `remove`, `fs_search`,
   `fetch file://` and `save=`, `browse` of a `file://` page and its screenshots)
   refuse a path outside `<dir>` and the bound paths with one `ERROR` line. A
   path under `/tmp` or `~/.js/tmp` names the file the jailed commands see there.
@@ -1634,7 +1639,7 @@ js generate --stt -m mistral/voxtral-mini-latest --audio-file line.mp3 --diarize
 js init                  # this directory becomes a js project
 js init --full           # the same, plus README.md, LICENSE and .gitignore
 js init agent NAME       # a new agent in the home
-js init agent -t shell,kernel,patch:lazy -m MODEL -r high -p "prompt" NAME
+js init agent -t shell,kernel,edit:lazy -m MODEL -r high -p "prompt" NAME
 js init agent -j '{"agent": "NAME", "tools": ["shell", "fetch:lazy"], "prompt": "..."}'
 ```
 
@@ -1683,7 +1688,7 @@ apply) with the scaffold `agent.yaml` and an empty `01-prompt.md`, so `js -a NAM
 right away runs with the scaffold's tools and no prompt. Flags set agent.yaml
 keys over the scaffold's: `-t` the tools, replacing the scaffold's list, in
 agent.yaml's grammar on one line, entries separated by commas or spaces
-(`-t "*:ban, shell, patch:lazy, tag:web"`; a bare name is `:eager`), `-m` the model, `--secondary-model`,
+(`-t "*:ban, shell, edit:lazy, tag:web"`; a bare name is `:eager`), `-m` the model, `--secondary-model`,
 `-r` the reasoning effort, and `--max-tokens` the output cap. `--kind KIND`
 and `--description TEXT` set the kind and description. `-p TEXT` supplies the
 prompt. `-j JSON` takes the
@@ -1890,7 +1895,7 @@ tools:
   - read:eager
   - write:eager
   - fs_search:eager
-  - patch:eager
+  - edit:eager
   - task:lazy
 ```
 

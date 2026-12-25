@@ -277,6 +277,11 @@ def words_of(text: str) -> str:
     return text.words() if isinstance(text, Said) else text
 
 
+class AskedWrong(ValueError):
+    """A prompt that names something js does not have, or cannot send. Its
+    text says all."""
+
+
 def of_error(error: BaseException) -> str:
     """What ``error`` says: the `said()` entry it was raised with, which keeps
     its format for wherever it is shown, else its text."""
@@ -785,9 +790,11 @@ ROLE_SHAPE_BAD = Message('{role}: write one model, or {{"model": MAIN, "fallback
 ROLE_MOVED = Message("{passed}; going on with {model}")
 ROLE_NOTHING_HERE = Message("{role}: no model to run on: {passed}")
 ROLE_NO_LOGIN = Message("{role}: no model to run on: {passed}. You have no login yet: run `js auth login`.")
+GROK_OFF = Message("grok_search disabled: no login lists {model}")
 ROLE_NOT_SET = Message("{role}: no model is set; run js --login")
 NO_MODEL = Message("no model", banner=False)
 MODEL_NOT_SET = Message("model: none is set; run js --login")
+MODEL_NOT_PICKED = Message("model: none is set; pick one with /model or -m (js --list-models lists them)")
 SHORT_NAME_MODEL = Message("{name} → {model}", banner=False)
 SHORT_NAME_NOWHERE = Message(
     "{name}: no login lists a model of that name ({families}). `js auth login` adds a login; "
@@ -1377,7 +1384,7 @@ AGENTS_NEW_OPT_NAME = Message("The agent's name; a/b makes agent b inside agent 
                               "object's agent key instead.")
 AGENTS_NEW_OPT_TOOLS = Message("The agent.yaml tools, replacing the scaffold's, in agent.yaml's grammar: "
                                "NAME:eager, NAME:lazy, NAME:ban, a bare NAME meaning NAME:eager, globs and "
-                               "tag:NAME, separated by commas or spaces, e.g. -t \"*:ban, shell, patch:lazy\".")
+                               "tag:NAME, separated by commas or spaces, e.g. -t \"*:ban, shell, edit:lazy\".")
 AGENTS_NEW_OPT_MODEL = Message("The agent.yaml model.")
 AGENTS_NEW_OPT_SECONDARY_MODEL = Message("The agent.yaml secondary_model.")
 AGENTS_NEW_OPT_REASONING = Message("The agent.yaml reasoning effort.")
@@ -1668,7 +1675,6 @@ BUILTIN_VALUE = Message("default")
 NONE_VALUE = Message("none")
 LOGIN_ENV_MODEL = Message("The environment asks for {model} as this provider's model.", banner=False)
 LOGIN_PROVIDER_NOT_CHANGED = Message("Provider not changed: {error}", banner=False)
-LOGIN_NOT_CLIPROXYAPI = Message("{problem}; saved anyway. grok_search and other cpa-only features will not work through it.", banner=False)
 LOGIN_REFETCH_FAILED = Message("Fetch failed: {error}. The model list is unchanged.", banner=False)
 LOGIN_FAILED = Message("Login failed: {error}")
 LOGIN_LISTING_NOT_PROOF = Message("This provider lists models without checking the key: press t to prove it can answer.", banner=False)
@@ -1734,7 +1740,7 @@ AUTH_OPT_NON_INTERACTIVE = Message("never ask; pick a default model if none is g
 AUTH_OPT_TEST = Message("send one short request", banner=False)
 AUTH_OPT_JSON = Message("print one JSON object; never asks", banner=False)
 AUTH_OPT_LOGOUT_NAME = Message("the saved login to remove", banner=False)
-AUTH_OPT_LIST_JSON = Message("print the logins, keys included, as one JSON array", banner=False)
+AUTH_OPT_LIST_JSON = Message("print the logins as one JSON array, keys by their ends", banner=False)
 AUTH_LOGOUT_DESCRIPTION = Message(
     "remove a saved login and its cached models\n"
     "\n"
@@ -2188,6 +2194,7 @@ INSTALL_ASK_PROVIDER = Message("a adds a provider, Enter skips")
 
 URLLIB_FALLBACK = Message(
     "aria2c unavailable. {purpose} falls back to urllib: no segmented transfer, no resume across attempts.")
+PART_NOT_BUILT = Message("{name} is not built for this js. Build it with `just install` (or `just rust-build`) in {repo}.")
 
 # --- The home ------------------------------------------------------------------
 
@@ -2696,7 +2703,6 @@ SKILLS_OFF = Message("[ ]", banner=False)
 # --- The session picker --------------------------------------------------------
 
 # The picker itself is the js-sessions binary (rust/sessions); these are what js says around it.
-SESSIONS_BINARY_MISSING = Message("The session picker is not built: {path} is missing. Build it with `just install` (or `just rust-build`) in {repo}.")
 SESSIONS_INDEXING = Message("Indexing {count} sessions for the picker…")
 SESSIONS_NEEDS_TERMINAL = Message("The session picker needs a terminal. Name a session: --session NAME.")
 SESSIONS_ALREADY_HERE = Message("Already in that session.")

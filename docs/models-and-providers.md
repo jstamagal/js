@@ -77,8 +77,8 @@ Provider env overrides (always win over the config files):
   the base URL.
 - Model and key: everything between `://` and the last `@`. The text after the
   last colon is the key when `secret-patterns` (`defaults/etc/secret-patterns`, or
-  `~/.js/etc/secret-patterns`) calls it a secret or it is a UUID; otherwise it
-  stays in the model,
+  `~/.js/etc/secret-patterns`) calls it a secret or it is 32 hex
+  digits, dashed as a UUID or not; otherwise it stays in the model,
   so `:free`, `:27b` and `:Q4_K_M` survive. A key it misses goes in
   `JS_API_KEY`. No key: `JS_API_KEY`, else `ENDPOINT_DEFAULT_KEY`.
 - No `@`: the model is `JS_MODEL`; with no `JS_MODEL` it is an error.
@@ -721,6 +721,8 @@ pickers (e.g. the Go picker), all printing a single line to stdout:
   key. With `PARANOID_MODE on`, other API keys are nulled and
   provider headers are empty. With it off, other providers'
   credentials remain available for a picker to reconnect.
+  `js auth list --json` shows each key and header by its ends, as the plain
+  list does.
 - `python -m js --list-models [WORD...] --json` — `{"models": [...]}`, one
   `provider/model` id per model (the exact `--model` value) of every saved
   login and the active provider, cached models when available, else the live

@@ -154,7 +154,7 @@ def failure_text(e: BaseException) -> str:
     a failed model request as `describe_failure` has it, any other error
     after its kind; a `said()` entry inside keeps its format (`msgs.of_error`)."""
     said = msgs.of_error(e)
-    if isinstance(e, routing.ProviderNotLoggedInError):
+    if isinstance(e, (routing.ProviderNotLoggedInError, msgs.AskedWrong)):
         return said
     judged = provider_errors.verdict(e) is not None
     if isinstance(e, ai.ProviderStatusError) or judged and (

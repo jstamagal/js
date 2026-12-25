@@ -126,7 +126,7 @@ def test_every_model_call_of_a_turn_adds_to_the_session_totals(tmp_path, monkeyp
     target = tmp_path / "f.txt"
     target.write_text("x\n", encoding="utf-8")
     _run(cfg, monkeypatch, [
-        _reply(calls=[("c1", "read", json.dumps({"file_path": str(target)}))],
+        _reply(calls=[("c1", "read", json.dumps({"path": str(target)}))],
                use=_usage(1000, 50, cache_read=200, reasoning=10)),
         _reply(text="done", use=_usage(3000, 70, cache_read=1000)),
     ])
@@ -330,6 +330,10 @@ def test_concurrent_charges_leave_the_file_with_the_final_totals(tmp_path):
         thread.join()
 
     assert usage.totals(session_file).input_tokens == 200
+    assert usage.load(session_file).input_tokens == 200
+    # A byte that is not UTF-8 in the last record does not take the chat back to the totals before it.
+    head, last = session_file.read_bytes().rsplit(b'"model":"m"', 1)
+    session_file.write_bytes(head + b'"model":"\xff"' + last)
     assert usage.load(session_file).input_tokens == 200
 
 

@@ -130,9 +130,9 @@ def test_a_call_is_shown_and_while_debugging_drawn_whole(capsys, tmp_path, monke
 
 
 def test_a_read_keeps_all_the_file_text():
-    result = '1|def f(x):\n2|    return "s"\n3|\n[9 total lines; continue with {}]'
+    result = 'def f(x):\n    return "s"\n\n\n[6 more lines in file. Use offset=4 to continue.]'
 
-    shown = SGR.sub("", _shown("read", result, args={"file_path": "x.py"}, width=80))
+    shown = SGR.sub("", _shown("read", result, args={"path": "x.py"}, width=80))
     assert "def f(x):" in shown and 'return "s"' in shown
 
 
@@ -376,7 +376,7 @@ def test_a_long_run_of_calls_renders_each_call_a_fixed_number_of_times(monkeypat
 
     def renders(calls: int) -> int:
         count[0] = 0
-        _traced_on_screen([("read", {"file_path": f"/w/f{n}.py"}, f"1|line {n}") for n in range(calls)])
+        _traced_on_screen([("read", {"path": f"/w/f{n}.py"}, f"line {n}") for n in range(calls)])
         return count[0]
 
     assert renders(32) <= 4 * renders(8) + 4

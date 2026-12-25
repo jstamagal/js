@@ -1,0 +1,5 @@
+# What builds the Rust parts of js.
+graft rust
+prune rust/target
+include scripts/rust-build.sh scripts/ghostty-zig.sh justfile
+recursive-include .cargo *.toml

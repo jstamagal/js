@@ -62,7 +62,7 @@ export function diff(old, now) {
   });
   return { add, del, lines: out };
 }
-// the hunks in what `patch` answered, and nothing when it cut them short
+// the hunks in what `patch`, which old chats have, answered, and nothing when it cut them short
 export function unified(text) {
   const from = text.search(/^@@ -\d/m);
   if (from < 0 || text.includes('[diff truncated]')) return null;
