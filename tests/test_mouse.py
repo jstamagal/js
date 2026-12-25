@@ -392,7 +392,7 @@ def test_the_terminal_is_asked_for_drags_alone_and_told_to_stop_when_a_program_t
             live.paint()
             assert reports() and "1003" not in "".join(written)
             during: list[bool] = []
-            monkeypatch.setattr(screen.subprocess, "call", lambda argv: during.append(reports()) or 0)
+            monkeypatch.setattr(screen.subprocess, "call", lambda argv, env: during.append(reports()) or 0)
             await screen.InputEditor.run(["true"])
             assert during == [False]
             live.paint()

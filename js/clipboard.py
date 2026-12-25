@@ -13,7 +13,7 @@ import subprocess
 
 from prompt_toolkit.application import get_app
 
-from . import settings
+from . import paranoid, settings
 
 TIMEOUT = 5
 
@@ -33,7 +33,7 @@ def _programs() -> tuple[list[str], ...] | None:
 def _run(command: list[str], text: str) -> None:
     # wl-copy stays behind to serve the clipboard: no pipes it could hold open.
     subprocess.run(command, input=text.encode(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                   timeout=TIMEOUT, check=True)
+                   timeout=TIMEOUT, check=True, env=paranoid.operator_environment())
 
 
 async def copy(text: str, *, selected: bool = False) -> None:

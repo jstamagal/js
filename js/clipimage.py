@@ -16,7 +16,7 @@ from prompt_toolkit.application import run_in_terminal
 from prompt_toolkit.filters import emacs_insert_mode, vi_insert_mode
 from prompt_toolkit.key_binding import DynamicKeyBindings, KeyBindings, KeyBindingsBase
 
-from . import messages as msgs, output, pastes, setting_values, settings as _settings
+from . import messages as msgs, output, paranoid, pastes, setting_values, settings as _settings
 from .toolkit.fs import detect_visual_mime
 
 # kitten reads the clipboard through the tty, so it works over ssh without a display.
@@ -40,10 +40,12 @@ def read_image(command: list[str] | None, timeout: float) -> bytes:
     """The image ``command`` prints. Raises ValueError with what to tell the user."""
     if command is None:
         raise ValueError(msgs.CLIPBOARD_NONE.said())
-    if shutil.which(command[0]) is None:
+    # The operator names PASTE_IMAGE_COMMAND only: another one that lies in DIR a jailed command can have put there.
+    given = dict(os.environ) if command in [read for _, read in _BACKENDS.values()] else paranoid.operator_environment()
+    if shutil.which(command[0], path=given.get("PATH")) is None:
         raise ValueError(msgs.CLIPBOARD_TOOL_MISSING.said(tool=command[0]))
     try:
-        done = subprocess.run(command, capture_output=True, timeout=timeout)
+        done = subprocess.run(command, capture_output=True, timeout=timeout, env=given)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise ValueError(msgs.CLIPBOARD_READ_FAILED.said(tool=command[0], error=exc)) from exc
     # A name without a suffix: the type comes from the bytes.

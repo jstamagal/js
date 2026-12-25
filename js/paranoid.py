@@ -57,6 +57,9 @@ def filters_environment(source: object) -> bool:
     return masks(read(getattr(source, "paranoid_mode", None)))
 
 
+# The PATH js was started with, where its own leaves out DIR's (`jail.distrust`).
+FULL_PATH = "JS_JAIL_PATH"
+
 # What the `.env` in the directory of a `js -C DIR` run sets (`give_jailed`).
 _JAILED: dict[str, str] = {}
 
@@ -72,11 +75,24 @@ def give_jailed(values: dict[str, str]) -> None:
 def tool_environment(source: object, names: Iterable[str]) -> dict[str, str]:
     """The environment a process a tool starts begins from: all of js's with
     PARANOID_MODE off in ``source``, else only the ``names`` that are set.
-    Under `js -C DIR` the names DIR's `.env` sets and js's own environment
-    does not are there too (`give_jailed`)."""
+    Under `js -C DIR` the names DIR's `.env` sets and js was not started with
+    are there too (`give_jailed`), and PATH has DIR's directories."""
+    given = {**os.environ, **_JAILED}
+    if (path := given.pop(FULL_PATH, None)) is not None:
+        given["PATH"] = path
     if not filters_environment(source):
-        return {**_JAILED, **os.environ}
-    return {key: value for key in names if (value := os.environ.get(key, _JAILED.get(key))) is not None}
+        return given
+    return {key: given[key] for key in names if key in given}
+
+
+def operator_environment() -> dict[str, str]:
+    """js's environment for a program the operator names: a hook's, their
+    editor. Under `js -C DIR` its PATH ends with the directories in DIR, so
+    that a `git` a jailed command put in one is not the `git` that runs."""
+    env = dict(os.environ)
+    if full := env.pop(FULL_PATH, ""):
+        env["PATH"] = os.pathsep.join(dict.fromkeys(filter(None, f"{env['PATH']}{os.pathsep}{full}".split(os.pathsep))))
+    return env
 
 
 def wire_headers() -> dict[str, str]:

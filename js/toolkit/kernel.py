@@ -214,8 +214,17 @@ class Kernel:
             cell.unwanted = True
             if cell.begun and cell.ended is None:
                 with contextlib.suppress(ProcessLookupError):
-                    os.killpg(self.pid, signal.SIGINT)
+                    os.killpg(self._host_pid(), signal.SIGINT)
                 self._stop_calls()
+
+    def _host_pid(self) -> int:
+        """The kernel's process id outside the jail, whose pid namespace gave it `pid`."""
+        for pid, _group in descendants(self.process.pid):
+            with contextlib.suppress(OSError):
+                status = Path(f"/proc/{pid}/status").read_text()
+                if int(status.partition("\nNSpid:")[2].partition("\n")[0].split()[-1]) == self.pid:
+                    return pid
+        raise ProcessLookupError
 
     def _stop_calls(self) -> None:
         for stops in list(self.calls):
