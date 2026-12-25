@@ -701,6 +701,7 @@ def build_app(
     keymap: keys.Keymap | None = None,
     echo: Callable[[str], bool] = lambda line: True,
     application_factory: Callable | None = None,
+    handler_factory: Callable[[dict[str, Handler]], dict[str, Handler]] | None = None,
     windows: Windows | None = None,
     agents=None,
     board=None,
@@ -966,7 +967,7 @@ def build_app(
 
     agents_pane = (_agents_pane(agents, input_buffer, handlers, panes, _watched, _watched(status_bar.pane_style))
                    if agents is not None else None)
-    bind_actions(kb, keymap, handlers)
+    bind_actions(kb, keymap, handlers if handler_factory is None else handler_factory(handlers))
     scrollback.toggle_key = screen_scrollback.fold_key_name(keymap)
 
     @_watched

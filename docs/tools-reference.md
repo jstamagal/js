@@ -350,11 +350,11 @@ models they list, once, for at most 2 seconds, while the rest of js starts. A
 first request that goes out before that waits only when a silent login is known
 for such a model: by its saved list, because it listed one when it last
 answered, or because the setting names that login. The chat keeps or lacks the
-tool from then on. With the model on no list the agent does not get it, and the
-first screen says so:
+tool from then on. With the model on no list the agent does not get it; for a
+model that you set, the first screen says so:
 
 ```text
-*** grok_search disabled: no login lists grok-4.7
+*** grok_search disabled: no login lists grok-4.5
 ```
 
 When the only login it could be on is xAI's own API, the line says how to name it.

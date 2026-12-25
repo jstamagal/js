@@ -1226,8 +1226,9 @@ class Repl:
     async def _grok_lookup(self) -> None:
         cfg = self.state.config_for_turn(self.cfg)
         lookup = self.state.tool_registry.grok_lookup(cfg, cfg.model)
-        # With no model at all the first screen has its line already.
-        if lookup is not None and cfg.model and await asyncio.to_thread(lookup.heard.wait) and not lookup.places():
+        # With no model at all the first screen has its line already, and the stock setting is nobody's wish.
+        if (lookup is not None and cfg.model and cfg.grok_search_model != settings.default_value("GROK_SEARCH_MODEL")
+                and await asyncio.to_thread(lookup.heard.wait) and not lookup.places()):
             msgs.say_said(await asyncio.to_thread(lookup.why_not))
 
     async def _board_looks(self, panel: board_panel.BoardPanel) -> None:
