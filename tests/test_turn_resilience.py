@@ -260,23 +260,6 @@ def _stalled(text: str, seconds: float):
     return step
 
 
-@pytest.mark.parametrize("code", [429, 502, 503, 504, 529])
-def test_a_rate_limit_or_gateway_status_is_retried(tmp_path, code):
-    server, messages, error = _served_turn(tmp_path, [_status(code, {}), _answer("recovered")])
-
-    assert error is None
-    assert messages[-1] == {"role": "assistant", "content": "recovered"}
-    assert len(server.arrivals) == 2
-
-
-@pytest.mark.parametrize("code", [500, 400, 404, 408, 409, 422])
-def test_a_500_or_other_4xx_fails_at_once(tmp_path, code):
-    server, _messages, error = _served_turn(tmp_path, [_status(code, {}), _answer("never")])
-
-    assert isinstance(error, ai.ProviderAPIError) and not error.is_retryable
-    assert len(server.arrivals) == 1
-
-
 def test_a_connection_closed_before_any_header_is_retried(tmp_path):
     server, messages, error = _served_turn(tmp_path, [_closed(), _answer("recovered")])
 

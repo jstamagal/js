@@ -450,8 +450,10 @@ _failed: dict[tuple[str, str], str] = {}
 # How often each role started at its main model again: an entry passed over
 # after that is news to a chat that heard of it before.
 _starts: dict[str, int] = {}
-# The subscription logins (`failures.subscription`) that limited a role since.
-limited: dict[str, set[tuple[str, str]]] = {}
+# The subscription logins (`failures.subscription`) whose provider limited a
+# request, with its words: no role asks them (`provider_errors.refuse_limited`)
+# until something the user typed or asked for empties this.
+limited: dict[tuple[str, str], str] = {}
 
 
 def why_failed(role: str, entry: str) -> str | None:
@@ -504,7 +506,6 @@ def say_moved(before: Pick, route: ModelRoute) -> None:
 def forget(role: str) -> None:
     """``role`` starts at its main model again."""
     _starts[role] = _starts.get(role, 0) + 1
-    limited.pop(role, None)
     for key in [key for key in _failed if key[0] == role]:
         del _failed[key]
 

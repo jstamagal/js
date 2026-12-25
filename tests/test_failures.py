@@ -4,7 +4,6 @@ servers send, each case sent over HTTP by a scripted one."""
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -76,6 +75,7 @@ CASES: dict[str, tuple] = {
     "openai-too-large": (429, _error(
         "Request too large for gpt-4o on tokens per min (TPM): Limit 30000, Requested 40000. The input or output "
         "tokens must be reduced in order to run successfully.", type="tokens", code="rate_limit_exceeded"), SWITCH),
+    "window-limit": (400, _error("context window limit exceeded", type="invalid_request_error"), SWITCH),
     # Busy or broken for a moment.
     "anthropic-overloaded": (529, {"type": "error", **_error("Overloaded", type="overloaded_error")}, RETRY),
     "zai-overloaded": (429, _error("The service may be temporarily overloaded, please try again later", code="1305"),
@@ -88,6 +88,10 @@ CASES: dict[str, tuple] = {
                                   type="server_error"), RETRY),
     "gateway-page": (502, "<html><head><title>502 Bad Gateway</title></head><body>nginx</body></html>", RETRY),
     "stream-overloaded": (200, _error("Overloaded", type="overloaded_error"), RETRY),
+    "stream-timeout": (200, _error("m", type="timeout_error"), RETRY),
+    "stream-rate-type": (200, _error("m", type="rate_limit_error"), RETRY, SWITCH),
+    "stream-rate-code": (200, _error("m", code="rate_limit_exceeded"), RETRY, SWITCH),
+    "stream-broken": (200, _error("m", code="server_error"), SWITCH),
     "stream-credit": (200, _error("Your credit balance is too low", type="invalid_request_error"), SWITCH),
     # No second try helps; another model can.
     "openai-broken": (500, _error("The server had an error", type="server_error", code="server_error"), SWITCH),
@@ -96,6 +100,9 @@ CASES: dict[str, tuple] = {
     "bad-key": (401, _error("Incorrect API key provided", code="invalid_api_key"), SWITCH),
     "bad-parameter": (400, _error("Unsupported parameter: 'max_tokens'", code="unsupported_parameter"), SWITCH),
     "content-filter": (400, _error("The response was filtered", code="content_filter"), SWITCH),
+    # With no words the status decides.
+    **{f"bare-{status}": (status, "", RETRY) for status in (503, 504)},
+    **{f"bare-{status}": (status, "", SWITCH) for status in (408, 409, 422)},
     # What js sent is broken for every model.
     "bad-call": (400, _error("invalid tool call arguments", type="invalid_request_error"), STOP),
 }
@@ -103,13 +110,12 @@ CASES: dict[str, tuple] = {
 
 class _Server(ThreadingHTTPServer):
     """Answers a request for the model named like a case with that case, for
-    `ok` with a reply, for `hangup` with nothing, and for `cut` with a reply
-    cut by its output cap, then with `anthropic-rate`. ``asked`` is what came in."""
+    `ok` with a reply and for `hangup` with nothing. ``asked`` is what came in."""
 
     daemon_threads = True
 
-    def __init__(self, port: int = 0) -> None:
-        super().__init__(("127.0.0.1", port), _Handler)
+    def __init__(self) -> None:
+        super().__init__(("127.0.0.1", 0), _Handler)
         self.asked: list[str] = []
         self.url = f"http://127.0.0.1:{self.server_port}/v1"
 
@@ -127,13 +133,11 @@ class _Handler(BaseHTTPRequestHandler):
         if model == "hangup":
             self.close_connection = True
             return
-        if model == "cut" and self.server.asked.count(body["model"]) > 1:
-            model = "anthropic-rate"
         if self.path.endswith("/images/generations") and model == "ok":
             return self._send(200, json.dumps({"data": [{"b64_json": PNG}]}))
-        if model in ("ok", "cut"):
-            return self._stream({"choices": [{"index": 0, "delta": {"role": "assistant", "content": "" if model == "cut" else "fine"}}]},
-                                {"choices": [{"index": 0, "delta": {}, "finish_reason": "length" if model == "cut" else "stop"}]},
+        if model == "ok":
+            return self._stream({"choices": [{"index": 0, "delta": {"role": "assistant", "content": "fine"}}]},
+                                {"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]},
                                 {"choices": [], "usage": {"prompt_tokens": 9, "completion_tokens": 5, "total_tokens": 14}})
         status, sent, *_ = CASES[model]
         if status == 200:
@@ -166,7 +170,8 @@ def server():
 
 
 async def _ask(server, model: str) -> BaseException:
-    """The error a request for ``model`` ends in."""
+    """The error a request for ``model`` ends in, on a login not limited before."""
+    model_roles.limited.clear()
     with pytest.raises(Exception) as caught:
         await model_client.stream_model_async(
             model_id=model, provider_id="cliproxyapi", provider_base_url=server.url, provider_api_key="k",
@@ -183,6 +188,16 @@ def test_what_the_server_says_decides(server):
 
     wanted = {name: [answer, *(behind or [answer])] for name, (_status, _body, answer, *behind) in CASES.items()}
     assert asyncio.run(every()) == {**wanted, "hangup": [RETRY, RETRY]}
+
+
+def test_a_limited_login_is_asked_by_no_other_role(server):
+    limited = asyncio.run(_ask(server, "claude-anthropic-rate"))
+    with pytest.raises(type(limited)):
+        model_client.stream_model(
+            model_id="claude-ok", provider_id="cliproxyapi", provider_base_url=server.url, provider_api_key="k",
+            messages=[ai.user_message("hi")], tools=None, max_output_tokens=None, reasoning_effort=None,
+            on_text=lambda _text: None)
+    assert server.asked == ["claude-anthropic-rate"]
 
 
 @pytest.fixture
@@ -223,10 +238,3 @@ def test_a_media_role_goes_on_like_a_chats(server, roles, monkeypatch, tmp_path,
     assert (tmp_path / "x.png").exists() is made
     err = capsys.readouterr().err
     assert all(err.count(f"{entry}: ") <= 1 for entry in entries), err
-
-
-if __name__ == "__main__":
-    import sys
-
-    with contextlib.suppress(KeyboardInterrupt):
-        _Server(int(sys.argv[1])).serve_forever()

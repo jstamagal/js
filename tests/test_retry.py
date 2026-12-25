@@ -51,39 +51,6 @@ def _sent_again(exc: Exception) -> bool:
     return exc.is_retryable
 
 
-def _status(code: int, error_type: str | None = None) -> ai.ProviderStatusError:
-    body = {"type": "error", "error": {"type": error_type, "message": "m"}} if error_type else None
-    return ai.ProviderStatusError("failed", body=body, http_context=ai.errors.HTTPErrorContext(status_code=code))
-
-
-@pytest.mark.parametrize(("code", "retried"), [
-    (429, True), (502, True), (503, True), (504, True), (529, True),
-    (500, False), (400, False), (401, False), (404, False), (408, False), (409, False),
-])
-def test_only_429_gateway_and_overloaded_statuses_are_retried(code, retried):
-    assert _sent_again(_status(code)) is retried
-
-
-@pytest.mark.parametrize(("error_type", "retried"), [
-    ("rate_limit_error", True), ("timeout_error", True), ("overloaded_error", True), ("api_error", False),
-])
-def test_an_error_event_in_a_200_stream_is_retried_as_its_type_status(error_type, retried):
-    assert _sent_again(_status(200, error_type)) is retried
-
-
-@pytest.mark.parametrize(("code", "retried"), [
-    ("rate_limit_exceeded", True), ("server_error", False), ("internal_error", False), ("model_error", False),
-    ("context_length_exceeded", False),
-])
-def test_a_responses_stream_code_is_retried_as_the_status_it_stands_for(code, retried):
-    assert _sent_again(ai.ProviderAPIError("failed", code=code)) is retried
-
-
-def test_a_connection_lost_is_retried():
-    assert _sent_again(ai.ProviderConnectionError("Connection error."))
-    assert _sent_again(ai.ProviderTimeoutError("Request timed out."))
-
-
 def test_an_answer_with_no_status_is_not_retried():
     assert not _sent_again(ai.ProviderResponseError("tool arguments do not match their deltas"))
 

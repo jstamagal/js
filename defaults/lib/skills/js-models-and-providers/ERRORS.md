@@ -14,12 +14,12 @@ The server's words come before the status.
 | Answer | When |
 | --- | --- |
 | retry | overloaded or rate limited by its words; 429, 502, 503, 504, 529 with no words js knows; a connection that broke behind the server (`connection reset by peer`, on a 5xx); `ai.ProviderConnectionError` (refused, `ProviderTimeoutError`, a stream cut mid-reply); `StreamIdleError`, `ConnectTimeoutError` |
-| switch: the role's next model, else the run ends | out of money (`credit balance`, `insufficient_quota`, on any status); a limit for hours or days; no such model, a parameter it does not take; `FirstByteTimeoutError` (a resend starts the prefill over); a 500 and every other status |
+| switch: the role's next model, else the run ends | out of money (`credit balance`, `insufficient_quota`, on any status); a limit for hours or days; no such model, a parameter it does not take, a context overflow no compaction cured; `FirstByteTimeoutError` (a resend starts the prefill over); a 500 and every other status |
 | stop | the request itself is broken (`invalid tool call arguments`): the next model would be sent the same |
 
 A 429 or rate-limit text on a **subscription login** (Codex, Antigravity,
-Claude) is never sent again: retry becomes switch, and the role's other entries
-on that login are passed over. Behind a proxy or a server of your own the
+Claude) is never sent again: retry becomes switch, and no role asks that login
+until the user's next message (`model_roles.limited`). Behind a proxy or a server of your own the
 model's name says which login (`failures.subscription`). CLIProxyAPI retries a
 429 itself with its other logins (`request-retry`) before js sees it; all of
 them cooling down is `model_cooldown`, none left is `auth_unavailable`.

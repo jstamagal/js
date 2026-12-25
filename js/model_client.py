@@ -34,6 +34,7 @@ from . import (
     chat_completions,
     debug_trace,
     history_record,
+    model_roles,
     owning_loop,
     paranoid,
     provider_errors,
@@ -546,6 +547,8 @@ async def stream_model_async(
     ``stream_limits`` are the request's clocks (`retry.StreamLimits`; None:
     none): CONNECT_TIMEOUT, FIRST_BYTE_TIMEOUT and STREAM_IDLE_TIMEOUT.
     """
+    if model_roles.limited:
+        provider_errors.refuse_limited(provider_id, provider_base_url, model_id)
     async with _opened_model(model_id, provider_id=provider_id, provider_base_url=provider_base_url,
                              provider_api_key=provider_api_key, provider_headers=provider_headers,
                              cache_key=cache_key) as model:

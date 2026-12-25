@@ -103,11 +103,11 @@ def friendly_provider_error(
     return None
 
 
-# Anthropic's error types and the HTTP status each stands for. A stream that
-# already answered 200 reports a failure as an `error` event, and the SDK
-# raises it with the stream's status, 200, or ai with no status at all. A proxy
-# relays an upstream failure the same way.
-_ERROR_TYPE_STATUS = {
+# The HTTP status each error type of Anthropic's and each error code of
+# OpenAI's Responses stands for. A stream that already answered 200 reports a
+# failure as an `error` event, and the SDK raises it with the stream's status,
+# 200, or ai with no status at all. A proxy relays an upstream failure the same way.
+_EVENT_STATUS = {
     "invalid_request_error": 400,
     "authentication_error": 401,
     "billing_error": 402,
@@ -118,6 +118,10 @@ _ERROR_TYPE_STATUS = {
     "api_error": 500,
     "timeout_error": 504,
     "overloaded_error": 529,
+    "rate_limit_exceeded": 429,
+    "server_error": 500,
+    "internal_error": 500,
+    "model_error": 500,
 }
 
 
@@ -140,19 +144,13 @@ def _error_detail(exc: BaseException) -> dict:
 def error_status(exc: BaseException) -> int | None:
     """The HTTP status ``exc`` stands for: its response's, or for an error
     event in a stream that answered 200 (raised with that 200 or with no
-    status), the status of the event's type."""
+    status), the status of the event's type or code."""
     status = _status_code(exc)
     if status is not None and status >= 400:
         return status
-    # The event names its failure by type (Anthropic) or by code (OpenAI
-    # and the proxies that relay an upstream rate limit mid-stream).
     detail = _error_detail(exc)
-    for table, name in ((_ERROR_TYPE_STATUS, detail.get("type")),
-                        (_ERROR_CODE_STATUS, detail.get("code")),
-                        (_ERROR_CODE_STATUS, getattr(exc, "code", None))):
-        if isinstance(name, str) and name in table:
-            return table[name]
-    return status
+    names = (detail.get("type"), detail.get("code"), getattr(exc, "code", None), getattr(exc, "type", None))
+    return next((_EVENT_STATUS[name] for name in names if isinstance(name, str) and name in _EVENT_STATUS), status)
 
 
 def _message_in(said: Any) -> str:
@@ -191,30 +189,6 @@ def error_message(exc: BaseException) -> str:
     return line or type(exc).__name__
 
 
-# The HTTP status an OpenAI Responses stream error's `code` stands for: the
-# stream answered 200 and names its failure only by code.
-_ERROR_CODE_STATUS = {
-    "rate_limit_exceeded": 429,
-    "server_error": 500,
-    "internal_error": 500,
-    "model_error": 500,
-}
-
-
-def failure_status(exc: BaseException) -> int | None:
-    """The status a failed request stands for: `error_status`, else the
-    status of its error code or error type."""
-    status = error_status(exc)
-    if status is not None:
-        return status
-    for name in (getattr(exc, "code", None), getattr(exc, "type", None)):
-        if isinstance(name, str):
-            status = _ERROR_CODE_STATUS.get(name) or _ERROR_TYPE_STATUS.get(name)
-            if status is not None:
-                return status
-    return None
-
-
 @dataclass
 class Verdict:
     """What js does about a failed model request: `failures.RETRY`, SWITCH or
@@ -239,13 +213,44 @@ def judged(exc: BaseException) -> BaseException:
     return next((err for err in error_chain(exc) if verdict(err) is not None), exc)
 
 
+def _words(exc: BaseException, status: int | None) -> str:
+    """What the server said of ``exc``, message, code and type in lower case;
+    with no ``status``, the errors behind it too."""
+    detail = _error_detail(exc)
+    return " ".join(str(said) for said in (
+        error_message(exc), getattr(exc, "code", None), getattr(exc, "type", None),
+        *(detail.get(key) for key in ("message", "code", "type", "status", "details")),
+        *(error_chain(exc)[1:] if status is None else ())) if said).lower()
+
+
+def refuses_request(exc: BaseException) -> bool:
+    """Whether another request, shorter or of another shape, could do where
+    ``exc`` refused one."""
+    from . import failures
+
+    status = error_status(exc)
+    return is_context_overflow_error(exc) or not exc.is_retryable and failures.refuses_request(status, _words(exc, status))
+
+
+def refuse_limited(provider_id: str | None, base_url: str | None, model_id: str) -> None:
+    """Raise, for a request to a login in `model_roles.limited`, what its
+    provider answered the last one."""
+    from . import failures
+
+    said = model_roles.limited.get(failures.subscription(provider_id, base_url, model_id))
+    if said is not None:
+        exc = ai.ProviderRateLimitError(said, provider=provider_id, http_context=ai.errors.HTTPErrorContext(status_code=429))
+        judge(exc, provider_id=provider_id, base_url=base_url, model_id=model_id)
+        raise exc
+
+
 def judge(exc: BaseException, *, provider_id: str | None, base_url: str | None, model_id: str) -> None:
     """Decide what js does about ``exc``, a failed request for ``model_id``, and
     leave it on the error as `verdict` and, for what sends again, as
     `is_retryable`. js's own clocks know themselves; a request that never got
     an answer goes again; for the rest the server's words decide
     (`failures.decide`). A subscription login that is limited is not asked
-    again: its provider bans the account of who goes on asking."""
+    again (`refuse_limited`): its provider bans the account of who goes on asking."""
     from . import failures
 
     login = None
@@ -256,18 +261,19 @@ def judge(exc: BaseException, *, provider_id: str | None, base_url: str | None, 
                  else isinstance(exc, (httpx2.ConnectError, httpx2.ConnectTimeout)))
         answer = failures.RETRY if again else failures.SWITCH
     else:
-        status, detail = failure_status(exc), _error_detail(exc)
+        status = error_status(exc)
         if status is not None and status < 400:  # an error inside a stream that began well
             status = None
-        words = " ".join(str(said) for said in (
-            error_message(exc), getattr(exc, "code", None), getattr(exc, "type", None),
-            *(detail.get(key) for key in ("message", "code", "type", "status", "details")),
-            *(error_chain(exc)[1:] if status is None else ())) if said).lower()
-        answer = failures.decide(status, words, no_answer=status is None and isinstance(exc, ai.ProviderConnectionError))
+        words = _words(exc, status)
+        # A request too long for the model stays too long.
+        answer = failures.SWITCH if is_context_overflow_error(exc) else failures.decide(
+            status, words, no_answer=status is None and isinstance(exc, ai.ProviderConnectionError))
         if failures.is_limit(status, words):
             login = failures.subscription(provider_id, base_url, model_id)
-            if login is not None and answer == failures.RETRY:
-                answer = failures.SWITCH
+            if login is not None:
+                model_roles.limited[login] = error_message(exc)
+                if answer == failures.RETRY:
+                    answer = failures.SWITCH
     exc.verdict = Verdict(answer, providers.qualified_model_id(provider_id, model_id), login)
     exc.is_retryable = answer == failures.RETRY
 
@@ -456,6 +462,7 @@ _CONTEXT_OVERFLOW_NEEDLES = (
     "input too long",
     "too many tokens",
     "token limit",
+    "tokens limit",
     "tokens exceed",
     "reduce the length",
     "request too large",

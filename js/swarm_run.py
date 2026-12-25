@@ -73,6 +73,8 @@ from . import (
     headless,
     memory,
     messages as msgs,
+    model_roles,
+    network_display,
     owning_loop,
     paths,
     run_assembly,
@@ -471,6 +473,7 @@ class Runner:
         if msg.kind == swarm.RESTART and name in self.ended:
             spec = self.ended[name]
             events.emit("restart", seq=msg.seq, sender=msg.sender)
+            model_roles.limited.clear()
             self.add(replace(spec, opener=msg.body or spec.opener))
             return
         events.emit("dropped", seq=msg.seq, message_kind=msg.kind, sender=msg.sender)
@@ -611,7 +614,7 @@ class Runner:
             reason = "error"
             if self.code == 0:
                 self.code = 1
-            events.emit("error", message=f"{type(exc).__name__}: {exc}", retryable=False)
+            events.emit("error", message=msgs.words_of(network_display.error_text(exc)), retryable=False)
         finally:
             if agent is not None:
                 with contextlib.suppress(OSError):

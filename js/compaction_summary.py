@@ -239,8 +239,8 @@ def _fills_headings(text: str) -> bool:
 async def _summarize_replayed(cfg: Config, cached: CachedRequest, replayed: list, history: Sequence[dict],
                               extra: str) -> str | None:
     """The summary from ``replayed`` plus the instructions, sent as ``cached``
-    went out but for its output cap; None when the provider refuses the
-    request or its reply is no summary."""
+    went out but for its output cap; None when the provider takes no
+    request like it or its reply is no summary."""
     request = cached.request
     prompt = _replay_prompt(history, extra)
     compaction_attempt.note(replayed_messages=len(replayed))
@@ -254,9 +254,11 @@ async def _summarize_replayed(cfg: Config, cached: CachedRequest, replayed: list
             stream_limits=cached.stream_limits,
         ), retry.Budget.from_settings(cfg.settings))
     except ai.ProviderAPIError as exc:
+        compaction_attempt.note(replay_refused=str(exc))
+        if not provider_errors.refuses_request(exc):
+            raise
         # Too long, or a shape this endpoint does not take (two user messages
         # in a row): the transcript request is one user message.
-        compaction_attempt.note(replay_refused=str(exc))
         return None
     _record_response(result, model=request.model, provider_id=request.provider_id, cfg=cfg)
     text = None if result.incomplete_reason else _summary_text(result)

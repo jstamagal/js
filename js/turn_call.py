@@ -35,6 +35,7 @@ from . import (
     messages as msgs,
     model_client,
     model_metadata,
+    network_display,
     output,
     owning_loop,
     provider_errors,
@@ -397,6 +398,7 @@ class ModelCaller:
             tool_count=len(specs),
             tool_names=[spec["function"]["name"] for spec in specs],
         )
+        answered = self._context.cached_request
         cache_keepalive.remember(self._context, request, messages=convo.ai, tools=ai_tools,
                                  stream_limits=self._limits.stream, history=convo.messages,
                                  render=convo.render)
@@ -418,7 +420,12 @@ class ModelCaller:
         # Await the native async primitive; tolerate a sync override (a test
         # stub patched onto stream_model_async that returns a result directly)
         # so the seam accepts either shape.
-        result = await pending if inspect.isawaitable(pending) else pending
+        try:
+            result = await pending if inspect.isawaitable(pending) else pending
+        except Exception:
+            # What the provider holds in its cache is the request it answered.
+            self._context.cached_request = answered
+            raise
         try:
             await owning_loop.one_per_pass()
         except asyncio.CancelledError:
@@ -517,6 +524,6 @@ class ModelCaller:
             if partial_shown:
                 stream_transport.say_or_print_for_caller(msgs.RETRY_DROPS_PARTIAL_REPLY.said())
             raise ModelMovedError(cfg, self._events) from error
-        self._events.emit("error", error=f"{type(error).__name__}: {error}",
+        self._events.emit("error", error=msgs.words_of(network_display.error_text(error)),
                           retryable=getattr(error, "is_retryable", False))
         self._events.end("error")

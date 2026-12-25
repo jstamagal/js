@@ -21,6 +21,7 @@ from . import (
     generate_space,
     media_preview,
     messages as msgs,
+    model_roles,
     settings,
 )
 
@@ -198,6 +199,10 @@ def _asked(client, endpoint, req, a, values):
     retries = 0
     while True:
         try:
+            if model_roles.limited and a.route is not None:  # by the chat, when a tool call runs this
+                from . import provider_errors
+
+                provider_errors.refuse_limited(a.route.provider_id, a.route.base_url, a.route.model)
             return endpoint.execute(client, req or endpoint.prepare(a), a)
         except Exception as exc:
             # An OSError is a picture or a file here, whichever model is asked.
@@ -205,7 +210,7 @@ def _asked(client, endpoint, req, a, values):
                     or isinstance(exc, (generate_http.Charged, OSError))):
                 raise
             # The chat side of js, which a run that goes well never loads.
-            from . import model_roles, provider_errors, retry, routing
+            from . import provider_errors, retry, routing
 
             route = a.route or routing.ModelRoute("hf.space/" + a.space, None, None, None)
             provider_errors.judge(exc, provider_id=route.provider_id, base_url=route.base_url, model_id=route.model)

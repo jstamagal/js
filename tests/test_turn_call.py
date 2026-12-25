@@ -262,6 +262,18 @@ def test_a_larger_cap_that_fails_keeps_the_reply_that_was_cut(tmp_path, monkeypa
     assert "error" not in turn.raised
 
 
+def test_a_request_that_failed_is_not_sent_again_when_idle(tmp_path, monkeypatch):
+    turn = _Turn(tmp_path, monkeypatch, [])
+
+    async def refused(**_kwargs):
+        raise _fatal()
+
+    monkeypatch.setattr(model_client, "stream_model_async", refused)
+    with pytest.raises(ai.ProviderAPIError):
+        turn.call()
+    assert turn.context.cached_request is None  # what `cache_keepalive` refreshes
+
+
 def test_a_cut_off_tool_call_with_whole_arguments_is_not_resent(tmp_path, monkeypatch):
     call = ModelToolCall(id="c1", name="read", arguments='{"path": "x"}')
     turn = _Turn(tmp_path, monkeypatch, [_cut("", [call]), _done()], escalation=8000)

@@ -21,6 +21,7 @@ from . import (
     jsrc_line,
     memory as M,
     messages as msgs,
+    model_roles,
     network_display,
     output,
     paths,
@@ -278,6 +279,7 @@ def _cmd_compact(arg: str, state: ReplState, cfg: Config, window=None) -> Outcom
     options = _compact_options(arg, state)
     if options is None:
         return msgs.USAGE.said(usage="/compact [-m model] [focus] | auto on|off")
+    model_roles.limited.clear()
     if window is None:
         return _compact(state, cfg, *options)
     if not isinstance(window, SubagentWindow):

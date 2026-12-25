@@ -674,7 +674,8 @@ its own line under `-p`, on the status bar in the screen. Out of money, a limit
 that lasts for hours, a bad key, no such model and any other answer go on to the
 role's next model at once ([model roles](models-and-providers.md)), or stop when
 there is none. A Codex, Antigravity or Claude login that is rate limited is not
-asked again, for no other model either: going on asking gets an account banned.
+asked again until your next message, for no other model or subagent either: going
+on asking gets an account banned.
 
 While a request waits for its first byte (the prefill) the bar, or a stderr row
 under `-p`, counts `waiting for first byte 4m12s`; ^C cancels it, and

@@ -575,7 +575,9 @@ Provider request retry:
   failure is retried: refused, past `CONNECT_TIMEOUT`, or a connection dropped
   before or during the reply. The phrase lists are Hermes Agent's.
 - A limited subscription login (Codex, Antigravity, Claude) is sent nothing
-  more: no retry, and the role's other entries on that login are passed over.
+  more, by no role, until the user types the next message or asks for something
+  (`model_roles.limited`, `provider_errors.refuse_limited`): no retry,
+  and a role's other entries on that login are passed over.
   Behind a proxy, or any server of the user's own, the model's name says which
   login it is (`failures.subscription`); js cannot see whether such a server
   has a login or a key. CLIProxyAPI itself sends a 429 again with its other
@@ -884,7 +886,8 @@ output-only usage falls back to estimation. Small windows share the same capped
 reserve and buffer calculation.
 
 When the summarizer reuses the cached request, it sends the original messages.
-The fallback builds a plain-text transcript with one `[User]`, `[Assistant]`,
+When that request is refused for its size or shape, or its answer is no
+summary, the fallback builds a plain-text transcript with one `[User]`, `[Assistant]`,
 `[Assistant tool calls]` or `[Tool result name]` paragraph per message inside
 `<conversation>`. In this transcript, tool results, tool-call arguments and reasoning longer than
 `COMPACTION_SUMMARY_RESULT_CHARS_MAX` (default 2000, 0 = whole) keep their head
@@ -914,7 +917,8 @@ SDK adapter. See [Compaction adversarial audit](compaction-adversarial-audit.md)
 `js/cache_keepalive.py`. Every model call of a turn records the request it
 sends on its ToolContext (`cached_request`): messages, tools, route, effort,
 sampling, headers, cache key and the usage meter, everything but the
-callbacks and the output cap. While the REPL waits for input, a loop beside
+callbacks and the output cap; one that fails puts back the request before it.
+While the REPL waits for input, a loop beside
 the input line looks every 5 seconds. At 90% of `COMPACTION_CACHE_TTL` after
 the cache was last read (at least 10 seconds before it runs out) it resends
 the main context's recorded request with `max_output_tokens=1`. The replay is

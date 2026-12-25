@@ -52,6 +52,7 @@ from . import (
     fset,
     memory,
     messages as msgs,
+    model_roles,
     network_display,
     output,
     providers,
@@ -338,6 +339,7 @@ class SubagentWindow(_Launched):
             with self.writing():
                 msgs.say(msgs.WINDOW_BENCH_INPUT, agent=self.agent)
             return
+        model_roles.limited.clear()
         if self.busy():
             self.inbox.append(text)
             if self.context is not None:
@@ -376,7 +378,7 @@ class SubagentWindow(_Launched):
                     msgs.warn(msgs.FAILED, error=result)
         except Exception as exc:  # noqa: BLE001 - shown in its window like a REPL turn's
             with self.writing():
-                msgs.warn(msgs.FAILED, error=f"{type(exc).__name__}: {exc}")
+                msgs.warn(msgs.FAILED, error=network_display.error_text(exc))
         finally:
             subagents.window_opener.reset(token)
 
@@ -395,7 +397,7 @@ class SubagentWindow(_Launched):
                         outcome = OK
                     except Exception as exc:  # noqa: BLE001 - shown in its window like a REPL turn's
                         outcome = ERROR
-                        msgs.warn(msgs.FAILED, error=f"{type(exc).__name__}: {exc}")
+                        msgs.warn(msgs.FAILED, error=network_display.error_text(exc))
                 text = self._typed()
         finally:
             self.ended, self.outcome = time.monotonic(), outcome

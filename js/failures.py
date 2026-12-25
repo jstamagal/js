@@ -125,6 +125,14 @@ def decide(status: int | None, words: str, *, no_answer: bool = False) -> str:
     return RETRY if no_answer or status in _RETRY_STATUSES else SWITCH
 
 
+def refuses_request(status: int | None, words: str) -> bool:
+    """Whether a failure that is not to retry is about the request itself, its
+    size or its shape, and not about who asks or how much. llama.cpp answers a
+    chat its template does not take with a 500."""
+    return status in (None, 400, 413, 422, 500) and not _says(
+        words, _BILLING + _LONG_WINDOW + _NOT_THIS_MODEL + _RATE_LIMIT + _QUOTA)
+
+
 def is_limit(status: int | None, words: str) -> bool:
     """Whether the failure is the provider limiting whoever asks."""
     return status == 429 or not _says(words, _OVERLOADED) and _says(words, _RATE_LIMIT + _LONG_WINDOW)
