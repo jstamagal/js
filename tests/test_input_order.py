@@ -20,6 +20,7 @@ from js import (
     console,
     conversation,
     fset,
+    memory,
     messages as msgs,
     model_roles,
     output,
@@ -404,6 +405,31 @@ def test_what_the_stopped_turn_prints_lands_before_the_screen_closes(monkeypatch
 
     [text] = closed
     assert "the last words" in text
+
+
+@pytest.mark.parametrize("end", ["exit", "terminated"])
+def test_a_message_the_model_has_not_answered_stays_in_the_chat_js_ends_in(monkeypatch, cfg, end):
+    started = asyncio.Event()
+
+    async def turn(cfg, system, messages, *args, **kwargs):
+        started.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(runtime, "run_turn_async", turn)
+    monkeypatch.setattr(console, "end_within_limit", lambda _last: None)
+
+    async def script(live):
+        live._pipe.send_text("go\r")
+        await within(started.wait(), "the turn to start")
+        if end == "exit":
+            live._pipe.send_text("exit\r")
+        else:
+            signal.raise_signal(signal.SIGTERM)
+        await until(lambda: not live.app.is_running, "the screen to close")
+
+    run_on_screen(monkeypatch, cfg, script)
+
+    assert [message["content"] for message in memory.load_replay_messages(cfg.session_file)] == ["go"]
 
 
 def test_a_second_exit_gets_past_a_tool_call_nothing_interrupts(monkeypatch, cfg):
