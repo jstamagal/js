@@ -356,25 +356,15 @@ def test_bulk_fold_then_page_up_at_tail_matches_painted_inputs(starts_open):
     _run(test)
 
 
-def test_a_fold_shows_a_result_that_spells_the_chats_own_token_as_it_was(tmp_path):
-    session = tmp_path / "chat" / "session.jsonl"
-    scrollback = screen_scrollback.Scrollback()
-    trace = ToolTrace(runtime.Telemetry(session, pane=pane_on(scrollback)))
-    trace.result(None, "shell", Output("see $JS_CHAT/reads.json"), args={"command": "x"}, malformed=False,
-                 opened=trace.call(None, "shell", {"command": "x"}, False), call_id="c1")
-    trace.settle()
-    memory.persist_messages(session, [{"role": "tool", "tool_call_id": "c1", "content": "see $JS_CHAT/reads.json"}])
-    scrollback.toggle_all(False)
-    assert "$JS_CHAT/reads.json" in scrollback.text
-
-
 def test_a_fold_reads_what_it_hides_from_the_chats_file_again(tmp_path):
     """The row holds a call and the thinking before it only until the chat's
-    file does; a result that was spilled is read from its own file."""
+    file does; a result that was spilled is read from its own file, and one
+    that spells the token the file has for the chat's own path is as it was."""
     session = tmp_path / "chat" / "session.jsonl"
     scrollback = screen_scrollback.Scrollback()
     trace = ToolTrace(runtime.Telemetry(session, pane=pane_on(scrollback)))
-    results = {"c1": Output("result-one 🙂\n" * 50), "c2": Output("result-two\n" * 9000)}
+    results = {"c1": Output("result-one 🙂\n" * 50), "c2": Output("result-two\n" * 9000),
+               "c3": Output("$JS_CHAT/reads.json")}
     messages = [
         {"role": "user", "content": "go"},
         {"role": "assistant", "content": "", "reasoning_content": "thought-one", "tool_calls": [
@@ -396,7 +386,7 @@ def test_a_fold_reads_what_it_hides_from_the_chats_file_again(tmp_path):
 
     before = unfolded()
     memory.persist_messages(session, messages)
-    assert all(text in before for text in ("thought-one", "command-one", "result-one 🙂", "result-two"))
+    assert all(text in before for text in ("thought-one", "command-one", "result-one 🙂", "result-two", "$JS_CHAT/reads.json"))
     assert unfolded() == before
 
     # From the files and from nowhere else.
