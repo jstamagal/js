@@ -1,10 +1,8 @@
 """Images fitted before they are sent, the way Claude Code fits them.
 
-An image over 2000 px on a side is scaled to fit 2000 x 2000, keeping its
-aspect ratio. An image over 3.75 MiB (5 MiB of base64) is re-encoded smaller:
-a PNG first as a palette PNG, then any image as JPEG at falling quality, and
-last at 1000 px wide. The image on disk is never changed. Every change says so
-in a note the model and the user see.
+An image over 2000 px on a side is scaled to fit 2000 x 2000. One over
+3.75 MiB (5 MiB of base64) is encoded smaller. The image on disk is never
+changed.
 """
 
 from __future__ import annotations
@@ -13,50 +11,29 @@ import hashlib
 import io
 import mimetypes
 import warnings
-from dataclasses import dataclass
+from collections.abc import Iterator
 from pathlib import Path
+from typing import NamedTuple
 
 from . import atomic, paths
 
 MAX_EDGE = 2000
 MAX_BYTES = 5 * 1024 * 1024 * 3 // 4
-_LAST_RESORT_WIDTH = 1000
-_JPEG_QUALITIES = (80, 60, 40, 20)
 _FORMATS = {"image/png": "PNG", "image/jpeg": "JPEG", "image/gif": "GIF", "image/webp": "WEBP"}
 
 
-@dataclass(frozen=True)
-class Fitted:
+class Fitted(NamedTuple):
     data: bytes
     mime: str
-    width: int
-    height: int
-    original_width: int
-    original_height: int
-    # How the bytes were re-encoded to fit MAX_BYTES; empty when they were not.
-    encoding: str
+    note: str  # what the model and the user are told of the change
 
     @property
     def changed(self) -> bool:
-        return bool(self.encoding) or (self.width, self.height) != (self.original_width, self.original_height)
-
-    @property
-    def note(self) -> str:
-        """What the model is told about the change; empty when there is none."""
-        parts = []
-        if (self.width, self.height) != (self.original_width, self.original_height):
-            parts.append('original {original_width}x{original_height}, displayed at {width}x{height}. Multiply coordinates by {scale} to map to the original image.'.format(
-                original_width=self.original_width, original_height=self.original_height,
-                width=self.width, height=self.height,
-                scale=f"{self.original_width / self.width:.2f}"))
-        if self.encoding:
-            parts.append(f'Re-encoded as {self.encoding} to fit the 5 MB image limit.')
-        return '[Image: {parts}]'.format(parts=" ".join(parts)) if parts else ""
+        return bool(self.note)
 
 
 def fit(data: bytes, mime: str) -> Fitted | None:
-    """``data`` as it is sent: unchanged when it already fits. None when the
-    image cannot be decoded (or Pillow is missing); the caller sends it as is."""
+    """None without Pillow or for an image it cannot decode."""
     try:
         from PIL import Image
     except ImportError:
@@ -72,72 +49,50 @@ def fit(data: bytes, mime: str) -> Fitted | None:
 
 
 def _fit(image, data: bytes, mime: str) -> Fitted:
-    from PIL.Image import Resampling
-
-    width, height = image.size
     if mime not in _FORMATS:
         mime = next((known for known, name in _FORMATS.items() if name == image.format), "image/png")
-    fmt = _FORMATS[mime]
-
-    def result(out: bytes, out_mime: str, w: int, h: int, encoding: str = "") -> Fitted:
-        return Fitted(out, out_mime, w, h, width, height, encoding)
-
-    if len(data) <= MAX_BYTES and width <= MAX_EDGE and height <= MAX_EDGE:
-        return result(data, mime, width, height)
-
-    if width <= MAX_EDGE and height <= MAX_EDGE:
-        # Within the edge, too many bytes: smaller encodings at full size first.
-        smaller = _smaller_encoding(image, mime)
-        if smaller is not None:
-            return result(smaller[0], smaller[1], width, height, smaller[2])
-
-    w, h = width, height
-    if w > MAX_EDGE:
-        h, w = round(h * MAX_EDGE / w), MAX_EDGE
-    if h > MAX_EDGE:
-        w, h = round(w * MAX_EDGE / h), MAX_EDGE
-    w, h = max(1, w), max(1, h)
-    resized = image.resize((w, h), Resampling.LANCZOS)
-    out = _encode(resized, fmt)
-    if len(out) <= MAX_BYTES:
-        return result(out, mime, w, h)
-    smaller = _smaller_encoding(resized, mime)
-    if smaller is not None:
-        return result(smaller[0], smaller[1], w, h, smaller[2])
-    w2 = min(w, _LAST_RESORT_WIDTH)
-    h2 = max(1, round(h * w2 / max(w, 1)))
-    out = _encode(image.resize((w2, h2), Resampling.LANCZOS), "JPEG", quality=20)
-    return result(out, "image/jpeg", w2, h2, f'JPEG at quality {20}')
+    width, height = image.size
+    if len(data) <= MAX_BYTES and max(width, height) <= MAX_EDGE:
+        return Fitted(data, mime, "")
+    for data, mime, (w, h), encoding in _encodings(image, mime):  # the last one is sent whatever its size
+        if len(data) <= MAX_BYTES:
+            break
+    notes = []
+    if (w, h) != (width, height):
+        notes.append(f"original {width}x{height}, displayed at {w}x{h}. "
+                     f"Multiply coordinates by {width / w:.2f} to map to the original image.")
+    if encoding:
+        notes.append(f"Re-encoded as {encoding} to fit the 5 MB image limit.")
+    return Fitted(data, mime, f"[Image: {' '.join(notes)}]")
 
 
-def _smaller_encoding(image, mime: str) -> tuple[bytes, str, str] | None:
-    """The first of a palette PNG (for a PNG) and JPEG at falling quality
-    that fits MAX_BYTES, with its mime and how it was encoded; None when none
-    does."""
+def _encodings(image, mime: str) -> Iterator[tuple[bytes, str, tuple[int, int], str]]:
+    """The image within MAX_EDGE as bytes, mime, size and how it was encoded, the best first."""
+    from PIL.Image import Resampling
+
+    edge = max(*image.size, MAX_EDGE)
+    width, height = size = tuple(max(1, round(side * MAX_EDGE / edge)) for side in image.size)
+    scaled = image
+    if size != image.size:
+        scaled = image.resize(size, Resampling.LANCZOS)
+        yield _encode(scaled, _FORMATS[mime]), mime, size, ""
     if mime == "image/png":
-        out = _encode(image.convert("RGBA").quantize(256), "PNG", optimize=True)
-        if len(out) <= MAX_BYTES:
-            return out, "image/png", 'a 256-colour PNG'
-    for quality in _JPEG_QUALITIES:
-        out = _encode(image, "JPEG", quality=quality)
-        if len(out) <= MAX_BYTES:
-            return out, "image/jpeg", f'JPEG at quality {quality}'
-    return None
+        yield _encode(scaled.convert("RGBA").quantize(256), "PNG", optimize=True), mime, size, "a 256-colour PNG"
+    for quality in (80, 60, 40, 20):
+        yield _encode(scaled, "JPEG", quality=quality), "image/jpeg", size, f"JPEG at quality {quality}"
+    small = min(width, 1000), max(1, round(height * min(width, 1000) / width))
+    yield _encode(image.resize(small, Resampling.LANCZOS), "JPEG", quality=20), "image/jpeg", small, "JPEG at quality 20"
 
 
 def _encode(image, fmt: str, **options) -> bytes:
     if fmt == "JPEG" and image.mode not in ("RGB", "L"):
         image = image.convert("RGB")
-    if fmt in ("JPEG", "WEBP"):
-        options.setdefault("quality", 80)
     buffer = io.BytesIO()
-    image.save(buffer, format=fmt, **options)
+    image.save(buffer, format=fmt, **{"quality": 80, **options})
     return buffer.getvalue()
 
 
 def stored(fitted: Fitted) -> Path:
-    """A file holding ``fitted``'s bytes, named by their content, for a
-    marker that names the image by path."""
     suffix = mimetypes.guess_extension(fitted.mime) or ".img"
     path = paths.tmp_dir() / f"image-{hashlib.sha256(fitted.data).hexdigest()[:24]}{suffix}"
     if not path.exists():
