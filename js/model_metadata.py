@@ -340,10 +340,7 @@ def _probe_target(
         return None
     # OpenAI's default endpoint has no context metadata; explicit custom bases
     # can report their own allocation through the same transport.
-    if provider.transport == "openai" and (
-        not base_url
-        or (provider.id == "openai" and not providers.is_custom_base_url(provider, base_url))
-    ):
+    if provider.transport == "openai" and not providers.is_custom_base_url(providers.get_provider("openai"), base_url):
         return None
     resolved_base_url = providers.provider_base_url(provider, base_url)
     if not resolved_base_url:
