@@ -212,6 +212,10 @@ def test_commit_writes_message_verbatim_keeping_markdown_header(repo):
     )
     msg_file = repo / "MSG.txt"
     msg_file.write_text(message)
+    # The repository's hook finds its files by a glob, as in a commit by hand.
+    hook = repo / ".git" / "hooks" / "pre-commit"
+    hook.write_text("#!/bin/sh\ngit diff --cached --name-only -- '*.txt' | grep -q f.txt\n")
+    hook.chmod(0o755)
 
     assert commit_helper.main(["commit", str(msg_file)]) == 0
 

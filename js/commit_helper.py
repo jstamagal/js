@@ -109,7 +109,8 @@ def git(
     as surrogate-escaped UTF-8. A nonzero exit raises GitCommandError unless
     ``check`` is false. It runs in a jail of its own, where ``write`` lets it
     write the git directory and ``tree`` that directory (`js.jailed_git`);
-    ``jailed`` off runs it as it is."""
+    ``jailed`` off runs it as it is, without `_GIT_OVERRIDES`: git hands them
+    on to the hooks, where a glob would match nothing."""
     workdir = _repo_path(repo)
     try:
         # Bytes in, bytes out, decoded here: text mode would translate
@@ -120,7 +121,7 @@ def git(
         if jailed:
             raw = jailed_git.run(workdir, *_GIT_OVERRIDES, *args, write=write, tree=tree, env=env, stdin=given)
         else:
-            raw = subprocess.run(["git", *_GIT_OVERRIDES, "-C", str(workdir), *args], capture_output=True, input=given,
+            raw = subprocess.run(["git", "-C", str(workdir), *args], capture_output=True, input=given,
                                  env=None if env is None else {**os.environ, **env}, check=False)
     except FileNotFoundError as exc:
         raise GitCommandError(tuple(args), workdir, 127, "", "git executable not found", "git-failed") from exc
