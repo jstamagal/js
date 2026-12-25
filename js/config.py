@@ -33,21 +33,18 @@ from .paths import validate_agent_id as validate_agent_id
 
 
 def _norm_effort(raw: str | None) -> str | None:
-    """An effort value as it is sent: the word as typed, without surrounding
-    whitespace. Unset or empty is None."""
     return (raw or "").strip() or None
 
 
-# Vision-capable model-name fragments the SDK registry does not cover (proxy-
-# and ollama-served ids it has never heard of). Matched case-insensitively as substrings.
+# Read when neither the model's server nor models.dev says whether it takes images.
 _VISION_NAME_HINTS = (
     "-vl", ":vl", "vl-", "vl:", "vision", "llava", "pixtral", "internvl",
     "minicpm-v", "minicpm5", "gemma3", "gemma-3", "gemma4", "gemma-4",
     "qwen2-vl", "qwen2.5-vl", "qwen3-vl", "glm-4v", "glm-4.5v",
     "claude", "gemini", "gpt-", "grok-", "muse-",
 )
-# Text/audio/image-generation variants that share a vision-family substring but take
-# no image *input* — never enable image bytes for these.
+# Models whose name also matches a hint above but that take no image input. They veto the guess by
+# name only.
 _VISION_NAME_ANTI = (
     "coder", "codex", "-code", "embed", "rerank", "guard", "tts", "whisper", "-image",
     "gpt-oss", "realtime", "transcribe", "composer", "imagine",
@@ -122,13 +119,7 @@ def route_of(cfg) -> _routing.ModelRoute:
 
 
 def apply_route(cfg, route: _routing.ModelRoute, *, settings=_CFG_SETTINGS, asks: tuple[_routing.Ask, ...] = ()):
-    """``cfg`` on ``route``: its model, provider id, base URL, API key and
-    headers, and ``vision_enabled`` for the route's model under ``settings``
-    (``cfg.settings`` when not given). ``asks`` are the asks it came from;
-    without them a later ask starts from the route itself. The effort of the
-    role it runs on is the "role" layer where the settings or an agent.yaml
-    named the role, and the "asked" layer where the run or the chat did
-    (`login_defaults.LAYERS`)."""
+    """Effort is in the role layer if config or an agent names it, else asked."""
     if settings is _CFG_SETTINGS:
         settings = getattr(cfg, "settings", None)
     effort = {"EFFORT": route.pick.effort} if route.pick is not None and route.pick.effort else {}
@@ -153,15 +144,12 @@ def apply_route(cfg, route: _routing.ModelRoute, *, settings=_CFG_SETTINGS, asks
 
 
 def asked(cfg, *asks: _routing.Ask):
-    """``cfg`` on the route its own asks and then ``asks`` lead to
-    (`routing.resolve`). Raises `routing.ProviderNotLoggedInError`."""
     every = (*_routing.asks_of(cfg), *asks)
     return apply_route(cfg, _routing.require(_routing.resolve(every, fetch=True)), asks=every)
 
 
 def looked_up(cfg):
-    """``cfg`` as it is, or, on a short name that a model list not read yet
-    could change, on what it means once that is read."""
+    """Reads the model list only if the route depends on one not read yet."""
     asks = _routing.asks_of(cfg)
     if not _routing.resolve(asks).unread:
         return cfg
@@ -169,9 +157,7 @@ def looked_up(cfg):
 
 
 def on_live_entry(cfg):
-    """``cfg`` on the entry its role runs on now: itself, unless a request to
-    its entry has failed for good since it was made. Raises
-    `routing.ProviderNotLoggedInError` for a role with no model to run on."""
+    """Moves to another entry only when the current one has failed for good."""
     pick = getattr(cfg, "pick", None)
     if pick is None or (pick.entry and model_roles.why_failed(pick.role, pick.entry) is None):
         return cfg
@@ -179,8 +165,6 @@ def on_live_entry(cfg):
 
 
 def after_failure(cfg, error: BaseException):
-    """``cfg`` on the next entry of its role, after a request to the one it is
-    on failed for good with ``error``; None when there is none."""
     pick = getattr(cfg, "pick", None)
     if pick is None or (route := _routing.after_failure(_routing.asks_of(cfg), pick, error)) is None:
         return None
@@ -188,7 +172,6 @@ def after_failure(cfg, error: BaseException):
 
 
 def _moved(cfg, route: _routing.ModelRoute):
-    """``cfg`` on another entry of its role, at the effort it had."""
     return _login_defaults.for_turn(replace(
         apply_route(cfg, route, asks=cfg.asks),
         reasoning_effort=cfg.reasoning_effort, layer_role=cfg.layer_role, layer_asked=cfg.layer_asked))
@@ -200,50 +183,36 @@ def _require_model() -> str:
 
 @dataclass(frozen=True)
 class Config(_turn_settings.ConfigSettings):
-    """One run's configuration. The per-turn settings are fields of the
-    ``ConfigSettings`` base, one per row of ``js.turn_settings.TURN_SETTINGS``.
-
-    ``frozen=True`` only stops field reassignment: ``settings``,
-    ``provider_headers`` and ``mcp`` are plain dicts that callers can and do
-    change in place, so a Config is not hashable and not a snapshot.
-
-    ``from_env`` builds the Config a js run uses from the config files, env and ~/.js.
-    A program can build one in code instead: ``model`` is the one required
-    argument, and every other field has a default. Built that way, the
-    session file is os.devnull, so no session is written; ``agent_dir`` is
-    the agent's cache directory (`paths.agent_cache_dir`), not created. ``prompts_dir`` is what the
-    agent's prompt is assembled from: the agent's directories in
-    ``prompt_roots`` (`paths.agent_dirs`), or with no roots its stock agent
-    directory. The per-turn settings are the `defaults/settings.json` values unless
-    ``settings`` holds them."""
+    """frozen stops reassignment only: the `settings` dict can be changed in place, so no
+    snapshot."""
 
     agent_id: str = field(default_factory=lambda: _settings.default_value("DEFAULT_AGENT"))
     agent_dir: Path = None  # type: ignore[assignment]  # None: the agent's cache directory
     model: str = field(default_factory=_require_model)
-    provider_id: str | None = None       # explicit js provider id (e.g. "deepseek")
-    provider_base_url: str | None = None # explicit provider base URL
-    provider_api_key: str | None = None   # explicit provider API key
-    reasoning_effort: str | None = None   # deepseek/o1 thinking: low|medium|high|minimal (None = provider default)
+    provider_id: str | None = None
+    provider_base_url: str | None = None
+    provider_api_key: str | None = None
+    # A word of `reasoning.EFFORT_LADDER` or the provider's own; None sends no effort.
+    reasoning_effort: str | None = None
     history_file: Path = field(default_factory=lambda: _paths.prompt_history_file())
-    # Where this run's chats are filed and its session names looked up first:
-    # the project's directory, a swarm run's, or a parent chat's agents/.
+    # The project's folder; for swarm members the swarm run's, for subagents the parent chat's
+    # `agents/`.
     sessions_dir: Path = field(default_factory=lambda: _session_store.project_folder(Path.cwd()))
     session_file: Path = field(default_factory=lambda: Path(os.devnull))
     prompts_dir: Path | tuple[Path, ...] = None  # type: ignore[assignment]  # None: found in prompt_roots
     provider_headers: dict[str, str] = field(default_factory=dict)
-    # What the route fields above were resolved from (`routing.resolve`), in order.
     asks: tuple[_routing.Ask, ...] = ()
     # The role entry the route is on; None for a model named itself.
     pick: model_roles.Pick | None = None
-    # The short name `model` was asked for by, like `opus`.
     short: str | None = None
     vision_enabled: bool = False
-    settings: dict = field(default_factory=dict, compare=False)  # raw merged view, for the runtime
+    settings: dict = field(default_factory=dict, compare=False)
     jsrc_warnings: tuple[str, ...] = field(default=(), compare=False)
     prompt_roots: tuple[Path, ...] = field(default_factory=tuple, compare=False)
     agents_files: tuple[Path, ...] = field(default_factory=tuple, compare=False)
     project_dir: Path = field(default_factory=Path.cwd, compare=False)
-    mcp: object | None = field(default=None, compare=False)  # immutable server definitions + active-agent policy
+    # `MCPConfiguration`: the servers that are on and MCP_TIMEOUT; None when MCP is skipped.
+    mcp: object | None = field(default=None, compare=False)
     # The layers js.login_defaults resolves its KEYS from, each holding only
     # the keys it sets. The server and model layers come from the login.
     layer_agent_default: dict = field(default_factory=dict, compare=False)
@@ -271,7 +240,8 @@ class Config(_turn_settings.ConfigSettings):
             raise ValueError(msgs.UNKNOWN_SETTING.said(key=", ".join(sorted(map(str, unknown)))))
 
     def changed(self, **changes: Any) -> Config:
-        """`dataclasses.replace`, with the hundred fields that stay taken over in one step."""
+        """`dataclasses.replace`, some 12 us faster: copies the instance dict, then reruns
+        `__post_init__`."""
         if unknown := changes.keys() - vars(self).keys():
             raise TypeError(f"Config has no field {', '.join(sorted(unknown))}")
         new = object.__new__(type(self))
@@ -280,18 +250,14 @@ class Config(_turn_settings.ConfigSettings):
         return new
 
 
-# The chat kind of each start mode a run records (`session_catalog.session_leases`).
 _MODE_KINDS = {"-p": "prompt", "pipe": "pipe", "repl": "repl", "commit": "prompt", "bench": "bench"}
 
 
 def chat_kind_for(mode: str | None) -> str:
-    """The kind a new chat started in ``mode`` is named for; `prompt` when
-    the mode is not known."""
     return _MODE_KINDS.get(mode or "", "prompt")
 
 
 def derive_session_name(agent_id: str, cwd: Path, caller_key: str) -> str:
-    """Derive a stable, opaque session name scoped to an agent and directory."""
     digest = hashlib.sha256()
     for value in (agent_id, str(Path(cwd).expanduser().resolve(strict=False)), caller_key):
         encoded = value.encode("utf-8")
@@ -301,10 +267,7 @@ def derive_session_name(agent_id: str, cwd: Path, caller_key: str) -> str:
 
 
 def _relative_session_path(session: str) -> Path:
-    """The chat path a session name names, exactly as given: a chat's name,
-    or the path of an existing chat under its project's directory
-    (`repl-…/agents/explore-01`). Each component must be a name a chat can
-    have (`session_store.check_name`)."""
+    """Checks the form only, not that the chat exists."""
     if session.startswith("/"):
         raise ValueError(msgs.SESSION_NAME_ABSOLUTE.said(session=session))
     for component in session.split("/"):
@@ -315,15 +278,7 @@ def _relative_session_path(session: str) -> Path:
 
 
 def _existing_tail_match(root: Path, relative_path: Path, resolved_root: Path, first: int = 1) -> Path | None:
-    """Find an existing chat named by the trailing components of *relative_path*.
-
-    `<chat>`, `<project>/<chat>` and a whole pasted
-    `~/.js/var/sessions/<project>/<chat>/session.jsonl` all name one chat, because
-    that is how the flag reads to anyone pasting a path back out of `--list`.
-    Without this, the leading components are taken literally and mkdir'd, so the
-    paste silently opens an empty session instead of the one it names.
-
-    Only ever resolves to a file that already exists; never creates."""
+    """Drops leading folder names until an existing chat under `root` matches; creates nothing."""
     parts = relative_path.parts
     candidates = (root.joinpath(*parts[start:], _session_store.SESSION_FILE) for start in range(first, len(parts)))
     return next((path for path in candidates if _archive.exists(path) and _resolved(path).is_relative_to(resolved_root)),
@@ -331,8 +286,7 @@ def _existing_tail_match(root: Path, relative_path: Path, resolved_root: Path, f
 
 
 def _resolved(session_file: Path) -> Path:
-    """`session_file` with symlinks resolved; a rotated one by its live
-    directory, which still exists or is made again on restore."""
+    """Resolves symlinks; a rotated chat has no live file, so its directory is resolved."""
     if session_file.is_file():
         return session_file.resolve(strict=True)
     return session_file.parent.resolve(strict=False) / session_file.name
@@ -340,15 +294,8 @@ def _resolved(session_file: Path) -> Path:
 
 def resolve_session_file(sessions_dir: Path, session: str, *, create: bool = False,
                          start: Path | None = None) -> Path:
-    """Resolve a session name to its file, optionally creating it in `sessions_dir`.
-
-    `sessions_dir` is the project's folder and ``start`` (default: here) the
-    directory the run started in. An existing session is looked up in the
-    project's folder first, then in ``start``'s own folder, then in every
-    folder (`js.session_store.find`); a name that more than one other folder
-    holds is refused. A new session is only ever created in `sessions_dir`.
-    A rotated session (`js rotate`) is found like a live one and restored
-    to its live path before it is returned."""
+    """Looks in `sessions_dir`, then `start`'s folder, then the others; restores a rotated
+    session."""
     session_file = locate_session_file(sessions_dir, session, create=create, start=start)
     _session_store.restore_rotated(session_file)
     return session_file
@@ -455,15 +402,8 @@ class InvocationSources:
 
 
 def _preset_config_paths(sources: InvocationSources, project_dir: Path) -> list[Path]:
-    """Resolve ``--preset foo,bar`` to each layer's ``settings.foo.json`` and
-    ``jsrc.foo``, then ``settings.bar.json`` and ``jsrc.bar``, in order.
-
-    Each preset name layers on top of the base config files like another
-    layer; later presets win over earlier ones, and each project
-    ``.js/settings.<name>.json`` and ``.js/jsrc.<name>`` from the root down
-    wins over the home's and the ones above it. Missing files are simply
-    skipped by the loader, so an unused preset is a no-op (the CLI warns when
-    a name matches nothing)."""
+    """Later presets win; within one, project files beat the home's and deeper ones beat
+    shallower."""
     names = [name for raw in sources.presets if (name := raw.strip())]
     if not names:
         return []
@@ -474,8 +414,6 @@ def _preset_config_paths(sources: InvocationSources, project_dir: Path) -> list[
             for file in (f"settings.{name}.json", f"jsrc.{name}")]
 
 
-# This process's command line. The CLI records it once (`set_invocation`);
-# `run_settings` loads with it.
 _invocation = InvocationSources()
 
 
@@ -510,11 +448,7 @@ def layered(paths: list[Path], env: Mapping[str, str] | None = None) -> tuple[di
 
 
 def config_files(project_dir: Path, sources: InvocationSources = InvocationSources()) -> list[Path]:
-    """The config files a run loads, lowest layer first, each once: the
-    home's settings.json and jsrc, then each project `.js/` from the root
-    down to ``project_dir`` (`paths.project_dirs`), its settings.json, jsrc,
-    settings.local.json and jsrc.local; then the presets. A layer's jsrc
-    runs over its settings file."""
+    """Lowest layer first; a layer's jsrc overrides its settings.json."""
     paths: list[Path] = []
     reads_home, _chain, dirs = _paths.setup_scopes(project_dir)
     if not sources.ignore_global_config and reads_home:
@@ -529,8 +463,6 @@ def config_files(project_dir: Path, sources: InvocationSources = InvocationSourc
 
 
 def _instruction_choices(entry: Any) -> tuple[str, ...]:
-    """One PROJECT_INSTRUCTION_FILES entry as the names it tries, first
-    present wins: a name, or a list of names."""
     if isinstance(entry, str):
         return (entry,)
     if isinstance(entry, list) and entry and all(isinstance(name, str) for name in entry):
@@ -539,15 +471,8 @@ def _instruction_choices(entry: Any) -> tuple[str, ...]:
 
 
 def instruction_files_for(project_dir: Path, setup_names: list[str], project_names: list) -> tuple[Path, ...]:
-    """The instruction files a run started in ``project_dir`` reads, lowest
-    layer first. The home reads ``setup_names`` (GLOBAL_INSTRUCTION_FILES).
-    Then, for each directory from the project root down to ``project_dir``:
-    its `.js/` reads ``setup_names`` too, and the directory itself reads each
-    ``project_names`` entry (PROJECT_INSTRUCTION_FILES), the first present
-    name of the entry. Nothing above the root is read; outside a repository
-    the chain starts at the farthest `.js/` below `$HOME` (`paths.setup_scopes`),
-    and with none only the home is. Under isolation to a project `.js/` the
-    home reads nothing."""
+    """Outside a repository the chain starts at the topmost parent `.js/`, `$HOME` itself
+    excluded."""
     reads_home, chain, dirs = _paths.setup_scopes(project_dir)
     found = [_paths.home() / name for name in setup_names] if reads_home else []
     setup = {directory.parent: directory for directory in dirs}
@@ -623,7 +548,6 @@ def from_env(
     jsrc_warnings: list[str] = []
     asks: Any = []
     js_root_settings = setting_layers.collect_files(config_paths, jsrc_warnings, asks)
-    # The layers js.login_defaults resolves the login-default settings from.
     layer_jsrc = _login_defaults.session_values(js_root_settings)
     setting_layers.overlay(js_root_settings, config_paths, extras=sources.extras, asks=asks, whole=sources.explicit_endpoint)
     layer_chat = None

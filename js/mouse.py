@@ -1,12 +1,6 @@
-"""The mouse in the REPL (`Mouse`): the wheel scrolls what it is over, a drag
-over a window selects text and letting go copies it.
-
-js asks the terminal for its mouse events, so a plain drag no longer selects
-in the terminal; with Shift held it does, and js hears nothing of it. The
-events are taken out of the keys before prompt_toolkit's key processor sees
-them: one that arrives inside `Ctrl-W 2` or while Ctrl-R searches is no key of
-it, and none can reach the input line.
-"""
+"""Mouse events are taken out before prompt_toolkit's key processor, so one inside `Ctrl-W 2` or a
+Ctrl-R search is no key of it. With Shift held, a terminal may select text itself; `take` drops
+Shift events it sends."""
 
 from __future__ import annotations
 
@@ -40,12 +34,9 @@ if TYPE_CHECKING:
     from .screen import View, Windows
     from .screen_scrollback import Row, _Block
 
-# The rows a notch of the wheel scrolls a window.
 WHEEL_ROWS = 3
-# Seconds within which a second press on a cell selects its word, a third its line.
 CLICK_S = 0.4
-# An event this many seconds ago says more may be on their way as js ends,
-# and how long one takes to arrive.
+# Events of a mouse used within IN_USE_S may still arrive, SENT_S later.
 IN_USE_S = 1.0
 SENT_S = 0.1
 
@@ -64,8 +55,7 @@ Place = tuple[tuple["_Block", int], int]
 
 
 def report_drags(output: Output) -> None:
-    """Have ``output`` ask the terminal for presses, the wheel and moves with
-    a button held. prompt_toolkit asks for every move of the mouse."""
+    """Asks for presses, wheel and drags only; prompt_toolkit also asks for plain moves."""
     output.enable_mouse_support = lambda: output.write_raw("\x1b[?1002h\x1b[?1006h")  # type: ignore[method-assign]
     output.disable_mouse_support = lambda: output.write_raw("\x1b[?1006l\x1b[?1002l")  # type: ignore[method-assign]
 
@@ -128,8 +118,6 @@ def _hold_unfinished(parser: Vt100Parser, answered: Callable[[str], None], bound
 
 
 def read(data: str) -> MouseEvent | None:
-    """The event a terminal reports as ``data``, on cells counted from 0;
-    None for one prompt_toolkit has no name for."""
     if data[2] == "M":
         code, x, y = (ord(char) % 0xDC00 for char in data[3:6])
         known, x, y = typical_mouse_events.get(code), x - 32, y - 32
@@ -163,15 +151,11 @@ def _cells(line: str, columns: int) -> list[tuple[str, int, int]]:
 
 
 def _between(line: str, columns: int, start: int, end: int | None) -> str:
-    """``line`` with only the characters on its cells ``start`` to ``end``, and every escape."""
     return "".join(text for text, first, after in _cells(line, columns)
                    if len(text) > 1 or after > start and (end is None or first < end))
 
 
 class Mouse:
-    """The mouse over ``app``'s screen: ``windows`` are its windows, and
-    ``wheels`` what a notch of the wheel does over a pane that scrolls."""
-
     def __init__(self, app: Application, windows: Windows, wheels: dict[Window, Callable[[int], None]]) -> None:
         self._app, self._windows, self._wheels = app, windows, wheels
         # The window a selection is in, from where to where; it stays marked
@@ -180,13 +164,11 @@ class Mouse:
         self._start: Place | None = None
         self._end: Place | None = None
         self._held = False
-        # The last press: its cell, when, and how many came on it in a row.
         self._pressed: tuple[Point, float, int] = (Point(-1, -1), 0.0, 0)
         # The text copied last, which the middle button pastes when no program can say what is selected.
         self._copied = ""
         # One copy at a time: the last one made is the one the clipboard keeps.
         self._copying = asyncio.Lock()
-        # When the last event came.
         self._used = float("-inf")
         # How the terminal reads its keys while no screen is up.
         self._terminal: list | None = None
@@ -212,8 +194,7 @@ class Mouse:
 
     @contextlib.contextmanager
     def given_back(self) -> Iterator[None]:
-        """What a mouse still turning had sent when this ends is dropped: a
-        shell reads it as typed text."""
+        """Drops mouse events left in flight: a shell reads them as typed text."""
         try:
             yield
         finally:
@@ -228,15 +209,12 @@ class Mouse:
         self._drop_sent()
 
     def _drop_sent(self) -> None:
-        """Drop the mouse events on their way when the terminal was told to
-        stop; nothing when the mouse was not in use."""
         if time.monotonic() - self._used < IN_USE_S:
             time.sleep(SENT_S)
             with contextlib.suppress(OSError, ValueError, termios.error):
                 termios.tcflush(self._app.input.fileno(), termios.TCIFLUSH)
 
     def take(self, presses: list[KeyPress]) -> list[KeyPress]:
-        """``presses`` without the mouse's, which are acted on."""
         events = [read(press.data) for press in presses if press.key == Keys.Vt100MouseEvent]
         if events:
             self._used = time.monotonic()
@@ -272,10 +250,7 @@ class Mouse:
             else:
                 self._app.create_background_task(self._copy(self._view, self._taken()))
 
-    # -- what is under it ------------------------------------------------------
-
     def _pane(self, x: int, y: int) -> Window | None:
-        """The pane drawn at a cell, the topmost; None over a window."""
         screen = self._app.renderer.last_rendered_screen
         found = None
         for pane, at in screen.visible_windows_to_write_positions.items() if screen is not None else ():
@@ -284,21 +259,17 @@ class Mouse:
         return found
 
     def _window(self, y: int) -> View | None:
-        """The window drawn on screen row ``y``."""
         numbers = sorted(self._windows.visible, key=lambda number: number != self._windows.current)
         views = [self._windows.view(number) for number in numbers]
         return next((view for view in views if view.window.y <= y < view.window.y + len(view.window.shown)), None)
 
     def _place(self, x: int, y: int) -> Place:
-        """The place at a cell; at one outside the window the selection is in, the nearest."""
         window = self._view.window
         row = max(0, min(y - window.y, len(window.lines) - 1))
         x = 0 if y < window.y else window.columns - 1 if y >= window.y + len(window.lines) else x
         line = window.lines[row]
         above = row - window.lines.index(line) + (window.skip if line == window.lines[0] else 0)
         return self._view.scrollback.line_anchor(line), above * window.columns + x
-
-    # -- selecting -------------------------------------------------------------
 
     def _press(self, at: Point) -> None:
         self._clear()
@@ -318,7 +289,6 @@ class Mouse:
             self._line()
 
     def _word(self) -> None:
-        """Select the word pressed on, or nothing between words."""
         anchor, cell = self._start
         window = self._view.window
         cells = [each for each in _cells(self._view.scrollback.line(self._view.scrollback.anchored_line(anchor)),
@@ -331,7 +301,6 @@ class Mouse:
         self._clear()
 
     def _line(self) -> None:
-        """Select the line pressed on, all the rows it was broken into."""
         scrollback = self._view.scrollback
         first = last = scrollback.anchored_line(self._start[0])
         while first and copy_rows.goes_on(scrollback.line(first)):
@@ -348,12 +317,10 @@ class Mouse:
             self._app.invalidate()
 
     def _selected(self) -> tuple[tuple[int, int], tuple[int, int]]:
-        """The line and cell the selection starts at, and those it ends before."""
         first, last = sorted((self._view.scrollback.anchored_line(anchor), cell) for anchor, cell in (self._start, self._end))
         return first, (last[0], last[1] + 1)
 
     def _draw(self, shown: list[Row]) -> list[Row]:
-        """``shown``, the rows of the selection's window, with what is selected in reverse."""
         window = self._view.window
         first, end = self._selected()
         drawn, above = list(shown), window.skip
@@ -370,7 +337,6 @@ class Mouse:
         return drawn
 
     def _taken(self) -> list[str]:
-        """The lines selected, the first and the last cut to what is."""
         scrollback, columns = self._view.scrollback, self._view.window.columns
         (first, start), (last, end) = self._selected()
         rows = [scrollback.line(line) for line in range(first, last + 1)]
@@ -379,7 +345,6 @@ class Mouse:
         return rows
 
     async def _copy(self, view: View, rows: list[str]) -> None:
-        """Copy what ``rows`` hold; a failure is said in ``view``."""
         text = await asyncio.to_thread(copy_rows.text_of, rows)
         if not text.strip():
             return
@@ -391,8 +356,7 @@ class Mouse:
             view.pane.print(msgs.failure_line(str(error)) + "\n")
 
     async def _paste(self) -> None:
-        """Paste what was selected last into the input line, as the terminal
-        does with the middle button when it has the mouse."""
+        """Pastes the last selection into the input line, as a terminal's middle button does."""
         selected = await clipboard.selection()
         text = self._copied if selected is None else selected
         if text:

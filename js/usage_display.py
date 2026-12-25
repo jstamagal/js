@@ -1,5 +1,3 @@
-"""The console's session usage figures."""
-
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
@@ -7,8 +5,6 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from .usage import UsageTotals
 
-
-# --- display -----------------------------------------------------------------------
 
 def format_dollars(value: float) -> str:
     # 0.99995 and up would round to "$1.0000".

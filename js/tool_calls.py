@@ -1,5 +1,3 @@
-"""The tool calls a model made, made fit to run and to record: aliases resolved, arguments repaired and canonical, a batch normalized."""
-
 from __future__ import annotations
 
 import contextlib
@@ -32,16 +30,6 @@ def resolve_alias_profile(
     provider_id: str | None,
     registry: ToolRegistry | None = None,
 ) -> dict[str, str]:
-    """Pick the canonical->alias map for the first matching tool alias profile.
-
-    Profiles live under ``[[TOOL_ALIASES]]`` in config; each entry has
-    a ``match`` string or list of case-insensitive substrings tested against the
-    model id and provider id, plus an ``aliases`` table mapping canonical tool
-    names to the model-facing names. The first profile whose ``match`` hits
-    wins. No profiles configured (the default) → empty map → default tool
-    names. When a registry is provided, matching profiles with no usable
-    aliases are skipped.
-    """
     profiles = (settings or {}).get("TOOL_ALIASES")
     if not isinstance(profiles, list):
         return {}
@@ -69,12 +57,6 @@ def resolve_alias_profile(
 
 
 def aliased_tool_specs(specs: list[dict], alias_map: dict[str, str]) -> list[dict]:
-    """Rewrite outgoing tool schema names and descriptions per ``alias_map``.
-
-    Each spec's function name is swapped for its alias, and backtick-wrapped
-    canonical names inside every tool description are rewritten so the
-    cross-references the model reads stay consistent. ``specs`` is returned
-    untouched (same object) when ``alias_map`` is empty."""
     if not alias_map:
         return specs
     original_names = {
@@ -106,9 +88,7 @@ def canonical_tool_call_name(name: str, registry: ToolRegistry) -> str:
     tool = registry.resolve(name)
     if tool is not None:
         return tool.name
-    # An unloaded lazy tool has no Tool object in this dispatch batch, but
-    # its alias still maps to a canonical name; persisted history must
-    # record the canonical, never a configured alias.
+    # Unloaded lazy tools have no Tool object; history keeps the canonical name, not the alias.
     return registry.aliases.get(str(name).strip().lower(), name)
 
 
@@ -127,21 +107,18 @@ class PendingToolCall:
     source_index: int | None = None
     # What hooks and --json get as the result, when it is not the model's (`ToolOutput.told`).
     told: str | None = None
-    # A text that is a JSON object as it stands, and that object.
     parsed: tuple[str, dict] | None = field(default=None, repr=False, compare=False)
 
     def arguments(self) -> str:
         return "".join(self.arg_chunks)
 
     def parsed_arguments(self) -> dict:
-        """`tool_args.repair_jsonish` of its arguments."""
         raw = self.arguments()
         if self.parsed is None or self.parsed[0] != raw:
             return tool_args.repair_jsonish(raw)
         return self.parsed[1]
 
     def canonical_arguments(self) -> str:
-        """`tool_args.canonical_tool_args` of its arguments."""
         raw = self.arguments()
         return raw if self.parsed is not None and self.parsed[0] == raw else tool_args.canonical_tool_args(raw)
 
@@ -152,8 +129,7 @@ class _ToolBatchStats:
     retained: int
     duplicate: int
     invalid: int
-    # (name the model sent, published tool it was dispatched as) per call
-    # whose proxy-cloaked name was repaired.
+    # Pairs of (name sent, tool dispatched) for calls whose proxy-cloaked name was repaired.
     repaired: tuple[tuple[str, str], ...] = ()
 
 
@@ -174,7 +150,6 @@ def _fitted(tool: Any, arguments: Any, schema: Any) -> tuple[Any, bool]:
 
 
 def _scheduled_loads(calls: list[PendingToolCall], registry: ToolRegistry) -> set[str]:
-    """The catalog ids the batch's tool_discovery calls load."""
     loads = set()
     for call in calls:
         if canonical_tool_call_name(call.name, registry) == "tool_discovery":
@@ -278,30 +253,23 @@ def normalize_tool_call_batch(
 
 
 def _call_identity(arguments: str) -> str:
-    """What the texts of the same arguments share; the text itself when it does not parse."""
     try:
         return sorted_json(tool_args.repair_jsonish(arguments))
     except ValueError:
         return arguments
 
 
-# How many times in a row one call is made when its result tells the model so.
 REPEAT_REMINDED_AT = frozenset({3, 5, 8})
 
 
 @dataclass
 class RepeatedCalls:
-    """A turn's run of one tool call made again and again: the same tool with
-    the same arguments, one call after another across its replies. A call
-    reaching `REPEAT_REMINDED_AT` in a row gets a reminder with its result;
-    the call itself always runs."""
+    """Reminds in the result only; it does not stop a repeated call."""
 
     last: tuple[str, str] = ("", "")
     count: int = 0
 
     def reminder(self, name: str, arguments: str) -> str | None:
-        """Count the call to ``name`` with ``arguments``; the reminder its
-        result carries, or None."""
         last_name, last_arguments = self.last
         again = name == last_name and (arguments == last_arguments
                                        or _call_identity(arguments) == _call_identity(last_arguments))
@@ -313,7 +281,6 @@ class RepeatedCalls:
 
 
 def with_reminder(result: Any, reminder: str) -> Any:
-    """``result`` with ``reminder`` after its text, of the kind it was."""
     if isinstance(result, ToolResult):
         return replace(result, blocks=[*result.blocks, {"type": "text", "text": reminder}])
     if isinstance(result, Page):
@@ -332,10 +299,7 @@ def truncated_tool_call_notice(reason: str, pending_calls: list[PendingToolCall]
 
 
 def rewritten_call(pc: PendingToolCall, arguments_json: str, registry: ToolRegistry) -> PendingToolCall:
-    """``pc`` with the arguments an `on tool_call` handler rewrote it to. The
-    rewrite is held to the same schema and argument bans as the model's own
-    arguments; one that fails them refuses the call instead of running it.
-    History keeps the model's arguments: only the dispatch sees these."""
+    """The history record is written before this, so it lacks the rewrite."""
     tool = registry.resolve(pc.name)
     if tool is None:
         return pc
@@ -356,13 +320,7 @@ def rewritten_call(pc: PendingToolCall, arguments_json: str, registry: ToolRegis
 
 def through_discovery(pc: PendingToolCall, registry: ToolRegistry,
                       context: ToolContext | None = None) -> PendingToolCall | None:
-    """The call a tool_discovery call's `call` names, made fit to run as that
-    tool's own call: its name and ``arguments`` validated, repaired and
-    held to its argument bans as a direct call to it is. None when ``pc`` is
-    no such call. A tool loaded mid-chat stays out of the published tool
-    list (the prompt cache holds), so a model whose calls are held to that
-    list reaches it this way. The id stays the model's, so the result
-    answers the call the model made; history keeps that call as it was."""
+    """Providers that hold calls to the published tool list reach a loaded tool this way."""
     if pc.validation_error is not None or canonical_tool_call_name(pc.name, registry) != "tool_discovery":
         return None
     try:

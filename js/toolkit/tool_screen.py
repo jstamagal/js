@@ -1,5 +1,3 @@
-"""How the screen shows a stock tool's call and result: the presentation each tool declared, looked up by name, and a result parsed into what the screen draws."""
-
 from __future__ import annotations
 
 import json
@@ -20,9 +18,7 @@ from .results import result_text
 
 @cache
 def stock_tools() -> tuple[Any, ...]:
-    """Every stock tool, as the stock registry builds it, and the discovery
-    tool. The discovery tool is bound to one turn's surface; this one is
-    built only for its declaration."""
+    """Builds without a turn, so the discovery tool has no surface; only declarations are read."""
     return (*build_default_registry(()).tools, discovery_tool(None))
 
 
@@ -34,13 +30,10 @@ def _declarations() -> dict[str, Presentation]:
 
 
 def declared(name: str) -> Presentation:
-    """How the screen shows calls of the stock tool called `name`; for any
-    other name, the generic way."""
     return _declarations().get(name, GENERIC)
 
 
 def _script(args: Any) -> str:
-    """The command a call with arguments ``args`` ran, or ""."""
     command = args.get("command") if isinstance(args, dict) else None
     return command if isinstance(command, str) else ""
 
@@ -83,13 +76,10 @@ _HUNK = re.compile(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 
 @dataclass
 class ScreenResult:
-    """A tool result as the screen shows it: cleaned lines with their stream."""
-
-    lines: list[tuple[str, bool]]  # (text, is_stderr)
+    lines: list[tuple[str, bool]]
     exit_code: int | None = None
     is_error: bool = False
     tries: tuple[int, int] | None = None  # (left, allowed) of a failed call
-    # How the call came out; without one, an error when it says so or exits non-zero.
     outcome: _outcome.Outcome | None = None
 
     read: tuple[list[tuple[str, str]], int | None] | None = None
@@ -107,7 +97,6 @@ class ScreenResult:
 
     @property
     def state(self) -> str:
-        """`outcome.OK`, `outcome.NO` or `outcome.ERROR`."""
         return self.outcome.state  # type: ignore[union-attr]
 
     @property
@@ -116,19 +105,14 @@ class ScreenResult:
 
     @property
     def answer(self) -> str:
-        """What an answer of no means ("no match"); "" for any other outcome."""
         return self.outcome.words if self.state == _outcome.NO else ""  # type: ignore[union-attr]
 
 
-# The count js appended to a failed result for the model while a repeated
-# error could end the turn; chats saved then still carry it.
+# Chats saved before 2026-12-18 may carry this note on failed results; js writes none.
 _RETRY_NOTE = re.compile(r"<retry>attempts_left=(\d+), allowed_max_attempts=(\d+)</retry>\s*$")
 
 
 def tool_output(name: str, result: Any, args: Any = None) -> ScreenResult:
-    """Parse a result of a call of `name` with arguments `args` for display.
-    A command's result loses its `[exit N, X.Xs]` line; exit is kept apart.
-    A failed call's retry note leaves the text and becomes `tries`."""
     if isinstance(result, ScreenResult):
         return result
     reads = declared(name).result
@@ -188,7 +172,6 @@ def _numbered_data(output: ScreenResult) -> tuple[list[tuple[str, str]], int | N
     kept: list[tuple[str, str]] = []
     notes: list[str] = []
     for line, _ in output.lines:
-        # `N|` before the file's own text.
         number, bar, content = line.partition("|")
         if bar and number.isdecimal():
             kept.append((number, content))

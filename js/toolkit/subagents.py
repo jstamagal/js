@@ -1,6 +1,3 @@
-"""Subagent delegation (task, the subagent gate). A task call runs only the
-agents under `subagents/` (`NAMESPACE`, `callable_agent`)."""
-
 from __future__ import annotations
 
 import asyncio
@@ -65,10 +62,8 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class _Settled:
-    """What the subagents of one task call run as: the Config each one's chat
-    is put into (`_child_cfg`), the agent's prompt for its model, not yet
-    expanded, their tools, and where the model and the effort came from
-    (`choose_model`, `_effort_from`)."""
+    """prompt_spec is not yet expanded; model_from and effort_from say where those values came
+    from."""
 
     cfg: Any
     prompt_spec: Any
@@ -111,7 +106,6 @@ _running = 0
 
 @contextmanager
 def _running_turn():
-    """Count the body as a running subagent turn."""
     global _running
     _running += 1
     try:
@@ -121,23 +115,17 @@ def _running_turn():
 
 
 def running_count() -> int:
-    """How many subagent turns are running now."""
     return _running
 
 
 def _launch_fields(idx: int, total: int, agent: str, cfg: Any, tools: int, worker: task_jobs.Worker,
                    why: dict[str, Any]) -> dict[str, Any]:
-    """What the subagent_start event says of a child about to run: what it
-    is for, its own model, the effort its requests send, its tools and its
-    session, and ``why``: its depth, where its model and effort came from
-    and how full its tree is."""
     session = Path(cfg.session_file)
     saved = str(session) != os.devnull
     return {
         "agent": agent,
         "kind": _CALL.get().kind,
         "label": worker.label,
-        # Its handle in the task tree, and the run's path.
         "handle": worker.handle,
         "path": session_store.run_path(session) if saved else agent,
         "index": idx,
@@ -154,17 +142,8 @@ def _launch_fields(idx: int, total: int, agent: str, cfg: Any, tools: int, worke
 
 
 def choose_model(parent_cfg: Any, prompt_spec: Any, model: str = "", role: str = "") -> tuple[str, str]:
-    """The model a subagent runs on and where it came from, the first of:
-
-    1. ``model``, the main agent's task call ("task");
-    2. ``role``, the role of its name ("role", `role_of`);
-    3. its agent.yaml `model:` ("agent.yaml"); neither under SUBAGENT_INHERIT_MODEL;
-    4. the model the parent's turn runs on ("parent"): its /model switch or
-       the model its own start chose included.
-
-    Only the main agent's call names a model (`_prepare_fan_out` refuses one
-    elsewhere), so a tree under one call runs on the model that call chose
-    unless a role or an agent.yaml names its own."""
+    """SUBAGENT_INHERIT_MODEL skips the role (`role_of`) and agent.yaml; a resumed run passes its
+    old model."""
     if model:
         return model, "task"
     if role:
@@ -194,8 +173,6 @@ def _effort_from(cfg: Any, prompt_spec: Any, reasoning: str) -> str:
 
 
 def _without_fan_out(registry: Any) -> Any:
-    """``registry`` without the tools that start subagents: the surface of a
-    subagent at the deepest level."""
     keep = frozenset(tool.name for tool in registry.tools if not is_fan_out_handler(tool.handler))
     return registry if len(keep) == len(registry.tools) else registry.within(keep)
 
@@ -205,16 +182,12 @@ def _starts_subagents(registry: Any) -> bool:
 
 
 def _full_registry(cfg: Any) -> Any:
-    """The registry the subagents of a caller on ``cfg`` select from."""
     from .registry import registry_for_workers
 
     return registry_for_workers(getattr(cfg, "prompt_roots", None), policy.schema_flags(cfg))
 
 
 def _own_task_tool(registry: Any, roots: Any, patterns: tuple[str, ...] | None) -> Any:
-    """``registry`` with a subagent's task tool in place of the main agent's:
-    it offers no model or reasoning (`offers_model`), and lists the agents
-    ``roots`` hold now."""
     from .registry import task_tool
 
     mine = narrowed(task_tool(roots or None, ()), patterns)
@@ -248,12 +221,7 @@ def _place_note(total: int, parent: ToolContext, tree: tuple[int, int], delegate
 
 
 def kept_system_prompt(session_file: Path, system: str, source: str) -> str:
-    """The system prompt the chat at ``session_file`` sends: the one its
-    first launch recorded, so a resumed chat's cached prefix holds though its
-    place note and ENV block are new; ``system`` is recorded when none is.
-    When the agent's prompt files (``source``) changed since the last launch,
-    the chat gets the one note the REPL gives for it. For a subagent and a
-    swarm agent, whose prompts are assembled at each launch."""
+    """A resumed chat keeps its first system prompt, so its cached prefix holds."""
     recorded = memory.load_system_prompt(session_file)
     changed = memory.record_prompt_seen(session_file, source)
     if recorded is None:
@@ -279,10 +247,7 @@ def _child_context(parent: ToolContext, registry: Any, agent: str) -> ToolContex
 
 
 def _session_file_for_id(sessions_dir: Path, session_id: str) -> Path:
-    """The session file of the subagent chat ``session_id`` names in
-    ``sessions_dir`` (a parent chat's `agents/`): a chat name as the task
-    result gave it, used as given, or an absolute path to a chat inside it.
-    The chat is made when it is not there."""
+    """session_id names a chat in sessions_dir: a task result's name, or an absolute path."""
     raw = Path(session_id).expanduser()
     if not raw.is_absolute():
         session_store.check_name(str(session_id))
@@ -338,8 +303,6 @@ def agent_prompt_config(cfg: Any, agent: str) -> Any:
 
 
 def role_of(agent: str, parent_cfg: Any) -> ModelRoute | None:
-    """The route of the role the subagent ``agent`` runs on: its name within
-    `subagents/`, when MODEL_ROLES sets that role and something here runs it."""
     name = agent.removeprefix(NAMESPACE + paths.AGENT_SEP)
     if (name == agent or getattr(parent_cfg, "prefer_inherit", False)
             or model_roles.own(name, getattr(parent_cfg, "settings", None)) is None):
@@ -349,7 +312,6 @@ def role_of(agent: str, parent_cfg: Any) -> ModelRoute | None:
 
 
 def _stamped_role(parent_cfg: Any, session_id: str | None) -> str | None:
-    """The role the finished subagent of chat ``session_id`` ran for."""
     if not session_id or str(parent_cfg.session_file) == os.devnull:
         return None
     chat = session_store.chat_of(Path(parent_cfg.session_file)) / paths.AGENTS_DIR / Path(session_id)
@@ -489,8 +451,7 @@ async def go_on_as(chat: Any, parent: ToolContext, agent: str) -> None:
 
 
 def _noted(chat: Any, text: str) -> dict:
-    """The message ``text`` sends to ``chat``, which says so when the chat is
-    another agent's than its last reply."""
+    """Message for chat, noting when its last reply came from another agent."""
     from .. import conversation
 
     note = conversation.agent_switch_note(chat.cfg, chat.messages)
@@ -508,8 +469,7 @@ _settling: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = 
 
 @asynccontextmanager
 async def _one_at_a_time():
-    """Settle one subagent per turn of the loop: a large fan-out settled in
-    one go would hold the screen, which shares the loop, for all of it."""
+    """A large fan-out settled in one go would hold the screen, which shares the loop."""
     async with _settling.setdefault(asyncio.get_running_loop(), asyncio.Lock()):
         yield
         await asyncio.sleep(0)
@@ -580,7 +540,6 @@ async def _run_one_task_async(
         context.task_worker = worker
         context.usage_chain = (session_key(Path(parent_cfg.session_file), parent_context), *parent_context.usage_chain)
         context.net_label = f"Subagent {idx}"
-        # Why it runs as it does, on its chat's first record and its start event.
         why = {"depth": context.task_depth, "model_from": settled.model_from, "effort_from": settled.effort_from,
                "tree_started": tree_started, "tree_max": tree_max}
         if saved:
@@ -763,22 +722,12 @@ async def _next_message(worker: task_jobs.Worker, context: ToolContext,
 
 def _result_text(parent_context: ToolContext, total: int, last: str, answered: list[str], error: str | None,
                  told: str) -> str:
-    """A subagent's result: what it ``answered`` before its ``last`` answer and
-    that one, or its ``error`` ahead of them, then ``told``, its board's
-    digest, held to its share of its caller's budget."""
+    """A subagent's result, held to its share of its caller's budget."""
     if error is not None and not answered:
         return f"{error}\n\n{told}" if told else error
     earlier = [answer for answer in answered if answer]
 
-    # Give each child a FAIR SHARE of the aggregate budget, not the whole thing.
-    # The parent's dispatch layer re-clips the joined TASK_RESULTS at
-    # max_tool_result_bytes; if every child could fill that full budget, one fat
-    # sibling would fill it alone and the aggregate re-clip would slice the rest
-    # away — the short siblings vanish. Capping each at budget//total bounds a fat
-    # sibling to its 1/N slice, so the short ones always survive the join. (A run
-    # where ALL N are fat still trims the tail at the aggregate cap — inherent to a
-    # fixed budget, not silent starvation.) Read the parent context: the child's
-    # runtime rewrites its own max_tool_result_bytes mid-turn.
+    # Capped at budget // total, so a fat sibling cannot squeeze out the rest.
     budget = int(parent_context.max_tool_result_bytes or 0)
     cap = budget // max(1, total) if budget > 0 and parent_context.subagent_result_share else 0
     marker = f"\n{truncation_marker(cap, 'TOOL_RESULT_MAX')}"
@@ -787,9 +736,7 @@ def _result_text(parent_context: ToolContext, total: int, last: str, answered: l
         told = told if byte_size(told) + 2 <= cap // 4 else ""
         cap -= byte_size(told) + 2 if told else 0
     if error is not None:
-        # A further turn that failed leads with its error, so the result reads
-        # as one that failed and the cap keeps the error; the answers before
-        # it follow.
+        # A failed further turn leads with its error, so the cap keeps the error.
         text = "\n\n".join([error, *earlier])
         text = cap_text(text, cap, marker) if cap else text
     else:
@@ -829,10 +776,6 @@ def _subagent_worker_cap(context: ToolContext) -> int:
 
 @dataclass(frozen=True)
 class _Run:
-    """A task call that passed its checks: the full id of its agent, its
-    (index, task) items, the label each was given, "" for none, and the
-    coroutine that runs one of them."""
-
     agent_id: str
     items: list[tuple[int, str]]
     labels: list[str]
@@ -927,25 +870,18 @@ def _prepare_fan_out(
                 [label for _item, label in labelled], start)
 
 
-# The agents other agents may call: those under a `subagents/` directory of
-# an agent root (stock, home or project). A task call runs these and no other.
+# A task call names agents from here; operator windows and resumed runs can use others.
 NAMESPACE = "subagents"
 
 
 def callable_names(roots: tuple[Path, ...] | None = None) -> list[str]:
-    """The name within `subagents/` of each agent under it in ``roots``
-    (default `paths.agent_roots()`), sorted."""
     prefix = NAMESPACE + paths.AGENT_SEP
     return sorted({name.removeprefix(prefix) for root in (roots or paths.agent_roots())
                    for name, _ in paths.walk_agent_dirs(root) if name.startswith(prefix)})
 
 
 def callable_agent(agent_id: str, roots: tuple[Path, ...] | None = None) -> tuple[str, str]:
-    """(full id, "") of the agent a task call names among the agents of
-    ``roots``: ``agent_id`` given by its name within `subagents/` (`do`,
-    `group/leaf`) or whole (`subagents/do`). ("", the ERROR naming the
-    agents it may name) when it names none, or no agent under `subagents/`:
-    every other agent is out of a task call's reach."""
+    """(full id, ""), or ("", error). ``agent_id`` can leave out the `subagents/` prefix."""
     roots = tuple(roots) if roots else None
     if agent_id and (full := paths.agent_within(NAMESPACE, agent_id, roots)):
         return full, ""
@@ -971,11 +907,8 @@ def _model_refusal(context: ToolContext) -> str:
 
 
 def _assemble_task_results(results: list[str], agent_id: str, job: task_jobs.TaskJob | None = None) -> str:
-    """One task returns the worker's text verbatim, so an agent whose contract is
-    "reply with exactly X" round-trips. A fan-out is numbered in task order under
-    one header, with the tree's summary line when its workers started
-    subagents of their own (``job``'s, `task_tree.summary_line`). A
-    background job's notes carry that line instead."""
+    """A single task returns its result verbatim; a fan-out is numbered under one TASK_RESULTS
+    header."""
     if len(results) == 1:
         return results[0]
     below = [task_tree.summary_line(job)] if job is not None and any(w.children for w in job.workers) else []
@@ -1083,8 +1016,6 @@ def _restart(workers: list[task_jobs.Worker], model: str, reasoning: str, contex
 
 
 async def _kill(target: task_jobs.TaskJob | task_jobs.Worker) -> str:
-    """Stop ``target`` and everything beneath it, wait for it to wind down,
-    and say what stopped."""
     kill = task_jobs.kill_tree(target)
 
     def reply() -> str:
@@ -1098,8 +1029,7 @@ async def _kill(target: task_jobs.TaskJob | task_jobs.Worker) -> str:
     try:
         await task_jobs.wait_killed(kill, task_jobs.KILL_GRACE_S)
     except asyncio.CancelledError as cancelled:
-        # The kill is done as it is asked for: a call cancelled while
-        # what it stopped winds down still says what it did.
+        # A call cancelled mid-kill still reports what it stopped.
         raise CancelledWithResult(reply()) from cancelled
     return reply()
 
@@ -1127,7 +1057,6 @@ def _send(job: task_jobs.TaskJob, worker: task_jobs.Worker | None, handle: str, 
     """Put ``text`` in the inbox of ``worker``, or of each running subagent of
     ``job``. A finished subagent runs again on its session."""
     if worker is None:
-        # A job of several: each of its running subagents gets it.
         reached = [w for w in job.workers if w.running() and w.send(text, sender)]
         if not reached:
             handles = ", ".join(w.handle for w in job.workers)
@@ -1377,9 +1306,7 @@ def is_fan_out_handler(handler: Any) -> bool:
 
 
 async def dispatch_fan_out_async(tool: Tool, args: dict[str, Any], context: ToolContext) -> str:
-    """Await one fan-out tool call on the current loop. Bridges the runtime's
-    on-loop dispatch to :func:`task_async`. A run naming an agent outside the
-    caller's agent.yaml `subagents:` is refused before anything starts."""
+    """A run naming an agent outside agent.yaml's `subagents:` is refused before anything starts."""
     patterns = getattr(tool.handler, "_js_subagents", None)
     agent_id = str(args.get("agent_id", "")).strip()
     if _job_action(args.get("action", "run")) == "run" and not may_start(agent_id, patterns):
@@ -1412,16 +1339,13 @@ def _task_params(flags: tuple[str, ...]) -> dict:
 
 
 def _agent_list(agents: tuple[tuple[str, str], ...]) -> str:
-    """The task description's list of the agents it runs: those under `subagents/`."""
     if not agents:
         return f"No agent is under {NAMESPACE}/, so a task call runs none."
     return "\n".join(f"- `{agent_id}`: {text}" if text else f"- `{agent_id}`" for agent_id, text in agents)
 
 
 def _named_or_blank(args: dict[str, Any]) -> dict[str, Any]:
-    """``args`` with a missing ``agent_id`` as "": the schema requires it, and
-    the call is refused by the handler with the agents it may name (a run)
-    or does not need it (the other actions)."""
+    """Sets a missing agent_id to empty, which the handler then refuses for a run."""
     return args if "agent_id" in args else {**args, "agent_id": ""}
 
 
@@ -1459,9 +1383,7 @@ def narrowed(tool: Tool, patterns: tuple[str, ...] | None) -> Tool:
 
 def tools(flags: tuple[str, ...] = ("model_override",),
           agents: tuple[tuple[str, str], ...] = ()) -> tuple[Tool, ...]:
-    """The task tool. ``agents`` is (name, description) of each agent under
-    `subagents/` (`registry.described_agents`), listed in its description;
-    an agent with no description is listed by name alone."""
+    """agents holds (name, description) pairs; a missing description lists the name alone."""
     text = snippets.substitute(load_description("task", flags=flags), {"AGENT_LIST": _agent_list(agents)})
     return (
         Tool(

@@ -1,6 +1,3 @@
-"""Tool-use loop. Streaming output, typed error handling, telemetry.
-Uses ``js.model_client`` for model I/O via the Vercel AI Python SDK (``ai``)."""
-
 from __future__ import annotations
 
 import asyncio
@@ -77,12 +74,7 @@ from .turn_surface import SurfaceJournal
 _UNSET = object()
 
 
-# --------------------------------------------------------------------------
-# Telemetry
-# --------------------------------------------------------------------------
-
-# The events a chat's session.jsonl keeps: calls that failed or had to be
-# changed to go through. What a turn did is in its messages.
+# Compaction attempts are recorded too, by `compaction_attempt`, not through this set.
 _RECORDED_EVENTS = frozenset({
     "context_clear_failed", "context_compaction_failed", "context_overflow_silent", "event_handler_error",
     "event_sink_error", "fatal_error", "images_refused", "max_output_escalation_rejected", "prompt_cache_break",
@@ -93,7 +85,6 @@ _RECORDED_EVENTS = frozenset({
 
 @dataclass
 class Telemetry:
-    # The chat whose record keeps its failures; None keeps none.
     session_file: Path | None = None
     trace_sink: object = None  # a .write()-able sink for the full request trace, or None
     # Where the turn's output events go (`output.Sink`); None means js's own:
@@ -129,23 +120,13 @@ class Telemetry:
             memory.append_event(Path(self.session_file), kind, **fields)
 
 
-# --------------------------------------------------------------------------
-# Tool trace
-# --------------------------------------------------------------------------
-
 def _notice(telemetry: Telemetry, message: msgs.Message, *, stderr: bool = False, flush: bool = False,
             **fields: Any) -> None:
-    """``message`` as a notice event: a line for stdout, or for stderr."""
     console.emit_event(telemetry, "notice", message=message, fields=fields, stderr=stderr, flush=flush)
 
 
-# --------------------------------------------------------------------------
-# Turn loop
-# --------------------------------------------------------------------------
-
 def _turn_request(cfg: Config, *, reasoning_effort_override: Any, max_output_override: Any,
                   sampling: Sampling | None) -> ModelRequest:
-    """What this turn's model calls send: ``cfg`` with the overrides that are set."""
     return ModelRequest(
         model=cfg.model,
         provider_id=cfg.provider_id,
@@ -167,14 +148,7 @@ _CACHE_KEY_MAX = 64
 
 
 def _cache_key(cfg: Config) -> str | None:
-    """One conversation, one cache key: OpenAI-compatible endpoints use it to
-    route a request to the machine already holding that conversation's prefix.
-    Keyed on the agent and the session file's full path, so two concurrent
-    sessions do not contend for one prefix even when their files share a name
-    in different projects. Hashed, because a derived session's name alone is
-    64 hex digits and the key has `_CACHE_KEY_MAX` characters. A session-less
-    run sends no key and falls back to the provider's own longest-prefix
-    matching."""
+    """Hashed, because the agent id and session path can be longer than `_CACHE_KEY_MAX`."""
     session_file = getattr(cfg, "session_file", None)
     if session_file is None or Path(session_file).name in ("", os.devnull, "null"):
         return None
@@ -203,7 +177,6 @@ def _prepare_turn_context(context: ToolContext, cfg: Config, request: ModelReque
     context.turn_status.reset()
     token_state = context_window.token_state(cfg, context)
     context.vision_enabled = context.config.vision_enabled
-    # Subagents started through this context answer to this turn's tool_call guards.
     context.tool_call_hooks = event_hooks
     # Each turn owns its cancellation scope. A subagent asks what its parent
     # asks, on the parent's loop, and goes on asking when the parent's turn is
@@ -217,14 +190,11 @@ def _prepare_turn_context(context: ToolContext, cfg: Config, request: ModelReque
 
 
 def _seconds(limit: float | None) -> str:
-    """A clock on the run line: `15s`, or `off` for no limit."""
     return "off" if limit is None else f"{limit:g}s"
 
 
 def _trace_banner(telemetry: Telemetry, request: ModelRequest, context: ToolContext,
                   resolve_window: Callable[[], int | None], specs: list[dict]) -> None:
-    """Show the run line: host, model, provider, window, output cap, effort,
-    vision, memory, and the number of tool specs the turn's first request sends."""
     model, provider_id = request.model, request.provider_id
     if provider_id:
         provider_label = provider_id
@@ -238,11 +208,8 @@ def _trace_banner(telemetry: Telemetry, request: ModelRequest, context: ToolCont
     # is left to work in; max_out only bounds one reply. Showing the second
     # without the first invites reading 128000 as the window.
     ctx = context_window.configured_context_window(context.config, resolve_window)
-    # key=none: no key, or the ENDPOINT_DEFAULT_KEY stand-in. The key itself
-    # is never shown.
     dummy_key = _settings.knob(request.settings, "ENDPOINT_DEFAULT_KEY")
     key_state = "set" if request.api_key and request.api_key != dummy_key else "none"
-    # The output cap and effort fields show what the built request carries.
     sent = request_params.wire_fields(request_params.build_request_params(
         model_id=model, provider_id=provider_id, provider_base_url=request.base_url,
         max_output_tokens=request.max_out, reasoning_effort=request.effort,
@@ -268,7 +235,6 @@ def _trace_banner(telemetry: Telemetry, request: ModelRequest, context: ToolCont
 
 
 def _note_user_skill(messages: list[dict], registry: ToolRegistry) -> None:
-    """Mark a skill the user invoked in the turn's opening message as loaded."""
     opening = _last_user_message_index(messages)
     user_skill = skills.user_invoked_skill(messages[opening].get("content")) if opening is not None else None
     note_skill_loaded = getattr(registry, "note_skill_loaded", None)
@@ -354,8 +320,6 @@ async def _record_assistant(reply: ModelReply, *, request: ModelRequest, system:
 def _send_resume_nudge(convo: TurnConvo, *, n: int, limit: int,
                        incomplete_reason: str | None, model: str, telemetry: Telemetry,
                        suppress_output: bool) -> None:
-    """Keep the partial reply and ask the model to carry on from where the
-    cap cut it."""
     nudge = history_record.js_message(snippets.render("output-limit-resume"), resume_nudge=True)
     convo.append(nudge)
     telemetry.event("max_output_resume", model=model, n=n, incomplete_reason=incomplete_reason)
@@ -401,8 +365,6 @@ async def _record_tool_results(pending_calls: list[tool_calls.PendingToolCall], 
                 telemetry.event("tool_call_refused", tool=pc.called_name or pc.name, call_id=pc.id, refusal=pc.validation_error)
                 continue
         if refusal and pc.validation_error is None:
-            # An `on tool_call` handler refused it: the call never runs
-            # and the model reads the refusal as its result.
             pending_calls[index] = replace(pc, validation_error=refusal, refused=True)
             telemetry.event("tool_call_refused", tool=pc.called_name or pc.name, call_id=pc.id, refusal=refusal)
         elif pc.validation_error is None and context.tool_approval is not None:
@@ -483,8 +445,6 @@ async def _record_tool_results(pending_calls: list[tool_calls.PendingToolCall], 
 
 def _steer_off_repeated_errors(due: list[tuple[str, int]], *, convo: TurnConvo,
                                telemetry: Telemetry) -> None:
-    """Tell the model, in one message that joins the running turn, to stop
-    retrying each tool in ``due`` (tool, repeats)."""
     text = "\n".join(snippets.render('repeated-tool-error', TOOL=name, COUNT=count)
                      for name, count in due)
     message = history_record.js_message(text, steered=True)
@@ -495,7 +455,6 @@ def _steer_off_repeated_errors(due: list[tuple[str, int]], *, convo: TurnConvo,
 
 async def _take_steer(steer: Callable[[], dict | None | Awaitable[dict | None]], convo: TurnConvo,
                       telemetry: Telemetry, suppress_output: bool) -> None:
-    """Append the message ``steer`` returns, if any, at this tool boundary."""
     steered = steer()
     if inspect.isawaitable(steered):
         steered = await steered

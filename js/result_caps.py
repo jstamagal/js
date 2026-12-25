@@ -1,5 +1,3 @@
-"""A tool result held to the byte caps a turn gives it: text cut or spilled, media fitted or dropped, and a batch's results sharing the batch cap."""
-
 from __future__ import annotations
 
 import base64
@@ -15,10 +13,7 @@ from .text_bytes import byte_size, cap_text, elide, fits, well_formed
 from .toolkit.core import Output, Page, ToolContext, ToolResult, is_image_marker
 from .toolkit.results import cap_result_text, is_spilled, spill_oversized_result
 
-# Blocks a model sees as media, not text: TOOL_MEDIA_MAX caps them, and the
-# text budgets (TOOL_RESULT_MAX, PARALLEL_RESULTS_MAX) do not count them. An
-# embedded resource with a blob is media too: it is attached the same way,
-# except a text/* blob, which the SDK sends as text (`_text_blobs_as_text`).
+# Media blocks use TOOL_MEDIA_MAX, not the text budgets; a resource blob does too unless text/*.
 _MEDIA_BLOCKS = frozenset({"image", "audio"})
 
 
@@ -47,7 +42,6 @@ def _text_blobs_as_text(result: ToolResult) -> ToolResult:
 
 
 def _media_payload(block: dict) -> str | None:
-    """The base64 data of a media block, or None for a block that is not media."""
     kind = block.get("type")
     if kind in _MEDIA_BLOCKS:
         return str(block.get("data", ""))
@@ -58,9 +52,7 @@ def _media_payload(block: dict) -> str | None:
 
 
 def _tool_result_content_size(result: ToolResult) -> int:
-    """The text bytes ``result`` costs, measured on its final forms: the
-    provider text and the persisted text, whichever is longer. A media
-    block's data is not text; its metadata line is."""
+    """Media block data is left out; its metadata line counts toward the budget."""
     return max(byte_size(tool_result_messages.provider_text(result)), byte_size(result.dehydrated()))
 
 
@@ -72,12 +64,10 @@ def _result_size(result: Any) -> int:
     return byte_size(result)
 
 
-# The mark on a notice `_cap_media` writes. An object, not a value: a tool or
-# MCP server can put any JSON in a block, but never this.
+# An object, so a block that came as JSON cannot carry it.
 _MEDIA_NOTICE = object()
 
 
-# The longest one notice gets, so the notices fit a text budget.
 _MEDIA_NOTICE_MAX = 240
 
 
@@ -86,7 +76,6 @@ def _is_media_notice(block: dict) -> bool:
 
 
 def _without_notice_marks(result: ToolResult) -> ToolResult:
-    """``result`` with any ``media_notice`` key a tool or server sent dropped."""
     if not any("media_notice" in block for block in result.blocks):
         return result
     return replace(result, blocks=[{k: v for k, v in block.items() if k != "media_notice"}
@@ -94,7 +83,6 @@ def _without_notice_marks(result: ToolResult) -> ToolResult:
 
 
 def _media_notice(kind: str, mime: str, reason: str) -> str:
-    """js's one notice for a media block it did not send."""
     notice = f'[{elide(str(kind), 48)} {elide(str(mime), 48)} dropped: {reason}]'
     return cap_text(notice, _MEDIA_NOTICE_MAX, "]")
 
@@ -108,8 +96,6 @@ def _media_names(block: dict) -> tuple[str, str]:
 
 
 def _with_short_names(block: dict) -> dict:
-    """A media block with the names a server supplies cut short, so its
-    metadata line stays small."""
     out = dict(block)
     if "mimeType" in out:
         out["mimeType"] = elide(str(out["mimeType"]), 48)
@@ -121,16 +107,11 @@ def _with_short_names(block: dict) -> dict:
 
 
 def _overflow(blocks: list[dict], budget: int, is_error: bool) -> int:
-    """How many bytes ``blocks`` go over ``budget``; 0 when they fit."""
     return max(0, _tool_result_content_size(ToolResult(blocks, is_error=is_error)) - budget)
 
 
 def _dehydrate_capped_result(result: ToolResult, budget: int, marker: str) -> ToolResult:
-    """``result`` packed into ``budget`` bytes of final text: js's media
-    notices first, then the media blocks whose metadata lines still fit with
-    room left for a notice of the ones that do not, then the rest of the text
-    clipped to the room left. Every byte, separators and an error prefix
-    included, is inside the budget."""
+    """The budget covers text, separators and the ERROR prefix, not the media data."""
     is_error = result.is_error
     media = [_with_short_names(block) for block in result.blocks if _media_payload(block) is not None]
     notices = [str(block.get("text", "")) for block in result.blocks if _is_media_notice(block)]
@@ -152,8 +133,6 @@ def _dehydrate_capped_result(result: ToolResult, budget: int, marker: str) -> To
     if not _overflow([*kept, *media], budget, is_error):
         kept.extend(media)
     else:
-        # Some media will not fit: room for the bare marker that says so is
-        # kept free first, and media fill what is left.
         bare = {"type": "text", "text": '[media dropped]', "media_notice": _MEDIA_NOTICE}
         for block in media:
             if not _overflow([*kept, block, bare], budget, is_error):
@@ -161,8 +140,6 @@ def _dehydrate_capped_result(result: ToolResult, budget: int, marker: str) -> To
             else:
                 dropped.append(block)
     if dropped:
-        # A media block with no room still says so: its notice, cut to the
-        # room there is, at the least a bare marker.
         joined = "\n".join(_media_notice(*_media_names(block), f'no room in a {budget}-byte result')
                            for block in dropped)
         cap = budget - _tool_result_content_size(ToolResult(kept, is_error=is_error)) - (1 if kept else 0)
@@ -182,21 +159,17 @@ def _dehydrate_capped_result(result: ToolResult, budget: int, marker: str) -> To
     if not kept:
         kept = [{"type": "text", "text": ""}]
     if _overflow(kept, budget, is_error):
-        # A budget under the "ERROR: " an error result is persisted with: the
-        # failure is said in what room there is, without the prefix.
+        # An error result is persisted with an ERROR: prefix that a tiny budget cannot hold.
         return ToolResult.text(cap_text("ERROR", budget, ""))
     return ToolResult(kept, is_error=is_error)
 
 
 def _limit(setting: int | None) -> int | None:
-    """A cap setting as the cap helpers take it: None (no cap) for a setting
-    of 0 or less, the bytes otherwise. Inside the helpers 0 means zero."""
+    """Settings read 0 as no cap; the cap helpers read 0 as zero bytes."""
     return None if setting is None or setting <= 0 else setting
 
 
 def _fit_images(result: ToolResult) -> ToolResult:
-    """``result`` with each image block over imagefit's limits replaced by its
-    fitted copy, followed by the note that says what changed."""
     blocks: list[dict] = []
     for block in result.blocks:
         blocks.append(block)
@@ -216,8 +189,6 @@ def _fit_images(result: ToolResult) -> ToolResult:
 
 
 def _cap_media(result: ToolResult, media_max: int | None) -> ToolResult:
-    """``result`` with each media block over ``media_max`` bytes of data
-    replaced by js's notice that says so. None = unlimited."""
     if media_max is None:
         return result
     blocks: list[dict] = []
@@ -234,7 +205,6 @@ def _cap_media(result: ToolResult, media_max: int | None) -> ToolResult:
 
 
 def _image_marker_stub(result: Any) -> str | None:
-    """The text a native read's image marker becomes, or None for any other result."""
     if not is_image_marker(result):
         return None
     parts = result.split("\t", 3)
@@ -242,10 +212,6 @@ def _image_marker_stub(result: Any) -> str | None:
 
 
 def _cap_image_marker(result: str, cap_bytes: int | None, media_max: int | None) -> str:
-    """A native read's image marker under the same rules as a media block:
-    over ``media_max`` bytes of base64 data, or with no room for its text in
-    ``cap_bytes``, it becomes js's notice, cut to ``cap_bytes``. None = no cap;
-    0 means zero bytes."""
     parts = result.split("\t", 3)
     if len(parts) != 4:
         result = well_formed(result)
@@ -270,9 +236,6 @@ def _cap_image_marker(result: str, cap_bytes: int | None, media_max: int | None)
 
 
 def _well_formed_key(key: Any, taken: set) -> Any:
-    """A dict key made encodable without merging it into another key: a lone
-    surrogate is spelled `\\udcff`, and a clash with a key already present
-    gets `~` appended until it is unique."""
     if not isinstance(key, str) or well_formed(key) is key:
         return key
     fixed = key.encode("utf-8", "backslashreplace").decode("utf-8")
@@ -282,7 +245,6 @@ def _well_formed_key(key: Any, taken: set) -> Any:
 
 
 def _well_formed_value(value: Any) -> Any:
-    """``value`` with every string in it made strictly UTF-8 encodable."""
     if isinstance(value, str):
         return well_formed(value)
     if isinstance(value, dict):
@@ -299,8 +261,6 @@ def _well_formed_value(value: Any) -> Any:
 
 
 def _well_formed_result(result: ToolResult) -> ToolResult:
-    """``result`` with lone surrogates in its text, structured and resource
-    blocks replaced by `?`; unchanged (same object) when there are none."""
     blocks = [_well_formed_value(block) for block in result.blocks]
     if blocks == result.blocks:
         return result
@@ -322,7 +282,7 @@ def cap_result(result: Any, cap_bytes: int, context: ToolContext | None = None) 
     the slice actually shortens it, so a truncated leaf result never looks like
     the tool simply stopped early. A cap of 0 or less means unlimited (matches
     the settings convention)."""
-    limits = context if context is not None else T.STOCK_CONTEXT   # of the context running the call
+    limits = context if context is not None else T.STOCK_CONTEXT
     if isinstance(result, ToolResult):
         result = _without_notice_marks(_well_formed_result(_text_blobs_as_text(result)))
         result = _cap_media(_fit_images(result), _limit(int(getattr(limits, "max_tool_media_bytes", 0) or 0)))
@@ -378,12 +338,7 @@ def _spill_tool_result(result: ToolResult, budget: int, limit_name: str,
 
 
 def _fair_share_ceiling(sizes: list[int], budget: int) -> int:
-    """Largest per-result allowance L where sum(min(size, L)) <= budget.
-
-    Water-filling: small results are paid in full and never clipped, the budget
-    left over is split evenly among whatever is still oversized. ``sizes`` are
-    over ``budget`` together.
-    """
+    """Largest L with sum(min(size, L)) <= budget; expects sizes that together exceed budget."""
     remaining = budget
     for i, size in enumerate(sorted(sizes)):
         share = remaining // (len(sizes) - i)

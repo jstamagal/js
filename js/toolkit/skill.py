@@ -1,5 +1,3 @@
-"""The skill tool: loads a model-invocable skill's instructions by name."""
-
 from __future__ import annotations
 
 import json
@@ -35,8 +33,6 @@ def skill(name: str, context: ToolContext | None = None, *, user_command: str = 
 
 
 def with_catalog(tool: Tool, skills: Sequence[SkillMetadata]) -> Tool | None:
-    """Advertise available skills within the schema budget, using discovery
-    for larger catalogs. Return None when no skill is available."""
     if not skills:
         return None
     names = [skill.name for skill in skills]
@@ -51,12 +47,7 @@ def with_catalog(tool: Tool, skills: Sequence[SkillMetadata]) -> Tool | None:
 
 
 def _fitted_catalog(skills: Sequence[SkillMetadata], budget: int) -> str:
-    """The catalog block within ``budget`` bytes, or "" when even bare names do not fit.
-
-    Every skill stays listed. When the full block is too big, the longest
-    descriptions are clipped to one shared length, the largest that fits, so a
-    few long descriptions cost their own tails instead of every description.
-    """
+    """One shared clip length, the largest that fits; "" when names plus … do not."""
     catalog = catalog_block(skills)
     if byte_size(catalog) <= budget:
         return catalog

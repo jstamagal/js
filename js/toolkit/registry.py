@@ -1,5 +1,3 @@
-"""Tool registry assembly and per-agent selection."""
-
 from __future__ import annotations
 
 import asyncio
@@ -37,12 +35,11 @@ from . import (
 from .core import CatalogEntry, Tool, sorted_json
 from .descriptions import render_tool_name_sections
 
-# `select` takes a `subagents` argument; this names the module beside it.
+# A parameter named subagents in select() hides the module of that name.
 subagents_module = subagents
 
 
 def _closest_tool_name(name: str, names: Iterable[str]) -> str:
-    """The published tool a mistyped ``name`` most likely meant, or ""."""
     candidates = list(names)
     lowered = name.lower()
     suffixed = [c for c in candidates if lowered.endswith(f"_{c.lower()}")]
@@ -52,10 +49,8 @@ def _closest_tool_name(name: str, names: Iterable[str]) -> str:
     return close[0] if close else ""
 
 
-# CLIProxyAPI's Claude OAuth path publishes each tool as
-# `mcp__<word>_<word>__<word>_<tool>` and does not always restore the name it
-# gets back: js receives `promote_shell`, `promote_shell_placeholder` or
-# `mcp__exile_poem__fs_search_placeholder_never_called`.
+# CLIProxyAPI's Claude OAuth renames tools mcp__a_b__word_NAME; a name the model garbles comes back
+# unrestored.
 _CLOAK_PREFIX = re.compile(r"^mcp__.+?__")
 _CLOAK_SUFFIX = re.compile(r"_placeholder(?:_never_called)?$")
 
@@ -66,8 +61,6 @@ class ToolRegistry:
     aliases: dict[str, str]
     known_names: frozenset[str] | None = None
     unavailable_errors: dict[str, str] = field(default_factory=dict)
-    # Tools the chain made loadable through tool_discovery; every other tool
-    # in `tools` is eager.
     lazy: frozenset[str] = frozenset()
     # tools.yaml `ban:` argument patterns, by lowercased tool name.
     arg_bans: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
@@ -75,7 +68,6 @@ class ToolRegistry:
     # What the chain `select` applied says of the MCP tools (what it bans);
     # None when no chain was applied, which leaves every server's tools to its `load`.
     mcp: policy.McpReach | None = None
-    # The tools the model's MODEL_POLICY bans, and that model (`runnable`).
     model_bans: frozenset[str] = frozenset()
     model: str = ""
 
@@ -85,12 +77,6 @@ class ToolRegistry:
         return tools.get(trimmed) or tools.get(self.aliases.get(trimmed.lower(), trimmed))
 
     def repaired_name(self, name: str) -> str:
-        """The published tool a proxy-cloaked ``name`` stands for, or "".
-
-        The name loses an `mcp__<server>__` prefix and a `_placeholder` or
-        `_placeholder_never_called` suffix; what is left, as it is or without
-        its first `<word>_`, has to resolve to exactly one tool on this
-        registry."""
         bare = _CLOAK_SUFFIX.sub("", _CLOAK_PREFIX.sub("", str(name).strip()))
         found = {
             tool.name
@@ -198,18 +184,9 @@ class ToolRegistry:
         subagents: tuple[str, ...] | None = None,
         read_only: bool = False,
     ) -> ToolRegistry:
-        """The agent's surface: the tools its `noun:modifier` chain makes
-        eager or lazy, with tools.yaml's tags and argument bans applied.
-        `subagents` (agent.yaml `subagents:`) limits the task tool to the
-        agents it names. `read_only` (agent.yaml `read_only:`) keeps what the
-        tools can do without writing (`Tool.reading`), and no MCP tool.
-        `warn` prints the one-line notice for entries that match no tool.
-        A selected pi tool takes pi's own name (`pi_bash` is `bash`) when the
-        native tool it stands in for is not selected, unless `tool_aliases`
-        names it otherwise or another tool holds that name."""
+        """A pi tool takes its pi name when its native tool is not selected."""
         config = config if config is not None else policy.load_tools_config()
         chosen = policy.select(self.tools, entries or (), config, agent_id=agent_id, warn=warn)
-        # An empty `subagents:` leaves the task tool nothing to start: it is left off.
         selected = tuple(subagents_module.narrowed(tool, subagents) if subagents_module.is_fan_out_handler(tool.handler)
                          else tool for tool in self.tools if tool.name in chosen.eager | chosen.lazy
                          and not (subagents == () and subagents_module.is_fan_out_handler(tool.handler)))
@@ -226,15 +203,11 @@ class ToolRegistry:
             {m.name: m.public_name for m in tool_suites.PI.members if m.replaces not in chosen.eager | chosen.lazy})
 
     def within(self, names: frozenset[str]) -> ToolRegistry:
-        """This registry holding only the tools named in ``names``."""
         return replace(self, tools=tuple(tool for tool in self.tools if tool.name in names),
                        lazy=self.lazy & names)
 
     def with_public_aliases(self, profile: Mapping[str, str], *, strict: bool = False) -> ToolRegistry:
-        """This registry with the public name ``profile`` gives each canonical
-        tool: a call by it resolves to the tool, whose policy keys stay
-        canonical. A name another tool holds is left out, or raises when
-        ``strict``."""
+        """Calls by a public name resolve to the tool; policy keys stay canonical."""
         if not profile:
             return self
         names = self.by_name
@@ -277,19 +250,13 @@ class ToolRegistry:
 
 
 def _catalog_summary(rendered: str) -> str:
-    """Index the opening paragraph, not the first hard-wrapped line.
-
-    Descriptions wrap at 80 columns, so the first line alone often stops before
-    the sentence that names what the tool can do. Collapsing the whole first
-    paragraph keeps the capability in the catalog entry.
-    """
+    """Takes the whole first paragraph, since most descriptions hard-wrap it over several lines."""
     return " ".join(rendered.lstrip().partition("\n\n")[0].split())[:240]
 
 
 class _SurfaceReach:
-    """A surface's say on the MCP tools, in `policy.McpReach`'s shape: the
-    agent's chain, and over it the operator's `/tools session` change (a
-    name the operator made lazy is loadable, one he banned is not)."""
+    """Answers McpReach's questions with the operator's /tools session change over the agent's
+    chain."""
 
     def __init__(self, surface: TurnToolSurface) -> None:
         self._surface = surface
@@ -309,7 +276,6 @@ class _SurfaceReach:
                        for name in (*surface.operator_lazy, *surface.operator_add)))
 
     def mode(self, name: str, server: str, default: str) -> str:
-        """`policy.McpReach.mode`, with the operator's change over it."""
         surface = self._surface
         if name in surface.operator_remove:
             return "ban"
@@ -321,29 +287,22 @@ class _SurfaceReach:
         return default if chain is None else chain.mode(name, server, default)
 
     def eager_server(self, server: str, default: str) -> bool:
-        """`policy.McpReach.eager_server`, with the operator's change over it."""
         surface = self._surface
         chain = surface.allowed.mcp
         return (any(name.startswith(policy.server_heads(server)) for name in surface.operator_add)
                 or (default == "eager" if chain is None else chain.eager_server(server, default)))
 
 
-# What a discovery's `kind` may be; "" is every kind.
 _KINDS = ("", "native", "skill", "mcp")
 
 
 class TurnToolSurface:
-    """A selected registry split into deterministic eager and loaded subsets."""
-
     def __init__(
         self, allowed: ToolRegistry, cwd: Path, mcp_host: object | None = None,
         disabled_skills: Iterable[str] = (),
         *, skill_catalog: SkillCatalog | None = None, pool: Callable[[str], Tool | None] | None = None,
     ) -> None:
         self.allowed = allowed
-        # The operator's `/tools session` change: names added from anywhere js
-        # has a tool (`pool`), names made lazy (off the surface, in the
-        # catalog), and names taken off this surface and its catalog.
         self._pool = pool
         self._pool_tools: dict[str, Tool | None] = {}
         self.operator_add: tuple[str, ...] = ()
@@ -375,14 +334,11 @@ class TurnToolSurface:
         self._skills = {
             f"skill:{skill.name}": skill for skill in self._skill_catalog.model_skills
         }
-        # The skill tool carries the catalog of the skills the model may load,
-        # and is left out when there are none.
         surface_tools = tuple(
             tool for tool in (
                 skill.with_catalog(tool, self._skill_catalog.model_skills) if tool.name == "skill" else tool
                 for tool in allowed.tools)
             if tool is not None)
-        # The catalog's native entries are exactly the chain's lazy set.
         self._lazy: dict[str, Tool] = {
             f"native:{tool.name}": tool for tool in surface_tools if tool.name in allowed.lazy
         }
@@ -390,7 +346,6 @@ class TurnToolSurface:
         self._loaded: set[str] = set()
         self._mcp_loaded: set[str] = set()
         self._loaded_ids: set[str] = set()
-        # Skills a path-scoped offer already named this session.
         self._offered_skills: set[str] = set()
         # `skill` is read-only, so two of its calls can activate tools at once.
         self._activation_lock = threading.Lock()
@@ -405,10 +360,7 @@ class TurnToolSurface:
 
     @property
     def mcp_host(self) -> Any:
-        """The MCP host as the model has it: None when the agent's list bans
-        every server (or is empty) and the operator's change makes no tool of
-        one loadable. The `mcp_*` controls work only on a server it has, so
-        they alone do not keep it."""
+        """None when the chain reaches no server; a listed `mcp_*` control does not keep it."""
         host = self.host
         if host is None or self.allowed.mcp is None:
             return host
@@ -445,8 +397,6 @@ class TurnToolSurface:
         return tuple(kept)
 
     def tool_for(self, name: str) -> Tool | None:
-        """The tool ``name`` names whether or not it is on this surface: one
-        of this agent's, a loadable MCP tool, or any tool in the pool."""
         for tool in self._eager:
             if tool.name == name:
                 return tool
@@ -463,17 +413,13 @@ class TurnToolSurface:
         return self._pool_tools.get(name)
 
     def set_operator(self, add: Iterable[str] = (), remove: Iterable[str] = (), lazy: Iterable[str] = ()) -> None:
-        """Set the operator's change over this agent's surface: ``add`` joins
-        it, ``lazy`` leaves it for the catalog, loadable through
-        tool_discovery, and ``remove`` leaves it and its catalog. Journaled
-        with `snapshot`."""
+        """Lazy names stay loadable through tool_discovery; remove drops them from the catalog
+        too."""
         self.operator_add = tuple(dict.fromkeys(add))
         self.operator_lazy = frozenset(lazy) - set(self.operator_add)
         self.operator_remove = frozenset(remove) - set(self.operator_add) - self.operator_lazy
 
     def _lazy_tools(self) -> dict[str, Tool]:
-        """The native tools the catalog offers, by id: the chain's lazy set
-        and the operator's lazy names, an MCP tool aside (the host offers it)."""
         if not self.operator_lazy:
             return self._lazy
         lazy = dict(self._lazy)
@@ -486,8 +432,6 @@ class TurnToolSurface:
         return lazy
 
     def unload(self, name: str) -> bool:
-        """Take ``name`` off the loaded set, so it is in the catalog again
-        rather than on the surface; whether it was loaded."""
         loaded = name in self._loaded or name in self._mcp_loaded
         self._loaded.discard(name)
         self._mcp_loaded.discard(name)
@@ -499,7 +443,6 @@ class TurnToolSurface:
         return kind in {"native", "mcp"} and name in self.operator_remove
 
     def dispatch_registry(self) -> ToolRegistry:
-        """Freeze the tools available for one model response's dispatch batch."""
         tools = self.tools
         callable_names = {tool.name for tool in tools}
         unavailable = self._unavailable_errors(callable_names)
@@ -540,12 +483,8 @@ class TurnToolSurface:
         return _registry_from_tools(self.tools).openai_specs()
 
     def request_specs(self) -> list[dict]:
-        """The tool specs one model call sends, the same bytes on every call
-        of the chat. The first call publishes the surface as it stands; a
-        tool loaded, added or changed after it is callable without joining
-        the list, and `definitions_note` tells the model of it. A surface
-        without tool_discovery has no other way to reach a tool, so there a
-        change of tools publishes the list again."""
+        """Sends the first call's list again byte for byte, which the prompt cache needs. Without
+        tool_discovery in it, changed names publish a new one."""
         tools = self.tools
         names = tuple(tool.name for tool in tools)
         if self._published is None or (
@@ -558,22 +497,18 @@ class TurnToolSurface:
 
     @property
     def published(self) -> tuple[str, ...] | None:
-        """The names of the chat's published tool list; None before its
-        first model call."""
         return self._published
 
     def adopt_published(self, specs: list[dict]) -> None:
-        """Send ``specs``, the tool list an earlier turn or launch of this
-        chat sent, from now on: a description, skill or MCP server that
-        changed since reaches the model as a definition (`definitions_note`),
-        not as a new list."""
+        """Keep sending specs, the list an earlier launch sent; later changes come as
+        definitions."""
         self._published = tuple(spec["function"]["name"] for spec in specs)
         self._published_specs = specs
 
     def _definitions(self, specs: list[dict]) -> dict[str, dict]:
-        """The definition each of ``specs`` gives the model, by the name the
-        model calls the tool by."""
-        from .. import tool_calls  # tool_calls reads this registry
+        """Keys are the public names the model calls tools by."""
+        # Local for Python before 3.15: tool_calls imports this module, and imports are eager there.
+        from .. import tool_calls
 
         functions = (spec["function"] for spec in tool_calls.aliased_tool_specs(specs, self.public_aliases))
         return {function["name"]: {"name": function["name"], "description": function.get("description", ""),
@@ -581,9 +516,6 @@ class TurnToolSurface:
                 for function in functions}
 
     def _current_specs(self, callable_now: dict[str, Tool]) -> list[dict]:
-        """Each tool's spec as the model should have it now: a published
-        tool's rendered among the published list (a name js no longer has a
-        tool for is left out), every other callable tool's among all of them."""
         published = self._published or ()
         listed = tuple(tool for name in published
                        if (tool := callable_now.get(name) or self.tool_for(name)) is not None)
@@ -594,13 +526,7 @@ class TurnToolSurface:
         return specs
 
     def definitions_note(self, messages: Iterable[dict]) -> str:
-        """A js-reminder carrying the definition of each tool the model can
-        call whose definition it does not have as it is now: one callable
-        but not in the published list (loaded, added by the operator, an MCP
-        tool that arrived), or one whose definition changed since it was
-        sent. "" when the model has every one, and before the chat's first
-        model call. What the model has is read from ``messages``, so a
-        compaction that summarized a definition away gets it sent again."""
+        """What the model has is read from messages, so a compacted definition is sent again."""
         if self._published is None:
             return ""
         told = discovery.told_definitions(messages)
@@ -619,8 +545,6 @@ class TurnToolSurface:
                                DEFINITIONS="\n".join(discovery.definition_block(item) for item in new))
 
     def _unavailable_errors(self, callable_names: set[str]) -> dict[str, str]:
-        """The ERROR line a call to each tool the model knows of but cannot
-        call now gets."""
         errors = dict(self.allowed.unavailable_errors)
         for name in self._published or ():
             if name not in callable_names and name not in errors:
@@ -678,8 +602,6 @@ class TurnToolSurface:
         self.restore_known(state)
 
     def restore_known(self, state: dict) -> None:
-        """`restore` without discovering MCP servers again: an MCP tool the
-        host does not know yet stays unloaded."""
         operator = state.get("operator")
         if isinstance(operator, dict):
             self.set_operator(*(
@@ -707,7 +629,6 @@ class TurnToolSurface:
                     self._loaded_ids.add(item_id)
 
     def activate_tools(self, names: Iterable[str]) -> ToolActivationResult:
-        """Activate declared native tools without widening selected policy."""
         activated: list[str] = []
         denied: list[str] = []
         missing: list[str] = []
@@ -731,11 +652,8 @@ class TurnToolSurface:
         return ToolActivationResult(activated=tuple(activated), denied=tuple(denied), missing=tuple(missing))
 
     def offer_path_skills(self, path: str | Path, cwd: Path) -> str:
-        """A js-reminder offering each unoffered skill whose ``paths`` match ``path``.
-
-        Each skill is offered at most once per session; a skill already loaded
-        is marked offered without a reminder. Returns "" when nothing is new.
-        """
+        """Each skill is offered at most once per session; already-loaded ones are marked, not
+        offered."""
         offers = []
         with self._activation_lock:
             unoffered = [(item_id, skill) for item_id, skill in self._skills.items()
@@ -758,8 +676,6 @@ class TurnToolSurface:
         return f"<js-reminder>{' '.join(lines)}</js-reminder>" if lines else ""
 
     def note_skill_loaded(self, name: str) -> None:
-        """Record that ``name``'s instructions are in the conversation, so no
-        path-scoped offer names it later this session."""
         with self._activation_lock:
             if name in self._offered_skills:
                 return
@@ -767,11 +683,10 @@ class TurnToolSurface:
             self._state_changed()
 
     def catalog(self, kind: str = "") -> tuple[CatalogEntry, ...]:
-        """What tool_discovery offers, by id; only that of ``kind`` when it is given."""
         present = frozenset(self.allowed.by_name)
 
         def native_entry(item_id: str, tool: Tool) -> CatalogEntry:
-            # Discovery ranks a tool on its full description and schema text.
+            # Discovery ranks a tool on its full rendered description and schema text.
             rendered = _rendered_description(tool.description, present, tool.name)
             return CatalogEntry(item_id, self.public_name(tool.name), _catalog_summary(rendered), "native", tool.source,
                                 search_text=rendered, schema=tool.openai_spec()["function"]["parameters"])
@@ -806,7 +721,6 @@ class TurnToolSurface:
                 await self._connect_for_load(load_id)
             elif not load and (everything or folded_kind == "mcp"
                                or (not folded_kind and host.is_server_source(source, self._reach))):
-                # The host applies source aliases and MCP query scoping.
                 entries: Iterable[CatalogEntry] = self._alias_mcp_catalog(await host.discover(
                     query=query, aliases=self.public_aliases,
                     source="" if folded_source == "mcp" else source, reach=self._reach,
@@ -817,15 +731,11 @@ class TurnToolSurface:
         return self.discover(query=query, kind=kind, source=source, load=load, offset=offset)
 
     async def connect_eager(self, *, say: bool = True) -> tuple[tuple[str, str], ...]:
-        """Connect the MCP servers whose tools are eager for this surface,
-        so they are on it from the first model call; the ones that are
-        down, with their errors, as `MCPHost.connect_eager` says them."""
+        """Eager MCP servers connect here, so their tools are present from the first model call."""
         host = self.mcp_host
         return await host.connect_eager(self._reach, say=say) if host is not None else ()
 
     def mcp_loadable(self) -> list[str]:
-        """The MCP tools the host knows that the model can load through
-        tool_discovery and that are not on the surface, by canonical name."""
         host = self.mcp_host
         if host is None:
             return []
@@ -835,15 +745,11 @@ class TurnToolSurface:
                 and host.load(f"mcp:{name}", self._reach) is not None]
 
     def mcp_server_loads(self) -> tuple[tuple[str, str, str], ...]:
-        """`MCPHost.server_loads` for this surface: each MCP server the
-        model has, eager or lazy, and its last error."""
         host = self.mcp_host
         return host.server_loads(self._reach) if host is not None else ()
 
     async def _connect_for_load(self, item_id: str) -> None:
-        """Connect the server an MCP tool's id names, when no discovery has
-        yet: a server is connected only by one, so a model that loads
-        `mcp:ptyd__term_start` first would find no such entry."""
+        """Connects the named server, for a load that comes before any discovery."""
         host = self.mcp_host
         if host is None or host.load(item_id, self._reach) is not None:
             return
@@ -914,11 +820,7 @@ def _registry_from_tools(
 
 
 def _agent_directories(prompts_root: Path | Sequence[Path]) -> dict[str, Path]:
-    """Each agent id of the roots, ordered least- to most-specific, and the
-    directory that defines it: a later root shadows an earlier one.
-
-    ``from_env`` passes stock ``defaults/etc/agents/``, then ``~/.js/etc/agents/``,
-    then project ``.js/etc/agents/``."""
+    """A later root shadows an earlier one with the same agent id."""
     def unreadable(exc: OSError) -> None:
         output.notice(msgs.AGENT_DIR_UNREADABLE, path=exc.filename, error=exc.strerror)
 
@@ -928,11 +830,9 @@ def _agent_directories(prompts_root: Path | Sequence[Path]) -> dict[str, Path]:
 
 
 def described_agents(by_id: dict[str, Path]) -> tuple[tuple[str, str], ...]:
-    """(name, description) of each agent the task tool reaches, the agents
-    under `subagents/` (`subagents.NAMESPACE`), by their name within it,
-    sorted; "" for one its agent.yaml does not describe
-    (`agent_catalog.about`)."""
-    from .. import agent_catalog  # agent_catalog reads this registry
+    """Name and description of each subagent, the description empty when agent.yaml has none."""
+    # Local for Python before 3.15: agent_catalog imports this module, and imports are eager there.
+    from .. import agent_catalog
 
     prefix = subagents.NAMESPACE + paths.AGENT_SEP
     return tuple(sorted((agent_id.removeprefix(prefix), agent_catalog.about(directory)[0])
@@ -941,14 +841,11 @@ def described_agents(by_id: dict[str, Path]) -> tuple[tuple[str, str], ...]:
 
 @lru_cache(maxsize=1024)
 def _rendered_description(description: str, present: frozenset[str], tool: str) -> str:
-    """A tool's description as `render_tool_name_sections` resolves it among
-    ``present``: the same for every model call on the same surface."""
     return render_tool_name_sections(description, present, tool=tool)
 
 
 @cache
 def _cached_registry(prompt_roots: tuple[Path, ...], flags: tuple[str, ...]) -> tuple[ToolRegistry, dict]:
-    """The registry, and the description files it was built from as they were."""
     return build_default_registry(prompt_roots or None, flags=flags), descriptions.stamps()
 
 
@@ -958,8 +855,6 @@ def _edited_registry(prompt_roots: tuple[Path, ...], flags: tuple[str, ...], _st
 
 
 def reload_descriptions() -> None:
-    """Read every tool description file again: the registries built from
-    now on carry what the files say now (`/tools edit`)."""
     descriptions.reset_cache()
     _cached_registry.cache_clear()
     _edited_registry.cache_clear()
@@ -969,22 +864,12 @@ def registry_for_roots(
     prompt_roots: Sequence[Path] | None,
     flags: tuple[str, ...] = ("model_override",),
 ) -> ToolRegistry:
-    """Registry for one config's prompt roots, built once per distinct root set.
-
-    Every caller must go through here rather than through a module-level singleton:
-    the task tool lists the `subagents/` agents of every root, and the home's and a
-    project's agents reach the registry only through cfg.prompt_roots.
-
-    Building is not free — it walks every root and reads every description file — so
-    results are cached on the exact inputs that determine them.
-    """
+    """Cached per roots and flags; None means stock agents only, and description edits need
+    `reload_descriptions`."""
     return _cached_registry(tuple(prompt_roots or ()), tuple(flags))[0]
 
 
 def registry_for_workers(prompt_roots: Sequence[Path] | None, flags: tuple[str, ...]) -> ToolRegistry:
-    """The registry the subagents of a task call select from, its parameters
-    described as the files say now: `registry_for_roots`'s, unless one of the
-    files it was built from was edited since or the directory is another."""
     roots = tuple(prompt_roots or ())
     registry, built_from = _cached_registry(roots, tuple(flags))
     now = descriptions.stamps()
@@ -999,8 +884,6 @@ def build_default_registry(
     *,
     suites: Sequence[tuple[str, Sequence[Tool]]] | None = None,
 ) -> ToolRegistry:
-    """Assemble the supplied suites, using the stock surface by default; the
-    agent roots give the task tool its list (`described_agents`)."""
     if suites is None:
         suites = (
             *((suite.name, suite.tools()) for suite in tool_suites.COMPATIBILITY_SUITES),
@@ -1024,7 +907,6 @@ def build_default_registry(
 
 
 def task_tool(prompts_root: Path | Sequence[Path] | None, flags: tuple[str, ...]) -> Tool:
-    """The task tool, listing the agents the agent roots hold now."""
     by_id = _agent_directories(paths.stock_agents_dir() if prompts_root is None else prompts_root)
     return subagents.tools(flags, agents=described_agents(by_id))[0]
 

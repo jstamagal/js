@@ -390,9 +390,6 @@ def detect_visual_mime(path: Path, header: bytes) -> str | None:
 
 
 def image_marker(path: Path, mime: str, size: int, data: bytes) -> str:
-    """The marker the model client sends ``path``'s image ``data`` by. An
-    image over imagefit's limits is sent as its fitted copy, and the text
-    says what changed."""
     stub = f"VISUAL_FILE {path} mime={mime} size={size} bytes"
     fitted = imagefit.fit(data, mime)
     if fitted is None or not fitted.changed:

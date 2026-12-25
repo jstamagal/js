@@ -45,10 +45,6 @@ if TYPE_CHECKING:
     from .repl_state import ReplState
 
 
-# --------------------------------------------------------------------------
-# The prompt cache and the summary breaker
-# --------------------------------------------------------------------------
-
 # A response whose cache read falls by more than this fraction of the previous
 # comparable response's, and by at least CACHE_BREAK_MIN_TOKENS, is a cache
 # break. The token floor keeps small prompts from reporting noise.
@@ -57,20 +53,13 @@ CACHE_BREAK_MIN_TOKENS = 2000
 
 
 def cache_expired(cfg: Config, context: Any) -> bool:
-    """Whether the prompt cache of ``context``'s conversation has outlived
-    ``COMPACTION_CACHE_TTL``. No request yet counts as expired."""
     ttl = compaction_settings.get_nonnegative_int(cfg, "COMPACTION_CACHE_TTL")
     last = context.last_request_at
     return ttl == 0 or last is None or time.time() - last >= ttl
 
 
 def note_response(context: Any, *, model_key: str, cache_read: int | None, now: float) -> str | None:
-    """Record a finished main-conversation response on ``context``.
-
-    Returns the cache-break line when this response read noticeably less from
-    the cache than the previous comparable one: same model, no history rewrite
-    in between. Otherwise None. A response without usage (``cache_read`` None)
-    records only the request time."""
+    """Comparison resets after a history rewrite (history_rewritten) and when the model changes."""
     if cache_read is None:
         context.last_request_at = now
         return None
@@ -96,23 +85,16 @@ def history_rewritten(context: Any) -> None:
 
 
 def auto_paused(cfg: Config, context: Any) -> bool:
-    """Whether failed summaries have paused automatic compaction on ``context``."""
     return context.summary_failures >= compaction_settings.get_int(cfg, "COMPACTION_FAILURES_MAX")
 
 
 def record_auto_failure(cfg: Config, context: Any) -> msgs.Said | None:
-    """Count one failed automatic summary. Returns the pause notice on the
-    failure that reaches ``COMPACTION_FAILURES_MAX``, else None."""
     context.summary_failures += 1
     limit = compaction_settings.get_int(cfg, "COMPACTION_FAILURES_MAX")
     if context.summary_failures == limit:
         return msgs.AUTO_COMPACT_BREAKER.said(failures=limit)
     return None
 
-
-# --------------------------------------------------------------------------
-# Post-compaction rehydration
-# --------------------------------------------------------------------------
 
 # After a summary compaction the model knows it edited a file but not what is
 # in it, so its next move is to re-read everything it was just working on —
@@ -161,7 +143,6 @@ def _post_compact_rehydration(cfg: Config, context: Any, room: context_window.At
         return context_budget.estimate_text_tokens(text, chars_per_token=room.chars_per_token)
 
     def add(section: str) -> bool:
-        """Put ``section`` in the message when the room holds it."""
         nonlocal left
         cost = cost_of(section) + 1
         if cost > left:
@@ -202,18 +183,11 @@ def _post_compact_rehydration(cfg: Config, context: Any, room: context_window.At
     return history_record.js_message(snippets.render("compaction-rehydrate", FILES="\n\n".join(sections)))
 
 
-# --------------------------------------------------------------------------
-# compact_now — the deed
-# --------------------------------------------------------------------------
-
-
 def compacted(result: str) -> bool:
-    """Whether a compact_now result is a compaction rather than a skip."""
     return isinstance(result, msgs.Said) and result.message == msgs.COMPACTED
 
 
 def tail_start(messages: list[dict], tail_tokens: int, tokens: context_budget.TokenState) -> int:
-    """Index where a summary with no preserved prefix would keep the history from."""
     total = 0
     start = len(messages)
     for idx in range(len(messages) - 1, -1, -1):
@@ -224,8 +198,7 @@ def tail_start(messages: list[dict], tail_tokens: int, tokens: context_budget.To
         start = idx
         if total >= tail_tokens:
             break
-    # Back up so an assistant tool_calls message is never separated from the
-    # tool result messages that immediately answer it.
+    # Back up so a tool result stays with the tool_calls message that asked for it.
     while start > 0 and (
             messages[start].get("role") == "tool"
             or messages[start - 1].get("role") == "assistant" and messages[start - 1].get("tool_calls")):
@@ -235,8 +208,6 @@ def tail_start(messages: list[dict], tail_tokens: int, tokens: context_budget.To
 
 @dataclass(frozen=True)
 class _SummarySelection:
-    """What a summary of ``messages`` would keep, and why it would be
-    skipped (``skipped`` None when it would run)."""
     tail_tokens: int
     min_savings: int
     keep_from: int
@@ -363,11 +334,6 @@ async def _told(emit: Callable[..., Any], event: str, **payload: Any) -> None:
         await told
 
 
-# --------------------------------------------------------------------------
-# The REPL trigger: between-turn auto-compaction policy
-# --------------------------------------------------------------------------
-
-
 @dataclass
 class AutoCompactState:
     consecutive: int = 0
@@ -379,7 +345,7 @@ class AutoCompactState:
 class AutoCompactOutcome:
     compacted: bool = False
     result: str | None = None
-    notices: list[msgs.Said] = field(default_factory=list)  # for the screen
+    notices: list[msgs.Said] = field(default_factory=list)
 
 
 async def maybe_auto_compact_async(
@@ -416,13 +382,11 @@ async def maybe_auto_compact_async(
     if fullness < notify_at:
         ac.notified = False
         return out
-    # A history with nothing to summarize stays as it is, silently, until it has.
     if _summary_selection(cfg, messages, context_window.token_state(cfg, context), window=window).skipped is not None:
         ac.notified = False
         return out
     if fullness < trigger_at:
         if not ac.notified:
-            # The trigger as a share of the model's window, as the notice counts.
             start = trigger_at * effective_window / window if window > 0 else trigger_at
             out.notices.append(msgs.AUTO_COMPACT_ARMED.said(fullness=window_fullness, start=start))
             ac.notified = True
@@ -458,7 +422,5 @@ async def maybe_auto_compact_async(
 
 
 def compact_hooks(state: ReplState) -> dict:
-    """The ``emit`` keyword a compaction call takes: notices print, other
-    events go to the state's `on` handler table when it has one."""
     hook_table = state.events
     return {"emit": printing(None if hook_table is None else hook_table.emit_waiting)}

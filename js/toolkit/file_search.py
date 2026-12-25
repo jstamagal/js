@@ -1,6 +1,3 @@
-"""The search tool: fs_search over ripgrep, the child processes it runs,
-and stopping them when a turn is cancelled."""
-
 from __future__ import annotations
 
 import os
@@ -20,15 +17,12 @@ from .sanitize import int_or_default
 
 
 def _glob_literal(text: str) -> str:
-    """``text`` as a ripgrep glob that matches only itself."""
     return re.sub(r"([\\\[\]*?{}])", r"\\\1", text)
 
 
 _RG_MISSING = 'ERROR: rg (ripgrep) not found in tools/bin or PATH; run `just install` to provision it.'
 _RG_TIMEOUT_S = 120
-# ripgrep's line for a path its walk could not open or read, e.g.
-# "rg: /a/b: IO error for operation on /a/b: Permission denied (os error 13)".
-# rg exits 2 after one of these but still prints every match it reached.
+# rg exits 2 after a path it cannot read, but still prints its other matches.
 _RG_WALK_ERROR = re.compile(r"^rg: (?P<path>.+?): (?:.*: )?(?P<reason>[^:]+?) \(os error \d+\)$")
 _RG_WALK_ERRORS_SHOWN = 5
 
@@ -39,7 +33,6 @@ _RG_TYPE_OF = {"javascript": "js", "golang": "go", "bash": "sh", "shell": "sh", 
 
 @lru_cache(maxsize=1)
 def _rg_types(rg: str) -> frozenset[str]:
-    """Names rg accepts for `--type` (`rust`, `py`, `js`, ...), from `rg --type-list`."""
     try:
         proc = subprocess.run(
             [rg, "--no-config", "--type-list"], capture_output=True, text=True, timeout=10
@@ -144,9 +137,7 @@ def _rg_walk_errors(stderr: str) -> list[str] | None:
     return [f"{match['path']}: {match['reason']}" for match in found]
 
 
-# Excludes every dot-prefixed basename, and prunes dot-prefixed directories with
-# it, restoring ripgrep's default hidden behaviour after a whitelist glob has
-# overridden it.
+# Hides dot-prefixed names again after a whitelist glob has overridden ripgrep's hidden filter.
 _HIDDEN_GUARD_GLOB = "!.*"
 
 
@@ -156,12 +147,7 @@ _HIDDEN_NAME = re.compile(r"(?:^|[/{,])\.(?!\.?(?:[/,}]|$))")
 
 
 def _glob_asks_for_hidden(pattern: str | None) -> bool:
-    """True when a caller's glob names a dot-prefixed path component itself.
-
-    `.env`, `**/.github/*` and `.git/**` are explicit requests for hidden paths.
-    A negated glob (``!.env``) filters results; it never broadens the search to
-    hidden paths, so it is not an explicit request.
-    """
+    """A leading ! negates a glob: it filters and does not ask for hidden paths."""
     text = str(pattern or "").strip()
     return not text.startswith("!") and _HIDDEN_NAME.search(text) is not None
 
@@ -347,8 +333,6 @@ def fs_search(
 
 
 def _hidden_globs(base: Path, context: ToolContext) -> tuple[str, ...]:
-    """ripgrep globs, relative to working directory ``base``, that
-    leave out every `JAIL_HIDE` path inside it."""
     out: list[str] = []
     for hidden in jail.hidden_under(base, context):
         rel = _glob_literal(hidden.relative_to(jail.real_path(base)).as_posix())

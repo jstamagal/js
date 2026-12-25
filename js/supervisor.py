@@ -1,12 +1,4 @@
-"""The supervisor: one registry of running jobs on one event loop.
-
-A `Job` wraps an `asyncio.Task` — a main turn or a subagent turn — with an id,
-a kind, and a label. The REPL owns the loop; `spawn` schedules a coroutine as a
-tracked task, and `cancel` / `cancel_kind` stop jobs by id or category. This is the thing that makes "fire 10 subagents while a turn
-runs and still type" real: every agent is an addressable job in one place.
-
-Leaf module — no imports from cli/runtime.
-"""
+"""Leaf module: imports nothing from cli or runtime."""
 
 from __future__ import annotations
 
@@ -19,9 +11,6 @@ from typing import Any
 
 @dataclass
 class Job:
-    """One tracked coroutine. `task` is the live `asyncio.Task`; `kind` is
-    "turn", "subagent", or "benchmark"."""
-
     id: int
     kind: str
     label: str
@@ -38,15 +27,13 @@ class Supervisor:
         self._ids = itertools.count(1)
 
     def spawn(self, coro: Coroutine[Any, Any, Any], *, kind: str, label: str = "") -> Job:
-        """Schedule `coro` as a tracked task on the loop. Must be called from the
-        loop thread. The job deregisters itself when the task finishes."""
+        """Call only on the loop thread; asyncio task creation is not thread-safe."""
         job = Job(id=next(self._ids), kind=kind, label=label, task=self.loop.create_task(coro))
         self._jobs[job.id] = job
         job.task.add_done_callback(lambda _t, _id=job.id: self._jobs.pop(_id, None))
         return job
 
     def cancel(self, job_id: int) -> bool:
-        """Cancel one job by id. Returns True if a live job was cancelled."""
         job = self._jobs.get(job_id)
         if job is None or job.task.done() or job.task.cancelling():
             return False
@@ -54,11 +41,9 @@ class Supervisor:
         return True
 
     def cancel_kind(self, kind: str) -> int:
-        """Cancel every live job of `kind`. Returns the count cancelled."""
         return sum(self.cancel(job.id) for job in self.jobs(kind))
 
     def jobs(self, kind: str | None = None) -> list[Job]:
-        """Snapshot of live jobs, optionally filtered by kind, id-ordered."""
         return [j for j in sorted(self._jobs.values(), key=lambda j: j.id)
                 if (kind is None or j.kind == kind) and not j.task.done()]
 
@@ -68,7 +53,6 @@ class Supervisor:
             await asyncio.wait(tasks)
 
     def turn_active(self) -> bool:
-        """True if a main turn is currently running (used to queue new input)."""
         return bool(self.jobs("turn"))
 
 
@@ -76,8 +60,7 @@ _current: Supervisor | None = None
 
 
 def get_current() -> Supervisor | None:
-    """The active supervisor, or None outside the REPL (one-shot
-    `-p`, bench, tests)."""
+    """The running REPL's supervisor; None when no REPL runs, as with `-p`."""
     return _current
 
 

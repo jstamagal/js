@@ -1,5 +1,3 @@
-"""The jsrc `on` handlers a run outside the REPL keeps: those whose command stands alone, run with no REPL state, what they print sent to stderr."""
-
 from __future__ import annotations
 
 import contextlib
@@ -35,11 +33,8 @@ def _admit_standalone(hook: events.EventHook) -> str | None:
 
 
 def table(cfg: Config, paths: list[Path], *, reported: set | None = None) -> events.EventHooks:
-    """The `on` handlers the jsrc files ``paths`` register for a run outside
-    the REPL: those whose command stands alone (`Command.stands_alone`). An
-    `on` line that registers no handler, one whose command needs the REPL
-    among them, is reported on stderr: once per line when the runs that build
-    a table each share ``reported``."""
+    """Lines whose command needs the REPL are reported on stderr, once each across runs sharing
+    `reported`."""
     hooks = events.EventHooks(_standalone_dispatcher(cfg), admit=_admit_standalone)
     for path, lineno, line in setting_layers.jsrc_commands(paths):
         parsed = jsrc_line.split_command(line)

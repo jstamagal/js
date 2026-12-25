@@ -30,7 +30,6 @@ SCRUB_HEADER = "X-JS-Scrub"
 
 
 def read(raw: Any) -> str:
-    """A stored PARANOID_MODE value as one of `MODES`; anything else is off."""
     value = str(raw or "").strip().lower()
     return value if value in MODES else "off"
 
@@ -46,14 +45,10 @@ def mode(settings: dict | None = None) -> str:
 
 
 def masks(level: str) -> bool:
-    """True when ``level`` hides keys from view."""
     return level != "off"
 
 
 def filters_environment(source: object) -> bool:
-    """True when the PARANOID_MODE ``source`` holds (a ToolContext, or the
-    record of a process started from one) keeps a tool's process to the
-    names `SHELL_ENV_KEEP` lists."""
     return masks(read(getattr(source, "paranoid_mode", None)))
 
 
@@ -65,10 +60,8 @@ _JAILED: dict[str, str] = {}
 
 
 def give_jailed(values: dict[str, str]) -> None:
-    """Keep ``values``, the `.env` of a `js -C DIR` run's DIR, for the
-    processes its tools start. The jail lets those tools write that file, so
-    it never fills js's own environment: no setting, and nothing a program js
-    starts on the host reads, comes from it."""
+    """The jail lets tools write DIR's .env, so it is held for tool processes and never added to
+    js's own os.environ."""
     _JAILED.update(values)
 
 
@@ -96,5 +89,4 @@ def operator_environment() -> dict[str, str]:
 
 
 def wire_headers() -> dict[str, str]:
-    """The headers js adds to every model request."""
     return {SCRUB_HEADER: "on"}

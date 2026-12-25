@@ -104,8 +104,6 @@ def run_list_models(words: str, as_json: bool, config: Callable[[], Config]) -> 
 
 
 def _models_cached_or_live(provider_id: str, cfg: Config | None) -> list[str]:
-    """Models for one provider, cache first (offline-friendly, fast), live on
-    miss; a saved login's live list is cached."""
     cached = logins.load_model_cache().get(provider_id)
     if cached is not None:
         return cached
@@ -145,7 +143,7 @@ def _line_matches(words: list[str], line: str) -> bool:
 
 
 class PriceFilterError(ValueError):
-    """A search word that starts like a price filter (`<`, `>`) but is not one."""
+    pass
 
 
 _PRICE_FILTER = r"(<=|>=|<|>)\$?(\d+(?:\.\d*)?|\.\d+)"
@@ -154,9 +152,6 @@ PriceFilter = Callable[[float], bool]
 
 
 def _split_price_filters(words: list[str]) -> tuple[list[str], list[PriceFilter]]:
-    """The search words that match text, and the price filters among them:
-    `<1.00`, `<=0.5`, `>5`, `>=5` (a `$` before the number is allowed). A
-    word starting with `<` or `>` that is not one is refused."""
     text: list[str] = []
     filters: list[PriceFilter] = []
     for word in words:
@@ -172,9 +167,7 @@ def _split_price_filters(words: list[str]) -> tuple[list[str], list[PriceFilter]
 
 
 def blended_price(provider_id: str | None, model_id: str) -> float | None:
-    """The model's blended price in dollars per million tokens, (3 x input +
-    output) / 4, at its lowest-context tier (`model_metadata.model_prices`,
-    priced by the model, not the route); None when it is unpriced."""
+    """Dollars per million tokens, 3:1 input to output, lowest-context tier; None if unpriced."""
     try:
         tiers = model_metadata.model_prices(model_id, provider_id)
     except Exception:  # noqa: BLE001 - a catalog failure leaves the model unpriced
@@ -188,8 +181,6 @@ _KEY_MISSING = (msgs.PROVIDER_NEEDS_KEY, msgs.PROVIDER_NO_AUTH_METHOD)
 
 
 def _not_searched(provider_id: str, error: Exception) -> str:
-    """Why `provider_id` was left out of a search: it needs a key, or its
-    list could not be fetched."""
     said = error.args[0] if error.args else None
     key_missing = isinstance(said, msgs.Said) and said.message in _KEY_MISSING
     return (msgs.MODEL_SEARCH_NEEDS_KEY if key_missing else msgs.MODEL_SEARCH_UNREACHABLE).text(provider=provider_id)
@@ -224,8 +215,6 @@ def search_models(term: str, cfg: Config | None) -> tuple[list[str], list[str]]:
 
 
 def _no_match(term: str, found: list[str], skipped: list[str]) -> int:
-    """0 when a search found something; else one line on stderr saying
-    nothing matched `term`, naming the providers not searched, and 1."""
     if found:
         return 0
     if skipped:

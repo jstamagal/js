@@ -1,7 +1,3 @@
-"""A `-p` run: one prompt, or the agent's startup exchanges, run to an
-answer with no REPL, printed on stdout or written as JSON events
-(`js.headless`), and the Continue line that resumes its session."""
-
 from __future__ import annotations
 
 import asyncio
@@ -64,9 +60,6 @@ from .toolkit import ToolContext, task_jobs
 
 @dataclass(frozen=True)
 class PromptClient:
-    """A protocol client supplies literal prompt text, session tools, approval
-    and what its user says while the turn runs."""
-
     mcp_servers: dict
     approve: events.Approve | None
     # Awaited at each tool boundary, and while the run waits for its subagents,
@@ -86,9 +79,7 @@ prompt_client: ContextVar[PromptClient | None] = ContextVar("prompt_client", def
 
 @dataclass(frozen=True)
 class PromptInputs:
-    """What one `-p` run is asked to do: the keywords of `run`. A
-    ``prompt`` of None runs the agent's startup exchanges as the whole run:
-    the last one is the turn whose answer is printed."""
+    """None runs only the agent's startup exchanges; the last one's answer is printed."""
 
     # Text as given, @ words and all: ``files`` attaches.
     prompt: str | None
@@ -98,7 +89,6 @@ class PromptInputs:
     agent: str | None = None
     session: str | None = None
     save: bool = True
-    # The words the Continue line starts with in place of `js`.
     resume_prefix: str | None = None
     reasoning: str | None = None
     show_continue: bool = True
@@ -118,16 +108,14 @@ class PromptInputs:
     client: PromptClient | None = field(default_factory=prompt_client.get)
 
 
-# What opening a run says in the REPL's banner alone.
 _REPL_NOTICES = frozenset({msgs.RESUMED_MODEL, msgs.RESUMED, msgs.EMPTY_SESSION, msgs.PROMPT_CHANGED,
                            msgs.SUBAGENTS_INTERRUPTED_HINT})
 
 
 @session_catalog.session_scope
 def run(prompt: str | None, **kwargs) -> int:
-    """One `-p` run (`_prompt_run`). Once its session is open, the Continue
-    line prints on every exit: an answer, no answer, an error, ^C; once its
-    turns start, session_end fires before it."""
+    """Saved runs without --quiet print the Continue line on exit, after session_end, on errors
+    too."""
     inputs = PromptInputs(prompt, **kwargs)
     # Outermost, so that a signal finds it while a session_end handler runs too.
     with console.stopped_like_ctrl_c(), output.unbroken_stdio(), contextlib.ExitStack() as at_exit:
@@ -139,8 +127,6 @@ def run(prompt: str | None, **kwargs) -> int:
 
 
 def _prompt_run(inputs: PromptInputs, at_exit: contextlib.ExitStack) -> int:
-    """Open the run, then run its turns and print the answer. ``at_exit``
-    gets what the run says as it ends, the last to say first."""
     if inputs.prompt is not None and not inputs.prompt.strip() and not inputs.files:
         msgs.warn(msgs.PROMPT_EMPTY)
         return 2
@@ -201,9 +187,6 @@ class _Remarks:
 
 
 class _Run:
-    """An open `-p` run: its chat, its live state, and the arguments its
-    turns share."""
-
     def __init__(self, inputs: PromptInputs, opened: run_opening.OpenRun) -> None:
         cfg, settled = opened.config, opened.settled
         self.inputs, self.opened = inputs, opened
@@ -212,7 +195,6 @@ class _Run:
         self.chat = Conversation(cfg, settled.system, registry=settled.registry, context=inputs.tool_context,
                                  telemetry=self.telemetry, messages=opened.messages)
         context_window.install_context_window_overrides(cfg)
-        # What its `on` handlers and its auto-compaction read.
         self.state = ReplState(
             system=settled.system,
             messages=opened.messages,
@@ -221,12 +203,9 @@ class _Run:
             telemetry=self.telemetry,
         )
         self.telemetry.hooks = self.state.events
-        # --debug shows the conversation as the REPL draws it: each user line, typed or
-        # fired from the agent's files, ahead of the answer it got.
         self.echo_user = display_mod.echo_user if inputs.debug else None
         self.call_stats: list[dict] = []
         self.started_at = 0.0
-        # The prompt was a command, so no turn ran.
         self.was_command = False
         # LOOP or HALT when the agent's user files ended the run on that word.
         self.control: str | None = None
@@ -246,12 +225,10 @@ class _Run:
 
     @property
     def cfg(self) -> Config:
-        """What the chat runs on: a turn can move it to its role's next model."""
+        """A turn can change it: when its model fails, the role's next one takes over."""
         return self.chat.cfg
 
     def add_client_servers(self) -> None:
-        """The MCP servers a protocol client's session names, beside the
-        run's own. ValueError when one of them is malformed."""
         client = self.inputs.client
         if client is not None and client.mcp_servers and self.cfg.mcp is not None:
             servers = {**(self.cfg.settings.get("MCP_SERVERS") or {}), **client.mcp_servers}
@@ -259,8 +236,6 @@ class _Run:
                 self.cfg, mcp=mcp_config.resolve({**self.cfg.settings, "MCP_SERVERS": servers}))
 
     def say_continue(self) -> None:
-        """The Continue line. It repeats the run's effort and sampling, which
-        its flags may have set."""
         flags = ["-r", self.effort or "off"]
         for setting, value in login_defaults.sampling(self.cfg).as_dict_nonnull().items():
             flags += [command_line.flag(setting), json.dumps(list(value)) if isinstance(value, tuple) else str(value)]
@@ -273,11 +248,10 @@ class _Run:
             session_summary.print_run_lines(self.cfg.session_file, self.started_at)
 
     def _notice(self, message: msgs.Message, **fields: Any) -> None:
-        """A line on stderr an `on ^EVENT` handler may keep back."""
+        """Stderr line that an `on ^notice` handler can keep back."""
         console.emit_event(self.telemetry, "notice", message=message, fields=fields, stderr=True, flush=True)
 
     def emit_start(self) -> None:
-        """The `start` record of a --json run."""
         events, cfg = self.inputs.events, self.cfg
         if events is None:
             return
@@ -297,8 +271,6 @@ class _Run:
         inputs, cfg, telemetry, state, context = self.inputs, self.cfg, self.telemetry, self.state, self.chat.context
         self.started_at = time.time()
         if inputs.plain and inputs.debug and inputs.save and inputs.events is None and inputs.client is None:
-            # A plain -p --debug run's end on stderr: never without --debug, in a side mode,
-            # under --json or for a protocol client.
             at_exit.callback(self.say_summary)
         trace_sink = telemetry.trace_sink = debug_trace.open_trace(inputs.debug_file)
 
@@ -307,7 +279,6 @@ class _Run:
         seat = None if context.seat is not None else board.open_main(context, cfg)
         if inputs.debug:
             board.announce = _say_board
-        # The run hands back what its tasks return before it ends (`_background_turns`).
         delivered_before = context.delivers_task_results
         context.delivers_task_results = self.wakes
         # A one-shot holds its Herdr pane while it runs; it has no chat to reopen there.
@@ -344,7 +315,6 @@ class _Run:
             # left running goes on from turn to turn; it ends with the run.
             with owning_loop.owned_loop() as loop:
                 try:
-                    # Under --debug the trace and the streamed answer are live on the terminal.
                     with contextlib.nullcontext() if inputs.debug else self._captured(trace_sink):
                         loop.run(turns())
                 except (KeyboardInterrupt, asyncio.CancelledError):
@@ -383,11 +353,7 @@ class _Run:
 
     @contextlib.contextmanager
     def _captured(self, trace_sink):
-        """Plain and --debug-file: stdout carries only the final answer, which
-        `finish` prints. The --debug-file captures the streamed answer, the
-        rows of the tool calls and, via telemetry.trace_sink, the full request
-        trace. Those rows also show on stderr as the model runs, with what the
-        agent says before them (`_Remarks`)."""
+        """Stdout is redirected only while turns run; finish prints the answer after."""
         telemetry = self.telemetry
         telemetry.sink = output.Fanout(output.sink_of(telemetry), _Remarks(display_mod.markdown_enabled(self.cfg.settings)))
         telemetry.answer_stream = trace_sink if trace_sink is not None else io.StringIO()
@@ -399,9 +365,6 @@ class _Run:
             telemetry.answer_stream = None
 
     async def _exchanges_and_prompt(self) -> None:
-        """The agent's startup exchanges when the session has no messages, then
-        the prompt's turn. Exchanges that end on LOOP or HALT end the run: the
-        prompt is not sent."""
         inputs, cfg, chat = self.inputs, self.cfg, self.chat
         prompt_spec, prompt = self.opened.settled.prompt_spec, inputs.prompt
         if inputs.client is not None and inputs.client.expand is not None:
@@ -462,7 +425,6 @@ class _Run:
 
     async def _turn(self, message: dict, echoed: str) -> None:
         def started() -> None:
-            """The message is on disk and echoed before the model is called."""
             if self.inputs.save:
                 conversation.append_turn(self.cfg, message)
                 self.opened.told()
@@ -480,13 +442,9 @@ class _Run:
                                               context=self.chat.context)
 
     def _finished_tasks(self) -> dict | None:
-        """A background task that finished since the last tool boundary hands
-        the model its result there, as does what came on the board."""
         return board.handover(self._task_notes())
 
     async def _steered_or_finished(self) -> dict | None:
-        """What the client's user said joins the turn, with the results that
-        came in meanwhile."""
         said = await self.steered()
         if said is None:
             return self._finished_tasks()
@@ -499,19 +457,15 @@ class _Run:
         ) + board.notes(context.seat)
 
     async def _background_turns(self) -> None:
-        """With SUBAGENT_WAKE on, the run waits for each background task the
-        agent left running and gives it the result in a turn of its own, until
-        none is left; the last of those turns' answers is the run's. What comes
-        for it on the board meanwhile wakes it too, an observer's flag on a
-        worker among it (`js.observer`). With it off, the run only waits for its
-        observers, so their reports are saved."""
+        """With SUBAGENT_WAKE off, the run still waits for observers, so their reports are saved."""
         owner, seat = self.chat.context.task_owner, self.chat.context.seat
         if not self.wakes:
             await observer.wait(owner)
             return
         while (left := task_jobs.outstanding(owner)) or observer.pending(owner):
             if not task_jobs.unread(owner) and not board.wake_due(seat):
-                # In short steps: an observer and the board call nobody.
+                # Looks again after 0.5 s: a finished task wakes this, observers and the board do
+                # not.
                 await task_jobs.wait_any(left, 0.5)
             if self.steered is not None and (said := await self.steered()) is not None:
                 await self._turn(said, str(said["content"]))
@@ -528,11 +482,6 @@ class _Run:
             await self._turn(message, message["content"])
 
     def finish(self) -> int:
-        """The stats files and the JSON result, then the answer printed and the
-        saved session compacted when it is due. 1 when there is no answer or a
-        stats file was not written. A run its user files ended on a control word
-        needs no answer and exits with that word's code; for a protocol client
-        the word ends the turn, which exits 0."""
         inputs, cfg = self.inputs, self.cfg
         if self.was_command:
             return 0 if self._record_stats("") else 1
@@ -543,10 +492,7 @@ class _Run:
                 return 0
             msgs.warn(msgs.NO_ANSWER)
             return 1
-        # In debug, run_turn already streamed the answer live to stdout — a
-        # second print here is the double-print bug. Only print when the
-        # stream was suppressed (non-debug one-shot/pipe) or an `on ^stream`
-        # handler kept it back: the answer is what the run is for.
+        # Debug streams the answer live; print here only when it was suppressed or held back.
         if answer and inputs.events is None and (not inputs.debug or self.state.events.keeps_back("answer")):
             display_mod.blocking_stdio()
             display_mod.print_answer(answer, sys.stdout, markdown=display_mod.markdown_enabled(cfg.settings))
@@ -560,8 +506,6 @@ class _Run:
                 agent_messages.HALT: loop_controller.HALT_EXIT}.get(self.control, 0)
 
     def _record_stats(self, answer: str) -> bool:
-        """The --stats-json and --stats-csv files and the --json result of the
-        run's turn; False when a stats file was not written."""
         inputs, cfg, events = self.inputs, self.cfg, self.inputs.events
         if not (inputs.stats_json or inputs.stats_csv or events is not None):
             return True
@@ -592,6 +536,5 @@ async def _stop_subagents(owner: str, running: list[asyncio.Task]) -> None:
 
 
 def _say_board(root: Path) -> None:
-    """A `--debug` run's line, at its first subagent: how to follow the board."""
     display_mod.between_answers(lambda: msgs.say(
         msgs.BOARD_FOLLOW, room=root.name, log=settings_file.shown(board.log_file())))

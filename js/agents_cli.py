@@ -80,8 +80,6 @@ def _order(args: argparse.Namespace, p: argparse.ArgumentParser) -> tuple[str, d
             p.error(msgs.AGENTS_NEW_NAME_MISSING.text())
         keys = {key: value for key in _MANIFEST_FLAGS if (value := getattr(args, key)) is not None}
         if "tools" in keys:
-            # `-t "*:ban, shell fetch:lazy"`: the tool policy's one-line list,
-            # written to agent.yaml entry by entry as typed.
             try:
                 keys["tools"] = list(policy.parse_text(keys["tools"], "-t"))
             except policy.ToolPolicyError as exc:
@@ -197,7 +195,6 @@ def _show(name: str, *, as_json: bool) -> int:
 
 
 def _files(entry: agent_catalog.Entry) -> list[str]:
-    """What the agent's directory holds, a directory with a / after it."""
     if entry.directory.is_symlink() and paths.links_into_network_mount(entry.directory):
         return []
     try:
@@ -207,7 +204,6 @@ def _files(entry: agent_catalog.Entry) -> list[str]:
 
 
 def _print_findings(entry: agent_catalog.Entry) -> None:
-    """A problem is a `!` line; what could not be checked is a `?` line."""
     for problem in entry.problems:
         print(f"    ! {problem.detail}")
     for note in entry.notes:
@@ -221,9 +217,7 @@ def _kind_cell(entry: agent_catalog.Entry) -> str:
 
 
 def _print_catalog(entries: list[agent_catalog.Entry]) -> None:
-    """The catalog as a table: the top-level agents, then each namespace's
-    under a heading. A kind in parentheses comes from the agent's files, not
-    its agent.yaml. What is wrong with an agent stands under it."""
+    """A kind in parentheses comes from the agent's files, not its agent.yaml."""
     headings = tuple(msgs.CATALOG_HEADINGS.text().split())
     rows = [(entry.name, _kind_cell(entry), entry.layer,
              (msgs.CATALOG_HEALTHY if entry.healthy else msgs.CATALOG_UNHEALTHY).text(),
@@ -253,10 +247,7 @@ def _print_catalog(entries: list[agent_catalog.Entry]) -> None:
 
 
 def _agent_yaml(keys: dict, where: Path, *, kind: str | None, description: str | None) -> str:
-    """The new agent's agent.yaml: the scaffold as it is when ``keys`` is
-    empty, else the scaffold's mapping with ``keys`` set over it. Checked as
-    an agent.yaml is when an agent loads; ValueError naming ``where`` on a
-    bad key or value."""
+    """Keys are checked with the same rules an agent load applies."""
     text = init_cli.template("agent.yaml").safe_substitute(
         kind=kind or "", description=json.dumps(" ".join(description.split())) if description else "")
     if not keys:

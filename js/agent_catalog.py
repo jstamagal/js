@@ -56,8 +56,8 @@ class Problem:
 class Entry:
     name: str
     directory: Path
-    layer: str                       # stock, home or project
-    shadows: tuple[Path, ...] = ()   # the lower layers' directories of the same name
+    layer: str
+    shadows: tuple[Path, ...] = ()
     description: str = ""
     kind: str = ""                   # declared, else "benchmark" when it has benchmarks, else ""
     kind_declared: bool = False
@@ -69,7 +69,6 @@ class Entry:
 
     @property
     def namespace(self) -> str:
-        """The name's namespace: `benchmarks` for `benchmarks/web-art`, "" at the top."""
         return self.name.rpartition(paths.AGENT_SEP)[0]
 
     @property
@@ -94,10 +93,7 @@ _ABOUT: dict[tuple[Path, int], tuple[str, str]] = {}
 
 
 def about(directory: Path) -> tuple[str, str]:
-    """The description and kind ``directory``'s agent.yaml declares, ("", "")
-    when it declares none or does not load. A top-level symlink into a
-    network mount is not read. The one reader of the two keys outside an
-    agent's load."""
+    """A directory that itself links into a network mount gives empty values, unread."""
     manifest = directory / agent_files.AGENT_MANIFEST
     try:
         if directory.is_symlink() and paths.links_into_network_mount(directory):
@@ -124,8 +120,6 @@ def layer_of(root: Path) -> str:
 
 
 def _found(roots: Sequence[Path]) -> dict[str, list[tuple[Path, Path]]]:
-    """Each agent name with the (root, directory) of every layer that has it,
-    lowest first."""
     found: dict[str, list[tuple[Path, Path]]] = {}
     for root in roots:
         for name, directory in paths.walk_agent_dirs(root):
@@ -183,7 +177,6 @@ def _has_text(path: Path) -> bool:
 
 
 def _check_files(entry: Entry) -> bool:
-    """The directory's own problems; False when it cannot be read further."""
     directory = entry.directory
     if directory.is_symlink() and not directory.exists():
         entry.problems.append(Problem("link", msgs.CATALOG_LINK_MISSING.format(
@@ -215,9 +208,7 @@ def _check_files(entry: Entry) -> bool:
 
 
 def _check_load(entry: Entry, sources: tuple[Path, ...], models: _Models, tools, tools_config) -> None:
-    """What loading the agent as a run does: its prompt files and agent.yaml,
-    its benchmarks, its pinned model and its tool entries. ``sources`` are
-    the directories the run loads it from."""
+    """`sources` are the directories a run loads the agent from."""
     try:
         spec = persona.load_prompt_spec(sources, agent_id=entry.name)
         entry.benchmarks = len(persona.load_benchmarks(sources))
@@ -250,16 +241,11 @@ def _check_load(entry: Entry, sources: tuple[Path, ...], models: _Models, tools,
 
 def entries(roots: Sequence[Path] | None = None, *, names: Iterable[str] | None = None,
             provider: str | None = None, settings: dict | None = None) -> list[Entry]:
-    """The catalog of ``roots`` (default `paths.agent_roots()`), sorted by name.
-    ``names`` limits it to those agents; a name no layer has is an entry with
-    the load problem a run of it meets. ``provider`` is the provider the run
-    is configured with, for pinned models without a provider prefix, and
-    ``settings`` its settings, for an agent whose model is a role."""
+    """A name no layer has gets an entry with the load error a run would hit."""
     roots = tuple(paths.agent_roots() if roots is None else roots)
     found = _found(roots)
     wanted = sorted(found) if names is None else list(dict.fromkeys(names))
     catalog: dict[str, Entry] = {}
-    # What a run of a name no layer has loads: every directory searched.
     searched: dict[str, tuple[Path, ...]] = {}
     for name in wanted:
         layers = found.get(name)

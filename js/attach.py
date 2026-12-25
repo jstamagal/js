@@ -1,5 +1,3 @@
-"""Helpers for attaching local files to CLI/REPL user turns."""
-
 from __future__ import annotations
 
 import bisect
@@ -18,54 +16,33 @@ from .config import Config
 from .toolkit.fs import detect_visual_mime
 
 STDIN_ATTACHMENT_NAME = "<stdin>"
-# A name without a suffix, so image detection goes by the magic bytes alone and
-# a text file named `fake.png` is not sent as `image/png`.
+# No suffix, so image detection reads the magic bytes only, not a name like fake.png.
 _DETECT_NAME = Path("attachment")
 _TEXT_SNIFF_BYTES = 4096
 
 
 def _image_mime(header: bytes) -> str | None:
-    """The image mime type ``header`` starts with; None when it is no image."""
     mime = detect_visual_mime(_DETECT_NAME, header)
     return mime if mime and mime.startswith("image/") else None
 
 
 class AttachmentError(msgs.AskedWrong):
-    """Raised when a requested attachment cannot be prepared."""
+    pass
 
 
 @dataclass(frozen=True)
 class Text:
-    """Words that go in the message where they stand among its attachments
-    (a numbered `-pN`), whole."""
+    """Placed where it stands among the attachments, whole, even when it overfills the room."""
 
     text: str
 
 
 def with_note(message: dict, note: str) -> dict:
-    """``message`` with ``note`` appended to its text."""
     previous = message.get("content") or ""
     return {**message, "content": f"{previous}\n\n{note}" if previous else note}
 
 
 def split_repl_attachments(line: str) -> tuple[str, list[str]]:
-    """Extract the @path attachment tokens from a REPL line.
-
-    A token is the @ at the start of a word, then a path: quoted
-    (@"path with spaces.png", or the quote before the @) or up to the
-    next space (a backslash keeps a space in it). Any other quote in the line
-    is prose. Only the tokens' spans
-    are cut from the original text; everything else (quotes, repeated spaces,
-    punctuation) survives byte-for-byte.
-
-    A word that names no existing file (``@all``, a nick, a decorator like
-    ``@pytest.mark.parametrize(``, a mistyped path) stays in the text as it
-    was typed; the operator is told when it had a path's shape.
-
-    Each pasted image in the line (`js.pastes`) is an attachment too, after
-    the @path ones; its label, `[image #N]`, takes its place in the text so
-    the model can tell which image the words refer to.
-    """
     attachments: list[str] = []
 
     def attached(match: re.Match[str]) -> str:
@@ -90,7 +67,6 @@ def split_repl_attachments(line: str) -> tuple[str, list[str]]:
 
 
 def _images(line: str) -> list[str]:
-    """The pasted images in ``line``, in order, each once."""
     return list(dict.fromkeys(part for part in pastes.parts(line) if isinstance(part, pastes.Image)))
 
 
@@ -111,7 +87,6 @@ def typed_line(message: dict, typed: str) -> str:
 
 
 def _names_file(raw: str) -> bool:
-    """Whether ``raw`` after the @ names a file or directory that exists."""
     try:
         return _resolve_path(raw, Path.cwd()).exists()
     except (OSError, RuntimeError, ValueError):
@@ -119,13 +94,11 @@ def _names_file(raw: str) -> bool:
 
 
 _ESCAPED = re.compile(r"\\(.)")
-# What prose puts after a word: never the end of a name someone attaches.
+# Stripped from a bare name only when the name as typed names no file.
 _TRAILING = ",.;:!?)]}'\""
 
 
 def _path_shaped(raw: str) -> bool:
-    """Whether ``raw`` reads as a path someone meant to attach: path characters
-    only, with a directory or a file suffix."""
     return bool(re.fullmatch(r"[\w~./ +-]+", raw)) and ("/" in raw or bool(re.search(r"\.\w{1,5}$", raw)))
 
 
@@ -193,8 +166,6 @@ def build_user_message(
 
 @dataclass(frozen=True)
 class _Room:
-    """The tokens ``left`` for one attachment in the message's ``whole`` room."""
-
     whole: context_window.AttachmentRoom
     left: int
 
@@ -202,9 +173,7 @@ class _Room:
         return context_budget.estimate_text_tokens(text, chars_per_token=self.whole.chars_per_token)
 
     def most_bytes(self) -> int:
-        """More bytes than ``left`` tokens of text can hold: a token is counted
-        at least every ``chars_per_token`` characters, a character is at most
-        four bytes."""
+        """Bytes that ``left`` tokens can hold: a character is at most four UTF-8 bytes."""
         return int(self.left * self.whole.chars_per_token * 4) + 4
 
 
@@ -212,7 +181,6 @@ class _Room:
 class _PreparedAttachment:
     text: str
     file_part: dict | None = None
-    # Tokens the attachment takes from the message's room.
     tokens: int = 0
 
 
@@ -259,7 +227,6 @@ def _prepare_attachment(
             if mime := _image_mime(header):
                 data = header + fh.read()
                 return _prepare_image(str(path), mime, len(data), data, cfg, room)
-            # A binary file is only sniffed, never read whole.
             data = header + fh.read(_TEXT_SNIFF_BYTES - len(header))
             if reference_over is not None and opened.st_size > reference_over and _looks_text(data):
                 return _reference_attachment(path, opened.st_size, reference_over, room)
@@ -301,7 +268,7 @@ def _prepare_bytes(
         need = room.cost(whole)
         if need <= room.left and len(data) >= size:
             return _PreparedAttachment(whole, tokens=need)
-        # A file read only in part needs about its whole size.
+        # Estimated tokens for the whole file, shown in the cut warning.
         need = max(need, room.left + 1, int(size / room.whole.chars_per_token))
         kept = _longest_fitting(display_path, data, size, room)
         text = _format_text_attachment(display_path, kept.decode("utf-8", errors="replace"), size, len(kept))
@@ -316,11 +283,7 @@ def _prepare_bytes(
 
 
 def _longest_fitting(display_path: str, data: bytes, size: int, room: _Room) -> bytes:
-    """The longest head of ``data``, cut on a character boundary, whose
-    attachment text fits ``room``; empty when not even its header does. The
-    estimate never counts fewer tokens for more text, so a bisection finds it.
-    It counts a token at least every ``chars_per_token`` characters, and a
-    character is at most four bytes, which bounds the search."""
+    """Bisection works because the token estimate does not fall as the text grows."""
 
     def head(n: int) -> bytes:
         return data[:utf8_end(data[:n])]
@@ -342,7 +305,7 @@ def _prepare_image(display_path: str, mime: str, size: int, data: bytes, cfg: Co
     fitted = imagefit.fit(data, mime)
     if fitted is not None and fitted.changed:
         stub, data, mime = f"{stub} {fitted.note}", fitted.data, fitted.mime
-    # An image is never cut: it takes its tokens from the room and goes whole.
+    # Images may be scaled, not cut; their tokens count even when they exceed the room.
     return _PreparedAttachment(stub, media.store(data, mime),
                                tokens=room.cost(stub) + context_budget.media_tokens(mime, len(data)))
 
@@ -365,8 +328,6 @@ def _looks_text(data: bytes) -> bool:
 
 
 def _format_text_attachment(display_path: str, text: str, size: int, kept: int | None) -> str:
-    """The attachment's text: a header naming the file, then its text fenced.
-    ``kept`` is the bytes of a file that was cut; None when it goes whole."""
     header = f'Attached file: {display_path} ({size} bytes)'
     if kept is not None:
         header += f' [cut to its first {kept} bytes: the rest did not fit in the context window]'
@@ -374,7 +335,6 @@ def _format_text_attachment(display_path: str, text: str, size: int, kept: int |
 
 
 def fenced(text: str) -> str:
-    """``text`` as a code block, in a fence longer than any in it."""
     fence = "```"
     while fence in text:
         fence += "`"

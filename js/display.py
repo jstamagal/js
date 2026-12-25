@@ -1,12 +1,3 @@
-"""Model text on its way to a screen: the marks the conversation's two voices
-hang off, and the stream an answer is drawn through.
-
-`Display` owns one stream of answer text. On a terminal it renders Markdown:
-finished top-level blocks commit once and are never redrawn; only the last,
-still-open block is live. Anywhere else it writes the cleaned text as it
-arrives.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -34,9 +25,7 @@ from .text_layout import (
 )
 
 
-# The two voices of a conversation hang off their marks: column 0 holds only
-# the speaker's mark (MARK_USER, MARK_AGENT), then MARK_GAP spaces, and every
-# row of the text starts at that one column.
+# Text rows start after the mark and its gap; code rows stay at column 0.
 def _speaker(mark_entry: str, colour: str) -> tuple[str, int]:
     mark = fset.lookup(mark_entry) or ""
     spaces = fset.mark_gap()
@@ -44,24 +33,18 @@ def _speaker(mark_entry: str, colour: str) -> tuple[str, int]:
 
 
 def user_speaker() -> tuple[str, int]:
-    """The operator's mark with its gap, painted, and the text column."""
     return _speaker("MARK_USER", "COLOR_USER_MARK")
 
 
 def agent_speaker() -> tuple[str, int]:
-    """The agent's mark with its gap, painted, and the text column."""
     return _speaker("MARK_AGENT", "COLOR_AGENT_MARK")
 
 
 def prompt() -> str:
-    """The input prompt: the operator's mark."""
     return user_speaker()[0]
 
 
 def turn_rule() -> str:
-    """The line the REPL draws after a turn (TURN_RULE), in COLOR_TURN_RULE,
-    as wide as a block fits in the terminal now, with its blank rows above it
-    and a newline after; "" for no line."""
     rule = fset.turn_rule()
     if rule is None:
         return ""
@@ -70,11 +53,7 @@ def turn_rule() -> str:
 
 
 def hang(text: str, mark: str, indent: int, *, first: bool = True) -> str:
-    """``text`` with ``mark`` before its first row that shows a character
-    (when ``first``) and ``indent`` spaces before every other row that draws
-    anything, painted spaces included; empty rows stay empty. A code row
-    (`CODE_ROW`) stays at column 0, so it copies as written; a mark due on
-    one goes on a row of its own above it."""
+    """Code rows stay at column 0 so a copy takes them as written."""
     rows = text.split("\n")
     line = marked(LINE)
     for index, row in enumerate(rows):
@@ -95,13 +74,10 @@ def hang(text: str, mark: str, indent: int, *, first: bool = True) -> str:
 
 
 def unmark_code(text: str) -> str:
-    """``text`` with the `CODE_ROW` marks taken out, where no speaker hangs it."""
     return text.replace(CODE_ROW, "")
 
 
 def user_line(text: str) -> str:
-    """One user message as the conversation shows it, word-wrapped to the
-    text column."""
     mark, indent = user_speaker()
     text = wrap_words(clean(text), block_width() - indent, wrap=WRAP, split=SPLIT)
     body = "\n".join(fset.strong("COLOR_USER", line) if line else "" for line in text.split("\n"))
@@ -109,20 +85,17 @@ def user_line(text: str) -> str:
 
 
 def echo_user(text: str) -> None:
-    """Emit the user text to be echoed where the answer will follow."""
     output.emit(output.event("user_echo", text=text))
 
 
 def setting(settings: Any, key: str) -> Any:
-    """Setting ``key`` as it is drawn now (`settings.display_value`): a display
-    setting from the operator's store, anything else from ``settings``, the
-    drawing agent's store; its stock value when neither holds it."""
+    """Display settings come from the operator's store; anything else from the drawing agent's
+    settings."""
     return _settings.display_value(settings if isinstance(settings, dict) else None, key)
 
 
 def debugging(settings: Any = None) -> bool:
-    """DEBUG: js shows every tool call whole, the thinking and every request;
-    else its calm look."""
+    """DEBUG shows tool calls whole, the thinking and each request."""
     return setting(settings, "DEBUG") is True
 
 
@@ -130,15 +103,8 @@ def markdown_enabled(settings: Any) -> bool:
     return setting(settings, "MARKDOWN") is not False
 
 
-# --------------------------------------------------------------------------
-# Answer text
-# --------------------------------------------------------------------------
-
-
 class LiveSurface(Protocol):
-    """Where a pretty Display draws. `update` replaces the live region; `commit`
-    replaces it with final text and closes it, so the next `update` starts a new
-    region below. `shown` is whether the region is on screen now."""
+    """commit closes the live region with final text; the next update opens one below."""
 
     def width(self) -> int: ...
     def update(self, rendered: str) -> None: ...
@@ -147,9 +113,6 @@ class LiveSurface(Protocol):
 
 
 class TtyLive:
-    """Live region on a plain terminal: the tail of the open block, redrawn in
-    place with cursor-up and erase-below. Committed text is written once."""
-
     def __init__(self, write: Callable[[str], None], flush: Callable[[], None] | None = None) -> None:
         self._write = write
         self._flush = flush or (lambda: None)
@@ -183,23 +146,18 @@ class TtyLive:
 
 
 class _PlainFlow:
-    """Text flowed under a speaker's ``mark`` as it arrives, word-wrapped to
-    the text column ``indent``: a word is held until the space or newline
-    after it shows whether it fits on the row, and a word as wide as a whole
-    row goes out a row at a time as it grows. A tab is spaces to the next stop.
-    ``marks``: its rows carry the marks a copy reads (`js.copy_rows`)."""
+    """Streamed text word-wrapped under a speaker's mark; each word waits for its trailing space."""
 
     def __init__(self, mark: str, indent: int, *, marks: bool = False) -> None:
         self._mark, self._indent = mark, indent
         self._line, self._wrap, self._split = map(marked, (LINE, WRAP, SPLIT)) if marks else ("", "", "")
-        self._room = 0  # columns of a row
-        self._used = 0  # columns the row holds
-        self._spaces = 0  # spaces held after them
+        self._room = 0
+        self._used = 0
+        self._spaces = 0
         self._word, self._word_cells = "", 0
         self._row_start = True
 
     def feed(self, text: str) -> str:
-        """What ``text`` adds to the screen."""
         self._room = block_width() - self._indent
         out: list[str] = []
         for char in text:
@@ -219,7 +177,6 @@ class _PlainFlow:
         return "".join(out)
 
     def end(self) -> str:
-        """The word and the spaces still held."""
         self._room = block_width() - self._indent
         return self._place_word() + self._place_spaces()
 
@@ -228,15 +185,11 @@ class _PlainFlow:
         return "\n" + " " * self._indent + mark
 
     def _place_spaces(self) -> str:
-        """The spaces held after the row's last word, as many as the row has
-        room for, and none held any longer."""
         spaces = 0 if self._row_start else min(self._spaces, max(self._room - self._used, 0))
         self._spaces = 0
         return " " * spaces
 
     def _place_word(self) -> str:
-        """The held word placed on the current row, or on a new one under
-        the text column when it does not fit."""
         word, size = self._word, self._word_cells
         if not word:
             return ""
@@ -264,12 +217,10 @@ class _PlainFlow:
         return out
 
 
-# The text of an answer nobody sees that is held before its finished blocks are
-# rendered: what a window shown again has to draw at once.
+# Source text held while the surface is hidden, capped; drawn in full when it shows.
 HIDDEN_TEXT_MAX = 16_000
 
-# The lines of an open code block that are drawn anew at every redraw; from
-# there on the first of them are committed, all but the last half as many.
+# Longer open code commits its top, keeping half live, if both parts colour the same.
 CODE_LINES_MAX = 400
 
 
@@ -317,7 +268,7 @@ class Display:
         self._write = write
         self._shared = False  # with every other line js prints (`between_answers`)
         self._on_end = on_end
-        self._colour = colour  # the stream takes colour escapes
+        self._colour = colour
         self._flush = flush or (lambda: None)
         self.live = live
         if live is not None:
@@ -346,8 +297,7 @@ class Display:
         return shown
 
     def speaker(self, mark: str, indent: int) -> None:
-        """Hang the stream off `mark`: its first row starts with it and every
-        other row starts `indent` columns in."""
+        """Rows after the first start ``indent`` columns in; Markdown code rows stay at column 0."""
         self._speaker, self._spoke = (mark if self._colour else fset.plain(mark), indent), False
         self._flow = _PlainFlow(*self._speaker, marks=self._colour)
 
@@ -393,8 +343,6 @@ class Display:
         self._last_char, self._wrote = text[-1], True
 
     def _hold(self, wait: float) -> None:
-        """Draw the open block in ``wait`` seconds (`_draw_held_back`), unless
-        it is already waiting to be drawn."""
         if self._trailing is not None:
             return
         try:
@@ -404,11 +352,7 @@ class Display:
         self._trailing = loop.call_later(wait, self._draw_held_back)
 
     def _draw_held_back(self) -> None:
-        """Draw the text the last redraw did not include. The model may go on
-        to stream a tool call for minutes with no further text chunk. While
-        the surface is not shown it looks again an interval later, and leaves
-        the last redraw's time alone so the next chunk still commits the
-        blocks that have finished."""
+        """Draws text left undrawn when no further chunk comes, as during a long tool call."""
         self._trailing = None
         if self.live is None:
             return
@@ -476,7 +420,6 @@ class Display:
         self.live.update(self._rendered(value, tokens, keep=False))
 
     def finish(self) -> None:
-        """Commit whatever is open and end the stream on a fresh line."""
         self._cancel_trailing()
         held = self._cleaner.flush()  # the text of a string sequence never ended
         if self.live is not None:
@@ -499,7 +442,6 @@ class Display:
             _waiting.pop(0)()
 
     def end(self) -> None:
-        """Finish the stream for good: `finish`, then tell ``on_end`` once."""
         try:
             self.finish()
         finally:
@@ -509,10 +451,7 @@ class Display:
 
 
 def blocking_stdio() -> None:
-    """Clear O_NONBLOCK on stdin, stdout and stderr. Every program in a
-    terminal shares one open file description, and one that set it
-    non-blocking (nvim and node do, through libuv) can leave it so; a write
-    bigger than the terminal's buffer then stops part way with EAGAIN."""
+    """nvim killed on this terminal leaves it non-blocking; a big write then fails with EAGAIN."""
     for fd in (0, 1, 2):
         with contextlib.suppress(OSError):
             if not os.get_blocking(fd):
@@ -520,8 +459,6 @@ def blocking_stdio() -> None:
 
 
 def print_answer(text: str, stream: Any, *, markdown: bool = True) -> None:
-    """Write one finished answer: rendered Markdown on a terminal, else the
-    cleaned text and a newline."""
     display = Display.for_stream(stream, markdown=markdown)
     display.chunk(text)
     display.finish()

@@ -80,7 +80,5 @@ class StreamCleaner:
 
 
 def clean(text: str, *, controls: bool = False) -> str:
-    """Model and tool output as text, never as terminal control sequences
-    (`StreamCleaner` over the whole text)."""
     cleaner = StreamCleaner(controls=controls)
     return cleaner.feed(text) + cleaner.flush()

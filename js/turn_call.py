@@ -1,17 +1,4 @@
-"""One model call of a turn, carried through what providers do to it.
-
-`ModelCaller.call` sends the turn's convo and returns the reply. On the way
-it retries retryable errors under the retry budget (honouring Retry-After),
-sheds history when the provider refuses the request as too long or shows it
-cut the input to fit (a silent overflow), resends once with a larger output
-cap a reply cut off by its cap, resends once without signed reasoning a
-request whose replayed signatures the provider refused, and resends without
-its images a request the provider refused for carrying them. A fatal error, or
-one that outlasts the retry budget, ends the turn and propagates.
-
-The call reaches the model only through `model_client.stream_model_async`,
-looked up on the module at each call.
-"""
+"""Tests replace model_client.stream_model_async, so the call looks it up on that module."""
 
 from __future__ import annotations
 
@@ -64,7 +51,6 @@ class ModelMovedError(Exception):
 
 
 def dangling_arguments(arguments: Iterable[str]) -> bool:
-    """Some tool call's arguments are not a whole JSON object."""
     return any(not tool_args.is_json_object(raw) for raw in arguments)
 
 
@@ -109,11 +95,6 @@ def silent_overflow(usage: Any, context_window: int | None, *, cut_by_cap: bool)
 
 @dataclass(frozen=True)
 class CallLimits:
-    """The resilience settings a turn's model calls run under: the retry
-    budget, each request's clocks, the escalated output cap for one resend
-    of a cut-off reply (0: none), and how many resume nudges a turn may send
-    after replies cut off by their cap."""
-
     retry: retry.Budget
     stream: retry.StreamLimits
     max_output_escalation: int
@@ -137,8 +118,6 @@ class CallLimits:
 
 @dataclass(frozen=True)
 class ModelRequest:
-    """What every model call of a turn sends besides the convo and the tools."""
-
     model: str
     provider_id: str | None
     base_url: str | None
@@ -153,8 +132,7 @@ class ModelRequest:
     settings: dict | None = None
 
     def call_arguments(self) -> dict[str, Any]:
-        """The `model_client.stream_model_async` arguments these fields are;
-        the output cap is the caller's."""
+        """The output cap is not in here; the caller passes it."""
         return {
             "model_id": self.model, "provider_id": self.provider_id, "provider_base_url": self.base_url,
             "provider_api_key": self.api_key, "reasoning_effort": self.effort,
@@ -167,7 +145,6 @@ class ModelRequest:
 @dataclass
 class ModelReply:
     result: model_client.ModelStreamResult
-    # The tool specs the reply's request carried.
     specs: list[dict]
     # The reply's usage counts history that silent-overflow recovery has
     # since shed.
@@ -265,7 +242,6 @@ class ModelCaller:
                     continue
                 return reply
             except ai.ProviderAPIError as e:
-                # Reply text the failed attempt already put on the screen.
                 partial_shown = self._sink.shown
                 # Finish any partially streamed text before we retry or abort,
                 # so the next attempt's output starts on its own line.
@@ -334,8 +310,6 @@ class ModelCaller:
         return False
 
     async def _shed_history(self, error: ai.ProviderAPIError) -> bool:
-        """An overflow, refused or silent: less history, for as many rounds
-        as the turn has."""
         if not provider_errors.is_context_overflow_error(error) or self._overflow_rounds >= self._limits.overflow_rounds_max:
             return False
         self._overflow_rounds += 1
@@ -438,7 +412,6 @@ class ModelCaller:
         return result
 
     def _reply(self, result: Any, specs: list[dict], usage_stale: bool) -> ModelReply:
-        """Read the reply, and charge and report the call."""
         model, provider_id, context = self._request.model, self._request.provider_id, self._context
         usage = result.usage
         counted = context_budget.usage_from_provider(usage)
@@ -484,7 +457,6 @@ class ModelCaller:
         return ModelReply(result=result, specs=specs, usage_stale=usage_stale)
 
     def _escalation(self, usage: Any, max_out: int | None, window: int | None) -> int | None:
-        """The cap to resend a reply cut off at ``max_out`` with, or None."""
         request = self._request
         prompt_tokens = context_budget.usage_from_provider(usage).prompt_tokens
         out_tokens = self._context.last_output_tokens
@@ -496,17 +468,14 @@ class ModelCaller:
         )
 
     def _request_specs(self) -> list[dict]:
-        """The specs this call sends: a turn surface's published list
-        (`TurnToolSurface.request_specs`), the same on every call of the chat."""
+        """On a TurnToolSurface, reuses the chat's first list; without tool_discovery a tool change
+        republishes."""
         request_specs = getattr(self._registry, "request_specs", None)
         return request_specs() if callable(request_specs) else self._registry.openai_specs()
 
     def _tell_definitions(self) -> None:
-        """Append, as a message that joins the turn, the definitions of the
-        tools the model can call that the history does not carry as they
-        are now (`TurnToolSurface.definitions_note`). The tool list and
-        every earlier message stay as they were sent, so the cached prefix
-        holds."""
+        """New definitions go in an appended message: changing the tool list loses the cached
+        prefix."""
         note_of = getattr(self._registry, "definitions_note", None)
         note = note_of(self._convo.messages) if callable(note_of) else ""
         if note:
@@ -514,7 +483,6 @@ class ModelCaller:
             self._telemetry.event("tool_definitions_sent", chars=len(note))
 
     async def _fail(self, error: Exception, partial_shown: bool) -> None:
-        """End the turn on ``error``, or move it to its role's next model."""
         cfg = None if self._after_failure is None else await asyncio.to_thread(self._after_failure, error)
         if cfg is not None:
             if partial_shown:

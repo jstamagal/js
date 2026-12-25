@@ -1,5 +1,3 @@
-"""Deterministic discovery and loading for turn-scoped tool surfaces."""
-
 from __future__ import annotations
 
 import json
@@ -18,8 +16,6 @@ DISCOVERY_TOOL_NAME = "tool_discovery"
 
 
 def discovery_tool(surface: Any) -> Tool:
-    """Build the eager discovery tool bound to one turn's lazy surface."""
-
     async def discover(
         query: str = "",
         kind: str = "",
@@ -32,9 +28,7 @@ def discovery_tool(surface: Any) -> Tool:
     ) -> str:
         named = str(call).strip()
         if named:
-            # A turn runs a `call` as the named tool's own call
-            # (`tool_calls.through_discovery`); only a call made outside a
-            # turn's tool loop reaches the handler.
+            # A turn's loop runs `call` itself; this handler sees only calls made outside a turn.
             if named == DISCOVERY_TOOL_NAME:
                 return f'ERROR: {DISCOVERY_TOOL_NAME} cannot call itself; `call` names a loaded tool.'
             return f'ERROR: {named} was not run: `call` runs only in a model turn, as {named}\'s own call.'
@@ -57,27 +51,20 @@ def discovery_tool(surface: Any) -> Tool:
     )
 
 
-# A tool's definition as a message carries it: its name, description and
-# parameters as one line of JSON, name first, so the model reads it the way a
-# tool list gives it and `told_definitions` finds it again.
+# One line of JSON, name first; told_definitions parses it back out of messages.
 _DEFINITION_OPEN = "<tool_definition>"
 _DEFINITION_CLOSE = "</tool_definition>"
 _DEFINITION = re.compile(re.escape(_DEFINITION_OPEN) + r"(\{.*?\})" + re.escape(_DEFINITION_CLOSE))
 
 
 def definition_block(definition: dict) -> str:
-    """``definition`` ({"name", "description", "parameters"}) as the block a
-    message carries it in."""
     ordered = {"name": definition["name"], "description": definition.get("description", ""),
                "parameters": definition.get("parameters", {})}
     return _DEFINITION_OPEN + json.dumps(ordered, ensure_ascii=False, separators=(",", ":")) + _DEFINITION_CLOSE
 
 
 def told_definitions(messages: Iterable[dict]) -> dict[str, dict]:
-    """The last definition of each tool the user messages in ``messages``
-    carry (js's definition notes), by tool name: what the model knows of the
-    tools its published list does not hold, or holds as they were. Replies
-    and tool results are not read: a file that quotes a block is no note."""
+    """Only user messages count; a block quoted in a tool result is no definition."""
     told: dict[str, dict] = {}
     for message in messages:
         if message.get("role") != "user":
@@ -99,7 +86,6 @@ def told_definitions(messages: Iterable[dict]) -> dict[str, dict]:
     return told
 
 
-# Intent vocabulary supplements metadata without changing tool schemas or policy.
 _NATIVE_INTENTS = {
     "fetch": "download url http web",
     "terminal_snapshot": "screenshot image screen capture",
@@ -111,8 +97,7 @@ _NATIVE_INTENTS = {
     "terminal_session": "terminal shell interactive process kill stop terminate",
 }
 
-# Words that carry no search intent on their own. Without this a query like
-# "install a package" matches almost every entry on the single letter "a".
+# Without this, common words such as 'a' match nearly all entries.
 _STOP_WORDS = frozenset({
     "a", "about", "an", "and", "any", "are", "as", "at", "be", "been", "but",
     "by", "can", "could", "did", "do", "does", "for", "from", "had", "has",
@@ -125,7 +110,6 @@ _STOP_WORDS = frozenset({
 
 
 def _stem(term: str) -> str:
-    """Fold a simple plural to its singular: issues→issue, searches→search."""
     if len(term) > 4 and term.endswith("ies"):
         return term[:-3] + "y"
     if len(term) > 4 and term.endswith(("ches", "shes", "sses", "xes", "zes")):
@@ -157,12 +141,10 @@ def tokenize(text: str) -> list[str]:
 
 
 def search_tokens(text: str) -> set[str]:
-    """The distinct terms of ``text``."""
     return set(tokenize(text))
 
 
 def schema_search_text(schema: Any) -> str:
-    """Property names and descriptions of a JSON schema, recursively."""
     parts: list[str] = []
 
     def walk(node: Any) -> None:
@@ -186,11 +168,8 @@ def schema_search_text(schema: Any) -> str:
     return " ".join(part for part in parts if part.strip())
 
 
-# Okapi BM25 parameters, the values Codex and pi use.
 _BM25_K1 = 1.2
 _BM25_B = 0.75
-# A name match outweighs the same word in a long description: the name field
-# scores separately and counts double.
 _NAME_WEIGHT = 2.0
 
 
@@ -205,13 +184,12 @@ def _body_field(item: CatalogEntry) -> str:
 
 @lru_cache(maxsize=256)
 def _term_counts(text: str) -> Counter[str]:
-    """How often ``text`` has each term, kept for the next search of a chat:
-    256 texts, more than js has tools, take about a megabyte."""
+    """Two texts per entry: past 128 entries a repeated search hits nothing. Full, about a
+    megabyte."""
     return Counter(tokenize(text))
 
 
 def _bm25(fields: list[str], terms: list[str]) -> list[float]:
-    """Okapi BM25 score of each document in one field for ``terms``."""
     counts = [_term_counts(field) for field in fields]
     lengths = [count.total() for count in counts]
     average = sum(lengths) / len(fields) or 1.0
@@ -231,19 +209,11 @@ def _bm25(fields: list[str], terms: list[str]) -> list[float]:
 
 
 def ranked_entries(entries: Iterable[CatalogEntry], query: str) -> list[CatalogEntry]:
-    """Entries matching ``query``, best score first, ties by id.
-
-    The score is BM25 over the name (split on ``_`` and camelCase, plus the
-    native intent words), weighted double, added to BM25 over the id, source,
-    description and schema text. An empty query returns every entry by id.
-    """
     items = list(entries)
     if not str(query).strip():
         return sorted(items, key=lambda item: item.id)
-    # Stop words and single letters carry no intent.
     terms = sorted(term for term in search_tokens(query) if len(term) > 1)
-    # A query of nothing but stop words asks for nothing; return no matches
-    # rather than the whole catalog.
+    # A query of only stop words matches nothing, unlike an empty query.
     if not terms or not items:
         return []
     names = _bm25([_name_field(item) for item in items], terms)
@@ -257,7 +227,6 @@ def ranked_entries(entries: Iterable[CatalogEntry], query: str) -> list[CatalogE
 
 
 def catalog_result(entries: Iterable[CatalogEntry], query: str, loaded: set[str], offset: int = 0) -> str:
-    """Bound serialized UTF-8 bytes while retaining stable ids and pagination."""
     if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
         return 'ERROR: offset must be a non-negative integer'
     matches = ranked_entries(entries, query)
@@ -273,13 +242,12 @@ def catalog_result(entries: Iterable[CatalogEntry], query: str, loaded: set[str]
                "source": item.source, "loadable": item.loadable, "loaded": item.id in loaded}
         if searching or not item.loadable:
             row["description"] = item.description[:160 if item.loadable else 512]
-        # Reserve room for pagination metadata even when identifiers are huge.
+        # Rows over the budget are skipped; 256 bytes stay free for pagination metadata.
         row_size = len(sorted_json(row).encode("utf-8"))
         if row_size > cap - 256:
             skipped += 1
             cursor += 1
             continue
-        # A comma goes before each row but the first.
         size += row_size + bool(result["results"])
         if size > cap - 256 or len(result["results"]) >= 40:
             break

@@ -63,13 +63,8 @@ from .tool_binaries import resolve_binary
 
 
 def _latest_session_name(agent_id: str, *, named: bool) -> str | None:
-    """The most recently started session file for *agent_id*, or None when there is none.
-    When that one was opened and left empty, the newest with messages in it.
-    A run that is given the agent (``named``) gets only a chat that is still
-    with it: any other would go on as that agent.
-
-    A recorded session that no longer exists is treated as absent rather
-    than resurrected, so --last never creates an empty session."""
+    """An empty latest yields to the newest with messages; ``named`` skips chats another agent
+    continued."""
     latest = session_store.read_latest(_paths.agent_cache_dir(agent_id))
     if latest is None:
         return None
@@ -88,9 +83,6 @@ def _latest_session_name(agent_id: str, *, named: bool) -> str | None:
 
 def _exchanges_are_the_prompt(args: argparse.Namespace, agent: str | None,
                               sources: InvocationSources) -> bool:
-    """Whether a run with no -p runs the agent's NN-user.md / NN-agent.md
-    exchanges as a one-shot: the agent has them and the session is fresh,
-    so they are what the run sends."""
     try:
         cfg = run_assembly.from_env(None, save_session=False, sources=sources,
                                     agent_id=agent or run_assembly.session_agent(args.session))
@@ -106,7 +98,7 @@ def _exchanges_are_the_prompt(args: argparse.Namespace, agent: str | None,
     try:
         session_file = resolve_session_file(cfg.sessions_dir, name, start=cfg.project_dir)
     except ValueError:
-        # No such session yet: the run starts it.
+        # A missing or invalid session name is settled when the run starts it.
         return True
     return not M.load_replay_messages(session_file)
 
@@ -123,9 +115,7 @@ def _invocation_agent(args: argparse.Namespace, sources: InvocationSources) -> s
 
 
 def run_options(args: argparse.Namespace) -> RunOptions:
-    """The prompt and tool options the parsed command line gives a run.
-    --bare is the slim agent with no env file, skills or MCP, so it sets
-    ``args.agent``."""
+    """--bare also sets args.agent to 'slim', which callers see."""
     if args.bare:
         args.agent = 'slim'
     return RunOptions(
@@ -139,10 +129,6 @@ def run_options(args: argparse.Namespace) -> RunOptions:
 
 
 def run_environment(args: argparse.Namespace) -> None:
-    """The environment variables the parsed command line sets for what the
-    run starts, its prompt's directives included: --im-a-pussy turns inline
-    code off through the setting's env var, and -i drops envctx's
-    recent_shell block."""
     if args.im_a_pussy:
         os.environ["JS_INLINE_CODE"] = "0"
     if args.no_shell_history:
@@ -213,8 +199,6 @@ def _read_stdin() -> bytes:
 
 
 def _read_stdin_if_piped() -> str:
-    """The text piped in, "" from a terminal or a closed stdin. Bytes that are
-    not text in stdin's encoding read as U+FFFD."""
     if sys.stdin.isatty():
         return ""
     try:
@@ -224,14 +208,11 @@ def _read_stdin_if_piped() -> str:
 
 
 def _with_piped(prompt: str) -> str:
-    """``prompt`` with the text piped in after it."""
     piped = _read_stdin_if_piped().strip()
     return f"{prompt.rstrip()}\n\n{piped}" if piped else prompt
 
 
-# The command-line flags that set a setting: (args attribute, setting). Each
-# reaches every run path as an --extra, which also records it as a flag value
-# that a saved login's defaults never replace (js.login_defaults).
+# Recorded as flag values, so a saved login's defaults do not override them.
 SETTING_FLAGS: tuple[tuple[str, str], ...] = (
     ("reasoning", "EFFORT"),
     ("max_out", "OUTPUT_TOKENS_MAX"),
@@ -241,9 +222,7 @@ SETTING_FLAGS: tuple[tuple[str, str], ...] = (
 
 
 def _setting_flag_extras(args: argparse.Namespace) -> tuple[list[str], int | None]:
-    """The --extra entries for the `SETTING_FLAGS` ``args`` sets, and an exit
-    code when one of them is not a value its setting takes. ``args`` keeps
-    each value as checked here, once for every mode."""
+    """Returns an exit code for a value its setting rejects; args keeps the checked values."""
     extras: list[str] = []
     for attr, key in SETTING_FLAGS:
         value = getattr(args, attr, None)
@@ -285,7 +264,6 @@ def _run_compact_offline(session: str, *, agent: str | None = None, focus: str =
 
 
 def _compact(args: argparse.Namespace, setup: Setup) -> int:
-    """`js --compact SESSION`: -p TEXT is the focus, `-p -` reads it from stdin."""
     focus = _read_stdin_if_piped() if args.prompt == "-" else args.prompt or ""
     return _run_compact_offline(args.compact, agent=setup.agent, focus=focus, sources=setup.sources,
                                 model=args.model)
@@ -309,7 +287,6 @@ def _commit(args: argparse.Namespace, setup: Setup) -> int:
 
 
 def _agent_bench(args: argparse.Namespace, setup: Setup) -> int | None:
-    """Launch a benchmark agent's suite when no chat or session is selected."""
     if args.session is not None or os.environ.get("JS_SESSION"):
         return None
     try:
@@ -336,9 +313,7 @@ def _warn_unmatched_presets(sources: InvocationSources) -> None:
                 msgs.warn(msgs.PRESET_NO_CONFIG_DIRS, name=name)
 
 
-# External binaries js leans on. Each missing one is warned about once at
-# startup, so a run without it has an obvious cause, and startup goes on
-# without it. `just install` provisions them.
+# js runs rg itself; fd, bat and fzf are for the agent's shell commands.
 _EXPECTED_BINARIES: tuple[tuple[str, str], ...] = (
     ("rg", "fs_search"),
     ("fd", "file finding"),
@@ -349,7 +324,6 @@ _warned_binaries: set[str] = set()
 
 
 def reset_warnings() -> None:
-    """Forget which missing binaries were reported; each is reported again once."""
     _warned_binaries.clear()
 
 
@@ -497,13 +471,11 @@ def _main(argv: list[str] | None = None) -> int:
 
 
 def _first_given(args: argparse.Namespace, dests: Iterable[str]) -> str | None:
-    """The first of ``dests`` the command line gave a value, or None."""
     return next((dest for dest in dests if getattr(args, dest) not in (None, False, [])), None)
 
 
 def _start_cap(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
-    """Start the run's --cap; exit 2 on a value it does not take or with a
-    mode that is neither the REPL nor a -p run."""
+    """Exits 2 on a value --cap does not take, or with a mode other than the REPL and -p."""
     try:
         caps = run_cap.parse(args.cap)
     except ValueError as exc:
@@ -554,7 +526,6 @@ def _startup(command: str | None = None) -> int | None:
     strays: list[str] = []
     with contextlib.suppress(OSError):
         strays = _home.settle_strays()
-    # Before anything reads or writes ~/.js: the skeleton of the layout is there.
     with contextlib.suppress(OSError):
         _paths.ensure_home()
     _home.note_old_layout(strays)
@@ -599,8 +570,6 @@ def _json_run_requested(args: argparse.Namespace) -> bool:
 
 @dataclass(frozen=True)
 class Setup:
-    """What the command line settles before a mode runs: the setting sources
-    the run reads, and the --agent it names once that is validated."""
     sources: InvocationSources
     agent: str | None = None
 
@@ -626,8 +595,6 @@ def _recorded_command(argv: list[str]) -> list[str]:
 
 
 def _restore_unnamed_jail(args: argparse.Namespace, sources: InvocationSources) -> bool:
-    """`_restore_jail` for the chat that --last, --session-key or JS_SESSION
-    names, when one does and `_settle_session` takes the options."""
     if not args.last and args.session_key is None:
         return _restore_jail(args, os.environ.get("JS_SESSION"))
     if args.last and args.session_key is not None:
@@ -644,8 +611,6 @@ def _restore_unnamed_jail(args: argparse.Namespace, sources: InvocationSources) 
 
 
 def _restore_jail(args: argparse.Namespace, session: str | None) -> bool:
-    """Whether the chat ``session`` was started under -C. ``args`` then
-    resume it by its path, under -C with the same directory."""
     if not session:
         return False
     try:
@@ -660,9 +625,6 @@ def _restore_jail(args: argparse.Namespace, session: str | None) -> bool:
 
 
 def _setup(args: argparse.Namespace, dispatch_argv: list[str]) -> Setup | int:
-    """Before any mode: the setting sources with the setting flags in them,
-    the session a bare --session picks, .env, the -C jail, and -u. An exit
-    code when one of them stops the run."""
     session_catalog.session_leases.start = {"mode": None, "command": _recorded_command(dispatch_argv),
                                              "terminal": sys.stdin.isatty()}
     command_line.INVOKED[:] = dispatch_argv
@@ -674,8 +636,6 @@ def _setup(args: argparse.Namespace, dispatch_argv: list[str]) -> Setup | int:
     sources = replace(sources, extras=(*sources.extras, *flag_extras))
     set_invocation(sources)
     if args.session == "":
-        # A bare --session opens the picker; the chosen session is resumed in
-        # its own directory and agent, jailed there when it started under -C.
         if not (sys.stdin.isatty() and sys.stdout.isatty()):
             msgs.warn(msgs.SESSIONS_NEEDS_TERMINAL)
             return 2
@@ -708,7 +668,6 @@ def _setup(args: argparse.Namespace, dispatch_argv: list[str]) -> Setup | int:
             del os.environ[name]
         if (code := enter_run_directory(args.cd)) is not None:
             return code
-    # The environment has the names .env fills now.
     if args.url:
         # Prepended, not appended, so an explicit --extra on the same command
         # line still overrides a field the spec filled in.
@@ -733,9 +692,6 @@ def _setup(args: argparse.Namespace, dispatch_argv: list[str]) -> Setup | int:
 
 
 def _settle_session(args: argparse.Namespace, setup: Setup) -> int | None:
-    """--last and --session-key name the session; the run takes the chat mode
-    a session was saved with and warns about a --preset nothing matches. An
-    exit code when the session cannot be named."""
     sources = setup.sources
     if args.last and (name := _first_given(args, ("session", "session_key"))):
         msgs.warn(msgs.LAST_WITH_SESSION, option=command_line.flag(name))
@@ -757,8 +713,7 @@ def _settle_session(args: argparse.Namespace, setup: Setup) -> int | None:
     if not args.bench:
         run_assembly.inherit_session_chat(args.session)
     if sources.presets:
-        # Resolve against the now-final cwd (after any -C). A name that matches no
-        # file anywhere is almost certainly a typo — say so rather than no-op.
+        # Presets resolve against the working directory after any -C.
         _warn_unmatched_presets(sources)
     return None
 
@@ -772,8 +727,6 @@ def _prepare_run(args: argparse.Namespace, setup: Setup) -> Setup | int:
         msgs.warn(msgs.DEBUG_FLAGS_EXCLUSIVE)
         return 2
     run_environment(args)
-    # Past the machine-consumed introspection early-exits: this is a real run, so
-    # surface any missing helper binary once (never crash, never block startup).
     _warn_missing_binaries()
     cli_agent = None
     if args.agent:
@@ -808,8 +761,6 @@ def _prepare_run(args: argparse.Namespace, setup: Setup) -> Setup | int:
 
 
 def _run_args(args: argparse.Namespace, dispatch_argv: list[str]) -> int:
-    """The mode picker: setup, then each mode in turn, the first named on the
-    command line running, then a -p run or the REPL."""
     setup = _setup(args, dispatch_argv)
     if isinstance(setup, int):
         return setup
@@ -860,9 +811,6 @@ def _run_args(args: argparse.Namespace, dispatch_argv: list[str]) -> int:
 
 
 def _run_headless(args: argparse.Namespace, setup: Setup, *, exchanges_only: bool) -> int:
-    """One turn with no REPL: -p PROMPT, piped stdin as the prompt or beside it,
-    `-f -` attaching stdin, -f files alone as the prompt, or the agent's own
-    exchanges when they are the prompt: no -p and nothing piped."""
     # A protocol client's user is there to answer, as in the REPL.
     os.environ["JS_MODE"] = "headless" if prompt_run.prompt_client.get() is None else "repl"
     stdin_attachment = None
@@ -892,7 +840,6 @@ def _run_headless(args: argparse.Namespace, setup: Setup, *, exchanges_only: boo
         stdin_attachment = _read_stdin()
         prompt = args.prompt or ""
         if not stdin_attachment and not prompt.strip():
-            # Nothing was piped: it is no message.
             files = [name for name in files if name != "-"]
     elif exchanges_only:
         prompt = None

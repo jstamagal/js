@@ -45,22 +45,16 @@ def _unescaped(text: str) -> str:
 
 
 def _unquote(value: str) -> str:
-    """The value of one assignment. A quoted value runs to the first closing
-    quote with nothing but a comment after it; without one it reads as
-    unquoted text. Raises ValueError for a double-quoted value no
-    environment variable can hold."""
+    """Raises ValueError for a double-quoted value an environment variable cannot hold."""
     quoted = value.lstrip()
     if found := _DOUBLE_QUOTED.match(quoted):
         return _unescaped(found[1])
     if found := _SINGLE_QUOTED.match(quoted):
         return found[1]
-    # Unquoted values stop at a whitespace-separated comment.
     return re.split(r"\s+#", value, maxsplit=1)[0].strip()
 
 
 def _assignment(raw: str) -> tuple[str, str] | None:
-    """One `.env` line as (name, the text after `=`); None for a blank line,
-    a comment or a line that assigns nothing."""
     line = raw.strip()
     if not line or line.startswith("#"):
         return None
@@ -73,7 +67,6 @@ def _assignment(raw: str) -> tuple[str, str] | None:
 
 
 def parse(text: str) -> dict[str, str]:
-    """Parse `.env` text into a mapping. Malformed lines are skipped."""
     out: dict[str, str] = {}
     for raw in text.splitlines():
         found = _assignment(raw)
@@ -96,11 +89,7 @@ def quoted(value: str) -> str:
 
 
 def set_value(path: Path, name: str, value: str | None) -> bool:
-    """Set ``name`` to ``value`` in the `.env` at ``path`` (None takes it
-    out): its first assignment line is rewritten where it stands, any later
-    one is dropped, and with none the line is appended. Every other line
-    stays as it was. The file is replaced whole and left mode 600. Whether
-    it changed."""
+    """Rewrites the first assignment, drops later ones; a changed file is left mode 600."""
     target = path.resolve(strict=False)
     try:
         text = target.read_text(encoding="utf-8", errors="surrogateescape")
@@ -132,12 +121,7 @@ def set_value(path: Path, name: str, value: str | None) -> bool:
 
 
 def candidate_files(cwd: Path | None = None, *, settings: dict | None = None) -> list[Path]:
-    """`.env` files to consult, highest precedence first.
-
-    `cwd/.env` first, then each parent up to the filesystem root, then the
-    global `~/.js/etc/auth/.env` last.  `load()` fills with setdefault, so the
-    nearest file wins and the global one only supplies what nothing else did.
-    """
+    """Nearest first; parent directories only with DOTENV_WALK_UP; the global file last."""
     start = (cwd or Path.cwd()).resolve(strict=False)
     directories = (start, *start.parents) if _settings.knob(settings, "DOTENV_WALK_UP") else (start,)
     return list(dict.fromkeys([*(parent / FILENAME for parent in directories), _paths.global_env_file()]))

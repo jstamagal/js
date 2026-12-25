@@ -1,5 +1,3 @@
-"""ACP v1 stdio entry point and session adapter."""
-
 from __future__ import annotations
 
 import asyncio
@@ -49,8 +47,7 @@ from .mcp_config import MCPConfigError, parse_servers
 
 ERROR_CHARS = 8_192
 MESSAGE_LIMIT = 4 * 1024 * 1024
-# Longest wait for a cancelled turn to stand still. One still starting up
-# answers once it has the prompt in the chat.
+# A cancelled turn that is not at rest by then is stopped.
 HOLD_SECONDS = 5
 MODEL_CONFIG_ID = "model"
 EFFORT_CONFIG_ID = "effort"
@@ -58,8 +55,7 @@ AGENT_CONFIG_ID = "agent"
 APPROVAL_CONFIG_ID = "approval"
 # The value of an option left as js itself would have it.
 MODEL_VALUE = "configured"
-# How long after its answer a new session is told its commands: the client
-# knows a session's id from the answer.
+# A new session's client learns its id from the answer, so commands wait this long.
 COMMANDS_AFTER_S = 0.1
 
 
@@ -112,9 +108,7 @@ def _servers(definitions: list) -> dict:
 
 
 def _prompt_parts(blocks: list, marker: Path) -> tuple[str, list[str], str]:
-    """The text of a prompt, the files it attaches, and what of the text the
-    user typed. An image is written under the session's ``marker`` directory,
-    where the worker reads it."""
+    """Images go under the marker's attachments directory, where the worker reads them."""
     parts, files = [], []
     for block in blocks:
         if isinstance(block, acp.TextContentBlock):
@@ -153,15 +147,13 @@ def _cwd(value: str) -> Path:
 
 
 def _restored(marker: Path) -> Path:
-    """``marker``, its rotated files put back first (`js rotate`), so what is
-    read from it is what the session saved."""
+    """Puts back the session file's rotated parts (js rotate) before the chat is read."""
     session_store.restore_rotated(marker / session_store.SESSION_FILE)
     return marker
 
 
 def _chosen(marker: Path) -> dict[str, str]:
-    """The options the client chose for a session, by id. A file from before
-    there were more holds the model alone."""
+    """A model file from before there were more options holds the model alone."""
     try:
         text = (marker / "model").read_text(encoding="utf-8")
     except FileNotFoundError:
@@ -173,10 +165,7 @@ def _chosen(marker: Path) -> dict[str, str]:
 
 @contextmanager
 def _session_lock(marker: Path):
-    """Hold the session's `model` file alone: one prompt or option change at a
-    time per session, over every ACP process. Yields its descriptor, which an
-    option change writes in place, so the lock is never on a replaced inode.
-    The chat's directory is the worker's, which holds it while it runs."""
+    """The flock is on the `model` file: write it in place, a replaced file loses it."""
     fd = os.open(marker / "model", os.O_RDWR | os.O_CREAT, 0o600)
     try:
         try:
@@ -191,8 +180,7 @@ def _session_lock(marker: Path):
 
 
 class TurnFailed(RequestError):
-    """A turn's failure, told in its message alone: the library sends
-    `"data": null`, which Zed shows as ": null" behind the message."""
+    """Leaves out the library's `"data": null`, which Zed was seen to show as ": null"."""
 
     def to_error_obj(self) -> dict[str, Any]:
         return {"code": self.code, "message": str(self)} | ({} if self.data is None else {"data": self.data})
@@ -215,7 +203,6 @@ class Agent:
 
     @contextmanager
     def _as_a_turn(self, cwd: Path):
-        """What a turn in ``cwd`` finds: its directory, its `.env` files and js's options."""
         previous, environ, given = paths.isolate_override(), dict(os.environ), setting_layers.FROM_DOTENV
         paths.configure_isolate(self.isolate)
         try:
@@ -255,9 +242,7 @@ class Agent:
         return {MODEL_CONFIG_ID: model, EFFORT_CONFIG_ID: effort or "", AGENT_CONFIG_ID: agent}
 
     def _settled(self, chat: Path) -> tuple[dict[str, str], dict[str, str], dict[str, str]]:
-        """What the command line of ``chat``'s next turn names, what that turn
-        runs on, and what the defaults are. The chat goes on with what it ran
-        on last, so a default the client went back to is named. Inside `_as_a_turn`."""
+        """Chats keep their last run, so a default the client picks is saved by name."""
         picks = {key: value for key, value in _chosen(chat).items() if key not in self.pinned}
         back = {key for key, value in picks.items() if value == MODEL_VALUE}
         if AGENT_CONFIG_ID not in back and run_assembly.agent_gone(picks.get(AGENT_CONFIG_ID)):
@@ -347,7 +332,6 @@ class Agent:
         return None if price is None else {"js": {"price": price}}
 
     def _tell_commands(self, session_id: str, cwd: Path) -> None:
-        """Tell the client, after the answer it waits for, what the session's commands are."""
         async def tell() -> None:
             found = await asyncio.to_thread(self._commands, cwd)
             await asyncio.sleep(COMMANDS_AFTER_S)
@@ -360,7 +344,7 @@ class Agent:
         self._beside(tell())
 
     def _beside(self, work: Coroutine) -> None:
-        """Run ``work`` with nobody waiting for it, held here so it is not collected."""
+        """asyncio keeps a weak reference to each task, so hold it until it is done."""
         task = asyncio.create_task(work)
         self._telling.add(task)
         task.add_done_callback(self._telling.discard)
@@ -472,7 +456,6 @@ class Agent:
         return acp.DeleteSessionResponse()
 
     def _reopen(self, session_id: str, path: Path, mcp_servers: list | None) -> list[acp.SessionConfigOptionSelect]:
-        """Take up a saved chat: its options."""
         chat = acp_sessions.marker(path, session_id)
         # A chat runs in the project of its folder, or where a js took it since.
         if not chat.is_dir() or not (chat.parent == session_store.project_folder(path) or acp_sessions.last_in(chat, path)):
@@ -562,7 +545,8 @@ class Agent:
             def ended(turn: asyncio.Task) -> None:
                 held.close()
                 if not turn.cancelled():
-                    turn.exception()  # a turn no request is waiting on still ends observed
+                    # Marks it retrieved: asyncio logs a failed turn that no request awaits.
+                    turn.exception()
 
             session.turn.add_done_callback(ended)
         if session.cancels != cancels:
@@ -571,8 +555,7 @@ class Agent:
 
     async def _turns(self, session: Session, session_id: str, text: str, files: list[str],
                      typed: str, marker: Path) -> None:
-        """The turn of ``text`` and ``files``, then one more for each steer no worker took:
-        it came after the last tool boundary."""
+        """Steers no worker took, after the last tool boundary, get a further turn."""
         from .acp_turn import run_turn
 
         updates, steers = session.updates, session.steers
@@ -639,8 +622,6 @@ class Agent:
                 session.turn = None
 
     def _stop(self, session: Session, turn: asyncio.Task | None = None) -> None:
-        """End ``turn``, the turn a cancel was for (None: the session's turn),
-        if it is still the session's and still running."""
         session.stop = None
         turn = turn or session.turn
         if turn is not None and turn is session.turn and not turn.done():
@@ -649,7 +630,7 @@ class Agent:
 
     @staticmethod
     async def _at_rest(session: Session) -> None:
-        """Wait until the turn a cancel was for has ended or stands still."""
+        """Waits until the turn has ended or is held for steers."""
         if session.turn is None:
             return
         held = asyncio.create_task(session.steers.held.wait())
@@ -659,11 +640,8 @@ class Agent:
             held.cancel()
 
     async def cancel(self, session_id: str, **kwargs: Any) -> None:
-        """Stop the session's turn: no model call and no tool starts after
-        this. The protocol has no steer, so a client that steers sends a cancel
-        and then the prompt: what is running, a tool or a subagent, goes on for
-        ACP_STEER_TIMEOUT seconds, and the open prompt request is answered at
-        once. With nothing running the turn ends, and then it is answered."""
+        """A client steers by cancel, then prompt, so a running tool gets ACP_STEER_TIMEOUT seconds
+        first."""
         if (session := self.sessions.get(session_id)) is not None:
             session.cancels += 1
             await self._hold(session)
@@ -677,7 +655,6 @@ class Agent:
                     acp_sessions.hide(chat)
 
     async def _hold(self, session: Session) -> None:
-        """Let the session's turn start nothing more, and end it when no prompt comes."""
         if session.turn is None or session.turn.done() or session.cancelled or session.stop is not None:
             return
         # A client that asked for js's `_meta` steers with a prompt alone: its cancel is a stop.
@@ -697,8 +674,6 @@ class Agent:
 
 
 class Client:
-    """What js says to the client, as it goes over the wire (`acp_updates.update`)."""
-
     def __init__(self, connection: Connection):
         self._connection = connection
 
@@ -745,7 +720,7 @@ async def _serve(options: list[str]) -> int:
 
 
 def run(options: list[str]) -> int:
-    """Serve ACP on stdio until the client disconnects."""
+    """Serves ACP on stdio until the client disconnects or a signal comes; SIGTERM returns 143."""
     try:
         return asyncio.run(_serve(options))
     except KeyboardInterrupt:

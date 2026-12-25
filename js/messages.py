@@ -1,25 +1,4 @@
-"""Every string js shows the operator, by name.
-
-Code names an entry here and passes the values for its holes; the wording
-lives only in this file. Tool results, prompts and tool descriptions, which the
-model reads, are not here. The commit helper's entries are: the operator runs
-it, and the commit agent reads the same output through a shell.
-
-An entry's name is also its /fset format's (`js.fset`): the screen shows a
-message through that format. The entry's fields are its distinct holes, in
-the order the text first uses them; the format gets them as words `$0`,
-`$1`, ... (`js.fset.words`). By default the format is the entry's text with
-`$N` for each field and `$N-` for the last, led by `%G ` for a banner entry.
-
-A `Message` is in one register:
-
-  banner   the client reporting its own state: the banner glyph, the BANNER
-           setting, a space, then the text.
-  plain    content: tables, lists, headings, prompts the operator answers.
-
-Colour is the format's: `defaults/etc/fset` gives some entries a coloured glyph.
-`say` draws colour only on a stream that is a terminal.
-"""
+"""An entry's name is also its /fset format's; field N is word $N, the last $N-."""
 
 from __future__ import annotations
 
@@ -34,9 +13,7 @@ from typing import Any
 
 from . import fset
 
-# The banner slot: what starts every line the client says about its own
-# state, and what $BANNER in a /fset format reads. The BANNER setting sets it
-# (`set_banner`).
+# What %G draws in /fset formats; set_banner sets it from the BANNER setting.
 BANNER = "***"
 
 
@@ -55,22 +32,16 @@ def _replace_key_labels(text: str, replacements: dict[str, str]) -> str:
     return re.sub(pattern, lambda match: replacements[match[0]], text)
 
 
-# Not frozen, although nothing changes one: js makes a thousand of them as it
-# starts, and a frozen one takes three times as long.
+# Not frozen: the loop at the end of the file sets name; freezing also slows startup.
 @dataclass(unsafe_hash=True)
 class Message:
     template: str
     banner: bool = True
-    # The entry's name in this module, and the name of its /fset format.
     name: str = field(default="", compare=False)
     key_labels: tuple[tuple[str, str], ...] = field(default=(), compare=False, repr=False)
 
     def with_keymap(self, keymap: dict, defaults: dict) -> Message:
-        """This hint with changed bindings named from its caller's keymap.
-
-        The shipped labels stay as written while bindings match the defaults.
-        Operator /fset formats retain their own wording.
-        """
+        """Only changed bindings relabel; an operator's /fset format keeps its own wording."""
         replacements = {}
         for label, actions in _HINT_ACTIONS[self.name].items():
             if any(keymap.get(action, ()) != defaults.get(action, ()) for action in actions):
@@ -82,19 +53,12 @@ class Message:
         return replace(self, template=_replace_key_labels(self.template, escaped), key_labels=tuple(replacements.items()))
 
     def text(self, **fields: Any) -> str:
-        """The message with its holes filled: no slot, no colour. For a
-        channel that is not the screen, or that adds the slot itself."""
         return self.template.format(**fields)
 
     def fields(self) -> tuple[tuple[str, str, str | None], ...]:
-        """The entry's fields: each distinct hole of its text, as (name,
-        spec, conversion), in the order the text first uses it."""
         return _fields_of(self.template)
 
     def default_format(self) -> str:
-        """The /fset format this entry has when nothing sets one: `%G ` for a
-        banner entry, then the text with `$N` for field N and `$N-` for the
-        last."""
         fields = self.fields()
         parts = ["%G "] if self.banner else []
         for literal, name, spec, conversion in _FORMATTER.parse(self.template):
@@ -107,7 +71,6 @@ class Message:
         return "".join(parts)
 
     def format(self) -> str:
-        """The entry's /fset format: the one set, else `default_format`."""
         found = fset.lookup(self.name) if self.name else None
         if found is None:
             return self.default_format()
@@ -116,43 +79,29 @@ class Message:
         return found
 
     def runs(self, **fields: Any) -> list[fset.Run]:
-        """The message through its /fset format as colour runs (`js.fset.runs`).
-        Every output target draws from these."""
+        """The message through its /fset format as colour runs; text() skips that format."""
         return fset.runs(self.format(), fset.words(_holes(self, fields)))
 
     def line(self, *, colour: bool = True, **fields: Any) -> str:
-        """The message as the screen shows it, through its /fset format.
-        `colour=False` is the plain text, for a channel that is not a screen."""
         parts = self.runs(**fields)
         return fset.to_ansi(parts) if colour else fset.to_plain(parts)
 
     def body_runs(self, **fields: Any) -> list[fset.Run]:
-        """The entry's runs without the banner glyph its format leads with
-        (`%G `, alone or in one colour): a piece of a row, or a line for a
-        channel that adds the glyph itself."""
         fmt = _LEADING_GLYPH.sub("", self.format(), count=1)
         return fset.runs(fmt, fset.words(_holes(self, fields)))
 
     def words(self, **fields: Any) -> str:
-        """The entry's wording through its /fset format, plain and without a
-        leading banner glyph: for a channel that takes text and no colour, such
-        as an argument parser's help or an input prompt."""
         return fset.to_plain(self.body_runs(**fields))
 
     def body(self, **fields: Any) -> str:
-        """`body_runs` as text with 24-bit colour escapes (`js.fset.to_ansi`)."""
         return fset.to_ansi(self.body_runs(**fields))
 
     def said(self, **fields: Any) -> Said:
-        """`text()` that keeps its entry, so a printer shows it with this
-        entry's format."""
         return Said(self, fields)
 
     def sample_fields(self, text: Callable[[int, str], str]) -> dict[str, Any]:
-        """A value for every field of the entry that its spec takes:
-        ``text(index, name)`` where the spec takes text, else a number (a
-        fraction under a `%` spec). A name a spec nests, as in `{tool:<{width}}`,
-        is 6."""
+        """text(index, name) where the spec takes text, else 1234, or 0.42 under %; nested widths
+        get 6."""
         values: dict[str, Any] = {}
         fields = self.fields()
         for _name, spec, _conversion in fields:
@@ -175,9 +124,6 @@ class Message:
 
 
 class Said(str):
-    """A filled message. It is its text; `message` and `fields` are what
-    produced it."""
-
     message: Message
     fields: dict[str, Any]
 
@@ -191,25 +137,19 @@ class Said(str):
         return self.message, self.fields
 
     def words(self) -> str:
-        """Its wording through its entry's format, plain (`Message.words`)."""
         return self.message.words(**self.fields)
 
 
 def set_banner(value: str) -> None:
-    """Make ``value``, the BANNER setting, the banner slot."""
     global BANNER
     BANNER = value
 
 
-# A format's leading banner glyph: `%G ` alone, or in one colour.
 _LEADING_GLYPH = re.compile(r"^(?:%C\d\d)?%G(?:%C)? ")
 
 
 def _holes(message: Message, fields: dict[str, Any]) -> list[fset.Word]:
-    """The entry's fields filled from ``fields``, in order, as text. A
-    `said()` entry in a field, or an error raised with one, is drawn through
-    its own format: its colour runs, which keep their colours whatever the
-    target (`fset.runs`)."""
+    """A said() value is drawn through its own format, keeping its colours on any target."""
     values: list[fset.Word] = []
     for name, spec, conversion in message.fields():
         value = fields[name] if name in fields else _FORMATTER.get_field(name, (), fields)[0]
@@ -227,8 +167,7 @@ def _holes(message: Message, fields: dict[str, Any]) -> list[fset.Word]:
 
 
 def _said_runs(said: Said, spec: str) -> list[fset.Run] | str:
-    """A `said()` entry's runs through its own format, padded as ``spec``
-    pads it; its words alone when ``spec`` does more than pad."""
+    """Colour survives only padding; a spec that does more drops to plain words."""
     parts = said.message.body_runs(**said.fields)
     words = fset.to_plain(parts)
     shaped = format(words, spec)
@@ -252,28 +191,21 @@ def color_system(stream: Any) -> str | None:
 
 
 def for_stream(text: str, stream: Any = None) -> str:
-    """``text``, which may carry colour escapes, as ``stream`` (stdout by
-    default) takes it: as it is on a terminal with colour on, plain anywhere
-    else. Every printer that writes drawn text goes through here or
-    `line_for`."""
+    """text with its colour escapes removed unless stream is a terminal and NO_COLOR is unset."""
     stream = stream if stream is not None else sys.stdout
     return text if is_terminal(stream) and fset.colour_on() else fset.plain(text)
 
 
 def line_for(message: Message, /, *, file: Any = None, **fields: Any) -> str:
-    """The line `say` prints to `file`, stdout by default."""
     stream = file if file is not None else sys.stdout
     return message.line(colour=is_terminal(stream), **fields)
 
 
 def say(message: Message, /, *, file: Any = None, flush: bool = False, **fields: Any) -> None:
-    """Print `message` to stdout, or to `file`."""
     print(line_for(message, file=file, **fields), file=file, flush=flush)
 
 
 def words_of(text: str) -> str:
-    """``text`` as plain text for a dump or a file: a `said()` entry worded
-    through its format (`Said.words`), any other text as it is."""
     return text.words() if isinstance(text, Said) else text
 
 
@@ -283,37 +215,29 @@ class AskedWrong(ValueError):
 
 
 def of_error(error: BaseException) -> str:
-    """What ``error`` says: the `said()` entry it was raised with, which keeps
-    its format for wherever it is shown, else its text."""
     if len(error.args) == 1 and isinstance(error.args[0], Said):
         return error.args[0]
     return str(error)
 
 
 def failure_line(error: str) -> str:
-    """A failure as the screen shows it: a `said()` entry through its own
-    format, any other text through FAILED's."""
     if isinstance(error, Said):
         return line_for(error.message, **error.fields)
     return line_for(FAILED, error=error)
 
 
 def say_said(said: Said, /, *, file: Any = None, flush: bool = False) -> None:
-    """Print a message `said()` made."""
     say(said.message, file=file, flush=flush, **said.fields)
 
 
 def warn(message: Message, /, **fields: Any) -> None:
-    """Print `message` to stderr."""
     say(message, file=sys.stderr, flush=True, **fields)
 
 
 class ArgumentParser(argparse.ArgumentParser):
-    """argparse with its headings and its refusal in entries. A bad command
-    line prints the usage, then ARGUMENTS_REFUSED on stderr, and exits 2."""
+    """A bad command prints usage, then ARGUMENTS_REFUSED, and exits 2 unless on_error is set."""
 
     def __init__(self, *args: Any, add_help: bool = True, **kwargs: Any) -> None:
-        # Called with (parser, message) in place of the usage and exit.
         self.on_error: Callable[..., Any] | None = None
         kwargs.setdefault("formatter_class", _HelpFormatter)
         kwargs.setdefault("allow_abbrev", False)
@@ -337,7 +261,6 @@ class _HelpFormatter(argparse.HelpFormatter):
 
 
 def plural(n: int, word: str) -> str:
-    """`n word`, with an s when n is not one."""
     return (COUNT_ONE if n == 1 else COUNT_MANY).words(number=n, noun=word)
 
 
@@ -482,12 +405,8 @@ AGENTS_MARK_STOPPED = Message("■", banner=False)
 AGENTS_ROW_RIGHT = Message("{name}  {model}  {tokens}  {age}", banner=False)
 AGENTS_FOLDED = Message("+{n} below", banner=False)
 AGENTS_EMPTY = Message("No subagents yet. The tasks the agent starts show here; n starts one.", banner=False)
-# One line of the board panel at the top of the REPL screen: who sent a
-# message to the main agent's seat, its kind, and its body's first line
-# (`js.board_panel`).
+# Board panel line: sender seat, kind, first line of the body (js.board_panel).
 BOARD_PANEL_LINE = Message("{seat} {kind}: {text}", banner=False)
-# The pane's title rule, and what the status bar says while the pane has the
-# focus: the pane's name, then each key and what it does (`screen._agents_pane`).
 AGENTS_TITLE = Message("agents", banner=False)
 PANE_KEYS = Message("{pane}: {keys}", banner=False)
 AGENTS_PANE = Message("AGENTS", banner=False)
@@ -501,7 +420,6 @@ AGENTS_KEY_NEW = Message("new", banner=False)
 AGENTS_KEY_INPUT = Message("input", banner=False)
 AGENTS_KEY_CLOSE = Message("close", banner=False)
 AGENTS_KEY_HELP = Message("keys", banner=False)
-# An opened row's fields, one a line under it, each after its label.
 AGENTS_FIELD_TASK = Message("task", banner=False)
 AGENTS_FIELD_TOOLS = Message("tools", banner=False)
 AGENTS_FIELD_LATEST = Message("latest", banner=False)
@@ -539,18 +457,13 @@ AGENTS_NO_SUCH = Message("No task or subagent {handle} under the main agent.")
 AGENTS_USAGE = Message("/agents [list | stop|pause|resume <handle> | restart [handle] | send <handle> <text> | open <handle> | new <agent> <task>]")
 BOARD_FOLLOW = Message("Subagents post to the board: js board {room} follows it; every board is in {log}")
 
-# Windows on the REPL screen (`js.subagent_windows`, `/window`).
-# The overview, `/window list`: a heading, one row per window drawn as the
-# tree of who started whom, then where to find the keys. A row's pieces come
-# padded to their column; `tree` is the row's branch glyphs, `state` a
-# WINDOW_STATE_* entry's words, WINDOW_VISIBLE's after it when on screen.
+# Row placeholders: tree is branch glyphs, state a WINDOW_STATE_* entry, pieces padded to column.
 WINDOW_LIST_HEADING = Message("{count} windows open of WINDOW_MAX {max}, {visible} on screen. {states}.")
 WINDOW_LIST_AGENTS = Message("Agents: {counts}", banner=False)
 WINDOW_LIST_NO_AGENTS = Message("No subagent windows", banner=False)
 WINDOW_LIST_COUNT = Message("{n} {state}", banner=False)
 WINDOW_LIST_CLOSED = Message("{windows} kept: /window closed lists them, /window reopen N opens one again.")
 WINDOW_ROW = Message("{number}{mark} {tree}{who}  {state}  {doing}{task}", banner=False)
-# The tree's glyphs; each level of the tree is three cells wide.
 WINDOW_TREE_BRANCH = Message("├─", banner=False)
 WINDOW_TREE_LAST = Message("└─", banner=False)
 WINDOW_TREE_STEM = Message("│", banner=False)
@@ -560,7 +473,6 @@ WINDOW_DOING_TOKENS = Message("out {tokens}", banner=False)
 WINDOW_DOING_QUEUED = Message("{lines} queued", banner=False)
 WINDOW_KEYS_HINT_KEY = Message("{key} or /window keys lists every window key and /window op.")
 WINDOW_KEYS_HINT = Message("/window keys lists every window key and /window op.")
-# The line under each window of a split screen.
 WINDOW_LABEL = Message(" [{number}{mark}] {who}{parent}  {state}  {doing}{task}", banner=False)
 WINDOW_LABEL_PARENT = Message(", from {number}", banner=False)
 WINDOW_MAIN = Message("main", banner=False)
@@ -570,15 +482,12 @@ WINDOW_STATE_FINISHED = Message("finished after {elapsed}", banner=False)
 WINDOW_STATE_FAILED = Message("failed after {elapsed}", banner=False)
 WINDOW_STATE_CANCELLED = Message("cancelled after {elapsed}", banner=False)
 WINDOW_STATE_NEW = Message("new: the next line starts it", banner=False)
-# What the heading counts each state as.
 WINDOW_COUNT_RUNNING = Message("running", banner=False)
 WINDOW_COUNT_ENDED = Message("ended", banner=False)
 WINDOW_COUNT_NEW = Message("new", banner=False)
 WINDOW_MARK_CURRENT = Message("*", banner=False)
 WINDOW_MARK_ACTIVE = Message("+", banner=False)
 WINDOW_VISIBLE = Message(", on screen", banner=False)
-# `/window keys` and `/help window`: the window keys as the keymap binds
-# them, then every /window op.
 WINDOW_KEYS_HEADING = Message("Window keys, as the keymap binds them now:", banner=False)
 WINDOW_KEY_ROW = Message("  {keys}  {doc}", banner=False)
 WINDOW_KEY_RANGE = Message("{first} to {last}", banner=False)
@@ -592,10 +501,7 @@ WINDOW_PLACEHOLDER_NAME = Message("NAME", banner=False)
 WINDOW_PLACEHOLDER_AGENT = Message("AGENT", banner=False)
 WINDOW_PLACEHOLDER_MODEL = Message("MODEL", banner=False)
 WINDOW_PLACEHOLDER_OP = Message("OP", banner=False)
-# An argument an op may go without, as its usage shows it.
 WINDOW_OPTIONAL = Message("[{placeholder}]", banner=False)
-# `/window help`: every op; `/window help OP`: that op, its
-# argument and an example.
 WINDOW_HELP_HEADING = Message("/window ops, run in order on the current window:", banner=False)
 WINDOW_HELP_HINT = Message("/window help OP shows one op and an example; /window keys adds the keys.",
                            banner=False)
@@ -667,7 +573,6 @@ WINDOW_ARG_AGENT = Message("an agent name", banner=False)
 WINDOW_ARG_MODEL = Message("a model ID, optionally prefixed with its provider", banner=False)
 WINDOW_ARG_CLOSED = Message("a number from /window closed, or a name", banner=False)
 WINDOW_ARG_OP = Message("a /window op", banner=False)
-# `/agent` and `/window agent`: the agent of the window you are in.
 AGENT_OF_WINDOW = Message("Window {number} runs agent {agent}; /agent NAME goes on with NAME.")
 WINDOW_AGENT_SET = Message("Window {number}: the next line starts a conversation with {agent}.")
 CHAT_AGENT_SET = Message("Window {number}: the chat goes on with {agent}, on {model}.")
@@ -726,9 +631,8 @@ COST_TOKENS = Message(
 COST_MODEL = Message("  {model}: {calls}, {tokens} tokens, {cost}", banner=False)
 COST_UNPRICED = Message("no price")
 COST_PARTLY_PRICED = Message("{cost} + {calls} with no price")
-# The session summary (`js.session_summary`): the box /stats and the REPL's
-# exit print, and the lines a -p --debug run ends with. Every glyph, word and
-# layout is here; defaults/etc/fset colours them with the COLOR_SUMMARY_* roles.
+# Session summary; where defaults/etc/fset has the entry too, the screen shows that wording: change
+# both.
 SUMMARY_TOP = Message("┌──────[ js session ]──────────────────────---─--──-- -- -   -", banner=False)
 SUMMARY_DIVIDER = Message("├──────[ models ]──────────---─--──-- -- -", banner=False)
 SUMMARY_BOTTOM = Message("└──────────────────────────────────────────---─--──-- -- -   -", banner=False)
@@ -743,7 +647,6 @@ SUMMARY_SUBAGENTS = Message("subagents: {runs} · {calls} · {ok} ok · {failed}
 SUMMARY_MODEL = Message(
     "{model} {tag}{pad}{cost} {filled}{unfilled} {reqs} · {input} in · {cached} cached · {output} out",
     banner=False)
-# Each counted thing in one and in many, for its count to read right.
 SUMMARY_CALLS_ONE = Message("{count} call", banner=False)
 SUMMARY_CALLS_MANY = Message("{count} calls", banner=False)
 SUMMARY_RUNS_ONE = Message("{count} run", banner=False)
@@ -786,8 +689,6 @@ SESSION_AUTO_TITLE_NONE = Message("No title written: the tiny role names no mode
 SESSION_AUTO_TITLE_FAILED = Message("title: no answer, {error}. /name TEXT names the chat; js --login, Roles, changes tiny.")
 ROLE_CHOICE_BAD = Message("{role}: {choice!r} is neither provider/model nor a family and its lowest version, like gpt-luna >= 6")
 ROLE_SHAPE_BAD = Message('{role}: write one model, or {{"model": MAIN, "fallback": [NEXT, ...], "effort": WORD}}')
-# A chat's model role (js/model_roles.py): the turn's move past an entry, and
-# why a role runs nothing.
 ROLE_MOVED = Message("{passed}; going on with {model}")
 ROLE_NOTHING_HERE = Message("{role}: no model to run on: {passed}")
 ROLE_NO_LOGIN = Message("{role}: no model to run on: {passed}. You have no login yet: run `js auth login`.")
@@ -974,7 +875,6 @@ EXEC_FAILED = Message("exec: {command} did not start: {error}")
 
 GENERATE_DESCRIPTION = Message("Generate media on a saved login, HTTP endpoint or Hugging Face Space.")
 
-# `js cleanup`.
 CLEANUP_DESCRIPTION = Message(
     "Clean agent workspaces on a clock: work unmodified for CLEANUP_ARCHIVE_AGE_MAX moves to the "
     "archive with its junk gone, is gzipped at CLEANUP_GZIP_AGE_MAX and tarred at CLEANUP_TAR_AGE_MAX. "
@@ -1033,9 +933,6 @@ GENERATE_OPERATIONS = {
     "extend-video": Message("Continue a video."),
 }
 
-# Why a command of `js.commands` runs on one side only, said on the other.
-
-# What a command that runs in the shell too is, as `js --help` and /help list it.
 COMMANDS_HEADING = Message("COMMANDS", banner=False)
 COMMANDS_HELP = Message("Show the options of a command.", banner=False)
 COMMANDS_ROW = Message("  js {name}   {summary}", banner=False)
@@ -1056,13 +953,11 @@ COMMAND_SAY = Message("Send a message to a running main agent, or to one of its 
 COMMAND_AUTH = Message("Log in to a provider from flags with no screen, log out, list the logins.", banner=False)
 COMMAND_COMPLETIONS = Message("Print the script that completes js at Tab in bash, zsh or fish.", banner=False)
 
-# `js completions` (`js.shell_completion`).
 COMPLETIONS_DESCRIPTION = Message("Print the script that completes js command lines at Tab: commands, options, and "
                                   "what an option takes (agents, models, logins, sessions, settings, files). "
                                   "`just install` writes it where each shell looks.", banner=False)
 COMPLETIONS_OPT_SHELL = Message("bash, zsh or fish", banner=False)
 
-# `js board` and `js say` (`js.board_cli`).
 BOARD_DESCRIPTION = Message("Print the board log's latest entries and follow it as agents post: every board of "
                             "every run, or one.", banner=False)
 BOARD_OPT_WHICH = Message("a room (the start of its name, as `--debug` prints it) or a seat (main, t1.2): "
@@ -1136,7 +1031,6 @@ SHORT_HELP = Message(
     '  --help-full             Show every option, grouped by job.\n',
     banner=False)
 
-# argparse: its headings, its refusal, and each option's help.
 ARGS_USAGE_PREFIX = Message("Usage: ")
 ARGS_POSITIONALS = Message("Arguments")
 ARGS_OPTIONS = Message("Options")
@@ -1353,7 +1247,6 @@ SESSION_NONE_MATCH = Message("No chat matches {query!r}.")
 SESSION_OPEN_NOW = Message("Open in a running js.", banner=False)
 SESSION_ROTATED = Message("Rotated into the archive; continuing it brings it back.", banner=False)
 
-# `js agents`.
 AGENTS_COMMAND_USAGE = Message("js agents [FILTER] [--json]", banner=False)
 AGENTS_DESCRIPTION = Message(
     "List the agents: what each is for, its kind, the layer it comes from and whether it works.\n"
@@ -1415,7 +1308,6 @@ AGENTS_NEW_EXISTS = Message("Agent {agent} already exists, nothing made: {path}"
 AGENTS_NEW_SHADOWS_STOCK = Message("Agent {agent} shadows the stock agent of that name.")
 AGENTS_NEW_MADE = Message("Made agent {agent} at {path}")
 
-# `js init`.
 INIT_DESCRIPTION = Message("Make the current directory a js project: git init outside a repository, and a .js/ "
                            "with a settings.json, an empty jsrc, etc/agents/, etc/commands/, lib/skills/, bin/ and the links "
                            "agents -> etc/agents and skills -> lib/skills. Never overwrites. "
@@ -1459,7 +1351,6 @@ OPT_NO_SHELL_HISTORY = Message(
     "Keep your recent shell commands out of the prompt for this run: envctx skips its recent_shell block. "
     "Set ENVCTX_HIST=0 in your environment to make that permanent.")
 
-# `python -m js.toolstats`, `python -m js.tooldiag`.
 TOOLSTATS_DESCRIPTION = Message(
     "Summarize one js session's tool traffic as a single JSON object: calls per tool, results that came "
     "back as errors, assistant turns, bytes of arguments and results, and shell commands that reached for "
@@ -1483,8 +1374,6 @@ OPT_TOOLDIAG_SURFACE = Message("Tool entries as js --tools takes them, e.g. \"sh
 BAD_FLAG_VALUE = Message("{flag} {value}: {error}")
 PROMPT_EMPTY = Message("Prompt is empty.")
 TURN_INTERRUPTED = Message("Turn interrupted.")
-# --cap (js/run_cap.py): a value it does not take, a mode it does not run in,
-# what is left after a -p run's model call, and the cap that ran out.
 CAP_BAD_VALUE = Message("--cap {value}: give time as 90s, 60m or 2h, or tokens as 100k, 1.5M or a bare number, above 0.")
 LEG_BAD_VALUE = Message("--leg {value}: give tokens as 100k or a bare number, above 0.")
 PROMPT_OVER_LIMIT = Message("prompt: up to {tokens} tokens, over --leg {limit}, so it was not sent", banner=False)
@@ -1498,8 +1387,6 @@ NO_ANSWER = Message("The model returned no answer.")
 # What a -p run begins with: its model as --model or -u takes it, and " · EFFORT".
 PROMPT_MODEL = Message("{model}{effort}")
 CONTINUE_HINT = Message("Continue: {command}")
-
-# One-shot: what a turn is doing, while nothing else shows it.
 
 # --- Benchmarks --------------------------------------------------------------
 
@@ -1579,7 +1466,6 @@ ATTACHMENT_REFERENCED = Message("Attachment {path} referenced by path ({size} by
 ATTACHMENT_LEFT_AS_TEXT = Message("{word} names no file: it stays in the text, nothing attached.")
 ATTACHMENT_NOT_A_FILE = Message("Attachment is not a regular file: {path}")
 ATTACHMENT_UNREADABLE = Message("Attachment {path} not read: {error}")
-# The paste-image key (js.clipimage): one line, and the input line is unchanged.
 CLIPBOARD_NONE = Message("No clipboard: no Wayland or X11 display. PASTE_IMAGE_COMMAND names a command that prints the image.")
 CLIPBOARD_TOOL_MISSING = Message("Clipboard image not read: {tool} is not installed.")
 CLIPBOARD_READ_FAILED = Message("Clipboard image not read: {tool}: {error}")
@@ -1599,7 +1485,7 @@ RESUME_MODEL_FALLBACK = Message("No login for {stamped}, the model this session 
 RESUME_AGENT_GONE = Message("No such agent: {left}, which this session was with. Continuing with {agent}.")
 RESUMED = Message("Resumed: {messages}.")
 EMPTY_SESSION = Message("Empty session. Nothing to resume: {path}")
-# One line per subagent the chat's killed process left mid-turn (`task_records`).
+# Interrupted subagents from the chat's task_records; a killed process leaves them mid-turn.
 SUBAGENT_INTERRUPTED = Message("Interrupted subagent {handle} · {label} · {agent} · {folder}")
 SUBAGENT_INTERRUPTED_NO_CHAT = "no chat yet"
 SUBAGENTS_INTERRUPTED_HINT = Message("/agents restart restarts them all, /agents restart <handle> one; the agent was told too.")
@@ -1610,7 +1496,7 @@ NO_SUCH_AGENT = Message(
 
 # --- A turn ------------------------------------------------------------------
 
-# The turn's own report lines. `label` is "" or the caller's, "Subagent 2: ".
+# label is empty, or a caller's prefix such as 'Subagent 2: '.
 RUN_LINE = Message("run  {fields}")
 CALL_STATS = Message("{label}{ms}ms  finish={finish}  tool_calls={tool_calls}  {tokens} tok{speed}{ttft}{cache}")
 MCP_EAGER_SERVER_DOWN = Message("MCP server {server!r} is eager but did not start, so its tools are not on the surface: {error}")
@@ -1637,12 +1523,7 @@ RETRY_COUNTDOWN = Message("Retry {n}/{of} in {seconds:.0f}s")
 FIRST_BYTE_COUNTER = Message("Waiting for first byte {waited}")
 STEERED = Message("Steered.")
 
-# A subagent's run, from launch to end. `handle` is its run's path from the
-# chat (`defaultagent-02/do-01`: do-01, started by defaultagent-02), or
-# its agent when it is not saved; `position` is "" or SUBAGENT_POSITION's
-# words; `label` says what it is for; `effort` is "" or SUBAGENT_EFFORT's
-# words; `tokens` is "" or SUBAGENT_TOKENS's; `window` is "",
-# SUBAGENT_WINDOW's or SUBAGENT_NO_WINDOW's words.
+# handle is the run's path from the chat, or the agent's name if unsaved.
 SUBAGENT_STARTED = Message("Subagent {name}{position} started: {label}  {model}{effort}{window}")
 SUBAGENT_FINISHED = Message("Subagent {name}{position} {outcome}: {label}  {elapsed}{tokens}")
 SUBAGENT_POSITION = Message(" ({index} of {total})", banner=False)
@@ -1657,7 +1538,6 @@ COMPACTION_FAILED = Message("Compaction failed: {error}")
 
 # --- The network channel -----------------------------------------------------
 
-# A network line built from pieces, and a line behind its caller's label.
 NET_LINE = Message("{text}")
 NET_LABELLED = Message("{label}: {text}")
 NET_CONNECTING = Message("Connecting: {url}")
@@ -1668,8 +1548,7 @@ NET_ROLE_CONNECTED = Message("{role}: connected: {host}  {ms}ms")
 NET_COMPACTING = Message("Compacting: {model} via {url}")
 NET_CACHE_BREAK = Message(
     "Prompt cache break: cache read {before} -> {after} tokens, down {drop:.0%}, {idle}s since the last request")
-# A failed request: what failed (an HTTP status, or one of the kinds below,
-# each painted in COLOR_ERROR), then what it names.
+# The status or kind is its own entry, so defaults/etc/fset can colour it (slot 04).
 NET_FAILURE = Message("{kind}: {detail}", banner=False)
 NET_STATUS_FAILURE = Message("{status} {reason}", banner=False)
 NET_FAILURE_STATUS = Message("{status}", banner=False)
@@ -1695,7 +1574,6 @@ LOGOUT_FAILED = Message("Logout failed: {error}")
 LOGGED_OUT = Message("Logged out of {provider}")
 NOT_LOGGED_IN = Message("Not logged in to {provider}")
 
-# js auth: logging in from the command line, with no screen (`js.auth_cli`).
 AUTH_USAGE = Message("js auth COMMAND [...]", banner=False)
 AUTH_DESCRIPTION = Message(
     "log in to model providers, log out, list logins\n"
@@ -1837,7 +1715,6 @@ LOGIN_TEST_USER = Message("[user] {prompt}")
 LOGIN_TEST_FAILED = Message("Test call to {model} failed: {error}")
 LOGIN_TEST_ANSWER = Message("[assistant] {answer}")
 LOGIN_PLACEHOLDER_KEY = Message("No key given. Storing placeholder '{key}'; local endpoints ignore it.")
-# js auth login's screen: Providers, Keys, Roles and Settings.
 LOGIN_SCREEN_TITLE = Message("login", banner=False)
 LOGIN_TAB_PROVIDERS = Message("Providers", banner=False)
 LOGIN_TAB_KEYS = Message("Keys", banner=False)
@@ -1852,7 +1729,6 @@ LOGIN_HINT_PICK = Message("type to filter · ↑↓ move · ⏎ choose · esc ba
 LOGIN_PICK_NOTHING = Message("Nothing matches what you typed.", banner=False)
 LOGIN_EXAMPLE = Message("e.g. {example}", banner=False)
 
-# Providers
 LOGIN_FRAME_PROVIDERS = Message("providers", banner=False)
 LOGIN_HINT_PROVIDERS = Message("⏎ open · a add · t test · m models · u update · r rename · d remove", banner=False)
 LOGIN_HINT_PROVIDERS_ADD = Message("⏎ choose · a add provider · c custom endpoint", banner=False)
@@ -1875,7 +1751,6 @@ LOGIN_RENAMED = Message("Renamed {old} to {new}", banner=False)
 LOGIN_PROVIDER_UPDATED = Message("{provider} saved", banner=False)
 LOGIN_NOTHING_CHANGED = Message("Nothing changed", banner=False)
 
-# A saved login's details
 LOGIN_HINT_DETAIL = Message("⏎ choose · u update · m models · p parameters · t test · r rename · d remove · esc back",
                             banner=False)
 LOGIN_LABEL_URL = Message("address", banner=False)
@@ -1909,7 +1784,6 @@ LOGIN_DEFAULT_SAVED = Message("{setting}: {value}", banner=False)
 LOGIN_VALUE_FALLS_BACK = Message("not set here", banner=False)
 LOGIN_HINT_DEFAULTS = Message("⏎ change · ←→ cycle · ? details · r clear · esc back", banner=False)
 
-# Adding a provider
 LOGIN_FRAME_ADD = Message("add a provider", banner=False)
 LOGIN_PICK_PROVIDER_PLACEHOLDER = Message("type a provider, e.g. openrouter", banner=False)
 LOGIN_PICK_SECTION_SAVED = Message("Saved logins", banner=False)
@@ -1973,7 +1847,6 @@ KEY_LINK_BROKEN = Message("login {name}: key link {link}: {error}")
 LOGIN_BAD_HEADER = Message("{piece} is not Name=value", banner=False)
 LOGIN_SAVED_WITHOUT_MODELS = Message("{provider} saved without models: fetch them from Models", banner=False)
 
-# Fetching models
 LOGIN_FRAME_FETCH = Message("models of {provider}", banner=False)
 LOGIN_FETCHING_FROM = Message("Asking {url} for its models", banner=False)
 LOGIN_FETCH_HELP = Message("A server that is slow to wake can take a while; esc gives up.", banner=False)
@@ -1983,7 +1856,6 @@ LOGIN_FETCH_FAILED_HELP = Message("Check the address and key. r tries again, e e
 LOGIN_HINT_FETCHING = Message("esc give up", banner=False)
 LOGIN_HINT_FETCH_FAILED = Message("r try again · e edit · s save without models · esc back", banner=False)
 
-# Which models to keep
 LOGIN_FRAME_MODELS = Message("models of {provider}", banner=False)
 LOGIN_MODELS_KEPT = Message("{kept} of {total} kept", banner=False)
 LOGIN_MODELS_NEW = Message("{count} new", banner=False)
@@ -2006,7 +1878,6 @@ LOGIN_HINT_MODELS = Message("a all/none · / filter · p parameters · t test ·
 LOGIN_CONFIRM_DROP_MODELS = Message("Leave without saving the models you picked?", banner=False)
 LOGIN_HINT_MODELS_FILTER = Message("⏎ done · esc clear", banner=False)
 
-# Test
 LOGIN_FRAME_TEST = Message("test {provider}", banner=False)
 LOGIN_FRAME_TEST_MODEL = Message("model to test on {provider}", banner=False)
 LOGIN_TEST_MODEL = Message("model", banner=False)
@@ -2020,7 +1891,6 @@ LOGIN_TEST_NEEDS_MODEL = Message("{provider} has no models kept to test with: fe
                                  banner=False)
 LOGIN_HINT_TEST = Message("⏎ send again · m other model · esc back", banner=False)
 
-# What the catalog says of a model
 LOGIN_FACT_CONTEXT = Message("{tokens} context", banner=False)
 LOGIN_FACT_OUTPUT = Message("{tokens} output", banner=False)
 LOGIN_FACT_PRICE = Message("${input} in / ${output} out per million tokens", banner=False)
@@ -2029,7 +1899,6 @@ LOGIN_FACT_UNKNOWN = Message("The model catalog knows nothing of this model.", b
 LOGIN_FACT_ROLES = Message("holds: {roles}", banner=False)
 LOGIN_FACT_NO_ROLES = Message("no role uses it yet", banner=False)
 
-# Keys
 LOGIN_FRAME_KEYS = Message("keys", banner=False)
 LOGIN_HINT_KEYS = Message("⏎ edit · a add · d clear", banner=False)
 LOGIN_KEY_IN_FILE = Message(".env", banner=False)
@@ -2058,7 +1927,6 @@ LOGIN_KEY_CLEARED = Message("{name} cleared from the .env", banner=False)
 LOGIN_KEY_NOT_IN_FILE = Message("{name} is not in the .env; it comes from the environment", banner=False)
 LOGIN_KEY_UNCHANGED = Message("{name} unchanged", banner=False)
 
-# Roles
 LOGIN_FRAME_ROLES = Message("roles", banner=False)
 LOGIN_HINT_ROLES = Message("⏎ main model · f fallbacks · e effort · n new role · d clear", banner=False)
 LOGIN_ROLES_COL_ROLE = Message("ROLE", banner=False)
@@ -2155,7 +2023,6 @@ LOGIN_CONFIRM_CLEAR_ROLE = Message("Take {role} back to auto?", banner=False)
 LOGIN_CONFIRM_REMOVE_ROLE = Message("Remove the role {role}?", banner=False)
 LOGIN_CONFIRM_CLEAR_DEFAULT = Message("Clear {role}? js then has no main model.", banner=False)
 
-# Settings
 LOGIN_FRAME_SETTINGS = Message("settings", banner=False)
 LOGIN_HINT_SETTINGS = Message("⏎/space change · ←→ tab · / search · ? details · r reset", banner=False)
 LOGIN_HINT_SETTINGS_SEARCH = Message("type to search · ↑↓ move · ⏎ change · ^R reset · esc done", banner=False)
@@ -2211,7 +2078,6 @@ HOME_LINK_ELSEWHERE = Message("{link} leads to {target}, which js does not read;
 HOME_PREVIOUS_LAYOUT = Message("{home} is in the layout before etc/ and var/, which js does not read. "
                                "js init -b starts a new home instead. Old directories: {dirs}")
 HOME_PREVIOUS_LAYOUT_STOP = Message("Not starting: js does not read {home}")
-# Old-layout directories with files in them, in a home of the current layout.
 HOME_STRAY_DIRS = Message("js starts, but does not read the files in {dirs}: {what} of the layout before etc/ and "
                           "var/, in a home of the current one.")
 PROJECT_OLD_SHAPE = Message("{layer} is in the shape before etc/ and lib/; js does not read its agents, skills, "
@@ -2245,7 +2111,6 @@ ROTATE_SKIP_CONFLICT = Message("its archive {archive} holds other bytes", banner
 RESTORE_WOULD = Message("{size:>10}  {path}", banner=False)
 RESTORE_DRY_SUMMARY = Message("Would restore {files} files, {size} archived.")
 RESTORE_SUMMARY = Message("Restored {files} files, {size} in all.")
-# `js expand`.
 EXPAND_DESCRIPTION = Message(
     "Expand prompt files the way a run does and print what the model would be sent; no model is "
     "called and nothing is saved. With FILE, each file is read as its name makes it and expanded "
@@ -2284,7 +2149,6 @@ EXPAND_RECORDED_NOTE = Message("The session sends the system prompt it recorded,
                                banner=False)
 EXPAND_HAS_MESSAGES = Message("Session {session} has messages: its agent's message files are not sent again.")
 EXPAND_NOT_A_FILE = Message("No such file: {path}")
-# `js rotate`.
 ROTATE_DESCRIPTION = Message("Move sessions and logs not modified in AGE to ~/.js/var/archive, compressed one file "
                              "per original; with --restore, put archived files back. Rotated sessions are still "
                              "listed, searched and resumed.")
@@ -2322,7 +2186,6 @@ SCHEDULE_NEXT_UNKNOWN = Message("unknown")
 SCHEDULE_DAILY = Message("every day", banner=False)
 SCHEDULE_MONTHLY = Message("on the 1st of every month", banner=False)
 SCHEDULE_NO_CHECKOUT = Message("Not scheduled: {error}")
-# `js bump-deps`.
 BUMP_DESCRIPTION = Message(
     "Bump the dependencies of the js checkout js runs from, in a fresh worktree of its main: uv lock "
     "--upgrade, declared floors follow the lock, js's patch version up one, uv lock, then just lint "
@@ -2424,7 +2287,6 @@ AGENT_DIR_UNREADABLE = Message("Agent directory {path} not read: {error}. Its ag
 TOOL_ENTRY_UNMATCHED = Message("Tool entry {entry!r} in {where} names no tool; ignored.")
 TOOL_PROFILE_LEAVES_NO_TOOLS = Message("The tool profile for models matching {match} leaves no tools, so it is ignored.")
 DESCRIPTION_PROBLEM = Message("{problem}")
-# `label` is "Tool description NAME: " or "A tool description: ".
 DESCRIPTION_NESTED_BLOCK = Message(
     "{label}a nested {{{{#if}}}}/{{{{#unless}}}} block is not supported; the model sees it as written.")
 DESCRIPTION_BLOCK_NAMES_NO_TOOL = Message(
@@ -2437,7 +2299,6 @@ SKILL_NAME_OFF_SPEC = Message("Skill {path}: name {name!r} is not lowercase lett
 SKILL_NAME_NOT_DIRECTORY = Message("Skill {path}: name {name!r} does not match its directory {directory!r}; loaded anyway")
 ENV_SETTING_IGNORED = Message("{name}: {error}. Ignored.")
 DIRECTIVE_NOT_EXPANDED = Message("Directive not expanded: {error}")
-# Why a directive was not expanded: the {error} hole of DIRECTIVE_NOT_EXPANDED.
 DIRECTIVE_UNKNOWN_SUBSYSTEM = Message("Unknown inline subsystem {name!r}. Known: {known}")
 DIRECTIVE_CODE_OFF = Message(
     "Inline {name!r} runs code, and inline code is off: "
@@ -2472,7 +2333,6 @@ EXPECTED_URL = Message("expected a URL starting with http:// or https://, got {v
 EXPECTED_INTEGER = Message("expected an integer")
 EXPECTED_NUMBER = Message("expected a number")
 EXPECTED_FINITE_NUMBER = Message("expected a finite number")
-# A number outside its bound; {bound} is one of the BOUND_* below.
 EXPECTED_BOUND = Message("expected {bound}")
 VALUE_INTEGER = Message("an integer", banner=False)
 VALUE_NUMBER = Message("a number", banner=False)
@@ -2506,20 +2366,16 @@ UNKNOWN_PROVIDER_ID = Message("unknown provider id: {provider!r}; nearest: {near
 
 # --- What a setting or /fset entry takes (js/setting_choices.py) --------------
 
-# One line of the list `/set NAME` and `/fset NAME` print under the value.
 CHOICES_LINE = Message("  {text}", banner=False)
-# The headings of that list.
 CHOICES_ALL = Message("choices", banner=False)
 CHOICES_KNOWN = Message("known (any other word is taken too)", banner=False)
 CHOICES_TAKES = Message("takes", banner=False)
 CHOICES_DARK = Message("dark background", banner=False)
 CHOICES_LIGHT = Message("light background", banner=False)
-# Where /help says the choices come from.
 HELP_CHOICES_FROM = Message("Choices, from {source}:", banner=False)
 CHOICES_FROM_PYGMENTS = Message("the Pygments styles installed, by the style's background colour", banner=False)
 CHOICES_FROM_THEMES = Message("the theme files in {searched}", banner=False)
 CHOICES_FROM_PROVIDERS = Message("the provider table and the saved logins", banner=False)
-# What each value of a setting does.
 CHOICE_NO_THEME = Message("no theme: the palette is defaults/etc/fset's", banner=False)
 CHOICE_STEER_NOW = Message("joins the running turn at its next tool boundary", banner=False)
 CHOICE_STEER_BATCH = Message("every line typed during the turn is one message after it", banner=False)
@@ -2565,7 +2421,6 @@ PROVIDER_NOT_CONFIGURED = Message(
 
 # --- Tool policy table (/tools) ----------------------------------------------
 
-# tools.yaml and tool-chain entries that cannot be resolved: exception text.
 POLICY_UNREADABLE = Message("{path}: tools.yaml not read: {error}")
 POLICY_NOT_A_MAPPING = Message("{path}: tools.yaml must be a mapping of tags and ban.")
 POLICY_UNKNOWN_KEYS = Message("{path}: unknown keys {keys}. Allowed: tags, ban.")
@@ -2590,7 +2445,6 @@ TOOL_CHAIN_STATE = Message("State")
 TOOL_CHAIN_DECIDED_BY = Message("Decided by")
 TOOL_CHAIN_BAN = Message("ban {tool}: {patterns}", banner=False)
 
-# /tools and its verbs.
 TOOLS_VERBS = Message(
     "/tools                  the model's tools now, below\n"
     "/tools session ENTRY... change this chat's tools: NAME, NAME:lazy, NAME:ban, globs or tag:NAME,\n"
@@ -2622,7 +2476,6 @@ TOOLS_DESCRIPTION_REJECTED = Message("{name}: the edit is not usable ({error}), 
 
 # --- Status bar --------------------------------------------------------------
 
-# Each field of the status bar, drawn only when it has a value.
 STATUS_CLOCK = Message("[{clock}]", banner=False)
 STATUS_ROUTE = Message("{route}", banner=False)
 STATUS_CONTEXT = Message("ctx {tokens}", banner=False)
@@ -2631,10 +2484,8 @@ STATUS_PHASE = Message("{phase}", banner=False)
 STATUS_REPLY = Message("out {tokens}", banner=False)
 STATUS_WHO = Message("{who}", banner=False)
 STATUS_CACHE = Message("cache {pct}%", banner=False)
-# The idle cache keepalive's next refresh (js/cache_keepalive.py).
 STATUS_KEEPALIVE = Message("warm {at}", banner=False)
 STATUS_COST = Message("{cost}", banner=False)
-# What is left of the run's --cap (js/run_cap.py).
 STATUS_CAP = Message("cap {left}", banner=False)
 # Shown only where STATUS_FORMAT names them (%e, %k): the reasoning effort the
 # next turn asks for, and the input's editing mode.
@@ -2644,9 +2495,7 @@ TOPBAR_NO_TITLE = Message("no title: {reason}", banner=False)
 STATUS_COMPACTING = Message("compacting", banner=False)
 STATUS_WINDOW = Message("[{number}]", banner=False)
 STATUS_ACTIVITY = Message("[Act: {numbers}]", banner=False)
-# Output has landed under a view that does not follow the tail; the key that pages down to it.
 STATUS_BELOW = Message("▼ new output below · PgDn", banner=False)
-# The head of a long activity list and how many windows the rest names.
 STATUS_ACTIVITY_MORE = Message("{numbers} +{more}", banner=False)
 
 # --- Reasoning ---------------------------------------------------------------
@@ -2656,9 +2505,7 @@ REASONING_COUNT = Message("{tokens} tok", banner=False)
 
 # --- Folds -------------------------------------------------------------------
 
-# The hint on the first row of a block that folds (reasoning, a folded tool
-# row, a long result). The marked block, the one the fold_toggle key acts on,
-# names that key; every other names the keys that move the mark.
+# Only the marked block's hint names the fold key; the rest name the mark-moving keys.
 FOLD_HINT_EXPAND = Message("▸ {key} to expand", banner=False)
 FOLD_HINT_REASONING = Message("▸ {key} shows the reasoning", banner=False)
 FOLD_HINT_FOLD = Message("▸ {key} to fold", banner=False)
@@ -2669,7 +2516,6 @@ FOLD_NONE = Message("Nothing in this window folds.")
 TOOL_ARGS_UNPARSED = Message("<arguments are not a JSON object>")
 TOOL_NO_OUTPUT = Message("no output")
 TOOL_RUNNING = Message("running {elapsed}")
-# Before a call's last word on the row under its header.
 TOOL_RESULT_LEAD = Message("⎿")
 
 # --- The kernel panel --------------------------------------------------------
@@ -2735,7 +2581,6 @@ SESSIONS_BRANCHED = Message("Branched {parent} at {point} into {name}")
 
 # --- The demo (/demo, js demo) --------------------------------------
 
-# A group's heading, a section's under it, and the label over one sample.
 DEMO_GROUP = Message("━━ {group} ━━ {about}", banner=False)
 DEMO_SECTION = Message("── {title}", banner=False)
 DEMO_ITEM = Message("{label}", banner=False)
@@ -2825,9 +2670,7 @@ DEMO_SETTINGS = Message("the display settings this is drawn under", banner=False
 
 # --- The commit helper ---------------------------------------------------------
 
-# `python -m js.commit_helper` prints these with .text(): the commit agent reads
-# its output through a shell and its survey goes into the agent's prompt, so no
-# colour or slot is added.
+# No colour: the commit agent reads this through a shell.
 COMMIT_HELPER_HELP = Message(
     "Usage: python3 -m js.commit_helper [-C DIR|--repo DIR] <command>\n"
     "\n"
@@ -2883,7 +2726,6 @@ COMMITTED = Message("Committed.")
 # --- /fset ---------------------------------------------------------------------
 
 FSET_UNKNOWN = Message("Unknown /fset entry: {name}. /fset lists them.")
-# A refusal of a value for NAME, the reason worded by its own format.
 FSET_REFUSED = Message("{name}: {error}")
 FSET_NO_THEME = Message("{error}; searched {searched}")
 FSET_MARK_MODIFIER = Message("a mark takes no variation selector or skin-tone modifier")
@@ -2899,8 +2741,6 @@ FSET_EMPTY = Message("{name}:")
 
 COMPACTING_ROLE = Message("Compacting", banner=False)
 
-# The idle cache keepalive (js/cache_keepalive.py): the role its refreshes
-# go out under and why it stops, for the trace.
 KEEPALIVE_ROLE = Message("Cache keepalive", banner=False)
 # Said in the chat: a refresh that failed until the user does something about it.
 KEEPALIVE_FAILED = Message("cache: refresh failed: {error}")
@@ -3278,7 +3118,6 @@ ROLE_ENTRY_SAME_LOGIN = "not asked, it is on the same {login} login"
 
 ROLE_ENTRY_NO_LOGIN = "has no login"
 
-# After a provider's refusal of a model named by one word.
 MODEL_NO_SHORT_NAME = "{model!r} is no short name of js either: {names}. `js --list-models` prints every model."
 
 ROLE_ENTRY_UNREAD = "is on no list js read ({unread})"
@@ -3459,7 +3298,6 @@ MCP_CONFIG_MCP_SERVER_URL_MUST_NOT_CONTAIN_USERINFO = "mcp server {name!r}.url m
 
 MCP_CONFIG_MCP_SERVER_STDIO_FIELDS_REQUIRE_COMMAND = "mcp server {name!r} stdio fields require command"
 
-# Every entry by name; each knows its own, for its /fset format.
 ENTRIES: dict[str, Message] = {name: value for name, value in globals().items() if isinstance(value, Message)}
 for _name, _entry in ENTRIES.items():
     _entry.name = _name

@@ -12,9 +12,6 @@ from collections.abc import Iterator
 
 
 def first_word(text: str) -> tuple[str, str]:
-    """The first word of ``text`` and the rest after it, stripped, split at
-    any run of whitespace: how `set`, `fset`, `on` and every command line,
-    typed or in a jsrc, are read."""
     parts = text.strip().split(maxsplit=1)
     if not parts:
         return "", ""
@@ -22,9 +19,7 @@ def first_word(text: str) -> tuple[str, str]:
 
 
 def split_command(line: str) -> tuple[str, str] | None:
-    """``(verb, arg)`` for a command line, or None for a blank/comment line.
-    One leading ``/`` is stripped: it is required at the input line and
-    optional everywhere else."""
+    """The prompt requires a leading `/`; command files, aliases and event handlers may omit it."""
     body = line.strip()
     if body.startswith("/"):
         body = body[1:].lstrip()
@@ -106,16 +101,11 @@ def handler_commands(handler: str) -> list[str]:
     return [each for command in commands for each in handler_commands(command)]
 
 
-# What a jsrc line cannot hold as it is: a break `str.splitlines` splits a
-# file at, or space at either end, which a command strips; nor an empty
-# value, which a command reads as none. A value that starts with a quote is
-# quoted too, so it never reads as a literal.
+# A settings-file string is quoted here so coerce_value keeps its edge spaces and quotes.
 _UNHELD = re.compile("[\n\r\v\f\x1c\x1d\x1e\x85  ]|^\\s|\\s$|^\"")
 
 
 def line_literal(text: str) -> str:
-    """``text`` as one jsrc line holds it: as it is, or, when a line cannot
-    hold it as it is, a JSON string literal, every break in it escaped."""
     if text and not _UNHELD.search(text):
         return text
     quoted = json.dumps(text, ensure_ascii=False)
@@ -125,9 +115,6 @@ def line_literal(text: str) -> str:
 
 
 def from_line_literal(text: str) -> str:
-    """A string value as a jsrc line or a typed command gives it: a JSON
-    string literal is the string it spells (`line_literal`), anything else
-    is itself."""
     if len(text) >= 2 and text.startswith('"') and text.endswith('"'):
         try:
             value = json.loads(text)

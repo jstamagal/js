@@ -16,7 +16,6 @@ from typing import Any
 
 from . import messages as msgs, settings_file
 
-# CSV column order; JSON rows carry the same keys (plus any caller extras).
 ROW_FIELDS = (
     "name",
     "prompt",
@@ -90,9 +89,6 @@ def write_csv(path: str | Path, rows: list[dict], fields: tuple[str, ...] = ROW_
 
 def write_requested(json_path, csv_path, payload, rows, *, announce: bool = False,
                     fields: tuple[str, ...] = ROW_FIELDS) -> bool:
-    """``payload`` written to ``json_path`` and ``rows`` to ``csv_path`` in
-    the columns ``fields``, each when it is set; a file that cannot be written
-    is reported on stderr. False when one was not written."""
     ok = True
     for path, writer, data in ((json_path, write_json, payload),
                                (csv_path, lambda path, rows: write_csv(path, rows, fields), rows)):

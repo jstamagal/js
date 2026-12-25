@@ -1,18 +1,4 @@
-"""What js does to its home at startup: sweep `tmp/`, and say when the home,
-or a project `.js/` around the run, is in the
-layout before `etc/` and `var/`, which js no longer reads.
-
-A home whose `var/` holds records is of the current layout
-(`current_layout`), whatever else is in it: a directory of the layout before
-that appears in it again (other programs still write to `~/.js/work` and
-`~/.js/logs`) is removed at start when it is empty (`settle_strays`), and
-named in one warning when it holds files. Only a home with a directory of the
-layout before and not the current layout is of that layout
-(`previous_layout`), and js does not start in it.
-
-Nothing here moves or rewrites anything else in the home, and nothing
-removes a file.
-"""
+"""sweep_tmp deletes old tmp/ files too; nothing else here removes files."""
 
 from __future__ import annotations
 
@@ -27,7 +13,6 @@ from . import messages as msgs, paths, settings as _settings
 
 
 def sweep_tmp() -> None:
-    """Remove top-level `tmp/` entries not modified for TMP_AGE_MAX seconds."""
     root = paths.tmp_root()
     cutoff = time.time() - float(_settings.live_value("TMP_AGE_MAX"))
     try:
@@ -70,18 +55,13 @@ def current_layout(home: Path) -> bool:
 
 
 def previous_layout(home: Path | None = None) -> list[str]:
-    """The directories of the layout before `etc/` and `var/` in ``home``
-    when the home is of that layout (`old_dirs`); none when it has the
-    current one (`current_layout`), where they are strays (`settle_strays`)."""
     home = paths.home() if home is None else home
     found = old_dirs(home)
     return [] if not found or current_layout(home) else found
 
 
 def _prune(directory: Path) -> None:
-    """Remove the empty directories under ``directory``, and it once it is
-    empty, deepest first. Only `rmdir`: a file, and a directory a file has
-    reached meanwhile, stay."""
+    """Uses only rmdir, so a file, and a directory a file has reached meanwhile, stay."""
     for root, dirs, _files in os.walk(directory, topdown=False):
         for name in dirs:
             with contextlib.suppress(OSError):
@@ -91,9 +71,6 @@ def _prune(directory: Path) -> None:
 
 
 def settle_strays() -> list[str]:
-    """In a home of the current layout, the directories of the layout before
-    that are there again: each one that holds no file is removed; the names
-    of those that hold files are returned, left as they are."""
     home = paths.home()
     found = old_dirs(home)
     if not found or not current_layout(home):
@@ -104,8 +81,6 @@ def settle_strays() -> list[str]:
 
 
 def elsewhere_links() -> list[tuple[Path, str]]:
-    """The home's `agents` and `skills` links that lead somewhere other than
-    the directory the layout reads (`paths.LAYER_LINKS`): (link, its target)."""
     home = paths.home()
     found = []
     for name, target in paths.LAYER_LINKS:
@@ -116,10 +91,6 @@ def elsewhere_links() -> list[tuple[Path, str]]:
 
 
 def note_old_layout(strays: list[str] | None = None) -> None:
-    """Say on stderr, once each, that the home is in the layout before `etc/` and `var/`, that
-    ``strays`` (`settle_strays`) of that layout hold files in a home of the
-    current one, and that a project `.js/` around the run is in the shape
-    before `etc/` and `lib/`."""
     found = previous_layout()
     if found:
         msgs.warn(msgs.HOME_PREVIOUS_LAYOUT, home=paths.home(), dirs=", ".join(found))

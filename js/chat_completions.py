@@ -1,10 +1,5 @@
-"""OpenAI chat completions, spoken by js itself over httpx2.
-
-What goes out is byte for byte what the openai SDK sends, its headers
-included, and a failure is the `ai` error the SDK's would have become. The SDK
-builds a dozen validated objects for each streamed token; js reads a few
-fields of each.
-"""
+"""Requests mirror the openai SDK's, headers nearly; streams are read without its per-token
+objects."""
 
 from __future__ import annotations
 
@@ -44,7 +39,6 @@ _LIMITS = httpx2.Limits(max_connections=1000, max_keepalive_connections=100)
 
 _TRANSPORT_ERRORS = (httpx2.RequestError, ssl.SSLError, anyio.EndOfStream)
 
-# The fields of a reasoning block a stream sends in fragments.
 _REASONING_BLOCK_STRINGS = ("thinking", "signature", "data")
 
 
@@ -79,7 +73,6 @@ class ReasoningBlocks:
 
     @property
     def later(self) -> bool:
-        """Whether the reply is past its first block."""
         return len(self._parts) > 1
 
     def blocks(self) -> list[dict[str, Any]] | None:
@@ -233,7 +226,7 @@ class ChatProvider:
             headers.update((name.lower(), (name, value)) for name, value in {**self.headers, **auth}.items())
         base, mark, query = self.base_url.partition("?")
         client = self.http_client
-        # `client.build_request`, which merges these headers one at a time.
+        # Same as client.build_request, minus its header-by-header merge (about 9 us).
         return httpx2.Request(
             "POST", f"{base.rstrip('/')}/chat/completions{mark}{query}", cookies=client.cookies, content=body,
             headers=[*(sent for sent in client.headers.raw if sent[0].decode().lower() not in headers), *headers.values()],
@@ -276,7 +269,7 @@ class ChatProvider:
         closed, open_ = messages[kept.count:end], messages[end:]
         closed_ids, open_ids = _call_ids(closed), _call_ids(open_)
         if closed_ids & open_ids or not kept.ids.isdisjoint(closed_ids | open_ids):
-            return await self._entries(messages)  # refuses the repeated id
+            return await self._entries(messages)  # raises IntegrityError on the repeated id
         if closed:
             entries = await self._entries(closed)
             kept.json += b"," + entries if kept.json and entries else entries
@@ -335,14 +328,12 @@ class ChatProvider:
             await response.aclose()
 
     async def _chunks(self, response: httpx2.Response, model_id: str) -> AsyncGenerator[dict[str, Any]]:
-        """The JSON of each event of the reply, up to `[DONE]`."""
         body = response.aiter_bytes()
         events = _event_data(body)
         try:
             async for data in events:
                 if data.startswith("[DONE]"):
-                    # The rest of the body has to be read for the connection to serve the
-                    # next request. The reply is whole, whatever is wrong with the rest.
+                    # Drain the body for up to 0.1 s so the connection can be reused.
                     with suppress(Exception):
                         async with asyncio.timeout(0.1):
                             async for _rest in body:
@@ -380,8 +371,6 @@ class ChatProvider:
 
     def _failure(self, message: str, body: Any, model_id: str,
                  response: httpx2.Response | None = None) -> ai.ProviderAPIError:
-        """The `ai` error for a refused request (``response``) or an error
-        event in the stream."""
         said = body if isinstance(body, dict) else {}
         code = None if said.get("code") is None else str(said["code"])
         fields = {"provider": self.name, "body": body, "code": code, "param": said.get("param"),
@@ -389,7 +378,7 @@ class ChatProvider:
         status = None
         if response is not None:
             status = response.status_code
-            # The error outlives the call and may be shown: it keeps no key.
+            # Like the openai SDK, drop these three credential headers; other header keys stay.
             for hop in (*response.history, response):
                 for name in ("api-key", "authorization", "x-amz-security-token"):
                     hop.request.headers.pop(name, None)

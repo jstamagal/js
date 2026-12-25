@@ -78,8 +78,7 @@ _OUTCOMES = {"done": OK, "error": ERROR, "stopped": CANCELLED}
 
 
 class _Launched:
-    """A subagent launched from the REPL: what it is called and what launched
-    it. Its parent is held weakly, so a closed window is let go."""
+    """Holds its parent weakly, so a closed window can be freed."""
 
     def __init__(self, who: str, parent: _Launched | None) -> None:
         self._who = who
@@ -96,28 +95,20 @@ class _Launched:
 
 
 def _who(launch: dict, agent: str = "") -> str:
-    """A launched subagent's name as its subagent lines give it: its handle
-    in the task tree and the run's path (`task_jobs.agent_name`), and the
-    ``agent`` it is now when that is another."""
     return task_jobs.agent_name(launch.get("handle", ""), launch.get("path") or launch["agent"],
                                 agent if agent != launch["agent"] else "")
 
 
-# The subagent whose run this context is: a window's, or one that ran
-# without a window. None in the main conversation.
+# Also set by a subagent run that has no window.
 _running_in: ContextVar[_Launched | None] = ContextVar("js_subagent_window_running_in", default=None)
 
 
 class SubagentWindow(_Launched):
-    """One subagent's window and the conversation typed into it."""
-
     def __init__(self, owner: SubagentWindows, view: screen.View, launch: dict | None, agent: str = "",
                  parent: _Launched | None = None) -> None:
         self._owner = owner
         self.view = view
-        # What its subagent_start said of it; None until a subagent runs here.
         self.launch = dict(launch) if launch is not None else None
-        # The agent the next line is for, and starts when none ran here yet.
         self.agent = launch["agent"] if launch is not None else agent
         super().__init__("", parent)
         # Lines typed while a turn runs, delivered at its next tool boundary: each as typed and as sent.
@@ -128,15 +119,12 @@ class SubagentWindow(_Launched):
         self.starting = ""
         # Lines that will not run, for the input line once this window is the current one.
         self.unsent = ""
-        # The child's ToolContext, for the status bar.
         self.context: Any = None
         # The run it shows, the newest of its chat.
         self.worker: task_jobs.Worker | None = None
         # What runs in the window now: that run, a compaction, a change of agent.
         self.task: asyncio.Task | None = None
-        # The route the owner picked here (`/model`), None when he has not.
         self.picked_route: ModelRoute | None = None
-        # The last /model here while its model list is read; None once a model was chosen.
         self.asking: Ask | None = None
         # The task it was given, and when what runs here started and ended
         # (`time.monotonic`); ``outcome`` is OK, ERROR or CANCELLED once it has.
@@ -147,13 +135,9 @@ class SubagentWindow(_Launched):
         self.outcome: str | None = None
 
     def who(self) -> str:
-        """The window's agent as its subagent lines name it (`_who`), else
-        its agent."""
         return _who(self.launch, self.agent) if self.launch is not None else self.agent
 
     def label(self) -> str:
-        """What the window's agent is for, as its subagent lines say it
-        (subagent_start's ``label``), else the first line of what was typed."""
         if self.launch is not None and self.launch.get("label"):
             return self.launch["label"]
         return task_jobs.task_label(self.task_text)
@@ -172,7 +156,6 @@ class SubagentWindow(_Launched):
 
     @property
     def fresh(self) -> bool:
-        """No conversation here yet: the next line starts one."""
         return self.worker is None and self.ended is None and not self.busy()
 
     @property
@@ -183,13 +166,11 @@ class SubagentWindow(_Launched):
         return self.view.owner is self and self._owner.windows.view(self.number) is self.view
 
     def telemetry(self, session_file: Path) -> Any:
-        """A Telemetry whose answer, reasoning and tool exchanges draw in this window."""
         return runtime.Telemetry(session_file=session_file, pane=self.pane, lock=threading.RLock())
 
     @contextlib.contextmanager
     def writing(self):
-        """Send this context's prints to the window; a subagent launched in
-        it is this window's agent's."""
+        """Also marks subagents launched inside as this window's."""
         token = _running_in.set(self)
         try:
             with screen.writing(self.pane):
@@ -200,7 +181,7 @@ class SubagentWindow(_Launched):
     def notice(self, telemetry: Any, event: output.OutputEvent) -> None:
         """Draw a lifecycle notice here unless the caller already drew it here."""
         if screen.writing_to.get() is not self.pane:
-            # A sink of its own: how the run ended is a row under it, not a change to its first.
+            # Its own sink: the end line is a new row, not an edit of the start.
             with self.writing():
                 console.ConsoleSink(telemetry).emit(event)
 
@@ -233,7 +214,6 @@ class SubagentWindow(_Launched):
         self.context, self.starting = context, ""
 
     def steer(self) -> dict | None:
-        """The lines typed since the last model call, as one user message in the turn that runs."""
         text = self._waited()[1]
         return {"role": "user", "content": text, "steered": True} if text else None
 
@@ -281,16 +261,13 @@ class SubagentWindow(_Launched):
 
     @property
     def system(self) -> str:
-        """The system prompt of the conversation here; "" before there is one."""
         return self.chat.system if self.chat is not None else ""
 
     @property
     def config(self) -> Config | None:
-        """What the conversation here runs on; None before there is one."""
         return self.chat.cfg if self.chat is not None else None
 
     def initial_model_config(self, parent: Config) -> Config:
-        """The route this window's first prompt would launch."""
         if self.picked_route is not None:
             return apply_route(parent, self.picked_route, asks=self.picked_route.asks)
         spec = run_assembly.load_spec(subagents.agent_prompt_config(parent, self.agent))
@@ -300,7 +277,6 @@ class SubagentWindow(_Launched):
         return parent if source == "parent" else run_assembly.route(parent, model, source)
 
     def set_model_config(self, cfg: Config) -> None:
-        """Apply a selected route to an idle window without changing its chat."""
         self.picked_route = route_of(cfg)
         self._run_on(cfg)
 
@@ -476,8 +452,6 @@ class SubagentWindow(_Launched):
         return bool(typed)
 
     def ended_here(self) -> bool:
-        """What ran here has ended and nothing waits to run: the window may
-        be closed for a new one."""
         return self.ended is not None and not self.busy() and not (self.inbox or self.held or self.unsent)
 
 
@@ -496,18 +470,15 @@ class SubagentWindows:
         windows.left = self._left
         windows.entered = self._entered
         windows.closed = self._closed
-        # The closed windows that had a conversation, newest first.
         self.closed_windows: list[SubagentWindow] = []
         # The context a window's subagent is launched from: the main
         # conversation's, on its live settings.
         self.parent_context: Callable[[], Any] = lambda: copy.copy(runtime.T.STOCK_CONTEXT)
         self.run_benchmark = run_benchmark
-        # Takes the typed lines that will not run, for the input line.
         self.give_back: Callable[[str], None] = lambda typed: None
         # Shows the end of a window's chat that was moved back, and gives the
         # input line the message it was moved back to.
         self.rewound: Callable[[str, SubagentWindow], None] = lambda line, window: None
-        # Stops the commands typed in a pane's window.
         self.stop_commands: Callable[[screen.Pane], None] = lambda pane: None
 
     def attach(self, app: Any) -> None:
@@ -548,22 +519,16 @@ class SubagentWindows:
         return True
 
     def _view(self) -> screen.View | None:
-        """A new window, closing one for it when `WINDOW_MAX` are open."""
         self.reclaim()
         return self.windows.open()
 
     def closable(self) -> list[SubagentWindow]:
-        """The windows that may be closed for a new one, the first to go
-        first: those whose agent has ended, that are not on screen and that
-        are not named; the ones with nothing unseen before the rest, each
-        group by how long ago it ended."""
         owners = [view.owner for view in map(self.windows.view, self.windows.numbers())
                   if isinstance(view.owner, SubagentWindow) and view.owner.ended_here()
                   and not view.name and view.number not in self.windows.visible]
         return sorted(owners, key=lambda owner: (owner.view.active, owner.ended))
 
     def reclaim(self) -> None:
-        """With `WINDOW_MAX` open, close the first window `closable` gives, if any."""
         if len(self.windows.numbers()) >= self.windows.limit() and (closable := self.closable()):
             self.windows.close(closable[0].number)
 
@@ -577,9 +542,6 @@ class SubagentWindows:
         return len(ended)
 
     def closes_by_itself(self, owner: SubagentWindow) -> bool:
-        """Whether ``owner``'s window closes now, as `WINDOW_CLOSE` says: its
-        agent has ended, the window is open, off screen and not named, and in
-        seen mode it has no output not yet seen."""
         mode = str(fset.setting_value("WINDOW_CLOSE") or "").lower()
         view = owner.view
         if mode == "never" or not owner.ended_here() or not owner.is_open():
@@ -589,7 +551,6 @@ class SubagentWindows:
         return mode != "seen" or not view.active
 
     def settle(self, owner: SubagentWindow) -> None:
-        """Close ``owner``'s window when it closes by itself now."""
         if self.closes_by_itself(owner):
             self.windows.close(owner.number)
 
@@ -609,8 +570,6 @@ class SubagentWindows:
         self.closed_windows = [owner, *(kept for kept in self.closed_windows if kept is not owner)][:keep]
 
     def find_closed(self, word: str) -> SubagentWindow | None:
-        """The closed window ``word`` names: its place in `/window closed`,
-        counting from 1, else the newest whose name, handle, run path or session it is."""
         if word.isdigit():
             index = int(word) - 1
             return self.closed_windows[index] if 0 <= index < len(self.closed_windows) else None
@@ -619,8 +578,6 @@ class SubagentWindows:
                                  *((owner.launch or {}).get(key) for key in ("handle", "path", "session")))), None)
 
     def reopen(self, word: str) -> str | None:
-        """Open the closed window ``word`` names again and make it current;
-        why not, or None once it is."""
         owner = self.find_closed(word)
         if owner is None:
             return msgs.WINDOW_NOT_CLOSED.said(window=word)
@@ -630,7 +587,6 @@ class SubagentWindows:
         return None
 
     def closed_rows(self) -> list[dict]:
-        """One row per closed window kept, newest first, for /window closed."""
         rows = []
         for place, owner in enumerate(self.closed_windows, 1):
             row = self._row(owner.view)
@@ -641,8 +597,8 @@ class SubagentWindows:
         return rows
 
     def new(self, agent: str) -> str | None:
-        """Open a window on screen, under the current one, whose first line
-        launches ``agent``; why not, or None once it is open."""
+        """The first line typed there launches ``agent``; returns the refusal when no window can
+        open."""
         view = self._view()
         if view is None:
             return msgs.WINDOW_FULL.said(max=self.windows.limit())
@@ -651,9 +607,7 @@ class SubagentWindows:
         return None
 
     def set_agent(self, number: int, agent: str, *, benchmark_dirs: tuple[Path, ...] = ()) -> msgs.Said | None:
-        """Window ``number`` of a subagent, or of none yet, is ``agent``'s from
-        the next line on. An agent with ``benchmark_dirs`` runs its suite: in
-        a window of its own where the one named holds a conversation."""
+        """Benchmarks run in a new window when this one holds a conversation."""
         view = self.windows.view(number)
         if view is None:
             return msgs.NO_SUCH_WINDOW.said(number=number)
@@ -678,7 +632,6 @@ class SubagentWindows:
         return None
 
     def _start_benchmark(self, view: screen.View, agent: str, directories: tuple[Path, ...]) -> None:
-        """Run ``agent``'s suite in the window of ``view``."""
         owner = view.owner = SubagentWindow(self, view, None, agent=agent)
         owner.benchmark_dirs = directories
         with owner.writing():
@@ -737,12 +690,10 @@ class SubagentWindows:
         return (agents_view.WINDOW_CLOSED if closed else agents_view.WINDOW_NONE), None
 
     def show_worker(self, worker: task_jobs.Worker | task_jobs.TaskJob) -> bool:
-        """Show this worker's open window; False when it has none open."""
         owner = self._open_window_of(worker)
         return owner is not None and self.windows.switch(owner.number)
 
     def on_screen(self) -> SubagentWindow | None:
-        """The current window's owner, if it has one."""
         view = self.windows.view()
         return view.owner if view is not None else None
 
@@ -755,8 +706,6 @@ class SubagentWindows:
 
     @staticmethod
     def _shown_parent(owner: SubagentWindow) -> SubagentWindow | None:
-        """The nearest open window above ``owner``'s: its launcher's, else
-        that one's launcher's; None for the main conversation."""
         parent = owner.parent
         while parent is not None:
             if isinstance(parent, SubagentWindow) and parent.is_open():
@@ -789,7 +738,6 @@ class SubagentWindows:
             state = msgs.WINDOW_STATE_RUNNING.words(elapsed="").strip() if busy else msgs.WINDOW_STATE_IDLE.words()
             who = msgs.WINDOW_MAIN.words()
         elif not isinstance(owner, SubagentWindow):
-            # A window that runs no agent names itself and what it shows.
             who, state = owner.who(), owner.state()
         else:
             who = owner.who()
@@ -827,8 +775,6 @@ class SubagentWindows:
 
     @staticmethod
     def _doing(owner: SubagentWindow, now: float) -> str:
-        """What a running window's agent is at: its tool, its wait, or the
-        tokens it has written; and the lines queued for it."""
         parts = []
         status = getattr(owner.context, "turn_status", None)
         if status is not None:
@@ -844,11 +790,8 @@ class SubagentWindows:
         return "  ".join(parts)
 
     def rows(self) -> list[dict]:
-        """One row per open window, for /window list, as the tree of who
-        started whom: the original chat, then under each window the windows of the
-        agents it started, in number order. ``last`` holds, for the row and
-        each window above it but the original chat, whether it is the last under its
-        parent, outermost first."""
+        """Who-started-whom tree; ``last`` flags which levels are last among siblings, outermost
+        first."""
         now = time.monotonic()
         views = [self.windows.view(number) for number in self.windows.numbers()]
         under: dict[int | None, list[screen.View]] = {}

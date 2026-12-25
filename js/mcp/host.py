@@ -27,7 +27,6 @@ from .transports import StdioTransport, StreamableHTTPTransport
 
 # Some providers refuse a whole request over one longer name.
 MAX_PUBLIC_TOOL_NAME = 64
-# How the line for a server that is off under `js -C` starts.
 _OFF = "off in this jailed run"
 
 

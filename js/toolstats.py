@@ -1,21 +1,4 @@
-"""Summarize one js session's tool traffic as a single JSON object.
-
-    uv run python -m js.toolstats PATH.jsonl
-    uv run python -m js.toolstats --latest [--data-dir DIR] [--agent NAME]
-
-Counts what the model did with its tools: calls per tool, results that came
-back as errors and results that answered no (`toolkit.outcome`: a shell exit
-SHELL_ANSWER_EXITS lists is an answer, any other non-zero exit an error),
-assistant turns, bytes of arguments sent and results received,
-and shell commands that reached for a plain Unix tool where a dedicated tool
-may exist (cat/head/tail, grep/rg, find/fd, sed -i, cd, rm, redirects). Those
-shell habits are reported raw: whether they were redundant depends on which
-tools were on the surface, which the caller knows and this file does not.
-
-The bench sandbox runs this after every agent run with ``--tag TOOLSTATS`` so
-the one-line result lands in the agent's captured stdout, where the bench
-runner joins it onto RepoRacer's pass/fail record.
-"""
+"""Shell habits are counted raw: whether one was redundant depends on the tools the agent had."""
 from __future__ import annotations
 
 import contextlib
@@ -42,8 +25,8 @@ _EDIT_INPLACE = re.compile(r"\b(?:sed|perl)\b[^|;&]*\s-[a-zA-Z]*i")
 
 
 def classify_shell_command(command: str) -> Counter:
-    """Which plain-Unix habits one shell command shows. Keys are stable names
-    the bench report aggregates on."""
+    """bench/toolbench/run.py reads cd, read_via_shell, search_via_shell and edit_via_shell by
+    name."""
     habits: Counter = Counter()
     text = command.strip()
     if not text:
@@ -57,13 +40,11 @@ def classify_shell_command(command: str) -> Counter:
     firsts = []
     for segment in _SEGMENT_SPLIT.split(text):
         words = segment.split()
-        # skip leading env assignments and sudo/env wrappers
         while words and (re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=\S*", words[0]) or words[0] in {"env", "sudo", "nohup", "time"}):
             words = words[1:]
         if words:
             firsts.append(Path(words[0]).name)
     habits.update(_HABITS[first] for first in firsts if first in _HABITS)
-    # echo/printf as the whole command and nothing written: talking through the shell
     if firsts and "write_via_shell" not in habits and all(first in {"echo", "printf"} for first in firsts):
         habits["echo_only"] += 1
     return habits
@@ -74,7 +55,7 @@ def summarize(path: Path) -> dict:
     errors: Counter = Counter()
     answers: Counter = Counter()
     habits: Counter = Counter()
-    shell_args: dict[str, dict] = {}    # a shell call's arguments by its id
+    shell_args: dict[str, dict] = {}
     turns = 0
     args_bytes = 0
     result_bytes = 0
@@ -143,7 +124,6 @@ def summarize(path: Path) -> dict:
 
 
 def latest_session(data_dir: Path, agent: str | None) -> Path | None:
-    """The most recently written session under `data_dir/var/sessions`, of `agent` when given."""
     written = []
     for path in session_store.chats(data_dir / "var" / "sessions"):
         with contextlib.suppress(OSError):    # rotated or deleted: no live file

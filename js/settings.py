@@ -1,15 +1,5 @@
-"""Setting registry and the default layer for the js harness.
-
-`REGISTRY` (a list of `SettingSpec`) names every runtime setting: its storage
-path, type, env-var override, empty-state display and whether it is secret.
-What a setting starts with, where it sits and what it does live in ONE file,
-`defaults/settings.json`, shipped in the package: each setting in a section
-of a tab, its help in the `_NAME` comment above it (`js.settings_file`).
-`seed_defaults` and `default_value` read its values, `SettingSpec.tab`,
-`.section` and `.doc` the rest; a missing or broken `defaults/settings.json`
-stops startup with one line naming the path. The layers over it are
-`js.setting_layers`.
-"""
+"""Values, tabs, sections and help come from defaults/settings.json; REGISTRY holds names and
+types."""
 
 from __future__ import annotations
 
@@ -24,7 +14,6 @@ from typing import Any
 
 from . import messages as msgs, paths, spelling
 
-# The built-in default layer: every registered setting, laid out in tabs and sections.
 PACKAGE_SETTINGS = paths.defaults_dir() / "settings.json"
 
 
@@ -34,44 +23,34 @@ class DefaultsError(SystemExit):
     one-line message."""
 
 
-# Empty-state display semantics. A setting with no value shows one of these:
-EMPTY_OFF = "off"        # boolean setting, explicitly false
+EMPTY_OFF = "off"
 EMPTY_NONE = "none"      # no value set (rendered "<none>")
 EMPTY_UNSET = "unset"    # param deliberately not sent; provider default wins ("<unset>")
 
 
 @dataclass(frozen=True)
 class SettingSpec:
-    """One setting. ``key`` is its name, UPPER_SNAKE (`MODEL`): what the
-    settings dict holds it under and the name its `set` takes. Its env var is
-    ``JS_<KEY>`` (`env_names_for`)."""
-
     key: str
-    type: str            # "str" | "int" | "float" | "bool" | "json" | "map"
+    type: str
     env: str | None = None      # another env var also read (an older name, or the vendor's own); JS_<KEY> wins over it
-    empty: str = EMPTY_NONE     # how an unset value renders
-    secret: bool = False        # mask the value `/set` shows
+    empty: str = EMPTY_NONE
+    secret: bool = False
     aliases: tuple[str, ...] = ()  # jsrc verbs that set ``key``: `model X` is `set MODEL X`
 
     @property
     def default(self) -> Any:
-        """This setting's value in `defaults/settings.json`; None when it is `null` there."""
         return default_value(self.key)
 
     @property
     def tab(self) -> str:
-        """The tab of `defaults/settings.json` this setting is in."""
         return _stock().places.get(self.key, ("", ""))[0]
 
     @property
     def section(self) -> str:
-        """The section of its tab this setting is in: what `/set NAME` of a
-        section lists it under."""
         return _stock().places.get(self.key, ("", ""))[1]
 
     @property
     def doc(self) -> str:
-        """This setting's help: its `_NAME` comment in `defaults/settings.json`."""
         return _stock().help.get(self.key, "")
 
 
@@ -82,8 +61,6 @@ _help_cache: dict[Path, dict[str, str]] = {}
 
 
 def read_help(path: Path) -> dict[str, str]:
-    """NAME -> help text, read once from the help file at ``path``: a NAME
-    alone on a line, then its help indented. `#` lines are comments."""
     if path == FSET_HELP_FILE:
         path = paths.find(Path("help") / path.name) or path
     if path not in _help_cache:
@@ -213,9 +190,7 @@ REGISTRY: tuple[SettingSpec, ...] = (
     SettingSpec("RETRY_BACKOFF_MAX", "float"),
     SettingSpec("RETRY_BACKOFF_MULTIPLIER", "float"),
     SettingSpec("RETRY_BACKOFF_START", "float"),
-    # --- agent ---
     SettingSpec("DEFAULT_AGENT", "str"),
-    # --- model ---
     SettingSpec("IMAGE_MODEL", "str"),
     SettingSpec("VIDEO_MODEL", "str"),
     SettingSpec("MUSIC_MODEL", "str"),
@@ -231,11 +206,9 @@ REGISTRY: tuple[SettingSpec, ...] = (
     SettingSpec("EFFORT", "str", env="JS_REASONING"),
     SettingSpec("THINKING_BUDGET", "int"),
     SettingSpec("VISION", "bool"),
-    # --- banner ---
     SettingSpec("BANNER", "str"),
     SettingSpec("MOTD_FILE", "str"),
     SettingSpec("MOTD_DIR", "str"),
-    # --- display: /fset entries ---
     SettingSpec("DEBUG", "bool"),
     SettingSpec("GENERATE_PREVIEW", "str"),
     SettingSpec("GENERATE_PREVIEW_ROWS_MAX", "int"),
@@ -249,20 +222,16 @@ REGISTRY: tuple[SettingSpec, ...] = (
     SettingSpec("PASTE_COLLAPSE_CHARS", "int"),
     SettingSpec("PASTE_IMAGE_COMMAND", "str"),
     SettingSpec("COPY_COMMAND", "str"),
-    # --- history ---
     SettingSpec("HISTORY_FILE", "str"),
     SettingSpec("HISTORY_ORDER", "str"),
     SettingSpec("HISTORY_SIZE", "int"),
-    # --- keys ---
     SettingSpec("KEYBINDS_FILE", "str"),
-    # --- provider ---
     SettingSpec("PROVIDER", "str", aliases=("provider",)),
     SettingSpec("BASE_URL", "str", aliases=("baseurl",)),
     SettingSpec("API_KEY", "str", secret=True, aliases=("apikey",)),
     SettingSpec("EXTRA_HEADERS", "str", secret=True),
     SettingSpec("PARANOID_MODE", "str"),
     SettingSpec("EXTRA_PARAMS", "map", secret=True),
-    # --- limits ---
     SettingSpec("SHELL_OUTPUT_MAX", "int"),
     SettingSpec("TOOL_RESULT_INLINE_MAX", "int"),
     SettingSpec("TOOL_RESULT_MAX", "int"),
@@ -279,24 +248,19 @@ REGISTRY: tuple[SettingSpec, ...] = (
     SettingSpec("SUBAGENT_DEPTH_MAX", "int"),
     SettingSpec("SUBAGENT_WORKERS_MAX", "int"),
     SettingSpec("SUBAGENT_TREE_MAX", "int"),
-    # --- swarm ---
     SettingSpec("SWARM_ACTIVE_MAX", "int"),
     SettingSpec("SWARM_PROCESSES", "int"),
-    # --- acp ---
     SettingSpec("ACP_STEER_TIMEOUT", "int"),
     # --- web ---
     SettingSpec("WEB_PORT", "int"),
-    # --- kernel ---
     SettingSpec("SHELL_PROGRAM", "str"),
     SettingSpec("SHELL_WAIT", "int"),
     SettingSpec("PYTHON_KERNEL_WAIT", "int"),
-    # --- jail ---
     SettingSpec("JAIL_BIND", "json"),
     SettingSpec("JAIL_HIDE", "json"),
     SettingSpec("JAIL_ENV", "json"),
     SettingSpec("SILENT_OVERFLOW_RECOVERY", "bool"),
     SettingSpec("SIGNED_REASONING_RECOVERY", "bool"),
-    # --- runtime ---
     SettingSpec("PARALLEL_TOOLS_MAX", "int"),
     SettingSpec("RETRY_COUNT_MAX", "int"),
     SettingSpec("RETRY_WAIT_MAX", "float"),
@@ -308,10 +272,8 @@ REGISTRY: tuple[SettingSpec, ...] = (
     SettingSpec("STEER_MODE", "str"),
     SettingSpec("INLINE_CODE", "bool", empty=EMPTY_OFF),
     SettingSpec("BENCH_FRESH_DIR", "str"),
-    # --- events ---
     SettingSpec("EXEC_TIMEOUT", "int"),
     SettingSpec("EXEC_OUTPUT_MAX", "int"),
-    # --- compact ---
     SettingSpec("COMPACTION_AUTO", "bool", empty=EMPTY_OFF),
     SettingSpec("CONTEXT_SIZE_PER_MODEL", "map"),
     SettingSpec("CONTEXT_SIZE_UNKNOWN", "int"),
@@ -340,14 +302,12 @@ REGISTRY: tuple[SettingSpec, ...] = (
     SettingSpec("CACHE_KEEPALIVE_COMPACTION", "bool"),
     SettingSpec("CACHE_KEEPALIVE_COMPACTION_TOKENS_MIN", "int"),
     SettingSpec("COMPACTION_HINT_COMMAND", "str"),
-    # --- subagents ---
     SettingSpec("SUBAGENT_INHERIT_MODEL", "bool", empty=EMPTY_OFF),
     SettingSpec("SUBAGENT_MODEL_LOCK", "bool", empty=EMPTY_OFF),
     SettingSpec("OBSERVER", "bool", empty=EMPTY_OFF),
     SettingSpec("OBSERVER_MODEL", "str"),
     SettingSpec("OBSERVER_EFFORT", "str"),
     SettingSpec("OBSERVER_AGENTS", "json"),
-    # --- tools ---
     SettingSpec("TOOL_ALIASES", "json"),
     SettingSpec("TOOL_PROFILES", "json"),
     SettingSpec("MODEL_POLICY", "json"),
@@ -356,12 +316,9 @@ REGISTRY: tuple[SettingSpec, ...] = (
     SettingSpec("SKILLS_DISABLED", "json"),
     SettingSpec("TERMINAL_COLUMNS", "int"),
     SettingSpec("TERMINAL_ROWS", "int"),
-    # --- notebook ---
     SettingSpec("NOTEBOOK_OUTPUT_LINES_MAX", "int"),
-    # --- mcp ---
     SettingSpec("MCP_SERVERS", "json", secret=True),
     SettingSpec("MCP_TIMEOUT", "float"),
-    # --- sampling ---
     SettingSpec("TEMPERATURE", "float", empty=EMPTY_UNSET),
     SettingSpec("TOP_P", "float", empty=EMPTY_UNSET),
     SettingSpec("TOP_K", "int", empty=EMPTY_UNSET),
@@ -380,40 +337,26 @@ REGISTRY: tuple[SettingSpec, ...] = (
 )
 
 SPEC_BY_KEY: dict[str, SettingSpec] = {spec.key: spec for spec in REGISTRY}
-# Keyed by `spelling.fold` of the key or alias: any case, any spelling.
 SPEC_BY_FOLDED: dict[str, SettingSpec] = {spelling.fold(spec.key): spec for spec in REGISTRY}
 SPEC_BY_ALIAS: dict[str, SettingSpec] = {spelling.fold(alias): spec for spec in REGISTRY for alias in spec.aliases}
 
 
 def alias_spec(verb: str) -> SettingSpec | None:
-    """The spec jsrc verb ``verb`` sets (`model X` is `set MODEL X`), in any
-    case and spelling (`js.spelling`); None for a verb that is no alias."""
     return SPEC_BY_ALIAS.get(spelling.fold(verb))
 
 
 def spec_for(name: str) -> SettingSpec | None:
-    """The spec a `set` name refers to: its key in any case and spelling
-    (`model` is `MODEL`, `UI.TOOLS` is `ui.tools`, COLOUR is COLOR:
-    `js.spelling`), or a jsrc verb alias."""
     return SPEC_BY_KEY.get(name) or SPEC_BY_FOLDED.get(spelling.fold(name)) or alias_spec(name)
 
 
 def env_names_for(spec: SettingSpec) -> tuple[str, ...]:
-    """Env vars that feed ``spec``, highest precedence first: ``JS_<KEY>``,
-    then ``JS_<KEY>`` in its other spellings (`js.spelling`), then
-    ``spec.env``, if any."""
     names = spelling.spellings("JS_" + spec.key)
     if spec.env and spec.env not in names:
         return (*names, spec.env)
     return names
 
 
-# ---------------------------------------------------------------------------
-# An entry of a map setting, by path: ("EXTRA_PARAMS", "organization")
-# ---------------------------------------------------------------------------
-
 def set_dotted(target: dict, path: tuple[str, ...], value: Any) -> None:
-    """Place ``value`` at ``path`` in ``target``, creating dicts as needed."""
     cursor = target
     for part in path[:-1]:
         node = cursor.get(part)
@@ -425,7 +368,6 @@ def set_dotted(target: dict, path: tuple[str, ...], value: Any) -> None:
 
 
 def get_dotted(settings: dict, path: tuple[str, ...], default: Any = None) -> Any:
-    """Read ``path`` from ``settings`` with a default when any segment is missing."""
     cursor: Any = settings
     for part in path:
         if not isinstance(cursor, dict) or part not in cursor:
@@ -435,22 +377,12 @@ def get_dotted(settings: dict, path: tuple[str, ...], default: Any = None) -> An
 
 
 def parent_spec(key: str) -> SettingSpec | None:
-    """The registered setting ``key`` sits under (`EXTRA_PARAMS` for
-    `extra_params.organization`, the setting's name in any case and
-    spelling), or None."""
     head, dot, _rest = key.partition(".")
     return SPEC_BY_FOLDED.get(spelling.fold(head)) if dot else None
 
 
-# ---------------------------------------------------------------------------
-# The default layer: defaults/settings.json
-# ---------------------------------------------------------------------------
-
 @dataclass(frozen=True)
 class _Stock:
-    """What `defaults/settings.json` holds: the settings, each one's tab and
-    section and help, and the tabs and sections in order with their comments."""
-
     path: Path
     settings: dict
     places: dict[str, tuple[str, str]]
@@ -468,9 +400,6 @@ def _defaults_error(message: msgs.Message, **fields) -> BaseException:
 
 
 def _stock() -> _Stock:
-    """`defaults/settings.json`, read once per path. Raises `DefaultsError`
-    naming the file when it is missing, js cannot use it, it is not laid out
-    as tabs of sections of settings, or a registered setting is not in it."""
     global _stock_cache
     path = PACKAGE_SETTINGS
     if _stock_cache is not None and _stock_cache.path is path:
@@ -525,23 +454,18 @@ def _stock() -> _Stock:
 
 
 def package_settings() -> dict:
-    """The settings `defaults/settings.json` holds (`_stock`)."""
     return _stock().settings
 
 
 def layout_index(key: str) -> int | None:
-    """Where setting ``key`` sits in `defaults/settings.json`, counting from
-    0; None for no setting."""
     return _stock().order.get(key)
 
 
 def tabs() -> list[str]:
-    """The tabs of `defaults/settings.json`, in order."""
     return list(_stock().tabs)
 
 
 def sections(tab: str) -> list[str]:
-    """The sections of ``tab``, in order."""
     return [section for (owner, section) in _stock().sections if owner == tab]
 
 
@@ -554,31 +478,24 @@ def section_comment(tab: str, section: str) -> str:
 
 
 def in_layout_order() -> list[SettingSpec]:
-    """Every setting, in the order `defaults/settings.json` lays them out."""
     order = _stock().order
     return sorted(REGISTRY, key=lambda spec: order.get(spec.key, len(order)))
 
 
 def seed_defaults() -> dict:
-    """A fresh copy of the settings `defaults/settings.json` holds: the bottom config layer."""
     return copy.deepcopy(package_settings())
 
 
 def default_value(key: str) -> Any:
-    """Registered setting ``key``'s value in `defaults/settings.json`; None when that file leaves
-    it unset."""
     return copy.deepcopy(package_settings().get(key))
 
 
 def knob(settings: dict | None, key: str) -> Any:
-    """Setting ``key`` from a settings store, or its `defaults/settings.json` value when the
-    store does not hold it."""
     return settings[key] if settings and key in settings else default_value(key)
 
 
 def knob_attr(obj: Any, attr: str, key: str) -> Any:
-    """``obj.attr`` (a Config or ToolContext field), or setting ``key``'s defaults/settings.json
-    value when ``obj`` has no such attribute."""
+    """Falls back to the default value when the attribute is missing or None."""
     value = getattr(obj, attr, None)
     return default_value(key) if value is None else value
 
@@ -587,13 +504,10 @@ def knob_attr(obj: Any, attr: str, key: str) -> Any:
 # place (`repl.live_state` binds it). None outside the REPL.
 _screen_settings: dict | None = None
 
-# The tab of the settings that only change what is drawn on the operator's
-# terminal.
 DISPLAY_TAB = "look"
 
 
 def bind_screen_settings(settings: dict | None) -> None:
-    """Bind the operator's store: what every agent draws its display settings from."""
     global _screen_settings
     _screen_settings = settings
 
@@ -609,17 +523,13 @@ def is_display(key: str) -> bool:
 # and its prompt history.
 REPL_TAB = "repl"
 
-# How a `/set` reaches the subagents running when it is made (`reach`).
 REACH_NOW = "now"            # the next thing each draws
 REACH_LATER_AGENTS = "later"  # only agents started after it: the running ones keep theirs
 REACH_NONE = "none"          # no agent reads it
 
 
 def reach(key: str) -> str:
-    """How a `/set` of ``key`` reaches the subagents running when it is made.
-    A display setting is read as it is drawn; a setting the REPL alone reads
-    reaches none; any other setting a subagent took from its parent's turn as
-    it started, and keeps while it runs."""
+    """Most settings reach agents started later; running subagents keep what they took at start."""
     spec = spec_for(key) or parent_spec(key)
     if spec is None:
         return REACH_LATER_AGENTS
@@ -631,12 +541,8 @@ def reach(key: str) -> str:
 
 
 def display_value(settings: dict | None, key: str) -> Any:
-    """Setting ``key`` as js draws it now. A display setting is the
-    operator's: it is read from the operator's store when one is bound and
-    holds it, so a `/set` reaches what every running agent, at any depth,
-    draws next. Any other setting, or one that store does not hold, is read
-    from ``settings``, the store of the agent drawing; its `defaults/settings.json`
-    value when that does not hold it either. What `sampling` sets comes first."""
+    """Display settings come from the operator's store when it holds them; others from the
+    agent's."""
     if key in _samples.get():
         return _samples.get()[key]
     return knob(_screen_settings if _screen_settings and key in _screen_settings and is_display(key) else settings, key)
@@ -647,7 +553,6 @@ _samples: ContextVar[dict] = ContextVar("js_samples", default={})
 
 @contextlib.contextmanager
 def sampling(**values: Any):
-    """The body draws under ``values``, whatever the operator's own are: the demo's samples."""
     token = _samples.set({**_samples.get(), **values})
     try:
         yield
@@ -661,20 +566,17 @@ _live_settings: ContextVar[dict | None] = ContextVar("js_live_settings", default
 # The store bound last in any context: a thread started without a copy of
 # the binding context reads it.
 _process_settings: dict | None = None
-# Startup policy read once per cwd, environment and invocation.
 _policy_cache: tuple[tuple, dict] | None = None
 
 
 def bind_live_settings(settings: dict | None) -> None:
-    """Bind the current invocation or turn's live store in this execution context."""
     global _process_settings
     _live_settings.set(settings)
     _process_settings = settings
 
 
 def use_stock_values() -> None:
-    """Make `live_value` answer with `defaults/settings.json` alone in this
-    execution context: no settings file is read."""
+    """live_value then reads defaults alone, skipping the startup policy."""
     _live_settings.set({})
 
 
@@ -682,15 +584,15 @@ def _startup_policy() -> dict:
     global _policy_cache
     from . import config
 
-    # os.environ's bytes mapping, compared as one dict.
+    # Private _data: comparing it took 0.4 us, os.environ 20 us, with 69 variables.
     environ = os.environ._data  # type: ignore[attr-defined]
     cached = _policy_cache
     if (cached is not None and cached[0][2] is config._invocation
             and cached[0][1] == environ and cached[0][0] == os.getcwd()):
         return cached[1]
     key = (os.getcwd(), dict(environ), config._invocation)
-    # A PROVIDER is checked against the model catalog, which asks for settings
-    # while they are still being read: stock ones serve it, without a refresh.
+    # Checking a PROVIDER can read settings again; this binding stops that recursion and a catalog
+    # refresh.
     bound = _live_settings.set({"MODEL_CATALOG_AUTO_REFRESH": False})
     try:
         _policy_cache = (key, config.run_settings(held=True))
@@ -700,7 +602,6 @@ def _startup_policy() -> dict:
 
 
 def live_value(key: str, settings: dict | None = None) -> Any:
-    """Read explicit settings, the bound turn store, or startup policy without migration."""
     store = settings if settings is not None else _live_settings.get()
     if store is None:
         store = _process_settings

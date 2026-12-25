@@ -41,7 +41,6 @@ if TYPE_CHECKING:
 
 Handler = Callable[..., Any]
 
-# What the running call's tool hands the screen beside its result (`view`).
 _VIEW: contextvars.ContextVar[dict | None] = contextvars.ContextVar("js_tool_call_view", default=None)
 
 
@@ -50,21 +49,17 @@ def _enter(*values: tuple[contextvars.ContextVar, Any]) -> list[contextvars.Toke
 
 
 def leave_call(tokens: list[contextvars.Token]) -> None:
-    """End what `enter_call` began."""
     for token in reversed(tokens):
         token.var.reset(token)
 
 
 def enter_call(call_id: str, registry: Any, observer: Any) -> list[contextvars.Token]:
-    """`call_scope` and `registry_scope` for the model's call ``call_id``, until `leave_call`."""
     return _enter((_reads.CALL_ID, call_id), (_reads.FOR_MODEL, True), (_VIEW, {}),
                   (_REGISTRY, registry), (_OBSERVER, observer))
 
 
 @contextmanager
 def call_scope(call_id: str, *, for_model: bool = True):
-    """Run the body as tool call ``call_id``. ``for_model`` is False when the
-    result goes to code rather than to the model's history."""
     tokens = _enter((_reads.CALL_ID, call_id), (_reads.FOR_MODEL, for_model), (_VIEW, {}))
     try:
         yield
@@ -73,16 +68,12 @@ def call_scope(call_id: str, *, for_model: bool = True):
 
 
 def view(**fields: Any) -> None:
-    """Hand the screen structured fields that describe the running call's
-    result (a path, the text before and after, line numbers, an exit code),
-    beside the text the model gets. Outside a `call_scope` it does nothing."""
     holder = _VIEW.get()
     if holder is not None:
         holder.update(fields)
 
 
 def call_view() -> dict | None:
-    """What the running call's tool handed the screen with `view`, or None."""
     holder = _VIEW.get()
     return dict(holder) if holder else None
 
@@ -97,8 +88,6 @@ _OBSERVER: contextvars.ContextVar[Any] = contextvars.ContextVar("js_tool_observe
 
 @contextmanager
 def registry_scope(registry: Any, observer: Any = None):
-    """Run the body as a call dispatched through ``registry``; ``observer``
-    is told about the tool calls made on the body's behalf."""
     tokens = _enter((_REGISTRY, registry), (_OBSERVER, observer))
     try:
         yield
@@ -107,17 +96,14 @@ def registry_scope(registry: Any, observer: Any = None):
 
 
 def current_registry() -> Any:
-    """The registry the running tool call was dispatched through, or None."""
     return _REGISTRY.get()
 
 
 def current_observer() -> Any:
-    """The observer the running tool call was dispatched with, or None."""
     return _OBSERVER.get()
 
 
 def call_is_read_only(tool: Tool, args: dict[str, Any]) -> bool:
-    """True when calling ``tool`` with ``args`` writes nothing."""
     if tool.read_only:
         return True
     if tool.read_only_when is None:
@@ -129,9 +115,7 @@ def call_is_read_only(tool: Tool, args: dict[str, Any]) -> bool:
 
 
 class Output(str):
-    """A tool result that is the content the tool was asked for, such as a
-    file's text. A caller that tells a failure by its ERROR prefix treats an
-    Output as a value even when the content itself starts with ERROR."""
+    """Callers treat an Output as a value even if its text starts with ERROR."""
 
 
 class Stored(str):
@@ -190,26 +174,18 @@ class ToolOutput:
     told: bool = False
 
     def shown(self) -> Any:
-        """What the operator sees: ``whole``, or ``model`` when nothing was cut."""
         return self.model if self.whole is None else self.whole
 
     def each(self, change: Callable[[Any], Any]) -> ToolOutput:
-        """``change`` made to both parts, as a jail path rewrite or a notice is."""
         return ToolOutput(change(self.model), None if self.whole is None else change(self.whole), self.told)
 
 
 def as_output(result: Any) -> ToolOutput:
-    """``result`` as a `ToolOutput`."""
     return result if isinstance(result, ToolOutput) else ToolOutput(result)
 
 
 class CancelledWithResult(asyncio.CancelledError):
-    """An async tool call cancelled after it had already done what it was
-    asked, raised in place of the CancelledError that cancelled it. It is a
-    cancellation everywhere; the dispatcher also records ``result``, what the
-    call did, as the call's result, so the model reads it beside the batch's
-    other results. ``record`` is set by the dispatcher: the call's arguments
-    and the result as the model gets it."""
+    """A cancellation whose result the dispatcher still records as the call's result."""
 
     def __init__(self, result: Any) -> None:
         super().__init__()
@@ -218,19 +194,15 @@ class CancelledWithResult(asyncio.CancelledError):
 
 
 def each_part(result: Any, change: Callable[[Any], Any]) -> Any:
-    """``change`` made to ``result``, or to both parts of a `ToolOutput`."""
     return result.each(change) if isinstance(result, ToolOutput) else change(result)
 
 
 def for_model(result: Any) -> Any:
-    """What the model receives of ``result``: a `ToolOutput`'s ``model``."""
     return result.model if isinstance(result, ToolOutput) else result
 
 
 @dataclass(frozen=True)
 class ToolResult:
-    """A provider-facing mixed tool result plus a safe persistence descriptor."""
-
     blocks: list[dict[str, Any]]
     is_error: bool = False
 
@@ -264,8 +236,6 @@ class ToolResult:
 
 @dataclass(frozen=True)
 class CatalogEntry:
-    """Compact metadata for one discoverable turn-scoped capability."""
-
     id: str
     name: str
     description: str
@@ -280,8 +250,6 @@ class CatalogEntry:
 
 @dataclass(frozen=True)
 class Tool:
-    """OpenAI-compatible tool declaration plus Python handler."""
-
     name: str
     description: str
     handler: Handler
@@ -305,7 +273,6 @@ class Tool:
     # schema coercion and validation; it returns a new dict and leaves its
     # input as it was. None when the tool takes its arguments as sent.
     prepare_args: Callable[[dict[str, Any]], dict[str, Any]] | None = None
-    # How the screen shows its calls and results.
     presentation: Presentation = Presentation()
 
     @functools.cached_property
@@ -373,19 +340,18 @@ class TurnStatus:
     _chars: int = field(default=0, repr=False)       # streamed chars of this call
 
     def first_byte_wait(self, since: float) -> None:
-        """A model request went out at `since` and waits for its first byte."""
         self.waiting_since = since
 
     def first_byte_done(self) -> None:
         self.waiting_since = 0.0
 
     def stream(self, text: str) -> None:
-        """A reasoning or text chunk arrived: estimate at four chars a token."""
+        """Counts four characters as a token; settle keeps that when the provider reports no
+        usage."""
         self._chars += len(text)
         self.output_tokens = self._settled + self._chars // 4
 
     def settle(self, output_tokens: int) -> None:
-        """The call ended: replace this call's estimate with the provider's count."""
         self._settled += output_tokens if output_tokens > 0 else self._chars // 4
         self._chars = 0
         self.output_tokens = self._settled
@@ -423,7 +389,6 @@ class OwnedTasks:
         self.jobs: list[Any] = []
 
 
-# What a call whose wait a message cut short says.
 MESSAGE_CAME = ("A message came for you while you waited; it follows this result. "
                 "Answer it, then wait again or carry on.")
 # Seconds a wait lasts at most when it begins with a message waiting: a short
@@ -453,7 +418,7 @@ class StopScope:
         self._lock = threading.Lock()
 
     def stop(self) -> None:
-        """End every wait there is, and each begun until `rearm` as it begins."""
+        """Ends current waits and any started before rearm."""
         with self._lock:
             self._stopped = True
             waits = list(self._waits)
@@ -461,7 +426,7 @@ class StopScope:
             stop()
 
     def wake(self) -> None:
-        """A message waits for the turn: end every wait that can be left."""
+        """Ends the waits that can be left, when a message waits for the turn."""
         with self._lock:
             waits = list(self._waits)
         for _stop, _what, wake in waits:
@@ -469,13 +434,11 @@ class StopScope:
                 wake()
 
     def rearm(self) -> None:
-        """The cancelled calls have returned: waits begin as usual again."""
         self._stopped = False
 
     @contextmanager
     def stoppable(self, stop: Callable[[], Any], what: Any = None,
                   wake: Callable[[], Any] | None = None) -> Iterator[None]:
-        """`ToolContext.stoppable`; ``what`` is listed by `waiting_on`."""
         wait = (stop, what, wake)
         with self._lock:
             self._waits.append(wait)
@@ -489,7 +452,6 @@ class StopScope:
                 self._waits.remove(wait)
 
     def waiting_on(self) -> list[Any]:
-        """The ``what`` of each wait there is, oldest first."""
         with self._lock:
             return [what for _stop, what, _wake in self._waits]
 
@@ -566,8 +528,6 @@ class ToolContext(_turn_settings.ContextSettings):
     # charged to each of them as well as to its own (js.usage). An unsaved
     # session above a worker appears as its in-memory key (usage.session_key).
     usage_chain: tuple[Path | str, ...] = ()
-    # Names this context as the owner of the background tasks it starts; only
-    # the owner can poll, wait on or kill them.
     task_owner: str = field(default_factory=lambda: secrets.token_hex(8), repr=False)
     # By agent, the tools an unsaved (-n) session loaded and the list it sends (js.turn_surface).
     unsaved_surfaces: dict[str, dict] = field(default_factory=dict, repr=False)
@@ -590,15 +550,10 @@ class ToolContext(_turn_settings.ContextSettings):
 
     def stoppable(self, stop: Callable[[], Any], what: Any = None,
                   wake: Callable[[], Any] | None = None) -> AbstractContextManager[None]:
-        """Around a blocking wait of a tool call: ``stop`` ends it, called from
-        another thread when the turn is cancelled, at once when it already was.
-        ``wake`` ends it too, what it waited on going on, when a message comes
-        for the turn."""
+        """stop ends the wait from another thread on cancel; wake ends it on a message."""
         return self.stops.stoppable(stop, what, wake)
 
     def asked(self, call: dict) -> dict:
-        """``call`` as an approval is asked for it: with the handle of the
-        subagent that makes it, when one does."""
         return call if self.task_worker is None else {**call, "worker": self.task_worker.handle}
 
     def resolve_path(self, raw: str | os.PathLike[str], *, write: bool = False,
@@ -650,29 +605,18 @@ class ToolContext(_turn_settings.ContextSettings):
         self.reads.rest()
 
     def invalidate_search_cache(self) -> None:
-        """Drop memoized fs_search results after anything may have changed the tree.
-
-        A `fs_search` entry is keyed on the search arguments plus the root's
-        `(mtime_ns, size, inode)` when the root is a regular file; a directory
-        root is not memoized at all, because a directory's own stat does not move
-        when a nested file changes. Without invalidation a model that edits a file and
-        re-runs the same search gets the PRE-EDIT hit list back, labelled
-        `[deduplicated repeated search]` — it looks like a confirmation that
-        nothing changed. Every mutating fs tool funnels through `changed()`;
-        `shell` clears it directly because a command can touch anything, and
-        `task` clears it when a subagent returns for the same reason."""
+        """Clears memoized fs_search hits. Their keys hold the file's mtime, size and inode, so this
+        is for an edit that keeps all three."""
         self.search_cache.clear()
 
     def changed(self, path: Path) -> None:
-        """A tool is about to change ``path``: memoized searches go stale."""
         self.invalidate_search_cache()
         # A subagent's change outside its folder goes on its board.
         board_watch.noted(self, path)
 
 
 def coerce_value(value: Any, schema_type: str | None) -> Any:
-    """What passes the schema and still must not reach a handler: nan and
-    infinity, and 2.0 for an integer. Strings are `tool_args.coerce_to_schema`'s."""
+    """JSON Schema passes nan, infinity, and 2.0 as an integer; top-level arguments only."""
     if schema_type not in ("integer", "number") or not isinstance(value, float):
         return value
     if not math.isfinite(value):
@@ -685,8 +629,6 @@ def coerce_value(value: Any, schema_type: str | None) -> Any:
 
 
 def call_tool(tool: Tool, args: dict[str, Any], context: ToolContext) -> Any:
-    """Filter/coerce model args and invoke a tool handler."""
-
     known, has_var_kwargs = tool.takes
     # Full-schema **kwargs handlers carry model arguments, including a
     # "context" key admitted by patternProperties or additionalProperties.
@@ -734,7 +676,6 @@ def _as_jail_shows(result: Any) -> Any:
 
 
 async def call_tool_async(tool: Tool, args: dict[str, Any], context: ToolContext) -> Any:
-    """Invoke either a native sync handler or a cancelable async handler."""
     result = call_tool(tool, args, context)
     return each_part(await result, _as_jail_shows) if inspect.isawaitable(result) else result
 
@@ -744,5 +685,4 @@ def compact_json(value: Any) -> str:
 
 
 def sorted_json(value: Any) -> str:
-    """The text two equal JSON values share, whatever the order of their keys."""
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"), sort_keys=True)

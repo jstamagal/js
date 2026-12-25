@@ -1,5 +1,3 @@
-"""A model's context window: the operator's overrides first, then what a local server reports, then models.dev."""
-
 from __future__ import annotations
 
 from contextvars import ContextVar
@@ -22,20 +20,12 @@ _CONTEXT_WINDOW_OVERRIDES: ContextVar[dict[str, int] | None] = ContextVar(
 
 
 def set_context_window_overrides(raw: Any) -> None:
-    """Install CONTEXT_SIZE_PER_MODEL, a map of model key -> window.
-
-    models.dev carries one row per model id, not per *surface*. A subscription
-    or proxy endpoint and the public API can serve the same model id with
-    different usable windows, and the catalog has no row for the former — so
-    there is no upstream truth to fetch, only a local fact the operator knows.
-    Keys are matched most specific first: "provider/model", then "model".
-    """
+    """Match most specific key first: 'provider/model', then 'model'. models.dev has one window per
+    model id."""
     overrides: dict[str, int] = {}
 
     def walk(node: Any, prefix: str) -> None:
-        # `set a.b.c 1` splits the key on every dot, so a model id like
-        # gpt-5.6-sol arrives as nested dicts ({"gpt-5": {"6-sol": ...}}).
-        # Rejoining with "." puts the id back together.
+        # `set` splits the key at each dot, so a dotted model id arrives as nested dicts.
         for key, value in node.items():
             if not isinstance(key, str) or not key.strip():
                 continue
@@ -56,12 +46,7 @@ def set_context_window_overrides(raw: Any) -> None:
 
 
 def install_context_window_overrides(cfg: Config) -> None:
-    """Install both override forms for this turn.
-
-    CONTEXT_SIZE is the single-model form, symmetric with
-    OUTPUT_TOKENS_MAX, and wins — it names the model actually running.
-    CONTEXT_SIZE_PER_MODEL is the multi-model map.
-    """
+    """CONTEXT_SIZE names the running model and overrides CONTEXT_SIZE_PER_MODEL for it."""
     overrides = dict(compaction_settings.get(cfg, "CONTEXT_SIZE_PER_MODEL") or {})
     explicit = getattr(cfg, "model_context_window", None)
     if explicit:
@@ -118,8 +103,6 @@ def thresholds(cfg: Config) -> tuple[float, float, float]:
 
 
 def configured_context_window(cfg: Config, resolve_window: Any) -> int:
-    """One configured window for the banner and both compaction triggers:
-    CONTEXT_SIZE, else the resolved window, else CONTEXT_SIZE_UNKNOWN."""
     window = compaction_settings.get_int(cfg, "CONTEXT_SIZE") or int(resolve_window() or 0)
     return window if window > 0 else compaction_settings.get_int(cfg, "CONTEXT_SIZE_UNKNOWN")
 
@@ -144,8 +127,8 @@ def effective_context_window(cfg: Config, context_window: int) -> int:
         compaction_settings.get_nonnegative_int(cfg, "COMPACTION_REPLY_RESERVE_TOKENS"),
     )
     buffer_tokens = compaction_settings.get_nonnegative_int(cfg, "COMPACTION_HEADROOM_TOKENS")
-    # Never let the reserve eat the whole window on a model with a huge declared
-    # output cap; keep at least half the window addressable for input.
+    # Input keeps at least half of a small window, which the reserve and the headroom would else
+    # take most of.
     room = max(context_window // 2, context_window - reserve - buffer_tokens)
     # The request that asks for the summary has the last tenth of a --leg.
     return room if run_cap.leg is None else min(room, run_cap.leg * 9 // 10)
@@ -153,12 +136,7 @@ def effective_context_window(cfg: Config, context_window: int) -> int:
 
 @dataclass(frozen=True)
 class AttachmentRoom:
-    """What one user message may still add to a request. ``limit`` is the
-    tokens the request may hold: the window after the reply reserve and the
-    headroom (`effective_context_window`), the line past which a turn's budget
-    check compacts. ``used`` is what the system prompt, the tool specs and the
-    chat already take there, counted at ``chars_per_token`` the way that check
-    counts them."""
+    """Room for a user message: limit is the effective window, used what the request holds."""
 
     limit: int
     used: int
@@ -166,7 +144,6 @@ class AttachmentRoom:
 
     @property
     def tokens(self) -> int:
-        """Tokens left for the message."""
         return max(0, self.limit - self.used)
 
     @property
@@ -177,11 +154,8 @@ class AttachmentRoom:
 
 def attachment_room(cfg: Config, system: str = "", messages: list[dict] | None = None, *,
                     context: Any = None, registry: Any = None) -> AttachmentRoom:
-    """The room a user message has in the next request after ``system`` and
-    ``messages``. Measured as the turn's budget check measures: against the
-    provider's count of the last request when ``context`` holds one, with the
-    tool specs of ``context``'s last turn, else of ``registry``. Whatever
-    fits in it is sent without a compaction."""
+    """Measured as the turn's budget check measures, so what fits does not set off its
+    compaction."""
     token = _CONTEXT_WINDOW_OVERRIDES.set(None)
     try:
         install_context_window_overrides(cfg)
@@ -197,9 +171,6 @@ def attachment_room(cfg: Config, system: str = "", messages: list[dict] | None =
 
 
 def token_state(cfg: Config, context: Any = None) -> context_budget.TokenState:
-    """The token count of ``context``'s conversation, which lasts across its
-    turns, counting at COMPACTION_CHARS_PER_TOKEN. Without a ``context``, a
-    count of its own."""
     state = getattr(context, "context_budget_state", None) or context_budget.TokenState()
     state.chars_per_token = compaction_settings.get_float(cfg, "COMPACTION_CHARS_PER_TOKEN")
     if context is not None:

@@ -1,5 +1,3 @@
-"""JSON output for completed runs and streaming JSON Lines."""
-
 from __future__ import annotations
 
 import contextlib
@@ -29,10 +27,6 @@ SUMMARY_CHARS = 200
 
 
 def tool_result_summary(result: Any, name: str, args: Any = None) -> dict[str, Any]:
-    """`outcome` (`ok`, `no` or `error`, as `toolkit.outcome` reads it),
-    `ok` (not an error), `answer` (what an answer of no means, or null),
-    `bytes`, `lines` and `summary` (the first non-blank line, cut to
-    SUMMARY_CHARS characters) of a result of the tool ``name``."""
     text, _failed = result_text(result)
     came_out = outcome_of(name, result, args)
     first = next((line.strip() for line in text.splitlines() if line.strip()), "")
@@ -47,8 +41,6 @@ def tool_result_summary(result: Any, name: str, args: Any = None) -> dict[str, A
 
 
 class JsonEvents:
-    """Writes the events of one headless run to `out`."""
-
     def __init__(self, out: TextIO) -> None:
         self.out = out
         self.errored = False
@@ -124,8 +116,6 @@ class JsonEvents:
 
 
 class OutputEvents:
-    """Observe reasoning and retries, which use the presentation event bus."""
-
     def __init__(self, events: JsonEvents) -> None:
         self.events = events
 
@@ -144,9 +134,7 @@ _WARN_MARK = re.compile(r"^\*+\s*")
 
 
 class LastLine:
-    """A text stream that passes writes on to `target` and keeps the last
-    non-blank line written, or the whole of a js message that was written last:
-    one that quotes a parser says what is wrong in its first lines."""
+    """Keeps warnings whole: a parser error names its cause in its first lines."""
 
     def __init__(self, target: TextIO) -> None:
         self.target = target
@@ -178,12 +166,10 @@ class LastLine:
         return getattr(self.target, name)
 
 
-# The events of the --json run in progress (`json_run`); None outside one.
 active: JsonEvents | None = None
 
 
 def json_run(run: Callable[[], int], *, stream: bool = True) -> int:
-    """Keep stdout machine-readable, ending with the completed run object."""
     global active
     stdout = sys.stdout
     events = JsonEvents(stdout if stream else io.StringIO())
@@ -231,8 +217,6 @@ def json_run(run: Callable[[], int], *, stream: bool = True) -> int:
 
 
 def emit_failure(events: JsonEvents, line: str, code: int) -> None:
-    """An `error` record of ``line`` without its colour and warning mark,
-    after a `start` record when the run wrote none."""
     if events.session is None:
         events.emit("start", version=SCHEMA_VERSION)
     message = _WARN_MARK.sub("", _ANSI.sub("", line))

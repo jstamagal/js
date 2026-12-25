@@ -1,7 +1,3 @@
-"""What to tell the model about a path that does not exist: the nearest
-existing directory, close names beside it, and existing paths that end the
-same way."""
-
 from __future__ import annotations
 
 import difflib
@@ -73,10 +69,6 @@ def _same_tail_paths(context: ToolContext, target: Path) -> list[Path]:
 
 
 def missing_path_hint(context: ToolContext, target: Path) -> str:
-    """Lines that point from a path that does not exist toward what does: the
-    nearest existing ancestor directory, close names in the parent directory
-    when it exists, and existing paths that end the same way (_same_tail_paths).
-    Each line names only paths the jail shows."""
     lines: list[str] = []
     ancestor = next((parent for parent in target.parents
                      if parent.is_dir() and _jail_shows(context, parent)), None)

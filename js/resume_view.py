@@ -18,7 +18,6 @@ def content_text(content: Any) -> str:
 
 
 def call_args(call: dict) -> tuple[str, dict]:
-    """A recorded tool call's name and arguments, {} for what is no JSON object."""
     function = call.get("function") or {}
     raw = function.get("arguments")
     try:

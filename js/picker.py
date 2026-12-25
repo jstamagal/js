@@ -1,9 +1,4 @@
-"""prompt_toolkit provider/model picker used inside the js REPL.
-
-The CLI login flow owns credentials and model discovery. This picker only
-chooses from saved provider logins and their cached model lists, and the route
-the chat is on when no login has it.
-"""
+"""f refetches the provider's model list and writes the cache; logins are only read."""
 
 from __future__ import annotations
 
@@ -37,7 +32,6 @@ from . import (
     text_layout,
 )
 
-# The columns of the provider pane; the models have the rest.
 PROVIDERS_WIDTH = 38
 
 MODEL_KEYMAP: keys.Keymap = {
@@ -63,11 +57,6 @@ class ModelRow:
     provider: str
 
 
-# ---------------------------------------------------------------------------
-# A list picker: one searchable list on the whole screen (skills)
-# ---------------------------------------------------------------------------
-
-# What a list picker's `press` returns when the operator closed it.
 CLOSED = object()
 PAGE = 10
 MOVES = {"up": -1, "down": 1, "page_up": -PAGE, "page_down": PAGE}
@@ -78,9 +67,6 @@ _KEY_NAMES = {Keys.ControlM: "enter", Keys.ControlJ: "enter", Keys.ControlH: "ba
 
 
 def search_key(state: Any, key: Any) -> None:
-    """One key on a list picker's search screen: it moves the highlight,
-    leaves the search, or edits ``state.query_text`` and refreshes the list.
-    A keymap without an action never gets it."""
     action = keys.action_for(state.keymaps[state.screen], key)
     text = state.query_text
     if action in MOVES:
@@ -239,8 +225,6 @@ def _model_rows(provider_id: str) -> list[ModelRow]:
 
 
 def _style() -> Style:
-    """The picker in /fset's colours; nothing paints a background, so it sits
-    on the screen around it."""
     c = {role: fset.hex_for(role) or "" for role in ("COLOR_SEPARATOR", "COLOR_ACCENT", "COLOR_OK", "COLOR_DIM",
                                                      "COLOR_PANEL")}
     return Style.from_dict(
@@ -257,8 +241,6 @@ def _style() -> Style:
 
 
 class ModelPicker:
-    """Two-pane provider/model picker: state plus the keys that drive it."""
-
     def __init__(
         self,
         *,
@@ -273,7 +255,6 @@ class ModelPicker:
         self.provider_index = 0
         self.model_index = 0
         self.focus = "providers"
-        # The first line in view of each pane.
         self._top = {"providers": 0, "models": 0}
         self.detail = ""
         self._initial_model = model
@@ -295,8 +276,6 @@ class ModelPicker:
                                           provider_api_key, dict(provider_headers or {}))
                 self.provider_rows.insert(0, self._route)
         self._load_models()
-
-    # -- state -------------------------------------------------------------
 
     def _load_models(self, model: str | None = None) -> None:
         self.model_index = 0
@@ -342,7 +321,6 @@ class ModelPicker:
         self.focus = "models" if self.focus == "providers" else "providers"
 
     def selection(self) -> dict[str, Any] | None:
-        """The chosen route, or None when there is no model to choose."""
         provider = self.current_provider()
         if provider is None or not self.model_rows:
             return None
@@ -357,7 +335,6 @@ class ModelPicker:
         }
 
     async def fetch(self) -> None:
-        """Refresh the current provider's model list from its API into the cache."""
         provider = self.current_provider()
         if provider is None:
             return
@@ -379,8 +356,6 @@ class ModelPicker:
                 self._load_models(selected["model"] if selected is not None else None)
         except Exception as exc:  # noqa: BLE001
             self.detail = msgs.PICK_FETCH_FAILED.text(error=f"{type(exc).__name__}: {exc}")
-
-    # -- view --------------------------------------------------------------
 
     def _rows_text(self, pane: str) -> StyleAndTextTuples:
         if pane == "providers":
@@ -404,7 +379,6 @@ class ModelPicker:
         return out
 
     def _pane(self, pane: str, title: str, columns: int, rows: int) -> list[frames.Line]:
-        """The lines of a pane in its frame, ``columns`` wide and ``rows`` high."""
         body = frames.lines_of(self._rows_text(pane))
         cursor = self.provider_index if pane == "providers" else self.model_index
         top = self._top[pane] = _scrolled(self._top[pane], cursor, len(body), rows - 2)
@@ -488,15 +462,11 @@ class ModelPicker:
 
 
 def pick_model(**route: Any) -> dict[str, Any] | None:
-    """Run the interactive picker, opened on ``route`` (`ModelPicker`'s
-    arguments), and return the selection, or None on cancel.
-    See `run_modal` for how it shares the terminal with the REPL."""
     return run_modal(ModelPicker(**route).application(
         input=create_input(sys.__stdin__), output=create_output(sys.__stdout__)))
 
 
 def run_modal(app: Application[Any]) -> Any:
-    """Run a full-screen picker app to its result, blocking."""
     app.ttimeoutlen = 0.05  # as the REPL's: a lone Esc closes it at once
     async def nested() -> Any:
         # The REPL's app does not end while another has the terminal, and its

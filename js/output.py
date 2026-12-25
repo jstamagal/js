@@ -85,20 +85,17 @@ def lock_of(telemetry: Any) -> Any:
 
 @dataclass(slots=True)
 class OutputEvent:
-    """One unit of output: its name, and the values a view draws it from."""
-
     name: str
     fields: dict[str, Any]
 
 
 class Sink(Protocol):
-    """A view subscribes by being a Sink. The runtime only ever calls emit()."""
+    """A view subscribes by being a Sink; emit carries each event."""
 
     def emit(self, event: OutputEvent) -> None: ...
 
 
 def event(name: str, /, **fields: Any) -> OutputEvent:
-    """An `OutputEvent` named ``name`` carrying ``fields``."""
     return OutputEvent(name, fields)
 
 
@@ -106,7 +103,6 @@ _sink: ContextVar[Sink | None] = ContextVar("js_output_sink", default=None)
 
 
 def set_sink(sink: Sink):
-    """Bind library output to ``sink``; return the token for ``reset_sink``."""
     return _sink.set(sink)
 
 
@@ -116,7 +112,6 @@ def reset_sink(token) -> None:
 
 @contextmanager
 def using_sink(sink: Sink):
-    """Send this task's library output to ``sink`` for the scope."""
     token = set_sink(sink)
     try:
         yield
@@ -140,7 +135,6 @@ follower: ContextVar[Sink | None] = ContextVar("js_output_follower", default=Non
 
 
 def followed(sink: Sink) -> Sink:
-    """``sink`` and, when there is one, the `follower`."""
     also = follower.get()
     return sink if also is None else Fanout(sink, also)
 
@@ -152,12 +146,10 @@ def _console() -> Sink:
 
 
 def emit(event: OutputEvent) -> None:
-    """Hand library output to the current sink, or js's console by default."""
     (_sink.get() or followed(_console())).emit(event)
 
 
 def notice(message: Any, /, *, stderr: bool = True, flush: bool = True, **fields: Any) -> None:
-    """Emit a catalogue message with its fields and destination intact."""
     emit(event("notice", message=message, fields=fields, stderr=stderr, flush=flush))
 
 
@@ -182,7 +174,7 @@ def failed_once(where: str, exc: BaseException) -> None:
 
 
 class _Unbroken:
-    """A stream that lets go of what its reader no longer takes."""
+    """A stream whose writes are dropped once its reader is gone."""
 
     def __init__(self, stream: Any) -> None:
         self._stream = stream
@@ -215,8 +207,6 @@ class Key:
 
 
 class Fanout:
-    """A sink that hands each event to its sinks, in order, under ``lock``."""
-
     def __init__(self, *sinks: Sink, lock: Any = LOCK) -> None:
         self.sinks = sinks
         self._lock = lock

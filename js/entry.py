@@ -1,5 +1,4 @@
-"""Where the `js` command starts. A bare `js --help` prints the usage from
-`js.command_line` alone; every other command line goes to `js.cli`."""
+"""A bare -h or --help is answered without importing js.cli, which is slower."""
 
 from __future__ import annotations
 

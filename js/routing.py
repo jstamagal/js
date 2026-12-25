@@ -1,23 +1,7 @@
-"""The route a model request takes: model id, provider, base URL, key, headers.
-
-A run's route is never edited. Each source that has a say (the configuration,
-an agent.yaml, a session's stamp, -m, a typed /set or /model) adds one `Ask`
-to a list, and `resolve` folds the list into a `ModelRoute` whenever the route
-is needed. Taking an ask back out gives the route there was without it. The
-login's and the provider's own URL, key and headers fill in last and are
-never stored among the asks, so they cannot follow the run to another provider.
-
-A model id that is a role's name (`js.model_roles`) is read here and nowhere
-else: the route is that of the role's first entry that is here and has not
-failed in this run, and says so in `ModelRoute.pick`. So is a short name
-(`opus`, `model_roles.SHORT_NAMES`): the route is that of the newest model of
-that name, and `ModelRoute.short` says it. What a short name or a family meant
-when it was asked for is kept on its `Ask`, so a chat stays on that model until
-one is asked for again.
-
-``model_client.resolve_model`` stays the final ``ai`` provider factory and
-nothing more: all routing decisions live here.
-"""
+"""The route a model request takes. Each source (the config, an agent.yaml, the chat's stamp, -m, a
+typed /set or /model) adds an `Ask`, and `resolve` folds the asks whenever the route is needed, so
+taking one back gives the route there was without it. Login URL and key fill in last, outside the
+asks, except in a GIVEN ask."""
 
 from __future__ import annotations
 
@@ -32,17 +16,9 @@ from . import endpoint_uri, logins as _logins, messages as msgs, model_roles, pr
 
 @dataclass(frozen=True)
 class ModelRoute:
-    """A resolved route. ``unlogged`` names the provider the model id starts
-    with when that provider has no login and nothing else to go by: the route
-    then has no provider, and `require` refuses it by name. ``sources`` says
-    which `Ask.source` decided MODEL, PROVIDER, BASE_URL and API_KEY; one the
-    login or the provider filled in is not in it. ``pick`` is the role the
-    model was asked for by, None for a model named itself; a role with no
-    entry to run on has no ``model``, and `require` refuses it too, as it does
-    a short name no login has a model for. ``short`` is the short name
-    ``model`` was asked for by; ``unread`` says that a login's list not read
-    yet could still change what it means (`resolve` with ``fetch``). ``asks``
-    are what it was resolved from."""
+    """``unlogged`` is the provider the model id starts with when that has no login. ``pick`` is the
+    role and ``short`` the short name the model was asked for by; ``unread`` says that a login's
+    list not read yet could change what it means."""
 
     model: str
     provider_id: str | None
@@ -57,18 +33,13 @@ class ModelRoute:
     asks: tuple[Ask, ...] = field(default=(), compare=False, repr=False)
 
 
-# `Ask.source` of what a run's settings files, environment and --extra flags
-# ask, by where MODEL came from: a file or the stock value, a JS_* variable, a flag.
 CONFIG, ENV, FLAG = "config", "env", "flag"
-# How an agent.yaml's `model:` starts (`agent NAME`), and the route a Config
-# built in code was given.
 AGENT, GIVEN = "agent", "given"
 # The run's -m, a typed /model NAME and /set, a resumed session's last stamp, a
 # row of the /model picker.
 MODEL_FLAG, MODEL_COMMAND, SET, RESUME, PICK = "--model flag", "/model command", "set", "resume", "/model picker"
 # Whose bare model name can mean one of a maker's own paid API (`model_roles.billed`).
 _BY_HAND = MODEL_FLAG, MODEL_COMMAND, SET
-# The settings that make up a route, and the `Ask` field of each.
 FIELDS = {"MODEL": "model", "PROVIDER": "provider_id", "BASE_URL": "base_url", "API_KEY": "api_key"}
 # What goes with one of them when it is taken back.
 FOLLOWS = {"provider_id": ("base_url", "api_key"), "base_url": ("api_key",)}
@@ -80,10 +51,7 @@ _NOWHERE: _Address = (None, None)
 
 @dataclass(frozen=True)
 class Found:
-    """What a short name or a family turned out to mean: ``model`` ("" for
-    none) of ``provider_id``; with ``at_url`` on the URL that was asked for,
-    not on that provider's own login. ``unread``: the lists that could not be
-    read, with why."""
+    """at_url means found at the asked-for URL, not the provider's own login."""
 
     model: str = ""
     provider_id: str | None = None
@@ -200,12 +168,7 @@ def resolve_wire(provider_id: str | None, *, base_url: str | None = None, model_
 
 
 class ProviderNotLoggedInError(ValueError):
-    """A model id names a known provider the operator has not logged into.
-
-    Subclasses ``ValueError`` so the friendly one-line error handling that already
-    wraps route/config resolution (one line, never a traceback) catches it
-    everywhere those failures already surface.
-    """
+    """Subclasses ValueError, so the one-line error handler catches it."""
 
 
 def not_logged_in_message(provider_id: str) -> str:
@@ -213,8 +176,6 @@ def not_logged_in_message(provider_id: str) -> str:
 
 
 def unconfigured_model_message(model: str) -> str:
-    # A known-provider prefix (deferred here from config resolution) names exactly
-    # which login is missing — say so, don't fall back to the generic hint.
     prefix_provider, _ = providers.parse_model_prefix(str(model))
     if prefix_provider is not None:
         return not_logged_in_message(prefix_provider)
@@ -227,13 +188,11 @@ def _saved_login(provider_id: str | None):
 
 
 def provider_extra_params(cfg) -> dict | None:
-    """The operator's ``EXTRA_PARAMS`` settings table, as a plain dict."""
     extra = (getattr(cfg, "settings", {}) or {}).get("EXTRA_PARAMS")
     return dict(extra) if isinstance(extra, dict) else None
 
 
 def has_prefix_env_key(provider: providers.ProviderDef | None, env: Mapping[str, str]) -> bool:
-    """Whether this provider authorizes a model prefix via a dedicated env key."""
     return (provider is not None and provider.env_key_routes_prefix
             and providers.first_env(provider.api_key_env, env) is not None)
 
@@ -283,8 +242,7 @@ class _Point:
 
 
 def changed[Value: (Ask, _Point)](value: Value, **fields: Any) -> Value:
-    """`dataclasses.replace`, which takes eight times as long: a route takes some
-    twenty of these, and the status bar asks for it once a second."""
+    """dataclasses.replace at about a sixth of its cost; saves some 30 microseconds per route."""
     copy = object.__new__(type(value))
     object.__setattr__(copy, "__dict__", value.__dict__ | fields)
     return copy
@@ -371,7 +329,6 @@ def _step(at: _Point, ask: Ask, lookup: _Lookup) -> _Point:
         passed.append((entry, why))
     at = begin
     if not passed and role == model_roles.DEFAULT and (provider := providers.get_provider(at.provider_id)) is not None:
-        # PROVIDER with its own model variable (OLLAMA_MODEL) names a model too.
         model = providers.first_env(provider.model_env, env)
         if model:
             return changed(_claimed(at), model=model, unlogged=None, pick=None, short=None)
@@ -379,7 +336,6 @@ def _step(at: _Point, ask: Ask, lookup: _Lookup) -> _Point:
 
 
 def _entry(at: _Point, ask: Ask, login: str | None, lookup: _Lookup) -> tuple[_Point | None, str]:
-    """``at`` on the role's entry ``ask`` names, or None and why it cannot be."""
     stray = False
     if not ask.role and (model_roles.family_from(ask.model)
                          or model_roles.short_name(ask.model) and not _server_named(at)):
@@ -601,7 +557,6 @@ def resolve(asks: Iterable[Ask], env: Mapping[str, str] | None = None, *, fetch:
     asks = tuple(asks)
     at, sources = _fold(asks, lookup := _Lookup(os.environ if env is None else env, fetch))
     if at.unlogged is not None or (at.pick is not None and not at.pick.entry):
-        # The model id goes on as it was asked for, with no provider.
         return ModelRoute(at.model, None, at.base_url, at.api_key, at.headers, unlogged=at.unlogged, sources=sources,
                           pick=at.pick, unread=lookup.unread, asks=asks)
     return ModelRoute(at.model, at.provider_id, *_filled(at, lookup.env), sources=sources, pick=at.pick, short=at.short,
@@ -713,8 +668,6 @@ def shown_model(route: Any, model: str, provider_id: str | None = None) -> str:
 
 
 def require(route: ModelRoute) -> ModelRoute:
-    """``route``, or `ProviderNotLoggedInError` naming the provider it lacks a
-    login for, or saying why its role has no model."""
     if route.unlogged is not None:
         raise ProviderNotLoggedInError(not_logged_in_message(route.unlogged))
     if route.pick is not None and not route.pick.entry:

@@ -34,31 +34,25 @@ from .task_jobs import task_label
 if TYPE_CHECKING:
     from .core import ToolContext
 
-# The line a task call's result starts a job with.
 _STARTED = re.compile(r"task (t\d+) started: \d+ subagents? of agent `([^`]+)` \(([^)]*)\)")
-# The first line of a task result that says a job ended.
 _JOB_ENDED = re.compile(r"(?:task (t\d+) (?:finished|had already finished|was cancelled)|killed task (t\d+))\b")
-# The first line of a task result that says one subagent ended.
 _WORKER_ENDED = re.compile(r"(?:killed (t\d+\.\d+)\b|(t\d+\.\d+) \S+ \[(?:done|error|stopped)\])")
-# The reminder that hands back a background job's result.
 _NOTE_ENDED = re.compile(r"<js-reminder>Background task (t\d+) \(agent `[^`]*`[^)]*\) (?:finished|was cancelled)")
 
 
 @dataclass
 class Interrupted:
-    """One subagent a dead process left mid-turn."""
-
     handle: str                 # tN.K, as that process named it
     agent: str                  # its full agent id (subagents/do)
     label: str
-    task: str                   # what it was asked
+    task: str
     started: float              # when the call that started it was made
     run: int = 0                # which start of the chat it ran under
     model: str = ""
     reasoning: str = ""
     session_id: str = ""        # the chat the call named, when it named one
     folder: Path | None = None  # its own chat; None when it has none
-    began: bool = False         # it started in that chat
+    began: bool = False
     ran: bool = False           # its chat holds messages of that run
 
     @property
@@ -223,8 +217,6 @@ def interrupted(session_file: Path) -> list[Interrupted]:
 
 
 def adopt(session_file: Path, context: ToolContext) -> list:
-    """The subagents ``session_file``'s chat left mid-turn, as interrupted
-    workers of ``context``'s task tree (`task_jobs.adopt_interrupted`)."""
     from . import task_jobs
 
     if Path(session_file) == Path(os.devnull):
@@ -238,12 +230,10 @@ def _folder(worker: Any) -> str:
 
 
 def owner_notices(workers: list) -> list[msgs.Said]:
-    """One line for the owner per interrupted worker: handle, label, agent, its chat."""
     return [msgs.SUBAGENT_INTERRUPTED.said(handle=w.handle, label=w.label, agent=w.agent, folder=_folder(w))
             for w in workers]
 
 
 def reminder(workers: list) -> str:
-    """The note that tells the resumed agent about them."""
     listed = "\n".join(f"- {w.handle} ({w.agent}) {w.label} · chat {_folder(w)}" for w in workers)
     return snippets.render("subagents-interrupted", WORKERS=listed)

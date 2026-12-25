@@ -1,4 +1,3 @@
-"""Read-only validation of configuration, agent prompts, and reachable skills."""
 from __future__ import annotations
 
 import argparse
@@ -23,8 +22,6 @@ from .toolkit import policy
 
 
 def run_verify(args: argparse.Namespace) -> int:
-    """`js --verify [AGENT]`: each error on stderr and a count, or with --json one
-    {ok, errors} object. Exits 1 when there is an error."""
     errors = verify(args.verify or None)
     if args.json:
         listings.print_json({'ok': not errors, 'errors': errors})
@@ -36,7 +33,6 @@ def run_verify(args: argparse.Namespace) -> int:
 
 
 def _idle_entries(live: dict, provider: str | None) -> list[str]:
-    """A line for each entry of a role, main or fallback, that nothing here can run."""
     models, roles = agent_catalog._Models(provider, live), model_roles.table(live)
     models.roles = {}  # an entry is a model, never the name of another role
 
@@ -53,11 +49,6 @@ def _idle_entries(live: dict, provider: str | None) -> list[str]:
 
 
 def verify(agent: str | None = None) -> list[str]:
-    """Every error of the configuration: the config layers (settings files
-    and jsrc files), each entry of a model role that nothing here can run, tools.yaml, each
-    agent's problems as the agent catalog finds them (`js.agent_catalog`), the
-    --tools entries, and the reachable skills. ``agent`` checks that one agent
-    and skips the config layers and the roles."""
     errors: list[str] = []
     home = paths.home()
     project = Path.cwd()
@@ -91,7 +82,7 @@ def verify(agent: str | None = None) -> list[str]:
         agent_ids = None
 
     provider = live = None
-    # With no settled provider, a pinned model must name one.
+    # Any failure here, such as a provider without a login, skips the role and --tools checks.
     with contextlib.suppress(Exception):
         cfg = run_assembly.from_env(None, save_session=False)
         provider = cfg.provider_id

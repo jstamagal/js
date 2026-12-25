@@ -80,8 +80,6 @@ ACTIONS = ("list", "save", "load", "history", "restore")
 _BUILTIN_NAMES = frozenset(dir(builtins))
 
 
-# Labels a listing shows: a tool flat in the home `bin/`, one on this project's
-# shelf inside it, one in a project `.js/bin`, and one a jailed run saved.
 GLOBAL = "global"
 SHELF = "shelf"
 PROJECT = "project"
@@ -100,7 +98,6 @@ class Layer:
 
 
 def shelf_dir(cwd: Path) -> Path:
-    """The shelf keyed by the project's canonical path, shared by its worktrees."""
     namespace = _paths.project_namespace(Path(cwd))
     namespace = _paths.worktree_repository(namespace) or namespace
     if namespace == _paths.user_home().resolve(strict=False):
@@ -110,8 +107,6 @@ def shelf_dir(cwd: Path) -> Path:
 
 
 def jail_layer() -> Layer | None:
-    """The toolbox of the jail this run is in (`js -C DIR`), keyed by DIR;
-    None outside a jail."""
     active = _jail.active()
     if active is None:
         return None
@@ -120,9 +115,7 @@ def jail_layer() -> Layer | None:
 
 
 def _jail_writes(layer: Layer) -> bool:
-    """Whether a run may write ``layer``: any layer outside a jail; in one,
-    the jail's own toolbox and a directory the jail lets tools write (a
-    project `.js/` that was there when the jail was entered is read-only)."""
+    """Under a jail, a project .js/ that existed at entry stays read-only to tools."""
     active = _jail.active()
     if active is None or layer.label == JAIL:
         return True
@@ -134,11 +127,6 @@ def _jail_writes(layer: Layer) -> bool:
 
 
 def layers(cwd: Path) -> tuple[Layer, ...]:
-    """What a session in ``cwd`` reads, lowest first: the home `bin/`'s own
-    tools, this project's shelf in it, then each project `.js/bin` from the
-    root down to ``cwd``, then under `js -C` the jail's own toolbox. A nearer
-    one wins on a name clash. Under isolation only the project ones and the
-    jail's."""
     found: list[Layer] = []
     if _paths.uses_home(Path(cwd)):
         found.append(Layer(GLOBAL, _paths.global_toolbox_dir()))
@@ -247,10 +235,10 @@ def _history_model(entry: dict) -> str:
 class ToolRecord:
     name: str
     path: Path
-    scope: str                      # GLOBAL, SHELF, PROJECT or JAIL
+    scope: str
     revision: int = 1
     history: list[dict] = field(default_factory=list)
-    text: str = ""                  # the whole file
+    text: str = ""
     error: str = ""
 
     @property
@@ -264,7 +252,6 @@ class ToolRecord:
 
 
 def _parse_header(text: str) -> tuple[int, list[dict]]:
-    """The revision and the history a tool file's header records."""
     match = _HEADER.search(text)
     try:
         meta = json.loads(match.group(1)) if match else {}
@@ -280,12 +267,10 @@ def _render_header(meta: dict) -> str:
 
 
 def discover(cwd: Path) -> dict[str, ToolRecord]:
-    """Index every tool file. A file that will not parse is recorded, never raised."""
     return _discover_layers(layers(cwd))
 
 
 def _discover_layers(visible: tuple[Layer, ...]) -> dict[str, ToolRecord]:
-    # A nearer layer overwrites by ordering.
     return {path.stem: _read_record(layer, path)
             for layer in visible
             for path in sorted(layer.directory.glob("*.py")) if _SAFE_NAME.match(path.stem)}
@@ -307,8 +292,6 @@ def _read_record(layer: Layer, path: Path) -> ToolRecord:
 
 
 def _tool_file(cwd: Path, name: str, scope: str = "") -> tuple[Layer, Path] | None:
-    """The file ``cwd`` loads the tool ``name`` from, and its layer. With a
-    ``scope``, the copy there when that scope has one: a nearer copy hides it."""
     if not _SAFE_NAME.match(name):
         return None
     found = [(layer, path) for layer in reversed(layers(cwd))
@@ -318,7 +301,6 @@ def _tool_file(cwd: Path, name: str, scope: str = "") -> tuple[Layer, Path] | No
 
 
 def describe(cwd: Path) -> str:
-    """The listing the model reads to know what it already has."""
     records = discover(cwd)
     if not records:
         return "TOOLBOX (empty)"
@@ -327,7 +309,6 @@ def describe(cwd: Path) -> str:
 
 
 def _archived_revisions(path: Path) -> list[int]:
-    """The revisions of the tool at ``path`` kept in its directory's .history."""
     try:
         kept = os.listdir(path.parent / ".history")
     except OSError:
@@ -430,7 +411,6 @@ def history_of(cwd: Path, name: str, scope: str = "") -> str:
 
 
 def restore(cwd: Path, name: str, revision: int, *, scope: str = "", model: str = "") -> str:
-    """Roll back by writing the archived body as a NEW revision. Append-only."""
     found = _tool_file(cwd, name, scope)
     if found is None:
         return f"ERROR: no tool named {name!r}"
@@ -453,16 +433,7 @@ def restore(cwd: Path, name: str, revision: int, *, scope: str = "", model: str 
 
 
 def unbound_names(source: str) -> list[str]:
-    """Names a file body reads that nothing in the body defines.
-
-    The save-time lint. A name the definition reads but the file does not carry —
-    a session constant, a client built in an earlier cell — is a NameError the
-    next time a session loads the tool, so `save` refuses instead of writing the
-    file and warning about it afterwards. Builtins are not free names; imports,
-    definitions, arguments and assignments in the body bind theirs. An
-    already-saved tool is not a free name to the caller of this function: every
-    tool file execs into one namespace at load, so callers filter those out.
-    """
+    """Saved sibling tools show up here; callers filter them, since files share one namespace."""
     return [name for name in external_names(source) if name not in _BUILTIN_NAMES]
 
 
@@ -486,11 +457,6 @@ def load_into_kernel(session: kernel.Kernel, records: dict[str, ToolRecord]) -> 
         return [], [*problems, f"load failed: {answer.error.strip() or 'no report from the kernel'}"]
     session.told = set(session.names)
     return answer.value["loaded"], problems + answer.value["problems"]
-
-
-# --------------------------------------------------------------------------
-# The tool
-# --------------------------------------------------------------------------
 
 
 def _busy_refusal(session: kernel.Kernel, verb: str) -> str:
@@ -528,8 +494,6 @@ def toolbox(
     if verb in ("save", "history", "restore") and not name:
         return f"ERROR: {verb} needs a tool name"
 
-    # Both actions that show the box seed it first, so a fresh install lists the
-    # shipped example instead of nothing.
     if context.toolbox_seed_examples and verb in ("list", "load"):
         seed_examples(cwd)
 
@@ -549,7 +513,6 @@ def toolbox(
 
 def _save(context: ToolContext, cwd: Path, name: str, note: str, scope: str,
           body: str) -> str | ToolOutput:
-    """Save ``body``, or with none the definition ``name`` in the live kernel."""
     hoisted = ""
     if not body.strip():
         session, problem = kernel.session(context)

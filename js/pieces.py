@@ -1,11 +1,4 @@
-"""Rows of pieces, as Markdown and a tool exchange are drawn (`js.rich_text`,
-`js.tool_display`), and the colours they are drawn in, each one of /fset's
-`COLOR_*` entries (`js.fset`).
-
-A piece is a text and the codes of the escape that paints it, "" for none; of
-two codes for one thing the later wins, so a look inside another is the
-other's codes and then its own.
-"""
+"""A piece is text and its escape codes; the later of two codes wins."""
 
 from __future__ import annotations
 
@@ -46,8 +39,7 @@ _ROLES = {
 
 
 class Theme:
-    """The colours of a tool exchange and an answer (`_ROLES`), each the codes
-    of what /fset gives when it is first asked for; no codes under NO_COLOR."""
+    """Each role's codes, computed on first use from /fset; none when colour is off."""
 
     def __getattr__(self, role: str) -> str:
         codes = fset.codes(fset.hex_for(_ROLES[role]), 48 if role == "panel" else 38) if fset.colour_on() else ""
@@ -72,12 +64,10 @@ def with_codes(*codes: str) -> str:
 
 
 def painted(row: Row) -> str:
-    """``row`` as text with colour escapes."""
     return "".join([f"\x1b[{codes}m{text}\x1b[0m" if codes else text for codes, text in row])
 
 
 def run_pieces(parts: str | list[fset.Run], codes: str) -> Row:
-    """Plain text, or a message's colour runs, on ``codes``."""
     if isinstance(parts, str):
         return [(codes, parts)]
     on = fset.colour_on()
@@ -85,7 +75,6 @@ def run_pieces(parts: str | list[fset.Run], codes: str) -> Row:
 
 
 def expanded(line: Row) -> Row:
-    """``line`` with each tab spaces to the next stop."""
     if not any("\t" in text for _, text in line):
         return line
     out: Row = []
@@ -104,7 +93,6 @@ def expanded(line: Row) -> Row:
 
 
 def divided(line: Row, cuts: list[int]) -> list[Row]:
-    """``line`` as rows, cut after so many characters each of ``cuts``."""
     rows: list[Row] = [[]]
     position = 0
     coming = iter((*cuts, math.inf))

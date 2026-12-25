@@ -1,8 +1,4 @@
-"""Markdown as js draws it, in rows of pieces (`js.pieces`).
-
-Apart from `js.display`, so a run that prints plain text does not load the
-Markdown parser.
-"""
+"""Kept apart from js.display so a plain-text run does not import the Markdown parser."""
 
 from __future__ import annotations
 
@@ -26,14 +22,12 @@ _PARSER = (MarkdownIt("commonmark", {"html": False})
                   .enable("strikethrough").enable("table").disable(["text_join", "inline"]))
 
 
-# A bracket that opens no box to tick.
+# A [ that does not start a task-list checkbox, so it may name a link.
 _LINK_NAME = re.compile(r"\[(?![ xX]?\])")
 
 
 class Reading:
-    """The parser of a text that grows. The text inside a block takes most of
-    the time, so the text of a paragraph, a list item or a cell that is as it
-    was at the last `parse` keeps the tokens it had."""
+    """Reuses inline tokens of unchanged text while the link definitions stay the same."""
 
     def __init__(self) -> None:
         self._inline: dict[str, list[Token]] = {}
@@ -56,10 +50,7 @@ class Reading:
         return tokens
 
     def finished(self, tokens: list[Token]) -> int:
-        """How many of the ``tokens`` last parsed are blocks that more text
-        does not change: all but the last block, and none from the first that
-        may name a link (`[docs]`) the text defines later. Text that defines
-        links stays whole, as what follows may name them."""
+        """Blocks before the last one and before the first [name], which later text may define."""
         if self._references:
             return 0
         done = 0
@@ -93,7 +84,7 @@ class _Page:
         self._hard_breaks = _settings.display_value(None, "MARKDOWN_HARD_BREAKS")
 
     def rows(self, width: int) -> list[Row]:
-        """Every block, a blank row before each; a rule brings the one after it."""
+        """An hr block ends in its own blank row; a list or table after it gets two."""
         rows: list[Row] = []
         ruled = False
         while self._at < len(self._tokens):
@@ -112,7 +103,6 @@ class _Page:
         return self._tokens[self._at - 1]
 
     def _inside(self, end: str, width: int, codes: str) -> list[Row]:
-        """The blocks up to the token ``end``, and past it."""
         rows: list[Row] = []
         while self._tokens[self._at].type != end:
             rows += self._block(width, codes)
@@ -120,7 +110,6 @@ class _Page:
         return rows
 
     def _block(self, width: int, codes: str) -> list[Row]:
-        """The block that starts here, on text of ``codes``."""
         token = self._next()
         kind = token.type
         if kind in ("paragraph_open", "heading_open"):
@@ -165,11 +154,11 @@ class _Page:
         return rows
 
     def _text(self, inline: Token, codes: str) -> Row:
-        """The text of a paragraph, a heading or a cell, a newline at each line break."""
+        """Soft line breaks become spaces when MARKDOWN_HARD_BREAKS is off."""
         out: Row = []
         looks = [codes]
-        address: str | None = None  # of the link it is in
-        words: list[str] = []  # of that link, drawn in one colour
+        address: str | None = None
+        words: list[str] = []
 
         def add(text: str) -> None:
             if address is not None:
@@ -299,8 +288,6 @@ def _column_widths(grid: list[list[Row]], width: int, measure: Callable[[str], i
 
 
 def _code_panel(code: str, language: str, width: int) -> list[Row]:
-    """A code block inside a list or a quote: word-wrapped, on the background
-    of the code's style, a column and a row of it around."""
     from .code_colours import background, coloured
 
     style = fset.code_style()
@@ -317,12 +304,7 @@ def _code_panel(code: str, language: str, width: int) -> list[Row]:
 
 
 def render_code_fence(code: str, info: str) -> str:
-    """A top-level code block as drawn: every line at column 0, coloured by
-    Pygments when it knows the language (``info``, the fence's info string).
-    No indent, no padding, no background, and a line is never broken: the
-    terminal wraps a long one and a copy joins it again, so a copy holds the
-    code as written. ``code`` is the fence's raw source; its ``` lines are
-    dropped."""
+    """Lines are not wrapped here, so a copy gets no line breaks js added."""
     lines = code.split("\n")
     fence = ("```", "~~~")
     if lines and lines[0].lstrip().startswith(fence):
@@ -338,10 +320,7 @@ def render_code_fence(code: str, info: str) -> str:
 
 def render_markdown(source: str, width: int, tokens: list[Token] | None = None,
                     measure: Callable[[str], int] = cells) -> str:
-    """ANSI rendering of Markdown source at `width` columns: no blank lines
-    before or after, ending in one newline. A top-level code block goes to
-    `render_code_fence`. ``tokens`` is ``source`` parsed, from a caller that
-    has it; ``measure`` counts a table's columns as what shows it draws them."""
+    """Pass tokens if already parsed; measure counts table cells as the display draws them."""
     if tokens is None:
         tokens = Reading().parse(source)
     lines = source.split("\n")

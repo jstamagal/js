@@ -1,17 +1,5 @@
-"""JSONL conversation persistence, version-tagged. The loader skips records
-it cannot read (not JSON, not a dict, a message that is not a dict, bytes
-that are not UTF-8) and treats a history-rewriting mark whose payload no
-writer produces as inert; the file itself is never rewritten. Locking and
-fsync live in `js.session_store.append`.
-
-Every record carries an `id` and a `parent` (`js.session_store.append`); replay
-reads the file in order and does not use them. An assistant message record
-carries a `stamp`: the model, provider and reasoning level it was written
-under. A write brings the session's `.txt` transcript up to date
-(`js.session_text`), except a save that passes ``refresh_text=False`` (a
-turn's mid-turn checkpoint) and the marks js keeps its own notes in, which the
-next message's write covers. What those marks say is read from the parse the
-transcript keeps, so no lookup reads the file again."""
+"""Loads skip unreadable records silently. The `.txt` transcript lags after checkpoints and js's own
+marks."""
 
 from __future__ import annotations
 
@@ -46,12 +34,10 @@ from . import (
 
 SCHEMA_VERSION = 1
 
-# The result of a call that js ended before it returned.
 NOT_RECORDED = "ERROR: tool result was not recorded (session interrupted)"
 # What stands in place of a tool result `js.microcompact` cleared.
 RESULT_CLEARED = "[old tool result cleared]"
 
-# A file's device, inode and size.
 _Revision = tuple[int, int, int]
 
 
@@ -104,8 +90,6 @@ def is_current(record: dict) -> bool:
 
 
 def replays(record: dict) -> bool:
-    """Whether replay reads ``record``: a mark, or a message whose role a
-    history holds, on the current schema version."""
     if type(version := record.get("version")) is not int or version != SCHEMA_VERSION:
         return False
     kind = record.get("kind")
@@ -158,7 +142,6 @@ def _placed(record: dict, chat: str) -> dict:
 
 
 def call_id(call: object) -> str | None:
-    """A tool call's id when it is a usable one (a non-empty string)."""
     cid = call.get("id") if isinstance(call, dict) else None
     return cid if isinstance(cid, str) and cid else None
 
@@ -271,17 +254,14 @@ def balance_orphaned_tool_calls(messages: list[dict], healthy: int = 0, *, lost:
     return kept + healed
 
 
-# The key a walk that asks where a message came from tags it under.
 _TAG = "_tag"
 # The keys `retained_messages` gives a message's time and a reply's model call under.
 AT, CALL = "_at", "_call"
 
 
 def _compared(message: dict) -> dict:
-    """``message`` as persistence compares it: a final answer without
-    ``reasoning_content``, so a history whose answers lack the reasoning text
-    appends without replacing the journal's. Signed reasoning is compared, so
-    a drop of it is written as a rollback."""
+    """Final answers compare without reasoning_content; signed reasoning compares, so dropping it is
+    a rollback."""
     if _TAG in message:
         message = {key: value for key, value in message.items() if key != _TAG}
     if message.get("role") == "assistant" and not message.get("tool_calls") and "reasoning_content" in message:
@@ -290,12 +270,9 @@ def _compared(message: dict) -> dict:
 
 
 def compaction_summary_message(summary: str) -> dict:
-    """The user message replay and compaction put in place of the summarized history."""
     return {"role": "user", "content": f"<compaction-summary>\n{summary}\n</compaction-summary>"}
 
 
-# The tags js wraps its own text in when it writes a user message: reminders,
-# compaction summaries and the files reattached after a compaction.
 HARNESS_USER_TAGS = ("js-reminder", "compaction-summary", "post-compaction-files")
 HARNESS_USER_PREFIXES = tuple(f"<{tag}>" for tag in HARNESS_USER_TAGS)
 
@@ -316,11 +293,6 @@ def user_wrote(message: dict) -> str | None:
 
 
 def turn_cut_off(messages: list[dict]) -> bool:
-    """Whether the last turn in `messages` ended without a finished reply.
-
-    Trailing user messages js wrote on its own are passed over. The turn was
-    cut off when what is left ends on a user or tool message, or on an
-    assistant message that carries tool calls or an `incomplete_reason`."""
     last = next((message for message in reversed(messages) if not (
         message.get("role") == "user" and isinstance(message.get("content"), str)
         and message["content"].startswith(HARNESS_USER_PREFIXES))), {})
@@ -331,19 +303,11 @@ def turn_cut_off(messages: list[dict]) -> bool:
 
 
 def behind(memory_file: Path, messages: list[dict]) -> bool:
-    """Whether ``memory_file`` was written to since ``messages`` was read from
-    it or saved there, by another process or by another history of this one."""
     return (isinstance(messages, _Snapshot) and messages.revision is not None and memory_file.exists()
             and messages.revision != _revision(memory_file))
 
 
 def load_replay_messages(memory_file: Path) -> list[dict]:
-    """Return the OpenAI-shape message list from disk, honoring control marks.
-
-    This is the history a turn replays to the model: every assistant keeps its
-    reasoning, and `history_record.history_to_ai_messages` applies the transport's
-    replay policy.
-    """
     memory_file = Path(memory_file)
     key = _file_key(memory_file)
     if str(memory_file) == os.devnull:
@@ -377,27 +341,14 @@ def _carries_tool_ids(message: dict) -> bool:
 
 
 class _Reappends:
-    """Undoes the runs the session writer appended again before 2026-08-14.
-
-    When the history on disk and the one in memory differed at some message,
-    that writer appended the in-memory history from that message on once more,
-    without the rollback mark that cuts the disk copy back. Such a file repeats
-    its own history: a run of records each equal to the next message of a
-    stretch already replayed, then the new turn. A run is dropped, keeping the
-    stretch it copies, once it has copied the whole tail of the history, or
-    when it stops short of that but copied a tool call or result, whose ids
-    are unique. That leaves the history the writer held in memory, so a later
-    mark counts in the list it was written against. Replay uses this only for
-    a file that repeats a tool-call id, which no provider takes."""
+    """Undoes runs the writer before 2026-08-14 appended twice; a reused tool-call id looks the
+    same."""
 
     def __init__(self, messages: list[dict], taken_out: list[dict]) -> None:
         self.messages = messages
         self.taken_out = taken_out
         self.at: dict[str, list[int]] = {}
         self._index(range(len(messages)))
-        # A run in progress: it began at `base`, copying from each of `starts`;
-        # `length` of its records have matched so far, `tools` says whether
-        # one of them carried a tool id.
         self.base = 0
         self.starts: list[int] = []
         self.length = 0
@@ -412,7 +363,6 @@ class _Reappends:
         del self.messages[self.base:]
 
     def finish(self) -> None:
-        """End a run in progress: before a mark, and at the end of the file."""
         if not self.starts:
             return
         if self.tools:
@@ -687,8 +637,6 @@ def _chat_prefix(memory_file: Path) -> str:
 
 
 def _swap_paths(message: dict, old: str, new: str) -> dict:
-    """``message`` with ``old`` written ``new`` in a tool result's text: a
-    copy when anything changes."""
     if message.get("role") != "tool" or not old:
         return message
     content = message.get("content")
@@ -703,16 +651,13 @@ def _swap_paths(message: dict, old: str, new: str) -> dict:
 
 
 def config_stamp(cfg: Any) -> dict:
-    """The `stamp_for` of the model a turn on ``cfg`` runs, for the assistant
-    messages it writes."""
     pick = getattr(cfg, "pick", None)
     return stamp_for(getattr(cfg, "model", None), getattr(cfg, "provider_id", None),
                      getattr(cfg, "reasoning_effort", None), pick.role if pick is not None else None)
 
 
 def stamp_for(model: str | None, provider: str | None, reasoning: str | None, role: str | None = None) -> dict:
-    """The stamp an assistant message is written under. ``role`` is the model
-    role it ran for, so a resumed chat has that role's fallbacks."""
+    """role lets a resumed chat get that role's fallbacks."""
     return {"model": model, "provider": provider, "reasoning": reasoning, **({"role": role} if role else {})}
 
 
@@ -728,7 +673,6 @@ def _mark_record(marker: str) -> dict:
 
 
 def append_message(memory_file: Path, message: dict, stamp: dict | None = None) -> None:
-    """Append one message. The index hears of it when the turn is saved."""
     _append(memory_file, [_message_record(message, stamp)])
     session_text.refresh_soon(memory_file, index=None)
 
@@ -872,10 +816,7 @@ EVENT_MARK = "event:"
 
 
 def append_event(memory_file: Path, kind: str, **fields: Any) -> None:
-    """Note in the chat's record something js did outside the conversation: a
-    failed call, a compaction attempt. Replay skips it. Credentials in URLs
-    are masked. A record that cannot be written is let go: noting a failure
-    must not add one."""
+    """Credentials in URLs are masked; a write failure is ignored, not raised."""
     payload = json.dumps({"kind": kind, **fields}, separators=(",", ":"), default=str)
     with contextlib.suppress(OSError):
         if memory_file.is_file():
@@ -953,7 +894,6 @@ def _system_marker(system: str) -> str:
 
 
 def append_system_prompt(memory_file: Path, system: str) -> None:
-    """Record the system prompt a session was started with."""
     append_mark(memory_file, _system_marker(system), sync=False)
 
 
@@ -968,14 +908,10 @@ def agent_marks(agent: str, stamp: dict, system: str, source: str) -> list[dict]
 
 
 def birth_marks(system: str, source: str) -> list[dict]:
-    """The records a new chat opens with: the prompt files it saw, the prompt it sends."""
     return [_mark_record(_PROMPT_SEEN_MARK + prompt_fingerprint(source)), _mark_record(_system_marker(system))]
 
 
 def hand_over(memory_file: Path, messages: list[dict], left: str, marks: list[dict]) -> None:
-    """The chat of the live history ``messages`` goes on as another agent than
-    ``left``: its file gets ``marks`` (`agent_marks`), and the signed
-    reasoning of ``left``'s turns is not sent again (`rewrite_history`)."""
     history_record.drop_signed_reasoning(messages)
     _append(memory_file, marks)
     if start := session_store.kept.get(_file_key(memory_file), {}).get(session_store.START_KIND):
@@ -986,19 +922,15 @@ def hand_over(memory_file: Path, messages: list[dict], left: str, marks: list[di
 
 
 def recorded_agent(marker: str) -> dict | None:
-    """What the agent mark ``marker`` holds, its ``agent`` and ``stamp``;
-    None when it is another mark."""
     return _json_dict(marker[len(_AGENT_MARK):]) if marker.startswith(_AGENT_MARK) else None
 
 
 def _last_mark(memory_file: Path, prefix: str) -> str | None:
-    """The text after `prefix` in the newest mark that starts with it, or None."""
     return next((marker[len(prefix):] for marker in reversed(session_text.current(memory_file).marks)
                  if marker.startswith(prefix)), None)
 
 
 def _json_dict(text: str | None) -> dict | None:
-    """The JSON object ``text`` is, or None when it is none."""
     try:
         value = json.loads(text) if text is not None else None
     except json.JSONDecodeError:
@@ -1007,14 +939,12 @@ def _json_dict(text: str | None) -> dict | None:
 
 
 def _changes_history(record: dict) -> bool:
-    """Whether a record can change the replayed history: a message, or a mark
-    that rewrites what was written before it."""
     marker = record.get("marker")
     return record.get("kind") == "message" or (record.get("kind") == "mark" and isinstance(marker, str) and (
         marker == "session_reset" or marker.startswith(REWRITING_MARKS)))
 
 
-# How the marks that rewrite the history before them start, a session_reset apart.
+# Prefixes of the marks that rewrite earlier history; session_reset is matched exactly.
 _AGENT_MARK = "agent:"
 REWRITING_MARKS = ("rollback_to:", "compaction:", _AGENT_MARK)
 
@@ -1038,9 +968,6 @@ def _times(memory_file: Path) -> list[float | None]:
 
 
 def last_reply_stamp(memory_file: Path) -> dict | None:
-    """The stamp of the newest assistant message in the replayed history that
-    has one, or None: a reply that a rollback, reset or compaction dropped
-    does not count."""
     transcript = session_text.current(memory_file)
     if not transcript.repeats:
         return transcript.reply_stamp()
@@ -1050,12 +977,8 @@ def last_reply_stamp(memory_file: Path) -> dict | None:
 
 
 def load_system_prompt(memory_file: Path) -> str | None:
-    """The system prompt the session's agent started with, or None when unrecorded.
-
-    A resumed session has to send the bytes it sent before. Rebuilding the prompt
-    puts a fresh clock, uptime and load average in front of an append-only
-    history, so the request no longer shares a prefix with the one that built the
-    conversation and every previously cached token is re-read at full price."""
+    """Send it as recorded: rebuilding reruns directives such as the clock and misses the prompt
+    cache."""
     system = (_json_dict(_last_mark(memory_file, _SYSTEM_MARK)) or {}).get("system")
     return system if isinstance(system, str) and system else None
 
@@ -1068,17 +991,11 @@ def prompt_fingerprint(system: str) -> str:
 
 
 def last_prompt_seen(memory_file: Path) -> str | None:
-    """Fingerprint of the on-disk prompt at the newest launch, or None when no
-    launch recorded one."""
     return _last_mark(memory_file, _PROMPT_SEEN_MARK) or None
 
 
 def record_prompt_seen(memory_file: Path, prompt: str) -> bool:
-    """Append this launch's `prompt_seen:` mark and report whether the on-disk
-    prompt differs from the one the previous launch saw.
-
-    A launch with no earlier mark reports no change: at birth the recorded
-    prompt is the on-disk prompt."""
+    """A chat's first launch reports no change, since birth records the on-disk prompt."""
     previous = last_prompt_seen(memory_file)
     current = prompt_fingerprint(prompt)
     append_mark(memory_file, _PROMPT_SEEN_MARK + current, sync=False)
@@ -1089,12 +1006,7 @@ _TURN_MODE_MARK = "turn_mode:"
 
 
 def record_turn_mode(memory_file: Path, mode: str) -> str | None:
-    """Note that a turn runs in ``mode`` and return the mode the previous turn
-    ran in when it was a different one, else None.
-
-    A `turn_mode:` mark is appended only when the mode changes, so the newest
-    one is always the mode of the last turn. A session with no mark yet reports
-    no change."""
+    """Marks are written only on change, so the newest one is the last turn's mode."""
     previous = last_turn_mode(memory_file)
     if previous == mode:
         return None
@@ -1103,14 +1015,10 @@ def record_turn_mode(memory_file: Path, mode: str) -> str | None:
 
 
 def last_turn_mode(memory_file: Path) -> str | None:
-    """The mode the session's last turn ran in: the newest `turn_mode:` mark,
-    or None when no turn has recorded one."""
     return _last_mark(memory_file, _TURN_MODE_MARK) or None
 
 
 def first_turn_mode(memory_file: Path) -> str | None:
-    """The mode the session's first turn ran in: the oldest `turn_mode:` mark,
-    or None when no turn has recorded one."""
     return next((marker[len(_TURN_MODE_MARK):] for marker in session_text.current(memory_file).marks
                  if marker.startswith(_TURN_MODE_MARK)), None) or None
 
@@ -1119,9 +1027,7 @@ _WORKSPACE_MARK = "workspace:"
 
 
 def append_workspace_mark(memory_file: Path, cwd: Path) -> None:
-    """Record where the session works after a /cd, /jail add or /jail drop: the -C
-    root it ran under (None without one), its working directory, and the
-    /jail add binds."""
+    """root is the -C directory the session ran under, None without -C."""
     active = jail.active()
     payload = {"root": str(active.root) if active else None, "cwd": str(cwd),
                "binds": [bind.spec() for bind in active.added] if active else []}
@@ -1129,7 +1035,6 @@ def append_workspace_mark(memory_file: Path, cwd: Path) -> None:
 
 
 def last_workspace(memory_file: Path) -> dict | None:
-    """The newest `workspace:` mark's payload, or None."""
     return _json_dict(_last_mark(memory_file, _WORKSPACE_MARK))
 
 
@@ -1142,15 +1047,11 @@ def record_bench_result(memory_file: Path, row: dict) -> None:
 
 
 def bench_result(memory_file: Path) -> dict | None:
-    """The newest `bench_result:` mark's row, or None."""
     return _json_dict(_last_mark(memory_file, _BENCH_RESULT_MARK))
 
 
 def compaction_mark(live: list[dict], keep_from: int, *, summary: str, forced: bool = False,
                     trigger: dict | None = None, rehydrated: dict | None = None) -> tuple[str, list[dict]]:
-    """The mark that compacts ``live`` down to ``summary``, ``rehydrated`` and
-    the tail from ``keep_from`` on, and the history that mark leaves
-    (`rewrite_history`). ``live`` is left as it is."""
     payload = {"summary": summary, "keep_from": int(keep_from), "forced": bool(forced)}
     if rehydrated is not None:
         payload["rehydrated"] = rehydrated
@@ -1178,8 +1079,6 @@ def append_tool_list(memory_file: Path, state: dict) -> None:
 
 
 def _tool_states(memory_file: Path, prefix: str) -> Iterator[dict]:
-    """The states the marks under ``prefix`` hold since the last session
-    reset, newest first."""
     for marker in reversed(session_text.current(memory_file).marks):
         if marker == 'session_reset':
             return
@@ -1188,8 +1087,6 @@ def _tool_states(memory_file: Path, prefix: str) -> Iterator[dict]:
 
 
 def load_tool_list(memory_file: Path, *, scope: dict) -> list[dict] | None:
-    """The tool specs `append_tool_list` last recorded under ``scope`` after
-    the last session reset, or None."""
     for state in _tool_states(memory_file, _TOOL_LIST_MARK):
         specs = state.get('specs')
         if (isinstance(specs, list) and all(key in state and state[key] == value for key, value in scope.items())
@@ -1200,7 +1097,6 @@ def load_tool_list(memory_file: Path, *, scope: dict) -> list[dict] | None:
 
 
 def load_tool_surface(memory_file: Path, *, scope: dict | None = None) -> dict | None:
-    """Read the latest matching surface snapshot after the last session reset."""
     return next((state for state in _tool_states(memory_file, _TOOL_SURFACE_MARK)
                  if state.get('version') == 1
                  and all(state.get(key) == value for key, value in (scope or {}).items())), None)

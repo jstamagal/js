@@ -1,6 +1,3 @@
-"""How the screen shows a tool: the `Presentation` each tool declares, and
-its result parsed into what the screen draws."""
-
 from __future__ import annotations
 
 import re
@@ -14,13 +11,7 @@ _PYTHON_FIRST_LINE = re.compile(r"^\s*(?:\S*/)?python[0-9.]*\b")
 
 @dataclass(frozen=True)
 class Presentation:
-    """How the screen shows one tool's calls and results, declared on its
-    `Tool` row. The default is how a tool the screen knows nothing about is
-    shown: its path on the header, every other argument listed, its result
-    as text."""
-
-    # The arguments that tell one call from another on the header: the first
-    # of these that the call carries.
+    # The header shows the first of these arguments that the call carries.
     key: tuple[str, ...] = PATH_ARGS
     # The argument the call carries its program or file body in, shown as a
     # highlighted block under the header instead of on it.
@@ -30,7 +21,6 @@ class Presentation:
     lexer: str | None = None
     # The body is a file's text: numbered rows, even when it is one line.
     body_is_file: bool = False
-    # The argument holding what the call says, shown as text under the header.
     said: str | None = None
     # The dim note the header opens its other arguments with: "range", the
     # lines read; "lines", the body's line count; "edits", how many `edits`
@@ -44,7 +34,6 @@ class Presentation:
     # `tool_display.COUNTED`, or a function of its arguments giving one;
     # "" counts it by the tool's name.
     counts: str | Callable[[dict], str] = ""
-    # The tail of its output shows while it runs.
     live: bool = False
     # The result names the files the call wrote, a path a line: on the
     # screen each image among them, and a video's first frame, is drawn under
@@ -52,7 +41,6 @@ class Presentation:
     pictures: bool = False
 
     def language(self, body: str) -> str | None:
-        """The lexer of the call's `body`; None when the path should tell."""
         if self.lexer == "bash" and _PYTHON_FIRST_LINE.match(body.lstrip().split("\n", 1)[0]):
             return "python"
         return self.lexer
@@ -61,18 +49,16 @@ class Presentation:
 GENERIC = Presentation()
 
 
-# What a shell command counts as (`Presentation.counts`) by the program it runs; any other is "run".
 _PROGRAMS = {
     **dict.fromkeys(("grep", "rg", "ag", "ack", "find", "fd", "git grep"), "search"),
     **dict.fromkeys(("cat", "head", "tail", "less", "nl", "wc", "bat", "sed"), "read"),
     **dict.fromkeys(("ls", "tree", "du", "eza"), "list"),
 }
-# It writes a file, so it is no reading: a redirect (not to /dev/null or another stream), tee, sed -i, find -delete.
+# Guess at writes: >, tee, sed -i, find -delete or -exec; misses 1> and &>.
 _WRITES = r"(?<![0-9&])>>?\s*(?!/dev/null\b|&)\S|\btee\b|\bsed\s+(?:-\w+\s+)*-i|\s-(?:delete|exec)\b"
 
 
 def command_counts(args: dict) -> str:
-    """What a call's shell command counts as, by the first program in it that is not `cd` or `export`."""
     command = args.get("command")
     if not isinstance(command, str) or re.search(_WRITES, command):
         return "run"

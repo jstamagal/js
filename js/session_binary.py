@@ -23,11 +23,10 @@ NAME = "js-sessions"
 
 
 class Failed(RuntimeError):
-    """The binary ran and failed; the message is what it said."""
+    pass
 
 
 def run_text(args: list[str], *, stderr: int | None = subprocess.PIPE) -> str:
-    """Run a mode and return what it printed."""
     return _printed(args, subprocess.Popen([tool_binaries.built(NAME), *args], stdout=subprocess.PIPE, stderr=stderr, text=True))
 
 
@@ -44,7 +43,6 @@ def _printed(args: list[str], running: subprocess.Popen[str]) -> str:
 
 
 def run_json(args: list[str]) -> Any:
-    """Run a non-interactive mode and return the JSON it printed."""
     return json.loads(run_text(args))
 
 

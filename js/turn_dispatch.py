@@ -1,5 +1,3 @@
-"""A turn's batch of tool calls run: each call on the thread or loop its tool needs, reads beside reads and writes alone, fan-out calls on the loop, results capped as they return."""
-
 from __future__ import annotations
 
 import asyncio
@@ -46,9 +44,6 @@ if TYPE_CHECKING:
 
 def cell_call_observer(telemetry: Telemetry, trace: bool,
                         context: ToolContext | None) -> Callable[..., None]:
-    """Trace and log a tool call a kernel cell makes while this call runs,
-    the way a direct call is traced and logged."""
-
     def observe(name: str, args: dict, result: Any, seconds: float, failure: str | None,
                 refused: bool = False) -> None:
         latency_ms = int(seconds * 1000)
@@ -68,8 +63,6 @@ def cell_call_observer(telemetry: Telemetry, trace: bool,
 
 @dataclass(frozen=True)
 class _CallWay:
-    """How one way of running a tool call differs from the others."""
-    # Runs the handler: (tool, args, context) -> awaitable of its result.
     invoke: Callable[[Any, dict, ToolContext], Awaitable[Any]]
     # The handler runs under the turn's output sink, `call_scope` and `registry_scope`.
     scoped: bool = True
@@ -83,15 +76,12 @@ async def _call_fan_out(tool: Any, args: dict, context: ToolContext) -> Any:
     return await subagents.dispatch_fan_out_async(tool, args, context)
 
 
-# A sync handler on a dispatch worker thread.
 _ON_THREAD = _CallWay(_call_on_this_thread)
 
 
-# An async handler awaited on the loop.
 _ON_LOOP = _CallWay(call_tool_async)
 
 
-# A fan-out (task) handler awaited on the loop.
 _FAN_OUT = _CallWay(_call_fan_out, scoped=False)
 
 
@@ -206,8 +196,6 @@ def _run_to_end(call: Coroutine[Any, Any, Any]) -> Any:
 
 
 def _is_read_only_call(pc: PendingToolCall, registry: ToolRegistry) -> bool:
-    """True when ``pc`` names a tool that writes nothing with these arguments.
-    A call that cannot be resolved or parsed is not read-only."""
     tool = registry.resolve(pc.name)
     if tool is None or pc.validation_error is not None:
         return False
@@ -240,8 +228,9 @@ class DispatchProgress:
 
     stopped: bool = False
     records: dict[str, tuple[PendingToolCall, dict, Any]] = field(default_factory=dict)
-    finished: dict[str, float] = field(default_factory=dict)   # call id -> when its result came
-    cut: set[str] = field(default_factory=set)   # the calls that were running when the batch was stopped
+    finished: dict[str, float] = field(default_factory=dict)
+    # Calls recorded after the batch was stopped, queued ones that did not run included.
+    cut: set[str] = field(default_factory=set)
 
     def record(self, pc: PendingToolCall, args: dict, result: Any) -> None:
         self.records[pc.id] = (pc, args, result)
@@ -261,16 +250,8 @@ def _dispatch_tool_calls(
     progress: DispatchProgress,
     trace_together: bool,
 ) -> list[tuple[PendingToolCall, dict, str]]:
-    """Dispatch one assistant batch.
-
-    The calls run in model order under a readers-writer rule (see
-    _read_write_groups): read-only calls run together, up to
-    tool_context.max_parallel_tools at once, and a call that writes runs
-    alone. Results come back in the original order. `trace_together` is set
-    when other calls run beside this batch; calls that run concurrently always
-    trace together: the header prints with the result, not before the call
-    runs, so their exchanges do not interleave.
-    """
+    """Concurrent calls print their exchanges whole, after their result, so they do not
+    interleave."""
     records: list[tuple[dict, str] | None] = [None] * len(tool_calls)
     for idx, pc in enumerate(tool_calls):
         if pc.validation_error is None:
@@ -282,15 +263,12 @@ def _dispatch_tool_calls(
         recorded = result_caps.cap_result(result, cap_bytes, context=tool_context)
         if not pc.unavailable:
             recorded = error_tracker.record(pc.name, recorded)
-        # A call rejected before dispatch is still an exchange the model sees.
-        # It used to be invisible in the trace from both ends.
         console.trace_result(telemetry, tool_context, pc.name, recorded, args=args, traced=trace, call_id=pc.id)
         records[idx] = (args, recorded)
         progress.record(pc, args, recorded)
 
     def run_leaf(idx: int, together: bool) -> None:
-        # A queued call checks the stop flag as it starts: ^C lets the calls
-        # already running finish and starts no new one.
+        # Queued calls check the stop flag as they start; Ctrl-C lets running calls finish.
         if progress.stopped:
             return
         pc = tool_calls[idx]
@@ -300,7 +278,6 @@ def _dispatch_tool_calls(
         progress.record(pc, *records[idx])
 
     leaves = [idx for idx in range(len(tool_calls)) if records[idx] is None]
-    # One call runs beside no other, whatever it is.
     limit = max(1, int(getattr(tool_context, "max_parallel_tools", 1) or 1)) if len(leaves) > 1 else 1
     groups = _read_write_groups(
         leaves, lambda idx: limit > 1 and _is_read_only_call(tool_calls[idx], registry),
@@ -311,7 +288,6 @@ def _dispatch_tool_calls(
         if len(group) == 1:
             run_leaf(group[0], trace_together)
             continue
-        # This thread and up to `limit` - 1 more each take the next call until none is left.
         waiting = iter(group)
         failures: dict[int, BaseException] = {}
 
@@ -345,17 +321,12 @@ def _call_threads() -> ThreadPoolExecutor:
     return ThreadPoolExecutor(max_workers=sys.maxsize, thread_name_prefix="js-tool-call")
 
 
-# Set when the operator quits while a cancelled turn still waits on a sync
-# tool call that nothing can interrupt: the turn stops waiting, and the call
-# is left on its worker thread (`stranded_calls`) for the process exit to end.
+# Set when quitting finds a cancelled turn unfinished; its sync calls run until process exit.
 _ABANDON: Future = Future()
 _STRANDED: list[Future] = []
 
 
 def abandon_stuck_calls() -> bool:
-    """Stop every cancelled turn waiting on its sync tool calls; false when
-    that was done already. For quitting only: the calls go on running with
-    no turn to take their results."""
     if _ABANDON.done():
         return False
     _ABANDON.set_result(None)
@@ -363,7 +334,6 @@ def abandon_stuck_calls() -> bool:
 
 
 def stranded_calls() -> int:
-    """How many tool calls a turn stopped waiting on are still running."""
     return sum(not future.done() for future in _STRANDED)
 
 
@@ -378,14 +348,7 @@ async def dispatch_batch(
     loop: asyncio.AbstractEventLoop,
     progress: DispatchProgress | None = None,
 ) -> list[tuple[PendingToolCall, dict, Any]]:
-    """Drain running sync leaves on cancel, cancel async work, retain outcomes.
-    An async call cancelled after its work was done (`CancelledWithResult`)
-    keeps the result it carries.
-
-    Fan-out stays on the event loop to avoid blocking descendant dispatch on
-    an ancestor's worker. Mixed async batches retain model order; pure fan-out
-    batches run concurrently with their sync leaves, as before.
-    """
+    """Fan-out stays on the loop: a worker thread would block its descendants' dispatch."""
 
     progress = progress if progress is not None else DispatchProgress()
     fan_out = set()
@@ -404,15 +367,11 @@ async def dispatch_batch(
             return
         batch = (calls, telemetry, cap_bytes, trace, error_tracker, registry, tool_context, progress, concurrent)
         if all(pc.validation_error is not None for pc in calls):
-            # Refused, every one: there is nothing to wait for.
             _dispatch_tool_calls(*batch)
             return
-        # A running Python worker cannot be cancelled. Keep its future alive,
-        # stop its queued calls, and collect its result before the caller saves
-        # the interrupted turn.
-        # The calls run in a copy of the turn's context, as asyncio.to_thread
-        # runs a function: what they print lands in the turn's window
-        # (`screen.writing_to`).
+        # A running Python worker cannot be cancelled: its result is collected before the interrupt
+        # goes on, unless the operator quits. Calls run in a copy of the turn's context, so their
+        # output reaches its window.
         running = _call_threads().submit(
             contextvars.copy_context().run, _dispatch_tool_calls, *batch)
         returned = loop.create_future()
@@ -434,7 +393,6 @@ async def dispatch_batch(
             quitting = asyncio.wrap_future(_ABANDON, loop=loop)
             while not future.done():
                 if quitting.done():
-                    # The operator quit: the call is left running.
                     _STRANDED.append(running)
                     raise
                 with contextlib.suppress(asyncio.CancelledError):

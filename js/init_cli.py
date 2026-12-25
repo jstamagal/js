@@ -29,13 +29,11 @@ from string import Template
 
 from . import init_home, jailed_git, messages as msgs, paths, settings_file
 
-# The directories of a project `.js/`, beside its settings.json and jsrc.
 PROJECT_DIRS = tuple(str(rel) for rel in (paths.AGENTS_REL, paths.COMMANDS_REL, paths.SKILLS_REL, paths.BIN_REL))
 _KEEP = ".gitkeep"
 
 
 def parser() -> argparse.ArgumentParser:
-    """`js init [--full | -b | -a [DIR]]`."""
     p = msgs.ArgumentParser(prog="js init", allow_abbrev=False, description=msgs.INIT_DESCRIPTION.words(),
                             epilog=msgs.INIT_EPILOG.words())
     p.add_argument("--full", action="store_true", help=msgs.INIT_OPT_FULL.words())
@@ -71,15 +69,12 @@ def main(argv: list[str]) -> int:
 
 
 def in_home(directory: Path) -> bool:
-    """Whether `js init` in ``directory`` is for the home: --home named it,
-    or ``directory`` is the home or holds it as `.js`."""
     home = paths.home().resolve(strict=False)
     here = directory.resolve(strict=False)
     return paths.home_named() or here == home or (here / ".js").resolve(strict=False) == home
 
 
 def _text(name: str) -> str:
-    """Scaffold file ``name`` as written."""
     found = paths.find(Path("scaffold") / name)
     if found is None:
         raise ValueError(msgs.INIT_TEMPLATE_MISSING.text(path=paths.stock_etc_dir() / "scaffold" / name))
@@ -87,12 +82,10 @@ def _text(name: str) -> str:
 
 
 def template(name: str) -> Template:
-    """Scaffold file ``name`` with `${...}` holes to fill."""
     return Template(_text(name))
 
 
 def _make_dir(path: Path) -> bool:
-    """Create the directory ``path``; False when something is already there."""
     try:
         path.mkdir()
     except FileExistsError:
@@ -112,7 +105,6 @@ def _inside_repository(directory: Path) -> bool:
 
 
 def _holder(directory: Path) -> str:
-    """The copyright holder: git's user.name here, else the OS user."""
     name = _git(directory, "config", "user.name").stdout.strip()
     return name or getpass.getuser()
 
@@ -142,9 +134,6 @@ class _Report:
 
 
 def _skeleton(report: _Report) -> None:
-    """git init outside a repository, then the `.js/` skeleton. The skeleton
-    is reported as `.js/` when it was all made or all already there, else
-    part by part."""
     directory = report.directory
     if not _inside_repository(directory):
         init = _git(directory, "init", "-q", tree=directory)
@@ -176,7 +165,6 @@ def _skeleton(report: _Report) -> None:
 
 
 def run_init(*, full: bool) -> int:
-    """`js init`, and with ``full`` `js init --full`, in the current directory."""
     directory = Path.cwd()
     if directory.resolve(strict=False) == paths.user_home().resolve(strict=False):
         msgs.warn(msgs.INIT_IN_USER_HOME, directory=directory)

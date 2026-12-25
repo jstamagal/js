@@ -1,17 +1,3 @@
-"""The subagent tree as text: what the `task` tool's list, poll and kill
-return, read from the live jobs (`task_jobs`), the subagents a killed process
-of the chat left mid-turn among them (`task_records`, state ``interrupted``).
-
-A node's line names it as every view does (`task_jobs.agent_name`: its
-handle and its run's path), then its state, its label, its model and effort,
-how long it has run, the tokens it and its subtree used, and what it
-is doing right now. A running node's state comes from the runtime: its place
-at the subagent gate (queued), its pause, and its turn's ``TurnStatus``
-(model call, first-byte wait, tool, retry, compaction), or ``waiting`` while
-its turn waits on subagents of its own, or ``asking`` while it waits on the
-answer to a question it put on its board.
-"""
-
 from __future__ import annotations
 
 import json
@@ -23,20 +9,15 @@ from ..usage_display import format_dollars, format_tokens
 from . import subagent_gate
 from .task_jobs import TaskJob, Usage, Worker, _one_line, total_usage
 
-# States a node is in, as its line and the counts name them. The running ones
-# first, in the order the counts list them.
 RUNNING_PHASES = ("model", "tool", "waiting", "asking", "retrying", "compacting", "starting", "pausing")
 STATES = ("running", "queued", "paused", "interrupted", "done", "error", "stopped", "restarted")
 
-# How many handles a line names before it says how many more.
 HANDLES_NAMED = 8
 
-# The argument a call's line shows first, when the call has it.
 _ARGUMENT_KEYS = ("command", "path", "pattern", "query", "url", "code", "action", "agent_id", "question")
 
 
 def age(seconds: float) -> str:
-    """``seconds`` as 45s, 2m10s or 1h05m."""
     seconds = int(max(0.0, seconds))
     if seconds < 60:
         return f"{seconds}s"
@@ -56,7 +37,6 @@ def tokens(usage: Usage) -> str:
 
 
 def _current_call(worker: Worker, tool: str) -> str:
-    """The argument of the running ``tool`` call that says most of what it does."""
     for call in reversed(worker.tool_calls()):
         function = call.get("function") or call
         if (function.get("name") or "") != tool:
@@ -76,14 +56,12 @@ def _current_call(worker: Worker, tool: str) -> str:
 
 
 def waiting_on(worker: Worker) -> list[Worker]:
-    """The running subagents of the calls ``worker``'s turn is waiting on."""
     return [child for job in list(worker.children) if not job.background and job.running()
             for child in list(job.workers) if child.running()]
 
 
 def activity(worker: Worker, now: float | None = None) -> tuple[str, str]:
-    """(state, what it is doing) for ``worker`` right now. The state is one
-    of `STATES` for a node that is not running, else a running phase."""
+    """State is a STATES entry, or a running phase; a held paused node reports paused."""
     now = time.monotonic() if now is None else now
     state = worker.state
     if state == "queued":
@@ -132,12 +110,10 @@ def _turn_phase(worker: Worker, now: float) -> tuple[str, str]:
 
 
 def bucket(state: str) -> str:
-    """The `STATES` entry a node's state counts under."""
     return "running" if state in RUNNING_PHASES else state
 
 
 def node_line(worker: Worker, now: float | None = None) -> str:
-    """One node: its name, state, label, model and effort, time, tokens, doing."""
     state, doing = activity(worker, now)
     parts = [f"{worker.name} [{state}] {worker.label}" + (" (background)" if worker.job.background and worker.job.depth else "")]
     parts.append("/".join(filter(None, [worker.model, worker.effort])))
@@ -169,7 +145,6 @@ def job_line(job: TaskJob) -> str:
 
 
 def counts(workers: list[Worker], now: float | None = None) -> str:
-    """How many there are in each state, running ones by phase."""
     states = [activity(worker, now)[0] for worker in workers]
     by_bucket = Counter(bucket(state) for state in states)
     phases = Counter(state for state in states if state in RUNNING_PHASES)
@@ -224,9 +199,6 @@ def _subtree(worker: Worker, prefix: str, last: bool, *, expand: bool, detail: b
 
 def tree_lines(jobs: list[TaskJob], *, expand: bool, detail: bool = False,
                now: float | None = None) -> list[str]:
-    """Each job's line and its workers' trees. Without ``expand`` a job
-    whose whole tree has finished is its line and its counts, and a finished
-    subagent with nothing running beneath it is one line."""
     now = time.monotonic() if now is None else now
     out: list[str] = []
     for job in jobs:
@@ -243,13 +215,11 @@ def tree_lines(jobs: list[TaskJob], *, expand: bool, detail: bool = False,
 
 
 def listing(jobs: list[TaskJob], *, detail: bool = False) -> str:
-    """The `task` list: the counts over every tree, then each tree."""
     now = time.monotonic()
     return "\n".join([header(jobs, now), *tree_lines(jobs, expand=False, detail=detail, now=now)])
 
 
 def worker_text(worker: Worker) -> str:
-    """A poll of one subagent: its line and detail, then the tree beneath it."""
     now = time.monotonic()
     out = [node_line(worker, now), *_detail(worker, "  ")]
     below = [child for job in list(worker.children) for child in list(job.workers)]
@@ -259,7 +229,6 @@ def worker_text(worker: Worker) -> str:
 
 
 def _some(names: list[str]) -> str:
-    """The first HANDLES_NAMED of ``names``, and how many more there are."""
     more = f" and {len(names) - HANDLES_NAMED} more" if len(names) > HANDLES_NAMED else ""
     return ", ".join(names[:HANDLES_NAMED]) + more
 
@@ -278,9 +247,6 @@ def tree_held_line(job: TaskJob) -> str:
 
 
 def summary_line(job: TaskJob) -> str:
-    """What a job's tree did: how many ran, which of its workers started
-    subagents of their own and how many, how full the tree is, how each
-    ended, what they used. Names the ones that did not end done."""
     nodes = job.nodes()
     below = len(nodes) - len(job.workers)
     line = f"tree: {len(nodes)} subagent{'s' if len(nodes) != 1 else ''}"
@@ -304,8 +270,6 @@ def summary_line(job: TaskJob) -> str:
 
 
 def kill_text(kill: Any, grace: float) -> str:
-    """What a kill stopped, beneath the target too, what had already
-    finished, and what was still ending when the wait for it ran out."""
     target = kill.target
     is_job = isinstance(target, TaskJob)
     name = f"task {target.id}" if is_job else target.handle

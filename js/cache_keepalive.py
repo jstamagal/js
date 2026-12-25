@@ -56,18 +56,15 @@ from . import (
 if TYPE_CHECKING:
     from .turn_call import ModelRequest
 
-# How often the idle loop looks at the clock, in seconds.
 POLL_S = 5.0
 # The statuses of a failure that lasts until the user logs in, pays or gets
 # access. Any other passes, or the next turn meets it itself.
 _USERS = frozenset({401, 402, 403})
-# A refresh goes out at this fraction of the cache lifetime...
 REFRESH_FRACTION = 0.9
-# ...and at least this many seconds before the lifetime ends.
 REFRESH_MARGIN_S = 10
 # A refresh that reads less than this share of its prompt from the cache missed.
 HIT_SHARE = 0.5
-# Raw output caps take precedence over the SDK's structured output parameter.
+# Raw caps in EXTRA_PARAMS override js's one-token cap, so a replay drops them.
 _OUTPUT_CAPS = {"max_tokens", "max_completion_tokens", "max_output_tokens"}
 
 
@@ -94,7 +91,6 @@ class CachedRequest:
 def remember(context: Any, request: ModelRequest, *, messages: list, tools: list | None,
              stream_limits: retry.StreamLimits, history: list[dict],
              render: Callable[[list[dict]], list]) -> None:
-    """Record on ``context`` the request a turn is about to send."""
     context.cached_request = CachedRequest(
         request=request, stream_limits=stream_limits, messages=tuple(messages),
         tools=tuple(tools) if tools else None, sent_at=time.time(), meter=usage_mod.current_meter(),
@@ -103,12 +99,10 @@ def remember(context: Any, request: ModelRequest, *, messages: list, tools: list
 
 
 def forget(context: Any) -> None:
-    """The history was rewritten: the last request no longer leads the next."""
     context.cached_request = None
 
 
 def not_replayable(request: ModelRequest) -> str | None:
-    """Why ``request`` is not refreshed, or None when it is."""
     if "claude" not in request.model.lower():
         return msgs.KEEPALIVE_WHY_NOT_CLAUDE.words(model=request.model)
     wire = routing.resolve_wire(request.provider_id, base_url=request.base_url, model_id=request.model)
@@ -121,15 +115,12 @@ def not_replayable(request: ModelRequest) -> str | None:
 
 
 def refresh_delay(ttl: int) -> float | None:
-    """Seconds after a cache read to refresh an entry that lives ``ttl``
-    seconds; None when it lives too briefly to refresh."""
     if ttl <= REFRESH_MARGIN_S:
         return None
     return min(ttl * REFRESH_FRACTION, ttl - REFRESH_MARGIN_S)
 
 
 async def replay(cached: CachedRequest) -> model_client.ModelStreamResult:
-    """Send ``cached`` again with a one-token output cap."""
     call = cached.request.call_arguments()
     extra = call["provider_extra"]
     if extra is not None:
@@ -178,7 +169,6 @@ class CacheKeepalive:
         self.refreshes = 0
 
     async def run(self) -> None:
-        """Look at the clock every POLL_S seconds until cancelled."""
         while True:
             await asyncio.sleep(POLL_S)
             await self.step()
@@ -194,8 +184,6 @@ class CacheKeepalive:
             self._telemetry.event(name, **fields)
 
     async def step(self) -> None:
-        """One look at the clock: start tracking a new request, refresh the
-        cache when it is due, or end the idle stretch."""
         live = self._live()
         cached = self._context.cached_request
         if not _settings.knob(live, "CACHE_KEEPALIVE") or cached is None or self._busy():
@@ -285,5 +273,4 @@ class CacheKeepalive:
 
 
 def clock_text(at: float | None) -> str:
-    """``at`` as the status bar's clock shows it, HH:MM local time."""
     return time.strftime("%H:%M", time.localtime(at)) if at is not None else "-"

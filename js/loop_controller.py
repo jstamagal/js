@@ -26,15 +26,11 @@ from .capped_process import descendants
 
 _DURATION = r"([1-9][0-9]*)([mMhH])\Z"
 
-# What a run exits with when its agent's user files end it on a control word:
-# LOOP asks for another fresh run, HALT for no more of them.
+# Exit codes a run ends on: LOOP asks for another fresh run, HALT for none.
 LOOP_EXIT = 75
 HALT_EXIT = 76
 CONTROL_EXITS = (LOOP_EXIT, HALT_EXIT)
-# Set in the environment of a run the controller starts. That run takes it out
-# of its environment as it starts, so the commands it runs do not inherit it.
-# Its value is the file the run writes the root of its jail to when it ends
-# on LOOP, or `_FRESH_CHILD` for a repeat that was given its -C.
+# The run removes this variable at startup, so its commands do not inherit it.
 _CHILD_ENV = "JS_LOOP_CHILD"
 _FRESH_CHILD = "fresh"
 _child_mode: str | None = None
@@ -44,7 +40,6 @@ _LIMITED_ENV = "JS_LOOP_LIMITED"
 
 
 def claim_child() -> None:
-    """Note whether a loop controller started this process."""
     global _child_mode
     _child_mode = os.environ.pop(_CHILD_ENV, None)
     if path := os.environ.pop(_LIMITED_ENV, None):
@@ -89,12 +84,7 @@ def _fresh_argv(argv: list[str], jail_root: str, *, lock_held: bool = False) -> 
 def after_run(code: int, argv: list[str], *, prompt: str | None,
               settings: Callable[[], dict], stdin: bytes | None = None,
               relay: Callable[[Iterable[str]], None] | None = None) -> int:
-    """The exit code of a run that ended with ``code``. A run a controller
-    started hands its control exit to that controller. A run started by hand
-    is its own controller: HALT ends it, and LOOP repeats ``argv`` as fresh
-    runs for as long as each one ends on LOOP. Each repeat opens a session of
-    its own and reads ``stdin``, what the run read from its stdin. ``relay``
-    takes the stdout lines of each repeat."""
+    """Run by hand: HALT ends it, LOOP repeats argv in fresh sessions."""
     if code not in CONTROL_EXITS:
         return code
     active = jail.active()
@@ -123,7 +113,6 @@ def parse_limit(value: str) -> tuple[int | None, float | None]:
 
 
 def child_argv(argv: list[str]) -> list[str]:
-    """`argv` without its --loop options: the command of one run of the loop."""
     return command_line.words([arg for arg in command_line.read(argv) if arg.dest != "loop"])
 
 
@@ -147,7 +136,6 @@ def _stop_child(child: subprocess.Popen) -> None:
 
 
 def run(argv: list[str], limit: str, **options) -> int:
-    """`_repeat`, which SIGTERM and SIGHUP stop as ^C does, and the run it is at."""
     from . import console
 
     with console.stopped_like_ctrl_c():

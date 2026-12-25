@@ -97,9 +97,7 @@ _TTY_SIGNALS_TO_COMMAND = 'trap "" INT QUIT; '
 # the shell before bwrap gives them, or `start` without a shell.
 _JOINED = ["--userns", "8", "--pidns", "9"]
 
-# Sockets of root daemons that run, for whoever connects, a container or a VM
-# outside the jail: root on the host. No jailed command may connect to one,
-# whatever DIR, JAIL_BIND and JAIL_HIDE show (`_SOCKET_GUARD`).
+# Root daemons that start containers or VMs for clients, outside the jail.
 DAEMON_SOCKETS = (
     "/run/docker.sock", "/var/run/docker.sock", "/run/docker", "/run/containerd",
     "/run/podman", "/run/libvirt", "/var/run/libvirt", "/run/incus",
@@ -191,12 +189,11 @@ except OSError as exc:
 
 
 class JailError(Exception):
-    """A path the jail does not let a tool reach. The message is one line."""
+    pass
 
 
 class Refusal(str):
-    """A tool result that reports a JailError. Retrying the call cannot change
-    it, so the runtime gives it no retry count."""
+    """Not counted as a tool error: a repeat is refused until the jail or path changes."""
 
 
 @dataclass(frozen=True)
@@ -209,14 +206,11 @@ class Bind:
 
 
 def spelled_out(text: str) -> str:
-    """The path ``text`` names, absolute or starting with ``~``; "" for any other."""
     path = os.path.expanduser(text)
     return os.path.abspath(path) if os.path.isabs(path) else ""
 
 
 def parse_bind(spec: str) -> Bind:
-    """``path``, ``path:ro`` or ``path:rw``. The path is absolute or starts
-    with ``~``. Raises ValueError."""
     given = str(spec).strip()
     text = given.removesuffix(":rw").removesuffix(":ro")
     if not text:
@@ -228,15 +222,12 @@ def parse_bind(spec: str) -> Bind:
 
 
 def parse_binds(specs) -> list[Bind]:
-    """The `JAIL_BIND` setting's value as binds. Raises ValueError."""
     if not isinstance(specs, (list, tuple)):
         raise ValueError(msgs.JAIL_SETTING_JAIL_BIND_IS_A_JSON_LIST_OF.format())
     return [parse_bind(item) for item in specs]
 
 
 def parse_hide(spec: str) -> Path:
-    """One `JAIL_HIDE` entry: a path, absolute or starting with ``~``.
-    Raises ValueError."""
     path = spelled_out(str(spec).strip())
     if not path:
         raise ValueError(msgs.JAIL_SETTING_HIDE_PATH_MUST_BE_ABSOLUTE_OR_START.format(spec=spec))
@@ -244,43 +235,34 @@ def parse_hide(spec: str) -> Path:
 
 
 def parse_hides(specs) -> list[Path]:
-    """The `JAIL_HIDE` setting's value as paths. Raises ValueError."""
     if not isinstance(specs, (list, tuple)):
         raise ValueError(msgs.JAIL_SETTING_JAIL_HIDE_IS_A_JSON_LIST_OF.format())
     return [parse_hide(item) for item in specs]
 
 
 def real_path(path: Path) -> Path:
-    """``path`` with symlinks resolved, as far as it can be."""
     return Path(os.path.realpath(path))
 
 
-# The plan of a jail compares paths by the hundred, so from here on one is a
-# string, absolute and as `Path` writes it, and a set of trees is a tuple of
-# prefixes.
+# From here on paths are absolute strings and trees are tuples of prefixes.
 
 def _trees(paths: Iterable[str]) -> tuple[str, ...]:
-    """Each of ``paths`` as what every path below it starts with."""
     return tuple([path if path == "/" else f"{path}/" for path in paths])
 
 
 def _in(path: str | Path, trees: tuple[str, ...]) -> bool:
-    """Whether ``path`` is one of ``trees`` or lies below one."""
     return f"{path}/".startswith(trees)
 
 
 def _below(path: str, trees: tuple[str, ...]) -> bool:
-    """Whether ``path`` lies below one of ``trees``."""
     return path.startswith(trees) and path != "/"
 
 
 def _under(path: str, root: str) -> bool:
-    """Whether ``path`` is ``root`` or lies below it."""
     return f"{path}/".startswith(root if root == "/" else f"{root}/")
 
 
 def _parts(path: str) -> list[str]:
-    """The names in ``path``, `..` among them."""
     return [part for part in path.split("/") if part and part != "."]
 
 
@@ -289,15 +271,12 @@ def _depth(path: str) -> int:
 
 
 def _moved(path: str, root: str, at: str) -> str:
-    """Where ``path``, which is or lies below ``root``, is when ``root`` is at ``at``."""
     below = path[len(root):].strip("/")
     return os.path.join(at, below) if below else at
 
 
 class JailPath(Path):
-    """A path as `Jail.confine` gives it. A jailed program can put a link in its
-    place, or in that of a folder above it, once `confine` has looked, so what
-    a tool opens or makes by it is reached through none (`pinned`)."""
+    """A jailed program can swap in a link after confine checks; pinned avoids it."""
 
     def open(self, mode="r", buffering=-1, encoding=None, errors=None, newline=None):
         return open(self, mode, buffering, encoding, errors, newline, opener=lambda _name, flags: opener(self, flags))
@@ -311,8 +290,7 @@ class JailPath(Path):
 
 @contextlib.contextmanager
 def pinned(path: Path) -> Iterator[Path]:
-    """``path`` to make, move or remove by name: a `JailPath` as its name in its
-    folder, reached through no link and held open. The name can be a link."""
+    """Its last name is not followed: a link there is itself moved or removed."""
     if not isinstance(path, JailPath):
         yield path
         return
@@ -331,7 +309,6 @@ def pinned(path: Path) -> Iterator[Path]:
 
 
 def opener(path: str | Path, flags: int) -> int:
-    """`open`'s own opener, but a `JailPath` is opened through no link."""
     if not isinstance(path, JailPath):
         return os.open(path, flags, 0o666)
     with pinned(path) as at:
@@ -339,7 +316,6 @@ def opener(path: str | Path, flags: int) -> int:
 
 
 def operator_homes() -> list[str]:
-    """The operator's home, by $HOME and by the password database."""
     homes = [str(paths.user_home())]
     with contextlib.suppress(KeyError, OSError):
         homes.append(pwd.getpwuid(os.getuid()).pw_dir)
@@ -347,7 +323,7 @@ def operator_homes() -> list[str]:
 
 
 class _Mount(NamedTuple):
-    device: str          # major:minor
+    device: str
     root: str            # the directory of the filesystem mounted here
     point: str
     fstype: str
@@ -377,7 +353,6 @@ def _parsed_mounts(table: str) -> list[_Mount]:
 
 
 def _network_mount_points(mounts: list[_Mount]) -> set[str]:
-    """Network mounts, including idle automounts identified by fstab."""
     network = {m.point for m in mounts if m.fstype in NETWORK_FS}
     automounts = {m.point for m in mounts if m.fstype == "autofs"}
     with contextlib.suppress(OSError):
@@ -390,36 +365,28 @@ def _network_mount_points(mounts: list[_Mount]) -> set[str]:
 
 
 def _binds_whole_root(network: set[str]) -> bool:
-    """Whether the jail's / can be the host / bound whole: no network mount
-    sits directly in /, where nothing above it could cover it."""
+    """A network mount directly in / cannot be masked, so / is bound per entry."""
     return not any(os.path.dirname(point) == "/" for point in network)
 
 
 def system_dirs() -> list[str]:
-    """The entries of / the system view shows (`JAIL_SYSTEM_DIRS`)."""
     return [os.path.normpath(value) for value in _settings.live_value("JAIL_SYSTEM_DIRS") or ()]
 
 
 def unshown_roots(view: str) -> list[str]:
-    """The entries of the host's / that the jail's / leaves out: none in the
-    `full` view; in the `system` view every one `JAIL_SYSTEM_DIRS` does not
-    name. Read from /'s own listing, nothing statted."""
+    """Listed from /, never statted: a dead network mount would block a stat."""
     if view != "system":
         return []
     shown = system_dirs()
     return [path for name in sorted(os.listdir("/")) if (path := f"/{name}") not in shown]
 
 
-# One mount of the jail, as bwrap is told it: the option, the host path (for a
-# symlink, its target) when there is one, and the path in the jail, which is
-# last. The rows apply in order: a later one covers what it is mounted on.
+# Rows apply in order: a later row covers the mount it sits on.
 _Row = tuple[str, ...]
 _COVERS = {"--tmpfs", "--bind", "--bind-try", "--ro-bind", "--ro-bind-try"}
 
 
 def _as_it_is(path: str, at: str, link: bool) -> _Row:
-    """The row that shows host path ``path`` at ``at``, read-only: a symlink
-    (``link``) as the same symlink."""
     return ("--symlink", os.readlink(path), at) if link else ("--ro-bind-try", path, at)
 
 
@@ -438,28 +405,20 @@ def _root_rows(network: set[str], view: str = "full") -> list[_Row]:
 
 
 def _network_parents(network: set[str], other_hidden: list[str]) -> list[str]:
-    """The directories `_mask_network_mounts` puts a tmpfs on: the parent of
-    each network mount outside ``other_hidden`` and outside another network
-    mount, outermost only, / left to `_root_args`."""
     parents: list[str] = []
     # A mount inside another network mount goes with the outer one, and its
     # parent (inside the outer mount) is never listed.
     out, inner = _trees(other_hidden), _trees(network)
     for point in sorted(network, key=_depth):
         parent = os.path.dirname(point)
-        # `_root_args` leaves a mount directly in / out of the jail's /.
+        # `_root_rows` already leaves out a network mount directly in /.
         if parent != "/" and not _in(point, out) and not _below(point, inner) and not _in(parent, _trees(parents)):
             parents.append(parent)
     return parents
 
 
 def _mask_network_mounts(network: set[str], other_hidden: list[str]) -> list[_Row]:
-    """Leave every network mount out of the jail without mounting anything on
-    it: mounting over a mount point looks the mount up, and a dead NFS server
-    stalls that lookup for seconds on every command. The mount's parent
-    directory gets a tmpfs instead, and the parent's other entries are bound
-    back, read from the parent's own listing (no stat of a network mount). A
-    mount inside another hidden tree needs nothing."""
+    """Mounting over a network mount stalls on a dead server, so its parent is masked."""
     out: list[_Row] = []
     for parent in _network_parents(network, other_hidden):
         out += [("--tmpfs", parent), *_rebuild(parent, parent, network)]
@@ -566,13 +525,11 @@ _REBUILD_MAX = 512
 
 
 def _many_entries(directory: str) -> bool:
-    """Whether ``directory`` holds more than `_REBUILD_MAX` entries."""
     with contextlib.suppress(OSError), os.scandir(directory) as entries:
         return sum(1 for _ in itertools.islice(entries, _REBUILD_MAX + 1)) > _REBUILD_MAX
     return False
 
 
-# A bind as the plan has it: the path, and whether it is writable.
 _Bound = tuple[str, bool]
 
 
@@ -634,18 +591,14 @@ class _Layout:
 
     @cached_property
     def points(self) -> dict[str, _Mount]:
-        """The first mount at each mount point."""
         return {m.point: m for m in reversed(self.mounts)}
 
     def _holder(self, path: str) -> _Mount | None:
-        """The mount ``path`` is on."""
         above = os.path.dirname(path)
         return self.points.get(path) or (self.holder(above) if above != path else None)
 
     def every_view(self, trees: list[str]) -> list[str]:
-        """``trees``, and the other paths that show the same directories: a
-        home on a btrfs subvolume is also reachable where the whole filesystem
-        is mounted."""
+        """A btrfs subvolume is also reachable through its filesystem's whole mount."""
         out = list(trees)
         for tree in trees:
             if (holder := self.holder(tree)) is not None:
@@ -656,7 +609,6 @@ class _Layout:
 
     @cached_property
     def network(self) -> set[str]:
-        """The network mounts the jail leaves out."""
         return _network_mount_points(self.mounts) if _settings.live_value("JAIL_HIDE_NETWORK_FILESYSTEMS") else set()
 
     @cached_property
@@ -665,17 +617,14 @@ class _Layout:
 
     @cached_property
     def js_tmp(self) -> str:
-        """Where the jail shows its private ~/.js/tmp."""
         return str(paths.tmp_root())
 
     @cached_property
     def binds(self) -> dict[_Bound, str]:
-        """The operator's binds (`Jail.binds`), each with its real path."""
         return {(str(bind.path), bind.rw): at for bind, at in self.jail.binds(self.setting, self.real).items()}
 
     @cached_property
     def explicit(self) -> dict[_Bound, str]:
-        """DIR and the operator's binds, each with its real path."""
         root = str(self.jail.root)
         return {(root, self.jail.writable): root, **self.binds}
 
@@ -685,13 +634,7 @@ class _Layout:
 
     @cached_property
     def hidden_roots(self) -> list[str]:
-        """The trees the jail replaces with an empty tmpfs, outermost first:
-        /home, the operator's home, /run/user, every network filesystem, and every
-        other mount that shows one of those.
-
-        A mount point is taken from the mount table as it is, never statted: a
-        dead network mount would block the stat, and with it every jailed
-        command. A path inside a tree already in the list is not statted either."""
+        """Mount points are read from the mount table: statting a dead network mount hangs."""
         base = [str(Path(value)) for value in _settings.live_value("JAIL_BASE_HIDDEN_DIRS")]
         if _settings.live_value("JAIL_HIDE_OPERATOR_HOME"):
             base[1:1] = self.homes
@@ -705,8 +648,6 @@ class _Layout:
 
     @cached_property
     def path_dirs(self) -> list[str]:
-        """js's PATH directories that sit in a hidden tree or under the host
-        /tmp (the ones `Jail.argv` binds back), resolved."""
         found = dict.fromkeys(self.real(entry) for entry in self.on_path(os.environ.get("PATH", "")))
         hidden = _trees(self.hidden_roots)
         return [real for real in found if (_in(real, hidden) or real.startswith("/tmp/")) and os.path.isdir(real)]
@@ -720,8 +661,7 @@ class _Layout:
 
     @cached_property
     def _hide_entries(self) -> list[str]:
-        """The valid `JAIL_HIDE` entries as written, but those `Jail.unhidden`
-        is in. Invalid ones are skipped; `/set` refuses them."""
+        """Invalid entries are skipped here; /set refuses them."""
         out: list[str] = []
         js_home = str(paths.default_home())
         for item in _settings.default_value("JAIL_HIDE") if self.hide is None else self.hide:
@@ -734,39 +674,25 @@ class _Layout:
 
     @cached_property
     def hides(self) -> list[str]:
-        """The `JAIL_HIDE` paths as the host resolves them."""
-        # The same directory where another mount shows it (a home on a btrfs
-        # subvolume, a bind mount elsewhere) is hidden there too.
         out = self.every_view([*(self.real(path) for path in self._hide_entries), *self.jail.linked])
-        # A path inside another hidden path goes with the outer one.
         trees = _trees(out)
         return [path for path in dict.fromkeys(out) if not _below(path, trees)]
 
     @cached_property
     def _hidden_and_own(self) -> tuple[tuple[str, ...], tuple[str, ...]]:
-        """What `hidden` tests against: the hidden paths, and js's own
-        directories that show inside one."""
         named = [os.path.join(self.real(os.path.dirname(entry)), os.path.basename(entry)) for entry in self._hide_entries]
         return _trees([*self.hides, *named]), _trees([self.real(str(self.jail.private)), *self.results])
 
     def hidden(self, real: str | Path) -> bool:
-        """Whether host path ``real`` lies in a `JAIL_HIDE` path, outside js's
-        own directories there (the private dir, spilled tool results). An
-        entry that is a symlink is hidden by its own name too, for a tool
-        that does not follow the last component (remove)."""
+        """Symlink entries also hide by their own name, for tools that skip the last link."""
         hidden, own = self._hidden_and_own
         return _in(real, hidden) and not _in(real, own)
 
     @cached_property
     def _over_tmp(self) -> tuple[str, ...]:
-        """What the jail shows over its private /tmp, beside the tool results
-        and the PATH directories: DIR, the binds, a hidden tree (it stays hidden),
-        the private directory at its own path."""
         return _trees([str(self.jail.private), *(path for path, _ in self.explicit), *self.explicit.values(), *self.hidden_roots])
 
     def host_path(self, path: str | Path) -> str:
-        """``path`` as the host sees it: under the jail's /tmp or ~/.js/tmp it
-        names a file in the private directory, anywhere else itself."""
         path = os.path.abspath(path)
         # `argv` binds the private ~/.js/tmp last, over DIR and every bind.
         if _under(path, self.js_tmp):
@@ -777,13 +703,9 @@ class _Layout:
         return _moved(path, "/tmp", str(self.jail.tmp))
 
     def areas(self, real: str) -> dict[str, bool]:
-        """Every tree a file tool may reach, as the host sees it, that can
-        decide about host path ``real``, and whether it is writable."""
         areas = {str(self.jail.private): False, str(self.jail.tmp): True, str(self.jail.js_tmp): True, **{at: rw for (_, rw), at in self.explicit.items()},
                  **dict.fromkeys(self.results, False)}
-        # A PATH directory inside DIR or a bind is not bound back read-only by
-        # `argv` (its `covered` check), so it keeps that bind's access here too;
-        # and one that holds DIR or a bind says nothing about what is in those.
+        # PATH directories in DIR or a bind keep its access: argv does not rebind them.
         explicit = _trees(self.explicit.values())
         if not _in(real, explicit):
             areas.update((path, False) for path in self.path_dirs if not _in(path, explicit))
@@ -795,7 +717,7 @@ class Jail:
     root: Path
     bwrap: str
     private: Path                       # holds the jail's /tmp and ~/.js/tmp, and js's scratch files, which it only reads
-    added: list[Bind] = field(default_factory=list)   # /jail add binds
+    added: list[Bind] = field(default_factory=list)
     # What `js.jailed_git` turns off for its own: DIR writable, the chats' tool results shown,
     # a `JAIL_HIDE` entry that would hide one of ``unhidden``.
     writable: bool = True
@@ -812,11 +734,9 @@ class Jail:
     namespaces: tuple[int, ...] = ()
     holder: subprocess.Popen | None = None
     tmp_covered: bool = False           # the last command's /tmp is a read-only bind
-    # The setup layers inside DIR, read-only in the jail (`guard`), and the
-    # working directories they were looked up for.
     guarded: list[Bind] = field(default_factory=list)
     _guarded_for: set[Path] = field(default_factory=set, repr=False)
-    entered: float = field(default_factory=time.time)   # when the jail was made
+    entered: float = field(default_factory=time.time)
     drops: int = 0                      # how often a /jail add bind was taken back
 
     @property
@@ -827,13 +747,8 @@ class Jail:
     def js_tmp(self) -> Path:
         return self.private / "js-tmp"
 
-    # --- what is visible -------------------------------------------------
-
     def binds(self, setting: object = (), real: Callable[[str], str] = os.path.realpath) -> dict[Bind, str]:
-        """The guarded setup layers, then the `JAIL_BIND` entries and the
-        `/jail add` binds, which win over them: an entry that names a guarded
-        layer opens it. Each with the path it resolves to. Invalid entries in
-        ``setting`` are skipped; `/set` refuses them."""
+        """A JAIL_BIND entry naming a guarded layer opens it; /set refuses invalid entries."""
         named: dict[Bind, str] = {}
         for item in setting or ():
             with contextlib.suppress(ValueError):
@@ -844,12 +759,8 @@ class Jail:
         return {**{bind: at for bind, at in guarded.items() if at not in named.values()}, **named}
 
     def guard(self, cwd: Path | str | None = None) -> None:
-        """Make the setup layers a run working in ``cwd`` (default: DIR)
-        reads from inside DIR read-only in the jail: each project `.js/`
-        from DIR down to ``cwd`` that was there before the jail was made.
-        The jailed agent reads them and cannot change what configures its
-        own run. One made or changed since is the agent's own work: it
-        stays writable, and nothing in it counts as the operator's."""
+        """A .js/ whose directory ctime predates the jail is read-only; a newer one stays
+        writable."""
         cwd = real_path(Path(cwd)) if cwd is not None else self.root
         if cwd in self._guarded_for:
             return
@@ -863,16 +774,9 @@ class Jail:
                     self.guarded.append(Bind(real, False))
 
     def hidden_test(self, hide: object = None) -> Callable[[str | Path], bool]:
-        """Whether a host path, with its symlinks resolved, lies in a
-        `JAIL_HIDE` path (`_Layout.hidden`). The paths are read once, for a
-        tool that asks about every entry of a walk."""
         return _Layout(self, hide=hide).hidden
 
     def shown(self, text: str) -> str:
-        """``text`` with every host path into the jail's /tmp or ~/.js/tmp
-        written as the jail shows it: ``/tmp/…``, and ``~/.js/tmp/…`` with the
-        operator's home spelled out. The inverse of `host_path` for those two
-        trees."""
         views: dict[str, str] = {}
         for private in dict.fromkeys([self.private, real_path(self.private)]):
             # Under a /tmp bind the private one shows only at its own path.
@@ -885,8 +789,6 @@ class Jail:
 
     def confine(self, path: Path, *, write: bool = False, follow: bool = True,
                 setting: object = (), hide: object = None) -> JailPath:
-        """The host path a file tool uses for ``path``. Raises JailError when
-        the jail does not show it, or shows it read-only and ``write`` is set."""
         layout = _Layout(self, setting, hide)
         pending = deque(_parts(os.path.join(os.getcwd(), path)))
         current = "/"
@@ -914,8 +816,6 @@ class Jail:
         else:
             real = os.path.join(os.path.realpath(os.path.dirname(resolved)), os.path.basename(resolved))
         areas = layout.areas(real)
-        # The innermost area containing the path decides, as the innermost
-        # mount does inside the jail.
         best = max((area for area in areas if _under(real, area)), key=len, default=None)
         # The jail's /tmp and ~/.js/tmp hold only what this process's tools put
         # there; a missing path in them is a host path the jail does not show.
@@ -941,7 +841,6 @@ class Jail:
         return JailPath(real)
 
     def bound(self, path: Path, setting: object = ()) -> bool:
-        """Whether ``path`` lies in DIR, a `JAIL_BIND` entry or a /jail add bind."""
         return _in(os.path.realpath(path), _trees(_Layout(self, setting).explicit.values()))
 
     def led_out(self, path: Path) -> bool:
@@ -959,12 +858,9 @@ class Jail:
         return bind
 
     def drop(self, path: Path) -> bool:
-        """Stop showing a /jail add bind. False when ``path`` was not added."""
         before, self.added = self.added, [b for b in self.added if b.path != path]
         self.drops += (dropped := len(self.added) != len(before))
         return dropped
-
-    # --- bwrap -------------------------------------------------------------
 
     def argv(self, argv: list[str], *, cwd: Path | str | None = None, env_path: str = "",
              setting: object = (), extra_ro: tuple[Path, ...] = (), tty: bool = False, gpu: bool = False,
@@ -1010,7 +906,6 @@ class Jail:
                  and (root not in network or root in homes and not _under(root, "/tmp"))]
         rows += private
 
-        # Each bind with the path it resolves to.
         explicit = layout.explicit
         given = [path for extra in dict.fromkeys((*map(str, extra_ro), sys.executable, sys.prefix, sys.base_prefix))
                  for path in layout.reach(extra)]
@@ -1115,13 +1010,10 @@ class Jail:
         inner_first = sorted(binds.items(), key=lambda bind: len(bind[1]), reverse=True)
 
         def area(path: str) -> _Bound | None:
-            """The innermost bind showing host path ``path``, or None."""
             return next((bind for bind, at in inner_first if _under(path, at)), None)
 
         def spot(path: str, gone: tuple[str, ...] = replaced, among: dict[_Bound, str] = binds) -> str:
-            """Where a bind of ``path`` is mounted. Nothing mounts on a symlink:
-            where the jail shows the link itself (outside the trees ``gone``, or
-            in another bind ``among``), that is what the link names."""
+            """bwrap refuses a symlink as mount point, so a link the jail shows gives its target."""
             if not layout.islink(path):
                 return path
             holder = layout.real(os.path.dirname(path))
@@ -1141,13 +1033,9 @@ class Jail:
                 continue  # another bind shows what the link names
             shown.append(("--bind-try" if rw else "--ro-bind-try", at, at))
 
-        # The binds mounted at a path reached through a symlink.
         linked = {(path, rw): at for (path, rw), at in binds.items() if path != at and spot(path) == path}
 
         def views(real: str) -> dict[str, bool]:
-            """Where in the jail host path ``real`` shows, and whether it is
-            writable there: at itself (through a bind or the read-only /) and
-            under every bind reached through a symlink."""
             out_views: dict[str, bool] = {}
             holder = area(real)
             if holder is not None or not _in(real, replaced):
@@ -1158,7 +1046,6 @@ class Jail:
             return out_views
 
         def blank(at: str) -> _Row:
-            """An empty file nothing may write, at jail path ``at``."""
             empty = self.private / "empty"
             if not empty.exists():
                 empty.touch(mode=0o444)
@@ -1174,8 +1061,8 @@ class Jail:
             while (at := os.path.dirname(at)) not in points and at not in held and views(real := os.path.dirname(real)).get(at):
                 held[at] = ("--bind", real, at)
 
-        placeholders: dict[str, str] = {}   # jail path of a covered parent -> host parent
-        direct: list[str] = []              # jail paths blanked where they are
+        placeholders: dict[str, str] = {}
+        direct: list[str] = []
         for hidden in hides:
             if _in(hidden, network_trees):
                 # Out of the jail with its mount unless a bind shows it; a bind
@@ -1300,11 +1187,7 @@ def start(launch: Callable, *args, **kwargs):
 
 
 def apply_environment_map(env: dict[str, str], source: object) -> None:
-    """Give each `JAIL_ENV` destination of ``source`` (a tool context, or the
-    record of a process started from one) its host source's value in the
-    child. An unset or empty source removes the destination from the child.
-    With PARANOID_MODE on nothing is given: the child keeps only the names
-    `SHELL_ENV_KEEP` lists."""
+    """An empty or unset source removes its destination; PARANOID_MODE skips the whole mapping."""
     if paranoid.filters_environment(source):
         return
     setting = getattr(source, "jail_env", ())
@@ -1318,9 +1201,7 @@ def apply_environment_map(env: dict[str, str], source: object) -> None:
 
 
 def named(path: Path) -> Path:
-    """``path``, whose text js itself gives the model. Under a jail an OSError
-    when a link in DIR or a bind, which a jailed program may have made, leads
-    to what the jail does not show; else where it leads."""
+    """A jailed program can make links leading out of the jail; this check refuses them."""
     jail = active()
     if jail is None:
         return path
@@ -1355,9 +1236,6 @@ def follows(*found: Path) -> bool:
 
 
 def root_view(source: object) -> str:
-    """The jail's root view for ``source``, a tool context or a jailed
-    process's record: its `JAIL_ROOT`, or with `auto` its model's
-    `MODEL_POLICY` jail_root, else `full`."""
     return model_policy.jail_root(getattr(source, "jail_root", "auto"), getattr(source, "model", ""),
                                   getattr(source, "model_policy", None))
 
@@ -1384,14 +1262,11 @@ def shape(source: object) -> tuple:
 
 
 def shown(text: str) -> str:
-    """``text`` as `Jail.shown` writes it under a jail, else itself."""
     jail = active()
     return text if jail is None else jail.shown(text)
 
 
 def hider(context: object) -> Callable[[Path], bool]:
-    """Under a jail, a test of whether a path, with its symlinks resolved,
-    lies in a `JAIL_HIDE` path of ``context``; the paths are read once."""
     jail = active()
     if jail is None:
         return lambda path: False
@@ -1400,8 +1275,6 @@ def hider(context: object) -> Callable[[Path], bool]:
 
 
 def hidden_under(root: Path, context: object) -> list[Path]:
-    """Under a jail, the `JAIL_HIDE` paths of ``context`` inside host
-    directory ``root``: what a tool walking ``root`` on the host leaves out."""
     jail = active()
     if jail is None:
         return []
@@ -1409,21 +1282,14 @@ def hidden_under(root: Path, context: object) -> list[Path]:
     return [Path(h) for h in _Layout(jail, hide=getattr(context, "jail_hide", None)).hides if _below(h, inside)]
 
 
-# The tool-results directories of the chats this process works for
-# (`share_results`), each shown read-only in the jail.
 _RESULT_DIRS: dict[Path, None] = {}
 
 
 def share_results(directory: Path) -> None:
-    """Show ``directory``, a chat's `tool-results/`, read-only to every
-    jailed command and file tool of this process from now on."""
     _RESULT_DIRS[Path(directory)] = None
 
 
 def shown_dir(directory: Path, chat: Path | None) -> Path:
-    """``directory``, where a tool leaves its pictures for ``chat``, shown to
-    the jail so they can be read back; with no chat, one of its name in the
-    scratch directory, which the jail shows."""
     if chat is None and active() is not None:
         return scratch_dir() / directory.name
     share_results(directory)
@@ -1431,9 +1297,7 @@ def shown_dir(directory: Path, chat: Path | None) -> Path:
 
 
 def _results_dirs() -> list[str]:
-    """The directories of spilled tool results, every shared chat's, each made
-    when missing. A run that saves no chat spills into the jail's own scratch
-    directory, which needs no bind."""
+    """A run with no chat spills into scratch_dir, which needs no bind here."""
     for directory in _RESULT_DIRS:
         with contextlib.suppress(OSError):
             directory.mkdir(parents=True, exist_ok=True)
@@ -1441,21 +1305,15 @@ def _results_dirs() -> list[str]:
 
 
 def scratch_dir() -> Path:
-    """Where js puts a scratch file a jailed command must read: the jail's
-    private directory (read-only inside, at the host path), else js's scratch directory."""
     jail = active()
     return jail.private if jail is not None else paths.tmp_dir()
 
 
-# What a command that changes nothing has beside read-only mounts: no network,
-# no other process to signal, and its own empty /dev/shm for its temp files.
 _SEALED = ["--unshare-net", "--unshare-pid", "--unshare-ipc", "--setenv", "TMPDIR", "/dev/shm"]
 
 
 def _read_only(argv: list[str]) -> list[str]:
-    """``argv`` where it can read all this user can and change nothing: every
-    mount read-only, `_SEALED`, and no unix socket made outside to connect
-    to, a daemon's or a terminal's (`_SOCKET_GUARD` with nothing granted)."""
+    """Reads what this user can, writes only its own /dev/shm, reaches no outside socket."""
     bwrap = shutil.which("bwrap")
     if bwrap is None:
         raise JailError("a read-only shell needs bwrap (bubblewrap), which is not on PATH")
@@ -1492,11 +1350,7 @@ def wrap(argv: list[str], context: object, *, cwd: Path | str | None = None,
 
 @contextlib.contextmanager
 def browser_launcher(program: Path, context: object, env: dict[str, str]) -> Iterator[str]:
-    """A script that runs the browser ``program`` in the jail with the
-    arguments it is given: Playwright starts it itself, in ``env``. It is gone
-    afterwards, and lies in the host's ~/.js/tmp, where no jailed command
-    can change it. It sees the operator's fonts and their caches: without
-    those it reads every font on the machine at each start, for seconds."""
+    """Font caches are bound: without them each browser start rescans the fonts, for seconds."""
     home = paths.user_home()
     fonts = (Path("/var/cache/fontconfig"), home / ".cache" / "fontconfig", home / ".local" / "share" / "fonts")
     argv = wrap([str(program)], context, cwd=getattr(context, "cwd", None), env=env,
@@ -1513,11 +1367,7 @@ def browser_launcher(program: Path, context: object, env: dict[str, str]) -> Ite
 
 
 def drop_hidden_preloads(env: dict[str, str], context: object) -> None:
-    """``env``'s LD_PRELOAD without the libraries the jail does not show: a
-    js started under a board worker inherits the worker's preload of the
-    board shim in ~/.js, which ld.so cannot open in the jail and says so for
-    every program the command starts. ``context`` gives the jail's binds and
-    hidden paths. Nothing changes outside a jail."""
+    """Board workers preload a ~/.js library the jail hides; ld.so then warns for each program."""
     jail = active()
     if jail is None or not env.get("LD_PRELOAD"):
         return
@@ -1534,7 +1384,6 @@ def drop_hidden_preloads(env: dict[str, str], context: object) -> None:
 
 
 def clear_stale_private_dirs(*, owner_pid: int | None = None) -> None:
-    """Remove the private directories of js processes that are gone."""
     if not _settings.live_value("JAIL_CLEAN_PRIVATE_DIRS"):
         return
     root = paths.jail_private_root()
@@ -1628,7 +1477,6 @@ def enter(directory: Path | str, *, setting: object = (), hide: object = None,
 
 
 def leave() -> None:
-    """Take this process's tools out of the jail."""
     global ACTIVE
     if ACTIVE is not None:
         ACTIVE.cleanup()

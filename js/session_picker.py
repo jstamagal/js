@@ -38,7 +38,6 @@ from .toolkit import task_jobs
 
 RESUME = "resume"
 BRANCH = "branch"
-# The settings the binary reads, by name.
 _SETTINGS = ("SESSION_HIDDEN_KINDS", "SESSION_SCRIPT_MODES", "SESSION_QUICK_TURNS_MAX",
              "SESSION_QUICK_TOOL_CALLS_MAX", "SESSION_QUICK_REPLY_CHARACTERS_MAX", "SESSION_SORT",
              "EXIT_ARM_TIMEOUT")
@@ -47,9 +46,7 @@ _THEME = {"accent": "COLOR_ACCENT", "ok": "COLOR_OK", "dim": "COLOR_DIM", "warn"
 
 @dataclass(frozen=True)
 class Choice:
-    """What the operator picked: resume the session at `path`, or branch it
-    at the message numbered `message`, whose record id is `message_id`.
-    `cwd`, `agent` and `jailed` are where and how the session started."""
+    """message is the number shown; message_id is the record a branch is cut at."""
 
     action: str
     path: str
@@ -61,21 +58,17 @@ class Choice:
 
 
 def query_args(cwd: str | Path, query: str = "") -> list[str]:
-    """What the binary's `query` and `pick` take to list the chats of `query`
-    as a picker opened in `cwd` does."""
     return ["--home", str(paths.home()), "--cwd", str(cwd), "--user-home", str(paths.user_home()),
             "--query", query,
             "--settings", json.dumps({name: settings.live_value(name) for name in _SETTINGS})]
 
 
 def picker_args(cwd: str | Path, query: str = "") -> list[str]:
-    """The binary's `pick` command line for a picker opened in `cwd`."""
     return ["pick", *query_args(cwd, query),
             "--theme", json.dumps({key: fset.hex_for(role) or "" for key, role in _THEME.items()})]
 
 
 def pick_session(cwd: str | Path, query: str = "") -> Choice | None:
-    """Run the picker on the terminal and return the choice, or None when closed."""
     grown = session_index.catch_up_but_grown()
     failed: list[Exception] = []
 
@@ -120,10 +113,7 @@ def pick_unsaved(wrote: list[dict]) -> int | None:
 
 @dataclass(frozen=True)
 class SessionTarget:
-    """A session the picker chose to continue in: its file, start directory and
-    agent, and whether it started under a -C jail rooted at that directory.
-    ``options`` are the run options (`command_line.run_option_words`) js
-    starts with there: a new chat of the same run keeps the run's."""
+    """options carry the run's flags (command_line.run_option_words) into a new chat."""
 
     path: Path
     cwd: str | None
@@ -133,9 +123,7 @@ class SessionTarget:
 
 
 def session_target(choice: Choice) -> SessionTarget:
-    """The session a picker choice continues in. A branch choice creates the
-    branch first, in the parent's folder. It names no agent that is gone, so
-    js opens the session on the default one and says so."""
+    """Creates the branch for a branch choice; agent is None when the recorded one is gone."""
     path, agent = Path(choice.path), choice.agent
     if choice.action == BRANCH and choice.message_id is not None:
         branch = branch_session(path, choice.message_id, cwd=choice.cwd or Path.cwd(),
@@ -148,7 +136,6 @@ def session_target(choice: Choice) -> SessionTarget:
 
 
 def enter_session_dir(target: SessionTarget) -> None:
-    """Move to the directory the session started in, when it still exists."""
     if not target.cwd:
         return
     if not Path(target.cwd).is_dir():

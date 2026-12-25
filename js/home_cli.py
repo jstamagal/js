@@ -5,7 +5,6 @@ from . import paths
 
 
 def configure_home(argv: list[str]) -> list[str]:
-    """Select the profile and return arguments with --home removed for dispatch."""
     selected = None
     remaining: list[str] = []
     words = iter(argv)

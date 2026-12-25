@@ -77,13 +77,10 @@ class ToolCount:
 
 @dataclass
 class ModelRow:
-    """One model's calls, in this chat itself or in its subagents."""
-
     model: str
     subagent: bool
     tally: usage_mod.Tally = field(default_factory=usage_mod.Tally)
     savings: float = 0.0
-    # It ran on the user's own hardware (`model_metadata.own_hardware`).
     local: bool = False
 
 
@@ -91,12 +88,10 @@ class ModelRow:
 class Summary:
     chat: str
     resume: str | None = None
-    # The chat has records from before this run.
     resumed: bool = False
     wall_s: float = 0.0
     tools: ToolCount = field(default_factory=ToolCount)
     subagent_tools: ToolCount = field(default_factory=ToolCount)
-    # Subagent runs by agent.
     subagent_runs: Counter = field(default_factory=Counter)
     api_s: float = 0.0
     api_calls: int = 0
@@ -115,12 +110,10 @@ class Summary:
 
     @property
     def unpriced_rows(self) -> int:
-        """Rows with at least one call that has no price."""
         return sum(1 for row in self.rows if row.tally.unpriced_calls)
 
     @property
     def active_s(self) -> float | None:
-        """API time and tool time; None when no API call was timed."""
         if self.api_calls and self.api_untimed == self.api_calls:
             return None
         return self.api_s + self.tool_s
@@ -135,13 +128,8 @@ class Summary:
         return not self.rows and not self.tools.calls and not self.subagent_tools.calls
 
 
-# --- reading the records ----------------------------------------------------------
-
 def _records(path: Path, since: float) -> tuple[bool, list[dict]]:
-    """Whether the chat has messages or calls from before ``since``, and its
-    records, less the messages each clearing of old tool results saved again.
-    Those are one write: the mark that takes them back, then the first result
-    it cleared, then every message after it."""
+    """A clearing is written as a rollback mark, the first cleared result, then later messages."""
     records: list[dict] = []
     rolled_back = again = False
     try:
@@ -260,8 +248,6 @@ def _add(rows: dict[tuple[str, bool], ModelRow], record: dict, subagent: bool) -
 
 def collect(session_file: Path, since: float, *, now: float | None = None,
             resume: str | None = None) -> Summary:
-    """What the run of the chat in ``session_file`` that started at epoch
-    ``since`` did, up to ``now``; ``resume`` is the command that reopens it."""
     session_file = Path(session_file)
     chat = session_store.chat_of(session_file)
     summary = Summary(chat=session_store.display_name(session_file), resume=resume,
@@ -304,12 +290,7 @@ def collect(session_file: Path, since: float, *, now: float | None = None,
     return summary
 
 
-# --- drawing ----------------------------------------------------------------------
-#
-# Every glyph, word and layout is a `js.messages` entry, so an /fset format;
-# its colours are the COLOR_SUMMARY_* roles its format names (`%{NAME}`),
-# read when it is drawn. A field is text, or the runs of another entry,
-# which keep their own colours.
+# Text comes from js.messages entries, except $, % and the dash for no value.
 
 Field = str | list[fset.Run] | msgs.Said
 
@@ -325,13 +306,10 @@ def _runs(message: msgs.Message, **fields: Field) -> list[fset.Run]:
 
 
 def _counted(n: int, one: msgs.Message, many: msgs.Message, width: int = 0) -> msgs.Said:
-    """``n`` things through the entry for one or for many, the count padded
-    to ``width``."""
     return (one if n == 1 else many).said(count=f"{n:,}".rjust(width))
 
 
 def _said_runs(said: msgs.Said, width: int = 0) -> list[fset.Run]:
-    """A `said()` entry's runs, padded with spaces to ``width`` cells."""
     runs = said.message.body_runs(**said.fields)
     return [*runs, ("", " " * (width - len(fset.to_plain(runs))))]
 
@@ -363,9 +341,6 @@ def _tag(row: ModelRow) -> str:
 
 
 def _bar(share: float) -> tuple[str, str]:
-    """A row's cost bar, filled to ``share`` of the priciest row's: its
-    filled cells and the rest. SUMMARY_BAR is the empty bar, its length
-    the bar's width."""
     track = msgs.SUMMARY_BAR.words()
     width = len(track)
     full = max(0, min(width, int(share * width)))
@@ -376,8 +351,6 @@ def _bar(share: float) -> tuple[str, str]:
 
 
 def _aligned(rows: list[ModelRow], one: msgs.Message, many: msgs.Message) -> list[tuple[ModelRow, dict[str, Field], msgs.Said]]:
-    """Each row with the fields every table of models draws, padded so the
-    columns line up, and its number of calls through ``one`` or ``many``."""
     tags, costs = [_tag(r) for r in rows], [_cost(r.tally) for r in rows]
     name_width = max((len(r.model) + 1 + len(tag) for r, tag in zip(rows, tags, strict=True)), default=0) + 1
     cost_width = max(map(len, costs), default=0)
@@ -418,7 +391,6 @@ def _total(summary: Summary) -> list[fset.Run]:
 
 
 def box_runs(summary: Summary) -> list[list[fset.Run]]:
-    """The box, line by line, as runs."""
     tools = summary.tools
     active = summary.active_s
     head = [_runs(msgs.SUMMARY_CHAT, chat=summary.chat)]
@@ -454,17 +426,12 @@ def box_runs(summary: Summary) -> list[list[fset.Run]]:
 
 
 def _drawn(runs: list[fset.Run], stream: Any) -> str:
-    """Runs as ``stream`` takes them: coloured on a terminal with colour on."""
     return fset.to_ansi(runs) if msgs.is_terminal(stream) and fset.colour_on() else fset.to_plain(runs)
 
 
 def print_box(session_file: Path | None, since: float, *, resume: str | None = None,
               only_if_used: bool = False) -> bool:
-    """Print the box of the run of ``session_file`` since ``since`` to
-    stdout. A session that is not saved has no records: it says so and that
-    its totals follow, which `/stats` prints next, or with ``only_if_used``
-    prints nothing, as it does for a run with no model
-    call and no tool call. Whether the box was printed."""
+    """For an unsaved session the note ends in "its totals:"; the caller prints those next."""
     if session_file is None or str(session_file) in ("", os.devnull):
         if not only_if_used:
             msgs.say(msgs.SUMMARY_NOT_SAVED)
@@ -480,10 +447,7 @@ def print_box(session_file: Path | None, since: float, *, resume: str | None = N
     return True
 
 
-# --- the -p --debug lines ----------------------------------------------------------
-
 def run_runs(summary: Summary) -> list[list[fset.Run]]:
-    """A `-p` run's end under --debug: the totals, then one line per model."""
     tools = summary.all_tools
     total = summary.total
     prefix = msgs.RUN_PREFIX.said()
@@ -506,8 +470,6 @@ def run_runs(summary: Summary) -> list[list[fset.Run]]:
 
 
 def print_run_lines(session_file: Path | None, since: float) -> None:
-    """A `-p --debug` run's end on stderr: nothing for a session that is not
-    saved or a run with no model call and no tool call."""
     if session_file is None or str(session_file) in ("", os.devnull) or not since:
         return
     summary = collect(Path(session_file), since)

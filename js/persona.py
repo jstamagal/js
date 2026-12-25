@@ -1,5 +1,3 @@
-"""Load agent prompt directories: *.md prompt text plus an agent.yaml manifest."""
-
 from __future__ import annotations
 
 import contextlib
@@ -35,8 +33,7 @@ from .toolkit.registry import registry_for_roots
 
 @dataclass(frozen=True)
 class PromptPart:
-    """One piece of an assembled system prompt and where it came from: the
-    path of its file, or the option that gave it."""
+    """origin is the file path, or the option such as --system-prompt that gave the text."""
     origin: str
     text: str
 
@@ -46,28 +43,27 @@ class PromptSpec:
     system: str
     tool_selectors: tuple[str, ...]
     sampling: dict[str, Any] = field(default_factory=dict)
-    model: str = ""              # preferred/primary model for this agent and the subagents it spawns
-    secondary_model: str = ""    # backup model — reserved for a future (non-config) selection flag
+    model: str = ""
+    secondary_model: str = ""  # Parsed from agent.yaml; nothing in js reads it.
     reasoning_effort: str | None = None  # child thinking default; None inherits parent/provider default
     max_output_tokens: int | None = None  # agent-default per-call cap from agent.yaml; None = provider/metadata default
-    # The assembled prompt files before directive expansion. `system` is what the
-    # model is sent; for a spec that was never expanded the two are equal.
+    # `system` is sent to the model; `source` is the same text before directives expand.
     source: str = ""
     exchanges: tuple[AgentExchange, ...] = ()
-    models: tuple[model_profiles.ModelProfile, ...] = ()  # agent.yaml `models:` entries
-    # The profile matched for the model and provider the spec was built for,
-    # whether or not it was applied; `for_model` compares against it.
+    models: tuple[model_profiles.ModelProfile, ...] = ()
+    # The profile matched for this model and provider, applied or not; for_model compares against
+    # it.
     model_profile: model_profiles.ModelProfile | None = None
     tool_aliases: dict[str, str] = field(default_factory=dict)
-    description: str = ""  # agent.yaml `description:`, what the agent is for, on one line
-    kind: str = ""         # agent.yaml `kind:`, one of agent_files.AGENT_KINDS; "" when undeclared
+    description: str = ""
+    kind: str = ""
     # agent.yaml `subagents:`, the agents its task tool may start, by name
     # within subagents/ or glob; None when unset, which allows every one.
     subagents: tuple[str, ...] | None = None
     # agent.yaml `snippets:`, the files of etc/snippets/ its prompt ends with, in order.
     snippets: tuple[str, ...] = ()
-    read_only: bool = False  # agent.yaml `read_only:`: its tools can change nothing (`ToolRegistry.select`)
-    # The pieces `source` was joined from, in order, each as it stands in it.
+    # Drops MCP and tools with no read-only form; shell runs on read-only mounts.
+    read_only: bool = False
     parts: tuple[PromptPart, ...] = ()
 
     def __post_init__(self) -> None:
@@ -76,33 +72,24 @@ class PromptSpec:
 
 
 def _with_system(spec: PromptSpec, system: str, parts: tuple[PromptPart, ...] = ()) -> PromptSpec:
-    """`spec` with new unexpanded prompt text joined from ``parts``; `source`
-    is that same text."""
     return replace(spec, system=system, source=system, parts=tuple(parts))
 
 
 def system_file_text(path: Path) -> str:
-    """A system-prompt file (`*-prompt.md`, `*-env.md`, JS.md, AGENTS.md) as
-    the prompt takes it."""
     return jail.named(path).read_text(encoding="utf-8-sig").rstrip()
 
 
 def message_file_text(path: Path) -> str:
-    """A NN-user.md or NN-agent.md file as its turn takes it."""
     with jail.named(path).open(encoding="utf-8-sig", newline="") as stream:
         return stream.read()
 
 
 def benchmark_file_text(path: Path) -> tuple[dict[str, Any] | None, str]:
-    """A NN-benchmark.md file's frontmatter and the turn its body is."""
     frontmatter, body = split_frontmatter(path, jail.named(path).read_text(encoding="utf-8-sig"))
     return frontmatter, body.strip()
 
 
 def agent_file_text(path: Path) -> str:
-    """Any agent prompt file as js reads it for what its name makes it: a
-    benchmark's body, a message file whole, any other file as system-prompt
-    text."""
     if agent_files.is_benchmark_file(path):
         return benchmark_file_text(path)[1]
     if agent_files.is_message_file(path):
@@ -112,12 +99,11 @@ def agent_file_text(path: Path) -> str:
 
 @dataclass(frozen=True)
 class Benchmark:
-    """One clean-slate benchmark turn from a NN-benchmark.md file."""
-    name: str                    # file stem, e.g. "02-benchmark"
-    prompt: str                  # the one-shot user turn (file body)
-    max_tokens: int | None       # coerced per-benchmark cap; None = uncapped/default
+    name: str
+    prompt: str
+    max_tokens: int | None  # None when unset or not positive; the provider default applies.
     max_tokens_set: bool         # whether the frontmatter set max_tokens (distinguishes absent from -1)
-    file: Path | None = field(default=None, compare=False)   # the file it came from
+    file: Path | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True)
@@ -126,7 +112,6 @@ class AgentExchange:
     number: int
     user: str | None = None
     agent: str | None = None
-    # The files the two came from.
     user_file: Path | None = field(default=None, compare=False)
     agent_file: Path | None = field(default=None, compare=False)
 
@@ -153,8 +138,6 @@ _MIGRATE_HINT = msgs.AGENT_MANIFEST_MIGRATION_HINT.format()
 
 
 def _yaml_mapping(text: str, path: Path, invalid: str, not_a_mapping: str) -> dict[str, Any]:
-    """The YAML mapping ``text`` of the file ``path`` is; ValueError in one of
-    the two messages when it is none."""
     try:
         data = policy.load_yaml(text) if text.strip() else None
     except yaml.YAMLError as exc:
@@ -183,7 +166,6 @@ def _refuse_legacy_manifest(md_files: list[Path]) -> None:
 
 
 def _frontmatter_source(path: Path, text: str) -> tuple[str, str]:
-    """The source YAML and body separated by an exact closing delimiter line."""
     first_line_end = text.find("\n")
     close = None if first_line_end == -1 else re.compile(r"(?m)^---(?:\r?\n|$)").search(text, first_line_end + 1)
     if close is None:
@@ -192,9 +174,6 @@ def _frontmatter_source(path: Path, text: str) -> tuple[str, str]:
 
 
 def split_frontmatter(path: Path, text: str) -> tuple[dict[str, Any] | None, str]:
-    """The YAML mapping and right-stripped body of an agent prompt file; the
-    mapping is None when ``text`` has no frontmatter. Malformed frontmatter
-    raises ValueError naming ``path``."""
     if not text.startswith("---"):
         return None, text.rstrip()
     yaml_text, body = _frontmatter_source(path, text)
@@ -216,8 +195,6 @@ def _coerce_tool_aliases(path: Path, raw: Any) -> dict[str, str]:
 
 
 def coerce_description(path: Path, raw: Any) -> str:
-    """agent.yaml `description:` as one line: its whitespace runs, line breaks
-    included, become single spaces."""
     if raw is None:
         return ""
     if not isinstance(raw, str):
@@ -226,7 +203,6 @@ def coerce_description(path: Path, raw: Any) -> str:
 
 
 def coerce_kind(path: Path, raw: Any) -> str:
-    """agent.yaml `kind:`, one of `agent_files.AGENT_KINDS`, or "" when unset."""
     if raw is None or raw == "":
         return ""
     kind = raw.strip().lower() if isinstance(raw, str) else raw
@@ -237,8 +213,6 @@ def coerce_kind(path: Path, raw: Any) -> str:
 
 
 def coerce_subagents(path: Path, raw: Any) -> tuple[str, ...] | None:
-    """agent.yaml `subagents:` as agent names or globs (`look`, `check*`),
-    from a list or one line separated by commas or spaces; None when unset."""
     if raw is None:
         return None
     items = re.split(r"[,\s]+", raw) if isinstance(raw, str) else raw
@@ -280,7 +254,7 @@ def _existing_text_parts(paths: list[Path]) -> list[PromptPart]:
 
 
 def _prompt_files(sources: Path | tuple[Path, ...] | list[Path]) -> list[Path]:
-    """Assemble source directories or files by filename, highest layer winning."""
+    """A later source replaces an earlier one with the same filename."""
     entries = (sources,) if isinstance(sources, Path) else sources
     selected: dict[str, Path] = {}
     for source in entries:
@@ -316,7 +290,6 @@ def _with_agents_files(spec: PromptSpec, agents_files) -> PromptSpec:
 
 
 def config_roots(cfg) -> tuple[Path, ...]:
-    """The configured agent roots, inferred from the prompt directory when omitted."""
     roots = tuple(getattr(cfg, "prompt_roots", ()) or ())
     if roots:
         return roots
@@ -329,13 +302,10 @@ def config_roots(cfg) -> tuple[Path, ...]:
 
 
 def load_agent_manifest(manifest_path: Path) -> PromptSpec:
-    """One agent.yaml as a PromptSpec with an empty system prompt."""
     return manifest_spec(_load_yaml_manifest(manifest_path), manifest_path)
 
 
 def manifest_spec(manifest: dict[str, Any], manifest_path: Path) -> PromptSpec:
-    """An agent.yaml mapping as a PromptSpec with an empty system prompt;
-    ``manifest_path`` names it in the errors. ValueError on a bad key or value."""
     unknown = sorted(str(key) for key in manifest if key not in _MANIFEST_KEYS)
     if unknown:
         raise ValueError(
@@ -363,9 +333,7 @@ def load_prompt_spec(
     prompts_dir: Path | tuple[Path, ...] | list[Path], *,
     env: bool = True, prompt: str | None = None, agent_id: str | None = None,
 ) -> PromptSpec:
-    """Load assembled files or directories, with each higher filename replacing
-    its lower copy, then the snippets agent.yaml lists. ``env=False`` skips env
-    files; ``prompt`` replaces prompt files."""
+    """`env=False` skips env files; `prompt` takes the place of the prompt files."""
     sources = (prompts_dir,) if isinstance(prompts_dir, Path) else tuple(prompts_dir)
     if not any(source.is_dir() or source.is_file() for source in sources):
         name = agent_id or sources[0].name
@@ -415,8 +383,6 @@ def agent_ask(cfg, prompt_spec, model: str | None, *, config_pins: bool = True) 
 
 
 def load_configured_prompt_spec(cfg, *, expand: bool = True) -> PromptSpec:
-    """The run's prompt spec, with the model profile that matches ``cfg``'s
-    model and provider applied."""
     options = current()
     if options.you_are is not None:
         # _expand_spec writes the whole system prompt.
@@ -451,8 +417,6 @@ def load_configured_prompt_spec(cfg, *, expand: bool = True) -> PromptSpec:
 
 
 def _prompt_option(options) -> str:
-    """The origin of a prompt an option gives: the file --system-prompt-file
-    names, else --system-prompt."""
     if options.system_prompt_file is not None:
         return str(Path(options.system_prompt_file).expanduser())
     return "--system-prompt"
@@ -495,19 +459,14 @@ def _with_model_profile(spec: PromptSpec, cfg, persona_of) -> PromptSpec:
 
 
 def for_model(spec: PromptSpec, cfg) -> PromptSpec:
-    """``spec`` as `load_configured_prompt_spec` builds it for ``cfg``'s model
-    and provider. A run loads its spec before agent.yaml `model:`, --model or a
-    resumed stamp settle the model; once they have, a model that matches a
-    different profile reloads the spec."""
+    """Spec loads before the model settles, so reload it when the model's profile differs."""
     if _profile_for(spec, cfg) == spec.model_profile:
         return spec
     return load_configured_prompt_spec(cfg, expand=False)
 
 
 def check_tools_option(cfg) -> None:
-    """Raise ValueError for a --tools entry that names no tool of the registry
-    the run's surface is selected from. An entry may also name an MCP server or
-    its tools, which the run loads through tool_discovery."""
+    """A --tools entry may name an MCP server or tool; tool_discovery loads it."""
     registry = registry_for_roots(getattr(cfg, "prompt_roots", ()) or (), flags=policy.schema_flags(cfg))
     unmatched = current().unmatched_tools(registry.tools, getattr(cfg, "settings", None))
     if unmatched:
@@ -533,8 +492,6 @@ def _finish_configured_spec(spec: PromptSpec, cfg, expand: bool) -> PromptSpec:
 
 
 def load_benchmarks(prompts_dir: Path | tuple[Path, ...]) -> list[Benchmark]:
-    """Ordered NN-benchmark.md turns from a prompt dir. Each is a clean-slate
-    one-shot user turn with an optional `max_tokens` frontmatter override."""
     out: list[Benchmark] = []
     for path in _prompt_files(prompts_dir):
         if path.suffix != ".md" or not agent_files.is_benchmark_file(path):
@@ -580,7 +537,6 @@ def _confinement(text: str, parts, cfg, environ: Values) -> Confinement | None:
         return True
 
     def placed(piece: str, start: int) -> tuple[int, int] | None:
-        """Where ``piece``, as it is or without the space around it, stands in ``text``."""
         for candidate in (piece, piece.strip()):
             at = text.find(candidate, start) if candidate else -1
             if at >= 0:
@@ -601,7 +557,6 @@ def _confinement(text: str, parts, cfg, environ: Values) -> Confinement | None:
         spans.append(found)
     if not spans:
         return None
-    # What a jailed command gets, with the variables js gives a prompt.
     env = paranoid.tool_environment(cfg, tuple(getattr(cfg, "shell_env_allow", ()) or ()))
     env.update(environ)
 
@@ -662,10 +617,8 @@ def expand_agent_text(text: str, cfg, variables: dict[str, str] | None = None, *
 
 
 def expansion_input(spec: PromptSpec, cfg) -> tuple[str, tuple[PromptPart, ...]]:
-    """The text `_expand_spec` expands for ``spec`` and the parts it is joined
-    from: the assembled prompt files (`source`, the same text as `system`
-    until the spec is expanded), or under --you-are the identity snippet and
-    the text the options add to it."""
+    """Text and parts _expand_spec expands: source, or under --you-are the identity snippet plus
+    option text."""
     options = current()
     if options.you_are is None:
         return spec.source, spec.parts
@@ -681,17 +634,12 @@ def expansion_input(spec: PromptSpec, cfg) -> tuple[str, tuple[PromptPart, ...]]
 
 
 def _expand_spec(spec: PromptSpec, cfg, *, trace: list | None = None) -> PromptSpec:
-    """Expand directives in the assembled system prompt, retaining its source.
-    ``trace`` gets each directive's `promptexpand.Directive`."""
     text, parts = expansion_input(spec, cfg)
     return replace(spec, system=expand_agent_text(text, cfg, trace=trace, parts=parts))
 
 
 def format_prompt_load_error(cfg, exc: Exception) -> str:
-    """Turn a persona-load failure into an operator-legible line. A missing prompt
-    directory means the named agent doesn't exist anywhere on the search path —
-    say so plainly and point at the global agents dir where one is created,
-    instead of leaking the raw 'prompts directory missing at <path>'."""
+    """A missing prompt directory means no search path root holds the agent."""
     if isinstance(exc, FileNotFoundError) and isinstance(cfg.prompts_dir, Path) and not cfg.prompts_dir.is_dir():
         agents_dir = paths.global_agents_dir()
         agent_id = getattr(cfg, "agent_id", None)

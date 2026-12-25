@@ -1,12 +1,4 @@
-"""Settings verbs for the command table in ``js.repl_commands``.
-
-`set` and `on` operate on a settings dict and an event-hook table,
-using the registry in `js.settings`; `fset` on the entries `js.fset` holds. The REPL's command table calls these;
-config loading (jsrc, before the REPL exists) calls `apply_config_line`.
-
-Callers own all I/O: every function returns a `CommandResult`; the REPL prints
-its `lines`, config loading collects its `error`s as boot warnings.
-"""
+"""Command functions return a CommandResult; the caller prints its lines or collects its errors."""
 
 from __future__ import annotations
 
@@ -33,16 +25,12 @@ from . import (
 
 @dataclass
 class CommandResult:
-    handled: bool = False          # a known verb was recognized
-    changed: bool = False          # settings were mutated
-    lines: list[str] = field(default_factory=list)  # human-readable output
-    error: str | None = None       # a problem worth surfacing
+    handled: bool = False
+    changed: bool = False
+    lines: list[str] = field(default_factory=list)
+    error: str | None = None
     changed_keys: list[str] = field(default_factory=list)
 
-
-# ---------------------------------------------------------------------------
-# Rendering
-# ---------------------------------------------------------------------------
 
 def _empty_display(spec: _s.SettingSpec) -> str:
     if spec.empty == _s.EMPTY_OFF:
@@ -53,14 +41,11 @@ def _empty_display(spec: _s.SettingSpec) -> str:
 
 
 def masks_secrets(settings: dict | None) -> bool:
-    """True when ``settings``' PARANOID_MODE hides secret values."""
-
     return paranoid.masks(paranoid.read((settings or {}).get("PARANOID_MODE")))
 
 
 def render_value(spec: _s.SettingSpec, value, *, masked: bool = True) -> str:
-    """Render a setting's current value with honest empty states. A secret
-    shows as <set> when ``masked``."""
+    """A secret shows as <set> when masked."""
     if spec.type == "bool" and value is not None:
         return msgs.SETTING_VALUE_ON.words() if value else msgs.SETTING_VALUE_OFF.words()
     hidden = spec.secret and masked
@@ -76,12 +61,7 @@ def render_value(spec: _s.SettingSpec, value, *, masked: bool = True) -> str:
 
 
 def select(name: str | None) -> tuple[list[_s.SettingSpec], bool] | None:
-    """The settings `set NAME` shows, and whether NAME named one setting.
-    NAME is a setting (any case and spelling, `js.spelling`), a tab or a
-    section of `defaults/settings.json` (`/set compaction`, `/set jail.paths`;
-    a section by its name alone when no tab has that name), or a wildcard
-    over the names (`/set *_FILE`). No NAME is every setting.
-    None when NAME matches nothing."""
+    """A section name alone matches only when no tab has that name."""
     if name is None:
         return _s.in_layout_order(), False
     spec = _s.spec_for(name)
@@ -98,20 +78,10 @@ def select(name: str | None) -> tuple[list[_s.SettingSpec], bool] | None:
     return (found, False) if found else None
 
 
-# ---------------------------------------------------------------------------
-# Effective ("live") view
-#
-# The settings STORE holds the values the config files set.
-# But a flag (`--model`), a saved login, and env-read sampling (JS_TEMPERATURE ...) feed
-# the next turn WITHOUT ever landing in the store, so the store lies about what
-# runs. The REPL overlays those live sources onto the display via a per-setting
-# ``LiveValue`` map computed at the call site (repl_settings_commands.py).
-# ---------------------------------------------------------------------------
+# A saved login or agent can override the store next turn; LiveValue shows that value.
 
 @dataclass(frozen=True)
 class LiveValue:
-    """One setting's effective value plus where it actually comes from."""
-
     display: str   # already rendered; a secret masked per PARANOID_MODE
     source: str    # e.g. "--model flag", "login testes", "env JS_TEMPERATURE"
 
@@ -147,10 +117,7 @@ def _setting_lines(message: msgs.Message, key: str, value: str, *,
 
 def show_lines(settings: dict, key: str | None = None, overlay: Mapping[str, LiveValue] | None = None,
                *, columns: int | None = None) -> CommandResult:
-    """`set [NAME]`: the settings NAME selects (`select`) and their values. A
-    setting the store does not hold shows its stock value, the value that
-    runs; one in ``overlay`` shows its effective value and a ``live:
-    <source>`` tag."""
+    """A setting the store lacks shows its stock value, which is what runs."""
     overlay = overlay or {}
     selected = select(key)
     if selected is None:
@@ -174,7 +141,6 @@ def show_lines(settings: dict, key: str | None = None, overlay: Mapping[str, Liv
 
 
 def _listing_width(columns: int | None) -> int | None:
-    """The width a choice listing wraps to under `CHOICES_LINE`'s indent."""
     return None if columns is None else max(20, columns - 2)
 
 
@@ -185,14 +151,8 @@ def _choice_lines(texts: list[str]) -> list[str]:
 _UNSET = object()
 
 
-# ---------------------------------------------------------------------------
-# set
-# ---------------------------------------------------------------------------
-
 def apply_set(settings: dict, key: str, raw: str, *, columns: int | None = None,
               said: bool = True) -> CommandResult:
-    """Set ``key`` to ``raw`` in ``settings``, coercing per the registry.
-    ``said`` off leaves the confirmation lines out of the result."""
     spec, path = setting_values.setting_at(key)
     key = ".".join(path)
     if spec is None:
@@ -253,9 +213,6 @@ def apply_unset(settings: dict, key: str, baseline: dict | None = None, *, colum
 
 
 def set_command(settings: dict, arg: str, baseline: dict | None = None, *, columns: int | None = None) -> CommandResult:
-    """`set` shows every value, `set NAME` shows what NAME selects
-    (`select`), `set -NAME` clears one (back to its ``baseline`` value, see
-    `apply_unset`), `set NAME value` sets one."""
     key, value = jsrc_line.first_word(arg)
     if not key:
         return show_lines(settings, columns=columns)
@@ -266,14 +223,7 @@ def set_command(settings: dict, arg: str, baseline: dict | None = None, *, colum
     return apply_set(settings, key, value, columns=columns)
 
 
-# ---------------------------------------------------------------------------
-# fset
-# ---------------------------------------------------------------------------
-
 def fset_rows(pattern: str | None = None) -> list[str]:
-    """`NAME value` for every /fset entry, or those ``pattern`` matches
-    (`*` and `?` wildcards; a bare name matches itself), in any case and
-    spelling (`js.spelling`)."""
     rows: list[str] = []
     for name in _fset.names():
         if pattern is None or spelling.matches(pattern, name):
@@ -286,9 +236,7 @@ def fset_rows(pattern: str | None = None) -> list[str]:
 
 
 def fset_command(arg: str, *, said: bool = True, columns: int | None = None) -> CommandResult:
-    """`fset` lists every entry, `fset NAME` (or a `*` pattern) shows them,
-    `fset -NAME` clears one, `fset NAME value` sets one. NAME is in any
-    case and spelling (`js.spelling`); the entry it names is the one set."""
+    """NAME resolves through js.spelling; the entry it names is the one set."""
     name, value = jsrc_line.first_word(arg)
     name = name.upper()
     if not name:
@@ -314,12 +262,7 @@ def fset_command(arg: str, *, said: bool = True, columns: int | None = None) -> 
     return CommandResult(handled=True, lines=rows)
 
 
-# ---------------------------------------------------------------------------
-# on
-# ---------------------------------------------------------------------------
-
 def event_lines(hooks: _events.EventHooks) -> list[str]:
-    """Every registered handler as the `on` line that registers it again."""
     registered = hooks.all()
     lines: list[str] = []
     for event in _events.CANONICAL_EVENT_NAMES:
@@ -356,10 +299,6 @@ def on_command(hooks: _events.EventHooks, arg: str) -> CommandResult:
     return CommandResult(handled=True, changed=True, lines=[msgs.EVENT_HANDLER_REGISTERED.words(prefix=prefix, event=hook.event, handler=hook.quoted + hook.handler)])
 
 
-# ---------------------------------------------------------------------------
-# load paths
-# ---------------------------------------------------------------------------
-
 # What stands before a `# comment`: a `#` that starts a word, neither quoted nor escaped.
 _COMMENTED = re.compile(r"""((?:\\.|'[^']*'|"(?:\\.|[^"\\])*"|[^\\'"])+?)\s+#.*""", re.DOTALL)
 
@@ -367,9 +306,6 @@ MAX_LOAD_DEPTH = 16
 
 
 def load_path(arg: str, base: Path, stack: Sequence[Path]) -> tuple[Path | None, str | None]:
-    """The file a `load` argument (one shell-quoted path, trailing `# comment`
-    allowed) names, against ``base``, for the files of ``stack`` that load one
-    another. Returns ``(path, error)``."""
     commented = _COMMENTED.fullmatch(arg)
     try:
         parts = shlex.split(commented[1] if commented else arg)
@@ -387,10 +323,6 @@ def load_path(arg: str, base: Path, stack: Sequence[Path]) -> tuple[Path | None,
     return path, error
 
 
-# ---------------------------------------------------------------------------
-# Line splitting and the config layer
-# ---------------------------------------------------------------------------
-
 # Verbs whose text keeps its `$NAME`s for later: an alias or handler body is
 # expanded when it runs.
 _EXPANDED_LATER = ("alias", "on")
@@ -400,8 +332,7 @@ _NAME = re.compile(r"\$(\$|[A-Z][A-Z0-9_]*)")
 
 
 def expand_names(text: str, settings: dict) -> str:
-    """``text`` with each `$NAME` of a setting or /fset entry replaced by its
-    value, from ``settings``; `$$` is a `$`. One pass: a value put in is never read again. Any other `$` stays."""
+    """One pass: a `$NAME` inside a substituted value stays, as does an unset setting's."""
 
     def value(match: re.Match) -> str:
         name = match.group(1)
@@ -421,10 +352,7 @@ def expand_names(text: str, settings: dict) -> str:
 
 
 def expand_line(line: str, settings: dict) -> str:
-    """A script, jsrc, alias or handler line with its `$NAME`s expanded once
-    (`expand_names`). An `alias` or `on` line, and an `fset` line for
-    a format or a colour, keep theirs: they are read when the text runs or is
-    drawn (`js.fset.read_when_drawn`)."""
+    """alias and on lines, and fset format or colour lines, keep $NAMEs until used."""
     parsed = jsrc_line.split_command(line)
     if parsed is None or parsed[0] in _EXPANDED_LATER:
         return line
@@ -440,28 +368,18 @@ MODEL_SUBCOMMANDS = ("list", "refresh")
 
 
 def model_subcommand(verb: str, arg: str) -> bool:
-    """Whether a jsrc line is `/model list ...` or `/model refresh`, which
-    run as the command, not as `set MODEL list`."""
     return verb == "model" and jsrc_line.first_word(arg)[0] in MODEL_SUBCOMMANDS
 
 
 def config_owns(verb: str, arg: str = "") -> bool:
-    """Verbs the settings layer applies while config loads: `set`, `fset`,
-    and a setting's short name (`model X` is `set model X`), but not
-    `model list` or `model refresh`. Every other line in a jsrc runs through
-    the command table when the REPL starts."""
+    """Other jsrc lines run as the REPL starts; other runs take only standalone `on` handlers."""
     if model_subcommand(verb, arg):
         return False
     return verb in ("set", "fset") or _s.alias_spec(verb) is not None
 
 
 def apply_config_line(settings: dict, line: str, baseline: dict | None = None) -> CommandResult:
-    """Apply one jsrc line to ``settings`` at config load. Comments/blanks are
-    no-ops; a verb the settings layer does not own returns ``handled=False``.
-    `set -key` puts that setting back to its ``baseline`` value (see
-    `apply_unset`). A bad `set` returns an ``error`` so the loader can surface
-    it without aborting. A load says nothing of a line that applied, so the
-    result carries no confirmation lines."""
+    """A bad set returns an error the loader collects instead of aborting."""
     parsed = jsrc_line.split_command(line)
     if parsed is None:
         return CommandResult(handled=True)

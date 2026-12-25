@@ -1,8 +1,4 @@
-"""Multi-provider login state and cached model lists.
-
-Logins live in ~/.js/etc/auth, the model lists they report in ~/.js/var/cache.  Provider ids
-are user-facing js ids; the registry decides the SDK/API shape used at runtime.
-"""
+"""Saved provider logins and their cached model lists; paths decides where both live."""
 
 from __future__ import annotations
 
@@ -37,15 +33,13 @@ from . import (
 _CONFIG_DIR_OVERRIDE: Path | None = None
 _LOGINS_FILE = "logins.toml"
 _CACHE_FILE = "models-cache.json"
-# How long a caller waits for the store lock.
 _LOCK_TIMEOUT_S = 30.0
 _LOCK_POLL_S = 0.05
-# The unreadable stores and key links already told about: (which, why).
 _told: set[tuple[str, str]] = set()
 
 
 class KeyLinkError(ValueError):
-    """A linked file could not supply a key."""
+    pass
 
 
 def is_key_link(text: str | None) -> bool:
@@ -84,22 +78,15 @@ def read_key_link(text: str) -> str:
 
 
 class LoginStoreBusyError(RuntimeError):
-    """The login store lock was not acquired within the timeout."""
+    pass
 
 
 class LoginsCorruptError(RuntimeError):
-    """logins.toml exists but failed to parse.
-
-    Raised only by the write path (save_login/remove_login): rewriting the
-    file from a load that silently swallowed a parse error would truncate
-    every other saved login down to whatever this one call knows about.
-    load_logins() itself stays lenient (returns {}) for plain reads, since
-    those run on every route/picker call and must never crash a turn.
-    """
+    """A write was refused: logins.toml could not be read or parsed, and writing it anew would drop
+    every login in it."""
 
 
 def set_config_dir(path: Path | None) -> None:
-    """Override the directory used for logins/cache. Tests use this."""
     global _CONFIG_DIR_OVERRIDE
     _CONFIG_DIR_OVERRIDE = path
 
@@ -113,29 +100,17 @@ def _logins_path() -> Path:
 
 
 def _cache_path() -> Path:
-    """The model-list cache: `var/cache/models-cache.json`, or beside the
-    logins in a directory `set_config_dir` named."""
     return _CONFIG_DIR_OVERRIDE / _CACHE_FILE if _CONFIG_DIR_OVERRIDE else paths.models_cache_file()
 
 
 def lock_path() -> Path:
-    """What the store lock is taken on: the directory holding ``logins.toml``.
-
-    flock belongs to an open file description, and ``logins.toml`` itself is
-    replaced by ``os.replace`` on every save, so a lock on the data file would
-    be lost with the old inode. The directory is never replaced.
-    """
+    """Locks the directory: os.replace swaps logins.toml out from under a lock on it."""
     return _config_dir()
 
 
 @contextlib.contextmanager
 def hold_login_lock(timeout_s: float = _LOCK_TIMEOUT_S) -> Iterator[None]:
-    """Hold the cross-process store lock for the block. It does not nest.
-
-    Non-blocking flock in a sleep loop, never a blocking flock: a blocking
-    flock has no timeout, and a caller must not hang forever behind a
-    stuck holder. Raises LoginStoreBusyError on timeout.
-    """
+    """Non-blocking flock polled in a loop: a blocking flock has no timeout."""
     _ensure_config_dir()
     store = lock_path()
     deadline = time.monotonic() + timeout_s
@@ -154,53 +129,41 @@ def hold_login_lock(timeout_s: float = _LOCK_TIMEOUT_S) -> Iterator[None]:
         os.close(fd)
 
 
-# The wires a custom endpoint can speak, by the provider id that speaks each.
 API_SHAPES = ("openai-completions", "openai-responses", "anthropic-custom", "cliproxyapi")
 
 
 def is_name(text: str) -> bool:
-    """Whether ``text`` can be a login's name."""
     return re.fullmatch(r"[A-Za-z0-9_.-]+", text) is not None
 
 
 def known_provider(provider_id: str) -> providers.ProviderDef | None:
-    """The provider js itself knows under ``provider_id``, or None: a saved
-    login of your own is not one."""
+    """Only js's own providers count; a saved login of your own is not one."""
     wanted = providers.normalize_provider_id(provider_id)
     return next((provider for provider in providers.login_providers() if provider.id == wanted), None)
 
 
 def keyless(provider: providers.ProviderDef) -> bool:
-    """Whether a login to ``provider`` can do without a key."""
     return not provider.requires_api_key or provider.local or not provider.established
 
 
 def env_key(provider: providers.ProviderDef) -> tuple[str, str] | None:
-    """The first of ``provider``'s key variables the environment sets, and
-    its value."""
     return next(((name, os.environ[name]) for name in provider.api_key_env if os.environ.get(name)), None)
 
 
 def get_login(provider_id: str) -> Login | None:
-    """The stored login for ``provider_id``, or None."""
     return _current_store().logins.get(providers.normalize_provider_id(provider_id))
 
 
 @dataclass
 class Login:
-    # User-facing saved provider name, e.g. "deepseek", "mimo", "my-proxy".
     provider_id: str
-    # SDK/API shape used to talk to it. None means the provider registry decides.
     sdk_provider_id: str | None = None
-    # Exact login shape selected by the operator, e.g. openai-responses vs
-    # openai-completions. None means legacy stores use sdk_provider_id mapping.
+    # Provider this login is shaped like; None for a known provider under its own name.
     shape_provider_id: str | None = None
     provider_base_url: str | None = None
     provider_api_key: str | None = None
     provider_headers: dict[str, str] = field(default_factory=dict)
-    # Setting values a run routed here takes (js.login_defaults): for the
-    # server, and per model id on top of those. None (a login built by a
-    # login flow) keeps what the saved login has; {} clears it.
+    # None keeps the saved defaults; {} clears them. Per-model values layer on top.
     defaults: dict[str, Any] | None = None
     model_defaults: dict[str, dict[str, Any]] | None = None
     # Stored instead of provider_api_key; resolved only on load.
@@ -261,7 +224,7 @@ _KNOWN_FIELDS = frozenset(f.name for f in fields(Login))
 
 
 class _BadSection(ValueError):
-    """A logins.toml section whose values have the wrong shape."""
+    pass
 
 
 def _optional_str(raw: dict[str, Any], name: str) -> str | None:
@@ -274,7 +237,6 @@ def _optional_str(raw: dict[str, Any], name: str) -> str | None:
 
 
 def _login_from_section(provider_id: str, raw: dict[str, Any]) -> Login:
-    """Build a Login from one TOML table; raises _BadSection on wrong types."""
     stored_id = raw.get("provider_id", provider_id)
     if not isinstance(stored_id, str) or not stored_id.strip():
         raise _BadSection(msgs.LOGIN_STORE_PROVIDER_ID_MUST_BE_A_NON_EMPTY.format(stored_id=stored_id))
@@ -304,9 +266,7 @@ def _login_from_section(provider_id: str, raw: dict[str, Any]) -> Login:
 
 @dataclass(frozen=True)
 class _Store:
-    """One parse of logins.toml: the usable logins, and the file's tables, a
-    usable login's under its id. A write changes one of those tables and
-    writes them all back, so what js cannot read there survives it."""
+    """Tables js cannot use are kept, so a write writes them back untouched."""
 
     ident: tuple | None
     logins: dict[str, Login]
@@ -337,9 +297,7 @@ def _parse_store(ident: tuple, data: dict[str, Any]) -> _Store:
 
 
 def _file_ident(path: Path) -> tuple | None:
-    """(path, dev, ino, size, mtime_ns) or None when the file is absent.
-    Any other OSError (EACCES on the parent, say) propagates: unreadable is
-    not the same as missing."""
+    """Any OSError other than a missing file propagates: unreadable is not missing."""
     try:
         info = os.stat(path)
     except FileNotFoundError:
@@ -372,7 +330,6 @@ def _read_store(*, strict: bool = False) -> _Store:
 
 
 def _current_store() -> _Store:
-    """The kept parse while the file is unchanged, else a fresh one."""
     try:
         ident = _file_ident(_logins_path())
     except OSError:
@@ -391,7 +348,7 @@ def _tell_once(which: str, exc: Exception, message: msgs.Message, **fields: Any)
 
 
 def _resolved_logins(store: _Store) -> dict[str, Login]:
-    """Read key files on every load, never keeping their values in the store."""
+    """Key files are read on each load; the kept store holds the link, not the key."""
     loaded = dict(store.logins)
     for name, login in store.logins.items():
         link = login.provider_api_key_link
@@ -407,20 +364,7 @@ def _resolved_logins(store: _Store) -> dict[str, Login]:
 
 
 def load_logins() -> dict[str, Login]:
-    """Return map provider_id -> Login.
-
-    A malformed file is named once and degrades to {} here — this runs on
-    every routing/picker call and must never crash a turn; the write path
-    raises instead (`_read_store`).
-    A single section with wrong-typed values (valid TOML, bad shape) is
-    skipped with one warning and quarantined: the other logins load, and a
-    later save writes the bad section back untouched.
-
-    The file is parsed once per version of it: the result is kept with the
-    file's identity (path, device, inode, size, mtime) and returned again,
-    as a copy, while the file is unchanged. A write from this process or
-    another one changes that identity and the next call parses again.
-    """
+    """A malformed file gives {}; a bad section is left out, and saves keep it."""
     return _resolved_logins(_current_store())
 
 
@@ -444,18 +388,12 @@ def _with_login(store: _Store, login: Login) -> dict[str, Any]:
 
 
 def save_login(login: Login) -> None:
-    """Add or update a provider login and persist.
-
-    Load-modify-write under the store lock, so two processes saving at once
-    cannot drop each other's change. Raises LoginsCorruptError instead of
-    proceeding if the existing file fails to parse.
-    """
     with hold_login_lock():
         _save_into(_read_store(strict=True), login)
 
 
 def _save_into(store: _Store, login: Login) -> None:
-    """Write ``store`` back with ``login`` in it, under the caller's store lock."""
+    """The caller must hold the store lock."""
     login = replace(login, provider_id=providers.normalize_provider_id(login.provider_id))
     previous = store.logins.get(login.provider_id)
     if previous is not None:
@@ -468,7 +406,6 @@ def _save_into(store: _Store, login: Login) -> None:
 
 
 def update_login(provider_id: str, update: Callable[[Login], Login]) -> Login | None:
-    """Apply a config edit to the current login under the store lock."""
     with hold_login_lock():
         store = _read_store(strict=True)
         current = store.logins.get(providers.normalize_provider_id(provider_id))
@@ -480,7 +417,6 @@ def update_login(provider_id: str, update: Callable[[Login], Login]) -> Login | 
 
 
 def rename_login(provider_id: str, new_provider_id: str) -> bool:
-    """Move a saved login and its cache under the store lock, refusing collisions."""
     provider_id = providers.normalize_provider_id(provider_id)
     new_provider_id = new_provider_id.strip()
     if not is_name(new_provider_id):
@@ -506,8 +442,7 @@ def rename_login(provider_id: str, new_provider_id: str) -> bool:
                           provider_base_url=login.provider_base_url or (provider.default_base_url if provider else None))
         tables = _with_login(store, login)
         tables[new_provider_id] = tables.pop(provider_id) | _login_row(renamed)
-        # Publish credentials before moving cache: a failed cache write can roll
-        # back the login file without removing the source cache.
+        # Login file first; a failed cache write restores it from the old tables.
         _write_logins_toml(tables)
         try:
             if provider_id in cache:
@@ -520,18 +455,12 @@ def rename_login(provider_id: str, new_provider_id: str) -> bool:
 
 
 def remove_login(provider_id: str) -> bool:
-    """Remove a provider login. Returns True if it existed.
-
-    Raises LoginsCorruptError instead of proceeding if the existing file
-    fails to parse.
-    """
     provider_id = providers.normalize_provider_id(provider_id)
     with hold_login_lock():
         store = _read_store(strict=True)
         existed = provider_id in store.logins
         if existed:
             _write_logins_toml({name: raw for name, raw in store.tables.items() if name != provider_id})
-        # Also drop its cached models.
         records = _load_model_cache_records()
         if records.pop(provider_id, None) is not None:
             _write_model_cache_records(records)
@@ -590,11 +519,10 @@ def _coerce_model_cache_records(data: Any) -> dict[str, dict[str, Any]]:
 
 
 class _CacheUnreadable(RuntimeError):
-    """models-cache.json exists but could not be parsed."""
+    pass
 
 
 def _read_raw_model_cache() -> Any:
-    """What the cache file holds; {} when there is none."""
     try:
         with _cache_path().open("r", encoding="utf-8") as f:
             return json.load(f)
@@ -603,8 +531,7 @@ def _read_raw_model_cache() -> Any:
 
 
 def _read_model_cache_records() -> dict[str, dict[str, Any]]:
-    """Parse the cache; raises _CacheUnreadable instead of pretending it is
-    empty, so a writer never replaces a file it could not read."""
+    """Raises for a file it cannot parse, so cache_models does not overwrite it."""
     try:
         return _coerce_model_cache_records(_read_raw_model_cache())
     except (OSError, ValueError) as exc:
@@ -619,13 +546,6 @@ def _load_model_cache_records() -> dict[str, dict[str, Any]]:
 
 
 def _write_model_cache_records(records: dict[str, dict[str, Any]]) -> None:
-    """Write the cache atomically (temp file + rename), like logins.toml.
-
-    The old in-place ``open("w")`` truncated first and wrote second; a
-    reader between the two saw an empty or half file, parsed it as {} and
-    the next writer persisted only its own provider: every other cached
-    model list gone.
-    """
     payload: dict[str, Any] = {}
     for provider_id, record in records.items():
         models = [model_id for model_id in record["models"] if model_id]
@@ -647,7 +567,6 @@ def load_model_cache() -> dict[str, list[str]]:
 
 
 def cached_metadata(provider_id: str) -> dict[str, ModelCacheMetadata]:
-    """The metadata cached for one provider's models; the others' is not read."""
     try:
         cache = _read_raw_model_cache()
     except (OSError, ValueError):
@@ -663,12 +582,7 @@ def cache_models(
     models: list[str],
     metadata: dict[str, ModelCacheMetadata] | None = None,
 ) -> None:
-    """Replace a provider's cached model list; its metadata is added to.
-
-    Load-merge-write under the store lock: two processes caching different
-    providers at once must not drop each other's list. A cache file that
-    cannot be parsed is not overwritten.
-    """
+    """Metadata is added to, for listed models; a cache that is not JSON raises."""
     with hold_login_lock():
         records = _read_model_cache_records()
         known = records.get(provider_id, {}).get("metadata", {})
@@ -677,8 +591,6 @@ def cache_models(
 
 
 async def fetch_models_with_metadata(login: Login) -> tuple[list[str], dict[str, ModelCacheMetadata]]:
-    """Fetch model ids from a provider, with the per-model limits an
-    OpenAI-shaped listing states; raises on failure."""
     provider_def = providers.get_provider(login.provider_id)
     shape_provider_def = providers.get_provider(login.shape_provider_id) if login.shape_provider_id else None
     endpoint_provider_def = provider_def or shape_provider_def
@@ -728,18 +640,13 @@ async def fetch_models_with_metadata(login: Login) -> tuple[list[str], dict[str,
 
 
 def test_login_with_metadata(login: Login) -> tuple[list[str], dict[str, ModelCacheMetadata]]:
-    """Validate a login and return fetched models plus best-effort metadata."""
     return asyncio.run(fetch_models_with_metadata(login))
 
 
 def mask_key(value: str, hidden: bool = True) -> str:
-    """A key as js shows it: whole unless it is to be ``hidden``
-    (PARANOID_MODE), else its first 8 and last 4 characters around stars, or
-    all stars when it is too short for that to hide anything."""
     if not hidden:
         return value
-    # An 8-char prefix and a 4-char suffix cover a value of 12 or fewer
-    # characters whole: that looks redacted but is not.
+    # Shorter keys go fully starred: 8 and 4 characters would show 12 whole.
     if len(value) <= 12:
         return "*" * len(value)
     return f"{value[:8]}*******{value[-4:]}"

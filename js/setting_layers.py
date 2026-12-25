@@ -1,20 +1,5 @@
-"""The config layers over `defaults/settings.json`, and their collection
-(`collect_settings`).
-
-Each layer has a settings file, `settings.json` (`js.settings_file`), and a
-jsrc: a *script* of the commands js runs as it starts (`on`, `alias`,
-`exec`, ...; see `js.setcmd`), in the `rc` lineage (`.ircrc`, `bitchtearc`).
-A `set` or `fset` line in a jsrc still sets what it names, over the
-settings file beside it.
-
-Precedence, lowest to highest:
-    defaults/settings.json < ~/.js/settings.json < ~/.js/jsrc
-        < each project .js/ from the repository root down to the working
-          directory (its settings.json, jsrc, settings.local.json, jsrc.local)
-        < presets (settings.NAME.json, jsrc.NAME) < env vars < --extra CLI flag
-
-`set -KEY` in a jsrc puts KEY back to what the layers below that file set.
-"""
+"""Lowest first: defaults, ~/.js, project .js/ root-down, presets, env, --extra; a jsrc beats its
+settings.json."""
 
 from __future__ import annotations
 
@@ -51,14 +36,9 @@ from .settings import (
 if TYPE_CHECKING:
     from . import routing
 
-# ---------------------------------------------------------------------------
-# CLI --extra one-shots
-# ---------------------------------------------------------------------------
 
 def parse_extra_arg(arg: str, settings: dict | None = None) -> tuple[tuple[str, ...], Any]:
-    """Parse one ``--extra KEY=VALUE`` argument into (path, value), checked as
-    `set` checks it. An entry of a map (`EXTRA_PARAMS.x`) is checked with the
-    others ``settings`` holds."""
+    """A map entry is checked together with the other entries the settings hold."""
     if "=" not in arg:
         raise ValueError(msgs.EXTRA_NOT_KEY_VALUE.said(arg=arg))
     raw_key, raw_value = arg.split("=", 1)
@@ -83,10 +63,6 @@ def apply_cli_extras(settings: dict, extras: list[str]) -> dict:
         set_dotted(settings, path, value)
     return settings
 
-
-# ---------------------------------------------------------------------------
-# Env layer
-# ---------------------------------------------------------------------------
 
 # What each `.env` file says that the environment was filled from
 # (`js.dotenv.load`), the nearest first.
@@ -189,18 +165,13 @@ _OTHER_NAMES = [spec for spec in REGISTRY if spec.env]
 
 
 def env_specs(env: Mapping[str, str]) -> list[SettingSpec]:
-    """The settings ``env`` may hold a value of (`env_value` reads it), in the
-    registry's order: found from its JS_ names, which are few."""
+    """Settings env may name; env_value decides: JS_model is listed, but only JS_MODEL is read."""
     named = [SPEC_BY_FOLDED.get(spelling.fold(name.removeprefix("JS_"))) for name in env if name.startswith("JS_")]
     keys = {spec.key for spec in named if spec} | {spec.key for spec in _OTHER_NAMES if spec.env in env}
     return [spec for spec in REGISTRY if spec.key in keys]
 
 
 def env_value(spec: SettingSpec, env: Mapping[str, str], missing: Any = None, *, warn: bool = False) -> Any:
-    """The value the environment gives ``spec``: its first env name, JS_<KEY>
-    then the older one, that holds a value `set` takes. An invalid one is
-    passed over (and named, with ``warn``) and the next name is tried.
-    ``missing`` when none gives one."""
     for name in env_names_for(spec):
         if name not in env:
             continue
@@ -213,11 +184,6 @@ def env_value(spec: SettingSpec, env: Mapping[str, str], missing: Any = None, *,
             continue
         return value
     return missing
-
-
-# ---------------------------------------------------------------------------
-# Collect: defaults/settings.json < settings files and jsrc files < env < CLI extras
-# ---------------------------------------------------------------------------
 
 
 # A command of a jsrc file the settings layer does not own: (file, line number, text).
@@ -304,9 +270,8 @@ def load_config_files(paths: list[Path], settings: dict, commands: list[JsrcComm
 
 @contextlib.contextmanager
 def aside() -> Iterator[None]:
-    """A block that loads config files to see what they give, and leaves the
-    live /fset entries and banner as they were (a BANNER line speaks the
-    banner as it loads)."""
+    """Restores /fset entries and banner after the block; BANNER lines still set it while
+    loading."""
     banner = msgs.BANNER
     try:
         with fset.held():
@@ -394,9 +359,7 @@ def asking(settings: dict, asks: list[routing.Ask] | None, source: str = "config
 
 
 def jsrc_commands(paths: list[Path]) -> list[JsrcCommand]:
-    """The lines of the jsrc files among ``paths`` the settings layer does not own
-    (`on`, `alias`, any other command), in the order config load meets them
-    inside the files it loads. The /fset entries in force stay as they are."""
+    """Non-setting lines of the jsrc files, in load order; the /fset entries in force stay."""
 
     commands: list[JsrcCommand] = []
     with fset.held():
@@ -455,7 +418,5 @@ def collect_again(paths: list[Path], asks: list[routing.Ask] | None = None) -> d
 
 
 def over_jsrc_layer(paths: list[Path], layer: dict, asks: list[routing.Ask] | None = None) -> dict:
-    """``layer``, the settings the config files ``paths`` set, under the env and
-    CLI layers they were last collected with."""
     env, extras, whole = _COLLECTED.get(tuple(paths), ({}, (), False))
     return overlay(copy.deepcopy(layer), paths, env, extras, asks, whole=whole)

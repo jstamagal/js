@@ -1,10 +1,3 @@
-"""The model I/O boundary over the Vercel AI Python SDK (`ai`).
-
-It resolves a route to an SDK model and streams a request, adapting the SDK's
-part-based stream to the records js keeps. Modules that only need the SDK's
-types (messages, tools, errors) import `ai` themselves.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -96,8 +89,6 @@ def _without_framing(headers: dict[str, str] | None) -> dict[str, str]:
 def with_extra_headers(
     headers: dict[str, str] | None, extra: dict[str, str] | None,
 ) -> dict[str, str]:
-    """``headers`` with ``extra`` laid on top. A name in both (compared
-    without case, as HTTP does) takes ``extra``'s value."""
     merged = dict(headers or {})
     for name, value in (extra or {}).items():
         for existing in [key for key in merged if key.lower() == name.lower()]:
@@ -107,8 +98,6 @@ def with_extra_headers(
 
 
 def turn_headers(headers: dict[str, str] | None, cfg: Any) -> dict[str, str]:
-    """The headers a turn's model request sends: the login's ``headers``,
-    then ``cfg``'s EXTRA_HEADERS, then the secret-scrub header."""
     merged = with_extra_headers(headers, getattr(cfg, "extra_headers", None))
     return with_extra_headers(merged, paranoid.wire_headers())
 
@@ -120,13 +109,7 @@ _model_factory: contextvars.ContextVar[Callable[..., ai.Model] | None] = context
 
 @contextmanager
 def using_model_factory(factory: Callable[..., ai.Model]) -> Iterator[None]:
-    """Build streamed models with ``factory`` in this scope and its child tasks.
-
-    The factory takes the same arguments as ``resolve_model``: positional
-    ``model_id`` and keyword provider id, base URL, API key and headers.
-    Each call transfers a model to js, which closes its provider after streaming.
-    Turns and summary compaction share this scope; nested scopes restore it.
-    """
+    """js closes each model the factory returns after streaming; return a fresh one per call."""
     token = _model_factory.set(factory)
     try:
         yield
@@ -159,16 +142,11 @@ def resolve_model(
         # the login gate forbids: fail with the same actionable not-logged-in
         # message instead.
         raise routing.ProviderNotLoggedInError(routing.unconfigured_model_message(model_id))
-    # No client-side allowlist gate: ``allowed_models`` is a curated hint used to
-    # filter noisy /models listings, NOT an authority on what the endpoint serves.
-    # It goes stale the moment a provider ships a new id (e.g. opencode-go's
-    # glm-5.2), so refusing here only blocks a model the server happily answers.
-    # Let the request through; the provider is the one source of truth and will
-    # 400 with its own message if the id is genuinely unknown.
+    # The id is not checked against the cached model list: that can be older than the server's, and
+    # an unknown id is the provider's to refuse.
     if wire.provider is not None:
         providers.assert_endpoint_configured(wire.provider, provider_base_url)
 
-    # Folds names that differ only in case: the last one is sent.
     headers = _without_framing(with_extra_headers(None, provider_headers))
     route_headers = tuple(sorted((name.lower(), value) for name, value in headers.items()))
     client_key = wire.sdk, wire.provider_id, provider_base_url, provider_api_key, route_headers
@@ -208,7 +186,6 @@ _shared_clients: weakref.WeakKeyDictionary[
 
 
 def _shared_http_client(key: _HttpClientKey) -> Any:
-    """Return the running loop's HTTP client for the login route."""
     sdk = key[0]
     if sdk not in ("openai", "anthropic"):
         return None
@@ -230,19 +207,13 @@ def _shared_http_client(key: _HttpClientKey) -> Any:
 
 
 async def close_shared_http_clients() -> None:
-    """Close the running loop's shared HTTP clients."""
     for client in _shared_clients.pop(asyncio.get_running_loop(), {}).values():
         with contextlib.suppress(Exception):
             await client.aclose()
 
 
 def tool_specs_to_ai_tools(specs: list[dict]) -> list[ai.types.tools.Tool]:
-    """Convert OpenAI-shaped tool schemas to ``ai.types.tools.Tool``.
-
-    ``specs`` come from the harness registry's ``openai_specs()`` and have
-    shape ``{"type": "function", "function": {"name": ..., "description": ...,
-    "parameters": ...}}``.
-    """
+    """Input is the harness registry's openai_specs() output."""
     return [
         ai.types.tools.Tool(kind="function", name=fn["name"], spec=ai.types.tools.ToolSpec(
             description=fn.get("description") or "",
@@ -265,9 +236,6 @@ def _own_headers(model: ai.Model, sdk_client: Any) -> dict[str, str]:
 
 
 def _sdk_client(model: ai.Model) -> Any:
-    """The OpenAI or Anthropic SDK client of ``model``'s provider, built on
-    first use; None for any other provider. Building the first one in a
-    process imports the provider SDK, about a second of blocking work."""
     if (not isinstance(model.provider, chat_completions.ChatProvider)  # the others import both SDK adapters
             and isinstance(model.provider, (OpenAICompatibleProvider, AnthropicCompatibleProvider))):
         return model.provider.sdk_client
@@ -275,7 +243,6 @@ def _sdk_client(model: ai.Model) -> Any:
 
 
 def _http_client(model: ai.Model) -> Any:
-    """The provider's HTTP client when it exposes per-request event hooks."""
     if isinstance(model.provider, chat_completions.ChatProvider):
         return model.provider.http_client
     return getattr(_sdk_client(model), "_client", None)
@@ -334,7 +301,6 @@ async def _open_stream(
             yield stream
 
 
-# The response events that carry model output.
 _OUTPUT_EVENTS = (ai.events.TextDelta, ai.events.ReasoningDelta, ai.events.ToolDelta)
 # Fewer tokens, or a shorter time between the first and the last, say more about the network than the model.
 _WRITTEN_TOKENS_MIN, _WRITTEN_S_MIN = 10, 0.2
@@ -588,9 +554,7 @@ def _provider_kind(provider_id: str | None) -> str | None:
 async def _opened_model(model_id: str, *, provider_id: str | None, provider_base_url: str | None,
                         provider_api_key: str | None, provider_headers: dict[str, str] | None,
                         cache_key: str | None) -> AsyncIterator[ai.Model]:
-    """The SDK model of one request. Its provider owns an HTTP client, which
-    every way out of the scope closes, a failure while the request is still
-    being assembled included."""
+    """Closes the model's provider on exit; the loop's shared HTTP client stays open."""
     try:
         factory = _model_factory.get() or resolve_model
         if request_params.is_opencode_go(_provider_kind(provider_id), provider_base_url):
@@ -712,7 +676,6 @@ async def stream_model_async(
                 dump_from=trace_request_from,
             )
 
-        # The request goes out here: open its network-channel record.
         net_call = stream_transport.begin_call(
             str(getattr(model.provider, "base_url", None) or provider_base_url or provider_id or "ai-gateway"),
             "/".join(filter(None, (provider_id, model_id))),

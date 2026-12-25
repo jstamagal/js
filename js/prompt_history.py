@@ -1,16 +1,4 @@
-"""The prompt history: every line submitted at a REPL prompt, in one file.
-
-`HISTORY_FILE` (unset = ~/.js/var/sessions/history.jsonl) holds one JSON object per
-line: ts (epoch seconds), cwd, session, agent and text. Every js process
-appends to the same file under an exclusive lock.
-
-`PromptHistory` is that file as a prompt_toolkit history. It loads the newest
-`HISTORY_SIZE` entries. With `HISTORY_ORDER` cwd, Up browses the
-entries typed in the current directory first, newest first, then the rest;
-with last, every entry in time order. A text is offered once, at its first place in
-that order. Ctrl-R's incremental search runs over the same loaded entries, so
-it finds a prompt typed in any directory, session or agent.
-"""
+"""Every js process appends under one exclusive lock; Up order follows HISTORY_ORDER."""
 
 from __future__ import annotations
 
@@ -42,8 +30,6 @@ class Entry:
 
 @dataclass(frozen=True)
 class Origin:
-    """Where a prompt is typed: what an entry records besides its text."""
-
     cwd: str
     session: str
     agent: str
@@ -66,10 +52,8 @@ def _entry(record: object) -> Entry | None:
 
 
 def read_entries(path: Path, limit: int | None = None) -> list[Entry]:
-    """The entries in ``path``, oldest first; only the newest ``limit`` when
-    it is given. A line that is not an entry is skipped. Records split on
-    "\n" only: older writers left U+2028/U+2029/U+0085 raw inside a record,
-    and str.splitlines() would cut it there."""
+    """Split on newline: old writers left U+2028, U+2029, U+0085 raw; splitlines() would cut
+    them."""
     try:
         lines = path.read_text(encoding="utf-8", errors="replace").split("\n")
     except FileNotFoundError:
@@ -87,9 +71,6 @@ def read_entries(path: Path, limit: int | None = None) -> list[Entry]:
 
 
 def browse_order(entries: Iterable[Entry], cwd: str, *, cwd_first: bool) -> list[str]:
-    """The texts of ``entries`` (oldest first) as Up offers them: newest
-    first, those typed in ``cwd`` ahead of the rest when ``cwd_first``, each
-    text once."""
     newest = list(entries)[::-1]
     if cwd_first:
         newest.sort(key=lambda entry: entry.cwd != cwd)
@@ -117,7 +98,6 @@ def _append_lines(fd: int, data: bytes) -> None:
 
 
 def append_entry(path: Path, entry: Entry) -> None:
-    """Add ``entry`` under the history lock, closing a torn tail first."""
     path.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(path, os.O_RDWR | os.O_APPEND | os.O_CREAT, 0o600)
     try:

@@ -48,8 +48,6 @@ _TOKEN_FIELDS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_wr
 
 @dataclass(frozen=True)
 class CallUsage:
-    """What one model call used and, when its model is priced, cost."""
-
     model: str
     provider: str | None
     input_tokens: int | None = 0
@@ -119,8 +117,6 @@ class Tally:
 
 @dataclass
 class UsageTotals(Tally):
-    """A session's totals, and the same totals split by model."""
-
     by_model: dict[str, Tally] = field(default_factory=dict)
 
     def add(self, call: CallUsage) -> None:
@@ -182,10 +178,6 @@ def _factor(model: str, provider_id: str | None, at: float) -> float:
 
 
 def cache_savings(call: CallUsage, at: float) -> float:
-    """Dollars the cache reads of a priced ``call`` made at epoch ``at``
-    saved: what they would have cost at the input rate less what they cost,
-    at the call's catalog price and opencode-go's factor then. 0 for an
-    unpriced call or one with no cache reads."""
     if call.cost is None or not call.cache_read_tokens:
         return 0.0
     tiers = _tiers(call.model, call.provider)
@@ -215,24 +207,16 @@ def call_usage(usage: Any, *, model: str, provider_id: str | None, at: float | N
     return CallUsage(model=model, provider=provider_id, cost=cost, **tokens)
 
 
-# --- per-session totals ----------------------------------------------------------
-
 _LOCK = threading.RLock()
 _TOTALS: dict[str, UsageTotals] = {}
 
 
 class UnsavedKey(str):
-    """The in-memory key of a `task` worker's unsaved session. A distinct type,
-    so no real file name (`unsaved:x.jsonl` included) can be taken for one."""
+    """Its own type, so a real file named `unsaved:x` is not taken for a worker's bucket."""
 
 
 def session_key(session_file: Path | None, context: object | None = None) -> Path | UnsavedKey | None:
-    """What a meter charges for the session running in ``context``: its file
-    when it is saved; for a session that is not saved, the process-wide
-    unsaved bucket on the main turn (what `/stats` and the status bar read),
-    and a bucket of its own for each `task` worker, so sibling workers do not
-    see each other's calls. A worker's parent is still charged through the
-    worker's `usage_chain`."""
+    """Each task worker's unsaved session gets its own bucket; the main turn shares one."""
     if _persisted(session_file):
         return session_file
     if context is None or not getattr(context, "task_depth", 0):
@@ -255,7 +239,6 @@ def _key(session_file: Path | str | None) -> str:
 
 
 def load(session_file: Path) -> UsageTotals:
-    """The totals of the last `usage` record in `session_file`, or zero."""
     try:
         data = Path(session_file).read_bytes()
     except OSError:
@@ -270,8 +253,6 @@ def load(session_file: Path) -> UsageTotals:
 
 
 def totals(session_file: Path | None) -> UsageTotals:
-    """The live totals of `session_file`, read from it the first time. A
-    session that is not saved keeps its totals in memory only."""
     key = _key(session_file)
     with _LOCK:
         found = _TOTALS.get(key)
@@ -282,18 +263,13 @@ def totals(session_file: Path | None) -> UsageTotals:
 
 
 def forget(session_file: Path | None) -> None:
-    """Drop the live totals of `session_file`; the next read loads the file."""
     with _LOCK:
         _TOTALS.pop(_key(session_file), None)
 
 
 def charge(session_file: Path | None, call: CallUsage, *, ts: float | None = None,
            seconds: float | None = None) -> UsageTotals:
-    """Add `call` to the session's totals and append its `usage` record,
-    stamped ``ts`` (now by default) and, when given, the ``seconds`` the call
-    took from request to the end of its reply.
-    The append happens under the lock, so the records of one file are in the
-    order of their totals and the last one holds the largest."""
+    """Appends under the lock, so the file's last usage record holds its largest totals."""
     with _LOCK:
         live = totals(session_file)
         live.add(call)
@@ -305,17 +281,12 @@ def charge(session_file: Path | None, call: CallUsage, *, ts: float | None = Non
                     record["seconds"] = round(seconds, 3)
                 session_store.append(Path(session_file), record, sync=False)
             except OSError:
-                pass  # accounting must never break the turn
+                pass  # The record is lost; its totals stay in memory and in the next record.
     return live
 
 
-# --- the meter: which sessions a model call is charged to ---------------------------
-
 @dataclass(frozen=True)
 class Meter:
-    """The sessions a call is charged to, the first being the one running,
-    and a callback that sees each call with that session's totals after it."""
-
     sessions: tuple[Path | None, ...]
     on_call: Callable[[CallUsage, UsageTotals], None] | None = None
 
@@ -328,7 +299,6 @@ call_observer: Callable[[CallUsage], None] | None = None
 
 
 def current_meter() -> Meter | None:
-    """The meter the running task charges its calls to, or None."""
     return _METER.get()
 
 

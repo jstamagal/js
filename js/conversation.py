@@ -1,20 +1,5 @@
-"""A conversation for programs that assemble js from its parts.
-
-`Conversation` is the session lifecycle the REPL runs around each turn,
-without the REPL: replay the session file, run the turn, save what it
-added, then the between-turn compaction check. A program gives it a Config,
-a system prompt and a tool registry; everything else is optional. The REPL
-(`repl.Turns`), `-p` (`cli`), swarm agents (`swarm_run`) and subagents
-(`toolkit.subagents`) run their turns through `Conversation.turn`.
-
-    chat = Conversation(cfg, system, registry=tools)
-    await chat.ask("what is in this directory?")
-    await chat.compact("keep the API decisions")
-
-The functions after the class are the turn bookkeeping `-p` and the REPL
-share: the mode- and model-switch notes a user message carries, appending a
-message to the session file, and the REPL's between-turn compaction trigger.
-"""
+"""A session without the REPL: replay, turn, save; `ask` also runs the between-turn compaction
+check."""
 
 from __future__ import annotations
 
@@ -127,25 +112,15 @@ class Conversation:
 
     @property
     def stamp(self) -> dict:
-        """The stamp each assistant message this Conversation saves carries."""
         return memory.config_stamp(self.cfg)
 
     async def ask(self, text: str, **kwargs: Any) -> str:
-        """Run one turn on ``text``, then the between-turn check; returns the
-        model's final answer."""
         await self.turn({"role": "user", "content": text}, **kwargs)
         await self.maybe_compact()
         return self.answer()
 
     async def turn(self, message: dict, *, started: Callable[[], None] | None = None, **kwargs: Any) -> None:
-        """Append ``message`` and run one turn on it.
-
-        ``started`` is called once ``message`` is in the history, before the
-        turn runs. The turn is saved after each batch of tool results, and
-        when it ends, fails or is cancelled. The runtime compacts mid-turn
-        when one turn outgrows the window; between turns, `maybe_compact`
-        decides.
-        """
+        """Saved after each tool batch and at the end, even if the turn fails."""
         self.messages.append(message_times.note_time(message))
         run = runtime.run_turn_async if self.run_turn is None else self.run_turn
         try:
@@ -158,8 +133,7 @@ class Conversation:
             self.save()
 
     def answer(self) -> str:
-        """The last assistant reply with text, all of it when the output cap
-        cut it short on the way (`history_record.turn_answer`), or ""."""
+        """Last assistant reply with text, across messages when the output cap cut it short."""
         for end in range(len(self.messages), 0, -1):
             message = self.messages[end - 1]
             if message.get("role") == "assistant" and history_record.said(message):
@@ -167,9 +141,6 @@ class Conversation:
         return ""
 
     async def maybe_compact(self, *, emit: Callable[..., Any] | None = None) -> bool:
-        """The between-turn check: compact when the history is full enough,
-        as COMPACTION_AUTO says. ``emit`` goes to
-        `compaction.compact_now`."""
         if not compaction_settings.get_bool(self.cfg, "COMPACTION_AUTO"):
             return False
         window = lambda: context_window.resolve_context_window(  # noqa: E731
@@ -183,13 +154,11 @@ class Conversation:
         return outcome.compacted
 
     async def compact(self, focus: str = "") -> str:
-        """Summarize the history before the kept tail now; returns what happened."""
         return await compaction.compact_now(
             self.cfg, self.system, self.messages, focus=focus, forced=True, context=self.context)
 
     def save(self, *, refresh_text: bool = True) -> None:
-        """Append what the session file does not have yet, and go on with the
-        model the turn moved to when its role's failed."""
+        """Adopts the model a failed role moved this turn to, then persists the messages."""
         if self.context.moved_to is not None:
             self.cfg, self.context.moved_to = self.context.moved_to, None
         memory.persist_messages(self.cfg.session_file, self.messages, stamp=self.stamp, refresh_text=refresh_text)
@@ -230,8 +199,6 @@ _MODE_PLACES = {"repl": 'in interactive chat', "-p": 'as a one-shot run'}
 
 
 def _mode_switch_notice(started: str, previous: str, now: str) -> str:
-    """The reminder for a turn in mode ``now`` after a turn in ``previous``, in
-    a session whose first turn ran in ``started``."""
     if started == now:
         course = (f'started {_MODE_PLACES[started]}, moved {_MODE_PLACES[previous]}, and now continues {_MODE_PLACES[now]} again')
     else:
@@ -241,9 +208,7 @@ def _mode_switch_notice(started: str, previous: str, now: str) -> str:
 
 
 def mode_switch_note(cfg: Config, mode: str) -> str | None:
-    """The mode-switch reminder a turn in ``mode`` ("repl" or "-p") gets when
-    the last turn ran in the other mode, naming the mode of the session's
-    first turn; None when it gets none. Records nothing."""
+    """Reminder for a turn in mode when last turn ran in another mode; records nothing."""
     if str(cfg.session_file) == os.devnull:
         return None
     previous = memory.last_turn_mode(cfg.session_file)
@@ -256,8 +221,6 @@ def mode_switch_note(cfg: Config, mode: str) -> str | None:
 
 
 def note_mode_switch(cfg: Config, message: dict, mode: str) -> dict:
-    """Record that this turn runs in ``mode``; ``message`` with the
-    `mode_switch_note` the turn gets."""
     note = mode_switch_note(cfg, mode)
     if str(cfg.session_file) != os.devnull:
         memory.record_turn_mode(cfg.session_file, mode)
@@ -269,9 +232,7 @@ def stamp_label(model: str | None, provider: str | None) -> str:
 
 
 def model_switch_note(cfg: Config) -> str | None:
-    """The model-switch reminder when the session's newest reply came from a
-    model other than the one ``cfg`` runs this turn on; None when it did not.
-    A stamp without a provider compares on the model id."""
+    """A stamp without a provider compares on model id alone."""
     if str(cfg.session_file) == os.devnull:
         return None
     stamp = memory.last_reply_stamp(cfg.session_file)
@@ -287,10 +248,7 @@ def model_switch_note(cfg: Config) -> str | None:
 
 
 def agent_switch_note(cfg: Config, messages: list[dict]) -> str | None:
-    """The reminder that the chat of ``messages`` goes on as another agent
-    than the one its newest reply came from; None when it does not, or when
-    one of them is no agent (`session_catalog.NO_AGENT`). Without it a model
-    keeps to who its earlier replies say it is."""
+    """Without this note a model keeps to whichever agent its earlier replies name."""
     if str(cfg.session_file) == os.devnull:
         reply = history_record.newest_reply(messages)
         previous, now = None if reply is None else history_record.author(messages[reply]), session_catalog.agent_of(cfg)
@@ -303,13 +261,10 @@ def agent_switch_note(cfg: Config, messages: list[dict]) -> str | None:
 
 
 def switch_notes(cfg: Config, messages: list[dict]) -> list[str]:
-    """What a turn on ``cfg`` tells the model of a change since the newest
-    reply in ``messages``, the chat's history."""
     return [note for note in (agent_switch_note(cfg, messages), model_switch_note(cfg)) if note]
 
 
 def noted(message: dict, notes: list[str]) -> dict:
-    """``message`` with each of ``notes`` after its text."""
     for note in notes:
         message = attach.with_note(message, note)
     return message
@@ -328,8 +283,7 @@ def append_turn(cfg: Config, message: dict) -> None:
 
 
 def _say_compacted(result: msgs.Said) -> None:
-    """What a compaction came to. The reason for a skip is not what
-    post_compact prints: no `^` handler keeps it back."""
+    """A skip's reason is printed directly, so a `^post_compact` handler does not hold it back."""
     if compaction.compacted(result):
         output.notice(msgs.COMPACTION_DONE, stderr=False, flush=False, result=result)
     else:

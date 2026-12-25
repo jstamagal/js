@@ -1,19 +1,4 @@
-"""The watcher of a jswarm run (`jswarm -W MODEL`): a model outside the swarm
-that looks in each time the swarm goes quiet and answers with one verdict.
-
-A look is one model call with three tools and no others: `done(evidence)`
-ends the run, `next(prompt)` posts the prompt on the board, `goal(new_goal,
-prompt)` replaces the goal and posts the prompt. The reply ends the look:
-the call is read off it and nothing is sent back to the model. A reply with
-no verdict gets one reminder; a second one without is taken as done.
-
-The watcher is the agent `util/swarm-watcher`, loaded once, before the swarm
-starts. It and its settings come from stock and the home, never from the
-swarm's directory, which the swarm can write. What it is shown is the digest:
-the task, the goal, the run's `slices.md` (one entry per earlier look, which
-stands in for earlier digests), the board, each worker's last message and
-git's view of the directory.
-"""
+"""The `jswarm -W` watcher: a model's verdict each time the swarm goes quiet."""
 
 from __future__ import annotations
 
@@ -39,10 +24,8 @@ from . import (
 )
 from .cli_options import RunOptions, invocation
 
-# The agent `jswarm -W` runs.
 AGENT = "util/swarm-watcher"
 SLICES_FILE = "slices.md"
-# The digest a look is shown, and each part of it, at most this many characters.
 DIGEST_MAX = 12000
 TASK_MAX = 2500
 SLICES_MAX = 4000
@@ -93,7 +76,6 @@ def settings() -> tuple[dict, tuple[routing.Ask, ...]]:
 
 
 def route(model: str, values: dict, asks: tuple[routing.Ask, ...]) -> routing.ModelRoute:
-    """The watcher's route: ``model`` as `-m` takes it, or an endpoint URL as `-u` does."""
     url = "://" in model
     return generate_route.resolve(
         asks=asks, url=model if url else None, explicit_model=None if url else model, default_model=None, values=values,
@@ -101,13 +83,11 @@ def route(model: str, values: dict, asks: tuple[routing.Ask, ...]) -> routing.Mo
 
 
 def agent_roots() -> tuple[Path, ...]:
-    """Where the watcher's agent is looked up: stock, then the home."""
     # Not paths.agent_roots(): the swarm can write its directory's .js/ and .isolate.
     return (paths.stock_agents_dir(), paths.global_agents_dir())
 
 
 def agent(model: routing.ModelRoute, values: dict, work: Path) -> persona.PromptSpec:
-    """The watcher's agent for a swarm in ``work``, loaded for ``model``."""
     # Loaded before the swarm starts: a directive in its prompt runs outside the swarm's jail.
     with invocation(RunOptions(agent=AGENT, no_tools=True)):
         return persona.load_configured_prompt_spec(config.Config(
@@ -116,8 +96,6 @@ def agent(model: routing.ModelRoute, values: dict, work: Path) -> persona.Prompt
 
 
 def cut(text: str, limit: int, *, tail: bool = False) -> str:
-    """``text`` cut to ``limit`` characters with a marker where it was cut;
-    ``tail`` keeps the end rather than the start."""
     text = text.strip()
     if len(text) <= limit:
         return text
@@ -141,7 +119,6 @@ def head(work: Path) -> str:
 
 
 def changes(work: Path, since: str) -> str:
-    """git's view of ``work``: status, the diff's stat, and the commits made since ``since``."""
     if git(work, "rev-parse", "--git-dir").startswith("("):
         return f"{work} is not a git repository."
     log = git(work, "log", "--oneline", f"{since}..HEAD") if since else git(work, "log", "--oneline")
@@ -152,16 +129,13 @@ def changes(work: Path, since: str) -> str:
 
 
 def held(claim: dict | None, now: float) -> str:
-    """How long a taken task's claim has been held: ` (held N min)`."""
     since = (claim or {}).get("since")
     return f" (held {int((now - float(since)) // 60)} min)" if since else ""
 
 
 def digest(*, look: int, task: str, goal: str, slices: str, cells: list, claims: dict, finals: dict[str, str],
            work: Path, since: str) -> str:
-    """What look number ``look`` is shown, at most DIGEST_MAX characters. A
-    cut takes from the parts before the directory's git view, which is
-    always shown whole."""
+    """Cuts the parts before the git view, to DIGEST_MAX characters plus the cut marker."""
     now = time.time()
     board = "\n".join(
         f"#{c.id} {c.status}{' ' + c.holder if c.holder else ''}"
@@ -183,7 +157,6 @@ def digest(*, look: int, task: str, goal: str, slices: str, cells: list, claims:
 
 
 def verdict_of(result: model_client.ModelStreamResult) -> Verdict | None:
-    """The first verdict call in ``result``; None when it has none."""
     for call in result.tool_calls:
         try:
             args = json.loads(call.arguments or "{}")
@@ -242,7 +215,6 @@ def look(model: routing.ModelRoute, values: dict, watcher: persona.PromptSpec, s
 
 
 def looks_so_far(slices: Path) -> int:
-    """How many looks ``slices`` has logged."""
     try:
         return sum(line.startswith("## Look ") for line in slices.read_text(encoding="utf-8").splitlines())
     except OSError:
@@ -250,7 +222,6 @@ def looks_so_far(slices: Path) -> int:
 
 
 def log_slice(slices: Path, number: int, verdict: Verdict) -> None:
-    """Append look ``number`` and its verdict to ``slices``."""
     when = time.strftime("%Y-%m-%d %H:%M:%S")
     body = verdict.text.strip()
     if verdict.kind == "goal":

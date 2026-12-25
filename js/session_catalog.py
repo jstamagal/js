@@ -1,16 +1,4 @@
-"""Start metadata, titles, branches, and process-backed liveness.
-
-Conversation files remain append-only JSONL.  Session metadata is an ignored
-control record in that same stream, one per start: the directory, agent and
-model, how it was started (`repl`, `-p`, `pipe`, `subagent`, `commit`) and the
-command line; a subagent run names its parent session, a branch its parent
-session and the id of the message it split at. `/name` appends a title record;
-`/model` appends a model_switch record with the stamp it switched to and the
-one it left.
-Every record carries an `id` and a `parent` (`js.session_store`). A process
-in a chat holds the chat's directory (`js.oslock`); a chat is live while it is
-held.
-"""
+"""A chat is live while a process holds its directory."""
 
 from __future__ import annotations
 
@@ -85,37 +73,27 @@ def acquire_session(session_file: Path) -> oslock.ChatHold:
 
 
 def holder(session_file: Path) -> int | None:
-    """The pid of another process that holds *session_file*'s chat
-    (`oslock.holders`), or None when no other process does."""
     others = oslock.holders(session_store.chat_of(Path(session_file).resolve(strict=False)))
     return others[0] if others else None
 
 
 @dataclass(frozen=True)
 class ReadOnly:
-    """What a run on a chat another process holds works from: ``held`` is
-    the held chat's session file and ``pid`` the process holding it."""
-
     held: Path
     pid: int
 
 
-# Each read-only copy this process made (`open_read_only`), by its session file.
 _read_only: dict[Path, ReadOnly] = {}
-# The files of a chat that change in place: a read-only copy gets copies.
 _COPIED = (paths.WORKSPACE_FILE, paths.READS_FILE, paths.OWN_FOLDERS_FILE)
-# The directories of files a run writes once: a read-only copy gets clones of
-# them (`_clone_or_copy`), never hard links, so nothing the copy's run does to
-# them reaches the held chat.
+# Clones, not hard links: a hard link shares bytes with the held chat's file.
 _CLONED = (paths.IMAGES_DIR, paths.TOOL_RESULTS_DIR)
 # linux/fs.h FICLONE: the target shares the source's blocks copy-on-write.
 _FICLONE = 0x40049409
 
 
 def _clone_or_copy(source: str, target: str) -> None:
-    """``source`` at ``target`` as a file of its own: a copy-on-write clone
-    where the filesystem makes one (btrfs, XFS), so a big result costs no
-    space until one side changes, else a full copy."""
+    """Copy-on-write clone where the filesystem supports FICLONE (btrfs, XFS with reflink), else a
+    full copy."""
     try:
         with open(source, "rb") as src, open(target, "wb") as dst:
             fcntl.ioctl(dst.fileno(), _FICLONE, src.fileno())
@@ -125,15 +103,7 @@ def _clone_or_copy(source: str, target: str) -> None:
 
 
 def open_read_only(session_file: Path, pid: int) -> Path:
-    """The session file of a copy of the chat of *session_file*, which
-    process *pid* holds, for a run that resumes it without writing to it.
-    The copy is in a directory of its own under the scratch directory, named
-    like the chat, and holds what a resume reads: the session file, copied
-    under the journal's shared lock; the workspace record and the read
-    ledger, copied; the images and spilled results, cloned (`_clone_or_copy`); and any other file inside the chat that a
-    record names (`_IN_CHAT`), copied. Every file is the copy's own: nothing
-    the run does in it changes the held chat. Logs, kernels and subagent chats
-    are left out."""
+    """Copies or clones, not links: the run's writes stay out of the held chat."""
     held = Path(session_file).resolve(strict=False)
     chat = session_store.chat_of(held)
     scratch = Path(tempfile.mkdtemp(prefix="read-only-", dir=paths.tmp_dir())) / chat.name
@@ -157,23 +127,16 @@ def open_read_only(session_file: Path, pid: int) -> Path:
 
 
 def close_read_only(copy: Path) -> None:
-    """Remove the read-only copy whose session file is *copy*
-    (`open_read_only`), with the scratch directory it is in."""
     _read_only.pop(Path(copy), None)
     shutil.rmtree(Path(copy).parent.parent, ignore_errors=True)
 
 
 def read_only(session_file: Path) -> ReadOnly | None:
-    """What *session_file* is a read-only copy of (`open_read_only`), or None
-    when it is a chat of its own."""
     return _read_only.get(Path(session_file))
 
 
 def session_in_flight(session_file: Path) -> bool | None:
-    """Whether a process holds *session_file*'s chat (`oslock.locked`): True
-    when one does, False when none does, None when the chat's directory
-    cannot be opened. Each caller chooses what None means: a listing shows
-    the session as not live; anything destructive must treat it as live."""
+    """None when the chat's directory cannot be opened or locked; rotation treats that as in use."""
     return oslock.locked(session_store.chat_of(Path(os.path.realpath(session_file))))
 
 
@@ -246,10 +209,7 @@ def append_title(session_file: Path, title: str, *, auto: bool = False) -> None:
 
 
 def record_model_switch(session_file: Path, *, stamp: dict[str, Any], previous: dict[str, Any]) -> None:
-    """Record a `/model` switch: `stamp` is what the session runs on now and
-    `previous` what it ran on before, each shaped as an assistant message's
-    stamp (model, provider, reasoning). Nothing is written when they are the
-    same or the chat keeps no file."""
+    """Each stamp has the shape of an assistant message's stamp."""
     if stamp == previous or session_file == Path(os.devnull):
         return
     session_store.append(session_file, {"kind": _MODEL_SWITCH_KIND, "ts": time.time(),
@@ -258,18 +218,15 @@ def record_model_switch(session_file: Path, *, stamp: dict[str, Any], previous: 
 
 
 def session_title(session_file: Path) -> str | None:
-    """The newest `/name` title of a session, or None."""
     return session_text.current(session_file).title
 
 
 def first_metadata(session_file: Path) -> dict[str, Any] | None:
-    """The metadata of the session's first start, or None."""
     return session_text.current(session_file).first_start
 
 
 def last_agent(session_file: Path) -> str | None:
-    """The agent the session is with: the one of its last start, or the one
-    it went on as since (`memory.agent_marks`). None when none is recorded."""
+    """Also counts a handover since the last start (memory.agent_marks)."""
     return session_text.current(session_file).last_agent
 
 
@@ -278,23 +235,17 @@ NO_AGENT = "none"
 
 
 def agent_of(cfg: Config) -> str:
-    """The agent a run on ``cfg`` is recorded with."""
     options = current()
     return NO_AGENT if options.chat and options.agent is None else cfg.agent_id
 
 
 def agent_left(session_file: Path, agent: str) -> str | None:
-    """The agent the session is with, when that is not ``agent``, whose run
-    goes on with it."""
     last = last_agent(session_file)
     return last if last != agent else None
 
 
 def last_stamp(session_file: Path) -> dict[str, Any] | None:
-    """The newest model record of a session: an assistant message's stamp, the
-    stamp of a `/model` switch or of a change of agent, or a start's model,
-    whichever was written last.
-    None when none exists."""
+    """Assistant stamps, /model switches, agent changes and starts all count; the newest wins."""
     return session_text.current(session_file).last_stamp
 
 
@@ -303,8 +254,6 @@ _IN_CHAT = re.escape(paths.CHAT_TOKEN) + r"/([^\s\"'\\\]]+)"
 
 
 def _named_files(text: str, chat: Path, into: Path) -> Iterator[tuple[Path, Path]]:
-    """Each file inside ``chat`` that the records in ``text`` name and the chat
-    ``into`` has not, and its place there, whose directory is made."""
     for relative in re.findall(_IN_CHAT, text):
         source, target = chat / relative, into / relative
         if ".." not in Path(relative).parts and source.is_file() and not target.exists():
@@ -313,9 +262,7 @@ def _named_files(text: str, chat: Path, into: Path) -> Iterator[tuple[Path, Path
 
 
 def _carry_files(parent_chat: Path, branch_chat: Path, lines: list[str], parts: list[dict]) -> None:
-    """Give a branch its own link of every image (``parts``) and every file
-    inside the parent chat (a spilled tool result) that the copied ``lines``
-    name, before the lines are written: the branch holds what its records name."""
+    """Links first, so no branch record names a file that is missing."""
     if parts:
         media.link_into(branch_chat, parts, sources=[parent_chat])
     for line in lines:
@@ -379,8 +326,6 @@ session_leases = threading.local()
 
 
 def session_scope(func):
-    """Release every saved session activated during one CLI entry point."""
-
     @functools.wraps(func)
     def wrapped(*args, **kwargs):
         leases = vars(session_leases).setdefault("items", [])
@@ -405,9 +350,6 @@ def activate_saved_session(
     caller_key: str | None = None,
     handover: Sequence[dict[str, Any]] = (),
 ) -> None:
-    """Hold the chat of ``cfg``'s settled run until the process ends, and
-    record its start, with the ``handover`` to its agent when the chat was
-    another's (`record_session_start`)."""
     if str(cfg.session_file) == os.devnull:
         return
     effective_key = caller_key if caller_key is not None else getattr(session_leases, "caller_key", None)
@@ -430,7 +372,6 @@ def activate_saved_session(
 
 
 def announce_generated_session(cfg: Config) -> None:
-    """The stderr line that names a chat js named itself, for a program that ran it."""
     payload = {
         "js_session": {
             "agent": cfg.agent_id,

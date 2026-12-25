@@ -1,15 +1,4 @@
-"""The conversation a turn sends the model, and the context budget it is held to.
-
-`TurnConvo` is the turn's SDK message list, built from the history, and the
-trace cursor over it: the request trace dumps the system prompt and tool
-schemas once, then only the messages not yet sent.
-
-`TurnBudget` brings the next request under the context window: before a
-model call (`fit`), and after the provider refused a request as too long or
-showed that it cut the input (`recover_overflow`). Every rewrite of the
-history rebuilds the convo, drops the provider usage anchor and marks the
-prompt cache as broken.
-"""
+"""A rewrite clears the cache baseline, so the next cache drop is not reported."""
 
 from __future__ import annotations
 
@@ -41,8 +30,7 @@ from . import (
 
 
 def last_user_message_index(messages: list[dict]) -> int | None:
-    """Index of the message that opened the current turn. A steered message or
-    a resume nudge joined a turn already running, so it does not open one."""
+    """A steered message or resume nudge joins a running turn, so it opens none."""
     return next((idx for idx in reversed(range(len(messages))) if history_record.opens_turn(messages[idx])), None)
 
 
@@ -86,8 +74,6 @@ class TurnConvo:
         self._before = before
 
     def rebuild(self) -> None:
-        """Have ``ai`` built again from the history, and trace the next
-        request from its first message with the tool schemas."""
         self._ai: history_record.SentMessages | None = None
         self._before: cache_keepalive.CachedRequest | None = None
         self.sent = 0
@@ -118,8 +104,7 @@ class TurnConvo:
                 and (first.text if first.role == "system" else "") == self.system)
 
     async def build(self) -> None:
-        """Build ``ai``, that of a long chat beside the loop: 500 messages
-        take 2 ms on a desktop, 6,000 take 100."""
+        """Converting a long history stalls the loop; a thread shortens the stall (GIL)."""
         if self._ai is None and len(self.messages) > 500:
             await asyncio.to_thread(getattr, self, "ai")
 
@@ -129,10 +114,7 @@ class TurnConvo:
         self.rebuild()
 
     def append(self, *records: dict) -> None:
-        """Append ``records`` to the history, and the messages
-        `history_record.history_to_ai_messages` builds from them to ``ai``.
-        A batch of tool records goes in one call, so their media follow all of
-        the batch's tool messages."""
+        """A tool batch goes in one call so its media follow all its tool messages."""
         if self._ai is not None:
             self._ai.extend(self.render(list(records)))
         self.messages.extend(records)
@@ -145,15 +127,12 @@ class TurnConvo:
         return functools.partial(self._render, "", vision=self.vision)
 
     def traced(self) -> None:
-        """The request trace has now shown every message and the schemas."""
         self.sent = len(self.ai)
         self.schemas = False
 
 
 @dataclass
 class _Check:
-    """One budget check: the request it measured, and what it did about it."""
-
     phase: str
     force: bool
     trigger: dict
@@ -182,7 +161,6 @@ class TurnBudget:
         self._resolve_window = resolve_window
 
     def _warn(self, message: msgs.Message, **fields: Any) -> None:
-        """``message`` as a stderr notice to the telemetry's output sink."""
         output.sink_of(self._telemetry).emit(output.event(
             "notice", message=message, fields=fields, stderr=True, flush=True))
 
@@ -191,9 +169,7 @@ class TurnBudget:
         return context_window.configured_context_window(self._cfg, self._resolve_window)
 
     def provider_window(self) -> int | None:
-        """The window the provider holds its input to, or None. A CONTEXT_SIZE
-        above the catalog's says the real window is larger than the catalog
-        knows."""
+        """With CONTEXT_SIZE set this returns it, also when it is below the real window."""
         return max(
             self._resolve_window() or 0,
             compaction_settings.get_int(self._cfg, "CONTEXT_SIZE") or 0,
@@ -201,13 +177,7 @@ class TurnBudget:
 
     async def fit(self, *, phase: str, specs: list[dict], force: bool = False,
                   overflow_round: int = 0) -> bool:
-        """Bring the next request under budget. Escalates in three steps, each
-        costlier than the last and each stopping as soon as the budget is met:
-        clear old tool-result bodies, summarize the history before the current
-        user message, then summarize the current turn itself keeping only its
-        tail. ``force`` is a provider rejection: compact whatever the budget
-        believes, keeping half as much tail for each ``overflow_round``.
-        Returns True when the history changed."""
+        """force means a provider rejection: each overflow_round halves the tail kept."""
         with self._tokens.counting():
             return await self._fit(phase, specs, force, overflow_round)
 
@@ -255,8 +225,6 @@ class TurnBudget:
                                   cache_age_s=time.time() - context.last_request_at)
         elif self._clear(check):
             return True
-        # 2. Summarize everything before the current user message, which stays
-        #    verbatim along with the turn's work so far.
         preserve_from = last_user_message_index(messages)
         if (preserve_from is not None and preserve_from > 0
                 and microcompact.prefix_worth_summarizing(messages, preserve_from)

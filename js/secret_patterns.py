@@ -34,7 +34,6 @@ class SecretPatterns(NamedTuple):
         return self.prefix(token) is not None or self.high_entropy(token)
 
     def prefix(self, token: str) -> str | None:
-        """The longest prefix rule matching ``token``, or None."""
         return max((prefix for prefix, low, high, allowed in self.prefixes
                     if token.startswith(prefix) and low <= len(token) - len(prefix) <= high
                     and allowed.issuperset(token[len(prefix):])), key=len, default=None)

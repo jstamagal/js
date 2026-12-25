@@ -34,9 +34,6 @@ _PART = re.compile("([\U00100000-\U0010eeed])")
 
 
 class Part(str):
-    """One part of the input line that is not typed text: its label as text,
-    the `char` that stands for it in the line, and what it holds."""
-
     char: str
     content: str | bytes
 
@@ -60,7 +57,6 @@ def _keep(kind: type[Part], label: Callable[[int], str], content: str | bytes) -
 
 
 def keep(text: str, line_limit: int) -> str:
-    """Keep the paste ``text``; the character that stands for it."""
     lines = text.count("\n") + 1
 
     def label(n: int) -> str:
@@ -71,7 +67,6 @@ def keep(text: str, line_limit: int) -> str:
 
 
 def keep_image(data: bytes) -> str:
-    """Keep the image ``data``; the character that stands for it."""
     return _keep(Image, lambda n: msgs.IMAGE_PLACEHOLDER.format(n=n), data)
 
 
@@ -88,7 +83,6 @@ def image_labels(text: str) -> list[str]:
 
 
 def parts(line: str) -> list[str]:
-    """``line`` cut into its runs of text and its `Part`s, in order."""
     return [_kept[at] if _PART.match(piece) and (at := ord(piece[0]) - _FIRST) < len(_kept) else piece
             for piece in _PART.split(line) if piece]
 
@@ -110,7 +104,6 @@ def collapse(text: str) -> str:
 
 
 def shown(line: str) -> str:
-    """``line`` with each part's label in its place."""
     return "".join(parts(line))
 
 

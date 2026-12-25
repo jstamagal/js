@@ -1,25 +1,4 @@
-"""Naming a chat by itself: the tiny role writes a title after the first
-exchange, the way `/name` would.
-
-The prompts are T3 Code's thread-title prompts (pingdotgg/t3code,
-packages/provider-core/src/server/textGenerationPrompts.ts and
-threadTitleContext.ts), with "T3 Code thread" read as "chat", the rules
-about linked PRs and tools left out, since the title model here has no tools,
-and titles as long as the top bar has room for, where theirs fit a sidebar.
-The model answers JSON, `{"title": ..., "needsRefinement": ...}`; a title
-that could only guess (an unexplained "fix this") asks for one more try,
-which is made from the whole chat after the next turn.
-
-With AUTO_TITLE_CHECK, every so many messages of the user's the model is shown
-the title and the last exchanges (`check_prompt`), and says whether a new
-subject has taken over: "new" renames the chat, and "unsure" is put to the
-next check, which can settle it. A title the user gave is never looked at.
-
-The REPL calls `after_turn` once a turn is saved (AUTO_TITLE on); `/name
-auto` calls `title_now`. Either writes the title with
-`session_catalog.append_title`, so /name, the session picker and the top bar
-all show it.
-"""
+"""Prompts adapted from T3 Code's thread-title prompts, with no tools or PR rules."""
 
 from __future__ import annotations
 
@@ -81,7 +60,6 @@ def _avoid_rule(project: str | None, others: str) -> str:
 
 
 def initial_prompt(project: str | None) -> str:
-    """T3 Code's prompt for a thread's first title."""
     return f"""Generate a title that will help the user recognize this chat weeks later.
 Return JSON with keys title and needsRefinement.
 Set needsRefinement to true only if the subject is still unknown, such as an unresolved link, "fix this", or an unexplained attachment. Otherwise set it to false.
@@ -108,7 +86,6 @@ Editorial rules:
 
 
 def regenerate_prompt(previous: str | None, project: str | None) -> str:
-    """T3 Code's prompt for titling a thread again from its contents."""
     before = (f"The previous title was {json.dumps(previous)}."
               if previous else "The chat has no title yet; the previous title below means none.")
     return f"""Regenerate the title for an existing chat so the user can recognize it weeks later.
@@ -173,8 +150,6 @@ Latest exchanges:
 
 
 def limit(text: str, budget: int) -> str:
-    """``text`` in at most ``budget`` characters: its head and tail with a
-    truncation mark between (T3 Code's limitTitleMessage)."""
     if len(text) <= budget:
         return text
     if budget <= len(TRUNCATED):
@@ -184,7 +159,6 @@ def limit(text: str, budget: int) -> str:
 
 
 def _content_text(content: Any) -> tuple[str, list[str]]:
-    """A message's text and the names of what it attached."""
     if isinstance(content, str):
         return content, []
     texts: list[str] = []
@@ -262,7 +236,6 @@ def format_context(sections: list[tuple[str, str]]) -> str:
 
 def build_prompt(messages: list[dict], previous: str | None, project: str | None,
                  *, regenerate: bool = False) -> str | None:
-    """The whole request for a title; None when the chat has no user text."""
     sections = thread_sections(messages)
     users = [text for role, text in sections if role == "USER"]
     if not users:
@@ -276,7 +249,6 @@ _FENCE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE)
 
 
 def _json_answer(text: str) -> dict:
-    """The JSON object in the model's answer; {} without one that has a title."""
     found = re.search(r"\{.*\}", text, re.DOTALL)
     try:
         data = json.loads(found.group(0)) if found else None
@@ -294,9 +266,7 @@ def parse_check(raw: str) -> tuple[str, str | None]:
 
 
 def parse_answer(raw: str) -> tuple[str | None, bool]:
-    """The title and needsRefinement from the model's answer (T3 Code's
-    sanitizeThreadTitle). A title of "title" (the schema's key echoed back)
-    or nothing at all is None."""
+    """A title that is empty, or the schema key title echoed back, is None."""
     text = _FENCE.sub("", (raw or "").strip())
     data = _json_answer(text)
     title, refine = data.get("title", text), bool(data.get("needsRefinement"))
@@ -343,8 +313,6 @@ def _setting(cfg: Any, name: str) -> Any:
 
 
 def _waiting(cfg: Any) -> Path | None:
-    """The saved chat of ``cfg`` when js may title it by itself now: AUTO_TITLE
-    on, no title being written, and not TRIES_MAX failures behind it."""
     session_file = _saved(cfg)
     if (session_file is None or session_file in _BUSY or not _setting(cfg, "AUTO_TITLE")
             or _TRIES.get(session_file, 0) >= TRIES_MAX):
@@ -353,8 +321,6 @@ def _waiting(cfg: Any) -> Path | None:
 
 
 def due(cfg: Any) -> bool:
-    """Whether the chat wants a title now: AUTO_TITLE on, a saved chat, and
-    no title yet or a first title that asked for refinement."""
     if (session_file := _waiting(cfg)) is None:
         return False
     chat = session_text.current(session_file)
@@ -362,8 +328,6 @@ def due(cfg: Any) -> bool:
 
 
 def check_due(cfg: Any) -> bool:
-    """Whether the title js gave the chat is to be looked at now: the user has
-    written AUTO_TITLE_CHECK messages since it was written or last kept."""
     session_file, every = _waiting(cfg), _setting(cfg, "AUTO_TITLE_CHECK")
     if session_file is None or not every:
         return False
@@ -420,7 +384,6 @@ async def _check(cfg: Any) -> None:
 
 
 def failure(session_file: Path) -> str | None:
-    """Why the last try to title the chat after a turn failed, in a few words."""
     return _FAILED.get(session_file)
 
 

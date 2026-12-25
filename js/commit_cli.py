@@ -30,25 +30,19 @@ SNAPSHOTS_KEPT = 10
 
 
 def _snapshot_worktree(repo_dir: Path) -> str | None:
-    """Commit all uncommitted work, untracked files included, to a ref of its
-    own before the agent touches the tree, through a copy of the index: the
-    branch, the index and the files stay as they are.
-
-    The commit agent can revert files while splitting commits; a snapshot means
-    any failure path is recoverable: `git restore -s REF -- FILE`. Returns the
-    ref, or None on a clean tree.
-    """
+    """Snapshots work tree files, not ignored or staged-only content; restore with `git restore -s
+    REF -- FILE`."""
     def git(*args: str, **options) -> str:
         return commit_helper.git(*args, repo=repo_dir, write=True, **options).stdout.strip()
 
     index = repo_dir / git("rev-parse", "--git-path", "index")
-    # Beside the index: the one place git can write in its jail.
+    # Beside the index, in the git directory that the jail lets git write.
     with tempfile.TemporaryDirectory(dir=index.parent, prefix="js-snapshot-") as scratch:
         env = {"GIT_INDEX_FILE": str(Path(scratch, "index"))}
         if index.exists():
             # With its mtime, which git tells a file changed since by.
             shutil.copy2(index, env["GIT_INDEX_FILE"])
-        # A file git cannot read must not cost the others their snapshot.
+        # A file git cannot read is skipped, unreported; the rest still get their snapshot.
         git("add", "--all", "--ignore-errors", check=False, env=env)
         tree = git("write-tree", env=env)
     # A repository with no commits has no HEAD.
