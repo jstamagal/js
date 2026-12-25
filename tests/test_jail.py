@@ -119,6 +119,26 @@ def test_ls_home_shows_no_operator_files(jailed):
     assert "notes.txt" not in result
 
 
+@needs_bwrap
+def test_a_write_that_would_be_gone_with_the_command_fails(jailed, operator_home):
+    beside = operator_home / "work" / "project"
+    beside.mkdir(parents=True)
+    (operator_home / ".ssh").mkdir()
+    jailed.jail_bind = (f"{beside}:rw", f"{operator_home}/.gitconfig")
+    for lost in ("~/a.txt", "~/work/a.txt", "~/.js/settings.json", "/home/a.txt"):
+        code, _ = run_shell(f"echo hi > {lost}", jailed)
+        assert code != 0, lost
+    assert run_shell("mkdir -p ~/Projects/new", jailed)[0] != 0
+    assert run_shell("mkdir -p ~/.npm/_cacache ~/.local/share/x && echo hi > ~/.cache/a && echo hi > ~/work/project/a", jailed)[0] == 0
+    assert (beside / "a").read_text() == "hi\n"
+
+    jail.enter(operator_home)
+    context = ToolContext(cwd=operator_home)
+    assert run_shell("echo hi > ~/.ssh/config", context)[0] != 0
+    assert run_shell("echo hi > ~/a.txt && mkdir ~/Projects", context)[0] == 0
+    assert (operator_home / "a.txt").exists() and not (operator_home / ".npm").exists()
+
+
 def test_parent_after_a_symlink_resolves_inside_its_target(tmp_path, monkeypatch):
     root = tmp_path / "project"
     (root / "real" / "nested").mkdir(parents=True)

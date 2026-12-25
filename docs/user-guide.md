@@ -1229,7 +1229,10 @@ see `<dir>`, and it puts the tools in a jail:
   `JAIL_ROOT auto` takes the model's `MODEL_POLICY` `jail_root`, else `full`;
   a subagent follows the model it runs. In both
   views `/home`, your home, `/run/user`, network filesystems (NFS and the
-  like), and any other mount that shows your home are empty. The `PATH` directories under them or
+  like), and any other mount that shows your home are empty. A write there would be
+  gone with its command, so it fails with `Permission denied`; only the
+  directories programs keep caches and state in (`~/.cache`, `~/.config`,
+  `~/.local`, `~/.npm`, `~/.cargo` and the like) take one. The `PATH` directories under them or
   under the host `/tmp` are bound back read-only, so the toolchains on `PATH`
   run, and so is the interpreter the kernel starts. `/tmp` and `~/.js/tmp`
   are directories private to this js process, shared by its commands and

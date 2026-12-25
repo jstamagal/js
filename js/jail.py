@@ -7,7 +7,9 @@ Under `-C`:
   root view, only the `JAIL_SYSTEM_DIRS` entries of / in
   the `system` view (`JAIL_ROOT`, by default the model's `MODEL_POLICY`
   jail_root, `root_view`). `/home` and the operator's home
-  are empty tmpfs mounts, and so is `/run/user`. A network filesystem
+  are empty tmpfs mounts, and so is `/run/user`; a file made in a home
+  outside `_PROGRAM_DIRS` is refused, for it would be gone with the command
+  (`_refuse_lost`). A network filesystem
   mount shows as an empty directory: its parent gets the tmpfs and the
   parent's other entries are bound back, so nothing is mounted on the
   network mount itself (a dead server would stall that). The jail's `/tmp` and `~/.js/tmp` are directories private
@@ -482,6 +484,50 @@ def _read_only_covers(rows: list[_Row], covers: list[str]) -> list[_Row]:
     return [("--remount-ro", cover) for cover in dict.fromkeys(covers) if shows(cover) == ("--tmpfs", cover)]
 
 
+# Where programs keep caches and state of their own in a home. A command finds these
+# empty and writable, and what it writes there is gone with it; nothing else in
+# the jail's home takes a write (`_refuse_lost`).
+_PROGRAM_DIRS = (
+    ".android", ".bun", ".bundle", ".cabal", ".cache", ".cargo", ".claude", ".codex", ".conda", ".config", ".cpan",
+    ".deno", ".docker", ".dotnet", ".gem", ".ghcup", ".gradle", ".hex", ".ipython", ".ivy2", ".java", ".julia", ".local",
+    ".m2", ".mix", ".mozilla", ".npm", ".nuget", ".opam", ".pki", ".pub-cache", ".sbt", ".stack", ".swiftpm", ".yarn", "go",
+)
+
+
+@functools.cache
+def _program_dirs(home: str) -> tuple[list[_Row], tuple[str, ...]]:
+    """The rows that make `_PROGRAM_DIRS` in ``home``, and the trees of the jail
+    whose files need not outlive a command."""
+    made = [f"{home}/{name}" for name in _PROGRAM_DIRS]
+    return [("--dir", path) for path in made], _trees([*made, "/run/user"])
+
+
+def _refuse_lost(rows: list[_Row], home: str) -> list[_Row]:
+    """``rows`` with each tmpfs, and each directory bwrap would make in one on
+    the way to a mount, closed to new files, but for the `_PROGRAM_DIRS` of
+    ``home``. A write there would say it went well and be gone with the command."""
+    mounted, (programs, writable) = {row[-1] for row in rows}, _program_dirs(home)
+    out: list[_Row] = []
+    for index, row in enumerate(rows):
+        out.append(row)
+        top = row[-1]
+        if row[0] != "--tmpfs" or _in(top, writable):
+            continue
+        out.append(("--chmod", "0555", top))
+        made: dict[str, None] = {}
+        for later in rows[index + 1:]:
+            way, at = [], later[-1]
+            if at.startswith(f"{top}/"):
+                while (at := at.rpartition("/")[0]) not in mounted and at not in made:
+                    way.append(at)
+                if at == top or at in made:
+                    made.update(dict.fromkeys(reversed(way)))
+        out += [("--perms", "0555", "--dir", at) for at in made if not _in(at, writable)]
+        if _under(home, top):
+            out += programs
+    return out
+
+
 def _rebuild(parent: str, at: str, network: set[str], hidden: Collection[str] = (), kept: tuple[str, ...] = (),
              blank: Callable[[str], _Row] | None = None, whole: Callable[[str, str], None] | None = None) -> list[_Row]:
     """Show ``parent``'s entries again at jail path ``at``, under a tmpfs: a
@@ -677,9 +723,9 @@ class _Layout:
     def on_path(self, path: str) -> list[str]:
         """The entries of the PATH ``path`` the jail may show: not the
         operator's home or one above it, whose files it is there to hide."""
+        above = {str(at) for home in self.homes for at in (home, *Path(home).parents)}
         return [entry for entry in dict.fromkeys(path.split(os.pathsep))
-                if os.path.isabs(entry) and not self.led_out(entry)
-                and not any(_under(home, self.reach(entry)[-1]) for home in self.homes)]
+                if entry.startswith("/") and self.reach(entry)[-1] not in above and not self.led_out(entry)]
 
     @cached_property
     def _hide_entries(self) -> list[str]:
@@ -963,7 +1009,7 @@ class Jail:
         rows += _mask_network_mounts(network, masked)
         # A home on a network mount still gets its writable tmpfs: the mask
         # above already covers the mount, so the tmpfs lands on the cover.
-        # The homes get theirs in every view: programs write their dotfiles there.
+        # The homes get theirs in every view.
         homes = {"/home", *layout.homes, "/run/user"}
         gone = _trees(unshown)
         rows += [("--tmpfs", root) for root in hidden if (root in homes or not _in(root, gone))
@@ -998,7 +1044,7 @@ class Jail:
         plan, placeholders = self._mount_plan(layout, binds, own, replaced, unshown)
         # The selected profile's private tmp and the private directory go on
         # top of DIR, the binds and the blanks.
-        rows += [*plan, *private]
+        rows = _refuse_lost([*rows, *plan, *private], layout.homes[0])
         rows += _read_only_covers(rows, [*_network_parents(network, masked), *placeholders])
         if read_only:
             # Mounted writable first: bwrap makes the mount points inside them.

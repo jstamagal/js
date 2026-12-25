@@ -88,7 +88,7 @@ presets, and the files a jsrc there loads):
 | `/` | `full`: read-only bind of the host (per entry when a network mount sits in `/`); `system`: only the `JAIL_SYSTEM_DIRS` entries, read-only |
 | DIR | read-write, at its real path |
 | `/tmp` | a **private** tmp for this js process, shared by its commands, deleted at exit |
-| `/home`, `/run/user`, the operator's home, every NFS/CIFS/sshfs mount | empty tmpfs (`JAIL_BASE_HIDDEN_DIRS`, `JAIL_HIDE_OPERATOR_HOME`, `JAIL_HIDE_NETWORK_FILESYSTEMS`) |
+| `/home`, `/run/user`, the operator's home, every NFS/CIFS/sshfs mount | empty (`JAIL_BASE_HIDDEN_DIRS`, `JAIL_HIDE_OPERATOR_HOME`, `JAIL_HIDE_NETWORK_FILESYSTEMS`). A write there says `Permission denied`: it would be gone with the command. Only where programs keep caches and state (`~/.cache`, `~/.config`, `~/.local`, `~/.npm`, `~/.cargo`, … `_PROGRAM_DIRS` in `js/jail.py`) and in `/run/user` can a command write, and that is gone with it |
 | PATH dirs under a hidden tree, `~/.rustup`, the kernel interpreter | bound back read-only |
 | `JAIL_BIND` entries, `/jail add` binds | as given (`:ro` default, `:rw`); a read-only `~/.cache/uv` takes writes that are gone with the command |
 | `JAIL_HIDE` entries | blanked even inside DIR or a bind; the writable directories above one cannot be renamed |
