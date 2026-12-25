@@ -12,7 +12,7 @@ import pytest
 from repl_driver import stub_screen, turn_stub
 from turn_driver import reply
 
-from js import cli, entry, paths, promptexpand, runtime
+from js import cli, entry, paths, runtime
 
 # The settings `-u openai+http://model@local.test/v1` gives a run.
 ROUTE = ["--extra", "MODEL=model", "--extra", "PROVIDER=openai-completions",
@@ -219,21 +219,21 @@ def test_the_trace_says_what_each_directive_did(work, monkeypatch, capsys):
         "!{sh echo %%NOT_ONE%%}",
         "!{nosuch thing}",
     ]))
-    assert found["!{sh echo out}"]["status"] == promptexpand.OK
+    assert found["!{sh echo out}"]["status"] == "ok"
     assert found["!{sh echo out}"]["output"] == "out"
     missing = found["!{file /nonexistent/expand-probe}"]
-    assert missing["status"] == promptexpand.MISSING and "/nonexistent/expand-probe" in missing["reason"]
+    assert missing["status"] == "missing" and "/nonexistent/expand-probe" in missing["reason"]
     failed = found["!{sh echo bad >&2; exit 3}"]
     assert (failed["status"], failed["exit_code"], failed["stderr"], failed["output"]) == (
-        promptexpand.FAILED, 3, "bad", "")
+        "failed", 3, "bad", "")
     exited = found["!{sh echo partial; exit 4}"]
-    assert (exited["status"], exited["exit_code"], exited["output"]) == (promptexpand.EXITED, 4, "partial")
-    assert found["%%NO_SUCH_BUILTIN%%"]["status"] == promptexpand.UNKNOWN
+    assert (exited["status"], exited["exit_code"], exited["output"]) == ("exited", 4, "partial")
+    assert found["%%NO_SUCH_BUILTIN%%"]["status"] == "unknown"
     assert found["%%NO_SUCH_BUILTIN%%"]["output"] == "%%NO_SUCH_BUILTIN%%"
-    assert found["{{EXPAND_UNSET}}"]["status"] == promptexpand.UNSET
-    assert found["`!{sh echo kept}`"]["status"] == promptexpand.LITERAL
+    assert found["{{EXPAND_UNSET}}"]["status"] == "unset"
+    assert found["`!{sh echo kept}`"]["status"] == "literal"
     assert found["!{sh echo %%NOT_ONE%%}"]["unknown"] == ["%%NOT_ONE%%"]
-    assert found["!{nosuch thing}"]["status"] == promptexpand.FAILED
+    assert found["!{nosuch thing}"]["status"] == "failed"
     assert [found[source]["line"] for source in ("!{sh echo out}", "%%NO_SUCH_BUILTIN%%")] == [1, 5]
     assert all(d["seconds"] >= 0 for d in found.values())
 
@@ -241,9 +241,9 @@ def test_the_trace_says_what_each_directive_did(work, monkeypatch, capsys):
 @pytest.mark.parametrize("off", [["--im-a-pussy"], ["--extra", "INLINE_CODE=off"]])
 def test_code_directives_follow_inline_code(work, capsys, off):
     found = _directives(capsys, work, "a=!{sh echo ran} b=!{env HOME}", *off)
-    assert found["!{sh echo ran}"]["status"] == promptexpand.OFF
+    assert found["!{sh echo ran}"]["status"] == "off"
     assert found["!{sh echo ran}"]["output"] == ""
-    assert found["!{env HOME}"]["status"] == promptexpand.OK
+    assert found["!{env HOME}"]["status"] == "ok"
 
 
 def test_a_plain_expansion_warns_as_a_run_does(work, capsys):

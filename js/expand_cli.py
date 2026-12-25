@@ -301,7 +301,7 @@ def _detail(d: promptexpand.Directive) -> str:
                   else msgs.EXPAND_DETAIL_EXIT_SILENT.text(code=d.exit_code))
         if d.output:
             detail += msgs.EXPAND_DETAIL_BYTES.text(bytes=len(d.output.encode("utf-8")))
-    elif d.status == promptexpand.OK:
+    elif d.status == "ok":
         detail = msgs.EXPAND_DETAIL_BYTES.text(bytes=len(d.output.encode("utf-8")))
     elif d.reason:
         detail = msgs.EXPAND_DETAIL_REASON.text(reason=d.reason)

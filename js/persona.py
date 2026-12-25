@@ -607,8 +607,8 @@ def _confinement(text: str, parts, cfg, environ: Values) -> Confinement | None:
     env = paranoid.tool_environment(cfg, tuple(getattr(cfg, "shell_env_allow", ()) or ()))
     env.update(environ)
 
-    def wrap(argv: list[str], cwd: str | None) -> list[str]:
-        return jail.wrap(argv, cfg, cwd=cwd or os.getcwd(), env=env)
+    def wrap(argv: list[str]) -> list[str]:
+        return jail.wrap(argv, cfg, cwd=os.getcwd(), env=env)
 
     def readable(path: Path) -> Path:
         return active.confine(path if path.is_absolute() else Path.cwd() / path, setting=bind, hide=hide)
