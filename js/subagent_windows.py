@@ -122,6 +122,8 @@ class SubagentWindow(_Launched):
         super().__init__("", parent)
         # Lines typed while a turn runs, delivered at its next tool boundary: each as typed and as sent.
         self.inbox: list[tuple[str, str]] = []
+        # Those that waited when the owner stopped it: they go with the next line.
+        self.held: list[tuple[str, str]] = []
         # The line a run was started for that has not got to it yet, as typed.
         self.starting = ""
         # Lines that will not run, for the input line once this window is the current one.
@@ -426,6 +428,8 @@ class SubagentWindow(_Launched):
     def _start(self, typed: str, sent: str) -> None:
         """Run a line here: the chat goes on, or this window's agent gets its
         first task. The subagents it launches open windows of their own."""
+        typed, sent = ("\n".join(lines) for lines in zip(*self.held, (typed, sent)))
+        self.held.clear()
         self.starting = typed
         with self.writing():
             try:
@@ -437,21 +441,25 @@ class SubagentWindow(_Launched):
                 self._owner.settle(self)
 
     def cancel(self) -> bool:
-        """Cancel what runs in the window and give its queued lines back;
-        False when nothing ran and nothing was queued."""
-        busy = self.busy()
-        if busy and self.worker is not None and self.task is self.worker.task:
-            # Its lines are back below: one typed while it winds down runs.
-            self.outcome = CANCELLED
-            self.worker.stop()
-        elif busy and not (self.benchmark and self.task.cancelling()):
-            self.task.cancel()
-        self._give_back()
-        return self.entered() or busy
+        """Cancel what runs in the window, its queued lines to go with the
+        next one; False when nothing runs or it is ending already."""
+        if not self.busy() or self.task.cancelling():
+            return False
+        # One typed while it winds down runs.
+        self.held += self.inbox
+        self.inbox.clear()
+        if self.worker is None or self.task is not self.worker.task:
+            return self.task.cancel()
+        if self.context is not None:
+            self.context.stops.interrupted = bool(self.context.turn_status.tool)
+        self.outcome = CANCELLED
+        return self.worker.stop()
 
     def _give_back(self) -> None:
         """The lines that will not run go back to the input line, or wait here
         while it is another window's: there they would go to another agent."""
+        self.inbox[:0] = self.held
+        self.held.clear()
         self.unsent = "\n".join(filter(None, [self.unsent, self.starting, self._waited()[0]]))
         self.starting = ""
         if self._owner.on_screen() is self:
@@ -470,7 +478,7 @@ class SubagentWindow(_Launched):
     def ended_here(self) -> bool:
         """What ran here has ended and nothing waits to run: the window may
         be closed for a new one."""
-        return self.ended is not None and not self.busy() and not self.inbox and not self.unsent
+        return self.ended is not None and not self.busy() and not (self.inbox or self.held or self.unsent)
 
 
 class SubagentWindows:
@@ -699,6 +707,12 @@ class SubagentWindows:
                 self.settle(owner)
                 self.windows.invalidate()
 
+    def suites(self) -> list[SubagentWindow]:
+        """The windows that run a benchmark suite."""
+        owners = [self.windows.view(number).owner for number in self.windows.numbers()]
+        return [owner for owner in owners if isinstance(owner, SubagentWindow) and owner.benchmark
+                and owner.busy() and not owner.task.cancelling()]
+
     @staticmethod
     def _shows(owner: Any, worker: task_jobs.Worker | task_jobs.TaskJob) -> bool:
         """``owner``'s window has the chat of ``worker``'s run, or of a later one of it."""
@@ -736,6 +750,8 @@ class SubagentWindows:
         self.stop_commands(view.pane)
         if view.owner is not None:
             view.owner.cancel()
+        if isinstance(view.owner, SubagentWindow):
+            view.owner._give_back()
 
     @staticmethod
     def _shown_parent(owner: SubagentWindow) -> SubagentWindow | None:

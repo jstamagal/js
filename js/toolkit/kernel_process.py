@@ -40,7 +40,6 @@ import socket
 import subprocess
 import sys
 import threading
-import time
 import traceback
 import warnings
 import weakref
@@ -55,12 +54,9 @@ SIGNATURES = weakref.WeakKeyDictionary()
 
 def guard(js: socket.socket) -> None:
     """Fork the kernel, which returns, and stay its parent: kill it once js
-    closes its end of ``js`` or is gone, end all it started with it, those in
-    sessions of their own too, and exit the way it did."""
-    set_child_subreaper, set_parent_death_signal = 36, 1
-    prctl = ctypes.CDLL(None).prctl
-    prctl(set_child_subreaper, 1, 0, 0, 0)
-    prctl(set_parent_death_signal, 0, 0, 0, 0)   # bwrap's, which would leave the kernel running
+    closes its end of ``js`` or is gone, and exit the way it did."""
+    set_parent_death_signal = 1
+    ctypes.CDLL(None).prctl(set_parent_death_signal, 0, 0, 0, 0)   # bwrap's, which would leave the kernel running
     kernel = os.fork()
     if not kernel:
         os.setsid()
@@ -77,19 +73,7 @@ def guard(js: socket.socket) -> None:
             os.kill(kernel, signal.SIGKILL)
 
     threading.Thread(target=follow_js, daemon=True).start()
-    while True:
-        ended, status = os.waitpid(-1, 0)   # an orphan's end too
-        if ended == kernel:
-            break
-    deadline = time.monotonic() + 2
-    with contextlib.suppress(ChildProcessError):
-        while time.monotonic() < deadline:
-            for pid in descendants(os.getpid()):
-                with contextlib.suppress(OSError):
-                    os.kill(pid, signal.SIGKILL)
-            while os.waitpid(-1, os.WNOHANG)[0]:
-                pass
-            time.sleep(0.005)
+    _, status = os.waitpid(kernel, 0)
     status = os.waitstatus_to_exitcode(status)
     if status < 0:
         resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
@@ -97,18 +81,6 @@ def guard(js: socket.socket) -> None:
             signal.signal(-status, signal.SIG_DFL)
         os.kill(os.getpid(), -status)
     os._exit(status)
-
-
-def descendants(root: int) -> list[int]:
-    """The processes below ``root``, its children first."""
-    children = {}
-    for pid in filter(str.isdecimal, os.listdir("/proc")):
-        with contextlib.suppress(OSError), open(f"/proc/{pid}/stat", "rb") as file:
-            children.setdefault(int(file.read().rpartition(b")")[2].split()[1]), []).append(int(pid))
-    found = [root]
-    for pid in found:
-        found += children.get(pid, ())
-    return found[1:]
 
 
 class ToolError(Exception):

@@ -589,6 +589,8 @@ class _Transcript:
                         self.tasks.append(record)
         elif role == "user":
             text = _content_text(message.get("content"))
+            if memory.user_wrote(message) is not None:
+                light["_typed"] = True
             # Before js named an author, its own message was a reminder alone. A
             # prompt with no text (an image) is the user's.
             typed = history_record.author(message) is None and (
@@ -695,6 +697,11 @@ class _Transcript:
         if not after:
             return list(self.entries.values())
         return list(itertools.takewhile(lambda row: row.number > after, reversed(self.entries.values())))[::-1]
+
+    def replayed(self) -> list[int]:
+        """The numbers of the messages the user wrote that are in the history
+        now: before a reset, a rollback or a compaction there are more."""
+        return [light["_entry"] for light in self.replay if "_typed" in light]
 
     def prose(self) -> list[tuple[str, str]]:
         """What the user and the model wrote, as (role, text) in order: no

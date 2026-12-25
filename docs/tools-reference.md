@@ -191,8 +191,8 @@ as its output so far and a `[still running after Ns: handle N, …]` line, and
 keeps running. `poll` returns new output without blocking,
 `wait` blocks up to `timeout` more seconds, `kill` stops the whole process
 tree. Finished jobs are kept for five more calls so a late `poll` still finds
-its output. Live jobs are killed when js exits, and so is everything a
-finished command left running. When ^C cancels the turn, the
+its output. Live jobs are killed when js exits; what a finished
+command left running stays, under `js -C` until js exits. When ^C cancels the turn, the
 command a `run` call is blocked on is killed with it, and a `wait` ends; jobs
 that already came back as a handle keep running.
 
@@ -660,8 +660,9 @@ directory a relative path starts from, whatever a cell made of its own with
 **What runs.** js starts `js/toolkit/kernel_process.py` with one end of a socket
 pair as its stdin and one pipe for all that is printed. That process forks the
 kernel and stays its parent: when js closes its end or is gone, `kill -9`
-included, it kills the kernel and everything the cells started, programs that
-made a session of their own too. Under `js -C` all of it runs in the jail.
+included, it kills the kernel. When js ends it, the programs the cells left
+running end too, but for those started with `nohup` or `setsid`. Under `js -C`
+all of it runs in the jail, and nothing stays when js ends.
 
 ### `toolbox`
 

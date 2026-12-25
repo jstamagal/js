@@ -100,6 +100,11 @@ release:
     mkdir -p "$root/releases" "$bin"
     exec 9<"$root/releases"
     flock 9
+    if grep -qsF -- "--project \"$repo\"" "$launcher"; then
+        # The launcher from before releases: its js runs from this checkout, whose files the pull changed.
+        old="$(pgrep -u "$(id -u)" -f "^$repo/\.venv/bin/" | tr '\n' ' ' || true)"
+        [ -z "$old" ] || echo "!! Close the js windows that are still open, their files changed. Their chats open again in the new js. Process: $old"
+    fi
     commit="$(git rev-parse HEAD)"
     release="$root/releases/$(git rev-parse --short "$commit")"
     switch() {
@@ -117,6 +122,7 @@ release:
         git archive "$commit" | tar -x -C "$release"
         (
             cd "$release"
+            trap 'exit 130' INT # else ^C ends one step and the next one runs
             unset UV_PROJECT_ENVIRONMENT CARGO_TARGET_DIR
             # uv's own Python, never the system's: a distro Python can be
             # built against libraries too old for it (Rocky 8's expat).

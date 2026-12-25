@@ -11,7 +11,7 @@ An agent has them when its `agent.yaml` lists `kernel:eager` and `toolbox:eager`
 - IPython in a process of its own, on **the interpreter that runs js**. To add a package: `uv pip install --python <sys.executable> pkg`. `just sync` keeps it; the release of the next `just install` has a venv without it. Under `-C` it is read-only. A project's venv is reached with `!.venv/bin/python …`.
 - **One kernel per ToolContext**: one a session, and one for each subagent, ended when its turn ends. It starts with the first cell, about 0.1 s.
 - It gets js's environment. Under `-C` it runs in the jail with the environment a `shell` command gets there (`PARANOID_MODE`, `SHELL_ENV_KEEP`, `JAIL_ENV`), and when one of those, `JAIL_BIND` or `JAIL_HIDE` changes, the next call starts a new kernel and says that everything defined is gone.
-- js holds one end of a socket pair. When js closes it or dies in any way, the kernel's parent process kills the kernel and all its cells started, `setsid` or not.
+- js holds one end of a socket pair. When js closes it or dies in any way, the kernel's parent process kills the kernel. At the end js also kills what the cells left in the kernel's process group; what was started with `nohup` or `setsid` stays, under `-C` until js ends.
 
 ### Parameters
 

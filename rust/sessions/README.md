@@ -16,7 +16,7 @@ Everything goes through the command line, stdout and the exit status:
 
     js-sessions MODE --home DIR [--cwd DIR] [--user-home DIR] [--query TEXT]
                      [--all] [--sort SORT] [--settings JSON] [--theme JSON] [--now SECONDS]
-                     [--catching-up]
+                     [--catching-up] [--chat PATH --messages N,N]
 
 - `--home` is the js home (`paths.home()`): the sessions are
   `DIR/var/sessions`, rotated ones `DIR/var/archive/sessions`, the index
@@ -26,13 +26,16 @@ Everything goes through the command line, stdout and the exit status:
 - `--settings` is one JSON object of js settings by name:
   `SESSION_HIDDEN_KINDS`, `SESSION_SCRIPT_MODES`, `SESSION_QUICK_TURNS_MAX`,
   `SESSION_QUICK_TOOL_CALLS_MAX`, `SESSION_QUICK_REPLY_CHARACTERS_MAX`,
-  `SESSION_SORT`. A name left out takes the value `defaults/settings.json` ships; a
+  `SESSION_SORT`, `EXIT_ARM_TIMEOUT`. A name left out takes the value `defaults/settings.json` ships; a
   `SESSION_SORT` that is none of `last started name turns` is an error.
 - `--theme` is `{"accent", "ok", "dim", "warn"}`: /fset's `COLOR_ACCENT`,
   `COLOR_OK`, `COLOR_DIM`, `COLOR_WARN` as `#rrggbb`, empty for none.
 - `--catching-up` is for `pick`: js is still taking chats into the index that
   have grown past their entries. The picker lists and searches what is there,
   and reads the index again when stdin, a pipe, ends.
+- `--chat` is for `pick`: it shows that chat's messages alone, those numbered
+  in `--messages`, and answers `branch` for the one chosen, `cancel` else. js
+  opens it so to take a chat back to an earlier message.
 - A failure prints `js-sessions: <why>` on stderr and exits 2.
 
 Modes:
@@ -76,7 +79,8 @@ rebuilds an index of another layout when it opens it.
 Keys: ↑↓/jk, PgUp/PgDn, Home/End/g/G, Enter resume, `/` search (Enter keeps,
 Esc clears, Backspace, ^U, ^W), `s` sort, `v` view (flat, by dir, by agent),
 `b` messages (Enter branches, `r` resumes, Esc/q/b back), `i` info, `a` all
-kinds, Esc clears the query or closes, `q` and ^C close.
+kinds, Esc clears the query or closes, `q` closes, ^C or ^D pressed twice
+within `EXIT_ARM_TIMEOUT` closes. With `--chat`: ↑↓ and Enter; Esc and `q` close.
 
 Order: `SESSION_SORT` at open, then `s` cycles last written to → newest start
 → name (the given name, else the `/name` title, else the chat's name) → most

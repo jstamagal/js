@@ -26,6 +26,7 @@ from .. import (
     history_record,
     login_defaults,
     memory,
+    messages as msgs,
     model_roles,
     network_display,
     observer,
@@ -533,7 +534,7 @@ async def _run_one_task_async(
     task tree (`task_jobs.CURRENT_WORKER`) and in a window of this screen when
     one is free: hold its chat, run its turns and the ones what is sent to it
     starts, and give its result."""
-    from .. import agent_messages, run_assembly
+    from .. import agent_messages, conversation, run_assembly
     from ..conversation import Conversation
     from ..runtime import Telemetry
 
@@ -649,6 +650,17 @@ async def _run_one_task_async(
         pickups = board.Pickups(seat, chat, registry.public_aliases.get(
             discovery.DISCOVERY_TOOL_NAME, discovery.DISCOVERY_TOOL_NAME))
 
+        async def turn(message: dict, **kwargs: Any) -> None:
+            """A turn of its chat, with a note in it when the owner stops it in its window."""
+            context.stops.interrupted = None
+            try:
+                await chat.turn(message, **kwargs)
+            except asyncio.CancelledError:
+                if context.stops.interrupted is not None:
+                    conversation.note_interrupted(chat, in_tool=context.stops.interrupted)
+                    msgs.say(msgs.TURN_INTERRUPTED_KEPT)
+                raise
+
         async def steer() -> dict | None:
             """What came for it, read at a tool boundary: the lines typed in
             its window, its inbox and its tasks' results. It is part of the
@@ -674,12 +686,12 @@ async def _run_one_task_async(
                 message = _noted(chat, prompt)
                 if call.sender != board.OWNER:
                     message["typed"] = None  # nothing the user wrote (`memory.user_wrote`)
-                await chat.turn(message, **turn_kwargs)
+                await turn(message, **turn_kwargs)
                 # What was sent to it after its last tool call is its next
                 # turn; the answer it had given stays in its result.
                 while (more := await _next_message(worker, context, typed)) is not None:
                     answered.append(chat.answer().strip())
-                    await chat.turn(more, **turn_kwargs)
+                    await turn(more, **turn_kwargs)
             outcome = "ok"
         except snippets.SnippetError:
             raise

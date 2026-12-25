@@ -7,7 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 - **Under `js -C DIR` a write that would be lost fails.** `echo hi > ~/notes.txt` said it went well, and the file was gone with its command. It now says `Permission denied`, in the shell, a kernel cell and a terminal alike. Programs still write their caches and state (`~/.cache`, `~/.config`, `~/.npm`, `~/.cargo` and the like) for as long as a command runs.
-- **What a command started ends when js does**, also what moved to a session of its own (`setsid`, a server that went into the background), with and without `-C`, and under `-C` also when js itself is killed. An MCP server takes its helpers with it.
+- **Under `js -C DIR` nothing a command started outlives js**, also what moved to a session of its own (`setsid`, a server that went into the background), and also when js itself is killed. Without `-C` such a program stays, as before.
 - **`js -C` holds in more places.**
   - With your home on `PATH`, a command could list it. A command could also rename a folder above a hidden path such as `~/.config/gh`, and the next command could read it.
   - A command sees and stops only the processes of its own jail, and cannot read the keys in your kernel keyring.
@@ -36,7 +36,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **`/say TEXT` sends your message, `/echo TEXT` prints a line the model does not see**, `/xecho` the same with ircII's flags (`-b` banner, `-w` window, `-e` seconds): typed, in the jsrc and in `/on`.
 
-- **The Python kernel is written new, and the model sees the pictures a cell shows**: a matplotlib figure, a PIL image, `display(...)`, the bytes of an image file. A model that takes no pictures is told so and gets the file's name. Tools, settings and saved functions keep their names. What a cell started ends with js, also when js is killed with `kill -9`. The `kernel` extra needs IPython alone; ipykernel, pyzmq, tornado and eleven more packages are gone.
+- **The Python kernel is written new, and the model sees the pictures a cell shows**: a matplotlib figure, a PIL image, `display(...)`, the bytes of an image file. A model that takes no pictures is told so and gets the file's name. Tools, settings and saved functions keep their names. The kernel ends with js, also when js is killed with `kill -9`; what a cell started with `nohup` or `setsid` stays. The `kernel` extra needs IPython alone; ipykernel, pyzmq, tornado and eleven more packages are gone.
 - **In an editor, a prompt sent while a command or a cell runs is answered at once**, and `/stats` and js's other commands leave the command alone.
 - **`js -p "/skill NAME ..."` and `js -p "/COMMAND ..."` send the skill's or the command file's text**, as the REPL does; js sent the line itself. They work in a subagent's window too.
 - **The prompt history keeps no key**: a command with a key, a login's header or a password in a URL is left out, whatever the command. Long model names, folders and digests stay.
@@ -70,6 +70,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Fixed in `js --commit`:** a later hunk of a file is staged at the right place, and the repository's hooks see the files they would see in a commit by hand.
 
 - **Also fixed:** a `tool_call` hook whose shell could not start no longer lets the call through. `/jail drop` stops terminals and MCP servers that still see the path. Tokens in an MCP server's arguments and URL are masked in its results. The board shows files that were moved in with an old date. `/agents open tN` finds the window of a single subagent. A stop or cancel to a swarm agent goes out at once. Open windows survive a deleted theme file. `/save` after `/set MODEL` and `/model` writes the model the chat is on. With `COPY_COMMAND` set, a mouse selection reaches the middle button too.
+
+- **An install that stops half way says which js runs now and how to go on.** ^C stops it at every step, a dead network after 15 seconds. An `etc/auth/.env` js may not read, or settings that do not load, are one line and no longer end it.
 
 - **`/rewind` takes the chat back to before your last message**, `/rewind 3` to before the third-last, also past a compaction. The message returns to the input line with its pastes and pictures, to edit and send again. `/rewind tool` drops only the last tool call. The session file keeps everything, files stay as they are, and what stays in the chat is sent as it was, so the provider's cache still holds. It works in a subagent's window, in an editor, and after a failed turn as `/on error rewind 1`.
 
