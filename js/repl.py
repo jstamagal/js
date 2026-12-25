@@ -851,7 +851,7 @@ class Turns:
         with the ``line`` it was typed as where it says something else."""
         built = attach.build_user_message(
             text, attachments, turn_cfg, missing_ok=True, reference_over=turn_cfg.attachment_inline_max,
-            room=_attachment_room(turn_cfg, self.state, before))
+            room=lambda: _attachment_room(turn_cfg, self.state, before))
         line = pastes.shown(line)
         return built if built["content"] == line else {**built, "typed": line}
 

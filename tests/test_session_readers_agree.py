@@ -70,8 +70,8 @@ def test_a_lookup_reads_only_what_was_appended_since_the_last(chat, monkeypatch)
     read = []
     real = session_store.records
 
-    def counted(stream, start=0):
-        for found in real(stream, start):
+    def counted(stream, *args):
+        for found in real(stream, *args):
             read.append(found)
             yield found
 

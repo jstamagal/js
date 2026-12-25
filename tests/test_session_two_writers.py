@@ -9,7 +9,15 @@ import sys
 
 import pytest
 
-from js import memory, messages as msgs, run_assembly, run_opening, session_catalog, session_store
+from js import (
+    memory,
+    messages as msgs,
+    run_assembly,
+    run_opening,
+    session_catalog,
+    session_store,
+    session_text,
+)
 from js.config import InvocationSources
 from js.toolkit import subagents
 
@@ -71,6 +79,7 @@ def test_what_a_chat_file_loses_while_it_is_open_is_written_back(tmp_path, lost,
     assert memory.load_replay_messages(path) == live
     assert (session_catalog.session_title(path), session_catalog.last_agent(path)) == ("its title", "second")
     assert not capsys.readouterr().err
+    assert session_store.text_path(path).read_bytes() == session_text.parse(path).text()
 
 
 @pytest.mark.parametrize(("damage", "said"), [

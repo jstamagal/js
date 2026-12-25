@@ -607,7 +607,8 @@ async def _run_turn(cfg: Config, system: str, messages: list[dict], telemetry: T
     alias_map = base_registry.public_aliases
     vision = vision_enabled_for_model(model, getattr(cfg, "settings", None),
                                       provider_id=provider_id, base_url=request.base_url)
-    convo = TurnConvo(system, messages, provider_id=provider_id, model=model, vision=vision, tool_aliases=alias_map)
+    convo = TurnConvo(system, messages, provider_id=provider_id, model=model, vision=vision, tool_aliases=alias_map,
+                      before=tool_context.cached_request)
     active_context = tool_context
     owns_mcp_host = mcp_host is None
     if owns_mcp_host and ceiling is None and getattr(cfg, "mcp", None) is not None and getattr(cfg.mcp, "servers", ()):
@@ -773,7 +774,7 @@ async def _run_turn(cfg: Config, system: str, messages: list[dict], telemetry: T
             sink.commit_partial(messages)
             if active_context.stops.interrupted is not None:
                 # Before a save gives the calls without a result one that says it was lost.
-                messages[:] = memory.balance_orphaned_tool_calls(messages, snippets.render("tool-stopped"))
+                messages[:] = memory.balance_orphaned_tool_calls(messages, lost=snippets.render("tool-stopped"))
             for stop in active_context.stops.cut:
                 stop()
         try:

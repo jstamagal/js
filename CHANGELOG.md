@@ -110,6 +110,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **A command in the jail cannot reach out of it through the next one.** Under `js -C`, a command could change the folder js keeps for the jail so that the command after it could read and write anywhere you can. Update js wherever you use `-C`.
 
+- **A very long chat opens and answers with a third to half of the work.** A chat of 17 MB opened by name took 6.7 billion CPU instructions to its answer and takes 2.0, or 3.9 instead of 12.9 when it has to be compacted first; its first message in the REPL takes a sixth. Its file no longer grows by the tool results a compaction is about to drop, and a tool call that was cleared keeps its command and size in `session.txt`.
+
 - **js takes far less of the processor.** Measured in instructions, the REPL costs 70% less, building a prompt 60% less, subagents 52%, tools 47% and shell commands 39%. A js at rest takes a third of what it did, and in a very long chat the first message goes out after 0.2 seconds instead of 2.
 
 - **The window stays alive while an `on` handler's command runs.** A hook of two seconds froze typing for two seconds; keys show at once now, and Esc stops the command.
