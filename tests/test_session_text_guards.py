@@ -100,16 +100,16 @@ def test_a_valid_compaction_mark_still_cuts():
 
 
 @pytest.mark.parametrize("marker", ["rollback_to:1", 'compaction:{"summary":"s","keep_from":2}', "session_reset"])
-def test_a_transcript_written_as_it_grows_is_the_one_written_at_once(marker):
+def test_a_transcript_written_as_it_grows_is_the_one_written_at_once(tmp_path, marker):
     records = [{"kind": "message", "version": 1, "ts": n * 3600, "message": {"role": role, "content": f"m{n}\nmore"}}
                for n, role in enumerate(("user", "assistant", "user", "assistant", "user"))]
     records.insert(3, {"kind": "mark", "version": 1, "ts": 0, "marker": marker})
-    growing, whole = session_text._Transcript(), session_text._Transcript()
+    growing, whole = session_text._Parsed(), session_text._Transcript()
     for record in records:
-        growing.feed(record)
-        growing.text()
+        growing.transcript.feed(record)
+        growing.show(tmp_path / "session.txt")
         whole.feed(record)
-    assert growing.text() == whole.text()
+    assert (tmp_path / "session.txt").read_bytes() == whole.text()
 
 
 def test_a_raw_line_separator_inside_a_record_does_not_split_it(tmp_path):

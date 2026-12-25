@@ -36,7 +36,7 @@ _anonymous_calls = itertools.count()
 _compact = json.JSONEncoder(separators=(",", ":")).encode
 
 # Upper bound on the bytes remember_content keeps; the oldest entries go first.
-_KNOWN_CONTENT_MAX_BYTES = 64 * 1024 * 1024
+_KNOWN_CONTENT_MAX_BYTES = 8 * 1024 * 1024
 
 
 def require_read(context: ToolContext, path: Path, action: str, **kwargs: Any) -> str | None:
@@ -269,6 +269,13 @@ class ReadLedger:
             self._files.clear()
             self._known_content.clear()
             self._offered_reads.clear()
+
+    def rest(self) -> None:
+        """Forget the texts, keep the coverage: what js started again on the chat would know."""
+        with self._lock:
+            self._known_content.clear()
+            for record in self._files.values():
+                record.shown = {}
 
     def persist_to(self, file: Path | None) -> None:
         """Keep the coverage in ``file`` from now on, so js restarted on the

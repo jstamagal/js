@@ -1,6 +1,6 @@
 """The readable `.txt` transcript beside each session `.jsonl`.
 
-The `.jsonl` is the record; the `.txt` is rebuilt from it when a message, a turn
+The `.jsonl` is the record; the `.txt` is brought in step with it when a message, a turn
 or a title is written, so the two stay in step while SESSION_TEXT_AUTO_REFRESH
 is on (the default). Its shape is fixed so ripgrep and head work on it:
 
@@ -35,9 +35,11 @@ import functools
 import itertools
 import os
 import sqlite3
+import sys
 import threading
 import time
 from collections import OrderedDict
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -207,8 +209,8 @@ class _Call:
     line: str
     rest: list[str] = field(default_factory=list)
     model: str | None = None
-    # The assistant message that made the call: its number and its lines.
-    said: tuple[int, list[str]] | None = None
+    # The assistant message that made the call: its number and its text.
+    said: tuple[int, str] | None = None
     script: str = ""    # the command a command call ran
 
 
@@ -217,7 +219,7 @@ class Row:
     """One message as the transcript shows it.
 
     `lines` is a user, assistant or system message's text, one entry per
-    non-blank line. A tool row is the result of one call: `label` is the first
+    non-blank line, held as the one string `text`. A tool row is the result of one call: `label` is the first
     line of the text the model wrote alongside the call, `lines` the rest of
     that text, `call` the call's first line and `outcome` its exit and size.
     `model` is the stamp of the assistant message that wrote the row."""
@@ -226,23 +228,27 @@ class Row:
     role: str
     ts: float | None
     who: str
-    lines: list[str] = field(default_factory=list)
+    text: str = ""
     label: str = ""
     call: str = ""
     outcome: str = ""
     model: str | None = None
     # The message record's id: what a branch at this row splits at.
     id: str | None = None
-    # A tool row's call's assistant message: its number and its lines.
-    said: tuple[int, list[str]] | None = None
+    # A tool row's call's assistant message: its number and its text.
+    said: tuple[int, str] | None = None
     # The user wrote it, not js or another agent, and it opened a turn.
     typed: bool = False
     turn: bool = False
 
+    @property
+    def lines(self) -> list[str]:
+        return self.text.split("\n") if self.text or self.role != "tool" else []
+
     def first(self) -> str:
         """The row's first line in the `.txt`."""
         if self.role != "tool":
-            return self.lines[0] if self.lines else ""
+            return self.lines[0]
         parts = [part for part in (self.label, self.call) if part]
         parts.append(f"→ {self.outcome}")
         return "  ".join(parts)
@@ -260,7 +266,7 @@ class Row:
         for a tool row the model's accompanying text, else the call's first line."""
         if self.role == "tool":
             return self.label or self.call
-        return self.lines[0] if self.lines else ""
+        return self.lines[0]
 
     def searchable(self) -> str:
         """The row's text for search, on one line: what the operator and the
@@ -317,8 +323,7 @@ class _Transcript:
     entries: dict[int, Row] = field(default_factory=dict)
     # How many of them opened a turn.
     turns: int = 0
-    # The rows' lines in the `.txt`, up to the message numbered `shown_to`.
-    shown: bytearray = field(default_factory=bytearray)
+    # The last message the `.txt` shows (`_Parsed.show`), 0 when it shows some that are gone.
     shown_to: int = 0
     # The replayed history as `js.memory` rebuilds it, with one light dict per
     # message record replay reads: `_entry` is its message number, `_stamp` a
@@ -343,7 +348,7 @@ class _Transcript:
                     self.turns -= row.turn
                 self.taken_out.add(light.get("_entry"))
             if dropped:
-                self.shown, self.shown_to = bytearray(), 0
+                self.shown_to = 0
             self.call_ids = {call_id for light in self.replay for call_id in memory.tool_call_ids(light)}
         if (agent := memory.recorded_agent(marker)) is not None:
             self._agent(agent)
@@ -495,13 +500,14 @@ class _Transcript:
             turn = typed and history_record.opens_turn(message)
             self.user_records += turn
             self.turns += turn
-            self.entries[number] = Row(number, role, ts, USER, lines or [""], id=record_id, typed=typed, turn=turn)
+            self.entries[number] = Row(number, role, ts, USER, "\n".join(lines), id=record_id, typed=typed, turn=turn)
         elif role == "assistant":
             lines = _lines(_content_text(history_record.said(message)))
             if not calls:
                 if lines:
-                    self.entries[number] = Row(number, role, ts, ASSISTANT, lines, model=model, id=record_id)
+                    self.entries[number] = Row(number, role, ts, ASSISTANT, "\n".join(lines), model=model, id=record_id)
                 return
+            said = number, "\n".join(lines)
             for index, call in enumerate(calls):
                 function = call["function"]
                 arguments = _arguments(function.get("arguments"))
@@ -512,26 +518,28 @@ class _Transcript:
                     _call_line(arguments),
                     lines[1:] if index == 0 else [],
                     model,
-                    (number, lines),
+                    said,
                     command if isinstance(command, str) else "",
                 )
         elif role == "tool":
             call = self.calls.pop(str(message.get("tool_call_id")), None)
             name = call.name if call else str(message.get("name") or "?")
             self.entries[number] = Row(
-                number, role, ts, f"tool:{name}", call.rest if call else [],
+                number, role, ts, sys.intern(f"tool:{name}"), "\n".join(call.rest) if call else "",
                 label=call.label if call else "", call=call.line if call else "",
                 outcome=_outcome(name, message.get("content"), call.script if call else ""), model=call.model if call else None,
                 said=call.said if call else None, id=record_id)
         elif role == "system":
-            lines = _lines(_content_text(message.get("content"))) or [""]
-            self.entries[number] = Row(number, role, ts, "system", lines, id=record_id)
+            text = "\n".join(_lines(_content_text(message.get("content"))))
+            self.entries[number] = Row(number, role, ts, "system", text, id=record_id)
 
     def _stamp(self, stamp: Any, number: int) -> dict | None:
         model = stamp_model(stamp)
         if model is None:
             return None
-        self.last_stamp = dict(stamp)
+        if stamp == self.last_stamp:
+            stamp = self.last_stamp  # one dict for a stretch of replies
+        self.last_stamp = stamp
         if not self.models or self.models[-1][0] != model:
             self.models.append((model, number))
         return stamp
@@ -550,18 +558,18 @@ class _Transcript:
         """What the user and the model wrote, as (role, text) in order: no
         tool call or result, and nothing js wrote. The model's text includes
         what it wrote beside tool calls, answered or not."""
-        said: dict[int, tuple[str, list[str]]] = {}
+        said: dict[int, tuple[str, str]] = {}
         # A copy: the chat is read here while a thread takes in its next records.
         for row in self.rows():
             if row.typed:
-                said[row.number] = "user", _operator_lines(row.lines)
+                said[row.number] = "user", "\n".join(_operator_lines(row.lines))
             elif row.role == "assistant":
-                said[row.number] = "assistant", row.lines
+                said[row.number] = "assistant", row.text
             elif row.said is not None:
                 said[row.said[0]] = "assistant", row.said[1]
         said.update((call.said[0], ("assistant", call.said[1])) for call in list(self.calls.values())
                     if call.said is not None and call.said[0] not in self.taken_out)
-        return [(role, "\n".join(lines)) for _number, (role, lines) in sorted(said.items()) if any(lines)]
+        return [(role, text) for _number, (role, text) in sorted(said.items()) if text.strip("\n")]
 
     def header(self) -> list[str]:
         if self.models:
@@ -578,13 +586,17 @@ class _Transcript:
             "",
         ]
 
+    def head(self) -> bytes:
+        """The `.txt` up to its first row."""
+        return "\n".join([*self.header(), ""]).encode()
+
+    def body(self, after: int = 0) -> bytes:
+        """The rows' lines in the `.txt`, of the messages numbered above ``after``."""
+        return "".join([row.txt() for row in self.rows(after)]).encode()
+
     def text(self) -> bytes:
         """The `.txt`."""
-        new = self.rows(self.shown_to)
-        if new:
-            self.shown += "".join([row.txt() for row in new]).encode()
-            self.shown_to = new[-1].number
-        return b"%b\n%b" % ("\n".join(self.header()).encode(), self.shown)
+        return self.head() + self.body()
 
     def summary(self) -> dict[str, Any]:
         """What the session catalog keeps for the session: where and how it
@@ -608,7 +620,7 @@ class _Transcript:
             "messages": len(rows),
             "tool_calls": sum(1 for row in rows if row.role == "tool"),
             "replied": any(row.role in ("assistant", "tool") for row in rows),
-            "final_len": len("\n".join(final.lines)) if final is not None else 0,
+            "final_len": len(final.text) if final is not None else 0,
             "models": models,
             "model_changes": [[model, number] for model, number in self.models],
             "last_stamp": self.last_stamp,
@@ -678,6 +690,8 @@ class _Parsed:
     mtime_ns: int = 0
     written: int | None = None
     indexed: int | None = None
+    # The `.txt` as `show` left it: its inode, its size and that of its head.
+    text: tuple[int, int, int] | None = None
     transcript: _Transcript = field(default_factory=_Transcript)
     lock: threading.RLock = field(default_factory=threading.RLock)
 
@@ -693,6 +707,28 @@ class _Parsed:
             with open(session_file, "rb") as stream:
                 self.transcript.read(stream)
         self.size = max(info.st_size, self.transcript.offset)
+
+    def show(self, path: Path) -> None:
+        """Bring the `.txt` at ``path`` in step: the new rows go to its end
+        and its head over the old one. It is written whole when it is not as
+        this process left it, or when its head's size or an earlier row changed."""
+        transcript = self.transcript
+        head = transcript.head()
+        last = next(reversed(transcript.entries), 0)
+        try:
+            with open(path, "r+b") as stream:
+                info = os.fstat(stream.fileno())
+                if transcript.shown_to and self.text == (info.st_ino, info.st_size, len(head)):
+                    stream.write(head)
+                    stream.seek(0, os.SEEK_END)
+                    stream.write(transcript.body(transcript.shown_to))
+                    self.text, transcript.shown_to = (info.st_ino, stream.tell(), len(head)), last
+                    return
+        except FileNotFoundError:
+            pass
+        atomic.write(path, transcript.text())
+        info = os.stat(path)
+        self.text, transcript.shown_to = (info.st_ino, info.st_size, len(head)), last
 
 
 # Guards the table only: a chat's own lock covers its parse, so one chat's
@@ -782,7 +818,7 @@ def refresh(session_file: Path, *, index: float | None = 0) -> None:
         try:
             parsed.catch_up(session_file)
             if parsed.written != parsed.transcript.offset:
-                atomic.write(session_store.text_path(session_file), parsed.transcript.text())
+                parsed.show(session_store.text_path(session_file))
                 parsed.written = parsed.transcript.offset
         except OSError:
             pass
@@ -811,12 +847,27 @@ def refresh(session_file: Path, *, index: float | None = 0) -> None:
 _GROWN = 1 / 8
 
 
-def refresh_soon(session_file: Path, *, index: float | None = _GROWN) -> None:
-    """`refresh` after a write. On a running loop a thread does it, so a long
-    chat holds up neither typing nor drawing; the end of the loop waits for it."""
+def _soon(work: Callable[[], None]) -> None:
+    """Run ``work``; on a running loop a thread does it, so a long chat holds
+    up neither typing nor drawing. The end of the loop waits for it."""
     try:
         loop = asyncio.get_running_loop()
     except RuntimeError:
-        refresh(session_file, index=index)
+        work()
     else:
-        loop.run_in_executor(None, functools.partial(refresh, session_file, index=index))
+        loop.run_in_executor(None, work)
+
+
+def refresh_soon(session_file: Path, *, index: float | None = _GROWN) -> None:
+    """`refresh` after a write."""
+    _soon(functools.partial(refresh, session_file, index=index))
+
+
+def let_go(session_file: Path) -> None:
+    """Keep the parse of ``session_file`` no longer, once its `.txt` is up to date."""
+    def last() -> None:
+        refresh(session_file, index=_GROWN)
+        with _lock:
+            _parsed.pop(session_store.file_key(str(session_file)), None)
+
+    _soon(last)
