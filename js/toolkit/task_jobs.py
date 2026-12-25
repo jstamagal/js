@@ -481,6 +481,7 @@ class TaskJob:
         self.saved = False       # result_path holds the result
         self.adopted = False     # a dead process's job (`adopt_interrupted`): no result comes
         self.typed = False       # a line typed in a finished subagent's window started it
+        self.quiet = False       # stopped with a key in the main window: its end starts no turn
         # The list the root of a tree is on (`_hold`). What still runs beneath
         # it keeps the tree there when the owner is gone.
         self.kept_on: OwnedTasks | None = None

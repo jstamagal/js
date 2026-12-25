@@ -15,7 +15,7 @@ from turn_driver import config, reply
 
 from js import conversation, memory, picker, runtime, snippets
 from js.config import from_env
-from js.toolkit import shell
+from js.toolkit import shell, subagents, task_jobs
 from js.toolkit.core import Tool, ToolContext
 from js.toolkit.registry import ToolRegistry, _registry_from_tools
 
@@ -173,3 +173,41 @@ def test_a_chat_that_is_not_saved_goes_back_to_the_message_picked(monkeypatch, t
     monkeypatch.setattr(runtime.model_client, "stream_model_async", model)
     state = run_on_screen(monkeypatch, replace(from_env(), session_file=Path(os.devnull)), script)
     assert [m["content"] for m in state.messages] == ["one", "done"]
+
+
+@pytest.mark.parametrize("where", ["its window", "the main window"])
+def test_the_main_agent_is_told_at_once_only_of_a_subagent_stopped_in_its_window(monkeypatch, tmp_path, where):
+    """Of two, the other one done. Stopped from the main window, what they
+    came to goes with the next message."""
+    told = []
+
+    async def model(**kwargs):
+        last = str(kwargs["messages"][-1])
+        if "slow" in last:
+            await asyncio.Event().wait()
+        if "quick" not in last:
+            told.append(last)
+        return reply(text="done")
+
+    async def script(live):
+        main = live.session.windows.parent_context()
+        subagents.window_opener.set(live.session.windows.open)
+        await subagents.task_async(tasks=["slow", "quick"], agent_id="look", background=True, context=main)
+        [job] = task_jobs.jobs(main.task_owner)
+        slow, quick = job.workers
+        await until(lambda: slow.window and slow.started and not quick.running(), "one to run alone")
+        if where == "its window":
+            assert live.windows.view(slow.window).owner.cancel()
+        else:
+            live.session._on_idle_interrupt()
+            await until(lambda: not job.running(), "the job to end")
+            await live.idle()
+            assert not told
+            await live.enter("next")
+        await until(lambda: told, "the main agent to be told")
+        assert slow.answer() in told[0] and "ERROR" not in slow.answer()
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(runtime.model_client, "stream_model_async", model)
+    run_on_screen(monkeypatch, from_env(), script)

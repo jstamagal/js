@@ -634,11 +634,11 @@ class Turns:
     def stop_agents(self) -> bool:
         """Stop the main agent's background subagents; whether one ran. What
         they came to goes with the next message."""
-        stopped = [worker.stop() for job in task_jobs.jobs(runtime.T.STOCK_CONTEXT.task_owner) if job.background
-                   for worker in job.workers if not worker.stopped]
-        if any(stopped):
-            self._stopped = time.time()
-        return any(stopped)
+        stopped = [job for job in task_jobs.jobs(runtime.T.STOCK_CONTEXT.task_owner)
+                   if job.background and any([worker.stop() for worker in job.workers if not worker.stopped])]
+        for job in stopped:
+            job.quiet, self._stopped = True, time.time()
+        return bool(stopped)
 
     def drop(self) -> list[_Prompt | _Work | _Command]:
         """Drop everything that waits, and return it. A command that runs goes on."""
@@ -1248,7 +1248,7 @@ class Repl:
         loop, main = turns.sup.loop, runtime.T.STOCK_CONTEXT
 
         def task_settled(job: task_jobs.TaskJob) -> None:
-            if job.depth == 0 and job.owner == main.task_owner and not all(worker.stopped for worker in job.workers):
+            if job.depth == 0 and job.owner == main.task_owner and not job.quiet:
                 with contextlib.suppress(RuntimeError):  # the loop has closed
                     loop.call_soon_threadsafe(turns.task_ended)
 
