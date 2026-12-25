@@ -646,6 +646,7 @@ async def _run_turn(cfg: Config, system: str, messages: list[dict], telemetry: T
         # A tool that cannot run here is left off the surface the model sees,
         # judged by this turn's settings (a keyed search tool by its API key).
         _turn_settings.install(active_context, cfg)
+        active_context.config = cfg  # GROK_SEARCH_MODEL can name one of its roles
         lookup = base_registry.grok_lookup(active_context, model)
         if lookup is not None and lookup.offered is None:
             await asyncio.to_thread(lookup.settle)

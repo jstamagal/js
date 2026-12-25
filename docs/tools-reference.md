@@ -367,23 +367,23 @@ Parameters:
   `web_search` tool's `filters`.
 - `x_search`: also search X, default `true`.
 
-The model is the role `grok` (`MODEL_ROLES`, or the Roles tab of
-`js --login`): `grok-4.7-build-fast` in stock, on any login that lists it, then
-`grok-4.7` on an `xai` login or with `XAI_API_KEY` set. As a chat starts js asks
-the logins which models they list, once, for at most 2 seconds, while the rest of
-js starts. A first request that goes out before that waits for them until 0.3
-seconds after the start, and the whole 2 when a silent login is known for such a
-model: by its saved list, or because it listed one when it last answered. The
-chat keeps or lacks the tool from then on. With the model on no list the agent
-does not get it, and the first screen says so:
+The model is `GROK_SEARCH_MODEL`, `grok-4.7-build-fast` in stock, on any login
+that lists it; `XAI_API_KEY` counts as an `xai` login. The setting can also name
+a role, whose models are tried in order. Empty, it turns the tool off. As a chat
+starts js asks the logins which models they list, once, for at most 2 seconds,
+while the rest of js starts. A first request that goes out before that waits for
+them until 0.3 seconds after the start, and the whole 2 when a silent login is
+known for such a model: by its saved list, or because it listed one when it last
+answered. The chat keeps or lacks the tool from then on. With the model on no
+list the agent does not get it, and the first screen says so:
 
 ```text
 *** grok_search disabled: no login lists grok-4.7-build-fast
 ```
 
 An answer given without a search is an error. A failed request is one that names
-what broke: the proxy, the Grok login on it, or the model. The next model or login
-of the role is asked then, and its answer ends with what failed before it.
+what broke: the proxy, the Grok login on it, or the model. The next login or
+model is asked then, and its answer ends with what failed before it.
 `GROK_SEARCH_TIMEOUT` (900 s) bounds each request.
 
 ### `context7`

@@ -78,6 +78,7 @@ def _next_surface(state: ReplState, cfg: Config) -> Built:
     # last turn left on the shared context.
     context = copy.copy(runtime.T.STOCK_CONTEXT)
     turn_settings.install(context, turn_cfg)
+    context.config = turn_cfg
     full = run_assembly.registry_for(turn_cfg)
     base = state.tool_registry if state.tool_registry is not None else full.select(state.tool_selectors, warn=False)
     base = base.with_public_aliases(tool_calls.resolve_alias_profile(

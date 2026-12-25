@@ -101,10 +101,10 @@ class ToolRegistry:
 
     def grok_lookup(self, source: Any, model: str) -> web_search.GrokLookup | None:
         """The lookup `runnable` waits for with ``source``, a Config or a
-        ToolContext, begun if it was not; None without grok_search."""
+        ToolContext, begun if it was not; None without grok_search or a model for it."""
         if "grok_search" not in self.by_name or "grok_search" in model_policy.rules(model, source.model_policy).bans:
             return None
-        return web_search.grok_lookup(source.grok_role, source.user_agent)
+        return web_search.grok_lookup(source)
 
     def runnable(self, context: Any, model: str = "") -> tuple[ToolRegistry, dict[str, str]]:
         """This registry without the tools that cannot run for ``context``,

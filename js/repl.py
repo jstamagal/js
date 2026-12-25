@@ -1249,7 +1249,7 @@ class Repl:
         lookup = self.state.tool_registry.grok_lookup(cfg, cfg.model)
         # With no model at all the first screen has its line already.
         if lookup is not None and cfg.model and await asyncio.to_thread(lookup.heard.wait) and not lookup.places():
-            msgs.say(msgs.GROK_OFF, model=lookup.role.model)
+            msgs.say(msgs.GROK_OFF, model=lookup.models[0])
 
     async def _board_looks(self, panel: board_panel.BoardPanel) -> None:
         # The panel shows a message that came, and the main agent wakes to one.

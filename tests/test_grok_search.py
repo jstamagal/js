@@ -15,6 +15,7 @@ import pytest
 from task_loop import until
 
 from js import model_roles, runtime, tool_calls, tool_errors, turn_dispatch
+from js.config import Config
 from js.logins import Login
 from js.toolkit import web_search
 from js.toolkit.core import ToolContext
@@ -59,7 +60,7 @@ def _logins(monkeypatch: pytest.MonkeyPatch, **servers: str) -> None:
              for name, url in servers.items()}
     monkeypatch.setattr(web_search._logins, "load_logins", lambda: dict(saved))
     monkeypatch.delenv("XAI_API_KEY", raising=False)
-    monkeypatch.setattr(web_search, "grok_lookup", functools.cache(web_search.GrokLookup))
+    monkeypatch.setattr(web_search, "_grok_lookup", functools.cache(web_search.GrokLookup))
 
 
 def _servers(monkeypatch: pytest.MonkeyPatch, lists: dict[str, list[str]], answers: dict[str, Any]) -> list[Any]:
@@ -83,7 +84,7 @@ def _servers(monkeypatch: pytest.MonkeyPatch, lists: dict[str, list[str]], answe
 
 
 def _offered(context: ToolContext) -> bool:
-    web_search.grok_lookup(context.grok_role, context.user_agent).settle()
+    web_search.grok_lookup(context).settle()
     return "grok_search" in _registry_from_tools(web_search.tools()).runnable(context)[0].by_name
 
 
@@ -152,7 +153,8 @@ def test_a_failed_search_names_what_broke_and_the_fallback_answers(
         monkeypatch: pytest.MonkeyPatch, tmp_path: Path, answer: tuple[int, dict], broken: str) -> None:
     answers = {"one": answer, "two": answer}
     _servers(monkeypatch, {"one": ["grok-a"], "two": ["grok-b"]}, answers)
-    context = ToolContext(cwd=tmp_path, grok_role=model_roles.Entry("no/such", ("one/grok-a", "two/grok-b")))
+    roles = {"search": {"model": "no/such", "fallback": ["one/grok-a", "two/grok-b"]}}
+    context = ToolContext(cwd=tmp_path, grok_search_model="search", config=Config(model="m", settings={"MODEL_ROLES": roles}))
 
     result = web_search.grok_search("anything", context=context)
     assert result.startswith(f"ERROR: {broken}") and "From memory." not in result

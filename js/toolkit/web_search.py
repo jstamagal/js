@@ -5,7 +5,7 @@ agent.yaml can name exactly the surface it needs. Every backend
 reads its API key from a setting or the environment at call time and fails with a plain
 ERROR string when the key is missing, so a surface can carry a tool the
 current shell cannot use without breaking registry assembly. grok_search
-asks a model of the `grok` role on a login that lists it.
+asks the model GROK_SEARCH_MODEL names on a login that lists it.
 """
 
 from __future__ import annotations
@@ -227,18 +227,18 @@ def _http_json(url: str, **request: Any) -> dict[str, Any] | str:
     return parsed
 
 
-def _key(name: str, context: ToolContext) -> str | None:
+def _key(name: str, context: Any) -> str | None:
     return (getattr(context, name.lower()) or "").strip() or None
 
 
 def unavailable(tool_name: str, context: ToolContext) -> str | None:
-    """The ERROR line of a search tool that ``context`` has no API key or no
-    login for, or None."""
-    if tool_name == "grok_search":
-        off = grok_lookup(context.grok_role, context.user_agent).off()
-        return f"ERROR: {off.words()}" if off is not None else None
-    missing = tool_name == "serper_search" and _key("SERPER_API_KEY", context) is None
-    return "ERROR: serper_search needs SERPER_API_KEY, which is not set, so it is not on this agent's tools." if missing else None
+    """The ERROR line of a search tool that ``context`` has no API key, no model
+    or no login for, or None."""
+    setting = {"serper_search": "SERPER_API_KEY", "grok_search": "GROK_SEARCH_MODEL"}.get(tool_name)
+    if setting and _key(setting, context) is None:
+        return f"ERROR: {tool_name} needs {setting}, which is not set, so it is not on this agent's tools."
+    off = grok_lookup(context).off() if tool_name == "grok_search" else None
+    return f"ERROR: {off.words()}" if off is not None else None
 
 
 def serper_search(
@@ -278,13 +278,13 @@ _GROK_BRIEF_S = 0.3
 
 
 class GrokLookup:
-    """Which logins list a model of the `grok` role, asked once as a chat
-    starts. Whether the agent has grok_search is settled by its first request:
-    the tools are the start of the chat's cached prompt. A later list is one
-    more login to try."""
+    """Which logins list one of ``models``, asked once as a chat starts.
+    Whether the agent has grok_search is settled by its first request: the
+    tools are the start of the chat's cached prompt. A later list is one more
+    login to try."""
 
-    def __init__(self, role: model_roles.Entry, user_agent: str) -> None:
-        self.role, self.user_agent = role, user_agent
+    def __init__(self, models: tuple[str, ...], user_agent: str) -> None:
+        self.models, self.user_agent = models, user_agent
         self.lists: dict[str, list[str]] = {}
         self.silent: set[str] | None = None  # None: the logins are not read yet
         self.offered: bool | None = None
@@ -302,7 +302,7 @@ class GrokLookup:
             if isinstance(listed, dict):
                 self.lists[name] = [model.get("id") for model in listed.get("data") or [] if isinstance(model, dict)]
             self.silent.discard(name)
-            if not self.silent or model_roles.placed(self.role.model, dict(self.lists)):
+            if not self.silent or model_roles.placed(self.models[0], dict(self.lists)):
                 self.heard.set()
 
         try:
@@ -321,15 +321,15 @@ class GrokLookup:
                 atomic.write(path, "\n".join(sorted(now)).encode())
 
     def places(self) -> list[tuple[str, str]]:
-        """Each login with a model of the role that it lists, in the role's order."""
-        return [place for entry in self.role.models if self.lists for place in model_roles.placed(entry, dict(self.lists))]
+        """Each login with one of the models that it lists, in the order of the models."""
+        return [place for entry in self.models if self.lists for place in model_roles.placed(entry, dict(self.lists))]
 
     def settle(self) -> None:
         """Settle whether the chat has grok_search, for a request that is about to go out."""
         if not self.heard.wait(self._left(_GROK_BRIEF_S)) and not self.places():
             # A list kept with the login can be cut down to a few models, or old.
-            kept = {"xai": ["grok-4.7"], **model_roles.cached_lists()}
-            known = _grok_known()[1] | {name for entry in self.role.models for name, _ in model_roles.placed(entry, kept)}
+            known = _grok_known()[1] | {name for entry in self.models
+                                        for name, _ in model_roles.placed(entry, model_roles.cached_lists())}
             if self.silent is None or self.silent & known:
                 self.heard.wait(self._left(_GROK_LOOKUP_S))
         if self.offered is None:
@@ -340,7 +340,7 @@ class GrokLookup:
         if self.offered is None:
             self.heard.wait()
             self.settle()
-        return None if self.offered else msgs.GROK_OFF.said(model=self.role.model)
+        return None if self.offered else msgs.GROK_OFF.said(model=self.models[0])
 
 
 def _grok_known() -> tuple[Path, set[str]]:
@@ -352,7 +352,18 @@ def _grok_known() -> tuple[Path, set[str]]:
 
 
 # One lookup for the chat of this process and its subagents.
-grok_lookup = functools.cache(GrokLookup)
+_grok_lookup = functools.cache(GrokLookup)
+
+
+def grok_lookup(source: Any) -> GrokLookup | None:
+    """The lookup for ``source``, a Config or a ToolContext, begun if it was
+    not; None with GROK_SEARCH_MODEL empty. That names a model or a role."""
+    setting = _key("GROK_SEARCH_MODEL", source)
+    if setting is None:
+        return None
+    roles = model_roles.table(getattr(getattr(source, "config", source), "settings", None))
+    role = model_roles.role_name(setting, roles)
+    return _grok_lookup(role and model_roles.entries(role, roles) or (setting,), source.user_agent)
 
 
 def _grok_logins() -> dict[str, ModelRoute]:
@@ -391,13 +402,11 @@ def grok_search(
     if x_search is not False:
         search_tools.append({"type": "x_search"})
     payload: dict[str, Any] = {"input": question, "tools": search_tools}
-    if context.grok_role.effort not in (None, "off"):
-        payload["reasoning"] = {"effort": context.grok_role.effort}
     if off := unavailable("grok_search", context):
         return off
     failed: list[str] = []
     routes = _grok_logins()
-    for name, model in grok_lookup(context.grok_role, context.user_agent).places():
+    for name, model in grok_lookup(context).places():
         if name not in routes:
             continue
         answer = _ask_grok(routes[name], {"model": model, **payload}, context)
