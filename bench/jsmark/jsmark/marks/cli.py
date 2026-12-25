@@ -288,7 +288,9 @@ def listing_cases() -> list[CliCase]:
     if not jsapi.has_command("session"):
         return out
     return out + [
-        CliCase(T, "session-table", P("session"), contains="jsmark-standard"),
+        # the newest chats: each run adds some, and the standard chat leaves the page
+        CliCase(T, "session-table", P("session"), check=lambda out: "" if "jsmark-standard" in out
+                or "--json prints every chat" in out else f"no chats listed: {out[-200:]!r}"),
         CliCase(T, "logins-table", P("auth", "list")), CliCase(T, "logins-table-json", P("auth", "list", "--json")),
         CliCase(T, "models-names", P("--list-models", "names", "--json"), contains="opus"),
         CliCase(T, "session-words", P("session", "dir:/", "mode:repl"), exits=(0, 1)),
