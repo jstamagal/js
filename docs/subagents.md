@@ -254,7 +254,6 @@ Child contexts do not inherit:
 - selected tool surface
 - read-before-write set
 - file hashes
-- search cache
 
 ## Predefined Subagent Types
 

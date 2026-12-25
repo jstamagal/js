@@ -162,7 +162,8 @@ def notice(message: Any, /, *, stderr: bool = True, flush: bool = True, **fields
     emit(event("notice", message=message, fields=fields, stderr=stderr, flush=flush))
 
 
-_noticed: set[str] = set()
+# What `notice_once` has told, and the message and fields it told it in.
+noticed: dict[str, tuple[Any, dict[str, Any]]] = {}
 _noticed_lock = threading.Lock()
 
 
@@ -170,9 +171,9 @@ def notice_once(what: str, message: Any, /, **fields: Any) -> None:
     """`notice` the first time this process has ``what`` to tell; later times
     stay quiet."""
     with _noticed_lock:
-        if what in _noticed:
+        if what in noticed:
             return
-        _noticed.add(what)
+        noticed[what] = message, fields
     notice(message, **fields)
 
 

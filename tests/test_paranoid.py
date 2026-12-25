@@ -147,7 +147,7 @@ def test_an_invalid_value_for_a_secret_setting_is_never_echoed(monkeypatch, caps
             setting_layers.parse_extra_arg(f"{key}={bad}")
         assert SENTINEL not in str(caught.value), key
         capsys.readouterr()
-        output._noticed.clear()
+        output.noticed.clear()
         setting_layers.apply_env_overrides({}, {f"JS_{key}": bad})
         warned = capsys.readouterr().err
         assert warned and SENTINEL not in warned, key

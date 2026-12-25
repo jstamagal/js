@@ -34,7 +34,7 @@ exact. Line numbers are left out on purpose because they drift.
 
 `run_assembly.settle(cfg, ...)` produces the `SettledRun` that `-p`, the REPL,
 `js bench` and swarm start from. `SettledRun.turn_kwargs()` gives the
-`run_turn_async` keyword arguments: `tool_registry`, `sampling`, and
+`run_turn_async` keyword arguments: `tool_registry`, and
 `reasoning_effort_override` when an effort is named. The model and its route
 are the ones in `cfg`; to run a turn on another model, route the config first
 (`run_assembly.route`).
@@ -74,7 +74,7 @@ async def run_turn_async(cfg, system, messages, telemetry,
 
 ## Setup, before the first model call
 
-1. `sampling` defaults to `login_defaults.sampling(cfg)`.
+1. The sampling is `login_defaults.sampling(cfg)`.
 2. `cfg = login_defaults.for_turn(cfg)` applies the saved login defaults of
    cfg's model.
 3. `settings.bind_live_settings(cfg.settings)`: what `settings.live_value` reads in this turn.

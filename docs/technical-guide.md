@@ -460,7 +460,6 @@ subagent run directories, its workspace and log directories),
 - fetch timeout
 - vision enabled flag
 - the read ledger (`reads`) behind read-before-write checks
-- search cache
 
 `run_turn_async()` hydrates the active context from `Config` each turn: the
 `on_context` rows of `js/turn_settings.py` (`turn_settings.install`), agent id,
@@ -469,8 +468,7 @@ re-projected from the live settings store before each turn
 (`turn_settings.project`), so `/set` of any row takes effect on the next turn.
 
 Child task contexts copy the parent's cwd, model and `on_context` rows
-(`turn_settings.inherit`) but start with fresh read sets, snapshots, and
-search cache. A subagent's Config is made from its parent's turn Config as it
+(`turn_settings.inherit`) but start with a fresh read ledger. A subagent's Config is made from its parent's turn Config as it
 starts and kept while it runs, so a `/set` of anything a turn reads reaches
 the main agent's next turn and the agents started after it; `/set` says so
 while subagents run (`settings.reach`).

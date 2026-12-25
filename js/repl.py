@@ -1507,6 +1507,8 @@ def start_repl(args: argparse.Namespace, sources: InvocationSources, agent: str 
     state.settings_watch = settings_watch.SettingsWatch(files)
     # The settled config still names the session that a -n run reads.
     history = _repl_history(settled.config, lambda: state.config_now(cfg).agent_id)
+    # The screen covers what was told on the terminal before it opened.
+    notices += [msgs.line_for(message, **fields) for message, fields in output.noticed.values()]
     session = Repl(cfg, state, history,
                    _startup_banner(cfg, state, notices, [*rc_errors, *key_errors]),
                    save_session=not args.no_save)
