@@ -131,9 +131,6 @@ class _Session:
             self.lock.release()
         return reply["text"]
 
-    def running(self) -> bool:
-        return bool(descendants(self.process.pid))
-
     def hang_up(self) -> None:
         """End the engine, which ends the program first. One that waits, for a call
         or after one that left, reads nothing until then, so it is killed."""
@@ -257,7 +254,7 @@ def _start(context: ToolContext, session: str, command: str, cwd: str, cols: int
         state = engine_session()
     except (OSError, EngineError) as exc:
         return f"ERROR: could not start the terminal engine: {type(exc).__name__}: {exc}"
-    # Named before it runs, so that `/jobs` and a stop reach it while this call
+    # Named before it runs, so that a stop reaches it while this call
     # waits; locked, so that no other call's request comes before its start.
     with state.lock:
         with _NAMING:

@@ -968,8 +968,7 @@ between the two; the row under the input line says so for as long.
 - **Subagents and commands in the background** go on when a turn is stopped.
   Ctrl-C with no turn running stops the subagents, and the model hears of it with
   your next message. In a subagent's window both keys act on that subagent. The
-  agents pane and `/cancel ID` stop one of them, and `/cancel NAME` a program in
-  the agent's terminals (`/jobs` lists them).
+  agents pane and `/cancel ID` stop one of them.
 - **Quitting**: Ctrl-C twice, or Ctrl-D twice on an empty line. With a
   subagent running, in any window, or a command or terminal in the background, js
   first asks whether to stop it and exit, or to stay.

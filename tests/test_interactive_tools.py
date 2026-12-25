@@ -195,9 +195,10 @@ def test_a_session_whose_start_or_do_waits_can_be_stopped_and_replaced(tmp_path)
         second.join(10)
         assert len(answers) == 2
         # The call that waited on the old session has not taken the new one's name.
-        assert context.terminal_sessions["main"].command == "cat" and context.terminal_sessions["main"].running()
+        assert context.terminal_sessions["main"].command == "cat"
+        assert capped_process.descendants(context.terminal_sessions["main"].process.pid)
         _ok(ptyd("start", command="echo done", until={"exit": True}, context=context))
-        assert not context.terminal_sessions["main"].running()
+        assert not capped_process.descendants(context.terminal_sessions["main"].process.pid)
     finally:
         close_terminal_sessions(context)
 
