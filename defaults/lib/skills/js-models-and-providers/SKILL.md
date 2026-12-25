@@ -165,11 +165,11 @@ only where it knows the family:
 | `kimi` | minimal low medium high | same |
 | `glm` | none low medium high xhigh max | same |
 | `deepseek` | low medium high xhigh max | same |
-| `minimax-m3.1-flash` | low medium high xhigh max | same, and the minimax provider |
+| `minimax-m4`, `minimax-m3.1-flash` | low medium high xhigh max | same, and the minimax provider |
 
 Any other model gets the word **as typed**. A 400 for `max` on an unknown
-model is the endpoint's answer. Pick a level it serves. `off` on Claude ≥ 5.5,
-fable or mythos sends effort `low` (`ANTHROPIC_REQUIRED_EFFORT`), because
+model is the endpoint's answer. Pick a level it serves. `off` on Claude ≥ 5.5
+(not haiku), fable or mythos sends effort `low` (`ANTHROPIC_REQUIRED_EFFORT`), because
 `disabled` is a 400 there. The run banner shows what was sent (`effort=...`).
 
 ## Precedence of per-run values

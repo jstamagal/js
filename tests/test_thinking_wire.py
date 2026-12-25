@@ -301,9 +301,9 @@ def test_an_adaptive_model_gets_adaptive_thinking_and_an_effort(monkeypatch, mod
     }
 
 
-@pytest.mark.parametrize("effort", ["off", "none"])
-def test_off_disables_thinking_where_the_model_accepts_it(monkeypatch, effort):
-    body = _send(monkeypatch, provider="anthropic", model="claude-opus-4-8", effort=effort, max_out=64000)
+@pytest.mark.parametrize(("model", "effort"), [("claude-opus-4-8", "off"), ("claude-haiku-5-5", "none")])
+def test_off_disables_thinking_where_the_model_accepts_it(monkeypatch, model, effort):
+    body = _send(monkeypatch, provider="anthropic", model=model, effort=effort, max_out=64000)
 
     assert body["thinking"] == {"type": "disabled"}
     assert "output_config" not in body

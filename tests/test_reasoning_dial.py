@@ -148,7 +148,7 @@ def _effort_sent(provider_id, model, effort):
         ("openai", "kimi-k2.7-code", "spoon", "spoon"), # a non-ladder word stays as typed
         ("deepseek", "deepseek-chat", "high", "high"),
         ("openai", "MiniMax-M3.1-Flash", "off", "low"),  # MiniMax's OpenAI endpoint: reasoning_effort
-        ("minimax", "MiniMax-M3.1-Flash", "minimal", "low"),
+        ("minimax", "MiniMax-M4", "off", "low"),
         ("minimax", "MiniMax-M3", "spoon", "spoon"),
     ],
 )

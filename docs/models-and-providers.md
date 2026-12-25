@@ -427,7 +427,7 @@ carries the effort as `output_config.effort` (`js/reasoning.py`):
   `thinking: {"type": "adaptive", "display": "summarized"}` with the effort
   snapped to the stops the model serves (no `xhigh` on 4.6). `off` sends
   `thinking: {"type": "disabled"}`; on the models that always think (Fable,
-  Mythos, Claude 5.5 and later) it sends `ANTHROPIC_REQUIRED_EFFORT` (`low`)
+  Mythos, Claude 5.5 and later except Haiku) it sends `ANTHROPIC_REQUIRED_EFFORT` (`low`)
   instead, and the run line shows `low`.
 - Every other model gets the effort word as typed and no `thinking`.
 - `THINKING_BUDGET`, when set beside an effort, makes `thinking`
