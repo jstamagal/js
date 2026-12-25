@@ -34,11 +34,14 @@ class SecondPress:
     def clear(self) -> None:
         self.text = ""
 
+    def waiting(self, act: str) -> bool:
+        return asyncio.get_running_loop().time() < self._armed.get(act, 0.0)
+
     def due(self, act: str) -> bool:
         """Whether this press is the second for ``act``; else it is the first."""
-        now = asyncio.get_running_loop().time()
-        if now < self._armed.pop(act, 0.0):
+        if self.waiting(act):
+            del self._armed[act]
             self.clear()
             return True
-        self._armed[act] = now + float(fset.setting_value("EXIT_ARM_TIMEOUT"))
+        self._armed[act] = asyncio.get_running_loop().time() + float(fset.setting_value("EXIT_ARM_TIMEOUT"))
         return False

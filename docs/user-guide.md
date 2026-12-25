@@ -651,9 +651,10 @@ the next turn. Once it has finished, a line runs a new turn on the
 subagent's own session with its own agent, model, effort and tools, as
 resuming it would. That conversation stays in the subagent's session: the
 result its task returned to the parent stands, and the parent is not told.
-Esc in a subagent's window stops what runs there and stays; Ctrl-C stops it and
-goes back to the original conversation, whose own turn goes on. The bar in a subagent's
-window shows that subagent's model, agent, session and turn.
+Esc in a subagent's window stops what runs there and stays, and with nothing
+running goes back to the original conversation; Ctrl-C does both at once. The
+original conversation's own turn goes on. The bar in a subagent's window shows
+that subagent's model, agent, session and turn.
 
 Every retry prints a line: it names the failure it follows and its wait,
 the wait counts down (on its own line under `-p`, on the status bar in the

@@ -839,10 +839,12 @@ def build_app(
 
     ``on_interrupt`` stops what runs in the window on screen and is false when
     nothing there could be stopped. The interrupt and the cancel_turn key both
-    call it, and a press that stopped something does nothing else. With nothing
-    to stop, an act that would cost something takes a second press within
-    `EXIT_ARM_TIMEOUT` (`second_press.SecondPress`), and the row under the
-    input says so meanwhile:
+    call it, and a press that stopped something does nothing else. In a window
+    other than the first, interrupt goes back to that one, and so does
+    cancel_turn when nothing ran; a cancel_turn that stopped something there
+    is a first press too. Else an act that would cost something takes a second
+    press within `EXIT_ARM_TIMEOUT` (`second_press.SecondPress`), and the row
+    under the input says so meanwhile:
     - interrupt clears the input line, which the history keeps, calls
       ``on_idle_interrupt``, and pressed again quits.
     - cancel_turn closes the completion menu; else it clears a line with text
@@ -936,12 +938,12 @@ def build_app(
         if event.app.layout.is_searching:
             stop_search()
             return None
-        if on_interrupt():
-            # Out of the window of the subagent it stopped.
-            windows.switch(windows.main.number)
-            return None
-        if event.current_buffer is ex_buffer:
+        stopped = on_interrupt()
+        if event.current_buffer is ex_buffer and not stopped:
             _ex_close(event.app)
+            return None
+        if stopped or windows.current != windows.main.number:
+            windows.switch(windows.main.number)
             return None
         if hint.due("quit"):
             return _quit()
@@ -956,17 +958,24 @@ def build_app(
             stop_search()
         elif input_buffer.complete_state is not None:
             input_buffer.cancel_completion()
-        elif on_interrupt():
-            pass
-        elif not input_buffer.text:
-            if hint.due("rewind"):
-                return on_rewind()
-        elif event.app.editing_mode is EditingMode.VI:
-            pass
-        elif hint.due("clear"):
-            input_buffer.reset(append_to_history=True)
         else:
-            _armed(msgs.CLEAR_ARMED, "cancel_turn")
+            stopped = on_interrupt()
+            if windows.current == windows.main.number:
+                if stopped:
+                    return None
+            elif not stopped:
+                windows.switch(windows.main.number)
+                if input_buffer.text and not hint.waiting("clear"):
+                    return None
+            if not input_buffer.text:
+                if hint.due("rewind"):
+                    return on_rewind()
+            elif event.app.editing_mode is EditingMode.VI:
+                pass
+            elif hint.due("clear"):
+                input_buffer.reset(append_to_history=True)
+            else:
+                _armed(msgs.CLEAR_ARMED, "cancel_turn")
         return None
 
     def _ctrl_d(event):
