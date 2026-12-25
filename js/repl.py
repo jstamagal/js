@@ -527,7 +527,6 @@ class Turns:
             await agent_messages.initialize(
                 turn_cfg, state.prompt_spec, state.messages, self.telemetry, system=state.system,
                 tool_registry=state.tool_registry,
-                sampling=login_defaults.sampling(turn_cfg),
                 event_hooks=state.events, mcp_host=state.mcp_host,
                 echo_user=display_mod.echo_user,
             )
@@ -851,7 +850,6 @@ class Turns:
                 started=lambda: conversation.append_turn(cfg, user_message),
                 reasoning_effort_override=turn_cfg.reasoning_effort,
                 max_output_override=turn_cfg.max_output_tokens,
-                sampling=login_defaults.sampling(turn_cfg),
                 event_hooks=state.events,
                 mcp_host=state.mcp_host,
                 steer=lambda: self._take_steer(turn_cfg),
@@ -1134,7 +1132,7 @@ class Repl:
             echo=lambda line: self._takes(line) and _echoes(line, state) and not (
                 windows.on_screen() is None and self.turns.holds_echo(line)),
             on_ex=self._on_ex,
-            key_bindings=merge_key_bindings([clipimage.key_bindings(lambda: state.settings),
+            key_bindings=merge_key_bindings([clipimage.key_bindings(lambda: state.settings, state.keymap),
                                              pastes.key_bindings(lambda: state.settings)]),
             keymap=state.keymap,
             windows=windows.windows,
@@ -1228,8 +1226,9 @@ class Repl:
     async def _grok_lookup(self) -> None:
         cfg = self.state.config_for_turn(self.cfg)
         lookup = self.state.tool_registry.grok_lookup(cfg, cfg.model)
-        # With no model at all the first screen has its line already.
-        if lookup is not None and cfg.model and await asyncio.to_thread(lookup.heard.wait) and not lookup.places():
+        # With no model at all the first screen has its line already, and the stock setting is nobody's wish.
+        if (lookup is not None and cfg.model and cfg.grok_search_model != settings.default_value("GROK_SEARCH_MODEL")
+                and await asyncio.to_thread(lookup.heard.wait) and not lookup.places()):
             msgs.say_said(await asyncio.to_thread(lookup.why_not))
 
     async def _board_looks(self, panel: board_panel.BoardPanel) -> None:
@@ -1548,16 +1547,22 @@ class Repl:
 def start_repl(args: argparse.Namespace, sources: InvocationSources, agent: str | None) -> int:
     os.environ["JS_MODE"] = "repl"
     session_catalog.session_leases.start["mode"] = "repl"
+    # The screen, which opens later, covers what is printed now.
+    held: list[output.OutputEvent] = []
     try:
-        opened = run_opening.open_run(args.session, sources, run_assembly.REPL, save=not args.no_save, agent_id=agent,
-                                      model=args.model, reasoning=args.reasoning, caller_key=args.session_key)
+        with output.using_sink(SimpleNamespace(emit=held.append)):
+            opened = run_opening.open_run(args.session, sources, run_assembly.REPL, save=not args.no_save, agent_id=agent,
+                                          model=args.model, reasoning=args.reasoning, caller_key=args.session_key)
     except run_assembly.RunNotSettled as e:
+        for event in held:
+            output.emit(event)
         msgs.warn(msgs.FAILED, error=e.shown)
         return 2
     cfg, settled, resumed, prompt_spec = opened.config, opened.settled, opened.settled.resume, opened.settled.prompt_spec
     M.append_mark(cfg.session_file, "session_start")
     # They go out with the banner, which the screen shows before its prompt.
-    notices = [msgs.line_for(notice.message, **notice.fields) for notice in opened.notices]
+    said = [event.fields["message"].said(**event.fields["fields"]) for event in held if event.name == "notice"]
+    notices = [msgs.line_for(notice.message, **notice.fields) for notice in (*said, *opened.notices)]
     if resumed.from_stamp:
         args.model = resumed.model
     # The live state resolves the agent and login layers every turn. Compared
@@ -1593,6 +1598,8 @@ def start_repl(args: argparse.Namespace, sources: InvocationSources, agent: str 
     state.settings_watch = settings_watch.SettingsWatch(files)
     # The settled config still names the session that a -n run reads.
     history = _repl_history(settled.config, lambda: state.config_now(cfg).agent_id)
+    # The screen covers what was told on the terminal before it opened.
+    notices += [msgs.line_for(message, **fields) for message, fields in output.noticed.values()]
     session = Repl(cfg, state, history,
                    _startup_banner(cfg, state, [*notices, *state.to_show], [*rc_errors, *key_errors, *no_model]),
                    save_session=not args.no_save)

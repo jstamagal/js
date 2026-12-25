@@ -968,7 +968,8 @@ between the two; the row under the input line says so for as long.
 - **Subagents and commands in the background** go on when a turn is stopped.
   Ctrl-C with no turn running stops the subagents, and the model hears of it with
   your next message. In a subagent's window both keys act on that subagent. The
-  agents pane and `/cancel ID` stop one of them.
+  agents pane and `/cancel ID` stop one of them, and `/cancel NAME` a program in
+  the agent's terminals (`/jobs` lists them).
 - **Quitting**: Ctrl-C twice, or Ctrl-D twice on an empty line. With a
   subagent running, in any window, or a command or terminal in the background, js
   first asks whether to stop it and exit, or to stay.
@@ -1326,7 +1327,7 @@ doing anything, so the working directory, project config lookup, and tools all
 see `<dir>`, and it puts the tools in a jail:
 
 - Every tool that starts a process (`shell`, `kernel` and the toolbox on it,
-  `terminal_session`, the MCP stdio servers) runs under
+  `ptyd`, the MCP stdio servers) runs under
   bubblewrap. `<dir>` is
   bound read-write at its real path. What else `/` shows is `JAIL_ROOT`:
   `full` is the host's `/`, read-only; `system` is only the `JAIL_SYSTEM_DIRS`
@@ -1494,7 +1495,8 @@ kitty terminal with `kitten clipboard -g -m image/png /dev/stdout`, which asks
 the kitty on your desk for its clipboard (kitty may show a permission prompt;
 see its `clipboard_control`); `PASTE_IMAGE_COMMAND`
 names another command that prints the image, and `PASTE_IMAGE_KEY` moves the
-key (`/set PASTE_IMAGE_KEY escape v` for Alt-V). With no clipboard, such as
+key (`/set PASTE_IMAGE_KEY escape v` for Alt-V); a line about
+the same key in the keybindings file wins over it. With no clipboard, such as
 on the Linux console, the key prints one line and the input line stays as it
 was. Placeholders count up for the whole run, so a line recalled from history
 still carries its image.
@@ -1726,8 +1728,8 @@ apply) with the scaffold `agent.yaml` and an empty `01-prompt.md`, so `js -a NAM
 right away runs with the scaffold's tools and no prompt. Flags set agent.yaml
 keys over the scaffold's: `-t` the tools, replacing the scaffold's list, in
 agent.yaml's grammar on one line, entries separated by commas or spaces
-(`-t "*:ban, shell, edit:lazy, tag:web"`; a bare name is `:eager`), `-m` the model, `--secondary-model`,
-`-r` the reasoning effort, and `--max-tokens` the output cap. `--kind KIND`
+(`-t "*:ban, shell, edit:lazy, tag:web"`; a bare name is `:eager`), `-m` the model, `--fallback`
+what the agent goes on with when that fails (again for the next one), `-r` the reasoning effort, and `--max-tokens` the output cap. `--kind KIND`
 and `--description TEXT` set the kind and description. `-p TEXT` supplies the
 prompt. `-j JSON` takes the
 whole order as one object instead of the flags: `agent` the name (or give NAME),
@@ -1950,12 +1952,12 @@ The tools of the `MCP_SERVERS` servers are the other way round: every agent
 with a tool list can load all of them through `tool_discovery`, whether or
 not its list names MCP, and the list turns them off with a ban. `mcp:ban`
 bans every server (and the `mcp_*` resource and prompt controls),
-`ptyd:ban` the whole of server `ptyd`, `ptyd__term_start:ban` one tool of
-it, and `ptyd__*:ban` is a glob over them. `"*:ban"` bans them too, so
+`github:ban` the whole of server `github`, `github__create_issue:ban` one tool of
+it, and `github__*:ban` is a glob over them. `"*:ban"` bans them too, so
 `js --tools "*:ban, jev"` is `jev` alone, while `js --tools jev` is `jev`
 with every server's tools behind `tool_discovery`. Naming a server or tool
-`eager` or `lazy` lets it past a broader ban: `[mcp:ban, ptyd:lazy]` is
-`ptyd` alone. `--no-mcp` turns the servers off for a whole run, its
+`eager` or `lazy` lets it past a broader ban: `[mcp:ban, github:lazy]` is
+`github` alone. `--no-mcp` turns the servers off for a whole run, its
 subagents included.
 
 Each server's `load` in `MCP_SERVERS` says how its tools reach every agent:
@@ -1969,7 +1971,7 @@ set MCP_SERVERS {"notebooklm": {"command": "notebooklm-mcp"}, "cua": {"command":
 
 An agent's list makes a server or one of its tools eager or lazy for
 itself by naming it: `notebooklm:eager` (or a bare `notebooklm`),
-`ptyd__term_start:eager`, `ptyd:lazy`. `/tools` lists the servers the model
+`github__create_issue:eager`, `github:lazy`. `/tools` lists the servers the model
 has, each `eager` or `lazy`.
 Details: [tool-system.md](tool-system.md).
 

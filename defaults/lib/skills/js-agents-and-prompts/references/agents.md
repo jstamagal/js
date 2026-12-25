@@ -36,7 +36,7 @@ formats; they fail the load with a line pointing at `agent.yaml`. Frontmatter in
 
 Optional; without it the agent has no tools, no model pin and no effort.
 Exactly these keys (anything else fails:
-`unknown key(s) X (allowed: description, kind, model, secondary_model, reasoning, max_tokens, sampling, tools, models, aliases, subagents, snippets, read_only) in <path>`):
+`unknown key(s) X (allowed: description, kind, model, fallback, reasoning, max_tokens, sampling, tools, models, aliases, subagents, snippets, read_only) in <path>`):
 
 ```yaml
 description: Summarize one file in five lines.   # one line on what it is for
@@ -64,7 +64,7 @@ models:                       # per-model profiles: words matched in the model o
     sampling: {temperature: 0.2}
     reasoning: low
     prompt: other-agent       # take another agent's prompt text
-secondary_model: ""           # parsed, reserved; not used for fallback
+fallback: [cpa/gpt-6.1-terra] # what the agent goes on with when its model fails; one model or a list
 ```
 
 Notes that matter:
@@ -72,6 +72,10 @@ Notes that matter:
 - `model:` applies to a **fresh** session when the operator did not pin a
   model: `-m`, a `JS_*` env var and `--extra` always win over it. A resumed
   session comes back on the model its last turn used.
+- `fallback:` is what the agent goes on with when its model fails for good, as a
+  role's `fallback` does: after the entries of a role that `model:` names, and
+  without `model:` behind whatever model the agent gets. A model named for the
+  run (`-m`, `/model`, `JS_MODEL`, the task call's) goes without it.
 - `reasoning: off` unquoted is YAML `false`; js handles it as `off`.
 - `tools:` entries are `NAME` or `NAME:modifier`; a bare `read` is `read:eager`.
   A malformed entry fails the load:

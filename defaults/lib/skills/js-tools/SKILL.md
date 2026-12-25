@@ -2,7 +2,7 @@
 name: js-tools
 description: js tools: tool selection in agent.yaml and tools.yaml (`noun:eager` `noun:lazy` `noun:ban`), lazy `tool_discovery`, read, write and edit, shell and kernel jobs and handles, toolbox saved tools, skills (SKILL.md frontmatter, `paths:` reminders), MCP servers, and adding a tool. Load when a tool is missing, refused or misbehaving, or when writing a skill.
 paths:
-  - js/toolkit/{core,registry,policy,discovery,descriptions,tool_suites,fs,fs_tools,file_search,file_bytes,reads,notebook,pi_text,pi_plain,terminal_plain,shell,pi_bash,fetch,kernel,kernel_process,toolbox,toolbox_source,skill}.py
+  - js/toolkit/{core,registry,policy,discovery,descriptions,fs,fs_tools,file_search,file_bytes,reads,notebook,pi_text,pi_plain,terminal_plain,shell,fetch,kernel,kernel_process,toolbox,toolbox_source,skill}.py
   - js/skills.py
   - js/mcp
   - defaults/etc/tool_descriptions
@@ -17,9 +17,9 @@ Deeper references sit beside this file:
 
 | File | Read it for |
 |---|---|
-| [surface.md](surface.md) | agent.yaml `tools:`, tools.yaml, eager/lazy/ban, `tool_discovery`, aliases, `--tools`/`--pi`, Claude Code → js names |
+| [surface.md](surface.md) | agent.yaml `tools:`, tools.yaml, eager/lazy/ban, `tool_discovery`, aliases, `--tools`, Claude Code → js names |
 | [files.md](files.md) | read/write/edit/remove/fs_search, long files, files that changed since they were read, result caps and spill files |
-| [shell-and-net.md](shell-and-net.md) | shell process model, terminal_session, pi_bash, fetch, browse, browser_probe, web search, jev, managed binaries, `on tool_call` hooks |
+| [shell-and-net.md](shell-and-net.md) | shell process model, ptyd, fetch, browse, browser_probe, web search, jev, managed binaries, `on tool_call` hooks |
 | [kernel-toolbox.md](kernel-toolbox.md) | the kernel, the `tools.*` calls of its cells, toolbox save/load/history/restore and where files live |
 | [skills.md](skills.md) | skill roots across layers, frontmatter keys, how a skill loads, `/skill` |
 | [mcp.md](mcp.md) | `MCP_SERVERS`, `load` (eager, lazy, off), transports, `server__tool` naming, controls, redaction |
@@ -42,19 +42,18 @@ for t in registry_for_roots(paths.agent_roots()).tools: print(t.source, t.name)"
 | shell | `shell` `fetch` | `toolkit/shell.py`, `toolkit/fetch.py` | Commands with wait-then-handle; HTTP and `file://` with HTML-to-text and streamed `save` |
 | search | `serper_search` `grok_search` `context7` `browse` | `toolkit/web_search.py` | Keyed web search, Context7 library docs, JS-rendered page reads (obscura) |
 | browser | `browser_probe` | `toolkit/browser.py` | Chromium screenshots, metrics and clicks (Playwright) |
-| terminal | `terminal_session` `terminal_snapshot` | `toolkit/terminal.py` | Drive interactive programs in a PTY; PNG of the screen |
+| terminal | `ptyd` | `toolkit/terminal.py` | Drive programs in a PTY that keep running; text or PNG of the screen |
 | kernel | `kernel` | `toolkit/kernel.py`, `kernel_process.py` | Python cells that share one namespace; they run shell commands, show pictures and call other tools as `tools.<name>()` |
 | toolbox | `toolbox` | `toolkit/toolbox.py` | Save kernel functions as revisioned files that later sessions load |
 | jev | `jev` | `toolkit/jev.py` | TypeSafe's judgment model: calibrated yes/no, choice and score answers |
 | meta | `skill` `task` | `toolkit/skill.py`, `subagents.py` | Load a skill, run subagents (only the agents under `subagents/`; no agent is a tool) |
-| pi | `pi_bash` | `toolkit/pi_bash.py` | A port of Pi's bash. `--pi` publishes it as `bash` beside js's read/write/edit |
 | swarm | `send` `who` `claim` `release` `subscribe` `wake_me` `retire` `recruit` `post_task` `take_task` `finish_task` `tasks` | `toolkit/bus_tools.py` | Message bus. Swarm members get these automatically |
 | board | `post` `ask` | `toolkit/bus_tools.py` | A subagent's posts to its board, and its questions |
 | media | `generate` | `toolkit/generate.py` | Images, video, speech, transcripts, music, sfx through `js generate`'s pipeline; its prompt writers are the agents under `media/` |
 | (per turn) | `tool_discovery`; `mcp_resource_*`, `mcp_prompt_*`; remote `server__tool` | `toolkit/discovery.py`, `js/mcp/host.py` | Deferred loading; MCP |
 
 Some tools are only published when something is present:
-- `serper_search` is dropped from the surface without `SERPER_API_KEY`; `grok_search` when `GROK_SEARCH_MODEL` is unset or no login lists it. `context7` works without `CONTEXT7_API_KEY`.
+- `serper_search` is dropped from the surface without `SERPER_API_KEY`; `grok_search` when no login lists `GROK_SEARCH_MODEL` (stock `grok-4.7`) or that is empty. `context7` works without `CONTEXT7_API_KEY`.
 - `kernel` is dropped without IPython, the `kernel` extra.
 - `jev` stays published without `TYPESAFE_API_KEY` and errors when called.
 - `browse` needs obscura and `browser_probe` needs Playwright and Chromium. Both only check when called.
@@ -129,7 +128,7 @@ A matching call is refused before it runs: `ERROR: shell call refused before run
 | ToolSearch | `tool_discovery` |
 | TodoWrite | none |
 
-Dispatch resolves names case-insensitively, so a model saying `Read`, `Edit` or `Task` still works. `Bash`, `Grep` and `Glob` do not resolve unless an alias maps them: an `aliases:` block in agent.yaml or the `TOOL_ALIASES` setting. `--pi` gives `read`, `write`, `edit` and `pi_bash` as `bash`. See surface.md.
+Dispatch resolves names case-insensitively, so a model saying `Read`, `Edit` or `Task` still works. `Bash`, `Grep` and `Glob` do not resolve unless an alias maps them: an `aliases:` block in agent.yaml or the `TOOL_ALIASES` setting. See surface.md.
 
 ## Source map
 
@@ -140,14 +139,13 @@ Dispatch resolves names case-insensitively, so a model saying `Read`, `Edit` or 
 | `js/toolkit/policy.py` | the one tool-entry grammar (`parse_entry`, `parse_text`), tags, intrinsic `tag:read_only`, tools.yaml loading, argument bans, `warn_unmatched`, `/tools` table |
 | `js/toolkit/discovery.py` | `tool_discovery` schema, BM25 search, catalog rows |
 | `js/toolkit/descriptions.py` | loading `<name>.md`, `<!--parameters-->` split, `<!--if:-->` flags |
-| `js/toolkit/tool_suites.py` | the `--pi` set and its ban fallbacks |
 | `js/turn_surface.py` | `SurfaceJournal`: loaded tools persisted as `tool_surface:` marks |
 | `js/model_profiles.py` | per-model `models:`/`TOOL_PROFILES` surfaces |
 | `js/tool_calls.py`, `js/tool_args.py`, `js/turn_dispatch.py` | alias rewriting, argument repair/coercion, dispatch, hooks and caps applied |
 | `js/result_caps.py`, `js/toolkit/results.py` | inline cap, spill, `PARALLEL_RESULTS_MAX` water-fill |
 | `js/toolkit/fs.py`, `fs_tools.py`, `pi_text.py`, `reads.py`, `file_search.py`, `file_bytes.py`, `path_hints.py`, `notebook.py`, `rust/files/` | file tools, Pi's rules, read ledger, hashes, `fs_search`'s missing-path hints |
 | `js/toolkit/shell.py`, `js/capped_process.py` | shell jobs and handles; capped head/tail capture, spill logs, process-session kill, `kill.log` |
-| `js/toolkit/terminal.py`, `terminal_plain.py`, `pi_bash.py` | PTY sessions, the engine where `js-term` is not built; Pi's bash |
+| `js/toolkit/terminal.py`, `terminal_plain.py` | PTY sessions; the engine where `js-term` is not built |
 | `js/toolkit/fetch.py`, `web_search.py`, `browser.py`, `jev.py` | network, browser, judgment tools |
 | `js/tool_binaries.py` | finds what `install.sh` and `just rust-build` put in `tools/bin/`; aria2 downloads |
 | `js/toolkit/kernel.py`, `kernel_process.py` | the kernel tool and the `tools.*` calls of its cells; the program it starts |

@@ -20,7 +20,7 @@ the mouse, the kitty keyboard, the recording and the picture.
 
 ## The contract with js
 
-js starts one `js-term` per `terminal_session` start, in its own process
+js starts one `js-term` per `start` of its `ptyd` tool, in its own process
 session, with stderr to `engine.log` in the session's directory. Each request
 is one line; each gets one reply line, in order:
 

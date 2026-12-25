@@ -12,28 +12,23 @@ from js import keys, screen
 
 def _drive(chunks, *, active=True, mode="emacs", prefix=False, completer=None, columns=80):
     cancelled = []
-    redrawn = []
+    lines = []
 
     async def main():
         def interrupt():
             cancelled.append(True)
             return active
 
-        def handlers(defaults):
-            if prefix:
-                defaults["redraw"] = screen.Handler(lambda event: redrawn.append(True))
-            return defaults
-
         keymap = keys.default_keymap()
         if prefix:
-            keymap, errors = keys.parse("bind escape r redraw", "/keys")
+            keymap, errors = keys.parse("bind escape r window_list", "/keys")
             assert not errors
         with create_pipe_input() as pipe, create_app_session(input=pipe, output=screen.FixedOutput(columns, 24)):
             app, _ = screen.build_app(
                 prompt="> ", history=InMemoryHistory(), completer=completer,
-                on_line=lambda line: None, on_interrupt=interrupt, on_eof=lambda: None,
+                on_line=lines.append, on_interrupt=interrupt, on_eof=lambda: None,
                 editing_mode=lambda: mode, turn_active=lambda: active,
-                keymap=keymap, handler_factory=handlers,
+                keymap=keymap,
             )
             task = asyncio.create_task(app.run_async())
             try:
@@ -54,7 +49,7 @@ def _drive(chunks, *, active=True, mode="emacs", prefix=False, completer=None, c
         return text, current_mode
 
     text, current_mode = asyncio.run(main())
-    return cancelled, redrawn, text, current_mode
+    return cancelled, lines, text, current_mode
 
 
 def test_busy_escape_cancels_at_once_without_clearing_input():
@@ -70,9 +65,9 @@ def test_escape_on_text_clears_it_on_its_second_press_whatever_is_typed_between(
 
 
 def test_registered_escape_prefix_wins_over_bare_escape():
-    cancelled, redrawn, _, _ = _drive(["\x1br"], prefix=True)
+    cancelled, lines, _, _ = _drive(["\x1br"], prefix=True)
     assert cancelled == []
-    assert redrawn == [True]
+    assert lines == ["/window"]
 
 
 def test_builtin_alt_key_is_not_consumed_as_bare_escape():

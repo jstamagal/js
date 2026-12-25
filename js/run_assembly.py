@@ -84,7 +84,7 @@ class SettledRun:
 
     def turn_kwargs(self, **more: Any) -> dict[str, Any]:
         effort = {} if self.effort is None else {"reasoning_effort_override": self.effort}
-        return {"tool_registry": self.registry, "sampling": login_defaults.sampling(self.config), **effort, **more}
+        return {"tool_registry": self.registry, **effort, **more}
 
 
 def registry_for(cfg: Any) -> Any:
@@ -138,11 +138,31 @@ def stamp_model(stamp: dict, cfg: Any) -> str | None:
 
 def _stamp_says_more(stamp: dict, model: str, cfg: Any) -> bool:
     """Whether ``model`` is the stamp's own, as a Continue line names it, and
-    -m would lose the role whose other models take over from it, or a provider
-    only an environment key reaches, which a set PROVIDER takes the id from."""
+    -m would lose the role or the fallback whose models take over from it, or a
+    provider only an environment key reaches, which a set PROVIDER takes the id
+    from."""
     provider = stamp.get("provider")
     return (model == f"{provider}/{stamp.get('model')}" and unreachable_stamp(stamp, cfg) is None
-            and (stamp.get("role") is not None or routing._saved_login(provider) is None))
+            and (stamp.get("role") is not None or stamp.get("fallback") or routing._saved_login(provider) is None))
+
+
+def stamped_ask(stamp: dict) -> routing.Ask | None:
+    model, provider, role = stamp.get("model"), stamp.get("provider"), stamp.get("role")
+    if not isinstance(model, str) or not model:
+        return None
+    return routing.Ask(routing.RESUME, model=model, whole=True, pins=False, role=role if isinstance(role, str) else None,
+                       provider_id=provider if isinstance(provider, str) else None)
+
+
+def with_fallback(ask: routing.Ask, stamp: dict, main: str, behind: routing.Ask | None) -> tuple[routing.Ask, ...]:
+    """``ask``, for the model of ``stamp``, with the agent's fallback ``behind``
+    it: its own model ``main`` first, as a role's takes over from its other
+    entries. Where another model was named for the chat, it has none."""
+    if behind is None:
+        return (ask,)
+    if stamp.get("fallback") is False:
+        return behind, ask
+    return (routing.changed(ask, fallback=(main, *behind.fallback)),)
 
 
 def resume(cfg: Any, model: str | None, reasoning: str | None, *, explicit_endpoint: bool = False) -> Resume:
@@ -165,12 +185,7 @@ def resume(cfg: Any, model: str | None, reasoning: str | None, *, explicit_endpo
         unreachable = unreachable_stamp(stamp, cfg)
         model = stamp_model(stamp, cfg)
         from_stamp = model is not None
-        stamped, provider = stamp.get("model"), stamp.get("provider")
-        if unreachable is None and isinstance(stamped, str) and stamped:
-            role = stamp.get("role")
-            ask = routing.Ask(routing.RESUME, model=stamped, whole=True, pins=False,
-                              role=role if isinstance(role, str) else None,
-                              provider_id=provider if isinstance(provider, str) else None)
+        ask = stamped_ask(stamp) if unreachable is None else None
     effort = stamped_effort(stamp) if reasoning is None else None
     if effort and model is not None and not from_stamp:
         pick = routing.resolve((*routing.asks_of(cfg), routing.Ask(routing.MODEL_FLAG, model=model))).pick
@@ -185,26 +200,32 @@ def as_agent(cfg: Any, agent: str) -> Any:
                    prompts_dir=paths.agent_dirs(agent, P.config_roots(cfg)))
 
 
-def route(cfg: Any, model: str | None, source: str = routing.MODEL_FLAG) -> Any:
+def route(cfg: Any, model: str | None, source: str = routing.MODEL_FLAG, *behind: routing.Ask) -> Any:
     """``cfg`` on the model this run names (-m, a task's or an agent's model).
     The id ``cfg`` was given as its endpoint's own is not read as
-    `provider/model` when it is named again."""
+    `provider/model` when it is named again. ``behind``: the agent's fallback."""
     if model is None:
         return cfg
     return config.asked(cfg, routing.Ask(source, model=model,
-                                         whole=model == cfg.model and routing.whole_model(cfg)))
+                                         whole=model == cfg.model and routing.whole_model(cfg)), *behind)
 
 
 def start_route(cfg: Any, prompt_spec: P.PromptSpec, resumed: Resume, *, config_pins: bool,
                 source: str = routing.MODEL_FLAG) -> Any:
     """``cfg`` on the model a session starts with: the one the run names, else
-    the session's stamp, else agent.yaml's `model:` for a fresh session."""
+    the session's stamp, else agent.yaml's `model:` for a fresh session. Its
+    `fallback:` is behind all but the first."""
+    behind = P.fallback_ask(prompt_spec, cfg.agent_id)
     if resumed.ask is not None:
-        return config.asked(cfg, resumed.ask)
-    if resumed.stamp is None:
-        ask = P.agent_ask(cfg, prompt_spec, resumed.model, config_pins=config_pins)
-        if ask is not None:
-            return config.asked(cfg, ask)
+        own = P.agent_ask(cfg, prompt_spec, None, config_pins=config_pins) if behind else None
+        main = (own or routing.settings_model(routing.asks_of(cfg))).model
+        return config.asked(cfg, *with_fallback(resumed.ask, resumed.stamp, main, behind))
+    ask = P.agent_ask(cfg, prompt_spec, resumed.model, config_pins=config_pins) if resumed.stamp is None else None
+    if behind is not None:
+        cfg = replace(cfg, asks=(*routing.asks_of(cfg), *([ask] if ask else []), behind))
+        return config.asked(cfg) if resumed.model is None else route(cfg, resumed.model, source)
+    if ask is not None:
+        return config.asked(cfg, ask)
     return config.looked_up(cfg) if resumed.model is None else route(cfg, resumed.model, source)
 
 
@@ -229,9 +250,11 @@ def resume_command(cfg: Any, *, prefix: str | None = None, flags: Iterable[str] 
 def resume_model_words(cfg: Any, explicit_endpoint: bool) -> list[str]:
     """The flag that puts a resumed run back on ``cfg``'s model: the role it
     was asked for by, or the model itself for `default`, which nobody typed,
-    and for a role that by its name would start on another model or effort."""
+    and for a role that by its name would start on another model or effort, or
+    without the agent's own fallback."""
     pick = getattr(cfg, "pick", None)
-    if (pick is not None and not explicit_endpoint and pick.role != model_roles.DEFAULT
+    if (pick is not None and not explicit_endpoint and pick.role not in ("", model_roles.DEFAULT)
+            and not routing.keeps_fallback(cfg.asks)
             and pick.effort in (None, cfg.reasoning_effort)
             and (pick.entry,) == model_roles.entries(pick.role, model_roles.table(cfg.settings))[:1]):
         return ["--model", pick.role]
@@ -335,6 +358,7 @@ def settle(cfg: Any, *, model: str | None = None, reasoning: str | None = None,
             cfg = replace(cfg, mcp=None)
         else:
             registry = registry_for(cfg).select(prompt_spec.tool_selectors, tool_aliases=prompt_spec.tool_aliases,
+                                                agent_id=cfg.agent_id if current().tools is None else None,
                                                 subagents=prompt_spec.subagents, read_only=prompt_spec.read_only)
     except policy.ToolPolicyError as exc:
         raise RunNotSettled(exc, P.format_prompt_load_error(cfg, exc)) from exc

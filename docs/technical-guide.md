@@ -203,8 +203,8 @@ built or does not load, `js/toolkit/pi_plain.py` gives the same answers in
 Python; a change to one goes into both, and `tests/test_file_tools.py` runs
 against each and compares them.
 
-`rust/term` is `js-term`, the terminal engine behind `terminal_session` and
-`terminal_snapshot` (`js/toolkit/terminal.py`). It is ptyd
+`rust/term` is `js-term`, the terminal engine behind the `ptyd` tool
+(`js/toolkit/terminal.py`). It is ptyd
 (github.com/jstamagal/ptyd, the engine's source of truth; `rust/Cargo.lock`
 pins the commit) built without its MCP server: a program on a PTY, Ghostty's
 VT core (libghostty-vt, built with the Zig 0.15.2 `scripts/ghostty-zig.sh`
@@ -508,11 +508,11 @@ re-projected from the live settings store before each turn
 (`turn_settings.project`), so `/set` of any row takes effect on the next turn.
 
 Child task contexts copy the parent's cwd, model and `on_context` rows
-(`turn_settings.inherit`) but start with fresh read sets, snapshots, and
-search cache. A subagent's Config is made from its parent's turn Config as it
-starts and kept while it runs, so a `/set` of anything a turn reads reaches
-the main agent's next turn and the agents started after it; `/set` says so
-while subagents run (`settings.reach`).
+(`turn_settings.inherit`) but start with a fresh read ledger and search
+cache. A subagent's
+Config is made from its parent's turn Config as it starts and kept while it
+runs, so a `/set` of anything a turn reads reaches the main agent's next turn
+and the agents started after it; `/set` says so while subagents run (`settings.reach`).
 
 The display settings (group `display`) are the operator's: every agent, at any
 depth, reads one as it draws (`settings.display_value`), from the REPL's live
@@ -567,7 +567,7 @@ The model-client stream scope owns HTTP response byte iterators for the OpenAI
 and Anthropic SDKs. `stream_transport.py` closes each iterator before its pool
 entry on normal completion or cancellation. This covers SSE termination before
 HTTP EOF with httpx2 2.12 (upstream pydantic/httpx2#1195). Custom transports are
-left as supplied. Recheck this adapter when upstream stream ownership changes.
+left as supplied.
 
 The same wrapper carries the network channel. `stream_model_async` opens a
 `NetCall` per request (`stream_transport.begin_call`); the response iterator

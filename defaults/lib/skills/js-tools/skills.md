@@ -16,7 +16,7 @@ The roots are listed from the lowest layer to the highest. A higher layer replac
 
 **Turning skills off**
 - `SKILLS_DISABLED` (a JSON list) removes skills from the catalog. The REPL's skill picker, bare `/skill`, edits it.
-- `--no-skills`, `--no-tools`, `--chat` and `--pi-strict` skip discovery.
+- `--no-skills`, `--no-tools` and `--chat` skip discovery.
 
 ## Frontmatter keys js honours
 

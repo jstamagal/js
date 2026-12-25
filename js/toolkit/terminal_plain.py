@@ -354,12 +354,12 @@ class _Session:
 
     def stop(self, name: str = "HUP") -> str:
         how, group = self.ended() or f"stopped with SIG{name}", self.group()
-        for leader in {self.child.pid, group or self.child.pid}:
-            with contextlib.suppress(OSError):
-                os.killpg(leader, _signal(name))
-        with contextlib.suppress(subprocess.TimeoutExpired):
-            self.child.wait(0.3)
-        capped_process.kill_pids(capped_process.session_members(self.child.pid))
+        for sent in (_signal(name), signal.SIGKILL):
+            for leader in {self.child.pid, group or self.child.pid}:
+                with contextlib.suppress(OSError):
+                    os.killpg(leader, sent)
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                self.child.wait(0.3)
         self.child.wait()
         return f"[{self.name}] {how}"
 

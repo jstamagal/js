@@ -251,7 +251,7 @@ def test_a_link_swapped_in_after_the_check_leads_no_tool_outside(jailed, tmp_pat
 
 
 @needs_bwrap
-@pytest.mark.parametrize("raced", ["terminal_snapshot", "local server"])
+@pytest.mark.parametrize("raced", ["screenshot", "local server"])
 def test_a_link_swapped_in_leads_the_engine_and_the_local_server_nowhere(jailed, tmp_path, monkeypatch, raced):
     outside = tmp_path / "outside.png"
     outside.write_text(SECRET)
@@ -266,11 +266,11 @@ def test_a_link_swapped_in_leads_the_engine_and_the_local_server_nowhere(jailed,
             inside.symlink_to(outside)
         return answer
 
-    if raced == "terminal_snapshot":
-        terminal.terminal_session(action="start", session="t", command="sh", context=jailed)
+    if raced == "screenshot":
+        terminal.ptyd(action="start", session="t", command="sh", context=jailed)
         monkeypatch.setattr(jail.Jail, "confine", swap)
         try:
-            tool("terminal_snapshot", jailed, session="t", output_path=str(inside))
+            tool("ptyd", jailed, action="screenshot", session="t", path=str(inside))
         finally:
             terminal.close_terminal_sessions(jailed)
     else:
@@ -856,10 +856,10 @@ def test_terminal_runs_in_the_jail(jailed, monkeypatch, mode, shown):
     monkeypatch.setenv("OPENAI_API_KEY", "sk-from-js")
     jailed.paranoid_mode = mode
     try:
-        terminal.terminal_session(action="start", session="t",
+        terminal.ptyd(action="start", session="t",
                                   command="ls -A ~; echo KEY=${OPENAI_API_KEY:-none}; echo DONE; sleep 5",
-                                  wait_ms=0, context=jailed)
-        screen = terminal.terminal_session(action="look", session="t", wait_for="^DONE",
+                                  timeout_ms=0, context=jailed)
+        screen = terminal.ptyd(action="do", session="t", until={"regex": "^DONE"}, view="full",
                                            context=jailed)
     finally:
         terminal.close_terminal_sessions(jailed)
@@ -1052,7 +1052,7 @@ def test_dash_C_refuses_a_bad_setting_without_a_traceback(monkeypatch, tmp_path)
 
 
 @needs_bwrap
-def test_file_tools_and_pi_bash_respect_the_same_jail(jailed, operator_home):
+def test_file_tools_respect_the_jail(jailed, operator_home):
     outside = operator_home / "notes.txt"
     for name, args in (
         ("read", {}),
@@ -1060,8 +1060,6 @@ def test_file_tools_and_pi_bash_respect_the_same_jail(jailed, operator_home):
         ("write", {"content": "changed"}),
     ):
         assert isinstance(tool(name, jailed, path=str(outside), **args), jail.Refusal)
-    result = tool("pi_bash", jailed, command='test ! -e "$HOME/notes.txt" && cat inside.txt')
-    assert not result.is_error and result.dehydrated() == "inside\n"
     assert outside.read_text() == SECRET
 
 
@@ -1135,20 +1133,20 @@ def test_ctrl_c_in_a_jailed_terminal_reaches_the_program_alone(jailed):
     the terminal is the program's to handle, and does not take the jail and
     the program down with it."""
     try:
-        terminal.terminal_session(action="start", session="t", command="python3 -q", wait_for="^>>>",
+        terminal.ptyd(action="start", session="t", command="python3 -q", until={"regex": "^>>>"},
                                   context=jailed)
-        terminal.terminal_session(action="send", session="t", text="import time; time.sleep(30)\n",
-                                  wait_ms=300, context=jailed)
-        interrupted = terminal.terminal_session(action="send", session="t", keys="ctrl-c",
-                                                wait_for="KeyboardInterrupt", context=jailed)
-        alive = terminal.terminal_session(action="send", session="t", text="print('still' + ' here')\n",
-                                          wait_for="^still here", context=jailed)
-        trapped = terminal.terminal_session(
+        terminal.ptyd(action="do", actions=[{"text": "import time; time.sleep(30)\n"}], session="t",
+                                  timeout_ms=300, context=jailed)
+        interrupted = terminal.ptyd(action="do", actions=[{"key": "ctrl-c"}], session="t",
+                                                until={"regex": "KeyboardInterrupt"}, context=jailed)
+        alive = terminal.ptyd(action="do", actions=[{"text": "print('still' + ' here')\n"}], session="t",
+                                          until={"regex": "^still here"}, context=jailed)
+        trapped = terminal.ptyd(
             action="start", session="trap",
             command="python3 -c 'import signal,sys,time; signal.signal(2, lambda *_: sys.exit(3)); "
                     "print(\"ready\", flush=True); time.sleep(30)'",
-            wait_for="^ready", context=jailed)
-        ended = terminal.terminal_session(action="send", session="trap", keys="ctrl-c", until="exit",
+            until={"regex": "^ready"}, context=jailed)
+        ended = terminal.ptyd(action="do", actions=[{"key": "ctrl-c"}], session="trap", until={"exit": True},
                                           context=jailed)
     finally:
         terminal.close_terminal_sessions(jailed)
@@ -1168,10 +1166,10 @@ def test_terminal_started_under_another_jail_is_stopped(jailed, tmp_path, change
     jailed.paranoid_mode = "off"
     jail.active().add(jail.Bind(tmp_path, True))
     try:
-        started = terminal.terminal_session(action="start", session="t", command="sleep 30", wait_ms=0,
+        started = terminal.ptyd(action="start", session="t", command="sleep 30", timeout_ms=0,
                                             context=jailed)
         change(jailed, tmp_path)
-        refused = terminal.terminal_session(action="look", session="t", context=jailed)
+        refused = terminal.ptyd(action="view", session="t", context=jailed)
     finally:
         terminal.close_terminal_sessions(jailed)
 
@@ -1183,9 +1181,9 @@ def test_terminal_started_under_another_jail_is_stopped(jailed, tmp_path, change
 @needs_bwrap
 def test_a_terminal_runs_on_when_a_path_is_added_to_its_jail(jailed, tmp_path):
     try:
-        terminal.terminal_session(action="start", session="t", command="sleep 30", wait_ms=0, context=jailed)
+        terminal.ptyd(action="start", session="t", command="sleep 30", timeout_ms=0, context=jailed)
         jail.active().add(jail.Bind(tmp_path, True))
-        assert not terminal.terminal_session(action="look", session="t", context=jailed).startswith("ERROR")
+        assert not terminal.ptyd(action="view", session="t", context=jailed).startswith("ERROR")
     finally:
         terminal.close_terminal_sessions(jailed)
 
@@ -1369,15 +1367,14 @@ def test_a_listener_whose_socket_file_is_gone_leaves_the_bind_alone(jailed, tmp_
 
 
 @needs_bwrap
-@pytest.mark.parametrize("name", ["shell", "pi_bash"])
-def test_a_preloaded_library_the_jail_hides_is_not_preloaded(jailed, operator_home, monkeypatch, name):
+def test_a_preloaded_library_the_jail_hides_is_not_preloaded(jailed, operator_home, monkeypatch):
     """A js started under a board worker inherits its LD_PRELOAD (the board
     shim in ~/.js): inside a jail that hides it, ld.so would print an error
     for every program the command starts."""
     hidden = operator_home / "libhidden.so"
     hidden.write_bytes(b"")
     monkeypatch.setenv("LD_PRELOAD", str(hidden))
-    result = tool(name, jailed, command="cat inside.txt")
+    result = tool("shell", jailed, command="cat inside.txt")
     text = result.dehydrated() if hasattr(result, "dehydrated") else str(result)
     assert "ld.so" not in text and "inside" in text
 
@@ -1517,14 +1514,14 @@ def test_a_browser_probes_frames_can_be_read_in_the_jail(jailed, saved):
 
 @needs_bwrap
 @pytest.mark.parametrize("saved", [False, True])
-def test_a_terminal_snapshot_without_a_path_can_be_read_in_the_jail(jailed, tmp_path, saved):
+def test_a_screenshot_without_a_path_can_be_read_in_the_jail(jailed, tmp_path, saved):
     if saved:
         chat = paths.home() / "var" / "sessions" / "p" / "chat"
         chat.mkdir(parents=True)
         jailed.attach_chat(chat / "session.jsonl")
     try:
-        terminal.terminal_session(action="start", command="echo drawn; sleep 30", wait_for="drawn", context=jailed)
-        drawn = tool("terminal_snapshot", jailed)
+        terminal.ptyd(action="start", command="echo drawn; sleep 30", until={"regex": "drawn"}, context=jailed)
+        drawn = tool("ptyd", jailed, action="screenshot")
     finally:
         terminal.close_terminal_sessions(jailed)
 

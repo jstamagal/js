@@ -78,7 +78,9 @@ class Ask:
     ``stand_in`` is the key for a URL named without one (ENDPOINT_DEFAULT_KEY).
     ``roles`` is the MODEL_ROLES table (`model_roles.table`) this ask and the
     ones after it name roles of. ``role`` is the role a stamp's ``model`` was
-    running for: its other entries take over from that model. ``found`` is
+    running for: its other entries take over from that model. ``fallback`` is
+    an agent.yaml's: what takes over from ``model`` after the entries of a role
+    it names, or, with no ``model``, from the one asked for last. ``found`` is
     what each family and short name this ask led to means, by the name and the
     provider and URL that were chosen themselves (`_Point.own`). A copy of the
     ask shares it."""
@@ -100,6 +102,7 @@ class Ask:
     stand_in: str | None = None
     roles: Mapping[str, Any] | None = None
     role: str | None = None
+    fallback: tuple[str, ...] = ()
     found: dict[tuple[str, str | None, str | None], Found] = field(default_factory=dict, compare=False, repr=False)
 
 
@@ -292,23 +295,31 @@ def _step(at: _Point, ask: Ask, lookup: _Lookup) -> _Point:
     if ask.roles is not None:
         at = changed(at, roles=ask.roles)
     role = ask.role or (None if ask.whole else model_roles.role_name(ask.model, at.roles))
-    if role is None:
+    if role is None and not (ask.fallback and ask.model):
         if ask.whole or model_roles.short_name(ask.model) is None or _server_named(at):
             return _named(at, ask, env)
         to, unread = _meant(at, ask, None, lookup, typed=ask.source in _BY_HAND)
         if not to.model:
             return changed(to, pick=model_roles.Pick(model_roles.short_name(ask.model), passed=unread, short=True))
         return to
-    written = model_roles.lookup(role, at.roles)
-    models = model_roles.entries(role, at.roles)
-    login = (providers.normalize_provider_id(ask.provider_id) or at.provider_id or _first_login(models, env)
-             or ("" if at.base_url else None))
-    # Each entry as written, and what is asked for it: a stamp's own model
-    # first, then the role's. `here` would send a provider/model with no login
-    # to the provider in use.
-    lead = providers.qualified_model_id(ask.provider_id, ask.model) if ask.role else None
+    leads = ask if ask.role or role is None else None
+    role = role or ""
+    written = model_roles.lookup(role, at.roles) if role else None
+    models = model_roles.entries(role, at.roles) if role else ()
+    if not models and role == model_roles.DEFAULT and not leads:
+        provider = providers.get_provider(_placed(at, ask, env).provider_id)
+        if provider is not None and (model := providers.first_env(provider.model_env, env)):
+            return _step(at, changed(ask, model=model, whole=True), lookup)
+    models = tuple(dict.fromkeys((*models, *(model for entry in ask.fallback for model in (
+        model_roles.entries(entry, at.roles) if model_roles.is_role(entry, at.roles) else (entry,))))))
+    # Each entry as written, and what is asked for it: a stamp's own model or
+    # one that is no role first, then the role's. `here` would send a
+    # provider/model with no login to the provider in use.
+    lead = providers.qualified_model_id(ask.provider_id, ask.model) if leads else None
     ways = [(lead, ask)] if lead else []
-    if ask.role:
+    login = (providers.normalize_provider_id(ask.provider_id) or at.provider_id
+             or _first_login((lead, *models) if lead else models, env) or ("" if at.base_url else None))
+    if ask.role or ask.source == RESUME:
         ask = changed(ask, provider_id=None, whole=False, role=None)
     begin = _placed(at, ask, env)
     ask = changed(ask, provider_id=None, base_url=None, api_key=None, headers=None, stand_in=None, here=False)
@@ -318,7 +329,7 @@ def _step(at: _Point, ask: Ask, lookup: _Lookup) -> _Point:
         why = model_roles.why_failed(role, entry)
         # A key asked for with a role is its first entry's here, also once that has failed.
         if why is None or _NOWHERE in begin.keys and not begin.follows:
-            to, missing = _entry(at if asked.role else begin, asked, login, lookup)
+            to, missing = _entry(at if asked is leads else begin, asked, login, lookup)
             if to is not None and why is None:
                 if lead and entry != lead and providers.qualified_model_id(to.provider_id, to.model) == lead:
                     continue
@@ -327,18 +338,13 @@ def _step(at: _Point, ask: Ask, lookup: _Lookup) -> _Point:
                 begin = changed(begin, keys=to.keys)
             why = why or missing
         passed.append((entry, why))
-    at = begin
-    if not passed and role == model_roles.DEFAULT and (provider := providers.get_provider(at.provider_id)) is not None:
-        model = providers.first_env(provider.model_env, env)
-        if model:
-            return changed(_claimed(at), model=model, unlogged=None, pick=None, short=None)
-    return changed(at, model="", unlogged=None, short=None, pick=model_roles.Pick(role, "", effort, tuple(passed)))
+    return changed(begin, model="", unlogged=None, short=None, pick=model_roles.Pick(role, "", effort, tuple(passed)))
 
 
 def _entry(at: _Point, ask: Ask, login: str | None, lookup: _Lookup) -> tuple[_Point | None, str]:
     stray = False
-    if not ask.role and (model_roles.family_from(ask.model)
-                         or model_roles.short_name(ask.model) and not _server_named(at)):
+    if not ask.whole and (model_roles.family_from(ask.model)
+                          or model_roles.short_name(ask.model) and not _server_named(at)):
         to, unread = _meant(at, ask, login, lookup)
         if not to.model:
             return None, (msgs.ROLE_ENTRY_UNREAD.format(unread=model_roles.reasons(unread)) if unread
@@ -346,7 +352,7 @@ def _entry(at: _Point, ask: Ask, login: str | None, lookup: _Lookup) -> tuple[_P
     else:
         to = _named(at, ask, lookup.env)
         # With PROVIDER or BASE_URL set, a name no login here has is that server's own id.
-        stray = (not ask.role and "/" in ask.model and providers.parse_model_prefix(ask.model)[0] is None
+        stray = (not ask.whole and "/" in ask.model and providers.parse_model_prefix(ask.model)[0] is None
                  and not (at.pinned or at.base_url))
     if to.unlogged is None and not stray and (to.provider_id or to.base_url):
         return to, ""
@@ -575,6 +581,30 @@ def _merged(asks: Sequence[Ask]) -> tuple[Ask, ...]:
     return (changed(settings_model(given), api_key=key, roles=given[0].roles, stand_in=given[0].stand_in), *rest)
 
 
+def _with_fallback(asks: Sequence[Ask]) -> Sequence[Ask]:
+    """``asks`` with a fallback asked for alone at the model it takes over from."""
+    for at, ask in enumerate(asks):
+        if ask.fallback and not ask.model and not named_for_run(asks[:at]):
+            main = max((index for index in range(at) if asks[index].model), default=0)
+            asks = [changed(one, fallback=(*one.fallback, *ask.fallback)) if index == main else one
+                    for index, one in enumerate(asks)]
+    return asks
+
+
+def named_for_run(asks: Sequence[Ask]) -> bool:
+    """Whether the model of ``asks`` is that of a JS_* variable or --extra."""
+    return next((ask.source for ask in reversed(asks) if ask.model), None) in (ENV, FLAG)
+
+
+def keeps_fallback(asks: Sequence[Ask]) -> bool | None:
+    """Whether the fallback of an agent.yaml is behind the model of ``asks``,
+    or another was named for the run; None when there is no such fallback."""
+    last = max((index for index, ask in enumerate(asks) if ask.fallback), default=None)
+    if last is None:
+        return None
+    return not any(ask.model for ask in asks[last + 1:]) and (bool(asks[last].model) or not named_for_run(asks[:last]))
+
+
 def _fold(asks: Sequence[Ask], lookup: _Lookup, *, follows: bool = True) -> tuple[_Point, dict[str, str]]:
     """Where ``asks`` lead to, and which `Ask.source` decided each of FIELDS.
     ``follows`` False reads each key as one for the address it was asked for at."""
@@ -582,6 +612,7 @@ def _fold(asks: Sequence[Ask], lookup: _Lookup, *, follows: bool = True) -> tupl
         asks = _merged(asks)
         if asks[-1].apart:  # what the picker chose is the chat's own
             asks = [ask for ask in asks if ask.source != PICK]
+    asks = _with_fallback(asks)
     at = _Point(own=_Point(), follows=follows)
     sources: dict[str, str] = {}
     typed = None  # the provider of the last /set PROVIDER

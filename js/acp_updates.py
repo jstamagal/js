@@ -17,7 +17,7 @@ from .attach import fenced
 
 NOT_RUN = "Not run: the user stopped the turn"
 TOOL_KINDS = {
-    "read": "read", "write": "edit", "edit": "edit", "shell": "execute", "pi_bash": "execute",
+    "read": "read", "write": "edit", "edit": "edit", "shell": "execute",
     "patch": "edit", "remove": "delete",
     "search": "search", "fs_search": "search", "fetch": "fetch", "browse": "fetch",
     "serper_search": "search", "grok_search": "search", "context7": "search",
@@ -29,7 +29,7 @@ _TITLES = {
     "fetch": ("Fetch", "url"), "browse": ("Open", "url"), "browser_probe": ("Open", "url"),
     "serper_search": ("Search the web for", "query"), "grok_search": ("Search the web for", "question"),
     "context7": ("Look up", "topic"), "skill": ("Skill", "name"), "kernel": ("Python:", "code"),
-    "terminal_session": ("Terminal:", "command"), "generate": ("Generate", "operation"),
+    "ptyd": ("Terminal:", "command"), "generate": ("Generate", "operation"),
 }
 TITLE_CHARS = 200
 # Among the tools a session allows: all of them.
@@ -205,7 +205,7 @@ class TurnUpdates:
     def tool_fields(self, call: dict) -> dict:
         name = call.get("name") or "Tool"
         kind = TOOL_KINDS.get(name, "other")
-        arguments = headless._arguments(call.get("arguments"))
+        arguments = headless.arguments_of(call.get("arguments"))
         args = arguments if isinstance(arguments, dict) else {}
         if kind == "execute" and not args.get("command"):
             kind = "other"  # a poll of a command, a wait for it, its end
@@ -219,7 +219,7 @@ class TurnUpdates:
 
     def _proposed(self, call: dict) -> list | None:
         name = call.get("name")
-        args = headless._arguments(call.get("arguments"))
+        args = headless.arguments_of(call.get("arguments"))
         if TOOL_KINDS.get(str(name)) != "edit" or not isinstance(args, dict):
             return None
         path = self._path(str(name), args.get("file_path") or args.get("path"))

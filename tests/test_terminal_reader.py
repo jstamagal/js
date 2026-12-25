@@ -42,7 +42,7 @@ def test_exit_keeps_the_final_screen_and_says_how_it_ended(tmp_path):
     context = ToolContext(cwd=tmp_path)
     command = _command("import os,time; os.write(1,b'OK \\xe2\\x82'); time.sleep(.05); os.write(1,b'\\xac DONE')")
     try:
-        result = terminal.terminal_session("start", command=command, until="exit", context=context)
+        result = terminal.ptyd("start", command=command, until={"exit": True}, context=context)
         assert "OK € DONE" in result
         assert re.search(r"\bexit\w*\W+0\b", result)
     finally:
@@ -58,14 +58,14 @@ def test_flood_finishes_between_tool_calls(tmp_path):
         f"pathlib.Path({str(marker)!r}).write_text('done'); time.sleep(30)"
     )
     try:
-        terminal.terminal_session("start", command=command, wait_ms=0, context=context)
+        terminal.ptyd("start", command=command, timeout_ms=0, context=context)
         # No call is in flight while it runs: only the engine drains the
         # pty, and without it the flood blocks and never finishes.
         deadline = time.monotonic() + 15
         while not marker.exists() and time.monotonic() < deadline:
             time.sleep(.05)
         assert marker.read_text() == "done"
-        assert "line of terminal output" in terminal.terminal_session("look", context=context)
+        assert "line of terminal output" in terminal.ptyd("view", context=context)
     finally:
         terminal.close_terminal_sessions(context)
 
@@ -74,19 +74,19 @@ def test_flood_finishes_between_tool_calls(tmp_path):
 def test_the_program_and_engine_stop_with_the_session(tmp_path, action):
     context = ToolContext(cwd=tmp_path)
     try:
-        terminal.terminal_session("start", command="sleep 60", wait_ms=0, context=context)
+        terminal.ptyd("start", command="sleep 60", timeout_ms=0, context=context)
         state = context.terminal_sessions["main"]
         engine, program = state.process, state.pid
         assert _alive(program)
         if action == "stop":
-            assert not terminal.terminal_session("stop", context=context).startswith("ERROR")
+            assert not terminal.ptyd("stop", context=context).startswith("ERROR")
         elif action == "replace":
-            terminal.terminal_session("start", command="echo replacement; sleep 5", context=context)
+            terminal.ptyd("start", command="echo replacement; sleep 5", timeout_ms=0, context=context)
         elif action == "close":
             terminal.close_terminal_sessions(context)
         else:
             state.jail = ("different",)
-            assert terminal.terminal_session("look", context=context).startswith("ERROR:")
+            assert terminal.ptyd("view", context=context).startswith("ERROR:")
         assert engine.poll() is not None
         assert _gone(program)
     finally:
@@ -102,7 +102,7 @@ from pathlib import Path
 from js.toolkit.core import ToolContext
 from js.toolkit import terminal
 context = ToolContext(cwd=Path({str(tmp_path)!r}))
-terminal.terminal_session("start", command="sleep 60", wait_ms=0, context=context)
+terminal.ptyd("start", command="sleep 60", timeout_ms=0, context=context)
 print(context.terminal_sessions["main"].pid, flush=True)
 os.kill(os.getpid(), 9)
 """
@@ -114,11 +114,11 @@ os.kill(os.getpid(), 9)
 def test_a_dead_engine_ends_the_session_with_an_error(tmp_path):
     context = ToolContext(cwd=tmp_path)
     try:
-        terminal.terminal_session("start", command="sleep 60", wait_ms=0, context=context)
+        terminal.ptyd("start", command="sleep 60", timeout_ms=0, context=context)
         state = context.terminal_sessions["main"]
         state.process.kill()
         state.process.wait()
-        result = terminal.terminal_session("look", context=context)
+        result = terminal.ptyd("view", context=context)
         assert result.startswith("ERROR") and "main" in result
         assert "main" not in context.terminal_sessions
         assert _gone(state.pid)

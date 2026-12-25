@@ -469,26 +469,22 @@ def test_the_task_list_is_every_agent_under_subagents_by_its_name_there(tmp_path
         ("do", "Writes code."), ("research/deep", ""), ("triage", ""), ("worker", "")]
 
 
-def _task_agent(root: Path, **args) -> str:
-    async def worker(idx, total, item, context, cfg, tools, agent_id, *rest):
-        return agent_id
-
+def _refused(root: Path, **args) -> str:
+    """What the task tool answers a call that starts no subagent."""
     registry = registry_for_roots((root,))
     ctx = ToolContext()
     ctx.config = _cfg((root,))
-    ctx.subagent_worker = worker
-    return asyncio.run(subagents.dispatch_fan_out_async(registry.resolve("task"), {"tasks": ["test"], **args}, ctx))
+    answer = asyncio.run(subagents.dispatch_fan_out_async(registry.resolve("task"), {"tasks": ["test"], **args}, ctx))
+    assert answer.startswith("ERROR"), (args, answer)
+    return answer
 
 
-def test_a_task_agent_id_is_a_name_under_subagents_or_its_full_id(tmp_path):
+def test_a_task_agent_id_is_the_name_of_an_agent_under_subagents(tmp_path):
     root = _subagents_root(tmp_path)
 
-    assert _task_agent(root, agent_id="do") == "subagents/do"
-    assert _task_agent(root, agent_id="subagents/do") == "subagents/do"
-    assert _task_agent(root, agent_id="research/deep") == "subagents/research/deep"
-    refused = _task_agent(root)
-    assert refused.startswith("ERROR") and "agent_id" in refused
+    refused = _refused(root)
+    assert "agent_id" in refused
     assert {"do", "research/deep", "triage", "worker"} <= set(re.findall(r"[\w/]+", refused))
     assert "reviewer" not in refused
     for outside in ("reviewer", "subagents", "research", "do:specific"):
-        assert _task_agent(root, agent_id=outside).startswith("ERROR"), outside
+        _refused(root, agent_id=outside)

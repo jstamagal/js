@@ -1,13 +1,11 @@
 """The one place that knows what the eval terminal and the rig write.
 
 Everything else in the dashboard (the server, the page) sees only the
-normalized events this module produces. When the terminal's record format
-(`~/Repos/foot/EVAL-TERMINAL.md`) and the rig's results format are final, the
-changes land here: the record names in `TimelineNormalizer.feed` and
-`RigNormalizer.feed`, the key spelling in `parse_key`, and the run layout in
-`discover`.
+normalized events this module produces: the record names are read in
+`TimelineNormalizer.feed` and `RigNormalizer.feed`, the key spelling in
+`parse_key`, and the run layout in `discover`.
 
-Assumed run directory (what `sample.py` writes):
+The run directory:
 
     <run>/rig.jsonl                    the rig's log: run plan, cells, actions,
                                        samples, results

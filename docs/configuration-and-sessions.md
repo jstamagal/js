@@ -194,16 +194,16 @@ settings, and `<unset>` for settings that explicitly defer to provider defaults.
 `EXTRA_PARAMS`, `MCP_SERVERS`, and the tool keys such as `SERPER_API_KEY`) shows as `<set>`; with the default `off` it shows in full.
 
 `PARANOID_MODE` also decides what the processes js's tools start get of its
-environment. With the default `off`, the shell and `pi_bash` commands, terminal
+environment. With the default `off`, shell commands, terminal
 sessions and the Python kernel get all of it,
 provider keys and tokens included; the shell's `env` parameter changes
-nothing. With `on`, a shell or `pi_bash` command gets only the names in
+nothing. With `on`, a shell command gets only the names in
 `SHELL_ENV_KEEP` (and the shell's `env` parameter), the `pdftotext` that
 `read` runs on a PDF only `PATH HOME USER LANG LC_ALL TERM PWD SHELL`, and under `js -C` the kernel and
 terminal sessions only the `SHELL_ENV_KEEP` names. Outside the jail the kernel
 always gets all of it, and terminal sessions do unless
 `TERMINAL_ENVIRONMENT_INHERIT` is off, which keeps them to `SHELL_ENV_KEEP` in
-either mode. Shell and `pi_bash` commands get `JS_HOME`, `JS_WORK`,
+either mode. Shell commands get `JS_HOME`, `JS_WORK`,
 `RUSTUP_HOME`/`CARGO_HOME` and the managed tools directory leading PATH in
 both modes, and under `js -C` `JAIL_ENV` applies on top of every one of them.
 A turn reads the mode as it starts, so `/set PARANOID_MODE on`
@@ -276,7 +276,7 @@ Either kind takes `load`, how its tools reach every agent:
   Turning it back on is changing that one word.
 
 ```text
-set MCP_SERVERS {"notebooklm":{"command":"notebooklm-mcp"},"ptyd":{"command":"ptyd","args":["mcp"],"load":"eager"},"cua":{"command":"cua-desktop","args":["mcp"],"load":"off"}}
+set MCP_SERVERS {"notebooklm":{"command":"notebooklm-mcp"},"github":{"command":"github-mcp-server","args":["stdio"],"load":"eager"},"cua":{"command":"cua-desktop","args":["mcp"],"load":"off"}}
 ```
 
 `load` replaced the old `enabled` field: an entry that still has `enabled` is
@@ -287,14 +287,14 @@ Every agent with a tool list has every configured server's tools, loadable
 through the canonical `tool_discovery` tool, whether or not its list names
 MCP. The list turns them off with a ban, in the grammar of js's own tools
 ([tool-system.md](tool-system.md)): `mcp:ban` (every server and the `mcp_*`
-controls), `ptyd:ban` (a server, by its normalized name),
-`ptyd__term_start:ban` (one tool) or `ptyd__*:ban` (a glob), in `agent.yaml`
+controls), `github:ban` (a server, by its normalized name),
+`github__create_issue:ban` (one tool) or `github__*:ban` (a glob), in `agent.yaml`
 `tools:`, `--tools`, a `models:` profile or a tag. `"*:ban"` bans them too
 unless a name allows one past it, and js connects only to the servers the
 list does not ban. The list also sets a server's `load` for its own agent:
 the server's or a tool's own entry (`notebooklm:eager`,
-`ptyd__term_start:eager`, a bare `notebooklm`), or a glob over one server's
-tools (`ptyd__*:lazy`), makes those tools eager or lazy for that agent;
+`github__create_issue:eager`, a bare `notebooklm`), or a glob over one server's
+tools (`github__*:lazy`), makes those tools eager or lazy for that agent;
 `mcp` and broader globs (`*:eager`) only ban or let through, and leave each
 server's `load` as it is. An agent's tool list is the one per-agent say over
 MCP. `--no-mcp` turns every server off for the run and its subagents.
@@ -514,7 +514,7 @@ project.
           reads.json     # what the files the model read held
           images/        # images the chat sent: hard links of var/cache/images
           tool-results/  # results too large to inline, pictures kernel cells showed
-          probes/browser/ probes/terminal/   # browser_probe runs, terminal_snapshot images
+          probes/browser/ probes/terminal/   # browser_probe runs, ptyd recordings and screenshots
           agents/<name>-NN/   # each subagent run the chat started, the same shape
         swarm-<time>/    # a swarm run: one chat directory per member
           <member>/
@@ -610,7 +610,7 @@ The assembled system prompt is run through inline-directive expansion
 Agent manifests are an `agent.yaml` beside the prompt files: `tools:`
 entries (`NAME` or `NAME:modifier`), and optional `description:` (one line on
 what job the agent suits, listed by `--list-agents` and the `task` tool),
-`kind:`, `model:`, `secondary_model:`,
+`kind:`, `model:`, `fallback:` (what the agent goes on with when its model fails),
 `models:`, `reasoning:`, `sampling:`, `max_tokens:` and `aliases:`. Tags used by `tools:` live in
 `~/.js/tools.yaml`. See [tool-system.md](tool-system.md).
 

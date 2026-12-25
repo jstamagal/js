@@ -37,15 +37,14 @@ handler.
 
 `build_default_registry()` concatenates:
 
-1. Pi's bash (`pi_bash.py`)
-2. filesystem tools (`fs_tools.py`), Pi's read, write and edit among them
-3. shell and fetch (`shell.py`, `fetch.py`)
-4. web search, docs search and browse (`web_search.py`)
-5. jev, terminal session and browser probe tools (`jev.py`, `terminal.py`, `browser.py`)
-6. skill and task (`skill.py`, `subagents.py`)
-7. media generation (`generate.py`)
-8. kernel and toolbox tools (`kernel.py`, `toolbox.py`)
-9. swarm bus tools, and a subagent's `post` and `ask` (`bus_tools.py`)
+1. filesystem tools (`fs_tools.py`), Pi's read, write and edit among them
+2. shell and fetch (`shell.py`, `fetch.py`)
+3. web search, docs search and browse (`web_search.py`)
+4. jev, terminal session and browser probe tools (`jev.py`, `terminal.py`, `browser.py`)
+5. skill and task (`skill.py`, `subagents.py`)
+6. media generation (`generate.py`)
+7. kernel and toolbox tools (`kernel.py`, `toolbox.py`)
+8. swarm bus tools, and a subagent's `post` and `ask` (`bus_tools.py`)
 
 The registry stores canonical names and resolves model-facing aliases case-insensitively.
 
@@ -72,22 +71,6 @@ aliases:
   shell: run_command
 ```
 
-### Pi tool surface
-
-js's `read`, `write` and `edit` are Pi's. `js --pi` adds Pi's bash
-(`pi_bash`), published as `bash`, in place of `shell`, so the model has Pi's
-four tools; the agent keeps its other selected tools, including lazy tools.
-`js --pi-strict` publishes just the four. Without either flag an agent
-can select `pi_bash` and choose its own alias.
-
-Pi bash takes `command` and an optional numeric `timeout` in seconds. It waits
-for completion, combines stdout and stderr, and returns the tail plus the
-full output path when a command exceeds 2,000 lines or 50 KiB. An explicit
-timeout kills the command. The js jail and shell environment policy apply.
-
-The file tools follow Pi 1.11.0 (`rust/files`). `pi_bash` tracks the upstream Pi coding agent at
-[8209929](https://github.com/earendil-works/pi/tree/8209929fb553e7a8c91dc0894569f9ec43dd201f/packages/coding-agent/src/core/tools).
-
 ### Selection rules
 
 Every `tools:` entry is `NAME` or `NAME:modifier`. NAME is a tool name or a
@@ -111,16 +94,18 @@ prompt controls, loadable through `tool_discovery`, whether or not its list
 names MCP. The list turns them off with a ban, in the same grammar:
 
 - `mcp:ban`: every server's tools, and the `mcp_*` controls
-- `ptyd:ban`: every tool of server `ptyd`, by the server's normalized name (an
-  entry that names one of js's own tools does not also name a server called
-  the same)
-- `ptyd__term_start:ban`: that one tool; `ptyd__*:ban`: a glob over tool names
+- `github:ban`: every tool of server `github`, by the server's normalized
+  name. A server called like one of js's own tools is named by `NAME__*`
+  instead: with a server `fetch`, `fetch:ban` bans js's `fetch` and
+  `fetch__*:ban` the server. It is a glob, so `mcp:ban` goes before it:
+  `[fetch__*:lazy, "*__*:ban"]` is `fetch` alone of all servers
+- `github__create_issue:ban`: that one tool; `github__*:ban`: a glob over tool names
 - `mcp_resource_read:ban`: that one control; a control works only on the
   servers the list does not ban
 
 For an MCP tool the most specific name decides: the tool's own, then its
 server's, then `mcp`; only when none names it does the first matching glob.
-So `[mcp:ban, ptyd:lazy]` is `ptyd` alone in either order, and `"*:ban"`
+So `[mcp:ban, github:lazy]` is `github` alone in either order, and `"*:ban"`
 bans MCP too unless a name allows it past: `js --tools "*:ban, jev"` is jev
 alone. js connects only to the servers the list does not ban. An empty list
 is an agent with no tools, and has no MCP tool either.
@@ -129,9 +114,9 @@ Whether a tool the list lets through is eager (on the surface from the first
 model call) or lazy (loaded through `tool_discovery`) is its server's `load`
 in `MCP_SERVERS` (`eager`, `lazy` the default, or `off`, which leaves the
 server out of everything). The list changes that for its own agent when the
-deciding entry is the tool's own (`ptyd__term_start:eager`), its server's
+deciding entry is the tool's own (`github__create_issue:eager`), its server's
 (`notebooklm:eager`, or a bare `notebooklm`) or a glob over that one
-server's tools (`ptyd__*:lazy`). `mcp` and a broader glob (`*:eager`) only
+server's tools (`github__*:lazy`). `mcp` and a broader glob (`*:eager`) only
 ban or let through, so `mcp:lazy` or `*:eager` leaves every server's `load`
 as it is (`McpReach.mode` in `js/toolkit/policy.py`). `/tools session` is the operator's and reaches any tool the
 session's host knows.
@@ -304,7 +289,6 @@ remove
 edit
 shell
 fetch
-plan
 skill
 task
 ```
@@ -325,7 +309,7 @@ grep
 
 Tool names remain canonical by default. There is no automatic Claude-specific capitalization.
 
-Optional `TOOL_ALIASES` settings map canonical names to model-facing aliases. Each profile contains a `match` string or list of strings and an `aliases` table. Matching is case-insensitive substring matching against the model ID and provider ID. The first matching profile with usable aliases supplies defaults. The agent’s aliases take precedence, and the Pi flags publish `pi_bash` as `bash`.
+Optional `TOOL_ALIASES` settings map canonical names to model-facing aliases. Each profile contains a `match` string or list of strings and an `aliases` table. Matching is case-insensitive substring matching against the model ID and provider ID. The first matching profile with usable aliases supplies defaults. The agent’s aliases take precedence.
 
 The runtime rewrites outgoing tool schema names and backtick-wrapped tool-name references in descriptions. The active registry resolves aliases back to canonical handlers, and tool-call history records canonical names.
 
@@ -518,19 +502,3 @@ A command still running when the call returns hands back its output so far
 and a `[still running after Ns: handle N, pid P. …]` line. Each poll or wait
 reports the output since the last report, cut the same way, with byte offsets
 that count from the start of the output.
-
-## Porting Rules
-
-For another Python project, the behavior to preserve is:
-
-- canonical names only in the public registry
-- descriptions as contract text
-- `agent.yaml` tool selection
-- `Tool` plus `ToolContext` separation
-- what the model has read, kept in the context
-- edit behavior: exact match first, then the normalised one
-- `SHELL_PROGRAM` shell execution
-- task parallelism and child context isolation
-- model-facing aliases from the agent, tool mode and model profile
-- canonical persisted history
-- capped tool results and shell output

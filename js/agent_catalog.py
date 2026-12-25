@@ -223,8 +223,8 @@ def _check_load(entry: Entry, sources: tuple[Path, ...], models: _Models, tools,
         entry.kind = "benchmark"
     if spec.kind == "benchmark" and not entry.benchmarks:
         entry.problems.append(Problem("kind", msgs.CATALOG_KIND_WITHOUT_BENCHMARKS))
-    if spec.model:
-        problem, note = models.check(spec.model)
+    for model in filter(None, (spec.model, *spec.fallback)):
+        problem, note = models.check(model)
         entry.problems.extend([problem] if problem else [])
         entry.notes.extend([note] if note else [])
     where = str(entry.directory / agent_files.AGENT_MANIFEST)

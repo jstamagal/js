@@ -240,7 +240,7 @@ the network shared, `--die-with-parent`, and a Landlock domain
 sockets (`jail.DAEMON_SOCKETS`: docker, containerd, podman, libvirt, incus,
 lxd), to unix sockets inside a `JAIL_BIND` or `/jail add` path, or to abstract
 unix sockets (X11), made outside the jail. `kernel` and
-`terminal_session` run in the same jail. The file tools
+`ptyd` run in the same jail. The file tools
 refuse paths outside DIR and the bound paths with one `ERROR` line, `fs_search`'s
 ripgrep runs in the jail, and aria2c gives `fetch` a saved download by way of js's own
 `~/.js/tmp`. A skill, command, agent, `AGENTS.md`, `.env`, attachment or saved tool
@@ -340,21 +340,22 @@ Parameters:
   `web_search` tool's `filters`.
 - `x_search`: also search X, default `true`.
 
-The model is `GROK_SEARCH_MODEL`, unset in stock, on any login that lists it.
-Unset, it leaves the tool off, and js says nothing of it. The setting can also
-name a role, whose models are tried in order. xAI's own API costs money by the
-call, so js asks it only for a model that names its login, `xai/grok-4.7`, there
-or in the role; then `XAI_API_KEY` will do for a login. It is never tried because
-another login failed or because the key is set. As a chat
-starts js asks the logins which models they list, once, for at most 2 seconds,
-while the rest of js starts. A first request that goes out before that waits for
-them until 0.3 seconds after the start, and the whole 2 when a silent login is
-known for such a model: by its saved list, or because it listed one when it last
-answered. The chat keeps or lacks the tool from then on. With the model on no
-list the agent does not get it, and the first screen says so:
+The tool is there when a login lists the model `GROK_SEARCH_MODEL`, `grok-4.7`
+in stock: there is nothing to set. The setting can also name a role, whose
+models are tried in order; empty or `null` turns the tool off, and js says
+nothing of it. xAI's own API costs money by the call, so js asks it only for a
+model that names its login, `xai/grok-4.7`, there or in the role; then
+`XAI_API_KEY` will do for a login. It is never tried because another login
+failed or because the key is set. As a chat starts js asks the logins which
+models they list, once, for at most 2 seconds, while the rest of js starts. A
+first request that goes out before that waits only when a silent login is known
+for such a model: by its saved list, because it listed one when it last
+answered, or because the setting names that login. The chat keeps or lacks the
+tool from then on. With the model on no list the agent does not get it; for a
+model that you set, the first screen says so:
 
 ```text
-*** grok_search disabled: no login lists grok-4.7
+*** grok_search disabled: no login lists grok-4.5
 ```
 
 When the only login it could be on is xAI's own API, the line says how to name it.
@@ -401,67 +402,66 @@ PATH.
 
 ## Interactive And Visual Tools
 
-### `terminal_session`
+### `ptyd`
 
-Starts and drives commands inside persistent real PTYs. Use it for TUIs,
-editors, REPLs, pagers, installers, prompts, and terminal-dependent programs.
-Each session is a `js-term` process (`rust/term`, ptyd's engine): the program
-leads its own session on the PTY (^C, ^Z, job control, `/dev/tty`), Ghostty's
-VT core emulates the screen and answers terminal queries, and the engine
-drains output between calls and records an asciicast under the chat's
-`probes/terminal/`. Where `js-term` is not built, a plainer engine in Python
-(`js/toolkit/terminal_plain.py`) runs the same sessions without the mouse
-(`click`, `scroll`), the recording and `terminal_snapshot`; each of these says
+Runs a program in a real PTY that keeps running between calls: TUIs, editors,
+REPLs, pagers, installers, prompts. Each session is a `js-term` process
+(`rust/term`, the engine of [ptyd](https://github.com/jstamagal/ptyd), whose
+names for actions and arguments the tool has): the program leads its own
+session on the PTY (^C, ^Z, job control, `/dev/tty`), Ghostty's VT core
+emulates the screen and answers terminal queries, and the engine drains output
+between calls and records an asciicast. Where `js-term` is not built, a plainer
+engine in Python (`js/toolkit/terminal_plain.py`) runs the same sessions without
+the mouse (`click`, `scroll`), the recording and `screenshot`; each of these says
 so and names `just install`.
 
 Parameters:
 
-- `action`: required; `start`, `send`, `look`, `resize`, `stop`, or `list`.
+- `action`: required.
+  - `start`: run `command`, wait, show the whole screen. A session of the same
+    name is stopped first.
+  - `do`: send `actions`, wait, show the rows that changed. Without `actions`
+    it only waits.
+  - `view`: show the screen now.
+  - `screenshot`: draw the screen as a PNG with a real font: colours, bold,
+    underline, wide characters and the cursor (a yellow box).
+  - `stop`: end the program. What it left in the background with `nohup` or
+    `setsid`, and a daemon, goes on, except under `-C`.
+  - `list`: the running sessions.
 - `session`: name, default `main`.
-- `command`: shell command required by `start`.
-- `text`: literal text for `send`, including commas; sent before `keys`.
-- `keys`: comma-separated key chords for `send` (`enter`, `ctrl-c`,
-  `alt-x`, `shift-tab`, `f5`, a single character, `comma`), encoded for the
-  program's keyboard mode.
-- `actions`: steps after `text` and `keys`, one field each: `text`, `key`,
-  `keys`, `paste`, `click`, `scroll`, `signal`, `pause_ms`.
-- `wait_for`: a regex the screen must match before the call returns.
-- `until`: `gone` (until `wait_for` stops matching), `exit`, `quiet:MS`,
-  `fg:NAME`; without it and `wait_for`, the call waits for the program to
-  settle (blocked reading input, output quiet).
-- `wait_ms`: the most the wait takes, default 10000, at most 120000. `look`
-  answers at once unless given a wait. ^C, Esc and a
-  message for the turn leave the wait at once and the program goes on; the next
-  call on the session waits for the wait that was left to end.
-- `view`: `diff` (the default for `send`), `full`, or `scrollback` (with
-  `look`; `search` filters it by regex).
-- `cwd`: working directory for `start`.
-- `cols`, `rows`: terminal dimensions for `start` and `resize`; unset, the
+- `command`, `cwd`, `cols`, `rows`: for `start`. Unset, the size is the
   `TERMINAL_COLUMNS` and `TERMINAL_ROWS` settings.
+- `actions`: steps with one field each: `text` (typed as it is, a newline is
+  Enter), `key`, `keys` (chords: `enter`, `ctrl-c`, `alt-x`, `shift-tab`, `f5`,
+  a single character), `paste`, `click`, `scroll`, `resize`, `signal`,
+  `pause_ms`.
+- `until`: what `start` and `do` wait for, one of `text` or `regex` on the
+  screen (with `gone`: until it is gone), `exit`, `foreground` (a program's
+  name) or `quiet_ms`. Without it they wait for the program to settle (blocked
+  reading input, output quiet).
+- `timeout_ms`: the most a wait takes, default 10000, at most 120000. ^C, Esc
+  and a message for the turn leave the wait at once and the program goes on;
+  the next call on the session waits for the wait that was left to end.
+- `view`: for `do`, `diff` (the default), `full` or `none`; for `view`, `full`
+  (the default), `diff` or `scrollback`, which `search` filters by regex.
+- `path`: a `.png` that `screenshot` writes too.
 
 The result is text: a status line (foreground program, size, cursor, modes,
 title, why the wait ended), the numbered rows, `highlights` (the selected
-item or focused field) and `styles` (coloured or bold text by style).
-Sessions are isolated per `ToolContext`; stopping a session, closing its
-context or js exiting stops the program and its engine.
+item or focused field) and `styles` (coloured or bold text by style). A
+screenshot follows the standard js image contract: `IMAGE_RESULT` when vision
+is enabled, otherwise a visual-file metadata stub.
 
-### `terminal_snapshot`
+Recordings and screenshots are in the chat's `probes/terminal/`
+(`~/.js/var/lib/probes/terminal/` for a run that saves no chat, the jail's
+private directory for one under `-C`).
 
-Renders an existing `terminal_session` screen to a PNG, drawn by the engine
-from Ghostty's cells with a real font: colours, bold, underline, wide
-characters and the cursor (a yellow box). It is separate from terminal control
-so callers only pay for an image when layout, colour, borders, wrapping,
-clipping, or blank-screen diagnosis matters.
-
-Parameters:
-
-- `session`: existing session name, default `main`.
-- `output_path`: optional `.png` destination.
-- `wait_ms`: how long it may wait for the program to settle first, default `100`.
-
-Default output lands in the chat's `probes/terminal/` (`~/.js/var/lib/probes/terminal/` for a run that saves no chat), never in the working
-directory. The result follows the standard js image contract: `IMAGE_RESULT`
-when vision is enabled, otherwise a visual-file metadata stub.
+Each agent has its own sessions, so two may use the same name. A subagent's
+end with its turn. The main agent's outlive a `/compact`; `/jobs` lists
+those whose program still runs, `/cancel NAME` stops one, and they end when js
+does, however it does. A `-p` run and each prompt of an editor's chat (`js acp`)
+is a js of its own, so there they end with the answer. A resumed chat has none,
+and a call on an old one says so.
 
 ### `browser_probe`
 

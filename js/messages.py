@@ -823,12 +823,12 @@ CMD_VIEW = Message("Open the last answer, or the one N back, in the editor witho
 CMD_SESSION = Message("Open the session picker; words after it start a search. Picking another session "
                       "restarts js in it, in that session's directory.")
 CMD_NAME = Message("Pin a title on this session, or print the one it has. /name auto has the tiny role write one from the whole chat.")
-CMD_JOBS = Message("List the running jobs (turns, subagents and the rest) with the ids /cancel takes, then "
-                   "how the subagents stand.")
+CMD_JOBS = Message("List the running jobs (turns, subagents and the rest) and the programs in the agent's "
+                   "terminals, with the ids /cancel takes, then how the subagents stand.")
 CMD_AGENTS = Message("Bare, focus the agents pane, or list the subagents where there is none. list prints the "
                      "tree; stop, pause, resume or open HANDLE acts on one; send HANDLE text messages it; "
                      "restart [HANDLE] reruns interrupted ones; new AGENT task starts one in the background.")
-CMD_CANCEL = Message("Cancel the active turn, or the job with that id (/jobs lists them). /cancel queued "
+CMD_CANCEL = Message("Cancel the active turn, or the job or terminal program with that id (/jobs lists them). /cancel queued "
                      "drops the prompts queued behind the active turn and the lines typed to steer it; "
                      "the turn goes on.")
 CMD_AGENT = Message("Show this window's agent. /agent NAME goes on with the same chat with that agent: its "
@@ -1119,8 +1119,6 @@ OPT_TOOLS = Message(
     "NAME meaning NAME:eager, globs and tag:NAME, separated by commas or spaces, e.g. "
     "--tools \"*:ban, shell, fetch:lazy\".")
 OPT_NO_TOOLS = Message("Run with zero tools.")
-OPT_PI = Message("Use Pi read, bash, edit and write alongside compatible js tools.")
-OPT_PI_STRICT = Message("Use only Pi read, bash, edit and write.")
 OPT_NO_AGENTS_MD = Message("Do not load JS.md or AGENTS.md instruction files.")
 OPT_NO_SKILLS = Message("Disable skill discovery and the skill tool.")
 OPT_NO_MCP = Message("Disable MCP servers.")
@@ -1166,7 +1164,7 @@ OPT_LIST_SESSIONS = Message("List saved sessions; requires --json.")
 OPT_LIST_AGENTS = Message(
     "List the agents: what each is for, its kind, its layer and whether it works, with the reason when it does not. "
     "FILTER is comma-separated terms: a kind, which is subagent, chat, benchmark, stage or none; healthy or "
-    "unhealthy; NS: for a namespace; or a glob over names.")
+    "unhealthy; NS/ for a namespace; or a glob over names.")
 JSON_FLAGS_EXCLUSIVE = Message("--json and --json-stream cannot be used together")
 JSON_UNSUPPORTED = Message("{mode} is not supported with {command}")
 LIST_REQUIRES_JSON = Message("{command} requires --json")
@@ -1286,12 +1284,13 @@ AGENTS_NEW_OPT_TOOLS = Message("The agent.yaml tools, replacing the scaffold's, 
                                "NAME:eager, NAME:lazy, NAME:ban, a bare NAME meaning NAME:eager, globs and "
                                "tag:NAME, separated by commas or spaces, e.g. -t \"*:ban, shell, edit:lazy\".")
 AGENTS_NEW_OPT_MODEL = Message("The agent.yaml model.")
-AGENTS_NEW_OPT_SECONDARY_MODEL = Message("The agent.yaml secondary_model.")
+AGENTS_NEW_OPT_FALLBACK = Message("The agent.yaml fallback: the model the agent goes on with when its model fails for "
+                                  "good. Given again, the next one after it.")
 AGENTS_NEW_OPT_REASONING = Message("The agent.yaml reasoning effort.")
 AGENTS_NEW_OPT_MAX_TOKENS = Message("The agent.yaml max_tokens, the per-call output cap.")
 AGENTS_NEW_OPT_PROMPT = Message("The text of 01-prompt.md; without it the file is empty.")
 AGENTS_NEW_OPT_JSON = Message("The whole order as one JSON object: agent (the name), prompt, and any agent.yaml "
-                              "key (tools, model, secondary_model, reasoning, max_tokens, sampling, models, "
+                              "key (tools, model, fallback, reasoning, max_tokens, sampling, models, "
                               "aliases). tools is a list of entries as in agent.yaml, e.g. [\"*:ban\", \"shell\", "
                               "\"fetch:lazy\"]. Goes alone, without the other flags.")
 AGENTS_NEW_NAME_MISSING = Message("the agent needs a NAME, or an agent key in the -j object")
@@ -1448,8 +1447,8 @@ BAD_BASE_URL = Message("JS_BASE_URL: {error}")
 JAIL_REFUSED = Message("{error}")
 JAIL_LEFT_OUT = Message("left out: {error}")
 LIST_EXCLUSIVE = Message(
-    "--list-sessions only lists: run it without -p, --session, --session-key, --agent, --commit, --compact, "
-    "--bench or --target.")
+    "--list-sessions only lists: run it without -p, --session, --session-key, --agent, --commit, --compact "
+    "or --bench.")
 LAST_WITH_SESSION = Message("--last and {option} are mutually exclusive.")
 NO_PREVIOUS_SESSION = Message("--last: agent {agent} has no session to resume yet. Run without --last to start one.")
 DEBUG_FLAGS_EXCLUSIVE = Message("--debug and --debug-file are mutually exclusive.")
@@ -3065,6 +3064,8 @@ AGENT_MANIFEST_FRONTMATTER_IN_MUST_BE_A_MAPPING = "frontmatter in {path} must be
 AGENT_MANIFEST_REASONING_IN_MUST_BE_A_STRING = "reasoning in {path} must be a string"
 
 AGENT_MANIFEST_REASONING_IN = "reasoning in {path}: {error}"
+
+AGENT_MANIFEST_FALLBACK_MUST_BE_MODELS = "fallback in {path} must be a model or a list of models"
 
 AGENT_MANIFEST_MAX_TOKENS_IN_MUST_BE_AN_INTEGER = "max_tokens in {path} must be an integer"
 

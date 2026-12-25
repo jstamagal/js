@@ -405,7 +405,7 @@ waited-on job is one, labelled with its handle.
 the one that started it, grouped by the state of the main agent's own
 workers, with keys and `/agents` ops to open a window, message, pause,
 resume and stop any of them by handle (user guide, "The agents view").
-`/jobs` gives the counts line.
+`/jobs` gives the counts line, under the running jobs and terminal programs.
 
 **Results.** The REPL's main agent and `-p` runs can receive unread job
 results in a `<js-reminder>` after the tree summary. Each result is capped
@@ -440,11 +440,6 @@ commits, pushes, files changed outside its folder and tools it loads: see
 observer flag reach the agent that started it on their own; with
 `SUBAGENT_BOARD_LIVE` on (board-style subagents) its pushes and outside
 changes do too.
-
-Not implemented:
-
-- per-task timeout setting
-- model-facing per-task endpoint override
 
 ## Endpoint And Model Overrides
 
@@ -510,6 +505,3 @@ manifest model unused.
 model-facing description and the JSON schema. The child can still use its role or its own
 manifest `model:`; the parent model just cannot override it through a tool
 call.
-
-Do not expose raw endpoint URLs as normal model tool arguments unless the goal
-is explicitly to let the model route traffic.

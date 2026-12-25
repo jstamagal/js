@@ -5,6 +5,7 @@ with nothing set."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import shlex
 from pathlib import Path
 
@@ -248,6 +249,20 @@ def test_a_subagent_goes_on_to_its_roles_next_entry_and_the_next_one_starts_ther
     asyncio.run(work())
 
     assert asked == ["quick", "spare", "spare"]
+
+
+@pytest.mark.parametrize(("named", "goes_on"), [(None, ["quick", "spare", "last"]), ("fast", ["quick", "spare"])])
+def test_an_agents_own_fallback_comes_after_its_roles_but_not_after_a_model_the_run_names(asked, tmp_path, named, goes_on):
+    _roles(default="one/main", fast={"model": "two/quick", "fallback": ["one/spare"]})
+    _agent(tmp_path, "model: fast\nfallback: two/last\ntools: []\n")
+    asked.answers = {"quick": _refused(401, "bad key"), "spare": _refused(400, CREDIT)}
+    settled = run_assembly.settle(from_env(agent_id="seat", cwd=tmp_path, save_session=False), model=named)
+
+    with contextlib.suppress(ai.ProviderStatusError):
+        asyncio.run(Conversation(settled.config, "S", registry=stock_registry().select(()),
+                                 context=ToolContext(cwd=Path.cwd())).ask("hi"))
+
+    assert asked == goes_on
 
 
 # --- nothing set ----------------------------------------------------------------

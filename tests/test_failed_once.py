@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import pytest
 
-from js import debug_trace, output
+from js import debug_trace, output, setting_layers
 
 
 class _Broken:
@@ -32,8 +32,7 @@ class _Notices:
 
 
 @pytest.fixture
-def notices(monkeypatch):
-    monkeypatch.setattr(output, "_failed_places", set())
+def notices():
     sink = _Notices()
     with output.using_sink(sink):
         yield sink.lines
@@ -45,6 +44,12 @@ def test_failed_once_reports_each_place_once(notices):
     output.failed_once("there", ValueError("c"))
     assert len(notices) == 2
     assert "first failure" in notices[0]
+
+
+def test_a_bad_environment_value_is_reported_once_however_often_the_settings_are_read(notices):
+    for _ in range(3):
+        setting_layers.apply_env_overrides({}, {"JS_SHELL_WAIT": "abc", "JS_FETCH_TIMEOUT": "q"})
+    assert len(notices) == 2
 
 
 def test_debug_trace_that_fails_a_write_stops_and_reports_once(notices, tmp_path):

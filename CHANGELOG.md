@@ -9,7 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **`just install` downloads js's Rust programs instead of compiling them**, on x86_64 and aarch64 with glibc 2.28 or newer. It compiles them only when there is no download for this `rust/`, installs Rust only then, and no longer stops where there is no Rust.
 - **js works where its Rust programs cannot be had.** `read`, `write` and `edit`, the session picker with `js session`, and the terminal tool then run in plain Python.
   - The file tools give the same answers. The picker finds and opens the same chats, without `s`, `v`, `i` and the line a search found.
-  - A terminal has no mouse, no recording and no picture (`terminal_snapshot`); those say that they need `just install`.
+  - A terminal has no mouse, no recording and no `screenshot`; those say that they need `just install`.
 - **The first window after an install or update starts as fast as any other**, and so does the first turn: `just install` does the compiling they had to do. On an emulated Raspberry Pi 3 it is about 2 seconds to the prompt after an update instead of 14. The update itself takes a little longer.
 - **`just install` compiles js's Rust programs on a board with 1 GB of memory**, such as a Raspberry Pi 3. That takes about an hour there, once for each version of those programs, and nearly all of the memory: close other programs first.
 - **`--leg 100k` is the largest prompt a request may have**, those of subagents, compactions and titles included. Near it the chat is compacted and the work goes on, so a long job can run on a model that is cheap only up to a size.
@@ -67,9 +67,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - A file the model never read may be written. One that changed since it was read is still refused once, with what changed; an edit whose own text is long and there exactly goes through.
   - A file keeps its line endings and its BOM. A text file named `.png` or `.db` reads as text.
   - Gone: `FILE_REQUIRE_READ`, `READ_BYTES_MAX`, `READ_DEDUPLICATE`, `WRITE_REQUIRE_OVERWRITE`, `HELD_WRITE_MIN` and `HELD_TTL`, with byte ranges, `append`, `replace_all`, `expected_hash` and held content.
+- **`fallback:` in an agent.yaml is what the agent goes on with when its model fails**: one model or a list, by the rules and with the line of a role's `fallback`. It takes the place of `secondary_model:`, which did nothing, and `js init agent --fallback` that of `--secondary-model`. Rename the key in your agent.yaml files.
+- **A line about Ctrl-V in `~/.js/etc/keybindings` counts.** `PASTE_IMAGE_KEY` held the key over any `bind` or `unbind` there.
+- **`--pi`, `--pi-strict` and the tool `pi_bash` are gone.** `shell` is the tool for commands.
 - **js's Rust parts are in `tools/bin` with its other tools**, each under the name of its source, so installs beside each other run their own. When one is missing, js says what to run. A wheel carries them.
-- **`grok_search` works through any login that lists `GROK_SEARCH_MODEL`**, not only one named `cpa`; when none does, js says so once as it starts. The setting is unset in stock, and the tool is off then. xAI's own paid API is asked only for a model you write as `xai/MODEL`. When that is the only login you have for it, the line at the start says so: `xAI's own API is asked only for a model written xai/MODEL`. Its errors name what broke: the proxy, the Grok login or the model.
+- **`grok_search` works through any login that lists `GROK_SEARCH_MODEL`**, not only one named `cpa`; when none does, js says so once as it starts, for a model that you set. The model is `grok-4.7`, so with a login that lists it there is nothing to set. xAI's own paid API is asked only for a model you write as `xai/MODEL`. When that is the only login you have for it, the line at the start says so: `xAI's own API is asked only for a model written xai/MODEL`. Its errors name what broke: the proxy, the Grok login or the model.
 - **`docs_search` is now `context7`**: change it in your agent.yaml files. It finds a library by its whole id too, like `vercel/next.js`.
+- **`terminal_session` and `terminal_snapshot` are now one tool, `ptyd`**: change them in your agent.yaml files.
+  - With an MCP server called `ptyd`, `ptyd` in a tool list now means js's own tool; the server is `ptyd__*` there.
+  - Its screenshots are beside the session's recording, so two agents' sessions of one name no longer share files.
+  - `/jobs` lists the programs in the agent's terminals, and `/cancel NAME` stops one.
+  - What is wrong in an agent's tool list is said in the window too; its screen covered that before.
 - With no model set, js says so as it starts, and how to pick one.
 - The login screen keeps a finished model list that came while another tab was open.
 - **What you type in a subagent's window stays with that subagent.** When the main agent killed it, your unsent lines landed in what you were typing to the main agent; they come back in the subagent's window. A line typed while the main agent's own message to it waited started a second run that failed without a word. `/model` and `/set EFFORT` typed there reach its next request, also after the window was closed and opened again, and a typed line that fails says why. A subagent's lines no longer land in the middle of the main agent's sentence under `js -p --debug`.
@@ -188,7 +196,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **When a model fails for good, js goes on with the next one of its role**: at once when it has no credit, no valid key or does not exist, else after the retries, in the main chat and in subagents too. One line says what failed, why, and what runs now, and the role stays there for the rest of the run.
 
-- **To change in your settings:** a list as a role's value (`"tiny": [a, b]`) is refused; write `{"model": a, "fallback": [b]}`. `GROK_SEARCH_MODEL` has no stock value, and without one `grok_search` is off. `js --commit` runs on the role `commit`, else `smol`, else `default`. `js auth login --non-interactive` sets a default model only with `--default-model`.
+- **To change in your settings:** a list as a role's value (`"tiny": [a, b]`) is refused; write `{"model": a, "fallback": [b]}`. An empty `GROK_SEARCH_MODEL` turns `grok_search` off. `js --commit` runs on the role `commit`, else `smol`, else `default`. `js auth login --non-interactive` sets a default model only with `--default-model`.
 
 - **What Claude says before a tool call is shown.** Newer models send a longer remark as a thinking block that sums it up, and js took it for reasoning: with reasoning hidden, minutes went by without a word. It is the agent's own words now, in place, on the screen, in subagent windows, in `js -p` (on stderr) and `--json-stream`, in `session.txt`, for `/copy` and in a resumed chat, and still goes back to the provider as it came.
 

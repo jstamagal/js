@@ -31,7 +31,6 @@ from .text_layout import TAB, block_width, cells, cut_points, slice_runs, word_r
 from .toolkit import STOCK_CONTEXT, outcome as _outcome
 from .toolkit.presentation import PATH_ARGS
 from .toolkit.tool_screen import ScreenResult, declared, tool_output
-from .toolkit.tool_suites import display_name
 
 # Screen marks of an exchange. `MARK` opens a call that has not finished;
 # a finished one is `OK`, `NO` (it worked and answered no) or `FAIL`.
@@ -261,7 +260,7 @@ class _Block:
         on = fset.colour_on()
         style = look(fset.setting_value("EXCHANGE_HEADER_STYLE"), on)
         row: Row = [(with_codes(style, self.colour()), f"{mark} "),
-                    (with_codes(style, th.accent, th.panel), f" {clean(display_name(name))} ")]
+                    (with_codes(style, th.accent, th.panel), f" {clean(name)} ")]
         if malformed:
             row += [("", " "), *run_pieces(msgs.TOOL_ARGS_UNPARSED.body_runs(), th.error)]
         # A program shown whole in its own panel keeps only its first line here.
@@ -378,7 +377,7 @@ def _run_words(calls: list[RunCall], colours: Theme) -> Row:
             doing, did, one, many = COUNTED[kind]
             words = f"{doing if running else did} {count} {one if count == 1 else many}"
         else:
-            words = f"{'calling' if running else 'called'} {clean(display_name(kind))}" + (f" {count} times" if count > 1 else "")
+            words = f"{'calling' if running else 'called'} {clean(kind)}" + (f" {count} times" if count > 1 else "")
         row.append((colours.dim, (", " if row else "") + words))
         if kind == "edit":
             for sign, role, lines in zip("+−", ("added", "removed"), map(sum, zip(*[call.changed for call in kinds[kind]])), strict=True):
@@ -403,7 +402,7 @@ def render_run(calls: list[RunCall]) -> str:
             continue
         state = call.elapsed if call.running else msgs.TOOL_EXIT_CODE.words(exit_code=call.exit_code) if call.exit_code else "failed"
         # A program is known by itself, any other call by its tool.
-        name = "" if declared(call.name).body in declared(call.name).key else clean(display_name(call.name))
+        name = "" if declared(call.name).body in declared(call.name).key else clean(call.name)
         about = f"{name} {key_argument(call.name, _undirected(call.args), room - len(state) - len(name))}".strip() or call.name
         rows.append(expanded([("", f"    {LINE}"), (colours.panel_text, about), ("", "  "),
                               (colours.error if call.failed else colours.dim, state)]))

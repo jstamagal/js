@@ -4,6 +4,7 @@ import asyncio
 import difflib
 import os
 import re
+import sys
 import threading
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -28,7 +29,6 @@ from . import (
     skill,
     subagents,
     terminal,
-    tool_suites,
     toolbox,
     web_search,
 )
@@ -152,8 +152,12 @@ class ToolRegistry:
         # {{#unless fs_search}} block never reaches the model unresolved.
         # `jail` is on when the run is jailed (`-C`); {{JAIL_DIR}} is its DIR.
         # `read_only` is on for a tool that writes nothing on this surface.
+        # `repl` is on in the REPL, where js goes on after the answer: a `-p`
+        # run and an editor's prompt (`js acp`) end then, and load no supervisor.
         # `cell_tools` is on when a kernel cell can call others; {{CELL_TOOLS}} names them.
         present = frozenset(self.by_name)
+        if (supervisor := sys.modules.get("js.supervisor")) and supervisor.get_current() is not None:
+            present |= {"repl"}
         cell_tools = kernel.callable_tools(self.tools) if "kernel" in present else []
         if cell_tools:
             present |= {"cell_tools"}
@@ -184,7 +188,6 @@ class ToolRegistry:
         subagents: tuple[str, ...] | None = None,
         read_only: bool = False,
     ) -> ToolRegistry:
-        """A pi tool takes its pi name when its native tool is not selected."""
         config = config if config is not None else policy.load_tools_config()
         chosen = policy.select(self.tools, entries or (), config, agent_id=agent_id, warn=warn)
         selected = tuple(subagents_module.narrowed(tool, subagents) if subagents_module.is_fan_out_handler(tool.handler)
@@ -199,8 +202,7 @@ class ToolRegistry:
             mcp=policy.McpReach() if read_only else chosen.mcp,
             unavailable_errors=dict(self.unavailable_errors),
             arg_bans=dict(config.bans),
-        ).with_public_aliases(tool_aliases or {}, strict=True).with_public_aliases(
-            {m.name: m.public_name for m in tool_suites.PI.members if m.replaces not in chosen.eager | chosen.lazy})
+        ).with_public_aliases(tool_aliases or {}, strict=True)
 
     def within(self, names: frozenset[str]) -> ToolRegistry:
         return replace(self, tools=tuple(tool for tool in self.tools if tool.name in names),
@@ -886,7 +888,6 @@ def build_default_registry(
 ) -> ToolRegistry:
     if suites is None:
         suites = (
-            *((suite.name, suite.tools()) for suite in tool_suites.COMPATIBILITY_SUITES),
             ("fs", fs_tools.tools()),
             ("shell", shell.tools() + fetch.tools()),
             ("search", web_search.tools()),
@@ -913,6 +914,4 @@ def task_tool(prompts_root: Path | Sequence[Path] | None, flags: tuple[str, ...]
 
 def stock_registry() -> ToolRegistry:
     """Resolve the fallback tool surface after the invocation selects its home."""
-    registry = registry_for_roots(paths.agent_roots())
-    tools = tuple(tool for tool in registry.tools if tool.name not in tool_suites.COMPATIBILITY_TOOL_NAMES)
-    return _registry_from_tools(tools)
+    return registry_for_roots(paths.agent_roots())

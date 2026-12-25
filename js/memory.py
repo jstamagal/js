@@ -28,6 +28,7 @@ from . import (
     output,
     paths,
     resume_view,
+    routing,
     session_store,
     session_text,
 )
@@ -651,9 +652,10 @@ def _swap_paths(message: dict, old: str, new: str) -> dict:
 
 
 def config_stamp(cfg: Any) -> dict:
-    pick = getattr(cfg, "pick", None)
-    return stamp_for(getattr(cfg, "model", None), getattr(cfg, "provider_id", None),
+    pick, kept = getattr(cfg, "pick", None), routing.keeps_fallback(getattr(cfg, "asks", ()))
+    stamp = stamp_for(getattr(cfg, "model", None), getattr(cfg, "provider_id", None),
                      getattr(cfg, "reasoning_effort", None), pick.role if pick is not None else None)
+    return stamp if kept is None else {**stamp, "fallback": kept}
 
 
 def stamp_for(model: str | None, provider: str | None, reasoning: str | None, role: str | None = None) -> dict:

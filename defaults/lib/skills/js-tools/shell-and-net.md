@@ -59,7 +59,7 @@
 - With `SHELL_MANAGED_PATH` on (the default), `tools/bin` is put first on PATH.
 
 **Other process facts**
-- stdin is `/dev/null` and there is no tty, so prompts get end-of-file. Use `terminal_session` for interactive programs.
+- stdin is `/dev/null` and there is no tty, so prompts get end-of-file. Use `ptyd` for interactive programs.
 - Every kill is logged to `KILL_LOG_FILE`, which defaults to `<home>/var/log/kill.log`, with the pids, the command and the call chain.
 - Under `js -C DIR` the command runs in bwrap:
   - DIR is writable. The rest of `/` is read-only: the whole host `/` (`JAIL_ROOT full`), or only `/usr`, `/bin`, `/sbin`, `/lib*`, `/etc`, `/opt`, `/nix`, `/proc`, a minimal `/dev`, the private `/tmp`, an empty `/home` and `/run/user` and the resolver file (`JAIL_ROOT system`, the stock default).
@@ -70,34 +70,30 @@
 - For an agent with `read_only: true` (the stock `look`) the command runs in bwrap with or without `-C`: every file is read-only, `TMPDIR` is a private `/dev/shm`, and there is no network, no process to signal and no unix socket made outside. It needs `bwrap` and Landlock ABI 9.
 - The command text appears in bash's argv, so `pkill -f pattern` can match the calling shell itself. Bracket the first character (`'[l]lama-server'`), or find the pid with `pgrep -af` in one call and kill it in the next.
 
-## pi_bash (`js/toolkit/pi_bash.py`)
+## ptyd (`js/toolkit/terminal.py`)
 
-- A synchronous port of Pi's bash tool. It takes `command` and an optional `timeout`; with no `timeout` it waits forever.
-- stderr is merged into stdout and it runs `bash -c`, not a login shell. It uses the same environment builder as `shell`, plus the `PI_*` variables.
-- There are no handles. A timeout kills the process tree.
-- Output keeps the last 2000 lines or 50 KB, and the full text goes to `<chat>/tool-results/pi-bash-<hex>-stdout.log`.
+**ptyd** runs a program in a PTY through `js-term` (`rust/term`), the engine of the program ptyd: Ghostty's VT core emulates the screen, the engine drains output between calls, answers terminal queries and records `session.cast`. js speaks JSON lines to one engine per session. Actions and arguments have the names of ptyd's own MCP tools.
 
-## terminal_session and terminal_snapshot (`js/toolkit/terminal.py`)
+| `action` | takes | does |
+|---|---|---|
+| `start` | `command`, `cwd`, `cols`, `rows`, `until`, `timeout_ms` | run it, wait, show the whole screen; a running session of the same name is stopped first |
+| `do` | `actions`, `until`, `timeout_ms`, `view` (`diff`, `full`, `none`) | send the steps, wait, show what changed; without `actions` it only waits |
+| `view` | `view` (`full`, `diff`, `scrollback` with `search`) | show the screen now |
+| `screenshot` | `path` (`.png`) | draw the screen (no Pillow), returned as an image when the model has vision |
+| `stop` | | end the program |
+| `list` | | the running sessions |
 
-**terminal_session** runs a program in a PTY through `js-term` (`rust/term`), ptyd's engine: Ghostty's VT core emulates the screen, the engine drains output between calls, answers terminal queries and records `session.cast` under the chat's `probes/terminal/`. js speaks JSON lines to one engine process per session.
-
-Parameters:
-- `action`: `start|send|look|resize|stop|list`
-- `session` (default `main`)
-- `command`, `text`, `keys` (key chords), `actions` (text, key, keys, paste, click, scroll, signal, pause_ms), `cwd`
-- `wait_for` (regex), `until` (`gone`, `exit`, `quiet:MS`, `fg:NAME`); neither: wait until the program settles
-- `wait_ms` (the most a wait takes: default 10000, max 120000; `look` without a wait answers at once). ^C, Esc and a message for the agent leave the wait at once; the program goes on, and the next call waits for the one that was left to end
-- `view` (`diff`, `full`, `scrollback` with `search`)
-- `cols`/`rows`, at start and resize (defaults `TERMINAL_COLUMNS` 64 × `TERMINAL_ROWS` 36)
-
-Behaviour:
+- `session` defaults to `main`. An argument the action does not take is an error.
+- `actions`: one field a step: `text`, `key`, `keys`, `paste`, `click`, `scroll`, `resize`, `signal`, `pause_ms`. Keys are encoded by Ghostty for the program's keyboard mode; an unknown key is an error and nothing is sent. `ctrl-i`, `ctrl-m` and `ctrl-[` go out as CSI u, as Ghostty sends them; `tab`, `enter` and `esc` are those keys.
+- `until`: one of `text`, `regex` (both with `gone`), `exit`, `foreground`, `quiet_ms`; without it the call waits until the program settles.
+- `timeout_ms`: the most a wait takes, default 10000, max 120000. ^C, Esc and a message for the agent leave the wait at once; the program goes on, and the next call waits for the one that was left to end.
+- `cols` and `rows` default to `TERMINAL_COLUMNS` 64 and `TERMINAL_ROWS` 36.
 - `start` runs `TERMINAL_SHELL_PROGRAM`, else `$SHELL`, as `-c command` with `TERM=xterm-256color`.
 - Outside the jail it inherits **all** of js's environment (`TERMINAL_ENVIRONMENT_INHERIT` on; off keeps it to `SHELL_ENV_KEEP`), and `tools/bin` is not prepended. In the jail it gets all of it too with `PARANOID_MODE off`, and only `SHELL_ENV_KEEP` with it on (`JAIL_ENV` added only with it off); a session started under other jail settings or another `PARANOID_MODE` is stopped at its next call.
-- `send` types `text` verbatim, then `keys`, a comma-separated list of chords (`enter`, `tab`, `esc`, `up`, `ctrl-c`, `alt-x`, `f1`…`f24`, `comma`, one character), encoded by Ghostty for the program's keyboard mode; an unknown key is an error and nothing is sent. `ctrl-i`, `ctrl-m` and `ctrl-[` go out as CSI u, as Ghostty sends them; `tab`, `enter` and `esc` are those keys.
-- The result is text: a status line (`[name] fg PROGRAM (pid N) · COLSxROWS · cursor R,C · modes · why the wait ended`), numbered rows (a `send` shows the rows that changed since the last look), `highlights` and `styles`.
-- Where `js-term` is not built, `js/toolkit/terminal_plain.py` (Python, with pyte as the screen) takes its place on the same protocol. It has no mouse (`click`, `scroll`), no kitty keyboard, no `session.cast` and no picture; what asks for one of the first or the last gets an error naming `just install`.
-
-**terminal_snapshot** takes `session`, `output_path` (`.png`) and `wait_ms`. The engine draws the PNG (no Pillow), by default `<chat>/probes/terminal/<session>-NN.png`, and js returns it as an image when the model has vision.
+- The result is text: a status line (`[name] fg PROGRAM (pid N) · COLSxROWS · cursor R,C · modes · why the wait ended`), numbered rows, `highlights` and `styles`.
+- The recording, the engine's log and the screenshots (`screen-NNN.png`) of a session are in `<chat>/probes/terminal/<session>-*/`; a run that saves no chat has them in `var/lib/probes/terminal/`, under `-C` in the jail's private directory. The jail shows them read-only.
+- **The end of a session.** `js-term` ends the program (SIGHUP, and SIGKILL 0.3 s later, to its process group and the foreground one) when its stdin closes: `stop`, `/cancel NAME`, the end of a subagent's turn and the end of js all do that. What it left in the background with `nohup` or `setsid`, and a daemon, goes on, except under `-C`. Sessions outlive a `/compact`; they do not outlive js, so a resumed chat has none, and under `-p` and `js acp`, where each prompt is a js of its own, they end with the answer.
+- Where `js-term` is not built, `js/toolkit/terminal_plain.py` (Python, with pyte as the screen) takes its place on the same protocol. It has no mouse (`click`, `scroll`), no kitty keyboard, no `session.cast` and no picture; `click`, `scroll` and `screenshot` are then errors naming `just install`.
 
 ## fetch (`js/toolkit/fetch.py`)
 
@@ -162,7 +158,7 @@ Reads a page the way a browser does, JavaScript included.
 | `context7` | `CONTEXT7_API_KEY` (optional) | `library`, `topic`, `tokens` (4000) | works unauthenticated |
 | `grok_search` | the key of a login that lists its model | `question`, `allowed_domains`/`excluded_domains` (≤5), `x_search` (true) | removed |
 
-- `grok_search` posts to `<base>/v1/responses` of a login that lists `GROK_SEARCH_MODEL` (unset in stock: the tool is off; a model or a role; xAI's own API only for one written `xai/MODEL`, never as a fallback or for `XAI_API_KEY` alone) and returns Grok's answer, cited URLs and search count. The logins are asked for their lists once per process, beside the start (`GrokLookup`); the first turn waits until 0.3 s after the start, 2 s when a login still silent has such a model in its cached list or listed one when it last answered (`var/cache/grok-logins`). Listed nowhere: no tool, and the REPL banner says `grok_search disabled: no login lists ...`. An answer without a search is an ERROR; a failed request names the proxy, the Grok login on it or the model. `GROK_SEARCH_TIMEOUT` (900 s) bounds the call.
+- `grok_search` posts to `<base>/v1/responses` of a login that lists `GROK_SEARCH_MODEL` (`grok-4.7` in stock, so the tool is there with nothing set; a model or a role; empty or `null` turns it off; xAI's own API only for one written `xai/MODEL`, never as a fallback or for `XAI_API_KEY` alone) and returns Grok's answer, cited URLs and search count. The logins are asked for their lists once per process, beside the start (`GrokLookup`); the first turn waits for that, 2 s at most, only when a login still silent has such a model in its cached list, listed one when it last answered (`var/cache/grok-logins`) or is named by the setting. Listed nowhere: no tool, and the REPL banner says `grok_search disabled: no login lists ...`. An answer without a search is an ERROR; a failed request names the proxy, the Grok login on it or the model. `GROK_SEARCH_TIMEOUT` (900 s) bounds the call.
 
 - Keys are registered secret settings. Set them in the environment or in `settings.json` (the `tools` tab's `services` section).
 - Calling a removed tool gives `ERROR: serper_search needs SERPER_API_KEY, which is not set, so it is not on this agent's tools.`

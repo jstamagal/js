@@ -43,7 +43,7 @@ def parser() -> argparse.ArgumentParser:
                         "no_agents_md", "bare", "tools", "no_tools", "im_a_pussy", "no_shell_history", "extras",
                         "presets", "no_local_config", "no_global_config", "isolate", "no_isolate")
     # The run options `cli` reads that change nothing a prompt says.
-    p.set_defaults(no_skills=False, no_mcp=False, pi=False, pi_strict=False, debug=False)
+    p.set_defaults(no_skills=False, no_mcp=False, debug=False)
     return p
 
 

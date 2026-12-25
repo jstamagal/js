@@ -43,21 +43,20 @@ slider seeks; space plays and pauses; **Live** goes back to following.
 ## Files
 
 - `adapter.py`: the only code that knows the terminal's and the rig's
-  formats. Its docstring is the format the dashboard assumes; when the real
-  ones are published, the changes go here.
+  formats. Its docstring lists the records it reads.
 - `serve.py`: the server. `/events` streams normalized events (server-sent
   events, resumable by id), `/api/events` returns them all, `/files/…` serves
   files from inside the run, `/video.mp4` the exported video.
 - `export.py`: the video. Headless Chromium draws the page in export mode one
   frame at a time (run time = video time × speed), ffmpeg encodes them, and
   the scorecard is held at the end.
-- `sample.py`: a made-up run in the assumed shape, used by the tests and by
+- `sample.py`: a made-up run in the same shape, used by the tests and by
   `just evaldash` with no run.
 - `static/`: the page, plain HTML, CSS and JavaScript with no build step and
   nothing fetched from the network.
 - `results/`: sample runs (not tracked).
 
-## Assumed run layout
+## Run layout
 
 ```
 RUN_DIR/rig.jsonl                    the rig: run plan, cells, actions, samples, results, score

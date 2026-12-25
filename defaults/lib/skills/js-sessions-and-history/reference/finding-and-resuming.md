@@ -94,7 +94,7 @@ saved. Resume unavailable.`
   `{"js_session":{"agent":…,"session_id":<display name>,"path":<abs session.jsonl>}}`.
 - At every exit (answer, error, ^C), unless `-q` or `-n`, it prints on stderr
   `Continue: <command>`, built from the settled run:
-  `js [--agent A] (--model provider/model | --model ROLE | -u …) -r <effort|off> [sampling flags] [--chat --no-tools --no-env --no-agents-md --no-skills --no-mcp --tools … --pi --you-are --system-prompt* --append-system-prompt] [--home DIR] [--isolate|--no-isolate] --session <display name>`.
+  `js [--agent A] (--model provider/model | --model ROLE | -u …) -r <effort|off> [sampling flags] [--chat --no-tools --no-env --no-agents-md --no-skills --no-mcp --tools … --you-are --system-prompt* --append-system-prompt] [--home DIR] [--isolate|--no-isolate] --session <display name>`.
   `--agent` is left out only when the agent and `DEFAULT_AGENT` are both the stock
   `defaultagent`; without it the chat keeps its agent.
 - **Not** carried: `--extra`, `--preset`, `--max-out`, `--template-kwargs`,

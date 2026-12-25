@@ -21,6 +21,7 @@ from js import (
     clipboard,
     clipimage,
     history_record,
+    keys,
     messages as msgs,
     pastes,
     screen,
@@ -50,7 +51,7 @@ def _cfg(tmp_path: Path, *, vision: bool) -> Config:
     return config(tmp_path, vision_enabled=vision)
 
 
-def _drive(chunks: list[str], live_settings: dict) -> tuple[list[str], str]:
+def _drive(chunks: list[str], live_settings: dict, keymap: keys.Keymap | None = None) -> tuple[list[str], str]:
     """Type ``chunks`` into a real screen app with the paste key bound; return
     the submitted lines and the input buffer left at the end."""
     lines: list[str] = []
@@ -63,7 +64,7 @@ def _drive(chunks: list[str], live_settings: dict) -> tuple[list[str], str]:
             app, _scrollback = screen.build_app(
                 prompt="> ", history=InMemoryHistory(), completer=None,
                 on_line=on_line, on_interrupt=lambda: None, on_eof=lambda: None,
-                key_bindings=clipimage.key_bindings(lambda: live_settings),
+                key_bindings=clipimage.key_bindings(lambda: live_settings, keymap), keymap=keymap,
             )
             task = asyncio.ensure_future(app.run_async())
             for chunk in chunks:
@@ -126,6 +127,12 @@ def test_no_clipboard_is_reported_and_leaves_the_line_alone(no_display, capsys):
     assert lines == []
     assert pastes._kept == []
     assert msgs.CLIPBOARD_NONE.words() in capsys.readouterr().out
+
+
+def test_a_line_of_the_keybindings_file_about_the_paste_key_wins(no_display, capsys):
+    capsys.readouterr()
+    assert _drive(["hello", CTRL_V], {}, keys.parse("unbind c-v", "keybindings")[0]) == ([], "hello")
+    assert msgs.CLIPBOARD_NONE.words() not in capsys.readouterr().out
 
 
 # --- submit ------------------------------------------------------------------

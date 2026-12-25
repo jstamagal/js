@@ -33,8 +33,8 @@ The MCP tools work the other way round (`McpReach`): every tool of every
 configured server, and the `mcp_*` resource and prompt controls, is
 loadable through tool_discovery for any agent with a tool list, whether or
 not the list names MCP; an entry turns them off with `ban`.
-`ptyd__term_start` names one tool of server `ptyd`, `ptyd__*` is a glob over
-its tools, `ptyd` names the whole server and `mcp` every server and the
+`github__create_issue` names one tool of server `github`, `github__*` is a glob
+over its tools, `github` names the whole server and `mcp` every server and the
 controls. The most specific name decides, the tool's own, then its
 server's, then `mcp`; only when none names it does the first matching glob,
 so `*:ban` bans them too. Whether a tool the chain lets through is eager
@@ -58,7 +58,6 @@ from typing import Any
 import yaml
 
 from .. import mcp_config, messages as msgs, output, paths, settings as _settings
-from . import tool_suites
 from .core import Tool
 
 MODIFIERS = ("eager", "lazy", "ban")
@@ -391,17 +390,15 @@ class McpReach:
         return default == "eager"
 
 
-def warn_unmatched(tools: Sequence[Tool], rules: Sequence[Rule], agent_id: str | None = None) -> None:
+def warn_unmatched(tools: Sequence[Tool], rules: Sequence[Rule]) -> None:
     for rule in unmatched(tools, rules):
-        where = rule.where or (f"agent {agent_id!r}" if agent_id else "the run's tool list")
-        output.notice(msgs.TOOL_ENTRY_UNMATCHED, entry=rule.label, where=where)
+        output.notice(msgs.TOOL_ENTRY_UNMATCHED, entry=rule.label, where=rule.where)
 
 
 @dataclass(frozen=True)
 class Selection:
     eager: frozenset[str]
     lazy: frozenset[str]
-    decisions: tuple[Decision, ...]
     mcp: McpReach = McpReach()
 
 
@@ -416,12 +413,11 @@ def select(
 ) -> Selection:
     rules = expand(entries, config, where or (f"agent {agent_id!r}" if agent_id else "the run's tool list"))
     if warn:
-        warn_unmatched(tools, rules, agent_id)
+        warn_unmatched(tools, rules)
     decisions = resolve(tools, rules)
     return Selection(
         eager=frozenset(d.tool.name for d in decisions if d.modifier == "eager"),
         lazy=frozenset(d.tool.name for d in decisions if d.modifier == "lazy"),
-        decisions=decisions,
         mcp=McpReach(rules, frozenset(tool.name.lower() for tool in tools)),
     )
 
@@ -438,10 +434,7 @@ def _string_values(value: Any) -> Iterable[str]:
 
 
 def argument_refusal(tool_name: str, args: Any, bans: Mapping[str, Sequence[str]]) -> str | None:
-    canonical = tool_name.lower()
-    patterns = bans.get(canonical, ())
-    if legacy := tool_suites.ARGUMENT_BAN_FALLBACKS.get(canonical):
-        patterns = (*patterns, *bans.get(legacy, ()))
+    patterns = bans.get(tool_name.lower(), ())
     if not patterns:
         return None
     values = [value.casefold() for value in _string_values(args)]

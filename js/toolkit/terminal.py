@@ -1,12 +1,15 @@
-"""One js-term process per session runs its program on a PTY; protocol in rust/term/README.md."""
+"""One js-term process per session runs its program on a PTY; protocol in rust/term/README.md.
+The actions and their arguments have the names ptyd's own tools give them."""
 
 from __future__ import annotations
 
+import contextlib
 import json
 import math
 import os
 import re
 import select
+import shutil
 import signal
 import subprocess
 import tempfile
@@ -17,20 +20,33 @@ from pathlib import Path
 from typing import Any
 
 from .. import board, jail, paranoid, paths, tool_binaries
+from ..capped_process import descendants
 from . import fs
 from .core import MESSAGE_WAIT_S, Tool, ToolContext
-from .descriptions import load_description
+from .descriptions import load_description, load_parameter_description
 from .presentation import Presentation
 from .reads import FOR_MODEL
 from .results import truncate
 from .sanitize import int_or_default, text_or_default
 
 ENGINE = "js-term"
-WAIT_MS_DEFAULT = 10_000
-WAIT_MS_MAX = 120_000
+TIMEOUT_MS_DEFAULT = 10_000
+TIMEOUT_MS_MAX = 120_000
 # How long past its own wait a request may take before the engine counts as hung.
 _REPLY_SLACK_S = 30.0
-_UNTIL = re.compile(r"settle|exit|gone|quiet:\d+|fg:\S+")
+# The engine ends within a second of its stdin closing; past this it is stuck.
+_END_S = 5.0
+# What each action takes beside `session`.
+_TAKES = {
+    "start": {"command", "cwd", "cols", "rows", "until", "timeout_ms"},
+    "do": {"actions", "until", "timeout_ms", "view"},
+    "view": {"view", "search"},
+    "screenshot": {"path"},
+    "stop": set(),
+    "list": set(),
+}
+# The `view` values of the actions that show the screen, the default first.
+_VIEWS = {"do": ("diff", "full", "none"), "view": ("full", "diff", "scrollback")}
 
 
 class EngineError(RuntimeError):
@@ -47,18 +63,13 @@ class _Session:
     message for it, ends a call's wait and not the engine's (`WaitLeft`): the
     next request waits for that and skips its reply."""
 
-    def __init__(self, process: subprocess.Popen, command: str, cwd: Path, cols: int, rows: int,
-                 shape: tuple, record: Path) -> None:
+    def __init__(self, process: subprocess.Popen, command: str, cwd: Path, shape: tuple) -> None:
         self.process = process
         self.command = command
         self.cwd = cwd
-        self.cols = cols
-        self.rows = rows
         self.jail = shape
-        self.record = record
         self.pid = 0
-        self.snapshot_n = 0
-        self.lock = threading.Lock()
+        self.lock = threading.RLock()
         self._pending = b""
         self._owed = 0
         self._busy_until = 0.0
@@ -88,7 +99,7 @@ class _Session:
                     raise WaitLeft
                 left = self._busy_until + _REPLY_SLACK_S - time.monotonic()
                 if left <= 0:
-                    self.kill()
+                    self.close()
                     raise EngineError("the terminal engine stopped answering and was killed")
                 ready, _, _ = select.select([fd], [], [], min(left, 0.1))
                 if not ready:
@@ -120,98 +131,71 @@ class _Session:
             self.lock.release()
         return reply["text"]
 
-    def close(self) -> None:
-        """Skips the graceful stop while a call holds the lock or a reply is unread."""
-        if self.process.poll() is None and not self._owed and self.lock.acquire(timeout=0.5):
+    def running(self) -> bool:
+        return bool(descendants(self.process.pid))
+
+    def hang_up(self) -> None:
+        """End the engine, which ends the program first. One that waits, for a call
+        or after one that left, reads nothing until then, so it is killed."""
+        if self.lock.acquire(timeout=0.5):
             try:
-                self._ask({"stop": {}}, 5)
-            except EngineError:
-                pass
+                if not self._owed:
+                    with contextlib.suppress(OSError):
+                        self.process.stdin.close()
+                    return
             finally:
                 self.lock.release()
-        self.kill()
+        # Until `start` is answered only /proc knows the program.
+        self.pid = self.pid or next((pid for pid, _ in descendants(self.process.pid)), 0)
+        self.process.kill()
 
-    def kill(self) -> None:
-        if self.process.poll() is None:
-            self.process.kill()
+    def close(self) -> None:
+        self.hang_up()
         try:
-            self.process.wait(timeout=5)
+            self.process.wait(timeout=_END_S)
         except subprocess.TimeoutExpired:
-            pass
-        # Kill the program's group too, if start was answered: until then pid is 0, skipped.
-        if self.pid > 1 and self.pid != os.getpgrp():
-            try:
+            self.process.kill()
+            self.process.wait()
+        # Killed, the engine ended nothing itself.
+        if self.process.returncode and self.pid > 1:
+            with contextlib.suppress(OSError):
                 os.killpg(self.pid, signal.SIGKILL)
-            except OSError:
-                pass
-        for pipe in (self.process.stdin, self.process.stdout):
-            try:
-                pipe.close()
-            except OSError:
-                pass
+        with self.lock:
+            self.process.stdout.close()
 
 
 def close_terminal_sessions(context: ToolContext) -> None:
-    for state in list(context.terminal_sessions.values()):
-        state.close()
+    sessions = list(context.terminal_sessions.values())
     context.terminal_sessions.clear()
+    for state in sessions:
+        state.hang_up()
+    for state in sessions:
+        state.close()
 
 
-def _jail_refusal(state: _Session, session: str, context: ToolContext) -> str | None:
-    if state.jail == jail.shape(context):
-        return None
-    context.terminal_sessions.pop(session, None)
+# Held while a name goes from one session to the next: two calls may start the same one.
+_NAMING = threading.Lock()
+
+
+def _drop(session: str, state: _Session, context: ToolContext) -> None:
+    """End ``state``, and free its name unless another session has it by now."""
+    with _NAMING:
+        if context.terminal_sessions.get(session) is state:
+            del context.terminal_sessions[session]
     state.close()
-    return (f'ERROR: terminal session {session!r} was started under other jail settings (JAIL_BIND, JAIL_HIDE, JAIL_ENV, PARANOID_MODE or SHELL_ENV_KEEP) and is stopped; start it again')
 
 
-def _until(until: str, wait_for: str) -> dict[str, Any] | None | str:
-    """The engine's `until` for these arguments (None: settle), or an ERROR."""
-    if until and not _UNTIL.fullmatch(until):
-        return f"ERROR: until must be settle, exit, gone, quiet:MS or fg:NAME; got {until!r}"
-    # ^ and $ match at each screen line.
-    pattern = f"(?m){wait_for}" if wait_for else ""
-    if until == "gone":
-        return {"regex": pattern, "gone": True} if wait_for else "ERROR: until=gone needs wait_for"
-    if wait_for:
-        if until not in ("", "settle"):
-            return "ERROR: wait_for waits for text; give until only as gone with it"
-        return {"regex": pattern}
-    if until == "exit":
-        return {"exit": True}
-    if until.startswith("quiet:"):
-        return {"quiet_ms": int(until[6:])}
-    if until.startswith("fg:"):
-        return {"foreground": until[3:]}
-    return None
-
-
-def _steps(text: str, keys: str, actions: Any) -> list[dict[str, Any]] | str:
-    steps: list[dict[str, Any]] = [{"text": text}] if text else []
-    for token in keys.split(","):
-        name = token.strip()
-        if name == "comma":
-            steps.append({"text": ","})
-        elif name:
-            steps.append({"key": name})
-        elif token:
-            # A token of only whitespace is those characters, typed.
-            steps.append({"text": token})
-    if isinstance(actions, str) and actions.strip():
-        try:
-            actions = json.loads(actions)
-        except ValueError as exc:
-            return f"ERROR: actions is not a JSON array: {exc}"
-    if actions:
-        if not isinstance(actions, list) or not all(isinstance(step, dict) for step in actions):
-            return "ERROR: actions must be an array of objects"
-        steps.extend(actions)
-    return steps
-
-
-def _paused_s(steps: list[dict[str, Any]]) -> float:
-    """Estimate: pauses plus 0.2 s a step; engine gaps are 8 ms, 120 after Escape."""
-    return sum(int_or_default(step.get("pause_ms"), 0, minimum=0) for step in steps) / 1000 + 0.2 * len(steps)
+def _until(until: dict[str, Any] | None) -> dict[str, Any] | None | str:
+    """The engine's `until` (None: settle), or an ERROR."""
+    asked = {name: value for name, value in (until or {}).items() if value not in (None, "", False)}
+    if not asked:
+        return None
+    if len(asked.keys() - {"gone"}) != 1 or ("gone" in asked and not asked.keys() & {"text", "regex"}):
+        return "ERROR: until takes one of text, regex, exit, foreground and quiet_ms, and gone only with text or regex"
+    if "regex" in asked:
+        # ^ and $ match at each screen line.
+        asked["regex"] = f"(?m){asked['regex']}"
+    return asked
 
 
 def _answer(reply: dict[str, Any], context: ToolContext) -> str:
@@ -221,23 +205,21 @@ def _answer(reply: dict[str, Any], context: ToolContext) -> str:
 
 def _left(session: str, context: ToolContext) -> str:
     came = f"{context.stops.message_came}\n" if context.stops.message_waits() else ""
-    return f'{came}[{session}] the wait ended early and the program goes on; action="look" shows its screen'
+    return f'{came}[{session}] the wait ended early and the program goes on; action="view" shows its screen'
 
 
 def engine() -> list[str]:
     return tool_binaries.command(ENGINE, "js.toolkit.terminal_plain")
 
 
-def _file_name(session: str) -> str:
-    return re.sub(r"[^a-zA-Z0-9_.-]+", "-", session).strip("-") or "main"
-
-
-def _start(context: ToolContext, sessions: dict[str, _Session], session: str, command: str,
-           cwd: str, width: int, height: int, until: dict | None, wait: int) -> str:
+def _start(context: ToolContext, session: str, command: str, cwd: str, cols: int, rows: int,
+           until: dict | None, timeout_ms: int) -> str:
     workdir = context.resolve_path(cwd) if cwd else context.cwd.resolve()
     if not workdir.is_dir():
         return f"ERROR: no such directory: {workdir}"
     shell = context.terminal_shell_program or os.environ.get("SHELL") or "/bin/sh"
+    if shutil.which(shell) is None:
+        return f"ERROR: no such shell: {shell}"
     env = dict(os.environ)
     if jail.active() is not None:
         # In the jail the command gets all of js's environment with
@@ -247,201 +229,160 @@ def _start(context: ToolContext, sessions: dict[str, _Session], session: str, co
         env = {key: os.environ[key] for key in context.shell_env_allow if key in os.environ}
     # A subagent's commits, pushes and file changes are posted to its board.
     env.update(board.tool_env(getattr(context, "seat", None)))
+    # The recording and the screenshots go here: shown in the jail, written only from outside it.
+    recordings = jail.shown_dir(paths.terminal_snapshots_dir(context.chat_dir), context.chat_dir)
+    recordings.mkdir(parents=True, exist_ok=True)
     argv = jail.wrap([shell, "-c", command], context, cwd=workdir, env=env, extra_ro=(Path(shell),),
                      tty=True)
-    recordings = paths.terminal_snapshots_dir(context.chat_dir)
-    recordings.mkdir(parents=True, exist_ok=True)
-    record = Path(tempfile.mkdtemp(prefix=f"{_file_name(session)}-", dir=recordings))
-    try:
-        with (record / "engine.log").open("wb") as log:
+    name = re.sub(r"[^a-zA-Z0-9_.-]+", "-", session).strip("-") or "main"
+    record = Path(tempfile.mkdtemp(prefix=f"{name}-", dir=recordings))
+    request = {"argv": argv, "command": command, "cwd": str(workdir), "env": env, "name": session,
+               "cols": cols, "rows": rows, "dir": str(record), "until": until, "timeout_ms": timeout_ms}
+
+    def engine_session() -> _Session:
+        with (record / "engine.log").open("ab") as log:
             # Its own session: ^C at js's terminal is not for the engine.
             process = subprocess.Popen(engine(), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                        stderr=log, start_new_session=True)
-    except OSError as exc:
-        return f"ERROR: could not start the terminal engine: {type(exc).__name__}: {exc}"
-    state = _Session(process, command, workdir, width, height, jail.shape(context), record)
-    request = {"argv": argv, "command": command, "cwd": str(workdir), "env": env, "name": session,
-               "cols": width, "rows": height, "dir": str(record), "until": until, "timeout_ms": wait}
+        return _Session(process, command, workdir, jail.shape(context))
+
     try:
-        reply = state.ask({"start": request}, wait / 1000, context)
-    except EngineError as exc:
-        state.kill()
-        return f"ERROR: could not start terminal command: {exc}"
-    except WaitLeft:
-        reply = None
-    if reply is not None and not reply.get("ok"):
-        state.kill()
+        if session in context.terminal_sessions:
+            # That program ends before the new one runs. What the engine refuses (a
+            # regex, a command too long) shows before that, on a shell that does nothing.
+            with contextlib.closing(engine_session()) as trial:
+                reply = trial._ask({"start": {**request, "argv": [shell, "-c", ":", *argv], "timeout_ms": 0}}, 0)
+            if not reply.get("ok"):
+                return _answer(reply, context)
+        state = engine_session()
+    except (OSError, EngineError) as exc:
+        return f"ERROR: could not start the terminal engine: {type(exc).__name__}: {exc}"
+    # Named before it runs, so that `/jobs` and a stop reach it while this call
+    # waits; locked, so that no other call's request comes before its start.
+    with state.lock:
+        with _NAMING:
+            old = context.terminal_sessions.get(session)
+            context.terminal_sessions[session] = state
+        if old is not None:
+            old.close()
+        try:
+            reply = state.ask({"start": request}, timeout_ms / 1000, context)
+        except EngineError as exc:
+            reply = {"text": f"terminal session {session!r} is gone: {exc}"}
+        except WaitLeft:
+            return _left(session, context)
+    if not reply.get("ok"):
+        _drop(session, state, context)
+    return _answer(reply, context)
+
+
+def _screenshot(state: _Session, path: str, context: ToolContext) -> str:
+    """Draw the screen in the session's directory, and at ``path`` when given."""
+    if path and Path(path).suffix.lower() != ".png":
+        return "ERROR: path must end in .png"
+    target = context.resolve_path(path, write=True) if path else None
+    reply = state.ask({"screenshot": {}}, 0, context)
+    if not reply.get("ok"):
         return _answer(reply, context)
-    old = sessions.get(session)
-    if old is not None:
-        old.close()
-    sessions[session] = state
-    return _left(session, context) if reply is None else _answer(reply, context)
+    drawn = Path(reply["path"])
+    if target is not None:
+        try:
+            context.changed(target)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(drawn.read_bytes())
+        except OSError as exc:
+            return f"ERROR: could not write the screenshot: {exc}"
+    return fs.read(path=str(target or drawn), context=context)
 
 
-def terminal_session(
+def ptyd(
     action: str,
     session: str | None = "main",
     command: str | None = "",
-    keys: str | None = "",
     cwd: str | None = "",
-    wait_ms: int | None = None,
     cols: int | None = None,
     rows: int | None = None,
-    context: ToolContext | None = None,
-    text: str | None = "",
-    wait_for: str | None = "",
-    until: str | None = "",
-    actions: Any = None,
+    actions: list[dict[str, Any]] | None = None,
+    until: dict[str, Any] | None = None,
+    timeout_ms: int | None = None,
     view: str | None = "",
     search: str | None = "",
+    path: str | None = "",
+    context: ToolContext | None = None,
 ) -> str:
+    """Start, drive, show, stop, or list programs in terminals."""
     if context is None:
         return "ERROR: missing ToolContext"
-    action = text_or_default(action).strip().lower()
+    given = {"command": command, "cwd": cwd, "cols": cols, "rows": rows, "actions": actions, "until": until,
+             "timeout_ms": timeout_ms, "view": view, "search": search, "path": path}
+    if action not in _TAKES:
+        return f"ERROR: action must be one of {', '.join(_TAKES)}; got {action!r}"
+    extra = [name for name, value in given.items() if value not in (None, "", [], {}) and name not in _TAKES[action]]
+    if extra:
+        return f"ERROR: action={action} takes no {', '.join(extra)}"
     session = text_or_default(session, "main").strip() or "main"
-    command = text_or_default(command)
-    keys = text_or_default(keys)
-    text = text_or_default(text)
-    view = text_or_default(view).strip().lower()
-    search = text_or_default(search)
-    until_spec = _until(text_or_default(until).strip(), text_or_default(wait_for))
-    if isinstance(until_spec, str):
-        return until_spec
-    wait_given = wait_ms is not None
-    wait = min(int_or_default(wait_ms, WAIT_MS_DEFAULT, minimum=0), WAIT_MS_MAX)
-    cols_supplied = cols is not None
-    rows_supplied = rows is not None
-    width = min(int_or_default(cols, context.terminal_cols, minimum=1), 400)
-    height = min(int_or_default(rows, context.terminal_rows, minimum=1), 200)
     sessions = context.terminal_sessions
-
-    if action not in ("start", "resize") and (cols_supplied or rows_supplied):
-        return "ERROR: cols and rows apply only to action=start and action=resize"
-    if view == "scrollback" and action != "look":
-        return "ERROR: view=scrollback applies only to action=look"
-    if view not in ("", "diff", "full", "scrollback"):
-        return f"ERROR: view must be diff, full or scrollback; got {view!r}"
 
     if action == "list":
         if not sessions:
-            return "no terminal sessions"
+            return "no terminal sessions running"
         return "\n".join(f"{name}  {state.command}  [{state.state()}]  in {state.cwd}"
                          for name, state in sorted(sessions.items()))
 
+    until_spec = _until(until)
+    if isinstance(until_spec, str):
+        return until_spec
+    wait_ms = min(int_or_default(timeout_ms, TIMEOUT_MS_DEFAULT, minimum=0), TIMEOUT_MS_MAX)
+
     if action == "start":
+        command = text_or_default(command)
         if not command.strip():
             return "ERROR: action=start requires command"
-        return _start(context, sessions, session, command, text_or_default(cwd), width, height,
-                      until_spec, wait)
+        return _start(context, session, command, text_or_default(cwd),
+                      min(int_or_default(cols, context.terminal_cols, minimum=1), 400),
+                      min(int_or_default(rows, context.terminal_rows, minimum=1), 200), until_spec, wait_ms)
 
     state = sessions.get(session)
     if state is None:
-        return f"ERROR: no terminal session named {session!r}; use action=start first"
+        return (f"ERROR: no terminal session {session!r} is running. A session ends with the js that started it, "
+                "and a subagent's with its turn; action=start starts one")
 
-    if action != "stop":
-        refusal = _jail_refusal(state, session, context)
-        if refusal is not None:
-            return refusal
+    if action == "stop":
+        _drop(session, state, context)
+        return f"[{session}] stopped"
+
+    if state.jail != jail.shape(context):
+        _drop(session, state, context)
+        return (f"ERROR: terminal session {session!r} was started under other jail settings (JAIL_BIND, JAIL_HIDE, "
+                "JAIL_ENV, PARANOID_MODE or SHELL_ENV_KEEP) and is stopped; start it again")
 
     try:
-        if action == "stop":
-            sessions.pop(session, None)
-            state.close()
-            return f"[{session}] stopped"
+        if action == "screenshot":
+            return _screenshot(state, text_or_default(path), context)
 
-        if action == "look":
-            if view == "scrollback":
-                request = {"view": {"mode": "scrollback", "search": search or None}}
-            elif until_spec is not None or wait_given:
-                request = {"wait": {"until": until_spec, "timeout_ms": wait, "view": view or "full"}}
-            else:
-                request = {"view": {"mode": view or "full"}}
-            return _answer(state.ask(request, wait / 1000, context), context)
+        view = text_or_default(view) or _VIEWS[action][0]
+        if view not in _VIEWS[action]:
+            return f"ERROR: view must be {', '.join(_VIEWS[action])} with action={action}; got {view!r}"
+        if action == "view":
+            if search and view != "scrollback":
+                return "ERROR: search needs view=scrollback"
+            return _answer(state.ask({"view": {"mode": view, "search": search or None}}, 0, context), context)
 
-        if action == "resize":
-            if not (cols_supplied or rows_supplied):
-                return "ERROR: action=resize requires cols, rows or both"
-            new_cols = width if cols_supplied else state.cols
-            new_rows = height if rows_supplied else state.rows
-            steps = [{"resize": {"cols": new_cols, "rows": new_rows}}]
-            reply = state.ask({"do": {"actions": steps, "until": until_spec, "timeout_ms": wait,
-                                      "view": view or "full"}}, wait / 1000, context)
-            if reply.get("ok"):
-                state.cols, state.rows = new_cols, new_rows
-            return _answer(reply, context)
-
-        if action == "send":
-            steps = _steps(text, keys, actions)
-            if isinstance(steps, str):
-                return steps
-            if not steps:
-                return "ERROR: action=send needs text, keys or actions"
-            reply = state.ask({"do": {"actions": steps, "until": until_spec, "timeout_ms": wait,
-                                      "view": view or "diff"}}, wait / 1000 + _paused_s(steps), context)
-            return _answer(reply, context)
+        wait = {"until": until_spec, "timeout_ms": wait_ms, "view": view}
+        request = {"do": {"actions": actions, **wait}} if actions else {"wait": wait}
+        # The engine also takes the pauses, and a gap after each key.
+        wait_ms += sum(200 * max(1, len(step.get("keys") or [])) + int_or_default(step.get("pause_ms"), 0, minimum=0)
+                       for step in actions or [])
+        return _answer(state.ask(request, wait_ms / 1000, context), context)
     except EngineError as exc:
-        sessions.pop(session, None)
-        state.kill()
+        _drop(session, state, context)
         return f"ERROR: terminal session {session!r} is gone: {exc}"
     except WaitLeft:
         return _left(session, context)
 
-    return f"ERROR: action must be one of start, send, look, resize, stop, list; got {action!r}"
 
-
-def terminal_snapshot(
-    session: str | None = "main",
-    output_path: str | None = "",
-    wait_ms: int | None = 100,
-    context: ToolContext | None = None,
-) -> str:
-    if context is None:
-        return "ERROR: missing ToolContext"
-    session = text_or_default(session, "main").strip() or "main"
-    state = context.terminal_sessions.get(session)
-    if state is None:
-        return f"ERROR: no terminal session named {session!r}; use terminal_session first"
-    refusal = _jail_refusal(state, session, context)
-    if refusal is not None:
-        return refusal
-    raw_output_path = text_or_default(output_path)
-    if raw_output_path and Path(raw_output_path).suffix.lower() != ".png":
-        return "ERROR: output_path must end in .png"
-    wait = min(int_or_default(wait_ms, 100, minimum=0), 10_000)
-    snapshot_n = state.snapshot_n + 1
-    if raw_output_path:
-        target = context.resolve_path(raw_output_path, write=True)
-        # The engine writes by name, outside the jail: there only where no jailed program can put a link.
-        drawn = target if jail.active() is None else jail.scratch_dir() / f"{id(state)}.png"
-    else:
-        snapshots = jail.shown_dir(paths.terminal_snapshots_dir(context.chat_dir), context.chat_dir)
-        drawn = target = snapshots / f"{_file_name(session)}-{snapshot_n:02d}.png"
-    try:
-        context.changed(target)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        if wait:
-            state.ask({"wait": {"timeout_ms": wait, "view": "none"}}, wait / 1000, context)
-        reply = state.ask({"screenshot": {"path": str(drawn)}}, 0, context)
-    except EngineError as exc:
-        context.terminal_sessions.pop(session, None)
-        state.kill()
-        return f"ERROR: terminal session {session!r} is gone: {exc}"
-    except WaitLeft:
-        return _left(session, context)
-    if not reply.get("ok"):
-        return f"ERROR: could not render terminal snapshot: {reply.get('text', '')}"
-    state.snapshot_n = snapshot_n
-    if drawn != target:
-        png = drawn.read_bytes()
-        drawn.unlink()
-        try:
-            target.write_bytes(png)
-        except OSError as exc:
-            return f"ERROR: could not write terminal snapshot: {exc}"
-    return fs.read(path=str(target), context=context)
-
-
+_COLS = {"type": "integer", "minimum": 1, "maximum": 400}
+_ROWS = {"type": "integer", "minimum": 1, "maximum": 200}
 _CLICK = {
     "type": "object",
     "properties": {
@@ -464,6 +405,12 @@ _SCROLL = {
     "required": ["direction"],
     "additionalProperties": False,
 }
+_RESIZE = {
+    "type": "object",
+    "properties": {"cols": _COLS, "rows": _ROWS},
+    "required": ["cols", "rows"],
+    "additionalProperties": False,
+}
 _ACTION = {
     "type": "object",
     "properties": {
@@ -473,6 +420,7 @@ _ACTION = {
         "paste": {"type": "string"},
         "click": _CLICK,
         "scroll": _SCROLL,
+        "resize": _RESIZE,
         "signal": {"type": "string"},
         "pause_ms": {"type": "integer", "minimum": 0, "maximum": 60_000},
     },
@@ -480,39 +428,40 @@ _ACTION = {
 }
 
 
+_UNTIL = {
+    "type": "object",
+    "properties": {
+        "text": {"type": "string"},
+        "regex": {"type": "string"},
+        "gone": {"type": "boolean"},
+        "exit": {"type": "boolean"},
+        "foreground": {"type": "string"},
+        "quiet_ms": {"type": "integer", "minimum": 0},
+    },
+    "additionalProperties": False,
+}
+
+
+_PARAMS = {
+    "action": {"type": "string", "enum": list(_TAKES)},
+    "session": {"type": "string", "default": "main"},
+    "command": {"type": "string"},
+    "cwd": {"type": "string"},
+    "cols": _COLS,
+    "rows": _ROWS,
+    "actions": {"type": "array", "items": _ACTION},
+    "until": _UNTIL,
+    "timeout_ms": {"type": "integer", "minimum": 0, "maximum": TIMEOUT_MS_MAX, "default": TIMEOUT_MS_DEFAULT},
+    "view": {"type": "string", "enum": ["diff", "full", "none", "scrollback"]},
+    "search": {"type": "string"},
+    "path": {"type": "string"},
+}
+# The parameters ptyd.md describes; its text above them covers the others.
+_DESCRIBED = ("session", "cols", "actions", "until", "timeout_ms", "view", "search", "path")
+
+
 def tools() -> tuple[Tool, ...]:
-    return (
-        Tool(
-            "terminal_session",
-            load_description("terminal_session"),
-            terminal_session,
-            {
-                "action": {"type": "string", "enum": ["start", "send", "look", "resize", "stop", "list"]},
-                "session": {"type": "string", "default": "main"},
-                "command": {"type": "string"},
-                "keys": {"type": "string"},
-                "text": {"type": "string"},
-                "actions": {"type": "array", "items": _ACTION},
-                "cwd": {"type": "string"},
-                "wait_ms": {"type": "integer", "minimum": 0, "maximum": WAIT_MS_MAX, "default": WAIT_MS_DEFAULT},
-                "wait_for": {"type": "string"},
-                "until": {"type": "string"},
-                "view": {"type": "string", "enum": ["diff", "full", "scrollback"]},
-                "search": {"type": "string"},
-                "cols": {"type": "integer", "minimum": 1, "maximum": 400},
-                "rows": {"type": "integer", "minimum": 1, "maximum": 200},
-            },
-            required=("action",),
-            presentation=Presentation(key=("command",), body="command", lexer="bash"),
-        ),
-        Tool(
-            "terminal_snapshot",
-            load_description("terminal_snapshot"),
-            terminal_snapshot,
-            {
-                "session": {"type": "string", "default": "main"},
-                "output_path": {"type": "string"},
-                "wait_ms": {"type": "integer", "minimum": 0, "maximum": 10_000, "default": 100},
-            },
-        ),
-    )
+    described = {name: {**_PARAMS[name], "description": load_parameter_description("ptyd", name)}
+                 for name in _DESCRIBED}
+    return (Tool("ptyd", load_description("ptyd"), ptyd, {**_PARAMS, **described}, required=("action",),
+                 presentation=Presentation(key=("command", "action"), body="command", lexer="bash")),)

@@ -78,7 +78,7 @@ class _StreamCapture:
     Without ``spill_path`` it keeps the first ``cap`` bytes. With one it keeps
     the first and the last ``cap // 2`` bytes in memory, and once the stream
     passes ``cap`` every byte, from the first, goes to ``spill_path`` as the
-    reader receives it, and ``newlines`` counts the whole stream's.
+    reader receives it.
     ``ensure_spilled`` writes the file for a stream that is still under the cap.
     """
 
@@ -89,7 +89,6 @@ class _StreamCapture:
         self._tail_cap = 0 if spill_path is None else self.cap - self._head_cap
         self._head = bytearray()
         self._tail = bytearray()
-        self.newlines = 0
         self._total = 0
         self._file = None
         self._spilled = False
@@ -133,8 +132,6 @@ class _StreamCapture:
                     self._file.write(chunk)
                 except OSError:
                     self._abandon_spill()
-            if self.spill_path is not None:
-                self.newlines += len(chunk) - len(chunk.replace(b"\n", b""))
             self._total += len(chunk)
             rest = chunk
             room = self._head_cap - len(self._head)
@@ -313,16 +310,13 @@ class CappedProcess:
 
     The thread reads the pipes from the first byte and sleeps until one has
     more or the process exits. After the exit it goes on until every pipe
-    ends, or, when a grandchild keeps one open, for READER_GRACE_S; with
-    ``pipe_idle``, until the pipes have been silent for that many seconds.
+    ends, or, when a grandchild keeps one open, for READER_GRACE_S.
     """
 
-    def __init__(self, proc: subprocess.Popen, captures: dict[str, _StreamCapture],
-                 pipe_idle: float | None) -> None:
+    def __init__(self, proc: subprocess.Popen, captures: dict[str, _StreamCapture]) -> None:
         self.proc = proc
         self.started = time.monotonic()
         self._captures = captures
-        self._pipe_idle = pipe_idle
         self._ended: float | None = None
         self._drained = False
         self._wake = threading.Event()   # the streams are drained, or a waiter is to give up
@@ -351,7 +345,7 @@ class CappedProcess:
         ready = select.poll()
         for fd in (self._exit, *pipes):
             ready.register(fd, select.POLLIN)
-        reading, idle, stop = set(pipes), self._pipe_idle, None
+        reading, stop = set(pipes), None
         try:
             while stop is None or reading:
                 # Past the stop, what the pipes already hold is still read.
@@ -360,7 +354,7 @@ class CappedProcess:
                     if fd == self._exit:
                         ready.unregister(fd)
                         self._ended = time.monotonic()
-                        stop = self._ended + (READER_GRACE_S if idle is None else idle)
+                        stop = self._ended + READER_GRACE_S
                         continue
                     chunk = os.read(fd, 65536)
                     if not chunk:
@@ -368,8 +362,6 @@ class CappedProcess:
                         reading.discard(fd)
                         continue
                     pipes[fd][1].feed(chunk)
-                    if stop is not None and self._pipe_idle is not None:
-                        stop = time.monotonic() + idle
                 if late and time.monotonic() >= stop:
                     break
         finally:
@@ -383,7 +375,7 @@ class CappedProcess:
 
     def _collect(self) -> CappedProcessResult:
         returncode = self.proc.wait()
-        # Reader ends within READER_GRACE_S of exit; a pipe_idle caller gets here drained or killed.
+        # Reader ends within READER_GRACE_S of exit.
         deadline = time.monotonic() + READER_GRACE_S + 0.5
         while not self._drained and (left := deadline - time.monotonic()) > 0:
             self._wake.wait(left)
@@ -403,12 +395,12 @@ class CappedProcess:
         """The result once it has exited and its streams are drained; None
         when that takes longer than ``timeout`` seconds or `stop_waiting` is
         called. A process that exited in time is waited for past ``timeout``
-        while its last output is read, unless ``pipe_idle`` was given."""
+        while its last output is read."""
         if self._result is None:
             self._wake.wait(timeout)
             if not self._drained:
                 self._wake.clear()
-                if not self._drained and (self._pipe_idle is not None or self.proc.poll() is None):
+                if not self._drained and self.proc.poll() is None:
                     return None
         return self._collect()
 
@@ -419,7 +411,6 @@ class CappedProcess:
         """Kill the whole tree without waiting; a blocked ``wait`` then
         returns. A process that has exited is not signalled: what it left
         running lives on, and is waited for no longer than READER_GRACE_S."""
-        self._pipe_idle = None
         if self.running():
             _signal_tree(self.proc)
 
@@ -439,7 +430,6 @@ def start_capped(
     stdin: Any = subprocess.DEVNULL,
     spill_prefix: Path | None = None,
     merge_stderr: bool = False,
-    pipe_idle: float | None = None,
 ) -> CappedProcess:
     """Start ``argv`` with both streams captured to at most ``cap`` bytes each.
 
@@ -450,9 +440,8 @@ def start_capped(
 
     With ``spill_prefix``, each stream keeps its head and tail in memory and
     goes whole to ``<spill_prefix>-stdout.log`` / ``-stderr.log`` once it
-    passes ``cap`` (see ``_StreamCapture``). ``pipe_idle`` drains what its
-    descendants still print after it exits (see ``CappedProcess``).
-    Intentionally-spawned daemons are not killed.
+    passes ``cap`` (see ``_StreamCapture``). Intentionally-spawned daemons
+    are not killed.
 
     The child's stdin is /dev/null, or the open file ``stdin``. js's own stdin is the terminal the input
     line reads; a child holding it (ssh, an interactive shell) would consume
@@ -479,7 +468,7 @@ def start_capped(
             cap, None if spill_prefix is None else Path(f"{spill_prefix}-{name}.log"))
         for name in ("stdout", "stderr")
     }
-    return CappedProcess(proc, captures, pipe_idle)
+    return CappedProcess(proc, captures)
 
 
 def run_capped(
