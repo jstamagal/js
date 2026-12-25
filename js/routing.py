@@ -106,6 +106,7 @@ class Ask:
     gets the login's key, not the general one (`_Point.general`).
     ``key_at`` is the address ``api_key`` was given for (`key_kept`): the asks
     before this one can lead elsewhere once a role, a file or a /set changes.
+    ``key_bound``: a PROVIDER or BASE_URL was set there or below.
     ``stand_in`` is the key for a URL named without one (ENDPOINT_DEFAULT_KEY).
     ``roles`` is the MODEL_ROLES table (`model_roles.table`) this ask and the
     ones after it name roles of. ``role`` is the role a stamp's ``model`` was
@@ -120,6 +121,7 @@ class Ask:
     base_url: str | None = None
     api_key: str | None = None
     key_at: _Address | None = None
+    key_bound: bool = False
     headers: dict[str, str] | None = None
     whole: bool = False
     pins: bool = True
@@ -247,7 +249,10 @@ class _Point:
     the address the last PROVIDER or BASE_URL set led to. ``follows``: nobody
     set PROVIDER or BASE_URL (`sets_server`), so that a key is general and goes
     along with each model named: ``general``, None once the picker has chosen a
-    provider. ``keys`` then holds the one in use alone."""
+    provider. ``keys`` then holds the one in use alone. ``through``: the
+    provider was named together with this URL, so its login's key goes there;
+    ``formed``: the URL was given in the -u form; ``loose``: the settings' key
+    while they set no PROVIDER or BASE_URL, which a -u URL without one takes."""
 
     model: str = ""
     provider_id: str | None = None
@@ -262,8 +267,11 @@ class _Point:
     short: str | None = None
     own: _Point | None = None
     server: _Address | None = None
+    through: bool = False
+    formed: bool = False
     follows: bool = False
     general: tuple[str, str] | None = None
+    loose: tuple[str, str] | None = None
 
     @property
     def address(self) -> _Address:
@@ -292,7 +300,7 @@ def _claimed(at: _Point) -> _Point:
 
 def _moved(at: _Point, provider_id: str | None, base_url: str | None = None) -> _Point:
     """``at`` at another address: the key and headers stay behind."""
-    at = changed(at, provider_id=provider_id, base_url=base_url, headers={}, short=None)
+    at = changed(at, provider_id=provider_id, base_url=base_url, headers={}, short=None, through=False)
     return changed(at, keys={}) if at.follows else _claimed(at)
 
 
@@ -521,8 +529,14 @@ def _placed(at: _Point, ask: Ask, env: Mapping[str, str]) -> _Point:
     if ask.provider_id:
         named, bare = providers.parse_model_prefix(at.model)
         at = changed(at, model=bare if named == provider_id else at.model, unlogged=None, pinned=at.pinned or ask.pins)
+    if ask.base_url:
+        formed = ask.whole and ask.source in (ENV, FLAG)
+        at = changed(at, formed=formed, through=at.through or bool(ask.provider_id) and not formed)
     if sets_server(ask):
-        at = changed(at, server=at.address)
+        if at.loose and at.formed and not ask.api_key:
+            keys = {address: key for address, key in at.keys.items() if key is not at.loose}
+            at = changed(at, keys=keys | {at.address: at.loose})
+        at = changed(at, server=at.address, loose=None)
     if ask.api_key:
         address = at.address
         if not at.follows:
@@ -535,6 +549,8 @@ def _placed(at: _Point, ask: Ask, env: Mapping[str, str]) -> _Point:
         keys = dict(at.keys)
         keys.pop(address, None)
         key = ask.api_key, ask.source
+        if ask.source in (CONFIG, ENV, FLAG) and not ask.apart:
+            at = changed(at, loose=None if at.server or ask.key_bound else key)
         at = changed(at, keys=keys | {address: key}, general=key if at.follows and at.own.address == _NOWHERE else None)
     return changed(at, headers=dict(ask.headers)) if ask.headers else at
 
@@ -613,9 +629,11 @@ def _fold(asks: Sequence[Ask], lookup: _Lookup, *, follows: bool = True) -> tupl
             asks = [ask for ask in asks if ask.source != PICK]
     at = _Point(own=_Point(), follows=follows)
     sources: dict[str, str] = {}
+    typed = None  # the provider of the last /set PROVIDER
     last = max((index for index, ask in enumerate(asks) if ask.model), default=0)
     for index, ask in enumerate(asks):
         lookup.last = index == last
+        general = at.general
         if sets_server(ask):
             at = changed(at, follows=False, general=None)
         # A stamp says where the chat was, as a model id would.
@@ -624,6 +642,15 @@ def _fold(asks: Sequence[Ask], lookup: _Lookup, *, follows: bool = True) -> tupl
             if at.own.address != _NOWHERE:
                 at = changed(at, general=None)
         before, at = at, _step(at, ask, lookup)
+        if ask.source == SET and ask.provider_id:
+            typed = at.provider_id
+        elif ask.source == SET and ask.base_url:
+            # A general key goes along to the first URL typed, and so does one typed before it.
+            key = before.keys.get(before.address)
+            if key and (general or key[1] == SET != sources.get("BASE_URL")):
+                keys = {address: held for address, held in at.keys.items() if address != before.address}
+                at = changed(at, keys=keys | {at.address: key})
+            at = changed(at, through=typed is not None and typed == at.provider_id)
         if at.address != _NOWHERE and _NOWHERE in at.keys:  # the model it came with is nowhere here
             at = changed(at, keys={address: key for address, key in at.keys.items() if address != _NOWHERE})
         for key, name in FIELDS.items():
@@ -651,27 +678,28 @@ def key_kept(asks: Sequence[Ask], roles: Mapping[str, Any], *, fetch: bool = Fal
 def _filled(at: _Point, env: Mapping[str, str]) -> tuple[str | None, str | None, dict[str, str]]:
     """The URL, key and headers of ``at``, those nobody asked for from the
     provider's login, then its environment and defaults. The login's key and
-    headers go to the login's server alone, and an environment key to the server
-    the environment gives that provider or to its default one. At another one,
-    `Ask.stand_in` is the key: with none the SDK would look for one itself."""
+    headers go to the login's server or to the URL named together with the
+    provider, and an environment key also to the server the environment gives
+    that provider. Where one stayed behind, `Ask.stand_in` takes its place, as
+    at a -u URL named without a key: with none the SDK would look for one itself."""
     provider, saved = providers.get_provider(at.provider_id), _saved_login(at.provider_id)
     base_url, api_key, headers = at.base_url, at.api_key, at.headers
     if base_url is None and saved is not None:
         base_url = saved.provider_base_url
     if provider is not None:
         base_url = providers.provider_base_url(provider, base_url, env)
-    held = False
+    left = bool(at.base_url and (at.keys or at.formed))
     if saved is not None and (saved.provider_api_key or saved.provider_headers):
-        if providers.at_home(provider, base_url, saved.provider_base_url):
+        if at.through or providers.at_home(provider, base_url, saved.provider_base_url):
             api_key, headers = api_key or saved.provider_api_key, headers or dict(saved.provider_headers)
         else:
-            held = True
+            left = True
     if not api_key and provider is not None and (key := providers.first_env(provider.api_key_env, env)):
-        if providers.at_home(provider, base_url, providers.first_env(provider.base_url_env, env)):
+        if at.through or providers.at_home(provider, base_url, providers.first_env(provider.base_url_env, env)):
             api_key = key
         else:
-            held = True
-    return base_url, api_key or (at.stand_in if at.base_url or held else provider and provider.default_api_key), headers
+            left = True
+    return base_url, api_key or (at.stand_in if left else provider and provider.default_api_key), headers
 
 
 def shown_model(route: Any, model: str, provider_id: str | None = None) -> str:

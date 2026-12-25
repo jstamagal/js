@@ -113,7 +113,8 @@ prefix, a path ending in `/v1` is OpenAI chat completions and anything else is
 the Anthropic wire.** So `http://m@box:8080` (no `/v1`) is sent as Anthropic
 Messages. Text after the last `:` counts as a key only when the secret
 detector calls it a secret: `qwen3:27b`, `:free` and `:Q4_K_M` stay in the
-model id. With no key, js uses `JS_API_KEY`, then `ENDPOINT_DEFAULT_KEY`
+model id. With no key, js uses `JS_API_KEY`, then an
+`API_KEY` set with no PROVIDER or BASE_URL, then `ENDPOINT_DEFAULT_KEY`
 (`sk-dummy-key`): a key set for another server does not go to the URL. `JS_BASE_URL` accepts the same form. Details are in `ROUTING-AND-LOGINS.md`.
 
 ## Logins: where and what

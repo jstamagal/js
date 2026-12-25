@@ -138,7 +138,10 @@ def _key_server(files: list[Path], env: Mapping[str, str], dotenvs: list[dict[st
         apply_env_overrides(collect_files(files, asks=asks), env, asks, dotenvs)
     if not any(map(routing.sets_server, asks)):
         return ""
-    return next((ask.key_at for ask in reversed(asks) if ask.api_key), None)
+    key = next((ask for ask in reversed(asks) if ask.api_key), None)
+    if key and not key.key_bound and asks[-1].whole:  # JS_BASE_URL in the -u form takes it
+        key = routing.key_kept([*asks[:-1], routing.changed(asks[-1], api_key=key.api_key)], {})
+    return key and key.key_at
 
 
 def apply_env_overrides(settings: dict, env: Mapping[str, str] | None = None,
@@ -385,9 +388,9 @@ def asking(settings: dict, asks: list[routing.Ask] | None, source: str = "config
                 asks.append(routing.Ask(source, whole=whole, **fields))
                 if "api_key" in fields:
                     *farther, here = [routing.Ask(source, **one) for one in said] or asks[-1:]
-                    kept = routing.key_kept([*asks[:-1], *farther, routing.changed(here, api_key=fields["api_key"])],
-                                            model_roles.table(settings))
-                    asks[-1] = routing.changed(asks[-1], key_at=kept.key_at)
+                    given = [*asks[:-1], *farther, routing.changed(here, api_key=fields["api_key"])]
+                    asks[-1] = routing.changed(asks[-1], key_at=routing.key_kept(given, model_roles.table(settings)).key_at,
+                                               key_bound=any(map(routing.sets_server, given)))
 
 
 def jsrc_commands(paths: list[Path]) -> list[JsrcCommand]:
