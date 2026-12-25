@@ -33,8 +33,8 @@ The MCP tools work the other way round (`McpReach`): every tool of every
 configured server, and the `mcp_*` resource and prompt controls, is
 loadable through tool_discovery for any agent with a tool list, whether or
 not the list names MCP; an entry turns them off with `ban`.
-`ptyd__term_start` names one tool of server `ptyd`, `ptyd__*` is a glob over
-its tools, `ptyd` names the whole server and `mcp` every server and the
+`github__create_issue` names one tool of server `github`, `github__*` is a glob over
+its tools, `github` names the whole server and `mcp` every server and the
 controls. The most specific name decides, the tool's own, then its
 server's, then `mcp`; only when none names it does the first matching glob,
 so `*:ban` bans them too. Whether a tool the chain lets through is eager
@@ -42,7 +42,9 @@ so `*:ban` bans them too. Whether a tool the chain lets through is eager
 tool_discovery) is its server's `load` in MCP_SERVERS, unless the tool's own
 entry, its server's, or a glob over that server's tools alone says `eager`
 or `lazy` (`McpReach.mode`); `mcp` and broader globs only ban or let
-through. An empty chain is an agent with no tools, and has none of them.
+through. A server called like one of js's own tools (`fetch`) is named
+`fetch__*`, as `fetch` is the tool. An empty chain is an agent with no
+tools, and has none of them.
 """
 
 from __future__ import annotations
@@ -290,10 +292,10 @@ MCP_SEP = "__"
 _MCP_SERVER_HEAD = 21
 
 
-def mcp_server_names(settings: Mapping[str, Any] | None = None) -> frozenset[str]:
+def mcp_server_names(settings: Mapping[str, Any] | None = None, *, on: bool = False) -> frozenset[str]:
     """Each MCP_SERVERS server's name as a tool entry writes it and as its
     tools' names start: lowercase, normalized. Read from ``settings``, else
-    from the settings in force."""
+    from the settings in force. ``on`` leaves out those whose `load` is off."""
     try:
         servers = _settings.live_value("MCP_SERVERS", dict(settings) if settings is not None else None)
     except ValueError:
@@ -301,7 +303,8 @@ def mcp_server_names(settings: Mapping[str, Any] | None = None) -> frozenset[str
         return frozenset()
     if not isinstance(servers, Mapping):
         return frozenset()
-    return frozenset(name for name in (mcp_config.normalize_server_name(str(key)) for key in servers) if name)
+    return frozenset(name for key, entry in servers.items() if (name := mcp_config.normalize_server_name(str(key)))
+                     and not (on and isinstance(entry, Mapping) and entry.get("load") == "off"))
 
 
 def server_heads(server: str) -> tuple[str, ...]:
@@ -361,7 +364,7 @@ class McpReach:
     bans it, and none is for an empty chain. A tool is asked about by its
     name and its server's normalized name, an MCP control by its name alone.
     ``taken`` holds the native tools' names: an entry that names one of them
-    does not name a server called the same."""
+    does not name a server called the same, whose name here is `NAME__*`."""
 
     rules: tuple[Rule, ...] = ()
     taken: frozenset[str] = frozenset()
@@ -369,14 +372,18 @@ class McpReach:
     def _leaves(self) -> list[Rule]:
         return [rule for rule in self.rules if rule.entry.noun != "tag"]
 
+    def _noun(self, server: str) -> str:
+        """What names ``server`` in an entry."""
+        return f"{server}{MCP_SEP}*" if server in self.taken else server
+
     def rule_for(self, name: str, server: str = "") -> Rule | None:
         """The entry that decides MCP tool ``name``: the first that names it,
         then its server, then `mcp`; else the first glob that matches it."""
         name, server = name.lower(), server.lower()
         leaves = self._leaves()
-        nouns = (name, "" if server in self.taken else server, MCP)
+        nouns = (name, self._noun(server), MCP)
         for noun in nouns:
-            rule = noun and next((r for r in leaves if not r.entry.is_glob and r.entry.noun == noun), None)
+            rule = noun and next((r for r in leaves if r.entry.noun == noun), None)
             if rule:
                 return rule
         return next((r for r in leaves if r.entry.is_glob and fnmatchcase(name, r.entry.noun)), None)
@@ -402,7 +409,7 @@ class McpReach:
         if any(not r.entry.is_glob and r.entry.noun.startswith(heads) for r in allowing):
             return True
         group = self.rule_for("", server)
-        if group is not None and not group.entry.is_glob:
+        if group is not None and (not group.entry.is_glob or group.entry.noun == self._noun(server)):
             return group.entry.modifier != "ban"
         if any(r.entry.is_glob and _may_match(r.entry.noun, heads) for r in allowing):
             return True
@@ -444,9 +451,28 @@ class McpReach:
                for r in self._leaves()):
             return True
         group = self.rule_for("", server)
-        if group is not None and group.entry.noun == server:
+        if group is not None and group.entry.noun == self._noun(server):
             return group.entry.modifier == "eager"
         return default == "eager"
+
+
+def warn_of_servers(reach: McpReach, agent_id: str | None = None) -> None:
+    """One warning per entry that is a native tool's while an MCP server has
+    the same name and is banned where the entry is not, or the other way
+    round. An entry that names the server or a tool of it settles that."""
+    from .. import cli_options
+
+    rules = [rule for rule in reach.rules if rule.entry.noun != "tag" and rule.entry.noun in reach.taken]
+    if not rules or cli_options.current().skips_mcp:
+        return
+    servers = mcp_server_names(on=True)
+    for rule in rules:
+        noun, heads = rule.entry.noun, server_heads(rule.entry.noun)
+        if (noun in servers and reach.reaches(noun) == (rule.entry.modifier == "ban")
+                and not any(r.entry.noun.startswith(heads) for r in reach.rules)):
+            output.notice(msgs.TOOL_ENTRY_NOT_THE_SERVER, entry=rule.label, tool=noun,
+                          server=f"{noun}{MCP_SEP}*:{rule.entry.modifier}",
+                          where=rule.where or (f"agent {agent_id!r}" if agent_id else "the run's tool list"))
 
 
 def warn_unmatched(tools: Sequence[Tool], rules: Sequence[Rule], agent_id: str | None = None) -> None:

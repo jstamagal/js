@@ -25,9 +25,9 @@ set MCP_TIMEOUT 20
 **A bad value is silently ignored at run time.** Check it with `js --verify`, which prints the error. The field name in that message may be masked as `<set>`.
 
 **Every agent has them; a ban takes them away.** Every agent with a tool list (`agent.yaml` `tools:`, `--tools`, a `models:` profile, a tag) can load every configured server's tools through `tool_discovery`, whether or not the list names MCP. An entry turns them off with `ban`:
-- `mcp:ban`: every server and the 7 controls. `ptyd:ban`: the whole of server `ptyd` (its normalized name). `ptyd__term_start:ban`: one tool. `ptyd__*:ban`: a glob.
-- The most specific name decides (tool, then server, then `mcp`), then the first matching glob: `[mcp:ban, ptyd:lazy]` is `ptyd` alone, and `"*:ban"` bans MCP too, so `js --tools "*:ban, jev"` is `jev` alone while `js --tools jev` is `jev` plus every server.
-- The tool's own entry, its server's, or a glob over that server's tools alone sets its load for this agent over the server's `load`: `notebooklm:eager` (or a bare `notebooklm`), `ptyd__term_start:eager`, `ptyd:lazy`, `ptyd__*:lazy`. `mcp` and broader globs (`mcp:lazy`, `*:eager`) only ban or let through and leave each server's `load` (`McpReach.mode`, `js/toolkit/policy.py`).
+- `mcp:ban`: every server and the 7 controls. `github:ban`: the whole of server `github` (its normalized name). `github__create_issue:ban`: one tool. `github__*:ban`: a glob. A server called like one of js's own tools is named by `NAME__*` alone: with a server `fetch`, `fetch:ban` bans js's `fetch` and `fetch__*:ban` the server.
+- The most specific name decides (tool, then server, then `mcp`), then the first matching glob: `[mcp:ban, github:lazy]` is `github` alone, and `"*:ban"` bans MCP too, so `js --tools "*:ban, jev"` is `jev` alone while `js --tools jev` is `jev` plus every server.
+- The tool's own entry, its server's, or a glob over that server's tools alone sets its load for this agent over the server's `load`: `notebooklm:eager` (or a bare `notebooklm`), `github__create_issue:eager`, `github:lazy`, `github__*:lazy`. `mcp` and broader globs (`mcp:lazy`, `*:eager`) only ban or let through and leave each server's `load` (`McpReach.mode`, `js/toolkit/policy.py`).
 - js connects only to the servers the list does not ban, and a control works only on those.
 - An empty list (`tools: []`) is an agent with no tools: no MCP either.
 - The list is the one per-agent say over MCP.

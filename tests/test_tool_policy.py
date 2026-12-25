@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import types
 from pathlib import Path
 
 import pytest
@@ -373,6 +374,22 @@ def test_an_entry_that_names_a_native_tool_does_not_name_a_server_called_the_sam
     assert reach(["fetch:ban"], taken={"fetch"}).reaches("fetch")
     assert not reach(["fetch:ban"]).admits("fetch__get", "fetch")
     assert not reach(["fetch:ban", "fetch__*:ban"], taken={"fetch"}).admits("fetch__get", "fetch")
+    for chain in (["mcp:ban", "fetch__*:lazy"], ["fetch__*:lazy", "fetch:ban", "*:ban"]):
+        let = reach(chain, taken={"fetch"})
+        assert let.admits("fetch__get", "fetch") and let.reaches("fetch"), chain
+        assert not let.reaches("ptyd"), chain
+
+
+@pytest.mark.parametrize(("chain", "told"), [
+    (["ptyd:ban"], 1), (["mcp:ban", "ptyd:eager"], 1), (["ptyd:eager"], 0), (["ptyd:ban", "ptyd__*:ban"], 0),
+    (["mcp:ban", "ptyd:eager", "ptyd__*:ban"], 0), (["ptyd:ban", "mcp:ban"], 0), (["cua:ban", "off:ban"], 0)])
+def test_an_entry_that_misses_the_server_of_a_tools_name_is_told(monkeypatch, chain, told):
+    said = []
+    monkeypatch.setattr(policy.output, "notice", lambda message, **fields: said.append(message))
+    monkeypatch.setattr(policy, "_settings", types.SimpleNamespace(live_value=lambda *_: {
+        "ptyd": {"command": "x"}, "cua": {"command": "x"}, "off": {"command": "x", "load": "off"}}))
+    policy.warn_of_servers(reach(chain, taken={"ptyd", "off"}))
+    assert said == [msgs.TOOL_ENTRY_NOT_THE_SERVER] * told
 
 
 def test_names_mcp_knows_the_configured_servers_and_the_controls():

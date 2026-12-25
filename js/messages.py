@@ -2351,6 +2351,8 @@ TOOLSTATS_NO_SESSION = Message("toolstats: no session found.")
 TOOLDIAG_NO_TOOLS = Message("tooldiag: the surface matched no tools.")
 AGENT_DIR_UNREADABLE = Message("Agent directory {path} not read: {error}. Its agents are left out.")
 TOOL_ENTRY_UNMATCHED = Message("Tool entry {entry!r} in {where} names no tool; ignored.")
+TOOL_ENTRY_NOT_THE_SERVER = Message(
+    "Tool entry {entry!r} in {where} is js's own {tool}, not the MCP server {tool}: that is {server!r}.")
 TOOL_PROFILE_LEAVES_NO_TOOLS = Message("The tool profile for models matching {match} leaves no tools, so it is ignored.")
 DESCRIPTION_PROBLEM = Message("{problem}")
 # `label` is "Tool description NAME: " or "A tool description: ".

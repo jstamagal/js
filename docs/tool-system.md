@@ -117,16 +117,18 @@ prompt controls, loadable through `tool_discovery`, whether or not its list
 names MCP. The list turns them off with a ban, in the same grammar:
 
 - `mcp:ban`: every server's tools, and the `mcp_*` controls
-- `ptyd:ban`: every tool of server `ptyd`, by the server's normalized name (an
-  entry that names one of js's own tools does not also name a server called
-  the same)
-- `ptyd__term_start:ban`: that one tool; `ptyd__*:ban`: a glob over tool names
+- `github:ban`: every tool of server `github`, by the server's normalized
+  name. A server called like one of js's own tools is named by `NAME__*`
+  instead: with a server `fetch`, `fetch:ban` bans js's `fetch` and
+  `fetch__*:ban` the server. js says so when a list bans the one and not the
+  other without naming the server
+- `github__create_issue:ban`: that one tool; `github__*:ban`: a glob over tool names
 - `mcp_resource_read:ban`: that one control; a control works only on the
   servers the list does not ban
 
 For an MCP tool the most specific name decides: the tool's own, then its
 server's, then `mcp`; only when none names it does the first matching glob.
-So `[mcp:ban, ptyd:lazy]` is `ptyd` alone in either order, and `"*:ban"`
+So `[mcp:ban, github:lazy]` is `github` alone in either order, and `"*:ban"`
 bans MCP too unless a name allows it past: `js --tools "*:ban, jev"` is jev
 alone. js connects only to the servers the list does not ban. An empty list
 is an agent with no tools, and has no MCP tool either.
@@ -135,9 +137,9 @@ Whether a tool the list lets through is eager (on the surface from the first
 model call) or lazy (loaded through `tool_discovery`) is its server's `load`
 in `MCP_SERVERS` (`eager`, `lazy` the default, or `off`, which leaves the
 server out of everything). The list changes that for its own agent when the
-deciding entry is the tool's own (`ptyd__term_start:eager`), its server's
+deciding entry is the tool's own (`github__create_issue:eager`), its server's
 (`notebooklm:eager`, or a bare `notebooklm`) or a glob over that one
-server's tools (`ptyd__*:lazy`). `mcp` and a broader glob (`*:eager`) only
+server's tools (`github__*:lazy`). `mcp` and a broader glob (`*:eager`) only
 ban or let through, so `mcp:lazy` or `*:eager` leaves every server's `load`
 as it is (`McpReach.mode` in `js/toolkit/policy.py`). `/tools session` is the operator's and reaches any tool the
 session's host knows.

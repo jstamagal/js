@@ -508,8 +508,8 @@ def test_an_mcp_tool_added_for_the_session_comes_back_on_resume(mcp_chat):
 
     from test_tool_list_mcp import host
 
-    mcp_chat.run("/tools session ptyd__term_start")
-    assert "ptyd__term_start" in surface_of(mcp_chat).by_name
+    mcp_chat.run("/tools session tty__term_start")
+    assert "tty__term_start" in surface_of(mcp_chat).by_name
 
     # Resumed: a new process, whose host has connected no server yet.
     fresh = host()
@@ -517,7 +517,7 @@ def test_an_mcp_tool_added_for_the_session_comes_back_on_resume(mcp_chat):
         runtime.T.STOCK_CONTEXT.cwd, mcp_host=fresh)
     journal = SurfaceJournal(mcp_chat.cfg.session_file, agent_id=mcp_chat.cfg.agent_id, registry=resumed)
     asyncio.run(journal.restore())
-    assert "ptyd__term_start" in {tool.name for tool in resumed.tools}
+    assert "tty__term_start" in {tool.name for tool in resumed.tools}
     asyncio.run(fresh.close())
 
 
@@ -553,7 +553,7 @@ def test_an_unknown_verb_is_refused(chat):
 @pytest.fixture
 def mcp_chat(chat):
     """`chat`, whose agent's list says nothing of MCP, on a session host
-    that has connected server ptyd (term_start, term_stop) and cua."""
+    that has connected server tty (term_start, term_stop) and cua."""
     import asyncio
 
     from test_tool_list_mcp import host
@@ -569,7 +569,7 @@ def surface_of(chat):
 
 
 def test_tools_lists_an_eager_server_s_tools_and_its_load(chat, monkeypatch):
-    """A session host whose ptyd is eager, connected as the REPL starts."""
+    """A session host whose tty is eager, connected as the REPL starts."""
     import asyncio
     import copy
 
@@ -577,52 +577,52 @@ def test_tools_lists_an_eager_server_s_tools_and_its_load(chat, monkeypatch):
 
     # The start installs the turn's settings on the stock context: a copy here.
     monkeypatch.setattr(runtime.T, "STOCK_CONTEXT", copy.copy(runtime.T.STOCK_CONTEXT))
-    chat.state.mcp_host = host(ptyd="eager")
+    chat.state.mcp_host = host(tty="eager")
     asyncio.run(repl_agent_commands.connect_eager_mcp(chat.state, chat.cfg))
 
     said = chat.run("/tools")
-    assert {"ptyd__term_start", "ptyd__term_stop"} <= names_of(said, msgs.TOOLS_NOW)
+    assert {"tty__term_start", "tty__term_stop"} <= names_of(said, msgs.TOOLS_NOW)
     [servers] = [fields["servers"] for message, fields in said if message is msgs.TOOLS_MCP_SERVERS]
-    assert set(servers.split(", ")) == {msgs.TOOLS_MCP_SERVER.text(name="ptyd", load="eager"),
+    assert set(servers.split(", ")) == {msgs.TOOLS_MCP_SERVER.text(name="tty", load="eager"),
                                         msgs.TOOLS_MCP_SERVER.text(name="cua", load="lazy")}
 
     # Made lazy by the operator, its tools are loadable, not gone.
-    said = chat.run("/tools session ptyd:lazy")
-    assert names_of(said, msgs.TOOLS_LAZY) == {"ptyd__term_start", "ptyd__term_stop"}
+    said = chat.run("/tools session tty:lazy")
+    assert names_of(said, msgs.TOOLS_LAZY) == {"tty__term_start", "tty__term_stop"}
     assert not [message for message, _fields in said if message is msgs.TOOLS_REMOVED]
     said = chat.run("/tools")
-    assert not {"ptyd__term_start", "ptyd__term_stop"} & names_of(said, msgs.TOOLS_NOW)
+    assert not {"tty__term_start", "tty__term_stop"} & names_of(said, msgs.TOOLS_NOW)
     [servers] = [fields["servers"] for message, fields in said if message is msgs.TOOLS_MCP_SERVERS]
-    assert set(servers.split(", ")) == {msgs.TOOLS_MCP_SERVER.text(name="ptyd", load="lazy"),
+    assert set(servers.split(", ")) == {msgs.TOOLS_MCP_SERVER.text(name="tty", load="lazy"),
                                         msgs.TOOLS_MCP_SERVER.text(name="cua", load="lazy")}
 
 
 def test_the_agents_list_leaves_mcp_to_the_model_until_the_operator_bans_it(mcp_chat):
     surface = surface_of(mcp_chat)
     assert surface.mcp_host is not None
-    assert "mcp:ptyd__term_start" in json.loads(surface.discover(load="mcp:ptyd__term_start"))["id"]
+    assert "mcp:tty__term_start" in json.loads(surface.discover(load="mcp:tty__term_start"))["id"]
     assert "mcp:cua__term_stop" in json.loads(surface.discover(load="mcp:cua__term_stop"))["id"]
 
     mcp_chat.run("/tools session mcp:ban")
 
     surface = surface_of(mcp_chat)
     assert [item.id for item in surface.catalog() if item.kind == "mcp"] == []
-    assert surface.discover(load="mcp:ptyd__term_start").startswith("ERROR")
+    assert surface.discover(load="mcp:tty__term_start").startswith("ERROR")
     assert surface.discover(load="mcp:cua__term_stop").startswith("ERROR")
 
-    mcp_chat.run("/tools session ptyd__term_start:lazy")
+    mcp_chat.run("/tools session tty__term_start:lazy")
 
     surface = surface_of(mcp_chat)
-    assert "mcp:ptyd__term_start" in json.loads(surface.discover(load="mcp:ptyd__term_start"))["id"]
-    assert surface.discover(load="mcp:ptyd__term_stop").startswith("ERROR")
+    assert "mcp:tty__term_start" in json.loads(surface.discover(load="mcp:tty__term_start"))["id"]
+    assert surface.discover(load="mcp:tty__term_stop").startswith("ERROR")
     assert surface.discover(load="mcp:cua__term_start").startswith("ERROR")
 
 
 def test_a_server_name_or_mcp_names_the_tools_the_host_knows(mcp_chat):
-    mcp_chat.run("/tools session ptyd")
-    assert {"ptyd__term_start", "ptyd__term_stop"} <= set(surface_of(mcp_chat).by_name)
+    mcp_chat.run("/tools session tty")
+    assert {"tty__term_start", "tty__term_stop"} <= set(surface_of(mcp_chat).by_name)
     assert not {name for name in surface_of(mcp_chat).by_name if name.startswith("cua__")}
 
-    mcp_chat.run("/tools session mcp:ban ptyd__term_stop")
+    mcp_chat.run("/tools session mcp:ban tty__term_stop")
     names = set(surface_of(mcp_chat).by_name)
-    assert "ptyd__term_stop" in names and "ptyd__term_start" not in names
+    assert "tty__term_stop" in names and "tty__term_start" not in names

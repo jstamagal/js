@@ -1796,12 +1796,12 @@ The tools of the `MCP_SERVERS` servers are the other way round: every agent
 with a tool list can load all of them through `tool_discovery`, whether or
 not its list names MCP, and the list turns them off with a ban. `mcp:ban`
 bans every server (and the `mcp_*` resource and prompt controls),
-`ptyd:ban` the whole of server `ptyd`, `ptyd__term_start:ban` one tool of
-it, and `ptyd__*:ban` is a glob over them. `"*:ban"` bans them too, so
+`github:ban` the whole of server `github`, `github__create_issue:ban` one tool of
+it, and `github__*:ban` is a glob over them. `"*:ban"` bans them too, so
 `js --tools "*:ban, jev"` is `jev` alone, while `js --tools jev` is `jev`
 with every server's tools behind `tool_discovery`. Naming a server or tool
-`eager` or `lazy` lets it past a broader ban: `[mcp:ban, ptyd:lazy]` is
-`ptyd` alone. `--no-mcp` turns the servers off for a whole run, its
+`eager` or `lazy` lets it past a broader ban: `[mcp:ban, github:lazy]` is
+`github` alone. `--no-mcp` turns the servers off for a whole run, its
 subagents included.
 
 Each server's `load` in `MCP_SERVERS` says how its tools reach every agent:
@@ -1815,7 +1815,7 @@ set MCP_SERVERS {"notebooklm": {"command": "notebooklm-mcp"}, "cua": {"command":
 
 An agent's list makes a server or one of its tools eager or lazy for
 itself by naming it: `notebooklm:eager` (or a bare `notebooklm`),
-`ptyd__term_start:eager`, `ptyd:lazy`. `/tools` lists the servers the model
+`github__create_issue:eager`, `github:lazy`. `/tools` lists the servers the model
 has, each `eager` or `lazy`.
 Details: [tool-system.md](tool-system.md).
 

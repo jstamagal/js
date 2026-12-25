@@ -276,7 +276,7 @@ Either kind takes `load`, how its tools reach every agent:
   Turning it back on is changing that one word.
 
 ```text
-set MCP_SERVERS {"notebooklm":{"command":"notebooklm-mcp"},"ptyd":{"command":"ptyd","args":["mcp"],"load":"eager"},"cua":{"command":"cua-desktop","args":["mcp"],"load":"off"}}
+set MCP_SERVERS {"notebooklm":{"command":"notebooklm-mcp"},"github":{"command":"github-mcp-server","args":["stdio"],"load":"eager"},"cua":{"command":"cua-desktop","args":["mcp"],"load":"off"}}
 ```
 
 `load` replaced the old `enabled` field: an entry that still has `enabled` is
@@ -287,14 +287,14 @@ Every agent with a tool list has every configured server's tools, loadable
 through the canonical `tool_discovery` tool, whether or not its list names
 MCP. The list turns them off with a ban, in the grammar of js's own tools
 ([tool-system.md](tool-system.md)): `mcp:ban` (every server and the `mcp_*`
-controls), `ptyd:ban` (a server, by its normalized name),
-`ptyd__term_start:ban` (one tool) or `ptyd__*:ban` (a glob), in `agent.yaml`
+controls), `github:ban` (a server, by its normalized name),
+`github__create_issue:ban` (one tool) or `github__*:ban` (a glob), in `agent.yaml`
 `tools:`, `--tools`, a `models:` profile or a tag. `"*:ban"` bans them too
 unless a name allows one past it, and js connects only to the servers the
 list does not ban. The list also sets a server's `load` for its own agent:
 the server's or a tool's own entry (`notebooklm:eager`,
-`ptyd__term_start:eager`, a bare `notebooklm`), or a glob over one server's
-tools (`ptyd__*:lazy`), makes those tools eager or lazy for that agent;
+`github__create_issue:eager`, a bare `notebooklm`), or a glob over one server's
+tools (`github__*:lazy`), makes those tools eager or lazy for that agent;
 `mcp` and broader globs (`*:eager`) only ban or let through, and leave each
 server's `load` as it is. An agent's tool list is the one per-agent say over
 MCP. `--no-mcp` turns every server off for the run and its subagents.

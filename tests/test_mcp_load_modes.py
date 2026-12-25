@@ -50,10 +50,10 @@ class Client:
 
 
 def host(**loads) -> MCPHost:
-    """ptyd and cua, each with the `load` given (default lazy)."""
+    """tty and cua, each with the `load` given (default lazy)."""
     Client.started, Client.broken = [], set()
     servers = tuple(MCPServer(name, name, "stdio", command="fake", load=loads.get(name, "lazy"))
-                    for name in ("ptyd", "cua"))
+                    for name in ("tty", "cua"))
     return MCPHost(MCPConfiguration(servers), client_factory=Client)
 
 
@@ -71,19 +71,19 @@ def run(coro):
 
 def test_an_eager_server_s_tools_are_on_the_surface_without_tool_discovery(tmp_path):
     async def scenario():
-        mcp = host(ptyd="eager")
+        mcp = host(tty="eager")
         surface = surface_for(["jev"], tmp_path, mcp)
         assert await surface.connect_eager() == ()
         # Only the eager server is started; the lazy one waits for a discovery.
-        assert Client.started == ["ptyd"]
-        assert mcp_names(surface) == {"ptyd__term_start", "ptyd__term_stop"}
-        result = await surface.by_name["ptyd__term_start"].handler()
-        assert result.blocks[0]["text"] == "ptyd ran term_start"
+        assert Client.started == ["tty"]
+        assert mcp_names(surface) == {"tty__term_start", "tty__term_stop"}
+        result = await surface.by_name["tty__term_start"].handler()
+        assert result.blocks[0]["text"] == "tty ran term_start"
         # The lazy server's tools are still a tool_discovery load away.
         assert discovery.DISCOVERY_TOOL_NAME in surface.by_name
         assert json.loads(await surface.discover_async(load="mcp:cua__term_start"))["loaded"] == ["cua__term_start"]
-        assert mcp_names(surface) == {"ptyd__term_start", "ptyd__term_stop", "cua__term_start"}
-        assert surface.mcp_server_loads() == (("ptyd", "eager", ""), ("cua", "lazy", ""))
+        assert mcp_names(surface) == {"tty__term_start", "tty__term_stop", "cua__term_start"}
+        assert surface.mcp_server_loads() == (("tty", "eager", ""), ("cua", "lazy", ""))
         await mcp.close()
 
     run(scenario())
@@ -91,19 +91,19 @@ def test_an_eager_server_s_tools_are_on_the_surface_without_tool_discovery(tmp_p
 
 def test_a_second_connect_starts_nothing_again(tmp_path):
     async def scenario():
-        mcp = host(ptyd="eager")
+        mcp = host(tty="eager")
         await surface_for(["jev"], tmp_path, mcp).connect_eager()
         await surface_for(["jev"], tmp_path, mcp).connect_eager()
-        assert Client.started == ["ptyd"]
+        assert Client.started == ["tty"]
         await mcp.close()
 
     run(scenario())
 
 
-@pytest.mark.parametrize("entries", [["ptyd:ban"], ["mcp:ban"], ["*:ban", "jev"], ["ptyd__*:ban"]])
+@pytest.mark.parametrize("entries", [["tty:ban"], ["mcp:ban"], ["*:ban", "jev"], ["tty__*:ban"]])
 def test_a_ban_keeps_an_eager_server_away_and_unstarted(tmp_path, entries):
     async def scenario():
-        mcp = host(ptyd="eager")
+        mcp = host(tty="eager")
         surface = surface_for(["jev", *entries], tmp_path, mcp)
         await surface.connect_eager()
         assert not Client.started and not mcp_names(surface)
@@ -114,10 +114,10 @@ def test_a_ban_keeps_an_eager_server_away_and_unstarted(tmp_path, entries):
 
 def test_one_banned_tool_of_an_eager_server_is_the_only_one_missing(tmp_path):
     async def scenario():
-        mcp = host(ptyd="eager")
-        surface = surface_for(["jev", "ptyd__term_stop:ban"], tmp_path, mcp)
+        mcp = host(tty="eager")
+        surface = surface_for(["jev", "tty__term_stop:ban"], tmp_path, mcp)
         await surface.connect_eager()
-        assert mcp_names(surface) == {"ptyd__term_start"}
+        assert mcp_names(surface) == {"tty__term_start"}
         await mcp.close()
 
     run(scenario())
@@ -145,14 +145,14 @@ def test_a_list_names_a_lazy_server_or_tool_eager_for_itself(tmp_path, entries, 
     run(scenario())
 
 
-@pytest.mark.parametrize("entries", [["ptyd:lazy"], ["ptyd__*:lazy"]])
+@pytest.mark.parametrize("entries", [["tty:lazy"], ["tty__*:lazy"]])
 def test_a_list_names_an_eager_server_lazy_for_itself(tmp_path, entries):
     async def scenario():
-        mcp = host(ptyd="eager")
+        mcp = host(tty="eager")
         surface = surface_for(["jev", *entries], tmp_path, mcp)
         await surface.connect_eager()
         assert not mcp_names(surface)
-        assert json.loads(await surface.discover_async(load="mcp:ptyd__term_start"))["loaded"] == ["ptyd__term_start"]
+        assert json.loads(await surface.discover_async(load="mcp:tty__term_start"))["loaded"] == ["tty__term_start"]
         await mcp.close()
 
     run(scenario())
@@ -161,11 +161,11 @@ def test_a_list_names_an_eager_server_lazy_for_itself(tmp_path, entries):
 @pytest.mark.parametrize("entries", [["*:eager"], ["*"], ["mcp:eager"], ["mcp:lazy"]])
 def test_mcp_and_a_broad_glob_leave_each_server_s_load_as_it_is(tmp_path, entries):
     async def scenario():
-        mcp = host(ptyd="eager")
+        mcp = host(tty="eager")
         surface = surface_for(entries, tmp_path, mcp)
         await surface.connect_eager()
-        assert Client.started == ["ptyd"]
-        assert mcp_names(surface) == {"ptyd__term_start", "ptyd__term_stop"}
+        assert Client.started == ["tty"]
+        assert mcp_names(surface) == {"tty__term_start", "tty__term_stop"}
         await mcp.close()
 
     run(scenario())
@@ -173,13 +173,13 @@ def test_mcp_and_a_broad_glob_leave_each_server_s_load_as_it_is(tmp_path, entrie
 
 def test_the_operator_s_change_moves_an_eager_tool_and_a_lazy_one(tmp_path):
     async def scenario():
-        mcp = host(ptyd="eager")
+        mcp = host(tty="eager")
         surface = surface_for(["jev"], tmp_path, mcp)
-        surface.set_operator(lazy=["ptyd__term_stop"], add=["cua__term_start"])
+        surface.set_operator(lazy=["tty__term_stop"], add=["cua__term_start"])
         await surface.connect_eager()
-        assert mcp_names(surface) == {"ptyd__term_start", "cua__term_start"}
-        surface.set_operator(remove=["ptyd__term_start"])
-        assert not {"ptyd__term_start", "cua__term_start"} & mcp_names(surface)
+        assert mcp_names(surface) == {"tty__term_start", "cua__term_start"}
+        surface.set_operator(remove=["tty__term_start"])
+        assert not {"tty__term_start", "cua__term_start"} & mcp_names(surface)
         await mcp.close()
 
     run(scenario())
@@ -187,15 +187,15 @@ def test_the_operator_s_change_moves_an_eager_tool_and_a_lazy_one(tmp_path):
 
 def test_an_eager_server_that_does_not_start_is_said_once_and_not_retried(tmp_path):
     async def scenario():
-        mcp = host(ptyd="eager", cua="eager")
-        Client.broken = {"ptyd"}
+        mcp = host(tty="eager", cua="eager")
+        Client.broken = {"tty"}
         surface = surface_for(["jev"], tmp_path, mcp)
         down = await surface.connect_eager()
-        assert [name for name, _error in down] == ["ptyd"] and "exited at start" in down[0][1]
+        assert [name for name, _error in down] == ["tty"] and "exited at start" in down[0][1]
         assert mcp_names(surface) == {"cua__term_start", "cua__term_stop"}
         assert await surface.connect_eager() == ()
-        assert Client.started == ["ptyd", "cua"]
-        assert surface.mcp_server_loads()[0][:2] == ("ptyd", "eager") and surface.mcp_server_loads()[0][2]
+        assert Client.started == ["tty", "cua"]
+        assert surface.mcp_server_loads()[0][:2] == ("tty", "eager") and surface.mcp_server_loads()[0][2]
         await mcp.close()
 
     run(scenario())
@@ -203,19 +203,19 @@ def test_an_eager_server_that_does_not_start_is_said_once_and_not_retried(tmp_pa
 
 def test_an_off_server_is_never_started_and_names_nothing(tmp_path):
     resolved = mcp_config.resolve({"MCP_SERVERS": {
-        "ptyd": {"command": "fake", "load": "eager"}, "cua": {"command": "fake", "load": "off"}}})
-    assert [server.name for server in resolved.servers] == ["ptyd"]
+        "tty": {"command": "fake", "load": "eager"}, "cua": {"command": "fake", "load": "off"}}})
+    assert [server.name for server in resolved.servers] == ["tty"]
 
     async def scenario():
         Client.started, Client.broken = [], set()
         mcp = MCPHost(resolved, client_factory=Client)
         surface = surface_for(["jev", "cua__term_start:eager"], tmp_path, mcp)
         await surface.connect_eager()
-        assert Client.started == ["ptyd"]
+        assert Client.started == ["tty"]
         found = json.loads(await surface.discover_async(kind="mcp"))["results"]
         assert not [item for item in found if "cua" in item["id"]]
         assert (await surface.discover_async(load="mcp:cua__term_start")).startswith("ERROR")
-        assert Client.started == ["ptyd"]
+        assert Client.started == ["tty"]
         await mcp.close()
 
     run(scenario())
@@ -224,7 +224,7 @@ def test_an_off_server_is_never_started_and_names_nothing(tmp_path):
 def test_a_turn_sends_an_eager_server_s_tools_in_its_first_request(monkeypatch, tmp_path):
     async def drive():
         Client.started, Client.broken = [], set()
-        config = MCPConfiguration((MCPServer("ptyd", "ptyd", "stdio", command="fake", load="eager"),
+        config = MCPConfiguration((MCPServer("tty", "tty", "stdio", command="fake", load="eager"),
                                    MCPServer("cua", "cua", "stdio", command="fake")))
         sent: list[list[str]] = []
 
@@ -254,8 +254,8 @@ def test_a_turn_sends_an_eager_server_s_tools_in_its_first_request(monkeypatch, 
             tool_registry=build_default_registry().select(["jev"], warn=False),
             tool_context=ToolContext(cwd=tmp_path), suppress_output=True,
         )
-        assert Client.started == ["ptyd"]
-        assert {"ptyd__term_start", "ptyd__term_stop", discovery.DISCOVERY_TOOL_NAME} <= set(sent[0])
+        assert Client.started == ["tty"]
+        assert {"tty__term_start", "tty__term_stop", discovery.DISCOVERY_TOOL_NAME} <= set(sent[0])
         assert not [name for name in sent[0] if name.startswith("cua")]
 
     asyncio.run(drive())
