@@ -335,7 +335,7 @@ async def _summarize_on(route: routing.ModelRoute, cfg: Config, messages: list[d
                 raise
             middle = len(head) // 2
             compaction_attempt.note(split_depth=depth + 1, split_error=str(exc))
-            compaction_attempt.notice(msgs.SUMMARY_SPLIT, depth=depth + 1, stderr=False, flush=True)
+            compaction_attempt.notice(msgs.SUMMARY_SPLIT, depth=depth + 1, stderr=False)
             # The older half is summarized first and its summary is the
             # previous summary the newer half updates, so the result is one
             # summary under one set of headings.
