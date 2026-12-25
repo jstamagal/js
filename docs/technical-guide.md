@@ -119,7 +119,8 @@ persists each completed turn.
 | `js/memory.py` | locked JSONL persistence and loader control marks |
 | `js/session_text.py` | a session's parse (`_Transcript`), which every lookup of a mark, title or stamp reads: the `session.txt` beside it, and what the index stores for it (summary with its preview and `--list-sessions` fields, message rows, search lines) |
 | `js/session_index.py` | the index `var/cache/sessions.sqlite`: `store` keeps a chat's entry; `catch_up` brings it in step for a listing; rebuilt when damaged or of another layout |
-| `js/session_binary.py` | the `js-sessions` binary (`rust/sessions`): where it is, running a mode; missing is an error naming `just install` |
+| `js/session_binary.py` | the `js-sessions` binary (`rust/sessions`): where it is, running a mode |
+| `js/session_plain.py` | the same modes in Python, started where that binary is not there |
 | `js/session_cli.py` | `js session`: the chats a query lists, as a table or JSON; `show`, `rename`, and `search`, the picker |
 | `js/session_picker.py` | `js session search`, `/session` and bare `js --session`: the binary on the terminal (handed over by the REPL's prompt_toolkit), its choice turned into the session js continues in, a branch made |
 | `js/message_times.py` | when each message happened, noted as it happens and taken when its record is written |
@@ -150,6 +151,7 @@ persists each completed turn.
 | `js/toolkit/fs_tools.py` | the fs suite's tool table, and the path-skill offer on read, write and edit results |
 | `js/toolkit/fs.py` | read, write, edit and remove tools: files opened as the jail allows, checked against what the model has seen, saved; the unified diff |
 | `js/toolkit/pi_text.py` | the `js-files` library (`rust/files`): Pi's rules for the text of the file tools |
+| `js/toolkit/pi_plain.py` | the same rules in Python, where that library is not there |
 | `js/toolkit/file_bytes.py` | opening and reading regular files, and their hash |
 | `js/toolkit/file_search.py` | fs_search (ripgrep), its child processes, and stopping them on cancel |
 | `js/toolkit/path_hints.py` | the hint for a path that does not exist: nearest directory, close names, same-tail paths |
@@ -171,10 +173,24 @@ beside the other tools under a name that ends in a hash over what the crates
 are built from (`js-term-1f0c…`; not the READMEs), and writes that hash to
 `js/rust-build`. `tool_binaries.built(NAME)` finds the part of js's own hash as
 `resolve_binary` finds any tool, so releases that share the folder each use
-their own; `just install` removes the ones no release or checkout names. A
-missing one is an error naming the build command. One source is compiled once
+their own; `just install` removes the ones no release or checkout names. Where
+a part is not built js does the same in Python (`pi_plain.py`,
+`session_plain.py`, `terminal_plain.py`). One source is got once
 per machine: the five used last stay in `~/.cache/js/rust/` as well, for every
-checkout. `just rust-test` and `just rust-lint` check them, and the test suite
+checkout.
+
+`scripts/rust-build.sh` takes the parts of this source that are kept; else it
+downloads them; else it compiles them; and without cargo it says in one line
+that js goes on in Python. The downloads are files of one GitHub release,
+`rust-parts`, which is a prerelease and no version of js.
+`.github/workflows/rust-parts.yml` compiles them when a push to main changes
+`rust/`, for x86_64 and aarch64 with glibc 2.28 or newer (Debian 10, RHEL 8),
+and keeps those of the last five sources. A file's name is the hash and the
+machine (`1f0c…-aarch64.tar.gz`), so a changed `rust/` finds none and is
+compiled. A download is taken when its checksums are right and its programs run
+here. A musl system compiles.
+
+`just rust-test` and `just rust-lint` check them, and the test suite
 gets them the same way (`tests/conftest.py`). A program's README is its contract
 with js: arguments in, JSON or a JSON line out on stdout, `NAME: why` on stderr
 and exit 2 on failure.
@@ -182,7 +198,10 @@ and exit 2 on failure.
 `rust/files` is the `js-files` library: what Pi's `read`, `write` and `edit` do
 with paths and text, as a copy of Pi 1.11.0's rules in its words
 (`LICENSE-PI`). `js/toolkit/pi_text.py` calls it through ctypes, loaded by the
-first file call. It opens nothing but a descriptor js hands it.
+first file call. It opens nothing but a descriptor js hands it. Where it is not
+built or does not load, `js/toolkit/pi_plain.py` gives the same answers in
+Python; a change to one goes into both, and `tests/test_file_tools.py` runs
+against each and compares them.
 
 `rust/term` is `js-term`, the terminal engine behind the `ptyd` tool
 (`js/toolkit/terminal.py`). It is ptyd
@@ -191,7 +210,10 @@ pins the commit) built without its MCP server: a program on a PTY, Ghostty's
 VT core (libghostty-vt, built with the Zig 0.15.2 `scripts/ghostty-zig.sh`
 provides), kernel-judged settle waits and a PNG renderer. js starts one per
 session and speaks JSON lines to it (`rust/term/README.md`); under `-C` the
-argv it hands the engine is already the jail's.
+argv it hands the engine is already the jail's. Where it is not built js starts
+`python -m js.toolkit.terminal_plain`, which speaks the same lines with pyte as
+the screen, without the mouse, the kitty keyboard, the recording and the
+picture; the terminal tests run against both.
 
 `rust/sessions` is the `js-sessions` binary: the session picker and catalog. Python still owns the session files and their parse;
 `js/session_text.py` stores each session's summary, message rows and search
@@ -210,6 +232,10 @@ when the REPL ends, and the binary reads that index and never writes it:
 
 The index layout is `session_index._SCHEMA`; the binary checks it
 (`index::SCHEMA`) and refuses another. Both sides change together.
+
+Where the binary is not built, js starts `python -m js.session_plain` in its
+place, with the same arguments and answers; `tests/test_session_query.py` and
+`tests/test_session_picker.py` run against both.
 
 ## Prompt Loading
 

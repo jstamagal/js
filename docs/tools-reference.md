@@ -8,7 +8,8 @@ act on.
 
 `read`, `write` and `edit` are Pi's (1.11.0): the model sees Pi's names,
 parameters, texts and errors. What they do with a text is Rust
-(`rust/files`, the library `js-files`), which js loads at the first file call;
+(`rust/files`, the library `js-files`), which js loads at the first file call,
+or the same in Python (`js/toolkit/pi_plain.py`) where there is no build of it;
 `js/toolkit/fs.py` opens, checks and saves the files.
 
 A path is relative to js's working directory, `~` is the home directory, and
@@ -409,7 +410,10 @@ REPLs, pagers, installers, prompts. Each session is a `js-term` process
 names for actions and arguments the tool has): the program leads its own
 session on the PTY (^C, ^Z, job control, `/dev/tty`), Ghostty's VT core
 emulates the screen and answers terminal queries, and the engine drains output
-between calls and records an asciicast.
+between calls and records an asciicast. Where `js-term` is not built, a plainer
+engine in Python (`js/toolkit/terminal_plain.py`) runs the same sessions without
+the mouse (`click`, `scroll`), the recording and `screenshot`; each of these says
+so and names `just install`.
 
 Parameters:
 

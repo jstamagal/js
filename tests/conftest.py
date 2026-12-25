@@ -29,6 +29,7 @@ from js import (
     paths,
     supervisor,
 )
+from js.toolkit import terminal
 
 # A shell's background job starts with ^C ignored, and so would each js a test interrupts.
 if signal.getsignal(signal.SIGINT) is signal.SIG_IGN:
@@ -86,6 +87,15 @@ def pytest_unconfigure(config):
     if _suite_turn in config.stash:
         os.close(config.stash[_suite_turn])
         del config.stash[_suite_turn]
+
+
+@pytest.fixture(params=["js-term", "js.toolkit.terminal_plain"])
+def either_engine(request, monkeypatch):
+    """What runs a terminal session: the binary, and the Python that takes its
+    place where there is none. The value is its name."""
+    if request.param != "js-term":
+        monkeypatch.setattr(terminal, "engine", lambda: [sys.executable, "-P", "-m", request.param])
+    return request.param
 
 
 @pytest.fixture(autouse=True)

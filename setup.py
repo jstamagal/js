@@ -16,7 +16,8 @@ class WithRustParts(build_py):
             return
         subprocess.run(["scripts/rust-build.sh"], check=True)
         super().run()
-        for part in Path("tools/bin").glob("js-*-" + Path("js/rust-build").read_text().strip()):
+        source = Path("js/rust-build")  # not there: js does their work in Python
+        for part in Path("tools/bin").glob(f"js-*-{source.read_text().strip()}") if source.exists() else ():
             self.mkpath(f"{self.build_lib}/tools/bin")
             self.copy_file(str(part), f"{self.build_lib}/{part}")
 

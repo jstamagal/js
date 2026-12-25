@@ -2,7 +2,7 @@
 name: js-tools
 description: js tools: tool selection in agent.yaml and tools.yaml (`noun:eager` `noun:lazy` `noun:ban`), lazy `tool_discovery`, read, write and edit, shell and kernel jobs and handles, toolbox saved tools, skills (SKILL.md frontmatter, `paths:` reminders), MCP servers, and adding a tool. Load when a tool is missing, refused or misbehaving, or when writing a skill.
 paths:
-  - js/toolkit/{core,registry,policy,discovery,descriptions,fs,fs_tools,file_search,file_bytes,reads,notebook,pi_text,shell,fetch,kernel,kernel_process,toolbox,toolbox_source,skill}.py
+  - js/toolkit/{core,registry,policy,discovery,descriptions,fs,fs_tools,file_search,file_bytes,reads,notebook,pi_text,pi_plain,terminal_plain,shell,fetch,kernel,kernel_process,toolbox,toolbox_source,skill}.py
   - js/skills.py
   - js/mcp
   - defaults/etc/tool_descriptions
@@ -145,7 +145,7 @@ Dispatch resolves names case-insensitively, so a model saying `Read`, `Edit` or 
 | `js/result_caps.py`, `js/toolkit/results.py` | inline cap, spill, `PARALLEL_RESULTS_MAX` water-fill |
 | `js/toolkit/fs.py`, `fs_tools.py`, `pi_text.py`, `reads.py`, `file_search.py`, `file_bytes.py`, `path_hints.py`, `notebook.py`, `rust/files/` | file tools, Pi's rules, read ledger, hashes, `fs_search`'s missing-path hints |
 | `js/toolkit/shell.py`, `js/capped_process.py` | shell jobs and handles; capped head/tail capture, spill logs, process-session kill, `kill.log` |
-| `js/toolkit/terminal.py` | PTY sessions |
+| `js/toolkit/terminal.py`, `terminal_plain.py` | PTY sessions; the engine where `js-term` is not built |
 | `js/toolkit/fetch.py`, `web_search.py`, `browser.py`, `jev.py` | network, browser, judgment tools |
 | `js/tool_binaries.py` | finds what `install.sh` and `just rust-build` put in `tools/bin/`; aria2 downloads |
 | `js/toolkit/kernel.py`, `kernel_process.py` | the kernel tool and the `tools.*` calls of its cells; the program it starts |

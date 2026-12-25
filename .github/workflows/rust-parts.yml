@@ -1,0 +1,122 @@
+# Compiles js's Rust parts (rust/) and puts them in the release "rust-parts",
+# where scripts/rust-build.sh looks before it compiles them itself.
+#
+# One release holds them all, a file for each SOURCE and machine. SOURCE is the
+# hash of rust/ that names the parts everywhere in js, so nobody gets parts of
+# other sources. It is a prerelease and never the latest: it is no version of js.
+name: Rust parts
+
+on:
+  push:
+    branches: [main]
+    paths: ["rust/**", scripts/rust-build.sh, .github/workflows/rust-parts.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One at a time, so that no two write to the release.
+concurrency: rust-parts
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+  MACHINES: x86_64 aarch64
+  GLIBC: "2.28" # Debian 10, RHEL 8
+
+jobs:
+  build:
+    if: github.repository == 'jstamagal/js'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      source: ${{ steps.source.outputs.source }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: source
+        name: Which parts, unless the release has them
+        run: |
+          source="$(scripts/rust-build.sh --source)"
+          has="$(gh release view rust-parts --json assets --jq '.assets[] | select(.state == "uploaded") | .name' || true)"
+          for machine in $MACHINES; do
+              grep -qx "$source-$machine.tar.gz" <<< "$has" || echo "source=$source" >> "$GITHUB_OUTPUT"
+          done
+      - if: steps.source.outputs.source
+        name: Compile
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          mkdir "$RUNNER_TEMP/zigbuild"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/zigbuild.tar.xz" https://github.com/rust-cross/cargo-zigbuild/releases/download/v0.25.1/cargo-zigbuild-x86_64-unknown-linux-musl.tar.xz
+          echo "20a4b392889ff06823585df5df214db0ba10d083763efe2aa52f097f3fbb6715  $RUNNER_TEMP/zigbuild.tar.xz" | sha256sum -c
+          tar -xJf "$RUNNER_TEMP/zigbuild.tar.xz" -C "$RUNNER_TEMP/zigbuild" --strip-components=1
+          zig="$(scripts/ghostty-zig.sh)"
+          export PATH="$RUNNER_TEMP/zigbuild:$zig:$PATH"
+          targets=()
+          for machine in $MACHINES; do
+              rustup target add "$machine-unknown-linux-gnu"
+              targets+=(--target "$machine-unknown-linux-gnu.$GLIBC")
+          done
+          cargo zigbuild --release --locked --manifest-path rust/Cargo.toml "${targets[@]}"
+      - if: steps.source.outputs.source
+        name: Pack
+        env:
+          SOURCE: ${{ steps.source.outputs.source }}
+        run: |
+          mkdir parts
+          for machine in $MACHINES; do
+              made="rust/target/$machine-unknown-linux-gnu/release" name="$SOURCE-$machine"
+              mkdir "$name"
+              cp "$made/js-term" "$made/js-sessions" "$name"
+              cp "$made/libjs_files.so" "$name/js-files"
+              needs="$(readelf -W --dyn-syms "$name"/* | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -n 1)"
+              echo "$name needs $needs"
+              [ "$(printf '%s\n' "$needs" "GLIBC_$GLIBC" | sort -V | tail -n 1)" = "GLIBC_$GLIBC" ]
+              (cd "$name" && sha256sum js-term js-sessions js-files > SHA256SUMS)
+              tar -czf "parts/$name.tar.gz" --owner=0 --group=0 "$name"
+          done
+      - if: steps.source.outputs.source
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: parts
+          path: parts
+          if-no-files-found: error
+          retention-days: 1
+
+  # Apart from the build, so that no code of a crate runs where the release can be written.
+  release:
+    needs: build
+    if: needs.build.outputs.source && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      SOURCE: ${{ needs.build.outputs.source }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: parts
+          path: parts
+      - name: Add them to the release
+        run: |
+          gh release view rust-parts > /dev/null 2>&1 ||
+              gh release create rust-parts --target "$GITHUB_SHA" --prerelease --latest=false --title "Compiled Rust parts (not a version of js)" \
+                  --notes "\`just install\` downloads js's Rust programs from here instead of compiling them. Each file is named after a hash of the rust/ it was compiled from and the machine it is for. There is nothing here to install by hand."
+          names() { gh release view rust-parts --json assets --jq ".assets | sort_by(.createdAt) | reverse | .[] | $1 | .name"; }
+          # A file that is there whole is never replaced: somebody may be downloading it.
+          has="$(names 'select(.state == "uploaded")')"
+          for machine in $MACHINES; do
+              grep -qx "$SOURCE-$machine.tar.gz" <<< "$has" || gh release upload rust-parts "parts/$SOURCE-$machine.tar.gz" --clobber
+          done
+          # The parts of the last five sources stay.
+          kept="$(names . | cut -d- -f1 | awk '!seen[$0]++' | head -n 5)"
+          names . | while read -r name; do
+              grep -qx "${name%%-*}" <<< "$kept" || gh release delete-asset rust-parts "$name" --yes
+          done

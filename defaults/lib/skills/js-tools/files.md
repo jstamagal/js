@@ -2,7 +2,7 @@
 
 `read`, `write` and `edit` are Pi's (1.11.0): the names, parameters, texts and errors the model sees are Pi's own. The rules for the text are Rust, a library js loads at the first file call; js opens, checks and saves the files.
 
-Code: `js/toolkit/fs.py` (the handlers), `fs_tools.py` (schemas, the path-skill offer), `pi_text.py` (calls the library), `rust/files/` (the library `js-files`), `reads.py` (ReadLedger), `file_search.py`, `notebook.py`, `file_bytes.py`, `js/result_caps.py`, `js/toolkit/results.py`. Contracts: `defaults/etc/tool_descriptions/{read,write,edit,remove,fs_search}.md`.
+Code: `js/toolkit/fs.py` (the handlers), `fs_tools.py` (schemas, the path-skill offer), `pi_text.py` (calls the library), `rust/files/` (the library `js-files`), `pi_plain.py` (the same in Python, where the library is not there), `reads.py` (ReadLedger), `file_search.py`, `notebook.py`, `file_bytes.py`, `js/result_caps.py`, `js/toolkit/results.py`. Contracts: `defaults/etc/tool_descriptions/{read,write,edit,remove,fs_search}.md`.
 
 ## Settings (defaults from `defaults/settings.json`)
 

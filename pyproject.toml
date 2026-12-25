@@ -24,6 +24,8 @@ dependencies = [
     "markdown-it-py>=4.4.0",
     "agent-client-protocol>=1.1.0",
     "wcwidth>=0.3.0",
+    # The terminal tool's screen where js-term is not built.
+    "pyte>=0.8.2",
 ]
 
 [project.optional-dependencies]
@@ -75,10 +77,8 @@ markers = [
 [dependency-groups]
 dev = [
     "ruff>=0.17.8",
-    # The REPL tests and JS Mark drive js on a pty and read its screen; js's
-    # own terminal tools use its terminal engine (rust/term).
+    # The REPL tests and JS Mark drive js on a pty.
     "pexpect>=4.9.0",
-    "pyte>=0.8.2",
 ]
 
 [tool.ruff]

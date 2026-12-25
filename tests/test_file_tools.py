@@ -5,7 +5,9 @@ since the model saw it, and long files that no cap cuts a second time."""
 from __future__ import annotations
 
 import json
+import math
 import os
+import random
 import re
 import subprocess
 import sys
@@ -16,10 +18,18 @@ from turn_driver import config, run
 
 from js import paths
 from js.tool_result_messages import provider_text
-from js.toolkit import fs
+from js.toolkit import fs, pi_text
 from js.toolkit.core import ToolContext
 from js.toolkit.registry import build_default_registry
 from js.toolkit.subagents import _child_context
+
+
+@pytest.fixture(autouse=True, params=["js-files", "pi_plain"])
+def rules(request, monkeypatch):
+    """Every test runs with the library, and as on a machine that has none."""
+    assert pi_text._library(), "js-files is not built"
+    if request.param == "pi_plain":
+        monkeypatch.setattr(pi_text, "_library", lambda: None)
 
 
 def _lines(count: int) -> str:
@@ -28,6 +38,68 @@ def _lines(count: int) -> str:
 
 def _edit(path, old: str, new: str, context: ToolContext) -> str:
     return str(fs.edit(str(path), [{"oldText": old, "newText": new}], context=context))
+
+
+# ------------------------------------------------------------ with and without the library
+
+_BITS = ["a", "b", "foo", " ", "  ", "\n", "\n", "\n", "\r\n", "\r\n", "\r", "\t", "é", "e\u0301", "ﬁ", "“", '"', "’", "'", "—",
+         "-", "\xa0", "\u2028", "\ufeff", "😀", "Ａ", "\x0b", "\x1c", "\x85"]
+_NAMES = ["a", "..", ".", "", "é", "e\u0301", "x y", "it's", "Shot 1 PM.png", "%2E.", "%20", "%", "%C3%A9", "%ff", "%2F",
+          "q?x= '", "h#f`é", "\t", "a\\b", "\0", "z" * 130]
+_HEADS = [b"\xff\xd8\xff\xe0", b"\xff\xd8\xff\xf7", b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR", b"\x89PNG\r\n\x1a\n", b"GIF89a",
+          b"RIFF1234WEBP", b"BM" + bytes(8) + b"\x36\0\0\0\x28\0\0\0" + bytes(8) + b"\1\0\x18\0", b"BM", b"a\0"]
+
+
+def _any_call(some: random.Random) -> tuple:
+    """A call of pi_text with what files and models can hold."""
+    def text(most: int) -> str:
+        return "".join(some.choices(_BITS, k=some.randrange(most)))
+
+    kind = some.choice(["places", "read", "edit"])
+    if kind == "places":
+        lead = some.choice(["", "/", "~/", "file://", "file:///", "file:///", "file://localhost/", "file://%6cocalhost/"])
+        return pi_text.places, "/a b", lead + "/".join(some.choices(_NAMES, k=some.randrange(1, 5)))
+    if kind == "read":
+        data = some.choice([
+            text(60).encode(), _lines(some.choice([9, 1999, 2000, 2001, 9000])).encode(),
+            bytes(some.choices(b"a\n\n\xff\xe2\x82\xc3\xa9\r", k=80)), some.choice(_HEADS) + bytes(9),
+            b"\n".join(some.choices([b"", b"x" * 30_000, "é".encode() * 40_000], k=4))])
+        count = data.count(b"\n") + 3
+        numbers = [None, None, 0, 1, some.randrange(count), some.uniform(-count, count), -2, 1e300, math.inf, 2.5e-7]
+        room = some.choice([(pi_text.PAGE_BYTES, 2000), (some.randrange(1, 90), some.randrange(1, 9))])
+        return pi_text.read, data, some.choice(numbers), some.choice(numbers), "f", *room
+    body, edits = text(80), []
+    for _ in range(some.choice([1, 1, 2, 4])):
+        start = some.randrange(len(body) + 1)
+        old = body[start:start + some.choice([1, 4, 12, 40])]
+        if some.random() < .5:
+            old = old.replace("“", '"').replace("’", "'").replace("\xa0", " ").replace("ﬁ", "fi").replace("\r\n", "\n")
+        edits.append((old, some.choice([old, text(6)])))
+    return pi_text.edit, body.encode() + some.choice([b""] * 20 + [b"\xff"]), edits, "f", some.random() < .8
+
+
+@pytest.mark.parametrize("rules", ["js-files"], indirect=True)
+def test_a_js_without_the_library_gives_the_same_answers(tmp_path, monkeypatch):
+    some, library, target = random.Random(1), pi_text._library, tmp_path / "f"
+
+    def answer(rules, call, *given) -> object:
+        monkeypatch.setattr(pi_text, "_library", rules)
+        try:
+            said = call(*given)
+            return [said, said.lines, said.within(150)] if isinstance(said, pi_text.Page) else said
+        except (pi_text.Failed, pi_text.NotText, ValueError) as exc:
+            return repr(exc)
+
+    for _ in range(3000):
+        call, *given = _any_call(some)
+        with_library = answer(library, call, *given)
+        assert answer(lambda: None, call, *given) == with_library, (call, given)
+        if call is pi_text.read:
+            target.write_bytes(given[0])
+            with target.open("rb") as file:
+                assert answer(lambda: None, call, file.fileno(), *given[1:]) == with_library, given
+    for number in range(140):
+        assert answer(library, pi_text.fault, number, "open", "/f") == answer(lambda: None, pi_text.fault, number, "open", "/f")
 
 
 # ------------------------------------------------------------ a long file

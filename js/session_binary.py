@@ -4,8 +4,8 @@
 js keeps the session index (`js.session_index`); the binary reads it to list
 the chats, run the picker's searches and draw the picker. Its README
 (`rust/sessions/README.md`) is the contract: the modes, their arguments and
-what each prints. A missing binary is an error that names the command that
-builds it.
+what each prints. Where the binary is not built, `js.session_plain` answers
+in its place.
 """
 
 from __future__ import annotations
@@ -26,8 +26,12 @@ class Failed(RuntimeError):
     pass
 
 
+def command() -> list[str]:
+    return tool_binaries.command(NAME, "js.session_plain")
+
+
 def run_text(args: list[str], *, stderr: int | None = subprocess.PIPE) -> str:
-    return _printed(args, subprocess.Popen([tool_binaries.built(NAME), *args], stdout=subprocess.PIPE, stderr=stderr, text=True))
+    return _printed(args, subprocess.Popen([*command(), *args], stdout=subprocess.PIPE, stderr=stderr, text=True))
 
 
 def _printed(args: list[str], running: subprocess.Popen[str]) -> str:
@@ -55,7 +59,7 @@ def run_tty(args: list[str], *, meanwhile: Callable[[], None] | None = None) -> 
         return json.loads(run_text(args, stderr=None))
     caught_up, end = os.pipe()
     try:
-        running = subprocess.Popen([tool_binaries.built(NAME), *args], stdin=caught_up, stdout=subprocess.PIPE, text=True)
+        running = subprocess.Popen([*command(), *args], stdin=caught_up, stdout=subprocess.PIPE, text=True)
     except BaseException:
         os.close(end)
         raise

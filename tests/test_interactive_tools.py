@@ -100,6 +100,7 @@ def _in_time(**call) -> str:
     return answer
 
 
+@pytest.mark.usefixtures("either_engine")
 def test_terminal_sessions_are_real_persistent_ptys_and_accept_keys(tmp_path):
     context = ToolContext(cwd=tmp_path)
     try:
@@ -127,6 +128,7 @@ def test_terminal_sessions_are_real_persistent_ptys_and_accept_keys(tmp_path):
         close_terminal_sessions(context)
 
 
+@pytest.mark.usefixtures("either_engine")
 def test_ctrl_c_reaches_the_foreground_job_and_job_control_works(tmp_path):
     context = ToolContext(cwd=tmp_path)
     try:
@@ -159,6 +161,7 @@ def test_a_terminal_report_over_the_result_cap_is_cut_to_it(tmp_path):
     assert capped_process.truncation_marker(300, "TOOL_RESULT_MAX") in report
 
 
+@pytest.mark.usefixtures("either_engine")
 def test_terminal_replacement_stops_the_old_program_before_the_new_one_runs(tmp_path):
     context = ToolContext(cwd=tmp_path)
     held = "flock -n held -c 'echo got it; sleep 300' || echo held by another"
@@ -170,6 +173,7 @@ def test_terminal_replacement_stops_the_old_program_before_the_new_one_runs(tmp_
         close_terminal_sessions(context)
 
 
+@pytest.mark.usefixtures("either_engine")
 def test_a_session_whose_start_or_do_waits_can_be_stopped_and_replaced(tmp_path):
     context, answers = ToolContext(cwd=tmp_path), []
 
@@ -198,6 +202,7 @@ def test_a_session_whose_start_or_do_waits_can_be_stopped_and_replaced(tmp_path)
         close_terminal_sessions(context)
 
 
+@pytest.mark.usefixtures("either_engine")
 @pytest.mark.parametrize("refused", [
     {"cwd": "missing"}, {"shell": "no-such-shell"}, {"until": {"regex": "("}}, {"command": "echo a\0b"}])
 def test_terminal_replacement_keeps_running_session_when_the_start_is_refused(tmp_path, refused):
@@ -230,12 +235,17 @@ def test_what_js_says_as_the_repl_starts_is_on_its_screen(tmp_path):
         close_terminal_sessions(context)
 
 
-def test_a_missing_engine_names_the_command_that_builds_it(tmp_path, monkeypatch):
+def test_without_the_engine_a_terminal_works_and_a_picture_names_the_command_that_builds_it(tmp_path, monkeypatch):
     monkeypatch.setattr(tool_binaries, "TOOLS_DIR", tmp_path)
-    monkeypatch.setenv("PATH", str(tmp_path))  # an installed js has its parts there
-    result = ptyd(action="start", command="true", context=ToolContext(cwd=tmp_path))
-    assert result.startswith("ERROR:")
-    assert "js-term" in result and "just install" in result
+    monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin:/bin")  # an installed js has its parts on it
+    context = ToolContext(cwd=tmp_path)
+    try:
+        assert "ran here" in _ok(ptyd("start", command="echo ran here; sleep 5", until={"foreground": "sleep"}, context=context))
+        for refused in (ptyd("screenshot", context=context), ptyd("do", actions=[{"click": {"row": 1, "col": 1}}], context=context)):
+            assert refused.startswith("ERROR:")
+            assert "js-term" in refused and "just install" in refused
+    finally:
+        close_terminal_sessions(context)
 
 
 def test_a_screenshots_output_is_not_credited_to_later_input(tmp_path):
@@ -255,6 +265,7 @@ def test_a_screenshots_output_is_not_credited_to_later_input(tmp_path):
         close_terminal_sessions(context)
 
 
+@pytest.mark.usefixtures("either_engine")
 def test_terminal_view_answers_at_once_and_waits_when_asked(tmp_path):
     context = ToolContext(cwd=tmp_path)
     try:
@@ -271,6 +282,7 @@ def test_terminal_view_answers_at_once_and_waits_when_asked(tmp_path):
         close_terminal_sessions(context)
 
 
+@pytest.mark.usefixtures("either_engine")
 def test_terminal_renders_a_multibyte_code_point_split_across_reads(tmp_path):
     context = ToolContext(cwd=tmp_path)
     try:
@@ -288,6 +300,7 @@ def test_terminal_renders_a_multibyte_code_point_split_across_reads(tmp_path):
         close_terminal_sessions(context)
 
 
+@pytest.mark.usefixtures("either_engine")
 def test_terminal_scrollback_keeps_what_scrolled_off(tmp_path):
     context = ToolContext(cwd=tmp_path, terminal_rows=10)
     try:
@@ -302,6 +315,7 @@ def test_terminal_scrollback_keeps_what_scrolled_off(tmp_path):
         close_terminal_sessions(context)
 
 
+@pytest.mark.usefixtures("either_engine")
 def test_terminal_resize_reaches_the_program(tmp_path):
     context = ToolContext(cwd=tmp_path)
     try:

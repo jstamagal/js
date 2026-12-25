@@ -13,6 +13,8 @@ import pytest
 from js.toolkit import terminal
 from js.toolkit.core import ToolContext
 
+pytestmark = pytest.mark.usefixtures("either_engine")
+
 
 def _command(script):
     return f"{shlex.quote(sys.executable)} -c {shlex.quote(script)}"

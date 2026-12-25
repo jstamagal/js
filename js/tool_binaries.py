@@ -24,6 +24,7 @@ import re
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -71,6 +72,15 @@ def built(name: str) -> str:
     if found is None:
         raise not_built(name)
     return found
+
+
+def command(name: str, module: str) -> list[str]:
+    """How to start ``name``: where it is not built, the Python ``module``
+    that takes its arguments and gives its answers."""
+    try:
+        return [built(name)]
+    except NotBuilt:
+        return [sys.executable, "-P", "-m", module]
 
 
 def resolve_binary(executable: str) -> str | None:

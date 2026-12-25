@@ -20,8 +20,10 @@
 #      git from conda-forge through pixi, cc as Zig's clang through `uv tool`.
 #   2. eget, then every tool listed in defaults/etc/tools/base (and full), each the
 #      latest release, into ~/js/tools/bin. defaults/etc/tools/README.md says how to
-#      add one. rustup + cargo (stable) into ~/.cargo.
-#   3. js: clone to ~/js (or use this checkout), build it, put `js` on PATH,
+#      add one.
+#   3. js: clone to ~/js (or use this checkout), download its Rust programs, or
+#      compile them where there is no download (rustup + cargo into ~/.cargo;
+#      without either js does their work in Python), put `js` on PATH,
 #      run each tool's install hook (MCP servers, skills), write js's Tab
 #      completion for bash, zsh and fish.
 #   4. One line at the top of ~/.bashrc, ~/.zshrc and ~/.profile sources
@@ -106,9 +108,9 @@ trap 'exit 130' INT TERM # dash runs no EXIT trap on a signal
 
 if [ "$update" = 1 ]; then say "Updating. This can take a few minutes."
 elif [ ! -f "$TOOLS/env.sh" ]; then say "Installing into $JS_DIR. The first time takes a few minutes."; fi
-# A compiler is there for js's Rust programs, which one source needs once.
-compile=1
-if [ "$update" = 0 ] && [ -x "$JS_DIR/scripts/rust-build.sh" ] && "$JS_DIR/scripts/rust-build.sh" --kept; then compile=0; fi
+# js builds small things with the C compiler: a first install brings one.
+want_cc=1
+if [ -f "$TOOLS/env.sh" ]; then want_cc=0; fi
 
 fetch() { # fetch URL FILE: curl, else wget (a box's curl can be broken)
     have curl || have wget || die "need curl or wget to download $1"
@@ -130,19 +132,7 @@ need=""
 have git || need="$need git"
 have bash || need="$need bash"
 have tar || need="$need tar"
-if [ "$compile" = 1 ]; then
-    have_cc || need="$need cc"
-    sys_works 'ar --version' || need="$need ar"
-    # Zig, which js-term's build fetches, ships as .tar.xz.
-    have xz || need="$need xz"
-    # js-term's build (Ghostty's VT core, through Zig) includes <linux/futex.h>.
-    [ -e /usr/include/linux/futex.h ] || need="$need kheaders"
-    # rustup's musl toolchain links libgcc_s, which Chimera does not ship.
-    if [ "$libc" = musl ] && ! ls /lib/libgcc_s.so /usr/lib/libgcc_s.so >/dev/null 2>&1; then need="$need libgcc"; fi
-    # Chimera: rustup's musl toolchain brings its own crt, which collides with
-    # Chimera's (duplicate _start_c); its own rust is built for its toolchain.
-    if grep -qi chimera /etc/os-release 2>/dev/null && ! have cargo; then need="$need cargo"; fi
-fi
+[ "$want_cc" = 0 ] || have_cc || need="$need cc"
 # Downloads need a working TLS: a minimal image can lack CA certificates, or
 # ship a curl missing its libraries (Slackware's container).
 tls_ok() {
@@ -228,7 +218,8 @@ pm_ok() { # whether the package manager may be used; asks for sudo once
     return 1
 }
 
-if [ -n "$need" ]; then
+get_needed() {
+    [ -n "$need" ] || return 0
     # shellcheck disable=SC2046
     if ! { pm_ok "$(pkgs)" && pm_run $(pkgs); }; then
         warn "These packages are not installed: $(pkgs). If the install fails, install them as root and run it again."
@@ -236,7 +227,8 @@ if [ -n "$need" ]; then
         # --fresh: a CA package set up before perl (Slackware) left the store empty.
         if have update-ca-certificates; then $pm_s update-ca-certificates --fresh >/dev/null 2>&1 || true; fi
     fi
-fi
+}
+get_needed
 tls_ok || die "https://github.com cannot be reached. Check the network, the CA certificates and curl, and run this again."
 
 # ── 2. eget, git, the checkout ──────────────────────────────────────────────
@@ -289,6 +281,25 @@ elif [ "$update" = 1 ] || [ ! -d "$JS_DIR/defaults/etc/tools" ]; then
     git -C "$JS_DIR" pull -q --ff-only || warn "git pull failed, so the js that is in $JS_DIR now gets installed. To see why: git -C $JS_DIR pull --ff-only"
 fi
 [ -d "$JS_DIR/defaults/etc/tools/base" ] || die "$JS_DIR is not a js checkout. Move it away and run this again."
+
+# js's Rust programs: kept or downloaded, else there has to be a compiler.
+compile=0
+"$JS_DIR/scripts/rust-build.sh" --kept || compile=1
+if [ "$compile" = 1 ]; then
+    need="" want_cc=1
+    have_cc || need="$need cc"
+    sys_works 'ar --version' || need="$need ar"
+    # Zig, which js-term's build fetches, ships as .tar.xz.
+    have xz || need="$need xz"
+    # js-term's build (Ghostty's VT core, through Zig) includes <linux/futex.h>.
+    [ -e /usr/include/linux/futex.h ] || need="$need kheaders"
+    # rustup's musl toolchain links libgcc_s, which Chimera does not ship.
+    if [ "$libc" = musl ] && ! ls /lib/libgcc_s.so /usr/lib/libgcc_s.so >/dev/null 2>&1; then need="$need libgcc"; fi
+    # Chimera: rustup's musl toolchain brings its own crt, which collides with
+    # Chimera's (duplicate _start_c); its own rust is built for its toolchain.
+    if [ "$chimera" = 1 ] && ! have cargo; then need="$need cargo"; fi
+    get_needed
+fi
 
 # ── 3. the tool list → eget ─────────────────────────────────────────────────
 [ "$full" = 1 ] && : > "$TOOLS/eget/full"
@@ -413,7 +424,7 @@ if have_cc; then
     for t in cc c++ ar ranlib; do
         if grep -qs "js install.sh: Zig's" "$BIN/$t"; then rm -f "$BIN/$t"; fi
     done
-elif [ "$compile" = 1 ]; then
+elif [ "$want_cc" = 1 ]; then
     UV_TOOL_BIN_DIR="$BIN" uv tool install --quiet ziglang >/dev/null
     for t in cc c++ ar ranlib; do
         cat > "$BIN/$t" <<EOF
@@ -437,9 +448,10 @@ if ! have c++ && have clang++; then ln -sfn "$(command -v clang++)" "$BIN/c++"; 
 
 if [ "$compile" = 1 ] && ! have cargo; then
     tmp="$(mktemp -d)"
-    fetch "https://static.rust-lang.org/rustup/dist/$rarch-unknown-linux-$libc/rustup-init" "$tmp/rustup-init"
-    chmod 755 "$tmp/rustup-init"
-    "$tmp/rustup-init" -y -q --no-modify-path --default-toolchain stable --profile minimal >/dev/null
+    { fetch "https://static.rust-lang.org/rustup/dist/$rarch-unknown-linux-$libc/rustup-init" "$tmp/rustup-init" &&
+        chmod 755 "$tmp/rustup-init" &&
+        "$tmp/rustup-init" -y -q --no-modify-path --default-toolchain stable --profile minimal >/dev/null; } ||
+        warn "Rust, which compiles js's own programs, could not be installed."
     rm -rf "$tmp"
 elif [ "$update" = 1 ] && have rustup; then
     rustup update >/dev/null 2>&1 || warn "Rust could not be updated. To see why: rustup update"
@@ -502,7 +514,7 @@ fi
 
 # ── report ──────────────────────────────────────────────────────────────────
 missing="" wanted="git eget $(cat "$state/names")"
-[ "$compile" = 0 ] || wanted="$wanted cc cargo"
+[ "$want_cc" = 0 ] || wanted="$wanted cc"
 [ "$do_js" = 0 ] || wanted="$wanted js"
 for t in $wanted; do have "$t" || missing="$missing $t"; done
 if [ "$do_js" = 1 ]; then

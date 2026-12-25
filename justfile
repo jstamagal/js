@@ -113,6 +113,8 @@ release:
         "$release/.venv/bin/python" "$release/scripts/prune-releases.py" "$root"
     }
     if [ -f "$release/.complete" ] && [ -x "$launcher" ] && grep -qF "$root/current" "$launcher"; then
+        # One that went without the Rust parts may get them now.
+        [ -f "$release/js/rust-build" ] || "$release/scripts/rust-build.sh" "$repo"
         switch
         exit 0
     fi
@@ -250,7 +252,7 @@ uninstall:
 # scripts/ghostty-zig.sh finds it or fetches it once, and these recipes put it
 # first on PATH for cargo alone.
 
-# put the Rust parts of js into tools/bin, compiled when no kept ones are of the same source.
+# put the Rust parts of js into tools/bin, downloaded or compiled when no kept ones are of the same source.
 [no-exit-message]
 rust-build:
     @scripts/rust-build.sh

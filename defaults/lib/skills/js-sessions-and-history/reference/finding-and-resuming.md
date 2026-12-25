@@ -4,7 +4,8 @@ Code: `js/command_line.py` (flags), `js/config.py` (`locate_session_file`),
 `js/session_store.py` (names, `find`, `latest.json`), `js/session_catalog.py`
 (start records, titles, branches, liveness), `js/session_index.py`
 (SQLite index), `rust/sessions/` (the `js-sessions` binary: the picker, its
-search grammar and kinds, the lists of `js session`; its README is the contract),
+search grammar and kinds, the lists of `js session`; its README is the contract), `js/session_plain.py` (the same in Python, where
+the binary is not there),
 `js/session_cli.py` (`js session`), `js/session_picker.py` (runs the picker), `js/repl_session_commands.py` (slash
 commands), `js/run_assembly.py` (what a resume restores; `resume_command`, the
 Continue line of `-p` and the REPL's Resume line), `js/prompt_history.py`.
