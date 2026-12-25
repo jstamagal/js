@@ -222,9 +222,11 @@ an entry in `MODEL_ROLES`: `"default": "opus"`.
 model, so `gpt-6.2-sol` goes before `gpt-6-sol` and neither
 `-fast` nor a dated twin is taken while the plain one is there. `SHORT_NAMES` in
 `js/model_roles.py` says what each name covers. The provider your chat runs on
-comes first, then your other logins, and a maker's own API, which bills by the
-token, last; an entry of `MODEL_ROLES` goes there only by the rule under
-[Model Roles](#model-roles). js reads the saved lists that `js --list-models`
+comes first, then your other logins. A maker's own API (api.anthropic.com,
+api.openai.com) bills by the token, so js goes there only for a name that says so
+(`anthropic/…`), for one you typed for this run (`-m`, `/model`, `/set`), when your
+chat runs there already, or when it is the only login you have, also while your
+other logins cannot be reached. js reads the saved lists that `js --list-models`
 prints, and asks for one it has never read, for 5 seconds at most;
 `js auth login NAME --all-models` fetches a list again when a new model is out.
 A provider that lists a model called exactly `opus` gets that one.
@@ -290,10 +292,9 @@ the model's name without its version and date: `gpt-6.1-terra` is `gpt-terra`,
 `claude-haiku-4-5-20251001` is `claude-haiku` 4.5. It stands for the newest one
 among the models `js --list-models` prints, read from the cached lists: nothing is
 fetched for it. The login your chat runs on comes first, then your other logins.
-A maker's own API (api.anthropic.com, api.openai.com) bills by the token: a
-family or a short name in a role goes there only when your chat runs on it, or
-when the chat is on nothing yet and no other login has the model. Of one version the fewest `/` in the name goes first,
-`free` routes last, then by name.
+A role never goes to a maker's own paid API by itself, by the rule under **Which
+model it takes** above, not even when you typed the role's name. Of one version
+the fewest `/` in the name goes first, `free` routes last, then by name.
 
 **The next entry is used** when the one before has no login here or is on no
 login's list, and when its request fails for good: at once for an error a retry

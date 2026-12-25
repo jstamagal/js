@@ -173,7 +173,7 @@ every Continue line.
     agents/             agent prompt dirs        (link: agents -> etc/agents)
     commands/           NAME.md = /NAME
     auth/               logins.toml, .env (mode 600)
-    themes/  keybindings  custom/
+    themes/  web/  keybindings  custom/
     <rel path>          replaces defaults/<rel path> (fset, help/…, scaffold/…, schedule/…)
   lib/skills/           skills                   (link: skills -> lib/skills)
   var/

@@ -78,7 +78,7 @@ The model-output-limit nudge text is the snippet `output-limit-resume` ("Output 
 | `Provider 'x' is not logged in. Run `js --login x`.` | known prefix, no saved login, no pin (env key alone routes only `openrouter`) | `js --login x`; or `JS_PROVIDER=x` and a bare id |
 | `model: none is set; run js --login` | fresh home: js ships no model | `js --login`, Roles, Enter on DEFAULT |
 | `Model 'box/m' has no provider and no login.` | `MODEL` names a login that is not here | `js auth login box ...`, or name another model |
-| `NAME: no login lists a model of that name` | a short name (`opus`) none of the cached lists has a model for | `js --list-models names`; `js auth login`; or pin the name in `MODEL_ROLES` |
+| `NAME: no login lists a model of that name` | a short name (`opus`) none of the lists js read has a model for; a paid API it did not ask is named with the `anthropic/…` that goes there | `js --list-models names`; `js auth login`; or pin the name in `MODEL_ROLES` |
 | `NAME: you have no login yet.` | a short name with no saved login; a key in the environment is none | `js auth login` |
 | `Invalid provider name: '...'` | first slash segment has characters outside `[A-Za-z0-9_.-]` | quote or fix the model id |
 | `provider 'omp' has no base URL configured; refusing to fall back to the 'openai' SDK default endpoint and credentials.` | borrowed-SDK provider (`omp`, `cliproxyapi`, `openai-completions`, custom login) without a base URL | set its `*_BASE_URL`, `BASE_URL`, or the login URL |

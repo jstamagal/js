@@ -496,6 +496,7 @@ project.
       logins.toml
       .env
     themes/
+    web/                 # themes of `js web`
     keybindings          # key bindings (KEYBINDS_FILE), read at REPL start
     custom/              # the add-in layer the shipped agents include
     help/ fset ...       # a file here replaces the stock one of the same relative path

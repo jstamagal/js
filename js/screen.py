@@ -25,6 +25,7 @@ from prompt_toolkit.enums import DEFAULT_BUFFER, EditingMode
 from prompt_toolkit.filters import (
     Condition,
     FilterOrBool,
+    has_completions,
     has_focus,
     is_searching,
     to_filter,
@@ -33,8 +34,7 @@ from prompt_toolkit.filters import (
     vi_navigation_mode,
 )
 from prompt_toolkit.formatted_text import ANSI, to_formatted_text
-from prompt_toolkit.input.vt100_parser import Vt100Parser
-from prompt_toolkit.key_binding import KeyBindings, KeyBindingsBase, KeyPress, merge_key_bindings
+from prompt_toolkit.key_binding import KeyBindings, KeyBindingsBase, merge_key_bindings
 from prompt_toolkit.key_binding.key_processor import KeyProcessor
 from prompt_toolkit.key_binding.vi_state import InputMode
 from prompt_toolkit.layout import (
@@ -1148,7 +1148,9 @@ def build_app(
                 search_toolbar,
             ], style=_watched(status_bar.screen_style)),
             floats=[Float(xcursor=True, ycursor=True, transparent=True,
-                          content=MultiColumnCompletionsMenu())],
+                          content=MultiColumnCompletionsMenu(
+                              # prompt_toolkit divides by the width its arrows leave, 0 in 3 columns.
+                              extra_filter=has_completions & Condition(lambda: _screen_size().columns > 3)))],
         ),
         focused_element=input_buffer,
     )
@@ -1405,15 +1407,6 @@ def _agents_pane(agents, input_buffer: Buffer, handlers: dict[str, Handler], pan
 
     handlers["agents"] = Handler(_toggle)
     return ConditionalContainer(frames.Stack([frames.Text(_title, "bold"), pane], style=style), filter=Condition(lambda: agents.shown))
-
-
-def type_keys(app: Application, text: str) -> None:
-    """``text``, as a terminal sends keys, read by ``app`` as if typed."""
-    keys: list[KeyPress] = []
-    parser = Vt100Parser(keys.append)
-    parser.feed_and_flush(text)
-    app.key_processor.feed_multiple(keys)
-    app.key_processor.process_keys()
 
 
 def give_back(app: Application, text: str) -> None:
