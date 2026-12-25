@@ -22,6 +22,7 @@ from . import (
     media_preview,
     messages as msgs,
     model_roles,
+    routing,
     settings,
 )
 
@@ -114,12 +115,15 @@ def read_args(argv, p=None):
     fills in: ``base`` (relative outputs are made in it), ``writable`` (the
     path to write an output at, raising when it may not be written: the
     generate tool's jail check), ``say`` (where a job's id is reported while
-    it runs), ``job``, ``cost_ticks``, ``made`` (the endpoint made or is making
-    what was asked, so asking again would pay twice) and ``network``
+    it runs), ``job``, ``cost_ticks``, ``source`` (who names its models, as
+    `routing.Ask.source`), ``made`` (the endpoint made or is making what was
+    asked, so asking again would pay twice) and ``network``
     (`generate_http.Network`, whose `abort` stops the run). ``p`` is
-    `parser()`'s pair, for a caller that sets its parser's on_error."""
+    `parser()`'s pair, for the generate tool, which sets its parser's on_error."""
+    source = "generate tool" if p else routing.MODEL_FLAG
     p, allowed = p or parser()
     a = p.parse_args(argv)
+    a.source = source
     a.base, a.say, a.job, a.cost_ticks, a.made = Path(), _stderr, None, None, False
     a.writable = lambda path: path
     a.network = generate_http.Network()
@@ -189,7 +193,7 @@ def read_args(argv, p=None):
 def media_route(a, values):
     key = a.kind.upper() + "_MODEL"
     return generate_route.resolve(url=a.url, explicit_model=a.model, default_model=values.get(key),
-                                  values=values, missing=f"set JS_{key} or pass -m MODEL", media=True)
+                                  values=values, missing=f"set JS_{key} or pass -m MODEL", media=True, source=a.source)
 
 
 def _asked(client, endpoint, req, a, values):
@@ -210,7 +214,7 @@ def _asked(client, endpoint, req, a, values):
                     or isinstance(exc, (generate_http.Charged, OSError))):
                 raise
             # The chat side of js, which a run that goes well never loads.
-            from . import provider_errors, retry, routing
+            from . import provider_errors, retry
 
             route = a.route or routing.ModelRoute("hf.space/" + a.space, None, None, None)
             provider_errors.judge(exc, provider_id=route.provider_id, base_url=route.base_url, model_id=route.model)

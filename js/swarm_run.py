@@ -262,7 +262,7 @@ def _configure(spec: AgentSpec, swarm_chat: Path | None = None) -> run_assembly.
             raise ValueError(error)
         cfg = replace(cfg, layer_flag={**(cfg.layer_flag or {}), "EFFORT": effort})
     try:
-        settled = run_assembly.settle(cfg, model=spec.model, agent_reasoning=spec.effort is None, tools=spec.tools)
+        settled = run_assembly.settle(cfg, model=spec.model, source="swarm", agent_reasoning=spec.effort is None, tools=spec.tools)
     except run_assembly.RunNotSettled as exc:
         raise exc.cause from None
     system = settled.system

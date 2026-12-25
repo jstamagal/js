@@ -198,7 +198,7 @@ def _audit(chat: Any, session_file: Path, messages: list[dict], context: Any, ke
     try:
         cfg = replace(chat.cfg, session_file=held)
         if model:
-            cfg = run_assembly.route(cfg, model)
+            cfg = run_assembly.route(cfg, model, "OBSERVER_MODEL")
             if cfg.layer_asked:
                 cfg = login_defaults.with_own_effort(cfg)
                 kept = {key: value for key, value in kept.items() if key != "reasoning_effort_override"}
