@@ -34,6 +34,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **The prompt history keeps no key**: a command with a key, a login's header or a password in a URL is left out, whatever the command. Long model names, folders and digests stay.
 - **`js auth list --json` shows a key and a header's value by their ends**, as the plain list does. `js --list-logins --json` is as it was.
 - `/exec` shows a command's output without its escape sequences, `/jail drop` reads `PATH:rw` as `/jail add` does, `-u` takes a key of 32 hex digits, and `SUBAGENT_DEPTH_MAX` refuses 0, which meant 2. `logins.toml` may be a link.
+- **`grok_search` works through any login that lists `GROK_SEARCH_MODEL`** (stock `grok-4.7-build-fast`), not only one named `cpa`; when none does, js says so once as it starts. Empty turns it off. Its errors name what broke: the proxy, the Grok login or the model.
+- **`docs_search` is now `context7`**: change it in your agent.yaml files. It finds a library by its whole id too, like `vercel/next.js`.
+- With no model set, js says so as it starts, and how to pick one.
+- The login screen keeps a finished model list that came while another tab was open.
 - **What you type in a subagent's window stays with that subagent.** When the main agent killed it, your unsent lines landed in what you were typing to the main agent; they come back in the subagent's window. A line typed while the main agent's own message to it waited started a second run that failed without a word. `/model` and `/set EFFORT` typed there reach its next request, also after the window was closed and opened again, and a typed line that fails says why. A subagent's lines no longer land in the middle of the main agent's sentence under `js -p --debug`.
 - **A swarm agent hears its own subagents**: their questions and their results, and those still running when it ends are stopped.
 - **A restarted subagent that has ended is not listed as interrupted again** at every resume.

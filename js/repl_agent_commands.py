@@ -4,6 +4,7 @@ carries, and the main chat's change of agent (`go_on_as`)."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import copy
 import fnmatch
 import json
@@ -40,7 +41,7 @@ from . import (
     turn_settings,
 )
 from .config import Config
-from .repl_state import Outcome, ReplState
+from .repl_state import ReplState
 from .toolkit import discovery, policy as tool_policy
 from .toolkit.registry import (
     ToolRegistry,
@@ -64,7 +65,10 @@ def _print_tool_chain(state: ReplState, cfg: Config) -> None:
         print(row)
 
 
-def _next_surface(state: ReplState, cfg: Config) -> tuple[TurnToolSurface, SurfaceJournal, ToolRegistry]:
+type Built = tuple[TurnToolSurface, SurfaceJournal, ToolRegistry]
+
+
+def _next_surface(state: ReplState, cfg: Config) -> Built:
     """The surface the next turn builds (runtime.run_turn_async): the agent's
     tools on the live model, with the session's loads and `/tools` change
     restored; an MCP tool counts once the host knows it. Also the journal
@@ -75,13 +79,14 @@ def _next_surface(state: ReplState, cfg: Config) -> tuple[TurnToolSurface, Surfa
     # last turn left on the shared context.
     context = copy.copy(runtime.T.STOCK_CONTEXT)
     turn_settings.install(context, turn_cfg)
+    context.config = turn_cfg
     full = run_assembly.registry_for(turn_cfg)
     base = state.tool_registry if state.tool_registry is not None else full.select(state.tool_selectors, warn=False)
     base = base.with_public_aliases(tool_calls.resolve_alias_profile(
         getattr(turn_cfg, "settings", {}) or {}, turn_cfg.model, turn_cfg.provider_id, base))
-    pool = full.runnable(context, turn_cfg.model)[0]
     surface = base.runnable(context, turn_cfg.model)[0].lazy_surface(
-        context.cwd, mcp_host=state.mcp_host, disabled_skills=turn_cfg.skills_disabled, pool=lambda: pool)
+        context.cwd, mcp_host=state.mcp_host, disabled_skills=turn_cfg.skills_disabled,
+        pool=lambda name: full.runnable_tool(name, context, turn_cfg.model))
     journal = SurfaceJournal(turn_cfg.session_file, agent_id=turn_cfg.agent_id, registry=surface)
     surface.restore_known(journal.saved)
     return surface, journal, full
@@ -225,7 +230,7 @@ def _entry_names(rule: tool_policy.Rule, known: list[str], surface: TurnToolSurf
             return named
     named = []
     for name in known:
-        tool = surface.tool_for(name) or full.by_name.get(name)
+        tool = full.by_name.get(name) or surface.tool_for(name)
         public = surface.public_name(name)
         if rule.matches(tool, also=(public,)) if tool is not None else rule.matches_name(name, public):
             named.append(name)
@@ -352,7 +357,7 @@ def _queue_tools_note(state: ReplState, before: list[str], names: list[str]) -> 
         state.pending_notes.append(tools_note(names, removed=removed, added=added))
 
 
-def _tools_session(arg: str, state: ReplState, cfg: Config, *, reset: bool = False) -> str | None:
+def _tools_session(arg: str, state: ReplState, built: Built, *, reset: bool = False) -> str | None:
     """`/tools session ENTRIES`: the tool policy's entries, applied in order
     over the chat's tools now; `reset` drops the whole change."""
     rules: tuple[tool_policy.Rule, ...] = ()
@@ -366,7 +371,7 @@ def _tools_session(arg: str, state: ReplState, cfg: Config, *, reset: bool = Fal
             return msgs.of_error(exc)
     if _turn_running():
         return msgs.TURN_RUNNING.said(command="/tools")
-    surface, journal, full = _next_surface(state, cfg)
+    surface, journal, full = built
     before = (_names(surface), _loadable(surface))
     operator_before = surface.snapshot().get("operator")
     unloaded = []
@@ -378,12 +383,12 @@ def _tools_session(arg: str, state: ReplState, cfg: Config, *, reset: bool = Fal
     return None
 
 
-def _tools_show(arg: str, state: ReplState, cfg: Config) -> str | None:
+def _tools_show(arg: str, built: Built) -> str | None:
     """What the model is sent for each tool ``arg`` names, as it would be
     sent on this surface."""
     if not arg.split():
         return msgs.TOOLS_NEEDS_NAME.said(verb="show")
-    surface, _journal, full = _next_surface(state, cfg)
+    surface, _journal, full = built
     known = _known(surface, full)
     present = surface.tools
     for pattern in arg.split():
@@ -426,22 +431,12 @@ def _description_edited(name: str, target: Path, before: str, state: ReplState, 
     msgs.say(msgs.TOOLS_DESCRIPTION_EDITED, name=name, path=target)
 
 
-async def _edit_description(argv: list[str], name: str, target: Path, before: str, state: ReplState,
-                            cfg: Config) -> str | None:
-    try:
-        await screen.InputEditor.run([*argv, str(target)])
-    except OSError as exc:
-        return msgs.FAILED.said(error=exc)
-    _description_edited(name, target, before, state, cfg)
-    return None
-
-
-def _tools_edit(arg: str, state: ReplState, cfg: Config) -> Outcome:
+async def _tools_edit(arg: str, state: ReplState, cfg: Config, built: Built) -> str | None:
     """Edit a tool's description in the home's copy, seeded from the one js
     reads now; the live surface reads it from the next model call."""
     if not arg.split():
         return msgs.TOOLS_NEEDS_NAME.said(verb="edit")
-    surface, _journal, full = _next_surface(state, cfg)
+    surface, _journal, full = built
     matched = _matches(arg.strip(), _known(surface, full), surface)
     if not matched:
         return msgs.TOOLS_UNKNOWN.said(name=arg.strip())
@@ -466,38 +461,47 @@ def _tools_edit(arg: str, state: ReplState, cfg: Config) -> Outcome:
         before = target.read_text(encoding="utf-8")
     except (OSError, UnicodeError) as exc:
         return msgs.FAILED.said(error=exc)
-    return _edit_description(argv, name, target, before, state, cfg)
+    try:
+        await screen.InputEditor.run([*argv, str(target)])
+    except OSError as exc:
+        return msgs.FAILED.said(error=exc)
+    _description_edited(name, target, before, state, cfg)
+    return None
 
 
-def _cmd_tools(arg: str, state: ReplState, cfg: Config) -> Outcome:
+def _looked_up(named: str, state: ReplState, cfg: Config) -> Built:
+    """`_next_surface` for a thread beside the screen: grok_search, which waits
+    for the logins' model lists, is looked at here when the chat was given it
+    or the entries ``named`` mean it."""
+    surface, journal, full = _next_surface(state, cfg)
+    with contextlib.suppress(tool_policy.ToolPolicyError):
+        rules = tool_policy.expand(tool_policy.parse_text(named, ""), tool_policy.load_tools_config(), "")
+        if any(rule.matches(full.by_name["grok_search"]) for rule in rules):
+            surface.tool_for("grok_search")
+    _names(surface)
+    return surface, journal, full
+
+
+async def _cmd_tools(arg: str, state: ReplState, cfg: Config) -> str | None:
     """`/tools [VERB [NAME...]]`. The eager MCP servers the REPL connects as
     it starts are waited for: their tools count."""
     ready, host = state.mcp_eager_ready, state.mcp_host
-    if ready is None or host is None or ready.is_set():
-        return _tools(arg, state, cfg)
-
-    async def once_connected() -> str | None:
+    if ready is not None and host is not None and not ready.is_set():
         await asyncio.to_thread(ready.wait, 2 * host.request_timeout)
-        outcome = _tools(arg, state, cfg)
-        return await outcome if asyncio.iscoroutine(outcome) else outcome
-
-    return once_connected()
-
-
-def _tools(arg: str, state: ReplState, cfg: Config) -> Outcome:
     verb, _, rest = arg.strip().partition(" ")
+    built = await asyncio.to_thread(_looked_up, rest, state, cfg)
     if not verb:
         msgs.say(msgs.TOOLS_VERBS)
-        _print_tools_now(_next_surface(state, cfg)[0])
+        _print_tools_now(built[0])
         return None
     if verb == "session":
-        return _tools_session(rest, state, cfg)
+        return _tools_session(rest, state, built)
     if verb == "reset" and not rest.strip():
-        return _tools_session("", state, cfg, reset=True)
+        return _tools_session("", state, built, reset=True)
     if verb == "show":
-        return _tools_show(rest, state, cfg)
+        return _tools_show(rest, built)
     if verb == "edit":
-        return _tools_edit(rest, state, cfg)
+        return await _tools_edit(rest, state, cfg, built)
     if verb == "rules" and not rest.strip():
         _print_tool_chain(state, cfg)
         return None

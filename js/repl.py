@@ -1165,7 +1165,7 @@ class Repl:
         self._print_startup()
         background = [status_bar.tick(windows.windows.refresh, lambda: _bar_turning(sup, windows)),
                       agents_view.tick(agents), self._board_looks(panel),
-                      self._settings_changes(), self._keepalive.run()]
+                      self._settings_changes(), self._keepalive.run(), self._grok_lookup()]
         if state.mcp_host is not None:
             state.mcp_eager_ready = threading.Event()
             background.append(repl_agent_commands.connect_eager_mcp(state, cfg))
@@ -1303,6 +1303,13 @@ class Repl:
                 repl_settings_commands.apply_reload(reload, self.state, self.turns.cfg)
                 if self.state.route(self.turns.cfg).unread:
                     await self.state.read_lists(self.turns.cfg)
+
+    async def _grok_lookup(self) -> None:
+        cfg = self.state.config_for_turn(self.cfg)
+        lookup = self.state.tool_registry.grok_lookup(cfg, cfg.model)
+        # With no model at all the first screen has its line already.
+        if lookup is not None and cfg.model and await asyncio.to_thread(lookup.heard.wait) and not lookup.places():
+            msgs.say(msgs.GROK_OFF, model=lookup.models[0])
 
     async def _board_looks(self, panel: board_panel.BoardPanel) -> None:
         # The panel shows a message that came, and the main agent wakes to one.
@@ -1649,12 +1656,14 @@ def start_repl(args: argparse.Namespace, sources: InvocationSources, agent: str 
     state.pending_notes += opened.reminders
     files = config_files(Path(getattr(cfg, "project_dir", None) or Path.cwd()), sources)
     rc_errors = repl_commands.run_rc_commands(state, cfg, files)
+    pick = state.route(cfg).pick
+    no_model = [pick.refusal()] if pick is not None and not pick.entry else []
     repl_settings_commands.mark_saved(state, cfg)
     state.settings_watch = settings_watch.SettingsWatch(files)
     # The settled config still names the session that a -n run reads.
     history = _repl_history(settled.config, lambda: state.config_now(cfg).agent_id)
     session = Repl(cfg, state, history,
-                   _startup_banner(cfg, state, [*notices, *state.to_show], [*rc_errors, *key_errors]),
+                   _startup_banner(cfg, state, [*notices, *state.to_show], [*rc_errors, *key_errors, *no_model]),
                    save_session=not args.no_save)
     state.mcp_host = _session_mcp_host(cfg, session.telemetry)
     # How long a busy worker thread may keep the loop from the interpreter. A

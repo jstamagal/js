@@ -233,21 +233,19 @@ def test_kernel_is_left_out_without_ipython(monkeypatch, tmp_path):
 
 
 def test_search_tools_without_their_api_key_are_left_out(monkeypatch, tmp_path):
-    for setting in web_search.API_KEY_SETTINGS.values():
-        monkeypatch.delenv(setting, raising=False)
+    monkeypatch.delenv("SERPER_API_KEY", raising=False)
     registry = build_default_registry(suites=(("search", web_search.tools()),), prompts_root=[])
     context = ToolContext(cwd=tmp_path)
     runnable, left_out = registry.runnable(context)
     assert set(left_out) == {"serper_search", "grok_search"}
-    assert runnable.resolve("docs_search") is not None
+    assert runnable.resolve("context7") is not None
     assert runnable.resolve("serper_search") is None
     assert "SERPER_API_KEY" in runnable.unavailable_error("serper_search")
 
 
 def test_search_tool_keeps_its_place_when_the_turns_config_holds_its_key(monkeypatch, tmp_path):
     # The key reaches the turn only through its Config, as SERPER_API_KEY in jsrc or the env does.
-    for setting in web_search.API_KEY_SETTINGS.values():
-        monkeypatch.delenv(setting, raising=False)
+    monkeypatch.delenv("SERPER_API_KEY", raising=False)
     registry = build_default_registry(suites=(("search", web_search.tools()),), prompts_root=[])
     seen: list[dict] = []
     telemetry, told = watched_telemetry()
