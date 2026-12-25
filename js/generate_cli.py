@@ -7,6 +7,7 @@ import json
 import math
 import shutil
 import sys
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -242,8 +243,12 @@ def run(a, values=None):
     if a.enhance:
         generate_writer.enhance(a, target, values)
         req = endpoint.prepare(a)
-    with contextlib.closing(a.network), a.network.client(timeout=httpx2.Timeout(600, connect=15)) as client:
-        results = endpoint.execute(client, req, a)
+    began = time.perf_counter()
+    try:
+        with contextlib.closing(a.network), a.network.client(timeout=httpx2.Timeout(600, connect=15)) as client:
+            results = endpoint.execute(client, req, a)
+    finally:
+        a.seconds = time.perf_counter() - began
     if a.submit_only:
         return Generated(job=a.job, cost_ticks=a.cost_ticks)
     data = generate_files.save(outputs, results, a)

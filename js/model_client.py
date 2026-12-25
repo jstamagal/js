@@ -11,6 +11,7 @@ import asyncio
 import contextlib
 import contextvars
 import importlib
+import sys
 import time
 import uuid
 import weakref
@@ -349,12 +350,15 @@ class _Pieces:
         self._last = self._waited = self._waited_to_last = 0.0
         self._chars = self._first_chars = 0
         self._thought_at = 0.0
-        self._thought = False
+        self._thought = self._answered = False
+        # The Anthropic SDK's stream, which keeps what the reply's start said.
+        self.reply: Any = None
 
     def read(self, waited: float) -> None:
         """Bytes came, for which js waited ``waited`` seconds."""
         self.read_at = time.perf_counter()
         self._waited += waited
+        self._answered = True
 
     def came(self, event: Any) -> None:
         output = isinstance(event, _OUTPUT_EVENTS)
@@ -387,6 +391,38 @@ class _Pieces:
                 or self._waited_to_last < seconds / 2):
             return None
         return tokens * (self._chars - self._first_chars) / self._chars, seconds
+
+    def charged(self, error: BaseException | None) -> bool:
+        """Whether the provider charges the reply ``error`` ended: it had
+        begun, if only with a thought it shows nothing of, and what came was
+        no refusal."""
+        return self.first is not None or self._answered and (
+            not isinstance(error, Exception)
+            or isinstance(error, (ai.ProviderConnectionError, ai.ProviderIncompleteResponseError)))
+
+    def prompt(self) -> ai.types.usage.Usage | None:
+        """The prompt's tokens, which Anthropic says as the reply starts."""
+        try:
+            said = self.reply.current_message_snapshot.usage
+        except (AttributeError, AssertionError):  # it did not start, or is another provider's
+            return None
+        read = said.cache_read_input_tokens or 0
+        return ai.types.usage.Usage(input_tokens=said.input_tokens + read, cache_read_tokens=read,
+                                    cache_write_tokens=said.cache_creation_input_tokens,
+                                    raw=said.model_dump(exclude_none=True))
+
+
+def _keep_reply(messages: Any, pieces: _Pieces) -> None:
+    """Put the stream the Anthropic SDK's ``messages`` opens in ``pieces``: `ai`
+    passes on what its start said only at the reply's end."""
+    opened = messages.stream
+
+    @asynccontextmanager
+    async def stream(**request: Any) -> AsyncIterator[Any]:
+        async with opened(**request) as pieces.reply:
+            yield pieces.reply
+
+    messages.stream = stream
 
 
 async def _stream_async(
@@ -422,6 +458,8 @@ async def _stream_async(
     thoughts: dict[str, list[str]] = {}
     claude = isinstance(model.provider, AnthropicCompatibleProvider)
     collected = chat_completions.reasoning_blocks_sink.get()
+    if claude:
+        _keep_reply(model.provider.sdk_client.messages, pieces)
 
     def sent() -> None:
         if first_byte:
@@ -696,9 +734,8 @@ async def stream_model_async(
             raise
         finally:
             chat_completions.reasoning_blocks_sink.reset(blocks_token)
-            if result is None and pieces.first is not None:
-                # Cancelled or cut off: the provider charges it, and never said for how much.
-                usage_mod.record(None, model=model_id, provider_id=provider_id,
+            if result is None and pieces.charged(sys.exception()):
+                usage_mod.record(pieces.prompt(), model=model_id, provider_id=provider_id, cut=True,
                                  seconds=time.perf_counter() - pieces.start)
 
 

@@ -446,6 +446,8 @@ class TurnUpdates:
     def _count(self, usage: dict) -> None:
         turn = {name: max(0, int(usage.get(name) or 0) - int(self.used_before.get(name) or 0)) for name in (
             "input_tokens", "output_tokens", "reasoning_tokens", "cache_read_tokens", "cache_write_tokens")}
+        if not (turn["input_tokens"] and turn["output_tokens"]):
+            return  # nobody said, and ACP has no word for that but leaving it out
         self.usage = acp.Usage(
             total_tokens=turn["input_tokens"] + turn["output_tokens"], input_tokens=turn["input_tokens"],
             output_tokens=turn["output_tokens"], thought_tokens=turn["reasoning_tokens"],

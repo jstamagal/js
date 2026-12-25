@@ -11,8 +11,9 @@ call on an unpriced model adds tokens only and counts as unpriced.
 
 `input_tokens` is every prompt token of the call, cache reads and writes
 included, whichever provider it went to (`context_budget.usage_from_provider`).
-A call whose tokens nobody reported, a cancelled one among them, counts as
-unpriced.
+Tokens nobody reported are None, and so is a tally of only those. A reply
+that was stopped or broke off has none, or on Anthropic's wire the prompt's
+and their price; either way it counts as unpriced.
 
 Each charge appends a `usage` record to the session file: the call, the
 session's totals after it and, when the caller timed it, the call's
@@ -51,12 +52,17 @@ class CallUsage:
 
     model: str
     provider: str | None
-    input_tokens: int = 0
-    output_tokens: int = 0
-    cache_read_tokens: int = 0
-    cache_write_tokens: int = 0
-    reasoning_tokens: int = 0
+    input_tokens: int | None = 0
+    output_tokens: int | None = 0
+    cache_read_tokens: int | None = 0
+    cache_write_tokens: int | None = 0
+    reasoning_tokens: int | None = 0
     cost: float | None = None
+
+    @property
+    def unpriced(self) -> bool:
+        """It has no price, or only that of its prompt."""
+        return self.cost is None or bool(self.cost and self.input_tokens and self.output_tokens is None)
 
     def as_dict(self) -> dict[str, Any]:
         return dict(vars(self))
@@ -65,30 +71,30 @@ class CallUsage:
 @dataclass
 class Tally:
     calls: int = 0
-    input_tokens: int = 0
-    output_tokens: int = 0
-    cache_read_tokens: int = 0
-    cache_write_tokens: int = 0
-    reasoning_tokens: int = 0
+    input_tokens: int | None = 0
+    output_tokens: int | None = 0
+    cache_read_tokens: int | None = 0
+    cache_write_tokens: int | None = 0
+    reasoning_tokens: int | None = 0
     cost: float = 0.0
     unpriced_calls: int = 0
 
     def add(self, call: CallUsage) -> None:
-        self.calls += 1
         for name in _TOKEN_FIELDS:
-            setattr(self, name, getattr(self, name) + getattr(call, name))
-        if call.cost is None:
-            self.unpriced_calls += 1
-        else:
-            self.cost += call.cost
+            said, before = getattr(call, name), getattr(self, name) if self.calls else None
+            setattr(self, name, before if said is None else (before or 0) + said)
+        self.calls += 1
+        self.unpriced_calls += call.unpriced
+        self.cost += call.cost or 0.0
 
     @property
     def priced(self) -> bool:
-        """Whether at least one call was priced."""
-        return self.calls > self.unpriced_calls
+        """Whether anything of it has a price."""
+        return bool(self.cost) or self.calls > self.unpriced_calls
 
     def as_dict(self) -> dict[str, Any]:
-        return {f.name: getattr(self, f.name) for f in fields(Tally)}
+        return {f.name: getattr(self, f.name) for f in fields(Tally)} | (
+            {} if self.priced or not self.calls else {"cost": None})
 
     @classmethod
     def from_dict(cls, raw: Any) -> Tally:
@@ -99,6 +105,8 @@ class Tally:
             value = raw.get(f.name)
             if isinstance(value, (int, float)) and not isinstance(value, bool):
                 setattr(tally, f.name, float(value) if f.name == "cost" else int(value))
+            elif f.name in _TOKEN_FIELDS and f.name in raw:
+                setattr(tally, f.name, None)
         return tally
 
 
@@ -118,7 +126,7 @@ class UsageTotals(Tally):
     @classmethod
     def from_dict(cls, raw: Any) -> UsageTotals:
         base = Tally.from_dict(raw)
-        totals = cls(**base.as_dict())
+        totals = cls(**vars(base))
         by_model = raw.get("by_model") if isinstance(raw, dict) else None
         if isinstance(by_model, dict):
             totals.by_model = {str(name): Tally.from_dict(t) for name, t in by_model.items()}
@@ -148,7 +156,7 @@ def call_cost(tokens: dict[str, int], tiers: Iterable[Any] | None,
     kept, times_input = long_writes
     kept = min(kept, write)
     dollars = (fresh * tier.input + read * read_rate + (write - kept) * write_rate + kept * times_input * tier.input
-               + tokens["output_tokens"] * tier.output)
+               + (tokens["output_tokens"] or 0) * tier.output)
     return dollars / 1_000_000
 
 
@@ -181,16 +189,22 @@ def cache_savings(call: CallUsage, at: float) -> float:
     return saved * _factor(call.model, call.provider, at) if saved > 0 else 0.0
 
 
-def call_usage(usage: Any, *, model: str, provider_id: str | None, at: float | None = None) -> CallUsage:
+def call_usage(usage: Any, *, model: str, provider_id: str | None, at: float | None = None,
+               cut: bool = False) -> CallUsage:
     """The `CallUsage` of an SDK usage object (None when the provider sent
     none), priced from the catalog, with the time-of-day factor of the route
-    at epoch ``at`` (now by default), the time the call is recorded at."""
+    at epoch ``at`` (now by default), the time the call is recorded at.
+    ``cut``: the reply has no end, and ``usage`` is that of the prompt."""
     counted = context_budget.usage_from_provider(usage)
     tokens = {name: getattr(counted, name) for name in _TOKEN_FIELDS}
     known = counted.prompt_tokens or model_metadata.own_hardware(provider_id)
     cost = call_cost(tokens, _tiers(model, provider_id), counted.long_writes) if known else None
     if cost:
         cost *= _factor(model, provider_id, time.time() if at is None else at)
+    if not counted.total_tokens:
+        tokens = dict.fromkeys(tokens)
+    elif cut:
+        tokens["output_tokens"] = tokens["reasoning_tokens"] = None
     return CallUsage(model=model, provider=provider_id, cost=cost, **tokens)
 
 
@@ -324,11 +338,11 @@ def stop(token: contextvars.Token) -> None:
 
 def record(usage: Any, *, model: str, provider_id: str | None,
            session_file: Path | None = None, seconds: float | None = None,
-           cost: float | None = None) -> CallUsage | None:
+           cost: float | None = None, cut: bool = False) -> CallUsage | None:
     """Charge one model call to the running meter's sessions, or to
     `session_file` when no meter runs; ``seconds`` is how long the call took,
     which its records carry (the exit summary's API time), and ``cost`` the
-    dollars the provider itself said it cost. `call_observer`
+    dollars the provider itself said it cost; ``cut`` as in `call_usage`. `call_observer`
     sees the call last, charged or not. Returns the call, or None when there
     was nowhere to charge it."""
     meter = _METER.get()
@@ -337,7 +351,7 @@ def record(usage: Any, *, model: str, provider_id: str | None,
     # One time for the call: its price's time-of-day factor is the one in
     # force at the time its records carry.
     ts = time.time()
-    call = call_usage(usage, model=model, provider_id=provider_id, at=ts)
+    call = call_usage(usage, model=model, provider_id=provider_id, at=ts, cut=cut)
     if cost is not None:
         call = replace(call, cost=cost)
     # One charge per session even when it is named twice (relative and

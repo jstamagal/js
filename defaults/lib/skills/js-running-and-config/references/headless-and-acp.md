@@ -111,13 +111,14 @@ piped they get `Prompt is empty.` and exit 2.
             "tok_per_s": null, "finish_reason": "stop"}],
  "answer": "FAKE ANSWER", "session": "demo", "effort": "medium",
  "usage": {"calls": 1, "input_tokens": 5, "output_tokens": 2, "cache_read_tokens": 0,
-           "cache_write_tokens": 0, "reasoning_tokens": 0, "cost": 0.0, "unpriced_calls": 1,
+           "cache_write_tokens": 0, "reasoning_tokens": 0, "cost": null, "unpriced_calls": 1,
            "by_model": {"fake": {"calls": 1, "…": "same keys"}}},
  "ok": true, "exit_code": 0}
 ```
 
 - `ok` and `exit_code` are always present. `session` is null under `-n`.
-  `usage` is the whole session's totals.
+  `usage` is the whole session's totals; `null` in it is what no call's
+  provider said (tokens) or no call has (`cost`).
 - `stop_reason` appears **only when set**: `max_tokens`, `refusal`.
 - **The error message is not in the object**; it is on stderr only. A run
   that fails before its result gives the short form

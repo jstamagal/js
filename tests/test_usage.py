@@ -7,6 +7,7 @@ import asyncio
 import json
 import threading
 from dataclasses import replace
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import ai
@@ -172,37 +173,55 @@ def test_a_call_with_no_reported_usage_counts_as_an_unpriced_call(tmp_path, monk
     cfg = _priced_cfg(tmp_path)
     _run(cfg, monkeypatch, [_reply(text="hi", use=None)])
 
-    live = usage.totals(cfg.session_file)
-    assert (live.calls, live.unpriced_calls, live.input_tokens) == (1, 1, 0)
+    usage.forget(cfg.session_file)
+    live = usage.totals(cfg.session_file).as_dict()
+    # Unknown, not 0, once read back from the file too.
+    assert (live["calls"], live["unpriced_calls"], live["input_tokens"], live["cost"]) == (1, 1, None, None)
 
 
-def test_a_reply_cut_off_after_its_first_token_counts_as_an_unpriced_call(tmp_path, monkeypatch):
-    class Broken:
-        async def __aenter__(self):
-            return self
+_BEGUN = json.dumps({"id": "x", "choices": [{"index": 0, "delta": {"role": "assistant", "content": ""}}]})
+_CLAUDE_BEGUN = json.dumps({"type": "message_start", "message": {
+    "id": "m", "type": "message", "role": "assistant", "model": "m", "content": [], "stop_reason": None,
+    "usage": {"input_tokens": 1000, "cache_read_input_tokens": 3000, "cache_creation_input_tokens": 2000, "output_tokens": 1}}})
 
-        async def __aexit__(self, *exc):
-            return False
 
-        async def __aiter__(self):
-            for event in self.events:
-                yield event
-            raise ConnectionError("gone")
+@pytest.mark.parametrize("provider, model, status, sent, charged", [
+    # The model thinks and the wire shows nothing of it.
+    ("openai", "gpt-5", 200, f"data: {_BEGUN}\n\n", (None, None, None)),
+    ("anthropic", "claude-sonnet-5", 200, f"event: message_start\ndata: {_CLAUDE_BEGUN}\n\n",
+     (6000, None, (1000 * 2.0 + 3000 * 0.2 + 2000 * 2.5) / 1_000_000)),
+    ("openai", "gpt-5", 400, '{"error": {"message": "no"}}', None),
+    ("openai", "gpt-5", 200, 'data: {"error": {"message": "overloaded"}}\n\n', None),
+])
+def test_a_reply_that_broke_off_is_charged_what_the_provider_said_by_then(tmp_path, provider, model, status, sent, charged):
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.send_response(status)
+            self.send_header("Content-Type", "text/event-stream" if status == 200 else "application/json")
+            self.send_header("Content-Length", str(len(sent) + (status == 200)))
+            self.end_headers()
+            self.wfile.write(sent.encode())
 
-    cfg = _priced_cfg(tmp_path)
-    monkeypatch.setattr(model_client.ai, "stream", lambda *a, **k: Broken())
-    for Broken.events, calls in (([], 0), ([ai.types.events.TextDelta(chunk="par", block_id="t")], 1)):
-        token = usage.start(usage.Meter((cfg.session_file,)))
+        def log_message(self, *_args):
+            pass
+
+    chat = tmp_path / "session.jsonl"
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        token = usage.start(usage.Meter((chat,)))
         try:
-            with pytest.raises(ConnectionError):
+            with pytest.raises(ai.ProviderAPIError):
                 model_client.stream_model(
-                    model_id="gpt-5", provider_id="openai", provider_base_url="http://localhost:1/v1",
+                    model_id=model, provider_id=provider, provider_base_url=f"http://127.0.0.1:{server.server_port}",
                     provider_api_key="x", messages=[ai.user_message("hi")], tools=None, max_output_tokens=100,
                     reasoning_effort=None, on_text=lambda _chunk: None)
         finally:
             usage.stop(token)
-        live = usage.totals(cfg.session_file)
-        assert (live.calls, live.unpriced_calls) == (calls, calls)
+            server.shutdown()
+    live = usage.totals(chat).as_dict()
+    assert live["unpriced_calls"] == live["calls"] == (charged is not None)
+    if charged:
+        assert (live["input_tokens"], live["output_tokens"], live["cost"]) == (*charged[:2], pytest.approx(charged[2]))
 
 
 def test_a_task_worker_call_is_charged_to_its_parent_session_too(tmp_path, monkeypatch):

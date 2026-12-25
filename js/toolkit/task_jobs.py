@@ -114,18 +114,18 @@ class Usage(NamedTuple):
 
     @property
     def priced(self) -> bool:
-        return self.calls > self.unpriced_calls
+        return bool(self.cost) or self.calls > self.unpriced_calls
 
     def plus(self, other: Usage) -> Usage:
         return Usage(self[0] + other[0], self[1] + other[1], self[2] + other[2], self[3] + other[3], self[4] + other[4])
 
     def minus(self, other: Usage) -> Usage:
         return Usage(max(0, self[0] - other[0]), max(0, self[1] - other[1]), max(0, self[2] - other[2]),
-                     max(0, self[3] - other[3]), max(0, self[4] - other[4]))
+                     round(max(0, self[3] - other[3]), 9), max(0, self[4] - other[4]))
 
 
 def _usage_of(tally: Any) -> Usage:
-    return Usage(int(tally.calls), int(tally.input_tokens), int(tally.output_tokens),
+    return Usage(int(tally.calls), int(tally.input_tokens or 0), int(tally.output_tokens or 0),
                  float(tally.cost), int(tally.unpriced_calls))
 
 

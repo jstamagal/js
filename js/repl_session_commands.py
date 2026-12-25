@@ -119,6 +119,11 @@ def _cost_text(tally: usage_mod.Tally) -> str:
     return dollars
 
 
+def _tokens(*counts: int | None) -> str:
+    known = [count for count in counts if count is not None]
+    return f"{sum(known):,}" if known else "—"
+
+
 def _print_cost(session_file: Path) -> None:
     """The whole chat's calls, tokens and cost, in total and by model."""
     live = usage_mod.totals(session_file)
@@ -126,12 +131,12 @@ def _print_cost(session_file: Path) -> None:
         msgs.say(msgs.COST_NONE)
         return
     msgs.say(msgs.COST_TOTAL, calls=msgs.plural(live.calls, "call"), cost=_cost_text(live))
-    msgs.say(msgs.COST_TOKENS, input=f"{live.input_tokens:,}", cache_read=f"{live.cache_read_tokens:,}",
-             cache_write=f"{live.cache_write_tokens:,}", output=f"{live.output_tokens:,}",
-             reasoning=f"{live.reasoning_tokens:,}")
+    msgs.say(msgs.COST_TOKENS, input=_tokens(live.input_tokens), cache_read=_tokens(live.cache_read_tokens),
+             cache_write=_tokens(live.cache_write_tokens), output=_tokens(live.output_tokens),
+             reasoning=_tokens(live.reasoning_tokens))
     for model, tally in live.by_model.items():
         msgs.say(msgs.COST_MODEL, model=model, calls=msgs.plural(tally.calls, "call"),
-                 tokens=f"{tally.input_tokens + tally.output_tokens:,}", cost=_cost_text(tally))
+                 tokens=_tokens(tally.input_tokens, tally.output_tokens), cost=_cost_text(tally))
 
 
 def _holds_chat(window) -> bool:

@@ -20,6 +20,7 @@ from . import (
     retry,
     routing,
     turn_settings,
+    usage,
 )
 from .cli_options import RunOptions, invocation
 from .generate_request import keyframes
@@ -161,6 +162,7 @@ def _enhance(a, target, values, name, spec, route):
         reasoning_effort=spec.reasoning_effort or route.pick and route.pick.effort or values.get("EFFORT"), on_text=lambda _: None,
         retry_budget=retry.Budget.from_settings(values), stream_limits=retry.StreamLimits.from_settings(values),
         settings=values)
+    usage.record(result.usage, model=route.model, provider_id=route.provider_id, seconds=result.elapsed_s)
     if result.finish_reason != "stop" or not result.text.strip():
         raise ValueError(f"prompt writer returned no complete prompt ({result.finish_reason})")
     if a.op == "tts":

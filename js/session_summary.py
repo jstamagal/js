@@ -106,7 +106,7 @@ class Summary:
 
     @property
     def total(self) -> usage_mod.Tally:
-        return usage_mod.Tally(**{f.name: sum(getattr(row.tally, f.name) for row in self.rows)
+        return usage_mod.Tally(**{f.name: sum(getattr(row.tally, f.name) or 0 for row in self.rows)
                                   for f in fields(usage_mod.Tally)})
 
     @property
@@ -176,7 +176,7 @@ def _call(raw: Any) -> usage_mod.CallUsage | None:
     if not isinstance(raw, dict) or not isinstance(raw.get("model"), str):
         return None
     provider = raw.get("provider")
-    tokens = {name: int(_number(raw.get(name)) or 0) for name in usage_mod._TOKEN_FIELDS}
+    tokens = {name: None if raw.get(name) is None else int(_number(raw[name]) or 0) for name in usage_mod._TOKEN_FIELDS}
     return usage_mod.CallUsage(raw["model"], provider if isinstance(provider, str) else None,
                                cost=_number(raw.get("cost")), **tokens)
 

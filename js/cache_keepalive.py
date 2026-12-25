@@ -258,8 +258,7 @@ class CacheKeepalive:
         finally:
             if meter_token is not None:
                 usage_mod.stop(meter_token)
-        prompt = call.input_tokens
-        read = call.cache_read_tokens
+        prompt, read = call.input_tokens or 0, call.cache_read_tokens or 0
         self._event("cache_keepalive", model=request.model, prompt_tokens=prompt, cached_tokens=read,
                     output_tokens=call.output_tokens, cost=call.cost)
         if self._context.cached_request is not cached:

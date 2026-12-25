@@ -20,7 +20,9 @@ def cache_percent(cached: int, prompt: int) -> int | None:
     return 100 * cached // prompt if prompt else None
 
 
-def format_tokens(n: int) -> str:
+def format_tokens(n: int | None) -> str:
+    if n is None:
+        return "—"
     # 999_500 and up would round to "1000k".
     if n >= 999_500:
         return f"{n / 1_000_000:.1f}M"
@@ -39,5 +41,5 @@ def status_text(live: UsageTotals) -> str | None:
         return None
     if live.priced:
         return format_dollars(live.cost) + ("+" if live.unpriced_calls else "")
-    tokens = live.input_tokens + live.output_tokens
+    tokens = (live.input_tokens or 0) + (live.output_tokens or 0)
     return f"{format_tokens(tokens)} tok" if tokens else None

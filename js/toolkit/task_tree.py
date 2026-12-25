@@ -49,7 +49,7 @@ def tokens(usage: Usage) -> str:
     """Its tokens and dollars; "" when no call said either."""
     if not (usage.input_tokens or usage.output_tokens or usage.cost):
         return ""
-    text = f"{format_tokens(usage.input_tokens)} in {format_tokens(usage.output_tokens)} out"
+    text = f"{format_tokens(usage.input_tokens or None)} in {format_tokens(usage.output_tokens or None)} out"
     if usage.priced:
         text += " " + format_dollars(usage.cost) + ("+" if usage.unpriced_calls else "")
     return text

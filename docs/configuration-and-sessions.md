@@ -980,12 +980,16 @@ other mark; they remain in JSONL as audit notes.
 
 Every model call a session makes is charged to it (`js/usage.py`): the turn's
 own calls, the compaction summaries made for it, what the `generate` tool
-made, and the calls of the `task` workers it started, which are charged to
+made and its prompt writer's call, and the calls of the `task` workers it started, which are charged to
 their own session and to every session above them. A call adds its input, output, cache-read, cache-write and
 reasoning tokens. `input_tokens` counts every prompt token, cache reads and
 writes included, for every provider, also one that reports them beside the
-rest. A reply that was cancelled or cut off after its first token is a call
-whose tokens nobody reported: it adds to `unpriced_calls`.
+rest. Tokens nobody reported are `null`, in the record and in totals that have
+none but those, and so is `cost` when no call has a price. A reply that was
+cancelled or broke off once it had begun is a call too and adds to
+`unpriced_calls`: Anthropic says the prompt's tokens as a reply begins, so
+the call has those and their price, and `output_tokens` is `null`; the
+others say nothing before the end.
 
 A call's cost comes from the models.dev catalog js caches. Price lookups
 check for updates and can start a background refresh when the catalog is
