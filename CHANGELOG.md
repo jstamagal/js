@@ -10,6 +10,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **A closed terminal or a kill loses no message and no answer.** When the terminal closed, or js got SIGTERM, `/quit` or `^D` before the model had begun its answer, your message, or a finished subagent's result, was taken out of the chat; it stays now. What the model had said so far is saved before the `on turn_end` commands run: with one that took over 10 seconds, a killed `js -p` lost it.
 
+- **The numbers js shows are the ones the provider counted.** Tokens per second are the output over the time it came in, no longer over reading the prompt and waiting too, and are left out for a reply too short or too sudden to tell. A reply you stop, or one that breaks off, is a call in the chat's cost (`$0.0110+`: the `+` says more was spent than has a price); so are the pictures, sounds and videos the `generate` tool makes. Cache writes kept for an hour or longer cost what they cost, xAI's and OpenAI's tokens are counted whole, and what nobody counted shows as `—`, not 0.
+
+- **To change in your scripts:** in `--json`, `--stats-json` and `--stats-csv` a number nobody said is `null` (empty in CSV): `cost` without a price, `tok_per_s` of a short reply, tokens a provider did not report.
+
+- **`/rewind` takes the chat back to before your last message**, `/rewind 3` to before the third-last, also past a compaction. The message returns to the input line with its pastes and pictures, to edit and send again. `/rewind tool` drops only the last tool call. The session file keeps everything, files stay as they are, and what stays in the chat is sent as it was, so the provider's cache still holds. It works in a subagent's window, in an editor, and after a failed turn as `/on error rewind 1`.
+
 - **js reads what the server says when a model request fails**, and tries again, goes on to the role's next model, or stops. An empty credit balance on a 400 or a used-up daily limit takes the next model at once; an overloaded server is tried again. One line says it, once: the model, the server's own words and what js does. `js generate` and `js commit` do the same with a role's models. The phrase lists are from Hermes Agent by Nous Research (MIT).
 
 - **A Claude, Codex or Antigravity login that is rate limited is not asked again until your next message**: no retry, no other model on that login, no title, subagent or later run of `--loop`. js sent it up to three more requests, which can cost the account.

@@ -433,9 +433,16 @@ LOAD_UNREADABLE = Message("load: {path} not read: {error}")
 LOAD_NEEDS_ONE_PATH = Message("load needs exactly one path.")
 SCRIPT_LINE_FAILED = Message("{path}:{lineno}: {error}")
 LOADED = Message("Loaded {path}")
+REWOUND = Message('rewind: {messages} back, before "{text}"')
+REWOUND_TOOL = Message("rewind: last tool call dropped: {names}")
+REWIND_TOO_FAR = Message("rewind: you wrote {messages} in this chat")
+REWIND_NO_TOOL = Message("rewind: no tool call in the last turn")
+REWIND_NO_CHAT = Message("rewind: this window has no chat")
 WIPE_DONE = Message("Left chat {left} as it is; continuing in a new chat, {fresh}.")
 WIPE_NOTHING = Message("This session is not saved; its history is cleared.")
 ACP_COMPACT = Message("Summarize this chat's older messages to free context.", banner=False)
+ACP_REWIND = Message("Move this chat back to before your last message, or your Nth-last; tool drops only the last tool "
+                     "call. Files stay as they are.", banner=False)
 ACP_STATS = Message("Show this chat's tokens and cost, by model.", banner=False)
 ACP_NAME = Message("Give this chat a title, or show the one it has.", banner=False)
 ACP_REPL_COMMAND = Message("{command} works in the js REPL, not in this app. Here: {offered}, your command files and $SKILL.")
@@ -913,6 +920,11 @@ CMD_COMPACT = Message("Summarize the focused chat's older messages, keeping the 
                       "words give the summary a focus. /compact up to here compacts even when it saves "
                       "little. The session log keeps every message. /compact auto on|off turns "
                       "auto-compaction on or off.")
+CMD_REWIND = Message("Move the chat back to before your last message, or your Nth-last, also past a compaction; "
+                     "the message returns to the input line. tool drops only the last turn's last tool call, or its "
+                     "calls made at once, and what came after. Files stay as they are and the session log keeps "
+                     "every message. Refused while a turn runs; from an on handler it waits for the turn to end, "
+                     "and nothing goes in the input line.")
 CMD_QUIT = Message("Quit. A note after it reaches the model when this session is resumed.")
 CMD_CD = Message(
     "Print the working directory, or change it; the model is told with your next message. Under -C, only "
@@ -1476,7 +1488,7 @@ BENCH_START = Message("bench {name}: {prompt}")
 BENCH_DIRECTORY = Message("bench {name}: working in {directory}")
 BENCH_FRESH_DIR_VALUES = Message("BENCH_FRESH_DIR is one of {values}, not {value!r}")
 BENCH_FAILED = Message("{name}: {error}")
-BENCH_ROW = Message("{name}: {tokens} tok  {tps:.1f} tok/s  ttft {ttft}  wall {wall:.2f}s")
+BENCH_ROW = Message("{name}: {tokens} tok  {tps} tok/s  ttft {ttft}  wall {wall:.2f}s")
 STATS_WRITTEN = Message("Stats: {path}")
 
 # --- Commit agent ------------------------------------------------------------
@@ -1608,7 +1620,7 @@ SUBAGENT_NO_WINDOW = Message("  no window: WINDOW_MAX ({max}) windows are open",
 SUBAGENT_OUTCOME_OK = Message("ok", banner=False)
 SUBAGENT_OUTCOME_ERROR = Message("error", banner=False)
 SUBAGENT_OUTCOME_CANCELLED = Message("cancelled", banner=False)
-SUBAGENT_TOKENS = Message("  {prompt_tokens:,} tok in  {output_tokens:,} tok out", banner=False)
+SUBAGENT_TOKENS = Message("  {prompt_tokens} tok in  {output_tokens} tok out", banner=False)
 COMPACTION_FAILED = Message("Compaction failed: {error}")
 
 # --- The network channel -----------------------------------------------------

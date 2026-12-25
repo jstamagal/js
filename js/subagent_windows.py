@@ -47,6 +47,7 @@ from typing import Any
 
 from . import (
     agents_view,
+    board,
     compaction,
     console,
     fset,
@@ -63,7 +64,7 @@ from . import (
     status_bar,
 )
 from .config import Config, apply_route, route_of
-from .conversation import Conversation, compact_and_say
+from .conversation import Conversation, compact_and_say, rewind, say_rewound
 from .routing import Ask, ModelRoute
 from .session_catalog import record_model_switch
 from .toolkit import subagents, task_jobs
@@ -300,6 +301,26 @@ class SubagentWindow(_Launched):
                 self.task = None
                 self._resume_or_settle()
 
+    def rewind(self, back: int | None) -> msgs.Said | str | None:
+        """Move the conversation here back; why not, or None."""
+        if self.busy():
+            return msgs.TURN_RUNNING.said(command="/rewind")
+        chat = self._chat
+        if chat is None:
+            return msgs.REWIND_NO_CHAT.said()
+        try:
+            with subagents.worker_session(chat.cfg.session_file):
+                chat.catch_up()
+                removed, line = rewind(chat.cfg, chat.messages, chat.context, back)
+        except (OSError, ValueError) as exc:
+            return msgs.of_error(exc)
+        finally:
+            if (worker := chat.context.task_worker) is not None:
+                worker.messages = chat.messages
+        say_rewound(back, removed, line)
+        self._owner.rewound(line, self)
+        return None
+
     def compact(self, model: str | None, focus: str, forced: bool) -> msgs.Said | None:
         """Start compacting the conversation here; why not, or None. It holds
         the window from this call on, so a line typed next waits for it."""
@@ -369,7 +390,7 @@ class SubagentWindow(_Launched):
         try:
             with self.writing():
                 # The operator picked this window's agent: any agent runs here.
-                result = await subagents.task_async(tasks=[text], agent_id=self.agent,
+                result = await subagents.task_async(tasks=[text], agent_id=self.agent, sender=board.OWNER,
                                                     context=self._owner.parent_context(), any_agent=True,
                                                     **({"model_route": self.picked_route} if self.picked_route else {}))
                 if not adopted:
@@ -445,6 +466,9 @@ class SubagentWindows:
         self.run_benchmark = run_benchmark
         # Takes the typed lines that will not run, for the input line.
         self.give_back: Callable[[str], None] = lambda typed: None
+        # Shows the end of a window's chat that was moved back, and gives the
+        # input line the message it was moved back to.
+        self.rewound: Callable[[str, SubagentWindow], None] = lambda line, window: None
         # Stops the commands typed in a pane's window.
         self.stop_commands: Callable[[screen.Pane], None] = lambda pane: None
 
