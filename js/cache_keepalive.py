@@ -77,7 +77,8 @@ class CachedRequest:
     it was sent; ``meter`` the usage meter it was charged under. ``history``
     holds the history records ``messages`` were built from, and ``render``
     builds the SDK messages of records added after them, so a compaction
-    summary can extend this request (`compaction_summary.replay_messages`)."""
+    summary can extend this request (`compaction_summary.replay_messages`).
+    ``sent`` is the list they came from, with what is written of it."""
 
     request: ModelRequest
     stream_limits: retry.StreamLimits | None
@@ -87,6 +88,7 @@ class CachedRequest:
     meter: usage_mod.Meter | None
     history: tuple
     render: Callable[[list[dict]], list]
+    sent: list | None = None
 
 
 def remember(context: Any, request: ModelRequest, *, messages: list, tools: list | None,
@@ -96,7 +98,7 @@ def remember(context: Any, request: ModelRequest, *, messages: list, tools: list
     context.cached_request = CachedRequest(
         request=request, stream_limits=stream_limits, messages=tuple(messages),
         tools=tuple(tools) if tools else None, sent_at=time.time(), meter=usage_mod.current_meter(),
-        history=tuple(history), render=render,
+        history=tuple(history), render=render, sent=messages,
     )
 
 

@@ -97,11 +97,14 @@ class TurnConvo:
     def ai(self) -> history_record.SentMessages:
         if self._ai is None:
             before, self._before = self._before, None
+            if before is not None and not self._leads(before):
+                before = None
             with loading.growing():
                 self._ai = history_record.SentMessages(
-                    [*before.messages, *self.render(self.messages[len(before.history):])]
-                    if before is not None and self._leads(before) else
-                    self._render(self.system, self.messages, vision=self.vision))
+                    self._render(self.system, self.messages, vision=self.vision) if before is None else
+                    [*before.messages, *self.render(self.messages[len(before.history):])])
+            if before is not None:
+                self._ai.take_written(before.sent, len(before.messages))
         return self._ai
 
     def _leads(self, before: cache_keepalive.CachedRequest) -> bool:
