@@ -108,7 +108,6 @@ _CACHED_FILES = 64
 # rows is as quick as comparing. So many of its last messages are compared.
 _LONG = 1 << 20
 _COMPARED = 64
-_TASK_EVENT = memory.EVENT_MARK + '{"kind":"task_'
 _ROW = re.compile(rb"\n#(\d+) ")
 _LAST = re.compile(rb"   last: \S+(?: \d\d:\d\d)?   ")
 
@@ -466,7 +465,7 @@ class _Transcript:
             if kind == "mark":
                 if replayed and isinstance(record.get("marker"), str):
                     self._mark(record["marker"])
-                    if record["marker"].startswith(_TASK_EVENT):
+                    if record["marker"].startswith(memory.EVENT_MARK + '{"kind":"task_'):
                         self.tasks.append(record)
             elif replayed or isinstance(record.get("message"), dict):
                 self._message(record["message"], ts, record, replayed)
