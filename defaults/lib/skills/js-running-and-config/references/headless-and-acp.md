@@ -275,7 +275,6 @@ settled run; `js/prompt_run.py` runs it), but it binds process-wide state
 | `JS_JAIL` | DIR under `-C`, in js's own env (the shell tool's env filter drops it). |
 | `JS_NOENV=1` | env context skipped (`--no-env`, `--chat`, `--you-are`, `--system-prompt-file`). |
 | `JS_LOOP_CHILD` | set for `--loop` children (js removes it at start): the file a run ending on LOOP writes its jail's root to, or `fresh`. |
-| `JS_STOPPED` | the commands `/new` stopped, for the js it starts to name (js removes it at start). |
 | `JS_HOME`, `JS_WORK`, `JS_SHELL` | always set for prompts and tools. |
 | session record | `session_metadata.mode` (`-p`, `pipe`, `repl`, `commit`, `bench`, `subagent`, `swarm`); `--list-sessions --json` shows it as `mode`. |
 

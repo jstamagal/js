@@ -38,7 +38,7 @@ The only list. One line is one job, and the line goes when the job has landed.
 
 1. **Idle chats shrink with every model.** After an hour without a message js shortens a long chat, so that going on is cheap. Today it does this only for Claude.
 2. **A prompt for each model maker.** An agent can have one prompt for Claude and one for GPT, and js takes the one for the model that runs. Only the mechanism. It is built as part of the branch `handlebars`; if that is dropped, this part is taken out and kept.
-3. **Prices in `js models`:** what each model costs, and what is left of an opencode-go plan.
-4. **Tab for more commands:** it offers names after `/agent` and `/model`, but not yet after `/skill`, `/sessions`, `/window`, `/jobs` and `/tools`.
+3. **Prices in `js --list-models`:** what each model costs, and what is left of an opencode-go plan.
+4. **Tab for more commands:** it offers names after `/agent` and `/model`, but not yet after `/skill`, `/session`, `/window`, `/agents` and `/tools`.
 5. **The texts, later:** stock prompts written to each maker's own advice, and every comment in the code checked against what the code does.
 6. **Subagents on Antigravity,** through its own program `agy`. Last.
