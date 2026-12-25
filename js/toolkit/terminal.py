@@ -1,12 +1,5 @@
-"""The `ptyd` tool: programs in terminals that keep running between calls.
-
-Each session is a `js-term` process: ptyd's engine (rust/term), which runs
-the program on a PTY, emulates the screen with Ghostty's VT core, answers
-terminal queries, waits until the program settles and draws the PNG. js
-builds the command (wrapped by the jail under `-C`) and its environment,
-starts the engine, and speaks JSON lines to it (rust/term/README.md). The
-actions and their arguments have the names ptyd's own tools give them.
-"""
+"""One js-term process per session runs its program on a PTY; protocol in rust/term/README.md.
+The actions and their arguments have the names ptyd's own tools give them."""
 
 from __future__ import annotations
 

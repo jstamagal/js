@@ -754,9 +754,7 @@ class TurnToolSurface:
         return host.server_loads(self._reach) if host is not None else ()
 
     async def _connect_for_load(self, item_id: str) -> None:
-        """Connect the server an MCP tool's id names, when no discovery has
-        yet: a server is connected only by one, so a model that loads
-        `mcp:github__create_issue` first would find no such entry."""
+        """Connects the named server, for a load that comes before any discovery."""
         host = self.mcp_host
         if host is None or host.load(item_id, self._reach) is not None:
             return
