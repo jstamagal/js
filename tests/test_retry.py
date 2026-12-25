@@ -51,11 +51,8 @@ def _sent_again(exc: Exception) -> bool:
     return exc.is_retryable
 
 
-def test_an_answer_with_no_status_is_not_retried():
+def test_failures_with_no_answer_from_a_server():
     assert not _sent_again(ai.ProviderResponseError("tool arguments do not match their deltas"))
-
-
-def test_js_clocks_say_for_themselves():
     assert _sent_again(provider_errors.StreamIdleError(300))
     assert not _sent_again(provider_errors.FirstByteTimeoutError(60))
     assert _sent_again(provider_errors.ConnectTimeoutError(15))
