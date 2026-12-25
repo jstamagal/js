@@ -83,9 +83,11 @@ def _stored(path: Path) -> tuple:
 
 def _write_a_step(path: Path, dice: random.Random, step: int) -> None:
     live = M.load_replay_messages(path)
-    match dice.randrange(8):
+    match dice.randrange(10):
         case 0 if live:
-            M.append_mark(path, f"rollback_to:{dice.randrange(len(live))}")
+            M.append_mark(path, f"rollback_to:{dice.randrange(len(live))}{dice.choice(['', ':1'])}")
+        case 4 if live:
+            M.append_mark(path, M.compaction_mark(live, dice.randrange(len(live)), summary="so far")[0])
         case 1:
             append_title(path, f"title {step}")
         case 2:
@@ -96,9 +98,17 @@ def _write_a_step(path: Path, dice: random.Random, step: int) -> None:
             _say(path, f"word{step} \u00fc\u4e00", f"reply{step}\n second line")
 
 
+def _last(said: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    asked = [at for at, (role, _) in enumerate(said) if role == "user"]
+    return said[asked[-2:][0]:] if asked else []
+
+
 @pytest.mark.parametrize("seed", range(12))
-def test_an_entry_is_the_one_a_whole_parse_makes(tmp_path, seed):
+def test_an_entry_is_the_one_a_whole_parse_makes(tmp_path, monkeypatch, seed):
     settings.bind_live_settings({"SESSION_TEXT_AUTO_REFRESH": True})
+    if seed % 2:    # as a long chat, which goes on from its `.txt` and its entry
+        monkeypatch.setattr(session_text, "_LONG", 0)
+        monkeypatch.setattr(session_text, "_COMPARED", 4)
     dice = random.Random(seed)
     path = _session(tmp_path / "proj")
     for step in range(40):
@@ -108,6 +118,9 @@ def test_an_entry_is_the_one_a_whole_parse_makes(tmp_path, seed):
         if dice.random() < 0.4:
             session_index.catch_up()
             assert _stored(path) == (*session_index.entry(session_text.parse(path)), path.stat().st_size), step
+            whole = session_text.parse(path)
+            assert session_store.text_path(path).read_bytes() == whole.text(), step
+            assert _last(session_text.last_prose(path, 2)) == _last(whole.prose()), step
 
 
 def test_the_top_bar_does_not_wait_for_a_thread_that_reads_the_chat(tmp_path, monkeypatch):

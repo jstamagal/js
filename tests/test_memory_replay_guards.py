@@ -137,6 +137,16 @@ class MemoryReplayGuards(unittest.TestCase):
         self.assertEqual(messages[0], user('hi'))
         self.assertEqual(messages[-1], assistant('ok'))
 
+    def test_healing_a_healed_history_changes_nothing(self):
+        # A save compares what the file replays to with what it heals to: in
+        # another order the end of the chat would be written again each time.
+        calls = [{'id': cid, 'type': 'function', 'function': {'name': 'shell', 'arguments': '{}'}} for cid in ('a', 'b')]
+        healed = M.balance_orphaned_tool_calls([
+            user('hi'), {'role': 'assistant', 'content': '', 'tool_calls': calls},
+            {'role': 'tool', 'tool_call_id': 'b', 'content': 'of b'}])
+        self.assertEqual([m.get('tool_call_id') for m in healed], [None, None, 'a', 'b'])
+        self.assertEqual(M.balance_orphaned_tool_calls(healed), healed)
+
     def test_bad_ts_and_kind_types_are_skipped_or_defaulted(self):
         path = self.write([{'kind': ['message'], 'ts': 1, 'version': 1, 'message': user('x')},
                            {'kind': 'message', 'ts': float('nan'), 'version': 1, 'message': user('nan')},

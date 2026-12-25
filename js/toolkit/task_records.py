@@ -28,7 +28,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from .. import memory, messages as msgs, paths, resume_view, session_store, snippets
+from .. import memory, messages as msgs, paths, resume_view, session_store, session_text, snippets
 from .task_jobs import task_label
 
 if TYPE_CHECKING:
@@ -64,11 +64,6 @@ class Interrupted:
     @property
     def job_id(self) -> str:
         return self.handle.partition(".")[0]
-
-
-def _of_tasks(line: bytes) -> bool:
-    """Whether ``line`` can hold a start, a task call, its result or a reminder."""
-    return b'"task' in line or b"Background task" in line or b'"session_metadata"' in line
 
 
 def started_in(messages: list[dict]) -> set[str]:
@@ -196,18 +191,14 @@ def interrupted(session_file: Path) -> list[Interrupted]:
     back and that were not run again since, oldest first; each with its own
     chat when it got one."""
     reader = _Reader()
-    try:
-        with open(session_file, "rb") as stream:
-            for _, _, record in session_store.records(stream, wanted=_of_tasks):
-                kind = None if record is None else record.get("kind")
-                if kind == session_store.START_KIND:
-                    reader.run += 1
-                elif kind == "message" and isinstance(record.get("message"), dict):
-                    reader.message(record["message"], float(record.get("ts") or 0))
-                elif kind == "mark" and str(record.get("marker")).startswith(memory.EVENT_MARK):
-                    reader.event(json.loads(record["marker"].removeprefix(memory.EVENT_MARK)), float(record["ts"]))
-    except OSError:
-        return []
+    for record in session_text.current(session_file).tasks:
+        kind = record.get("kind")
+        if kind == session_store.START_KIND:
+            reader.run += 1
+        elif kind == "message" and isinstance(record.get("message"), dict):
+            reader.message(record["message"], float(record.get("ts") or 0))
+        elif kind == "mark" and str(record.get("marker")).startswith(memory.EVENT_MARK):
+            reader.event(json.loads(record["marker"].removeprefix(memory.EVENT_MARK)), float(record["ts"]))
     found = sorted((w for _, workers in reader.jobs for w in workers.values()), key=lambda w: w.started)
     if not found:
         return []

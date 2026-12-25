@@ -228,7 +228,9 @@ def record_session_start(
     }
     record |= {key: value for key, value in optional.items() if value is not None}
     started = session_store.append_all(session_file, [record, *handover], sync=False)[0]
-    session_text.refresh(session_file, index=None)
+    # A chat that has its text gets it anew with the message that follows.
+    if not session_store.text_path(session_file).exists():
+        session_text.refresh(session_file, index=None)
     title = session_text.current(session_file).last_title
     session_store.kept[session_store.file_key(str(session_file))] = {
         _METADATA_KIND: started, **({_TITLE_KIND: title} if title else {})}
@@ -314,7 +316,7 @@ def last_typed(agent: str | None = None) -> Path | None:
         if changed < at:
             break
         chat = session_text.current(file)
-        if chat.typed_ts > at and chat.entries and agent in (None, chat.last_agent):
+        if chat.typed_ts > at and (chat.entries or chat.base) and agent in (None, chat.last_agent):
             best, at = file, chat.typed_ts
     return best
 
