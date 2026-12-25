@@ -66,7 +66,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **`/save` writes an `OUTPUT_TOKENS_MAX` you set to the agent's own `max_tokens`.** It took your number for the agent's and left it out.
 
-- **A role never goes to a maker's own paid API by itself**, also not over a short name like `sonnet` or when your other logins cannot be reached: only when the entry names that login (`anthropic/…`), the chat runs there already, or it is the only login you have. A name you type still may.
+- **js never goes to a maker's own paid API by itself**, also not for a short name like `sonnet` in a role, in `MODEL`, in an agent.yaml or from the task tool, or when your other logins cannot be reached: only for a name that says so (`anthropic/…`), when the chat runs there already, or when it is the only login you have. A name you type for this run (`-m`, `/model`) still may.
 
 - **A model name goes out as typed to a server you named** with `-u`, `BASE_URL` or `PROVIDER`: with `"BASE_URL": "http://box:8080/v1"`, `js -m qwen` asks for `qwen`.
 

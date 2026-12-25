@@ -58,8 +58,10 @@ A provider's own API key in the environment alone does **not** make `anthropic/.
 Write these, not an exact version from memory.
 
 - Each is the newest plain model of its line in the logins' cached lists: the provider in use first,
-  then the other logins, a maker's own API last. A role goes to a maker's own API (billed by the token)
-  only when its entry names that login (`anthropic/…`), the chat runs there, or it is the only login.
+  then the other logins, a maker's own API last. js goes to a maker's own API (billed by the token)
+  only for `anthropic/…` written out, a name typed for this run (`-m`, `/model`, `/set`), a chat that runs
+  there already, or when it is the only login. Settings, `JS_MODEL`, an agent.yaml, a role and the task tool
+  are not typed.
 - At a server that was named (`-u`, `BASE_URL`, `PROVIDER`) the word goes out as typed.
 - `"MODEL_ROLES": {"opus": "cpa/claude-opus-5-6"}` pins one.
 - With no such model js refuses and names the short name. It never runs on `default` instead.

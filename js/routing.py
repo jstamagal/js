@@ -62,9 +62,11 @@ CONFIG, ENV, FLAG = "config", "env", "flag"
 # How an agent.yaml's `model:` starts (`agent NAME`), and the route a Config
 # built in code was given.
 AGENT, GIVEN = "agent", "given"
-# The run's -m, a typed /set, a resumed session's last stamp, a row of the
-# /model picker.
-MODEL_FLAG, SET, RESUME, PICK = "--model flag", "set", "resume", "/model picker"
+# The run's -m, a typed /model NAME and /set, a resumed session's last stamp, a
+# row of the /model picker.
+MODEL_FLAG, MODEL_COMMAND, SET, RESUME, PICK = "--model flag", "/model command", "set", "resume", "/model picker"
+# Whose bare model name can mean one of a maker's own paid API (`model_roles.billed`).
+_BY_HAND = MODEL_FLAG, MODEL_COMMAND, SET
 # What the line of a run typed in the REPL names, over the asks of the chat it
 # is typed in. Not FLAG, which that chat's own can be: a key of the chat's and
 # a URL of the line's were not asked for together.
@@ -312,7 +314,7 @@ def _step(at: _Point, ask: Ask, lookup: _Lookup, sources: Mapping[str, str]) -> 
     if role is None:
         if ask.whole or model_roles.short_name(ask.model) is None or _server_named(at):
             return _named(at, ask, env, sources)
-        to, unread = _meant(at, ask, None, lookup, sources, typed=True)
+        to, unread = _meant(at, ask, None, lookup, sources, typed=ask.source in _BY_HAND)
         if not to.model:
             return changed(to, pick=model_roles.Pick(model_roles.short_name(ask.model), passed=unread, short=True))
         return to
@@ -399,7 +401,8 @@ def _meant(at: _Point, ask: Ask, login: str | None, lookup: _Lookup,
     elif bare or key not in ask.found:  # a login that is gone can come back
         ask.found[key] = found
     if not bare:
-        return at, found.unread
+        paid = set() if typed else model_roles.billed(at.provider_id or login) & _logins.load_logins().keys()
+        return at, (*found.unread, *((name, msgs.LOGIN_BILLED.format(name=name)) for name in sorted(paid)))
     return _on_found(at, ask, found, lookup.env, sources) or at, ()
 
 

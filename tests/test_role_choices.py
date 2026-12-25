@@ -80,12 +80,17 @@ def test_a_makers_own_api_is_asked_only_when_the_chat_runs_on_it():
     assert _models(HAIKU) == ["cpa/claude-haiku-5-5"]
     assert _models(HAIKU, MODEL="anthropic/claude-opus-5-6") == ["anthropic/claude-haiku-6"]
     assert _models("anthropic/claude-haiku-5-5") == ["anthropic/claude-haiku-5-5"]  # written by hand
-    # A short name in a role goes by the same rule, as main or fallback; one that is typed may go there.
+    # A short name in a role goes by the same rule, as main or fallback.
     logins.cache_models("anthropic", ["claude-sonnet-5-6"])
     assert _models("sonnet") == []
     assert _models("cpa/x", "sonnet") == ["cpa/x"]
     assert _models("sonnet", MODEL="anthropic/x") == ["anthropic/claude-sonnet-5-6"]
-    assert _route("sonnet").provider_id == "anthropic"
+    # So does one that settings, an agent.yaml or a model's own call names; one that is typed may go there.
+    for source, there in ((routing.MODEL_FLAG, True), (routing.MODEL_COMMAND, True), (routing.SET, True),
+                          (routing.CONFIG, False), (routing.ENV, False), ("agent look", False), ("task", False)):
+        route = routing.resolve([routing.Ask(source, model="sonnet")])
+        assert route.provider_id == ("anthropic" if there else None)
+        assert there or "`anthropic/…`" in route.pick.refusal().words()
     # Nor does the main chat's role, on nothing yet or once its first model has run elsewhere.
     for choices in (["sonnet"], ["claude-sonnet >= 5"], ["cpa/x", "sonnet"], ["anthropic/x", "sonnet"]):
         assert [at for at in _models(*choices, MODEL=None) if "sonnet" in at] == []

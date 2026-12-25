@@ -254,7 +254,7 @@ class SubagentWindow(_Launched):
         if (role := subagents.role_of(self.agent, parent)) is not None:
             return apply_route(parent, role, asks=role.asks)
         model, source = subagents.choose_model(parent, spec)
-        return parent if source == "parent" else run_assembly.route(parent, model)
+        return parent if source == "parent" else run_assembly.route(parent, model, source)
 
     def set_model_config(self, cfg: Config) -> None:
         """Apply a selected route to an idle window without changing its chat."""

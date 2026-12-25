@@ -341,9 +341,9 @@ _BILLED_HOSTS = {"anthropic": "api.anthropic.com", "openai": "api.openai.com"}
 
 
 def billed(login: str | None) -> set[str]:
-    """The logins that go straight to a maker's own API, where no role goes by
-    itself: but for ``login``, the one the chat runs on, and with none (None)
-    for a login that is the only one there is."""
+    """The logins that go straight to a maker's own API, where no name goes that
+    nobody typed for this run: but for ``login``, the one the chat runs on, and
+    with none (None) for a login that is the only one there is."""
     from urllib.parse import urlsplit
 
     from . import logins
