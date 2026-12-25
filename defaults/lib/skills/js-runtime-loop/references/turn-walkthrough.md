@@ -34,7 +34,7 @@ exact. Line numbers are left out on purpose because they drift.
 
 `run_assembly.settle(cfg, ...)` produces the `SettledRun` that `-p`, the REPL,
 `js --bench` and swarm start from. `SettledRun.turn_kwargs()` gives the
-`run_turn_async` keyword arguments: `tool_registry`, and
+`run_turn_async` keyword arguments: `tool_registry` and
 `reasoning_effort_override` when an effort is named. The model and its route
 are the ones in `cfg`; to run a turn on another model, route the config first
 (`run_assembly.route`).

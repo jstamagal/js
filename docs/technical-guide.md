@@ -466,10 +466,10 @@ re-projected from the live settings store before each turn
 (`turn_settings.project`), so `/set` of any row takes effect on the next turn.
 
 Child task contexts copy the parent's cwd, model and `on_context` rows
-(`turn_settings.inherit`) but start with a fresh read ledger. A subagent's Config is made from its parent's turn Config as it
-starts and kept while it runs, so a `/set` of anything a turn reads reaches
-the main agent's next turn and the agents started after it; `/set` says so
-while subagents run (`settings.reach`).
+(`turn_settings.inherit`) but start with a fresh read ledger. A subagent's
+Config is made from its parent's turn Config as it starts and kept while it
+runs, so a `/set` of anything a turn reads reaches the main agent's next turn
+and the agents started after it; `/set` says so while subagents run (`settings.reach`).
 
 The display settings (group `display`) are the operator's: every agent, at any
 depth, reads one as it draws (`settings.display_value`), from the REPL's live
