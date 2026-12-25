@@ -1490,7 +1490,7 @@ BENCH_START = Message("bench {name}: {prompt}")
 BENCH_DIRECTORY = Message("bench {name}: working in {directory}")
 BENCH_FRESH_DIR_VALUES = Message("BENCH_FRESH_DIR is one of {values}, not {value!r}")
 BENCH_FAILED = Message("{name}: {error}")
-BENCH_ROW = Message("{name}: {tokens} tok  {tps:.1f} tok/s  ttft {ttft}  wall {wall:.2f}s")
+BENCH_ROW = Message("{name}: {tokens} tok  {tps} tok/s  ttft {ttft}  wall {wall:.2f}s")
 STATS_WRITTEN = Message("Stats: {path}")
 
 # --- Commit agent ------------------------------------------------------------
@@ -1622,7 +1622,7 @@ SUBAGENT_NO_WINDOW = Message("  no window: WINDOW_MAX ({max}) windows are open",
 SUBAGENT_OUTCOME_OK = Message("ok", banner=False)
 SUBAGENT_OUTCOME_ERROR = Message("error", banner=False)
 SUBAGENT_OUTCOME_CANCELLED = Message("cancelled", banner=False)
-SUBAGENT_TOKENS = Message("  {prompt_tokens:,} tok in  {output_tokens:,} tok out", banner=False)
+SUBAGENT_TOKENS = Message("  {prompt_tokens} tok in  {output_tokens} tok out", banner=False)
 COMPACTION_FAILED = Message("Compaction failed: {error}")
 
 # --- The network channel -----------------------------------------------------
