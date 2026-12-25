@@ -324,13 +324,6 @@ def _newest(families: Sequence[str], models: Iterable[str], least: tuple[int, ..
     return [model for model, _family, _version in found]
 
 
-def can_mean(text: str | None, model: str) -> bool:
-    """Whether ``text`` is a short name that means ``model``, or did before a
-    list gained a newer one."""
-    name = short_name(text)
-    return name is not None and model_matching.family_version(model)[0] in SHORT_NAMES[name]
-
-
 def families(models: Sequence[str]) -> dict[str, tuple[str, str]]:
     """Every family among ``models`` by name, with its newest version and the
     model that comes first at it."""

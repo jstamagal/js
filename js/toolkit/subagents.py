@@ -447,20 +447,24 @@ def _settle(parent_context: ToolContext, parent_cfg: Any, full_registry: Any, ag
                     "resumed" if resumed and reasoning else _effort_from(cfg, prompt_spec, reasoning))
 
 
-async def go_on_as(chat: Any, parent: ToolContext, agent: str, model_route: ModelRoute | None) -> None:
+async def go_on_as(chat: Any, parent: ToolContext, agent: str) -> None:
     """The conversation ``chat`` of a finished subagent is ``agent``'s from its
     next turn on, settled as a run of ``agent`` that ``parent`` starts now, on
-    ``model_route`` when the owner picked a model for it. Called with the
-    chat held; raises ValueError, and changes nothing, when it does not settle."""
+    the model and effort the chat has. Called with the chat held; raises
+    ValueError, and changes nothing, when it does not settle."""
     from .. import compaction, run_assembly
 
     full_registry = _full_registry(parent.config)
     try:
         # Off the loop: a short name can wait for a login's model list.
-        settled = await asyncio.to_thread(_settle, parent, parent.config, full_registry, agent, "", "", model_route)
+        settled = await asyncio.to_thread(_settle, parent, parent.config, full_registry, agent, "", "",
+                                          config.route_of(chat.cfg))
     except _NotSettled as exc:
         raise ValueError(str(exc).removeprefix("ERROR ")) from exc
-    cfg = settled.cfg.changed(session_file=chat.cfg.session_file, sessions_dir=chat.cfg.sessions_dir)
+    effort = chat.cfg.reasoning_effort
+    cfg = login_defaults.for_turn(login_defaults.with_own_effort(settled.cfg).changed(
+        session_file=chat.cfg.session_file, sessions_dir=chat.cfg.sessions_dir,
+        reasoning_effort=effort, layer_resume={"EFFORT": effort}))
     prompt_spec = await asyncio.to_thread(run_assembly.expand, settled.prompt_spec, cfg)
     context, registry = chat.context, settled.registry
     worker = context.task_worker
@@ -683,9 +687,6 @@ async def _run_one_task_async(
                 async def resume(text: str) -> None:
                     """One turn typed in its window, on its own session."""
                     kwargs = {**turn_kwargs, "sampling": login_defaults.sampling(chat.cfg)}
-                    if worker.agent != agent_id:
-                        # The task call chose its effort for the agent it named.
-                        kwargs.pop("reasoning_effort_override", None)
                     with worker_session(session_file), window.writing(), _running_turn():
                         chat.catch_up()
                         worker.messages = chat.messages

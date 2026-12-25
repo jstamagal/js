@@ -41,11 +41,10 @@ def main(argv: list[str] | None = None) -> int:
         if not isinstance(server, dict):
             raise ValueError("the server must be a JSON object")
         path = paths.global_settings_file()
-        added = add_server(path, name, server)
+        add_server(path, name, server)
     except (ValueError, mcp_config.MCPConfigError, settings_file.SettingsFileError) as exc:
         print(f"!! MCP server {name}: {exc}", file=sys.stderr)
         return 1
-    print(f"MCP server {name}: {'added to' if added else 'already in'} {path}")
     return 0
 
 

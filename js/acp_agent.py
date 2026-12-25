@@ -470,7 +470,13 @@ class Agent:
             if option.current_value != value:
                 # A chat that ran keeps what it ran on: going back to a default is a choice.
                 ran = session_store.session_file_of(marker).is_file()
-                chosen = {key: each for key, each in (_chosen(marker) | {config_id: value}).items()
+                chosen = _chosen(marker)
+                if ran and config_id == AGENT_CONFIG_ID:
+                    # The defaults it went back to were the old agent's: it stays on them by name.
+                    with self._as_a_turn(session.cwd):
+                        picks = self._settled(marker)[0]
+                    chosen = {key: picks.get(key, each) for key, each in chosen.items()}
+                chosen = {key: each for key, each in (chosen | {config_id: value}).items()
                           if ran or each != MODEL_VALUE}
                 data = json.dumps(chosen).encode("utf-8") if chosen else b""
                 os.ftruncate(fd, 0)

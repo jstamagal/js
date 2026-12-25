@@ -133,7 +133,7 @@ lines: `reference/record-format.md`.
   `/cd`/`/jail add` workspace. `-C` comes back from the chat's own record, however it is named.
   The agent is the one it had last (`session_catalog.last_agent`); `--agent OTHER`
   hands the chat to OTHER for good, as `/agent OTHER` does in the REPL: OTHER's
-  prompt, tools and own model. `/set` changes are
+  prompt and tools, on the chat's model and effort (an empty chat: OTHER's own). `/set` changes are
   not restored (`/save` writes them to settings.json), except `/set MODEL`, which records
   a `model_switch` like `/model`.
 - `-n`/`--no-save` skips saving a resumable chat. With `--session` it reads

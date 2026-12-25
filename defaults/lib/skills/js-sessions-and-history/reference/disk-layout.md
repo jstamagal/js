@@ -145,11 +145,11 @@ Lock *files* js does keep, outside chats: `var/cache/agents/<agent>/run.lock`
 (`--lock`; a second `--lock` run of the same agent exits 2), a swarm bus's
 `.recruit.lock` and `.lock`, and an ACP chat's `model` file.
 
-**Two js processes on one chat**: a REPL, and a `-p` run on a chat a
-REPL has open, work on a copy under `<home>/tmp/read-only-*/`
+**Two js processes on one chat**: a REPL, and a `-p` run or an ACP
+prompt on a chat a REPL has open, work on a copy under `<home>/tmp/read-only-*/`
 (`session_catalog.open_read_only`), say which pid holds the chat, and save
-nothing to it. A `-p` run on a chat another `-p` run holds, `--compact` and an
-ACP prompt say which pid holds it and exit 2 before they call a model; of
+nothing to it. A `-p` run or an ACP prompt on a chat another run holds, and
+`--compact`, say which pid holds it and exit 2 before they call a model; of
 several that start at once one gets the chat (`oslock.ChatHold.alone`). A writer whose snapshot went stale gets
 `[Errno 116] session changed; reload before saving` (the REPL then reloads the
 history from disk and drops its in-memory turn).
