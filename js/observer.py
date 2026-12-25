@@ -175,10 +175,10 @@ def _footer(model: str, stats: list[dict], problem: str) -> str:
     if problem:
         lines.append(f"the observer's turn failed: {problem}")
     if stats:
-        first = stats[0]
-        lines.append(f"{model}, {len(stats)} model call(s); the first sent {first.get('input_tokens', 0)} "
-                     f"prompt tokens: {first.get('cache_read_tokens', 0)} read from the cache, "
-                     f"{first.get('cache_write_tokens', 0)} written to it")
+        sent, read, written = ("—" if stats[0][name] is None else stats[0][name]
+                               for name in ("input_tokens", "cache_read_tokens", "cache_write_tokens"))
+        lines.append(f"{model}, {len(stats)} model call(s); the first sent {sent} prompt tokens: "
+                     f"{read} read from the cache, {written} written to it")
     return "".join(f"\n--- {line} ---\n" for line in lines)
 
 

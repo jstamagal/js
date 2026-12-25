@@ -26,3 +26,5 @@ def test_a_reply_whose_speed_is_unknown_is_not_in_the_speed():
     row = summarize_calls(calls)
     assert (row["tok_per_s"], row["output_tokens"]) == (49.0, 600)
     assert summarize_calls(calls[1:])["tok_per_s"] is None
+    # The one reply broke off, so no call has a record.
+    assert summarize_calls([])["prompt_tokens"] is None

@@ -62,7 +62,7 @@ def summarize_calls(call_stats: list[dict], *, wall_s: float | None = None) -> d
     stream_s = sum((c.get("stream_s") or 0.0) for c in call_stats)
     tokens = {name: sum(int(c.get(name) or 0) for c in call_stats)
               for name in ("output_tokens", "prompt_tokens", "cached_tokens")}
-    if call_stats and not any(tokens.values()):
+    if not any(tokens.values()):
         tokens = dict.fromkeys(tokens)
     ttft = next((c.get("ttft_s") for c in call_stats if c.get("ttft_s") is not None), None)
     return {
