@@ -201,7 +201,9 @@ def _event_dispatcher(state: ReplState, cfg: Config):
         if turns is None or here or repl_commands.standalone(line) is not None:
             handled, error = repl_commands.run_command(line, state, state.config_now(cfg))
             if here and inspect.iscoroutine(error):
-                turns.run_command(repl_commands.say_when_finished(error), main=False)
+                # A `/say` further down its block waits for it.
+                turns.run_command(repl_commands.say_when_finished(error),
+                                  main=events.current_call().hook.handler.startswith("{"))
                 error = None
             error = repl_commands.finished_here(error)
         else:
@@ -243,7 +245,7 @@ def _startup_banner(cfg: Config, state: ReplState, notices: list[str], errors: l
         *_isolation_lines(),
         "",
     ])
-    if state.events.keeps_back("banner"):
+    if state.events.keeps_back("banner", before="session_start"):
         state.events.hold("session_start", "banner", lambda: print(opening))
         return "\n".join(said)
     return "\n".join([opening, *said])
@@ -374,6 +376,9 @@ class _Prompt:
     message: str | dict
     # Typed at STEER_MODE=now while a turn ran: that turn takes it at its next tool boundary.
     steers: bool = False
+    # Sent by `/say` in the jsrc or an `on` handler: shown when a turn takes it,
+    # and never put in the input line.
+    said: bool = False
 
 
 @dataclass(eq=False)
@@ -403,7 +408,7 @@ class _Command:
 def _typed(item: _Prompt | _Work | _Command) -> str:
     """The line ``item`` was typed as; "" when no one typed it."""
     if isinstance(item, _Prompt):
-        return item.message if isinstance(item.message, str) else ""
+        return item.message if isinstance(item.message, str) and not item.said else ""
     return item.line if isinstance(item, _Command) else ""
 
 
@@ -467,6 +472,10 @@ class Turns:
         self._add(prompt)
         if prompt in self.waiting and not prompt.steers:
             msgs.say(msgs.QUEUED, ahead=self.waiting.index(prompt) + self.sup.turn_active())
+
+    def say(self, text: str) -> None:
+        """Send ``text`` for a `/say` nobody typed."""
+        self._add(_Prompt(text, steers=self.sup.turn_active() and _steer_mode(self.state) == "now", said=True))
 
     def run_command(self, slow: Coroutine, *, main: bool, line: str = "") -> None:
         """Run the slow part of a command sent in the caller's context."""
@@ -586,6 +595,8 @@ class Turns:
         """Take up what waits, now and from here on, in the caller's context.
         What finished for the main agent before now goes with its first message."""
         self._context = contextvars.copy_context()
+        self.waiting += [_Prompt(text, said=True) for text in self.state.to_say]
+        self.state.to_say.clear()
         if self.waiting:
             self.advance()
 
@@ -595,7 +606,7 @@ class Turns:
         if self._context is not None:
             if not self.sup.turn_active() and (turn := self._next_turn()) is not None:
                 run, label = ((turn.run(), turn.label) if isinstance(turn, _Work)
-                              else (self._run_message(turn.message), ""))
+                              else (self._run_message(turn.message, said=turn.said), ""))
                 job = self._context.copy().run(self.sup.spawn, run, kind="turn", label=label)
                 job.task.add_done_callback(self._turn_ended)
             command = next((item for item in self.waiting if isinstance(item, _Command)), None)
@@ -637,12 +648,12 @@ class Turns:
         batch = _steer_mode(self.state) == "batch"
         lines = [first.message]
         for item in rest:
-            if not (isinstance(item, _Prompt) and isinstance(item.message, str)
+            if not (isinstance(item, _Prompt) and isinstance(item.message, str) and item.said == first.said
                     and (batch or (first.steers and item.steers))):
                 break
             self.waiting.remove(item)
             lines.append(item.message)
-        return _Prompt("\n".join(lines))
+        return _Prompt("\n".join(lines), said=first.said)
 
     async def _wake(self) -> None:
         # What came is the board panel's and the agents pane's to show: the
@@ -660,12 +671,12 @@ class Turns:
         self.on_end(None if task.cancelled() else task.exception())
         self.advance()
 
-    async def _run_message(self, message: str | dict) -> None:
+    async def _run_message(self, message: str | dict, *, said: bool = False) -> None:
         """Run a typed line, or a message, as one turn, then draw the turn
         rule under it. An error that escapes the turn is shown and ends it; a
         snippet failure ends the REPL."""
         try:
-            await self._start(message)
+            await self._start(message, said)
         except asyncio.CancelledError:
             console.emit_event(self.telemetry, "turn_rule")
             raise
@@ -675,12 +686,24 @@ class Turns:
             msgs.say(msgs.FAILED, error=network_display.error_text(e))
         console.emit_event(self.telemetry, "turn_rule")
 
-    async def _start(self, message: str | dict) -> None:
+    def _show_said(self, text: str) -> None:
+        """Show what `/say` sent, as the line of a user."""
+        def show() -> None:
+            print(display_mod.user_line(text), end="")
+
+        if self.state.events.keeps_back("user_echo", before="input"):
+            self.state.events.hold("input", "user_echo", show)
+        else:
+            show()
+
+    async def _start(self, message: str | dict, said: bool) -> None:
         """Build the user message of ``message``, put it in the history and
         run its turn. The files it names are read off the loop."""
         cfg, state = self.cfg, self.state
         typed = isinstance(message, str)
         text, attachments = attach.split_repl_attachments(message) if typed else (message["content"], [])
+        if said:
+            self._show_said(message)
         self._greeting = True
         try:
             repl_state.emit_repl_event(state, self.telemetry, "input", text=text, attachments=attachments)
@@ -702,7 +725,7 @@ class Turns:
         except asyncio.CancelledError:
             repl_state.emit_repl_event(state, self.telemetry, "cancel", reason="cancelled")
             console.emit_event(self.telemetry, "notice", message=msgs.TURN_ABORTED, fields={}, stderr=False, flush=False)
-            if typed:
+            if typed and not said:
                 self.give_back(message)
             raise
         except snippets.SnippetError:
@@ -718,7 +741,7 @@ class Turns:
         notes = _take_pending_notes(turn_cfg, state, user_message)
         user_message = conversation.noted(user_message, notes)
         state.messages[:] = M.balance_orphaned_tool_calls(state.messages)
-        await self.run_turn(user_message, turn_cfg, notes, message if typed else "")
+        await self.run_turn(user_message, turn_cfg, notes, message if typed and not said else "")
 
     def _build(self, text: str, attachments: list, turn_cfg: Config, before: list[dict]) -> dict:
         """The user message of ``text`` and its attachments, after ``before``."""
@@ -736,6 +759,9 @@ class Turns:
         if not typed:
             return board.handover(_finished_task_notes(turn_cfg, state))
         text = "\n".join(item.message for item in typed)
+        for item in typed:
+            if item.said:
+                self._show_said(item.message)
         steer_text, attachments = attach.split_repl_attachments(text)
         repl_state.emit_repl_event(state, telemetry, "input", text=steer_text, attachments=attachments)
         try:
@@ -753,7 +779,7 @@ class Turns:
         self._taken(typed)
         notes = _finished_task_notes(turn_cfg, state, built)
         steered = conversation.noted({**built, "steered": True}, notes)
-        self._steered = steered["content"], text, notes
+        self._steered = steered["content"], "\n".join(filter(None, map(_typed, typed))), notes
         return steered
 
     def _taken(self, lines: list[_Prompt]) -> None:
@@ -1178,7 +1204,7 @@ class Repl:
         """Whether an `on ^input` handler keeps back the echo of ``line``,
         which goes to the main agent: until the handler fails."""
         events = self.state.events
-        if self.windows.on_screen() is not None or not events.keeps_back("user_echo"):
+        if self.windows.on_screen() is not None or not events.keeps_back("user_echo", before="input"):
             return False
         events.hold("input", "user_echo", lambda: print(display_mod.user_line(pastes.shown(line)), end=""))
         return True
@@ -1506,7 +1532,7 @@ def start_repl(args: argparse.Namespace, sources: InvocationSources, agent: str 
     # The settled config still names the session that a -n run reads.
     history = _repl_history(settled.config, lambda: state.config_now(cfg).agent_id)
     session = Repl(cfg, state, history,
-                   _startup_banner(cfg, state, notices, [*rc_errors, *key_errors]),
+                   _startup_banner(cfg, state, [*notices, *state.to_show], [*rc_errors, *key_errors]),
                    save_session=not args.no_save)
     state.mcp_host = _session_mcp_host(cfg, session.telemetry)
     # How long a busy worker thread may keep the loop from the interpreter. A

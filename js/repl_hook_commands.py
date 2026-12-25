@@ -1,6 +1,7 @@
 """The REPL's event-hook commands: /on, which runs a command on an event,
-and /exec, the shell command a handler runs (or one typed at the prompt),
-its stdout queued for the next user message."""
+/exec, the shell command a handler runs (or one typed at the prompt), its
+stdout queued for the next user message, and /echo and /xecho, which print a
+line the model does not see."""
 
 from __future__ import annotations
 
@@ -11,8 +12,10 @@ import threading
 from . import (
     events,
     hookexec,
+    jsrc_line,
     messages as msgs,
     runtime,
+    screen,
     setcmd,
     settings,
 )
@@ -25,6 +28,58 @@ def _cmd_on(arg: str, state: ReplState, cfg: Config) -> str | None:
     for out in result.lines:
         print(out)
     return result.error
+
+
+def _cmd_echo(arg: str, state: ReplState | None, cfg: Config) -> str | None:
+    if state is not None and state.rc_replay:
+        state.to_show.append(arg)
+    else:
+        print(arg)
+    return None
+
+
+def _cmd_xecho(arg: str, state: ReplState | None, cfg: Config) -> str | None:
+    """`/echo` with ircII's flags. A flag is known by its first letter; from the
+    first that is none of them on, all is text."""
+    windows = state.windows.windows if state is not None and state.windows is not None else None
+    everywhere, banner, view, seconds = False, False, None, 0.0
+    text = arg
+    while text.startswith("-") and not text.lower().startswith("-as"):
+        flag, rest = jsrc_line.first_word(text)
+        letter = flag[1:2].lower()
+        if letter in ("w", "e"):
+            value, rest = jsrc_line.first_word(rest)
+            if letter == "e":
+                try:
+                    seconds = max(0.0, float(value))
+                except ValueError:
+                    return msgs.XECHO_SECONDS.said(value=value)
+            elif windows is not None and (view := windows.find(value)) is None:
+                return msgs.NO_SUCH_WINDOW.said(number=value)
+        elif letter == "v":
+            view = windows.view() if windows is not None else None
+        elif letter == "a":
+            everywhere = True
+        elif letter == "b":
+            banner = True
+        elif flag != "--":
+            break
+        text = rest
+        if flag == "--":
+            break
+    line = msgs.line_for(msgs.XECHO, text=text) if banner else text
+    if windows is None:
+        return _cmd_echo(line, state, cfg)
+    panes = ([windows.view(number).pane for number in windows.numbers()] if everywhere
+             else [view.pane if view is not None else screen.writing_to.get() or windows.main.pane])
+    for pane in panes:
+        if seconds:
+            row = pane.exchange()
+            row.update(line + "\n")
+            pane.loop.call_soon_threadsafe(pane.loop.call_later, seconds, row.close, "")
+        else:
+            pane.print(line + "\n")
+    return None
 
 
 def _cmd_exec(arg: str, state: ReplState | None, cfg: Config) -> Outcome:

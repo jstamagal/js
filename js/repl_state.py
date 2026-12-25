@@ -71,6 +71,10 @@ class ReplState:
     aliases: dict[str, str] = field(default_factory=dict)
     # Reminders queued for the next user message.
     pending_notes: list[str] = field(default_factory=list)
+    # What `/say` and `/echo` lines of the jsrc run left for the REPL to send
+    # and to show once it is up.
+    to_say: list[str] = field(default_factory=list)
+    to_show: list[str] = field(default_factory=list)
     # The tools the model last saw, while a `/tools` note waits in pending_notes.
     tools_seen: list[str] = field(default_factory=list)
     auto_compact: AutoCompactState = field(default_factory=AutoCompactState)

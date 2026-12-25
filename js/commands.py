@@ -42,6 +42,8 @@ class Command:
     # Starts a run as js itself does: its ``main`` reads the .env files and
     # enters the jail (`cli.enter_run_directory`).
     starts_run: bool = False
+    # In the REPL all that follows it is text: a word of it is no option for ``shell``.
+    takes_text: bool = False
     # Answers for the chat it is typed in, and gets what that has (`js.repl_child`).
     of_chat: bool = False
 
@@ -69,18 +71,22 @@ COMMANDS: dict[str, Command] = {
                      repl="repl_commands._cmd_alias", why=msgs.WHY_REPL),
     "debug": Command("debug [on|off]", msgs.CMD_DEBUG, msgs.HELP_GROUP_SETTINGS,
                      repl="repl_settings_commands._cmd_debug", why=msgs.WHY_REPL),
+    "echo": Command("echo [TEXT]", msgs.CMD_ECHO, msgs.HELP_GROUP_SETTINGS,
+                    repl="repl_hook_commands._cmd_echo", why=msgs.WHY_REPL, stands_alone=True),
     "fset": Command("fset [NAME [value] | -NAME]", msgs.CMD_FSET, msgs.HELP_GROUP_SETTINGS,
                     repl="repl_settings_commands._cmd_fset", why=msgs.WHY_REPL, complete="fset"),
     "help": Command("help [COMMAND | set|fset NAME | on | window]", msgs.CMD_HELP, msgs.HELP_GROUP_SETTINGS,
                     shell="help_cli", repl="repl_commands._cmd_help"),
     "load": Command("load <file>", msgs.CMD_LOAD, msgs.HELP_GROUP_SETTINGS,
                     repl="repl_commands._cmd_load", why=msgs.WHY_REPL, complete="path"),
-    "on": Command("on [[^]EVENT command]", msgs.CMD_ON, msgs.HELP_GROUP_SETTINGS,
+    "on": Command("on [[^]EVENT [\"PATTERN\"] command]", msgs.CMD_ON, msgs.HELP_GROUP_SETTINGS,
                   repl="repl_hook_commands._cmd_on", why=msgs.WHY_REPL, complete="events"),
     "save": Command("save [server]", msgs.CMD_SAVE, msgs.HELP_GROUP_SETTINGS,
                     repl="repl_settings_commands._cmd_save", why=msgs.WHY_REPL),
     "set": Command("set [NAME [value] | -NAME]", msgs.CMD_SET, msgs.HELP_GROUP_SETTINGS,
                    repl="repl_settings_commands.cmd_set", why=msgs.WHY_REPL, complete="set"),
+    "xecho": Command("xecho [-b] [-w WINDOW | -v | -a] [-e SECONDS] [--] [TEXT]", msgs.CMD_XECHO, msgs.HELP_GROUP_SETTINGS,
+                     repl="repl_hook_commands._cmd_xecho", why=msgs.WHY_REPL, stands_alone=True),
     "auth": Command("auth login|logout|list|models [...]", msgs.COMMAND_AUTH, msgs.HELP_GROUP_MODEL,
                     shell="auth_cli", repl="repl_shell_commands.auth"),
     "providers": Command("providers [--json]", msgs.PROVIDERS_DESCRIPTION, msgs.HELP_GROUP_MODEL, shell="providers_cli"),
@@ -128,7 +134,8 @@ COMMANDS: dict[str, Command] = {
                     repl="repl_window_commands._cmd_fold", why=msgs.WHY_REPL),
     "jobs": Command("jobs [op [handle [text]]]", msgs.CMD_JOBS, msgs.HELP_GROUP_JOBS,
                     repl="repl_job_commands._cmd_jobs", why=msgs.WHY_REPL),
-    "say": Command("say [TARGET] TEXT [options]", msgs.COMMAND_SAY, msgs.HELP_GROUP_JOBS, shell="say_cli"),
+    "say": Command("say [TARGET] TEXT [options]", msgs.COMMAND_SAY, msgs.HELP_GROUP_JOBS, shell="say_cli",
+                   repl="repl_session_commands.cmd_say", takes_text=True, in_window=True),
     "window": Command("window [op [arg]]...", msgs.CMD_WINDOW, msgs.HELP_GROUP_JOBS,
                       repl="repl_window_commands._cmd_window", why=msgs.WHY_REPL),
     "cd": Command("cd [dir]", msgs.CMD_CD, msgs.HELP_GROUP_FILES,

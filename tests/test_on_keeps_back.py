@@ -104,7 +104,7 @@ def test_a_turn_prints_all_but_what_the_event_prints(turn, event, gone):
                                    "post_compact", "prompt", "stream", "response", "tool_call", "tool_result"])
 def test_a_handler_with_an_unknown_command_says_so_and_gives_the_output_back(monkeypatch, cfg, tmp_path, capsys, turn, event):
     # What js prints with no handler is what it prints once the handler failed.
-    failed = msgs.ON_HANDLER_FAILED.words(event=event, command="echo hi", error=msgs.EVENT_HANDLER_COMMAND_UNSUPPORTED.words(value="echo"))
+    failed = msgs.ON_HANDLER_FAILED.words(event=event, command="frob hi", error=msgs.EVENT_HANDLER_COMMAND_UNSUPPORTED.words(value="frob"))
 
     def shown(handler: str) -> str:
         state, _spec = repl_state(cfg)
@@ -141,7 +141,7 @@ def test_a_handler_with_an_unknown_command_says_so_and_gives_the_output_back(mon
         text += "".join(capsys.readouterr())
         return re.sub(r"\b[0-9a-f]{12}\b|\d+(\.\d+)?(ms| tok/s)", "N", text)
 
-    plain, gave_back = shown(""), shown(f"^{event} echo hi")
+    plain, gave_back = shown(""), shown(f"^{event} frob hi")
 
     assert failed in gave_back
     said = [line for line in gave_back.splitlines() if failed not in line]
@@ -154,12 +154,12 @@ def test_the_repl_shows_the_reply_a_failed_handler_kept_back(monkeypatch, cfg):
         return reply(text="the whole reply")
 
     monkeypatch.setattr(runtime.model_client, "stream_model_async", model)
-    failed = msgs.ON_HANDLER_FAILED.words(event="response", command="echo hi",
-                                          error=msgs.EVENT_HANDLER_COMMAND_UNSUPPORTED.words(value="echo"))
+    failed = msgs.ON_HANDLER_FAILED.words(event="response", command="frob hi",
+                                          error=msgs.EVENT_HANDLER_COMMAND_UNSUPPORTED.words(value="frob"))
 
     async def script(live):
         for event in ("input", "response"):
-            await live.enter(f"/on ^{event} echo hi")
+            await live.enter(f"/on ^{event} frob hi")
         live.scrollback.clear()
         for count in (1, 2):
             await live.enter("hello there")

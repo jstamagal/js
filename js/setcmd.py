@@ -325,12 +325,16 @@ def event_lines(hooks: _events.EventHooks) -> list[str]:
     for event in _events.CANONICAL_EVENT_NAMES:
         for hook in registered.get(event, ()):
             prefix = "^" if hook.suppress else ""
-            lines.append(f"on {prefix}{hook.event} {hook.handler}")
+            lines.append(f"on {prefix}{hook.event} {hook.quoted}{hook.handler}")
     return lines
 
 
+# A quoted pattern before a handler, a `"` in it written `\"`.
+_PATTERN = re.compile(r'"((?:\\"|[^"])*)"')
+
+
 def on_command(hooks: _events.EventHooks, arg: str) -> CommandResult:
-    """`on` lists handlers; `on [^]event handler` registers one."""
+    """`on` lists handlers; `on [^]event ["pattern"] handler` registers one."""
     event, handler = jsrc_line.first_word(arg)
     if not event:
         return CommandResult(handled=True, lines=event_lines(hooks) or [msgs.line_for(msgs.NO_EVENT_HANDLERS)])
@@ -338,12 +342,18 @@ def on_command(hooks: _events.EventHooks, arg: str) -> CommandResult:
         return CommandResult(handled=True, error=msgs.ON_NEEDS_TWO.said())
     if handler.startswith("="):
         handler = handler[1:].lstrip()
+    pattern = None
+    if handler.startswith('"'):
+        quoted = _PATTERN.match(handler)
+        if quoted is None:
+            return CommandResult(handled=True, error=msgs.EVENT_HOOK_OPEN_QUOTE)
+        pattern, handler = quoted[1].replace('\\"', '"'), handler[quoted.end():]
     try:
-        hook = hooks.add(event, handler)
+        hook = hooks.add(event, handler, pattern)
     except ValueError as e:
         return CommandResult(handled=True, error=str(e))
     prefix = "^" if hook.suppress else ""
-    return CommandResult(handled=True, changed=True, lines=[msgs.EVENT_HANDLER_REGISTERED.words(prefix=prefix, event=hook.event, handler=hook.handler)])
+    return CommandResult(handled=True, changed=True, lines=[msgs.EVENT_HANDLER_REGISTERED.words(prefix=prefix, event=hook.event, handler=hook.quoted + hook.handler)])
 
 
 # ---------------------------------------------------------------------------

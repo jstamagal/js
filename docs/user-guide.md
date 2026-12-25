@@ -333,6 +333,43 @@ Handler text runs through the same table when the event fires. Handler errors
 are captured as event results and debug telemetry instead of aborting the
 turn. Nested event dispatch is skipped while a handler is already running.
 
+A quoted pattern before the command holds it back to the events whose text fits
+it, and a `{ }` block runs several commands, in a jsrc over several lines:
+
+```text
+on turn_end "error*" xecho -b that did not work
+on tool_result "shell*no space left*" {
+    # one command a line; a `;` is only needed between two on one line
+    xecho -b the disk is full
+    say Stop here. I will make room first.
+}
+```
+
+In a pattern `*` is any text and `?` one character, in any case. It is held
+against the line you sent (`input`), the text (`stream`, `response`), the tool's
+name and its arguments or result (`tool_call`, `tool_result`), the reason a turn
+ended and its error (`turn_end`), the error (`error`), the model (`turn_start`,
+`prompt`), the agent, model and directory (`session_start`, `session_end`), the
+server and what it sent (`mcp_*`). When several patterns fit, only the handler
+whose pattern has the most characters that are no wildcard runs, and of equals the
+first in the alphabet, as in EPIC. A handler without a pattern runs every time.
+The same pattern again replaces the handler it had.
+
+In a block `\;`, `\{` and `\}` are the plain characters, a line that starts with
+`#` is a comment, and a block may hold an `on` with a block of its own. A command
+that fails is reported and the next one runs.
+
+A handler that used `/say` does not run again until a turn after that has ended
+without an error, so one that says something about an error cannot go round for
+ever: the second time the error shows.
+
+`/echo TEXT` prints a line the model never sees. `/xecho` is `/echo` with ircII's
+flags: `-b` puts js's banner before the text, `-w WINDOW` prints in that window
+(number or name), `-v` in the one on screen, `-a` in all of them, `-e SECONDS`
+takes the line away after that time, `--` ends the flags. Any other flag is text
+(`xecho -> hi`). `/say TEXT` sends TEXT as your message: typed, from a handler, or
+in a jsrc, which sends it once js is up.
+
 `on ^EVENT command` runs the command and keeps back what js prints for that
 event itself, as `^` does in ircII. `/on` lists the handler with its `^`, and
 `/help on` prints this table:
@@ -352,7 +389,7 @@ event itself, as `^` does in ircII. `/on` lists the handler with its `^`, and
 | `^post_compact` | the lines that say what it did |
 
 When a `^` handler fails (an unknown command, an `exec` that exits non-zero), its
-error is printed, `*** on ^response echo hi failed: …`, and what js prints for
+error is printed, `*** on ^response exec false failed: …`, and what js prints for
 that event shows as if the handler were not there. A reply kept back for
 `^response` then comes whole, once it is complete.
 
@@ -402,7 +439,7 @@ the host, outside the jail, with js's own environment.
 files they `load`) too, on the same events in the same order: `session_start`,
 `input`, the turn's events, `pre_compact`/`post_compact`, `session_end`. They
 replay nothing else of the jsrc, so only a handler whose command stands alone
-runs there: `exec`, `name` and `stats`
+runs there: `echo`, `xecho`, `exec`, `name` and `stats`
 (`stands_alone` on the command's row in `COMMANDS`). A handler whose command
 needs the REPL (`set`, `model`, `fset`, `alias`, `cd`, an alias name, ...) is
 reported once on stderr when it registers and never runs. A handler's output

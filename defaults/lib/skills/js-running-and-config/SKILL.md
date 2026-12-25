@@ -169,7 +169,8 @@ agent's latest) · bare `js --session` (picker, needs a TTY, re-applies `-C`)
   and effort beat env, `--extra` and `-u`**: use `-m`/`-r`.
 - jsrc lines: `set KEY value`, `set -KEY`, `model x` (short names
   `model provider baseurl apikey`), `fset NAME value`, `load FILE`,
-  `on EVENT exec CMD`, `alias`. Comments are **whole lines only**: a trailing
+  `on EVENT ["PATTERN"] COMMAND` (or a `{ }` block of commands, over several lines),
+  `alias`, `echo TEXT`, `say TEXT`. Comments are **whole lines only**: a trailing
   `# …` becomes part of the value.
 - `/save` writes only what changed in this session, to `~/.js/settings.json`
   (or the isolation border's `.js/settings.json`); `on`/`alias` lines to the

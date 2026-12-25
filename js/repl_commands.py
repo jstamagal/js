@@ -82,10 +82,10 @@ def _cmd_load(arg: str, state: ReplState, cfg: Config) -> Outcome:
     if error:
         return error
     try:
-        lines = path.read_text(encoding="utf-8-sig").splitlines()
+        text = path.read_text(encoding="utf-8-sig")
     except (OSError, UnicodeError) as e:
         return msgs.LOAD_UNREADABLE.said(path=path, error=f"{type(e).__name__}: {e}")
-    return _run_loaded((*stack, path), enumerate(lines, 1), state, cfg)
+    return _run_loaded((*stack, path), jsrc_line.commands_in(text), state, cfg)
 
 
 def _run_loaded(stack: tuple[Path, ...], lines: Iterator[tuple[int, str]], state: ReplState, cfg: Config) -> Outcome:
@@ -162,7 +162,8 @@ def _help_on() -> None:
     """`/help on`: the command's help text, and what `on ^EVENT` keeps back."""
     command, printed = COMMANDS["on"], msgs.ON_KEEPS_BACK
     _say_help(f"/{command.usage}", command.doc.words(), None, [
-        *textwrap.wrap(msgs.HELP_ON.words(), 72),
+        *(line for said in (msgs.HELP_ON_PATTERN, msgs.HELP_ON_BLOCK, msgs.HELP_ON_SAY, msgs.HELP_ON)
+          for line in textwrap.wrap(said.words(), 72)),
         *(msgs.HELP_ON_EVENT.words(event=event, output=words) for event, words in printed.items()),
         *textwrap.wrap(msgs.HELP_ON_NOTHING.words(
             events=", ".join(event for event in events.CANONICAL_EVENT_NAMES if event not in printed)), 72)])
@@ -296,7 +297,9 @@ def run_command(line: str, state: ReplState, cfg: Config, depth: int = 0, *,
         for text in commands.help_lines(verb):
             msgs.say(msgs.HELP_GROUP_LINE, text=text)
         return True, None
-    if command.repl is None or (command.in_shell and any(word.startswith("-") for word in arg.split())):
+    words = arg.split()
+    if command.repl is None or (command.in_shell and (
+            commands.asks_help(words) if command.takes_text else any(word.startswith("-") for word in words))):
         # The shell's words, so the shell's code.
         return True, repl_shell_commands.run(verb, arg, state, cfg, window)
     run = command.handler()
@@ -404,14 +407,14 @@ def run_rc_commands(state: ReplState, cfg: Config, paths: list[Path]) -> list[st
                     settings_file.apply_file(path, layer, errors)
                 continue
             try:
-                lines = path.read_text(encoding="utf-8-sig").splitlines()
+                text = path.read_text(encoding="utf-8-sig")
             except (OSError, UnicodeError):
                 continue
             state.load_stack = (path.resolve(strict=False),)
             state.rc_baseline = copy.deepcopy(state.settings)
             try:
                 with setting_layers.one_layer(layer):
-                    for lineno, raw in enumerate(lines, 1):
+                    for lineno, raw in jsrc_line.commands_in(text):
                         with contextlib.redirect_stdout(io.StringIO()):
                             error = finished_here(_run_script_line(raw, state, cfg))
                         if error:

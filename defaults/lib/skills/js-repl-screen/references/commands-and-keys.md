@@ -30,7 +30,10 @@
 | `/fset` | `fset [name [value]]`, `fset -NAME` | list, show (wildcards), set, clear an fset entry | `repl_settings_commands._cmd_fset` → `setcmd.fset_command` |
 | `/save` | `save`, `save server` | writes into `paths.save_settings_file()` (the home settings.json; under `.isolate`, the border layer's) only what changed this session: settings, model, fset entries; new `on`/`alias` lines into that layer's jsrc. `server` writes the model settings into the saved login | `repl_settings_commands._cmd_save` |
 | `/load` | `load <file>` | runs each line through the table; the first error stops; depth 16; cycles refused | `repl_commands._cmd_load` |
-| `/on` | `on [[^]event command]` | list or register event hooks; `^` keeps back what js prints for the event (`events.DEFAULT_OUTPUT`) | `repl_hook_commands._cmd_on` → `setcmd.on_command` |
+| `/on` | `on [[^]event ["pattern"] command]` | list or register event hooks; `^` keeps back what js prints for the event (`events.DEFAULT_OUTPUT`); a pattern is held against the event's text and only the best fit runs; the command may be a `{ }` block | `repl_hook_commands._cmd_on` → `setcmd.on_command` |
+| `/echo` | `echo [text]` | print a line the model does not see; one in the jsrc shows with the opening lines | `repl_hook_commands._cmd_echo` |
+| `/xecho` | `xecho [-b] [-w WINDOW \| -v \| -a] [-e SECONDS] [--] [text]` | the same with ircII's flags: banner, that window, the one on screen, every window, gone after SECONDS; an unknown flag is text | `repl_hook_commands._cmd_xecho` |
+| `/say` | `say TEXT` | send TEXT as the user's message to the chat of the window it is typed in; from an `on` handler or the jsrc to the main chat, shown when a turn takes it and never given back to the input line. `js say` in a shell is the board's | `repl_session_commands.cmd_say`, `Turns.say` |
 | `/alias` | `alias [name [command]]`, `alias -name` | list, show, define or remove. `$*` is the arguments (appended when absent); the body's `$NAME`s expand at run time; nesting is limited to 16 | `repl_commands._cmd_alias` |
 | `/model` | `model [[provider/]name \| list [N] \| refresh]` | switch the focused chat through the saved-login gate, or to a model role by its name; bare opens the picker in any window; `list` the provider's models (default 50); `refresh` force-refreshes the models.dev catalog; both the same in every window | `repl_window_commands.window_model`, `repl_model_commands._cmd_model` |
 | `/new` | `new` | claims a new chat of the same kind and re-execs js into it; an unsaved session is only cleared | `repl_session_commands._cmd_new` |
@@ -55,8 +58,9 @@
 
 Flags on the rows:
 - `turn_state`: new, sessions (only `search`), compact (but not `compact auto`), cd. `/jail` is not one: `/jail drop` itself refuses while a turn runs, `/jail add` does not.
-- `stands_alone`: exec, name, stats.
-- `in_window`: model, stats, copy, view, compact.
+- `stands_alone`: echo, exec, name, stats, xecho.
+- `in_window`: model, stats, copy, view, compact, say.
+- `takes_text`: say. All after it is text, so a word that starts with `-` does not send it to the shell's code.
 - `/cancel`, `/window` and bare `/jobs open` print "… is unavailable outside the REPL." when there is no screen.
 
 Lines handled outside the table:

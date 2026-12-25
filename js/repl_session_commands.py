@@ -1,4 +1,4 @@
-"""The REPL's session and conversation commands: /new, /stats, /copy, /view,
+"""The REPL's session and conversation commands: /say, /new, /stats, /copy, /view,
 /sessions, /name, /compact and /quit."""
 
 from __future__ import annotations
@@ -15,6 +15,8 @@ from . import (
     command_line,
     compaction,
     conversation,
+    display,
+    events,
     exline,
     history_record,
     jail,
@@ -42,6 +44,28 @@ from .repl_state import Outcome, ReplState
 from .session_catalog import append_title, session_title
 from .subagent_windows import SubagentWindow
 from .toolkit import task_jobs
+
+
+def cmd_say(arg: str, state: ReplState, cfg: Config, window: SubagentWindow | None = None) -> Outcome:
+    """Send ``arg`` as the user's message, to the agent of the window it is
+    typed in. What an `on` handler says is the handler's one say until a turn
+    ends cleanly (`EventHooks.spend`)."""
+    if not arg:
+        return msgs.USAGE.said(usage="/say TEXT")
+    call = events.current_call()
+    if call is not None:
+        state.events.spend(call.hook)
+    if window is not None:
+        print(display.user_line(arg), end="")
+        window.send(arg)
+    elif state.turns is None:
+        state.to_say.append(arg)
+    elif call is not None:
+        state.turns.say(arg)
+    else:
+        print(display.user_line(arg), end="")
+        state.turns.send(arg)
+    return None
 
 
 async def _name_auto(state: ReplState, cfg: Config) -> str | None:

@@ -63,6 +63,13 @@ first and only then raises.
 - `on <event> <handler>` (jsrc or REPL): `setcmd.on_command` →
   `EventHooks.add`. The event name is normalized (lower case, `-`→`_`). A `^`
   prefix sets `EventHook.suppress`. The same hook twice is stored once.
+- `on <event> "PATTERN" <handler>` runs only when the event's text (`events.PATTERN_TEXT`)
+  fits the wildcard. Of the handlers with a pattern only the best fit runs
+  (`EventHook.rank`: the most characters that are no wildcard, then the alphabet); the
+  same pattern again replaces its handler. Handlers without one all run.
+- A handler may be a `{ }` block (`jsrc_line.read_block`). Whatever reads a jsrc reads it
+  through `jsrc_line.commands_in`, which joins the lines of a block. `EventHooks._answer`
+  gives the dispatcher its commands one by one, in order; one that fails does not stop the rest.
 - `on ^EVENT` keeps back what js prints for the event: `EventHooks.keeps_back(name)`
   asks it of a name in `events.DEFAULT_OUTPUT` (event → output events and messages).
   `console.ConsoleSink.emit` asks once for every output event, through
@@ -80,7 +87,8 @@ first and only then raises.
   (`HandlerCall`). A handler exception becomes `EventHandlerResult.error`
   (telemetry `event_handler_error`) and never aborts the turn. An event
   emitted by a handler reaches the observers but runs no handler, so a hook
-  cannot loop.
+  cannot loop. One that used `/say` starts a turn, so `EventHooks.spend` sets it
+  aside until a turn that came after its message ends with `stop`.
 - Only `tool_call` (`REFUSABLE_EVENTS`) carries a refusal or a rewrite back
   (see tool-dispatch.md §3).
 - Subagent turns get `events.RefusableOnly(parent_hooks)`, which forwards

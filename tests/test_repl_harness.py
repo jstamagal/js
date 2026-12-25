@@ -220,14 +220,14 @@ def test_repl_input_hook_error_is_recorded_in_the_session(monkeypatch, tmp_path)
 
     monkeypatch.setattr(cli.runtime, "run_turn_async", turn_stub(run_turn_stub))
 
-    run_async(monkeypatch, cfg, ["/on input echo nope", "hello", "exit"], wait=True)
+    run_async(monkeypatch, cfg, ["/on input frob nope", "hello", "exit"], wait=True)
 
     records = recorded_events(cfg.session_file)
     assert {
         "kind": "event_handler_error",
         "event": "input",
-        "handler": "echo nope",
-        "error": msgs.EVENT_HANDLER_COMMAND_UNSUPPORTED.words(value="echo"),
+        "handler": "frob nope",
+        "error": msgs.EVENT_HANDLER_COMMAND_UNSUPPORTED.words(value="frob"),
     }.items() <= records[0].items()
 
 
@@ -241,14 +241,14 @@ def test_repl_cancel_hook_error_is_recorded_in_the_session(monkeypatch, tmp_path
 
     monkeypatch.setattr(cli.runtime, "run_turn_async", turn_stub(run_turn_stub))
 
-    run_async(monkeypatch, cfg, ["/on cancel echo nope", "interrupt me", "exit"], wait=True)
+    run_async(monkeypatch, cfg, ["/on cancel frob nope", "interrupt me", "exit"], wait=True)
 
     records = recorded_events(cfg.session_file)
     assert {
         "kind": "event_handler_error",
         "event": "cancel",
-        "handler": "echo nope",
-        "error": msgs.EVENT_HANDLER_COMMAND_UNSUPPORTED.words(value="echo"),
+        "handler": "frob nope",
+        "error": msgs.EVENT_HANDLER_COMMAND_UNSUPPORTED.words(value="frob"),
     }.items() <= records[0].items()
 
 

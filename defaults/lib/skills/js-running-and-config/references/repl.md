@@ -31,7 +31,9 @@ blocked.
 | `/fset [NAME [VALUE]] \| -NAME \| PAT` | Look entries. |
 | `/save [server]` | Write this session's changes to `settings.json` / into the saved login. |
 | `/load FILE` | Run a file of commands. |
-| `/on [[^]EVENT COMMAND]` | List or add hooks. `^` keeps back what js prints for the event. |
+| `/on [[^]EVENT ["PATTERN"] COMMAND]` | List or add hooks. `^` keeps back what js prints for the event, a pattern picks events by their text, `{ }` holds several commands. |
+| `/echo TEXT`, `/xecho [FLAGS] TEXT` | Print a line the model does not see; `/help xecho` has the flags. |
+| `/say TEXT` | Send TEXT as the user's message, from an `on` handler or the jsrc too. |
 | `/alias [name [body]] \| -name` | Aliases; `$*` takes the arguments. |
 | `/exec CMD` | Run a shell command (host, not jail); stdout reaches the model with your next message. There is no `!cmd` escape. |
 | `/model [name]` | Switch the focused chat's model; bare opens the picker for it, in any window. `/window N model [name]` selects window N and shows or switches its model. `/set MODEL` remains main/default. |

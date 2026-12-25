@@ -418,16 +418,17 @@ class ConsoleSink:
             return
         name = _printed_as(event)
         # A call's events ask for themselves: by its id, and a failure shows.
-        kept = event.name not in ("tool_call", "tool_result") and self._keeps_back(name)
-        if kept and name in events.PRINTED_FIRST:
+        before = events.PRINTED_FIRST.get(name, "")
+        kept = event.name not in ("tool_call", "tool_result") and self._keeps_back(name, before=before)
+        if kept and before:
             self._hold(name, functools.partial(handler, **event.fields))
         if not kept or name == "answer_end":
             handler(**event.fields)
 
-    def _keeps_back(self, name: str, key: str = "") -> bool:
+    def _keeps_back(self, name: str, key: str = "", before: str = "") -> bool:
         # A program's own table may only emit.
         keeps_back = getattr(getattr(self._telemetry, "hooks", None), "keeps_back", None)
-        return keeps_back is not None and keeps_back(name, key=key)
+        return keeps_back is not None and keeps_back(name, key=key, before=before)
 
     def _hold(self, name: str, show: Callable[[], None], key: str = "", drop: Callable[[], None] | None = None) -> None:
         self._telemetry.hooks.hold(events.PRINTED_FIRST[name], name, show, key=key, drop=drop)
@@ -452,7 +453,7 @@ class ConsoleSink:
         if not (tool_output(name, screen or result, args).failed or (view or {}).get("error")):
             if opened is None and self._keeps_back("tool_call", call_id):
                 return
-            if self._keeps_back("tool_result", call_id):
+            if self._keeps_back("tool_result", call_id, before="tool_result"):
                 kept = ScreenResult([], kept_back=True)
                 self._trace.returned(context, opened, kept)
                 self._hold("tool_result", functools.partial(draw, result, screen=screen), call_id,

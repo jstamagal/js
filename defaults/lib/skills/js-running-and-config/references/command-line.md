@@ -167,7 +167,7 @@ REPL runs the same table as `/NAME ...`.
 | `js expand` | Print a prompt file, or an agent's whole prompt, expanded as a run would send it (`js/expand_cli.py`); runs no model. | `js expand [FILE…] [-a AGENT] [-m M] [-C DIR] [-s SESSION] [-p TEXT] [--mode repl\|headless] [--messages] [--trace] [--json]`. |
 | `js demo` | Print one of everything js draws, through the code a chat draws with, in the theme and settings in force (`js/demo.py`); `/demo` is the same in a REPL window. | `js demo [GROUP…] [-o FILE] [--width N] [--theme NAME] [--extra K=V]`; groups `conversation tools notices chrome colors`. |
 | `js board` | The board log's latest entries, then what agents post. | `js board [WHICH] [-n N] [--no-follow]`. |
-| `js say` | Send a message to a running js's main agent, or to the subagent TARGET names. | `js say [--room ROOM] [TARGET] TEXT`. |
+| `js say` | Send a message to a running js's main agent, or to the subagent TARGET names. | `js say [--room ROOM] [TARGET] TEXT`. In the REPL `/say TEXT` is the user's own message. |
 | `js completions` | Print the script that completes `js` at Tab, made from js's own parsers (`js/shell_completion.py`); `just install` writes all three. | `js completions bash\|zsh\|fish`. |
 
 A command is a word, never a flag: `js init`, not `js --init`.
