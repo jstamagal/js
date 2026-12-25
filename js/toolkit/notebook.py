@@ -18,9 +18,11 @@ from typing import Any
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07")
 # Characters of one output's text shown per shown line.
 _CHARS_PER_LINE = 200
-# Characters of any line shown. A read shows whole lines, and none that is
-# longer than its page, which many reads at once make small.
-_LINE_MAX = 2000
+# A line of more characters is numbered as several, so that a page made small by
+# many reads at once has room for one; `joined` makes them one line again. The
+# mark that ends each but the last is a character no text has.
+_PART = 250
+_PART_END = "\ufdd0"
 
 
 def _load(data: bytes) -> dict | None:
@@ -64,13 +66,14 @@ def _language(notebook: dict) -> str:
     return str(info.get("name") or spec.get("language") or "")
 
 
-def _cut(line: str, most: int) -> str:
-    return line if len(line) <= most else line[:most] + " [...]"
+def joined(page: str) -> str:
+    """A page of `cells` as the model reads it."""
+    return page.replace(f"{_PART_END}\n", "").replace(_PART_END, " [...]")
 
 
 def _clip(text: str, max_lines: int) -> list[str]:
     lines = _ANSI.sub("", text).rstrip("\n").splitlines()
-    shown = [_cut(line, _CHARS_PER_LINE) for line in lines[:max_lines]]
+    shown = [line if len(line) <= _CHARS_PER_LINE else line[:_CHARS_PER_LINE] + " [...]" for line in lines[:max_lines]]
     if len(lines) > max_lines:
         shown.append(f"[+{len(lines) - max_lines} more lines]")
     return shown
@@ -132,7 +135,6 @@ def cells(data: bytes, shown: str, max_lines: int, after: int) -> str | None:
                 if isinstance(output, dict):
                     out.extend(f"  {line}" for line in summarize_output(output, max(0, max_lines)))
     # A NUL would make it a binary file.
-    lines = "\n".join(out).replace("\0", "\ufffd").split("\n")
-    if max(map(len, lines)) > _LINE_MAX:
-        lines = [_cut(line, _LINE_MAX) for line in lines]
-    return "\n".join(lines)
+    return "\n".join(line if len(line) <= _PART else f"{_PART_END}\n".join(
+        line[at:at + _PART] for at in range(0, len(line), _PART))
+        for line in "\n".join(out).replace("\0", "\ufffd").split("\n"))

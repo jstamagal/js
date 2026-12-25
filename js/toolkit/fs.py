@@ -161,6 +161,8 @@ def read(path: str, offset: float | None = None, limit: float | None = None, *, 
             result = _image(target, page, shown, data, context)
         else:
             page = page.within(most + pi_text.NOTICE_BYTES)
+            if before:
+                page.read_as = notebook.joined
             result = Page(page)
     first, last = 1.0, math.inf
     if isinstance(page, pi_text.Page):

@@ -109,31 +109,35 @@ def places(cwd: str, path: str) -> list[tuple[str, str]]:
     return list(zip(names[::2], names[1::2], strict=True))
 
 
-@dataclass(frozen=True)
+@dataclass
 class Page:
     """Lines of a file as a read gives them: ``body``, the file's own text,
     from line ``first`` on, and ``notice``, which says where the rest of its
-    ``total`` lines is; empty when there is none."""
+    ``total`` lines is; empty when there is none. ``read_as`` makes of the body
+    what the model reads."""
 
     body: str
     notice: str
     first: float
     total: float
     shown: str
+    read_as: Callable[[str], str] = str
 
     def within(self, most: int) -> Page:
         """The lines of it that fit in ``most`` bytes, the notice included."""
         body = self.body.encode()
         if len(body) + len(self.notice.encode()) <= most:
             return self
-        return _page(self.shown, "shorten", *_sized(body), self.first, self.total, max(0, most - NOTICE_BYTES),
+        page = _page(self.shown, "shorten", *_sized(body), self.first, self.total, max(0, most - NOTICE_BYTES),
                      *_sized(utf8(self.shown)))
+        page.read_as = self.read_as
+        return page
 
     def each(self, change: Callable[[str], str]) -> Page:
         return replace(self, body=change(self.body), notice=change(self.notice))
 
     def __str__(self) -> str:
-        return self.body + self.notice
+        return self.read_as(self.body) + self.notice
 
 
 def _page(shown: str, name: str, *given: Any) -> Page | str:

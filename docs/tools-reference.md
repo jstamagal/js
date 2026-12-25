@@ -68,11 +68,12 @@ id (the nbformat `id`, or a collision-free `cell-N` positional name for an older
 notebook that has none), type, execution count and source, then each output
 summarised. A stream or `text/plain` output shows at most
 `NOTEBOOK_OUTPUT_LINES_MAX` lines; other MIME types show only their size; an
-error shows `ename: evalue`, and any line stops after 2000 characters. With
-`offset` or `limit` it shows the raw JSON, which `edit` works on. The cells are
-the lines after the JSON's last, which the first line names, so a long notebook
-reads on at the `offset` each page ends with. A `.ipynb` that is not a notebook
-is read as text.
+error shows `ename: evalue`. With `offset` or `limit` it shows the raw JSON,
+which `edit` works on. The cells are the lines after the JSON's last, which the
+first line names, so a long notebook reads on at the `offset` each page ends
+with. A line of a cell counts as one for every 250 characters, so a page can end
+inside it, with `[...]`, and the next goes on there. A `.ipynb` that is not a
+notebook is read as text.
 
 ### `write`
 
