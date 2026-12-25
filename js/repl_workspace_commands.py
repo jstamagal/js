@@ -61,6 +61,9 @@ def _cmd_cd(arg: str, state: ReplState, cfg: Config) -> str | None:
     return None
 
 
+_JAIL_USAGE = "/jail add <path>[:ro|:rw] | drop <path>"
+
+
 def _bind(arg: str) -> _jail.Bind:
     """The path, and its access, that `/jail add` and `/jail drop` name; a
     relative one from the working directory. Raises ValueError."""
@@ -95,8 +98,8 @@ def _jail_drop(arg: str, state: ReplState, cfg: Config) -> str | None:
         return msgs.NO_JAIL.said(verb="jail drop")
     try:
         path = _bind(arg).path
-    except ValueError as exc:
-        return msgs.DROP_BAD.said(error=exc)
+    except ValueError:
+        return msgs.USAGE.said(usage=_JAIL_USAGE)
     if path.resolve() == jail.root:
         return msgs.DROP_ROOT.said(path=path)
     dropped = next((bind for bind in jail.added if bind.path == path), None)
@@ -119,7 +122,7 @@ def _cmd_jail(arg: str, state: ReplState, cfg: Config) -> str | None:
     if verb == "add":
         return _jail_add(rest, state, cfg)
     if verb != "drop":
-        return msgs.USAGE.said(usage="/jail add <path>[:ro|:rw] | drop <path>")
+        return msgs.USAGE.said(usage=_JAIL_USAGE)
     sup = supervisor.get_current()
     if sup is not None and sup.turn_active():
         return msgs.TURN_RUNNING.said(command="/jail drop")

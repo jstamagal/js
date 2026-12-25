@@ -800,7 +800,6 @@ ADD_HIDDEN = Message("/jail add: hidden in the jail (JAIL_HIDE), an add does not
 ADD_DONE = Message(
     "{path} is visible in the jail, {access}, from the next tool call. A running kernel or "
     "terminal session sees it after a restart.")
-DROP_BAD = Message("/jail drop: {error}")
 DROP_ROOT = Message("/jail drop: {path} is the -C root and cannot be dropped.")
 DROP_UNKNOWN = Message("/jail drop: {path} was not added with /jail add.")
 DROP_CWD = Message("/jail drop: the working directory is inside it, /cd out of it first: {path}")
