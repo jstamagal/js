@@ -8,29 +8,30 @@ from typing import Any
 from ..mcp_config import MCPServer
 
 REDACTED = "[REDACTED]"
-# Whole words where a longer one is common in a plain setting's name:
-# KEYBOARD_LAYOUT, AUTHOR, PASSIVE_MODE.
-_CREDENTIAL_NAME = r"token|secret|pwd|credential|cookie|signature|pass(?!iv)|keys?(?![a-z])|auth(?!or(?!i[sz]))"
-_URL_PASSWORD = r"://[^/\s:@]*:([^/\s@]+)@"
+# Without the common words that only begin like a credential: KEYBOARD_LAYOUT,
+# KEYWORDS, AUTHOR, PASSIVE_MODE.
+_CREDENTIAL_NAME = (r"token|secret|pwd|credential|cookie|signature|pass(?!iv)"
+                    r"|key(?!board|word|map|pad|stroke)|auth(?!or(?!i[sz]))")
+# Not postgres:postgres@: that password is an ordinary word of the results.
+_URL_PASSWORD = r"://([^/\s:@]*):(?!\1@)([^/\s@]+)@"
 
 
 def credentials(server: MCPServer) -> set[str]:
     """Every header value but the shortest ones, URL passwords, and the
-    values that env, flag, `Name: value` argument and URL query names say are
-    credentials."""
+    values that env, flag, --header and URL query names say are credentials."""
     texts = (*server.args, *server.env.values(), server.url or "")
-    named = [*server.env.items(), *server.headers.items(), *(arg.partition(":")[::2] for arg in server.args)]
+    named = [*server.env.items(), *server.headers.items()]
     named += (field for text in texts for field in urllib.parse.parse_qsl(text.partition("?")[2]))
     # --api-key=abc and --token abc
     for arg, following in zip(server.args, (*server.args[1:], "-")):
         flag, inline, value = arg.partition("=")
         if flag.startswith("-") and (inline or not following.startswith("-")):
-            named.append((flag, value if inline else following))
+            value = value if inline else following
+            named.append(value.partition(":")[::2] if flag in {"-H", "--header"} else (flag, value))
     found = {value.strip() for name, value in named if re.search(_CREDENTIAL_NAME, name.lower())}
     # A server may echo the abc of "Bearer abc" without the scheme.
-    found |= {value.partition(" ")[2].strip() for value in found
-              if value.lower().startswith(("bearer ", "basic ", "token "))}
-    found.update(password for text in texts for password in re.findall(_URL_PASSWORD, text))
+    found |= {value.partition(" ")[2].strip() for value in found}
+    found.update(password for text in texts for _user, password in re.findall(_URL_PASSWORD, text))
     return (found | {value for value in server.headers.values() if len(value) > 3}) - {""}
 
 

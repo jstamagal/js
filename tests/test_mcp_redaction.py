@@ -21,7 +21,7 @@ def test_env_is_masked_by_name_and_every_header():
 
 def test_the_credential_of_an_authorization_value_is_masked_alone():
     shown = redact("Bearer echoes xyz789 and abc123",
-                   headers={"Authorization": "Bearer abc123"}, env={"REMOTE_AUTH": "Bearer xyz789"})
+                   headers={"Authorization": "Bearer abc123"}, env={"remoteAuthKeyId": "Bot xyz789"})
     assert shown == f"Bearer echoes {REDACTED} and {REDACTED}"
 
 
@@ -31,6 +31,12 @@ def test_the_credential_of_an_authorization_value_is_masked_alone():
 ])
 def test_a_credential_in_an_argument_is_masked(args):
     assert redact("say abc while we serve -v", args=args) == f"say {REDACTED} while we serve -v"
+
+
+def test_image_tags_volumes_and_a_password_that_is_the_user_name_are_no_credentials():
+    args = ("run", "-v", "/home/u/secrets:/data", "mcp/token-counter:1", "postgresql://postgres:postgres@localhost/db")
+    text = "10 items in /data, owned by postgres"
+    assert redact(text, args=args) == text
 
 
 def test_a_credential_query_field_is_masked():

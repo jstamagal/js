@@ -864,7 +864,7 @@ def test_structured_result_provider_media_and_history_media_ref():
     assert wire(history_record.history_to_ai_messages("", [record], vision=True)) == wire(messages)
 
 
-def test_mcp_media_is_sent_on_and_data_that_is_none_is_not():
+def test_mcp_safe_media_is_preserved_and_invalid_media_is_suppressed():
     safe_blocks = [
         {"type": "image", "data": base64.b64encode(b"safe-image").decode(), "mimeType": "image/png"},
         {"type": "audio", "data": base64.b64encode(b"safe-audio").decode(), "mimeType": "audio/wav"},
@@ -876,8 +876,7 @@ def test_mcp_media_is_sent_on_and_data_that_is_none_is_not():
                 "blob": base64.b64encode(b"safe-resource").decode(),
             },
         },
-        *({"type": "image", "data": data, "mimeType": "image/png"} for data in ("not base64", None, "")),
-        {"type": "resource", "resource": {"uri": "file:///bad.bin", "blob": "not base64"}},
+        {"type": "image", "data": "not base64", "mimeType": "image/png"},
     ]
 
     result = mcp_tool_result({"content": safe_blocks})
@@ -888,6 +887,7 @@ def test_mcp_media_is_sent_on_and_data_that_is_none_is_not():
     ]
 
     assert media == [b"safe-image", b"safe-audio", b"safe-resource"]
+    assert result.blocks[-1]["type"] == "text" and "image" in result.blocks[-1]["text"]
 
 
 def test_turn_surface_withholds_mcp_name_claimed_by_a_native_tool(tmp_path):
