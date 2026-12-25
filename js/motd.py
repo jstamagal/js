@@ -45,9 +45,12 @@ def pick(motd_file: str | None, motd_dir: str | None) -> str | None:
 
 _SGR = re.compile(r"\x1b\[([0-9;]*)m")
 _EMPTY = re.compile(r"(?<!\d)(?=;|$)")
-_CODE = re.compile(r"[34]8;(?:5;\d+|2;\d+;\d+;\d+)|\d+")
-# What a code turns off; for the other attributes that is the code 20 below.
-_OFF = {22: (1, 2), 25: (5, 6), 39: ("text",), 49: ("behind",)}
+_CODE = re.compile(r"[345]8;(?:5;\d+|2;\d+;\d+;\d+)|\d+")
+# What a code turns on, and what one turns off.
+_ON = {**{number: number for number in range(1, 10)},
+       **dict.fromkeys((*range(30, 39), *range(90, 98)), "text"),
+       **dict.fromkeys((*range(40, 49), *range(100, 108)), "behind")}
+_OFF = {22: (1, 2), 23: (3,), 24: (4,), 25: (5, 6), 27: (7,), 28: (8,), 29: (9,), 39: ("text",), 49: ("behind",)}
 
 
 def lines_for_scrollback(text: str) -> str:
@@ -60,11 +63,8 @@ def lines_for_scrollback(text: str) -> str:
             number = int(code.partition(";")[0])
             if number == 0:
                 state.clear()
-            elif number < 10:
-                state[number] = code
-            elif number < 30 or number in _OFF:
-                for on in _OFF.get(number, (number - 20,)):
-                    state.pop(on, None)
-            else:
-                state["text" if number // 10 in (3, 9) else "behind"] = code
+            elif number in _ON:
+                state[_ON[number]] = code
+            for on in _OFF.get(number, ()):
+                state.pop(on, None)
     return "\n".join(out)

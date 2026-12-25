@@ -21,3 +21,7 @@ def test_the_carried_colour_does_not_grow_with_the_art():
     out = motd.lines_for_scrollback(art)
     assert len(out) < 2 * len(art)
     assert out.split("\n")[1] == "\x1b[30m\x1b[31mrow1"
+
+
+def test_a_code_that_is_no_colour_leaves_the_background_of_the_lines_below():
+    assert motd.lines_for_scrollback("\x1b[44m\x1b[53mtitle\nbody").endswith("\n\x1b[44mbody")
