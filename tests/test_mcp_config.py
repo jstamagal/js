@@ -161,10 +161,12 @@ def test_duplicate_json_server_names_are_rejected():
     assert result.error
 
 
-@pytest.mark.parametrize("bad", [0, -5, float("nan"), float("inf"), "30", True])
-def test_bad_request_timeout_is_a_config_error(bad):
-    with pytest.raises(mcp_config.MCPConfigError):
-        mcp_config.resolve({"MCP_SERVERS": {}, "MCP_TIMEOUT": bad})
+@pytest.mark.parametrize("bad", ["0", "-5", "nan", "inf"])
+def test_a_timeout_the_event_loop_cannot_wait_is_refused(bad):
+    live = settings.seed_defaults()
+    before = live["MCP_TIMEOUT"]
+    assert setcmd.set_command(live, f"MCP_TIMEOUT {bad}").error
+    assert mcp_config.resolve(live).request_timeout_s == before
 
 
 def test_request_timeout_values_that_resolve():
