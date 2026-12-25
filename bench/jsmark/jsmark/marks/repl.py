@@ -622,11 +622,12 @@ def vi_cases(sf: dict) -> list[ReplCase]:
     mode on and back off through the ex line, which works from any vi state."""
     out: list[ReplCase] = []
     # vi mode: a multi-line input and the ex line
-    # said by js, or keys typed at once go to the mode before it
+    # both ways said by js, or keys typed at once go to the mode before it
     vi = lambda s: s.line("/set EDITING_MODE vi", shows_to("to: vi", "to: vi"))  # noqa: E731
     # ggdG: every line a sample left in the input, where `clear` empties one
     emacs = lambda s: (s.term.send("\x1b"), s.settle(60, 2), s.term.send("ggdG"), s.settle(60, 2),  # noqa: E731
-                       s.term.send(":"), s.settle(60, 2), s.term.send("set EDITING_MODE emacs\r"), s.settle(120, 3),
+                       s.term.send(":"), s.settle(60, 2), s.term.send("set EDITING_MODE emacs\r"),
+                       s.term.wait(lambda sc: shows_to("to: emacs", "to: emacs")(sc, None), since=0, timeout=WAIT_S),
                        s.clear())
     out += [
         ReplCase("multi-line-input", "newline", lambda s: (vi(s), s.clear(), s.term.send("i"), s.type("first line"),
