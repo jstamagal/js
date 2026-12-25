@@ -184,7 +184,7 @@ A sampling flag beats an `--extra` naming the same setting, because flags are
 appended after the `--extra` entries. Settings in general:
 `defaults/settings.json < ~/.js/settings.json < ~/.js/jsrc < .js/settings.json < .js/jsrc < .js/settings.local.json < .js/jsrc.local < presets < env < --extra`.
 
-## The run banner tells you the route
+## Under `--debug` the run banner tells you the route
 
 ```
 *** run  host=gpubox  model=qwen  key=none  wire=anthropic
