@@ -83,6 +83,7 @@ def _exec_ended(command: str, timeout: int, call: events.HandlerCall | None, sta
                 outcome: hookexec.ExecOutcome | OSError) -> str | None:
     if isinstance(outcome, OSError):
         failure = msgs.EXEC_FAILED.said(command=command, error=outcome)
+        hookexec.refuse_unfinished(call, str(failure))
     else:
         if outcome.returncode is None:
             failure = msgs.EXEC_TIMED_OUT.said(command=command, seconds=timeout)

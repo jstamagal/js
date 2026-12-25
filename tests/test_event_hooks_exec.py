@@ -286,6 +286,16 @@ def test_tool_call_handler_decides_from_the_call_on_stdin(tmp_path):
     assert results[0]["content"].splitlines()[0] == "ERROR: no echo"
 
 
+def test_a_tool_call_handler_that_cannot_start_refuses_the_call(tmp_path, monkeypatch):
+    monkeypatch.setenv("SHELL", "/nonexistent-shell")
+    state, cfg = _state(tmp_path)
+    _on(state, cfg, "tool_call exec exit 0")
+
+    ran, results = _run_one_tool_call(tmp_path, state)
+
+    assert ran == [] and results[0]["content"].startswith("ERROR:")
+
+
 def test_tool_call_handler_timeout_refuses_the_call(tmp_path):
     state, cfg = _state(tmp_path)
     state.settings["EXEC_TIMEOUT"] = 1
