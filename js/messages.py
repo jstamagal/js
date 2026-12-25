@@ -2321,6 +2321,8 @@ SESSION_BRANCH_NO_MESSAGE = Message("{path} has no message {message}")
 SESSION_RECORDS_SKIPPED = Message(
     "{path}: skipped {records} from an incompatible schema version. No migration to {version} yet. "
     "History may be incomplete.")
+SESSION_RECORDS_UNREADABLE = Message("{path}: {records} cannot be read. The chat goes on without.")
+SESSION_WRITTEN_BACK = Message("{path}: {messages} were gone from the file. js wrote them back.")
 
 # --- The ex line -------------------------------------------------------------
 

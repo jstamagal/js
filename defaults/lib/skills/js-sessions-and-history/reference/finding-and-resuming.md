@@ -241,5 +241,7 @@ What exists:
   raises `[Errno 116] session changed; reload before saving: '<path>'`; the REPL
   reloads from disk and drops its in-memory turn.
 - **Live list ≠ file**: healed silently with `rollback_to:N` + re-append.
+- **File gone or cut short while the chat is open**: the next save writes the
+  missing messages back and says so.
 - **Rotation conflict**: an archive that is not a byte-prefix of the live file;
   `js rotate` leaves both alone.

@@ -80,21 +80,14 @@ def _clear_and_save(attempt: CompactionAttempt, messages: list[dict], keep_recen
     long as ``again()`` says so and more than one is, and save what each round
     left. Returns (results_cleared, chars_reclaimed, the last ``again()``)."""
     file, stamp = attempt.cfg.session_file, M.config_stamp(attempt.cfg)
-    # Clearing changes no call and no id, so a whole history stays one. Of
-    # another, a save reads back more than it wrote (a result for each call
-    # without one), which the next round has to start from.
-    whole = M.whole(messages)
     first, earlier = messages.copy(), []
     total = reclaimed = 0
     try:
         while True:
             before = messages.copy()
             cleared, chars = microcompact(messages, keep_recent=keep_recent)
-            if cleared and whole:
+            if cleared:
                 earlier.append(before)
-            elif cleared:
-                M.persist_messages(file, before, stamp=stamp)
-                M.persist_messages(file, messages, stamp=stamp)
             total += cleared
             reclaimed += chars
             if not (more := again()) or keep_recent <= 1:
