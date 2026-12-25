@@ -49,7 +49,7 @@ A single line larger than a page is not shown; the result names a shell command 
 
 ## write
 
-Parameters: `path` and `content`, both required. It creates or replaces the file and makes missing folders. The bytes are the content as given; line endings are not converted. The result is `Successfully wrote to PATH`.
+Parameters: `path` and `content`, both required. It creates or replaces the file and makes missing folders. A file that is there keeps its BOM and its line endings; a new one gets the content as given. The result is `Successfully wrote to PATH`.
 
 ## edit
 

@@ -11,6 +11,7 @@ import errno
 import functools
 import io
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -278,6 +279,23 @@ def _save(context: ToolContext, target: Path, absolute: str, data: bytes) -> Non
         raise (_failed(exc, "open", absolute) if exc.filename else _failed(exc, "write")) from exc
 
 
+def _as_kept(before: str, content: str) -> str:
+    """``content`` with the BOM and the line endings of the text it replaces."""
+    if before.startswith("\ufeff") and not content.startswith("\ufeff"):
+        content = f"\ufeff{content}"
+    if "\r" not in before:
+        return content.replace("\r\n", "\n") if "\r" in content and "\n" in before else content
+    content = file_bytes.lf(content)
+    if before.count("\r") == before.count("\n") == before.count("\r\n"):
+        return content.replace("\n", "\r\n")
+    old, new = file_bytes.lf(before).split("\n"), content.split("\n")
+    ends, kept = re.findall("\r\n|\r|\n", before), list[str]()
+    for _, i1, i2, j1, j2 in difflib.SequenceMatcher(None, old, new).get_opcodes():
+        # A line that is new ends as the one before it.
+        kept += [ends[max(0, min(i1 + at, i2 - 1, len(ends) - 1))] for at in range(j2 - j1)]
+    return "".join(map(str.__add__, new[:-1], kept)) + new[-1]
+
+
 @_in_pi_words
 def write(path: str, content: str, *, context: ToolContext) -> str:
     from . import pi_text
@@ -286,18 +304,23 @@ def write(path: str, content: str, *, context: ToolContext) -> str:
     before = None
     try:
         target = context.resolve_path(absolute, write=True)
-        before = file_bytes.read_regular_bytes(target)
+        old = file_bytes.read_regular_bytes(target)
     except (OSError, RuntimeError) as exc:
         if not getattr(exc, "errno", None):
             raise _failed(exc, "realpath", absolute) from exc
         # Saving says what is wrong, if anything: a file may be written and not read.
     else:
-        _check_unchanged(context, target, before, "overwrite it")
+        _check_unchanged(context, target, old, "overwrite it")
+        try:
+            before = old.decode()
+        except UnicodeDecodeError:
+            before = old.decode("utf-8", "replace")
+        else:
+            content = _as_kept(before, content)
     data = pi_text.utf8(content)
     _save(context, target, absolute, data)
     context.reads.saw(target, data)
-    _view(path=str(target), before=None if before is None else before.decode("utf-8", "replace"), after=content,
-          bytes=len(data))
+    _view(path=str(target), before=before, after=content, bytes=len(data))
     return f"Successfully wrote to {path}"
 
 

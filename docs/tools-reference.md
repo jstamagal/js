@@ -81,7 +81,9 @@ Creates or replaces a file, and makes its missing folders.
 Parameters:
 
 - `path`
-- `content`: written as given; line endings are not converted.
+- `content`: a file that is there keeps its BOM and its line endings, each line
+  its own in a file that mixes them. A new one, or one that is not UTF-8, gets
+  the content as given.
 
 ### `edit`
 

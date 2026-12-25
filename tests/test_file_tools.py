@@ -304,6 +304,19 @@ assert not context.reads.paths()
     assert result.returncode == 0, result.stderr.decode("utf-8", errors="replace")
 
 
+@pytest.mark.parametrize("before, content, after", [
+    (b"\xef\xbb\xbfa\r\nb\r\n", "a\nc\nd", b"\xef\xbb\xbfa\r\nc\r\nd"),
+    (b"a\r\nb\nc\r\nd\n", "a\nb\nB\nc\nd\n", b"a\r\nb\nB\nc\r\nd\n"),
+    (b"a\nb\n", "a\r\nc\r\n", b"a\nc\n"),
+    (b"", "a\r\n", b"a\r\n"),
+    (b"\xff\r\n", "a\n", b"a\n"),
+], ids=["crlf and bom", "mixed", "lf", "empty", "not utf-8"])
+def test_a_file_written_over_keeps_its_line_endings_and_bom(tmp_path, before, content, after):
+    (tmp_path / "f").write_bytes(before)
+    assert not fs.write("f", content, context=ToolContext(cwd=tmp_path)).startswith("ERROR")
+    assert (tmp_path / "f").read_bytes() == after
+
+
 def test_a_write_goes_through_a_link_to_the_file(tmp_path):
     (tmp_path / "target").write_text("before\n")
     (tmp_path / "link").symlink_to(tmp_path / "target")
