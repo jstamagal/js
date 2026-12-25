@@ -2969,11 +2969,7 @@ DURATION_HOURS = Message("{h}h{m:02d}m{s:02d}s", banner=False)
 
 STATUS_RETRY = Message("retry {n}/{of} in {seconds:.0f}s", banner=False)
 
-KEY_ACTION_SUBMIT = "Send the input line (emacs mode)."
-
 KEY_ACTION_HISTORY_SEARCH = Message("Search every prompt in the history; pressed again, the next older match.", banner=False)
-
-KEY_ACTION_EX_OPEN = "Open the ex line (vi normal mode)."
 
 KEY_ACTION_EX_RUN = Message("Run the ex line.", banner=False)
 
