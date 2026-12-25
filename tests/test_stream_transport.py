@@ -7,6 +7,7 @@ import gc
 import json
 import logging
 import socket
+import ssl
 import subprocess
 from contextlib import suppress
 
@@ -271,7 +272,7 @@ def test_model_http_cookies_stay_on_their_login_route(monkeypatch):
     def response(request):
         return httpx2.Response(200, headers={"Set-Cookie": "sample=first; Path=/"})
 
-    def mock_client(_base_url):
+    def mock_client():
         return httpx2.AsyncClient(transport=httpx2.MockTransport(response))
 
     monkeypatch.setattr(chat_completions, "new_http_client", mock_client)
@@ -333,16 +334,38 @@ def test_client_pool_tracks_effective_login_headers_and_excludes_request_default
     asyncio.run(drive())
 
 
-def test_a_certificate_added_while_js_runs_is_trusted_by_the_next_client(tmp_path, monkeypatch):
-    for name in ("one", "two"):
-        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", tmp_path / "key",
-                        "-out", tmp_path / name, "-days", "1", "-subj", f"/CN={name}"], capture_output=True, check=True)
+def test_an_open_client_goes_by_the_ca_certificates_there_are_now(tmp_path, monkeypatch):
+    import httpx2
+
+    for name in ("other", "server"):
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", tmp_path / f"{name}.key",
+                        "-out", tmp_path / name, "-days", "1", "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost"],
+                       capture_output=True, check=True)
     trusted = tmp_path / "ca.pem"
-    trusted.write_bytes((tmp_path / "one").read_bytes())
     monkeypatch.setenv("SSL_CERT_FILE", str(trusted))
-    assert len(chat_completions.tls().get_ca_certs()) == 1
-    trusted.write_bytes((tmp_path / "one").read_bytes() + (tmp_path / "two").read_bytes())
-    assert len(chat_completions.tls().get_ca_certs()) == 2
+    served = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    served.load_cert_chain(tmp_path / "server", tmp_path / "server.key")
+
+    async def answer(reader, writer):
+        await reader.readuntil(b"\r\n\r\n")
+        writer.write(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
+        writer.close()
+
+    async def drive():
+        async with await asyncio.start_server(answer, "127.0.0.1", 0, ssl=served) as server:
+            url = f"https://localhost:{server.sockets[0].getsockname()[1]}/"
+            for sdk in ("openai", "anthropic"):
+                client = model_client._shared_http_client((sdk, sdk, url, "synthetic-key", ()))
+                trusted.write_bytes((tmp_path / "other").read_bytes())
+                with pytest.raises(httpx2.ConnectError, match="CERTIFICATE_VERIFY_FAILED"):
+                    await client.get(url)
+                trusted.write_bytes((tmp_path / "server").read_bytes())
+                assert (await client.get(url)).status_code == 204
+                trusted.unlink()
+                assert (await client.get(url)).status_code == 204
+            await model_client.close_shared_http_clients()
+
+    asyncio.run(drive())
 
 
 def test_concurrent_requests_on_one_client_see_only_their_own_hooks():

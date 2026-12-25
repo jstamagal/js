@@ -94,32 +94,33 @@ reasoning_blocks_sink: contextvars.ContextVar[ReasoningBlocks | None] = contextv
 )
 
 
-def tls() -> ssl.SSLContext:
-    """httpx2's own TLS context, one for all clients until the CA certificates
-    change: making it reads them all, which costs more than a request."""
-    default = ssl.get_default_verify_paths()
-    places = (os.environ.get("SSL_CERT_FILE"), os.environ.get("SSL_CERT_DIR"), default.openssl_cafile, default.openssl_capath,
-              *httpcore2._ssl.CA_FILE_CANDIDATES)
-    return _tls(tuple((place, paths.file_stamp(place)) for place in places if place))
+class _TLS:
+    """httpx2's own TLS context, one for all clients: made for the first https
+    connection, since that reads every CA certificate and costs more than a
+    request, and again for the next one after they changed. While they cannot
+    be read, as when a file is being replaced, the last context stays."""
 
-
-@functools.lru_cache(maxsize=1)
-def _tls(_certificates: tuple[Any, ...]) -> ssl.SSLContext:
-    return httpx2.create_ssl_context()
-
-
-class _LateTLS:
-    """`tls` for a client of a plain http server: made if it sends the client
-    on to an https one."""
+    _made: tuple[Any, ssl.SSLContext | None] = None, None
 
     def __getattr__(self, name: str) -> Any:
-        return getattr(tls(), name)
+        default = ssl.get_default_verify_paths()
+        places = (os.environ.get("SSL_CERT_FILE"), os.environ.get("SSL_CERT_DIR"), default.openssl_cafile,
+                  default.openssl_capath, *httpcore2._ssl.CA_FILE_CANDIDATES)
+        certificates = [(place, paths.file_stamp(place)) for place in places if place]
+        if self._made[0] != certificates:
+            try:
+                self._made = certificates, httpx2.create_ssl_context()
+            except OSError:
+                if self._made[1] is None:
+                    raise
+        return getattr(self._made[1], name)
 
 
-def new_http_client(base_url: str | None) -> httpx2.AsyncClient:
-    plain = base_url is not None and base_url.startswith("http:")
-    return httpx2.AsyncClient(timeout=_TIMEOUT, limits=_LIMITS, follow_redirects=True,
-                              verify=_LateTLS() if plain else tls())
+TLS: Any = _TLS()
+
+
+def new_http_client() -> httpx2.AsyncClient:
+    return httpx2.AsyncClient(timeout=_TIMEOUT, limits=_LIMITS, follow_redirects=True, verify=TLS)
 
 
 @functools.cache
@@ -207,7 +208,7 @@ class ChatProvider:
         self.base_url = base_url or os.environ.get("OPENAI_BASE_URL") or BASE_URL
         self.api_key = os.environ.get("OPENAI_API_KEY") if api_key is None else api_key
         self.headers = headers
-        self.http_client = http_client or new_http_client(self.base_url)
+        self.http_client = http_client or new_http_client()
         self._owns_client = http_client is None
         self.reasoning_content = reasoning_content
         self.reasoning_blocks = reasoning_blocks

@@ -426,7 +426,7 @@ from one without it, so each of its starts compiles.
   at import (`js.lazy`).
 - A dataclass's `__init__` is compiled when its hundredth object is made;
   until then `js.lazy` fills the objects in.
-- All clients share one TLS context until a CA certificate changes, and a plain
-  http server's client has none.
+- All clients share one TLS context: made at the first https connection, and
+  again at the first one after a CA certificate changed.
 - The system prompt's git jail is only made in a directory with a `.git` in it
   or above it.
