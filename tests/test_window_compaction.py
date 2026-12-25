@@ -65,7 +65,7 @@ def test_idle_worker_compacts_and_resumes_while_main_is_busy(monkeypatch, tmp_pa
         memory.append_mark(path, "session_reset")
         memory.append_message(path, {"role": "user", "content": disk_only})
         memory.append_message(path, {"role": "assistant", "content": "saved tail"})
-        before = cfg.session_file.read_bytes()
+        before = _contents(cfg.session_file)
         await on_line("/set COMPACTION_EXTERNAL_MODEL main-summarizer")
         try:
             # A line sent right behind /compact queues until the mark is saved.
@@ -90,7 +90,7 @@ def test_idle_worker_compacts_and_resumes_while_main_is_busy(monkeypatch, tmp_pa
                       if marker.startswith("compaction:")]
             assert mark["forced"] is forced
             assert worker_old.encode() in journal
-            assert cfg.session_file.read_bytes() == before
+            assert _contents(cfg.session_file) == before
 
             windows.switch(1)
             await on_line("/compact up to here")
@@ -142,6 +142,7 @@ def test_busy_worker_refuses_compaction_even_though_main_is_idle(monkeypatch, tm
         worker_before = path.read_bytes()
         try:
             await on_line("busy worker turn")
+            main_before = cfg.session_file.read_bytes()
             assert not sup.turn_active() and worker.busy()
             await on_line("/compact up to here")
             assert calls == []

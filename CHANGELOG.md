@@ -778,6 +778,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **What you type in a subagent's window stays with that subagent.** When the main agent killed it, your unsent lines landed in what you were typing to the main agent; they come back in the subagent's window. A line typed while the main agent's own message to it waited started a second run that failed without a word. `/model` and `/set EFFORT` typed there reach its next request, also after the window was closed and opened again, and a typed line that fails says why. A subagent's lines no longer land in the middle of the main agent's sentence under `js -p --debug`.
+- **A swarm agent hears its own subagents**: their questions and their results, and those still running when it ends are stopped.
+- **A restarted subagent that has ended is not listed as interrupted again** at every resume.
 - **`just sync` failed on musl Linux because Playwright has no musllinux distribution.** Moved the browser backend to an optional extra, made `just` select it automatically on supported libc targets, and skip only the Playwright integration test when the backend cannot be installed.
 - **Test `test_run_turn_hydrates_tool_context_caps_from_config` assertion was too loose.** The old assertion only checked for `"--- stdout ---\nabc"` in the result; the capped subprocess runner appends a truncation marker that the assertion now also verifies, preventing false passes when the truncation message is absent.
 

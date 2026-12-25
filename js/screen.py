@@ -195,7 +195,8 @@ class Windows:
     it active until it is shown, and asks for one only to show the mark.
     ``WINDOW_MAX`` caps how many windows are open at once. ``parent_of``
     names the window of whatever started a window's owner, for `up`;
-    ``left`` hears of each window that leaves the screen and stays open,
+    ``entered`` hears of each window made the current one, ``left`` of
+    each window that leaves the screen and stays open,
     ``closed`` of each window closed. Once `attach` has told it the loop and
     the application, each window has its `Pane`."""
 
@@ -228,6 +229,7 @@ class Windows:
         # The number of the open window whose owner started this one's; None
         # when there is none open.
         self.parent_of: Callable[[View], int | None] = lambda view: None
+        self.entered: Callable[[View], None] = lambda view: None
         self.left: Callable[[View], None] = lambda view: None
         self.closed: Callable[[View], None] = lambda view: None
         # The mouse over them, once they are on a screen (`build_app`).
@@ -324,6 +326,7 @@ class Windows:
         self.current = number
         view = self._views[number]
         view.active = False
+        self.entered(view)
         self.invalidate()
 
     def switch(self, number: int) -> bool:
