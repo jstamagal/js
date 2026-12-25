@@ -353,17 +353,19 @@ def edit(path: str, edits: list[dict[str, str]], *, context: ToolContext) -> Too
             raise pi_text.NotText
         before = old.decode()
         pairs = [(each["oldText"], each["newText"]) for each in edits]
-        # Text this long that is there exactly tells that the model knows it.
+        # Text this long that is there exactly tells that the model knows it,
+        # and any does when js could name no change for it to look at.
         known = _check_unchanged(context, target, old, "edit it", lambda: all(
-            len(text) >= context.edit_read_bypass_characters and file_bytes.lf(text) in file_bytes.lf(before)
+            file_bytes.lf(text) in file_bytes.lf(before) and (
+                len(text) >= context.edit_read_bypass_characters or context.reads.read_in_part(target, old))
             for text, _ in pairs))
         new = pi_text.edit(old, pairs, shown, context.edit_fuzzy)
     except (pi_text.NotText, UnicodeDecodeError):
         raise pi_text.Failed(f"{shown} is not UTF-8 text, and an edit would damage it; "
                              "nothing was written.") from None
     _save(context, target, str(target), new)
-    if known:
-        context.reads.saw(target, new)
+    # A change that was let pass is still unseen, whatever the lines of the edit.
+    context.reads.saw(target, new, *(() if known else (0, 0)))
     after = new.decode()
     _view(path=str(target), before=before, after=after, edits=len(edits), replacements=len(edits))
     said = f"Successfully replaced {len(edits)} block(s) in {shown}."

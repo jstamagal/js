@@ -122,8 +122,10 @@ has then seen the file as it is, and the same call goes through. A `read` of som
 lines shows a change only when the result, after every cap, holds all the lines
 that changed. An `edit` whose old texts are all at least
 `EDIT_READ_BYPASS_CHARACTERS` long and exactly in the file goes through at once,
-and the change stays unseen. A file the model
-never read is written and edited without a question, and one over
+and the change stays unseen. After a restart js cannot tell what changed: once
+the model has read some of the file as it is now, old texts of any length do,
+and a `write` is refused once unless one read has shown all of it. A file the
+model never read is written and edited without a question, and one over
 `FILE_BYTES_MAX` is not followed.
 
 ### `remove`

@@ -66,6 +66,9 @@ class ReadLedger:
         self._file: Path | None = None
         self._hashes: dict[Path, str] = {}
         self._kept: dict[Path, bytes] = {}
+        # By file, the hash of what it held when the model read a part of it
+        # and js no longer knew what had changed there.
+        self._read_in_part: dict[Path, str] = {}
 
     def saw(self, path: Path, data: bytes, first: float = 1, last: float = math.inf) -> tuple[str, bytes | None] | None:
         """The model has seen lines ``first`` to ``last`` of ``path``, which
@@ -80,6 +83,8 @@ class ReadLedger:
             known_hash, content_hash = self._hashes.get(path), hash_bytes(data)
             if known_hash not in (None, content_hash) and (first > 1 or last < math.inf) and (
                     known is None or not _changed_within(known, data, first, last)):
+                if known is None:
+                    self._read_in_part[path] = content_hash
                 return None
             self._kept.pop(path, None)
             self._kept[path] = data
@@ -106,6 +111,12 @@ class ReadLedger:
             self._save()
             self.saw(path, data, first, last)
 
+    def read_in_part(self, path: Path, data: bytes) -> bool:
+        """Whether the model has read a part of ``path`` as it is now,
+        ``data``, and js cannot tell what changed in the rest."""
+        with self._lock:
+            return self._read_in_part.get(path) == hash_bytes(data)
+
     def as_seen(self, path: Path) -> tuple[str, bytes | None] | None:
         """The hash of what ``path`` held when the model last saw it, and the
         bytes themselves unless they are no longer kept; None when it never
@@ -123,6 +134,7 @@ class ReadLedger:
         with self._lock:
             self._hashes.clear()
             self._kept.clear()
+            self._read_in_part.clear()
 
     def persist_to(self, file: Path | None) -> None:
         """Keep the hashes in ``file`` from now on, so js restarted on the

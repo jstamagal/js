@@ -293,6 +293,16 @@ def test_what_a_chat_has_read_is_known_after_a_restart_and_in_no_other_chat(tmp_
     assert _edit("f", "changed", "mine", chat("one")).startswith("ERROR: ")
     assert not _edit("f", "changed", "mine", chat("two")).startswith("ERROR")
 
+    # A part read after the restart is enough for edits, and not to write over the rest.
+    target.write_text(_lines(40))
+    fs.read("f", context=chat("three"))
+    target.write_text(_lines(40).replace("line 5\n", "from outside\n"))
+    context = chat("three")
+    fs.read("f", 20, 10, context=context)
+    for line in ("line 21\n", "line 22\n"):
+        assert not _edit("f", line, "mine\n", context).startswith("ERROR")
+    assert fs.write("f", _lines(40), context=context).startswith("ERROR: ")
+
 
 def test_a_subagent_has_its_own_reads(tmp_path):
     target = tmp_path / "f"
