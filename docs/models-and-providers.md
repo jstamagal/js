@@ -575,14 +575,16 @@ Precedence for a turn is:
 4. `JS_*` sampling env vars
 5. flags (`--temperature ...`, `--extra TEMPERATURE=...`), REPL `/set ...`
 
-Every set field is sent; an unset one never is. The fields a wire's SDK takes
+Every set field is sent, but for those Claude refuses; an unset one never is. The fields a wire's SDK takes
 as its own parameters go there, every other one goes in `extra_body` under its
 lower-case name, which puts it at the top of the request body all the same:
 
 - OpenAI chat wires: `temperature`, `top_p`, `presence_penalty` as parameters.
 - Responses wires (`custom_responses`): `temperature`, `top_p`.
 - Anthropic wires: none (the anthropic SDK's stream call takes no sampling
-  parameter), so every field rides `extra_body`.
+  parameter), so every field rides `extra_body`. While the model thinks,
+  `temperature` and `top_k` are left out; Claude 4.7 and later get neither, nor
+  `top_p`, thinking or not.
 
 A server that rejects a field answers with its own error.
 
