@@ -46,6 +46,9 @@ def age(seconds: float) -> str:
 
 
 def tokens(usage: Usage) -> str:
+    """Its tokens and dollars; "" when no call said either."""
+    if not (usage.input_tokens or usage.output_tokens or usage.cost):
+        return ""
     text = f"{format_tokens(usage.input_tokens)} in {format_tokens(usage.output_tokens)} out"
     if usage.priced:
         text += " " + format_dollars(usage.cost) + ("+" if usage.unpriced_calls else "")
@@ -141,10 +144,9 @@ def node_line(worker: Worker, now: float | None = None) -> str:
     if worker.started is not None:
         parts.append(age(worker.elapsed()))
     own, usage = worker.usage_breakdown()
-    if usage.calls:
+    if said := tokens(usage):
         below = worker.descendants()
-        parts.append(f"{tokens(own)}, with {len(below)} below {tokens(usage)}" if below
-                     else tokens(usage))
+        parts.append(f"{tokens(own)}, with {len(below)} below {said}".removeprefix(", ") if below else said)
     if doing:
         parts.append(doing)
     return " · ".join(part for part in parts if part)
@@ -189,8 +191,8 @@ def header(jobs: list[TaskJob], now: float | None = None) -> str:
     if nodes:
         line += ": " + counts(nodes, now)
     usage = total_usage(jobs)
-    if usage.calls:
-        line += " · " + tokens(usage)
+    if said := tokens(usage):
+        line += " · " + said
     return line
 
 
@@ -230,7 +232,8 @@ def tree_lines(jobs: list[TaskJob], *, expand: bool, detail: bool = False,
     for job in jobs:
         if not expand and not job.tree_running() and job.workers and not job.adopted:
             nodes = job.nodes()
-            out.append(f"{job_line(job)} · {len(nodes)} subagents: {counts(nodes, now)} · {tokens(total_usage([job]))}")
+            out.append(" · ".join(filter(None, (job_line(job), f"{len(nodes)} subagents: {counts(nodes, now)}",
+                                                tokens(total_usage([job]))))))
             continue
         out.append(job_line(job))
         workers = list(job.workers)
@@ -295,8 +298,8 @@ def summary_line(job: TaskJob) -> str:
     if running:
         line += f"; still running: {_named(running)}"
     usage = total_usage([job])
-    if usage.calls:
-        line += " · " + tokens(usage)
+    if said := tokens(usage):
+        line += " · " + said
     return line
 
 

@@ -132,7 +132,7 @@ def test_the_end_event_says_ok_and_sums_the_childs_tokens(parent_cfg, child_turn
 
     (end,) = events.named("subagent_end")
     assert end["outcome"] == "ok"
-    assert (end["prompt_tokens"], end["output_tokens"], end["calls"]) == (1200, 34, 1)
+    assert (end["prompt_tokens"], end["output_tokens"]) == (1200, 34)
     assert end["elapsed_s"] >= 0
 
 
@@ -193,7 +193,7 @@ def test_the_console_names_who_started_it_and_what_for_at_the_start_and_the_end(
     sink.emit(output.event("subagent_start", **launch))
     started = err.getvalue()
     sink.emit(output.event("subagent_end", **launch, outcome="ok", elapsed_s=3.2,
-                           prompt_tokens=10, output_tokens=5, calls=1))
+                           prompt_tokens=10, output_tokens=5))
 
     ended = err.getvalue()[len(started):]
     for value in ("defaultagent-02/do-01", "audit the read tool", "m", "high", "4"):

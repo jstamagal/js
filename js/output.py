@@ -43,7 +43,7 @@ The loop's events, and their fields:
                    no_window_reason (this line says why it has none: the
                    first of its fan-out to find none free)
     subagent_end   the subagent_start fields, outcome (ok/error/cancelled),
-                   elapsed_s, prompt_tokens, output_tokens, calls
+                   elapsed_s, prompt_tokens, output_tokens
 
 ``call`` ties a tool_result to its tool_call; ``stream`` ties the chunks of
 one turn's streamed reply together; ``context`` is the call's ToolContext.

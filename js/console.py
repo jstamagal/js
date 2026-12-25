@@ -345,7 +345,7 @@ def _window_words(window: int | None, reason: bool) -> str:
 def subagent_finished_fields(event: dict) -> dict:
     """SUBAGENT_FINISHED's holes from a subagent_end event's fields."""
     tokens = ""
-    if event.get("calls"):
+    if event.get("prompt_tokens") or event.get("output_tokens"):
         tokens = msgs.SUBAGENT_TOKENS.words(prompt_tokens=event["prompt_tokens"],
                                             output_tokens=event["output_tokens"])
     return {

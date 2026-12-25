@@ -673,7 +673,7 @@ async def _run_one_task_async(
         finally:
             used = worker.own_usage()
             end = output.event("subagent_end", **launch, outcome=outcome, elapsed_s=time.monotonic() - started,
-                               prompt_tokens=used.input_tokens, output_tokens=used.output_tokens, calls=used.calls)
+                               prompt_tokens=used.input_tokens, output_tokens=used.output_tokens)
             output.emit(end)
             close_child_tools(context)
             if window is not None:
