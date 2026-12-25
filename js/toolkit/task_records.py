@@ -83,6 +83,18 @@ def _records(session_file: Path):
         return
 
 
+def started_in(messages: list[dict]) -> set[str]:
+    """The jobs that ``messages`` have the start of."""
+    return {found[0] for message in messages if message.get("role") == "tool"
+            for found in _STARTED.findall(resume_view.content_text(message.get("content")))}
+
+
+def of_other_jobs(notes: list[str], messages: list[dict]) -> list[str]:
+    """``notes`` without the results of jobs that ``messages`` started."""
+    started = started_in(messages)
+    return [note for note in notes if started.isdisjoint(_NOTE_ENDED.findall(note))]
+
+
 class _Reader:
     def __init__(self) -> None:
         self.run = 0

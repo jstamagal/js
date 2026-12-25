@@ -81,11 +81,13 @@ class _Call:
     """What the subagents of one task call share: its ``kind``, "task" (the
     task tool) or "background" (task with background=true); ``resumed``, a
     finished subagent run again (`task` send), whose model and effort are the
-    ones it ran on, whoever runs it again; whether one of them has said that
-    no window was free for it; and what the first to run settled for all."""
+    ones it ran on, whoever runs it again; its ``sender``, `board.OWNER` when
+    the user wrote its tasks; whether one of them has said that no window was
+    free for it; and what the first to run settled for all."""
 
     kind: str = "task"
     resumed: bool = False
+    sender: str = ""
     told_no_window: bool = False
     settled: _Settled | None = None
     # The place note by what the tree held when it was written.
@@ -678,7 +680,10 @@ async def _run_one_task_async(
                 await worker.hold()
                 await agent_messages.initialize(cfg, prompt_spec, chat.messages, telemetry, tool_registry=registry,
                                                 tool_context=context, checkpoint=chat.save, **turn_kwargs)
-                await chat.turn(_noted(chat, prompt), call_stats=call_stats, **turn_kwargs)
+                message = _noted(chat, prompt)
+                if call.sender != board.OWNER:
+                    message["typed"] = None  # nothing the user wrote (`memory.user_wrote`)
+                await chat.turn(message, call_stats=call_stats, **turn_kwargs)
                 # What was sent to it after its last tool call is its next
                 # turn; the answer it had given stays in its result.
                 while (more := await _next_message(worker, context, typed)) is not None:
@@ -845,6 +850,7 @@ def _prepare_fan_out(
     *,
     model_route: ModelRoute | None = None,
     resumed: bool = False,
+    sender: str = "",
 ) -> _Run:
     """Validate a task call; `task_jobs.Refused` says why it does not run.
     ``labels`` says what each task is for, in task order; a task without one
@@ -903,7 +909,7 @@ def _prepare_fan_out(
             raise task_jobs.Refused(refused)
     full_registry = _full_registry(parent_cfg)
     limit = _subagent_worker_cap(context)
-    call = _Call(kind, resumed)
+    call = _Call(kind, resumed, sender)
     more = {**({"reasoning": reasoning} if reasoning else {}),
             **({"model_route": model_route} if model_route is not None else {})}
 
@@ -1136,17 +1142,17 @@ def _send(job: task_jobs.TaskJob, worker: task_jobs.Worker | None, handle: str, 
         return f"ERROR: {worker.handle} is ending; send again once it has"
     if worker.session_file is None and worker.chat is None:
         return f"ERROR: {worker.handle} has no saved session to continue"
-    return _resumed(worker, handle, text, model, reasoning, context)
+    return _resumed(worker, handle, text, sender, model, reasoning, context)
 
 
 def _go_on(worker: task_jobs.Worker, text: str, context: ToolContext, model: str = "", reasoning: str = "",
-           label: str = "", *, background: bool = True) -> task_jobs.TaskJob:
+           label: str = "", *, background: bool = True, sender: str = "") -> task_jobs.TaskJob:
     """Run the finished or interrupted ``worker`` again on its chat: on the
     model and effort it ran on, unless the call names others."""
     session = str(session_store.chat_of(worker.session_file)) if worker.session_file is not None else None
     run = _prepare_fan_out([text], worker.agent, session, model or worker.model, context, reasoning or worker.effort,
                            "background" if background else "task", [label], any_agent=True,
-                           resumed=not (model or reasoning))
+                           resumed=not (model or reasoning), sender=sender)
     job = _start(run, context, background=background)
     worker.go_on_as(job.workers[0])
     return job
@@ -1173,10 +1179,10 @@ def start_typed(text: str, context: ToolContext, *, ran: task_jobs.Worker | None
     agent that is, on ``model_route`` when he picked one. It is his: nobody
     else is told its result."""
     if ran is None:
-        job = _start(_prepare_fan_out([text], agent, None, "", context, any_agent=True, model_route=model_route),
-                     context, background=False)
+        job = _start(_prepare_fan_out([text], agent, None, "", context, any_agent=True, model_route=model_route,
+                                      sender=board.OWNER), context, background=False)
     else:
-        job = _go_on(ran, text, context, label=ran.label, background=False)
+        job = _go_on(ran, text, context, label=ran.label, background=False, sender=board.OWNER)
         job.typed = True
     worker = job.workers[0]
     _record(worker, context, "task_typed", agent=worker.agent, label=worker.label, task=text,
@@ -1185,10 +1191,11 @@ def start_typed(text: str, context: ToolContext, *, ran: task_jobs.Worker | None
     return worker
 
 
-def _resumed(worker: task_jobs.Worker, handle: str, text: str, model: str, reasoning: str, context: ToolContext) -> str:
+def _resumed(worker: task_jobs.Worker, handle: str, text: str, sender: str, model: str, reasoning: str,
+             context: ToolContext) -> str:
     """Run the finished ``worker`` again in the background (`_go_on`).
     ``handle`` is what the call named it by."""
-    started = _started(_go_on(worker, text, context, model, reasoning), context)
+    started = _started(_go_on(worker, text, context, model, reasoning, sender=sender), context)
     # Said before its handle line, which stays the last.
     lead, _, last = started.rpartition("\n")
     runs_on = ", effort ".join(part for part in (worker.model, worker.effort) if part)
@@ -1293,8 +1300,8 @@ async def task_async(
 ) -> str:
     """The task tool. Child turns are awaited on the caller's loop, which
     holds no dispatch thread (see ``turn_dispatch.dispatch_batch``).
-    ``sender`` names who a message is from on the board when it is not the
-    caller (the owner's `/agents send`)."""
+    ``sender`` names who a message or the tasks are from when it is not the
+    caller (`board.OWNER`: the user typed them)."""
     assert context is not None
     action = _job_action(action)
     model = str(model or "").strip()
@@ -1305,7 +1312,7 @@ async def task_async(
                               detail=_flag(detail), sender=sender)
         in_background = _in_background(background, context)
         run = _prepare_fan_out(tasks, str(agent_id or "").strip(), session_id, model, context, reasoning,
-                               "background" if in_background else "task", labels)
+                               "background" if in_background else "task", labels, sender=sender)
         if in_background:
             return _started(_start(run, context), context)
         job = _start(run, context, background=False)

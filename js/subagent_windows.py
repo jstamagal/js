@@ -68,7 +68,7 @@ from . import (
     status_bar,
 )
 from .config import Config, apply_route, route_of
-from .conversation import Conversation, compact_and_say
+from .conversation import Conversation, compact_and_say, rewind, say_rewound
 from .routing import Ask, ModelRoute
 from .session_catalog import record_model_switch
 from .toolkit import subagents, task_jobs, task_tree
@@ -346,6 +346,23 @@ class SubagentWindow(_Launched):
             finally:
                 self._go_on_or_settle()
 
+    def rewind(self, back: int | None) -> msgs.Said | str | None:
+        """Move the conversation here back; why not, or None."""
+        if self.busy():
+            return msgs.TURN_RUNNING.said(command="/rewind")
+        chat = self.chat
+        if chat is None:
+            return msgs.REWIND_NO_CHAT.said()
+        try:
+            with subagents.worker_session(chat.cfg.session_file):
+                chat.catch_up()
+                removed, line = rewind(chat.cfg, chat.messages, chat.context, back)
+        except (OSError, ValueError) as exc:
+            return msgs.of_error(exc)
+        say_rewound(back, removed, line)
+        self._owner.rewound(line, self)
+        return None
+
     def compact(self, model: str | None, focus: str, forced: bool) -> msgs.Said | None:
         """Start compacting the conversation here; why not, or None. It holds
         the window from this call on, so a line typed next waits for it."""
@@ -472,6 +489,9 @@ class SubagentWindows:
         self.run_benchmark = run_benchmark
         # Takes the typed lines that will not run, for the input line.
         self.give_back: Callable[[str], None] = lambda typed: None
+        # Shows the end of a window's chat that was moved back, and gives the
+        # input line the message it was moved back to.
+        self.rewound: Callable[[str, SubagentWindow], None] = lambda line, window: None
         # Stops the commands typed in a pane's window.
         self.stop_commands: Callable[[screen.Pane], None] = lambda pane: None
 

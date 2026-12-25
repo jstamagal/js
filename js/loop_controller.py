@@ -1,8 +1,10 @@
 """Repeat complete CLI invocations as fresh, isolated processes."""
 from __future__ import annotations
 
+import atexit
 import codecs
 import contextlib
+import json
 import os
 import re
 import signal
@@ -36,12 +38,30 @@ CONTROL_EXITS = (LOOP_EXIT, HALT_EXIT)
 _CHILD_ENV = "JS_LOOP_CHILD"
 _FRESH_CHILD = "fresh"
 _child_mode: str | None = None
+# Names the file in which the runs of a loop hand on the logins their providers
+# limited (`model_roles.limited`): no later run asks them either.
+_LIMITED_ENV = "JS_LOOP_LIMITED"
 
 
 def claim_child() -> None:
     """Note whether a loop controller started this process."""
     global _child_mode
     _child_mode = os.environ.pop(_CHILD_ENV, None)
+    if path := os.environ.pop(_LIMITED_ENV, None):
+        from . import model_roles
+
+        with open(path, encoding="utf-8") as file:
+            model_roles.limited.update((tuple(login), said) for login, said in json.load(file))
+        atexit.register(_write_limited, path)
+
+
+def _write_limited(path: str) -> None:
+    from . import model_roles
+
+    # Not made anew: a loop that was killed took it along.
+    with contextlib.suppress(FileNotFoundError), open(path, "r+", encoding="utf-8") as file:
+        file.write(json.dumps(list(model_roles.limited.items())))
+        file.truncate()
 
 
 def clear_session_env() -> None:
@@ -153,7 +173,9 @@ def _repeat(argv: list[str], limit: str, *, prompt: str | None, bench: list[str]
     if prompt is None and bench is None and not stdin_data and not while_looping and "--commit" not in args:
         args += ["-p", snippets.render("fresh-session")]
     told = tempfile.NamedTemporaryFile(prefix="js-loop-", encoding="utf-8", errors="surrogateescape", mode="r")
-    env = {**os.environ, _CHILD_ENV: told.name}
+    limited = tempfile.NamedTemporaryFile(prefix="js-loop-")
+    _write_limited(limited.name)
+    env = {**os.environ, _CHILD_ENV: told.name, _LIMITED_ENV: limited.name}
     if while_looping:
         env.pop("JS_SESSION", None)
         env[_CHILD_ENV] = _FRESH_CHILD
