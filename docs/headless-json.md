@@ -1,14 +1,14 @@
 # Headless JSON
 
 `--json` prints one final object on stdout. `--json-stream` prints JSON Lines
-while a run executes. They are mutually exclusive. Banners, warnings, traces
+while a run executes. They are mutually exclusive. The model line, warnings, traces
 and Continue commands go to stderr, keeping stdout machine readable.
 
 ```bash
 js -p "summarize README.md" --json
 js -p "summarize README.md" --json-stream | jq -c 'select(.type == "tool_call")'
-js bench codebench --json
-js agents --json
+js --bench codebench --json
+js --list-agents --json
 js --verify --json
 ```
 
@@ -24,7 +24,7 @@ there are several), `model`, `provider` and `benchmarks` object, plus
 Each row adds `tools`: names in call order with repeats retained;
 an unknown call is prefixed `?`; `agent`, the agent it ran; and `resumed`,
 true for a benchmark continued from an earlier run's chat. The final JSON object printed by a plain bench,
-`js bench ... --json`, and a stream's `end` payload is the same shape.
+`js --bench ... --json`, and a stream's `end` payload is the same shape.
 
 ## Stream events
 
@@ -56,18 +56,17 @@ cost and unpriced calls. See [Configuration And Sessions](configuration-and-sess
 
 ## Listings and refusals
 
-`js models [WORD...]` and `js agents [FILTER]` have text and JSON forms.
-A `js models` search keeps the lines that contain every word (`^word`
+`--list-models [TERM...]` and `--list-agents [FILTER]` have text and JSON forms.
+A `--list-models` search keeps the lines that contain every word (`^word`
 anchors at the start); `--json` prints `{"models": [...]}` with the same lines.
-`js models names --json` prints `{"names": [...]}`: each short name with the
+`js --list-models names --json` prints `{"names": [...]}`: each short name with the
 `model` it means now (null when no login lists one) and the `next` two.
-`js agents --json` prints `{"agents": [...]}`: each agent's `name`,
+`--list-agents --json` prints `{"agents": [...]}`: each agent's `name`,
 `namespace`, `layer`, `path`, `shadows`, `description`, `kind`,
 `kind_declared`, `model`, `tools`, `benchmarks`, `healthy`, `problems` (each
 `code` and `detail`) and `notes` (see the user guide, "Prompt-Directory
-Agents"). `js agents show NAME --json` prints one of them, with its `files`.
-`js sessions [WORD...]`, `js providers` and `js auth list` print text, or JSON with
-`--json`.
+Agents").
+`--list-sessions`, `--list-providers` and `--list-logins` require `--json`.
 `--verify --json` returns verification findings as a JSON object.
 
 `--json-stream` requires a run, such as a prompt, agent or benchmark; it cannot

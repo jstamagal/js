@@ -162,6 +162,8 @@ def test_overflow_classification_does_not_fire_on_unrelated_provider_errors():
         "Error code: 401 - invalid api key",
         "Error code: 400 - unknown model 'gpt-9'",
         "Error code: 500 - internal server error",
+        "Error code: 403 - Daily tokens limit reached for this key",
+        "Error code: 403 - Daily token limit reached for this key",
     ):
         assert provider_errors.is_context_overflow_error(ai.ProviderAPIError(message)) is False
 

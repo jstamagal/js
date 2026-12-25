@@ -1,4 +1,4 @@
-"""`js init` and `js init --full`: scaffolding.
+"""`js init`, `js init --full` and `js init agent NAME`: scaffolding.
 
 Run in the js home, in the directory holding it as `.js`, or with --home
 naming it, `js init` makes the home's directories, a settings.json and an empty jsrc
@@ -9,6 +9,7 @@ is not inside one, and a `.js/` laid out like the home for the parts a project
 has: a `settings.json` holding only its comment, an empty `jsrc`, the `etc/agents/`, `etc/commands/`, `lib/skills/` and
 `bin/` directories, each kept in git by a `.gitkeep`, and the links
 `agents -> etc/agents` and `skills -> lib/skills`. `--full` adds a README.md, a LICENSE and a .gitignore.
+`js init agent NAME` makes an agent in the home (`js.agents_cli`).
 
 Nothing that exists is written to: a file is created with exclusive mode and
 a directory with a plain mkdir, so a path that is already there (a dangling
@@ -44,7 +45,17 @@ def parser() -> argparse.ArgumentParser:
     return p
 
 
+def subcommands() -> dict[str, argparse.ArgumentParser]:
+    from . import agents_cli
+
+    return {"agent": agents_cli.new_parser("js init agent")}
+
+
 def main(argv: list[str]) -> int:
+    if argv[:1] == ["agent"]:
+        from . import agents_cli
+
+        return agents_cli.new(argv[1:], "js init agent")
     p = parser()
     args = p.parse_args(argv)
     if in_home(Path.cwd()):

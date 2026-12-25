@@ -515,7 +515,7 @@ def draw_notices(stage: Stage) -> None:
         fields = {**fields, "handle": f"t4.{n}"}
         stage.emit("subagent_start", **fields)
         stage.emit("subagent_end", **fields, outcome=outcome, elapsed_s=74.0 * fields["index"],
-                   prompt_tokens=18234, output_tokens=2210, calls=calls)
+                   prompt_tokens=18234 * calls, output_tokens=2210 * calls)
     stage.section(msgs.DEMO_COMPACTION)
     stage.notice(msgs.AUTO_COMPACT_ARMED, fullness=0.72, start=0.8)
     stage.notice(msgs.AUTO_COMPACT_DUE, fullness=0.82)
@@ -546,9 +546,9 @@ def draw_notices(stage: Stage) -> None:
     stage.emit("first_byte_tick", waited=3.0)
     stage.emit("first_byte_done")
     _call_stats(stage, "")
-    stage.emit("retry_gave_up", n=5, error=_Overloaded(), label="")
-    stage.notice(msgs.RETRY_GAVE_UP, n=5, failure=msgs.NET_FAILURE.said(
+    refused = msgs.FAILURE_OF_MODEL.said(model="anthropic/claude-haiku-4-5", failure=msgs.NET_FAILURE.said(
         kind=msgs.NET_CONNECT_FAILED.said(), detail="api.anthropic.com [Errno 111] Connection refused"))
+    stage.notice(msgs.FAILED, error=msgs.FAILURE_ENDS.said(failure=refused, ends=msgs.FAILURE_RETRIED.said(n=5)))
     stage.section(msgs.DEMO_USAGE)
     _call_stats(stage, "")
     _call_stats(stage, "summary")
@@ -564,7 +564,7 @@ def draw_notices(stage: Stage) -> None:
     stage.section(msgs.DEMO_BACKGROUND)
     stage.emit("subagent_start", **_subagent(3, "background", None))
     stage.emit("subagent_end", **_subagent(3, "background", None), outcome="ok", elapsed_s=212.0,
-               prompt_tokens=40211, output_tokens=3022, calls=True)
+               prompt_tokens=40211, output_tokens=3022)
     for section, names in message_sections():
         stage.section(msgs.DEMO_ENTRIES, section=section)
         for name in names:
@@ -575,7 +575,7 @@ def draw_notices(stage: Stage) -> None:
 
 def _call_stats(stage: Stage, label: str) -> None:
     stage.emit("call_stats", label=label, elapsed_s=8.42, finish="tool_calls", tool_calls=3, tokens=1210,
-               first_token_s=0.81, generation_s=2.4, prompt_tokens=48213, cached_tokens=41002, debug=True, suppressed=False)
+               first_token_s=0.81, tok_per_s=504.0, prompt_tokens=48213, cached_tokens=41002, debug=True, suppressed=False)
 
 
 _SECTION = re.compile(r"^# --- (.+?) -+$")
@@ -937,7 +937,7 @@ class DemoWindow:
     """The owner of the window /demo opens (`screen.View.owner`). It runs
     no agent: a line typed in it names the groups to show (`all` for every
     one), `q` closes it, and `draw` draws it again, as a changed /set or
-    /fset does. A redraw keeps the row the window was scrolled to."""
+    /fset does. A redraw keeps the window where it was scrolled to."""
 
     agent = ""
     launch = None
@@ -951,7 +951,6 @@ class DemoWindow:
         self._state = state
         self.groups = groups
         self._lock = threading.Lock()
-        self._drawn = False
         view.scrollback.lines_max = 0
 
     @property
@@ -989,22 +988,22 @@ class DemoWindow:
 
     def draw(self) -> None:
         """Draw the demo in the window again, off the loop. The window
-        keeps the row it was on; the first draw starts at the top."""
+        keeps the line at its top; the first draw starts at the first."""
         loop, app, scrollback = self._windows.loop, self._windows.app, self.view.scrollback
         with self._lock:
-            kept: dict[str, int] = {}
-            first = not self._drawn
-            self._drawn = True
+            window, top = self.view.window, []
 
             def start() -> None:
-                rows = self.view.rows() or app.output.get_size().rows - 2
-                kept["row"] = rows - 1 if first else scrollback.cursor_row()
+                if scrollback.line_count == 1 or not scrollback.following():
+                    top.append(next(iter(window.lines), 0))
                 scrollback.clear()
 
             def finish() -> None:
                 scrollback.flush()
-                row = max(0, min(kept["row"], scrollback.line_count - 1))
-                scrollback.scroll(row - scrollback.cursor_row())
+                if top:
+                    # The frames drawn meanwhile moved the window along.
+                    window.show_from(min(top[0], scrollback.line_count - 1))
+                    scrollback.moved()
                 # Drawn again off screen, it has nothing new to point out.
                 if self.view.number not in self._windows.windows.visible:
                     self.view.active = False

@@ -1,4 +1,4 @@
-# `js bench`: benchmark agents end to end
+# `--bench`: benchmark agents end to end
 
 Code: `js/bench.py` (the whole mode: options, selectors, runs, resume),
 `js/cli.py` (dispatch, implicit bench), `js/persona.py`
@@ -24,12 +24,12 @@ benchmark agent. No runnable case: `Agent 'X' has no NN-benchmark.md files.`
 ## Running
 
 ```sh
-js bench AGENT                        # explicit
+js --bench AGENT                      # explicit
 js -a AGENT                           # implicit: an agent with benchmark files runs them
-js bench benchmarks/web-art -m cpa/gpt-6.2-sol -r high --stats-json out.json
-js bench codebench:03..06             # benchmarks 03 to 06 of one agent
-js bench "benchmarks/*:01"             # the first benchmark of every agent in a bucket
-js bench "benchmarks/mix1:02..06,benchmarks/mix2:03..07" codebench3
+js --bench benchmarks/web-art -m cpa/gpt-6.2-sol -r high --stats-json out.json
+js --bench codebench:03..06             # benchmarks 03 to 06 of one agent
+js --bench "benchmarks/*:01"             # the first benchmark of every agent in a bucket
+js --bench "benchmarks/mix1:02..06,benchmarks/mix2:03..07" codebench3
 ```
 
 - The SELECTORs name the agents, so there is no `-a`.
@@ -38,14 +38,14 @@ js bench "benchmarks/mix1:02..06,benchmarks/mix2:03..07" codebench3
 - Implicit bench wins even over `-p`; `--chat`, `--system-prompt`,
   `--system-prompt-file` or `--you-are` turn it off. `-p`, `-f` and stdin are
   not benchmark input. Selecting a session uses the normal prompt or REPL path.
-  An explicit `js bench AGENT` starts a suite even when `JS_SESSION` is set.
+  An explicit `js --bench AGENT` starts a suite even when `JS_SESSION` is set.
 - It takes `-m`, `-r`, `--max-out`, sampling flags, `-C DIR`, `--loop`
   (one suite is one count), `--json`/`--json-stream`, `-q`, `--stats-json`,
   `--stats-csv`, `--no-save`.
 
 ## Selectors
 
-A selector is comma-separated items, each `AGENT[:PICK]`; `js bench` takes
+A selector is comma-separated items, each `AGENT[:PICK]`; `js --bench` takes
 one or more. Everything runs one after another in the order given, never in
 parallel, with the same model and flags.
 
@@ -75,10 +75,11 @@ A run that ends with a benchmark interrupted (Ctrl-C), failed (a provider
 error, a crash) or never reached prints, on stderr:
 
 ```text
-*** Resume: js bench 'benchmarks/mix1:01' -m cpa/claude-haiku-5-5 --session bench-2026-12-02-22-40
+*** Resume: js --bench 'benchmarks/mix1:01' -m cpa/claude-haiku-5-5 --session bench-2026-12-02-22-40
 ```
 
-It is the same command line with the run named. Running it:
+It is the same command line with the run named, and with the model and effort
+of a run of one agent that named none. Running it:
 
 - skips each benchmark whose last result is ok, reusing its row in the stats;
 - continues each one that has a chat but no ok result from that chat: its
@@ -150,7 +151,8 @@ separates files between cases; it is not a sandbox.
   `max_tokens`, `ok`, `error`, `tools` (names in call order), `resumed`,
   `session` (`bench-.../<chat>`), `calls`, `ttft_s`, `wall_s`,
   `stream_s`, `output_tokens`, `prompt_tokens`, `cached_tokens`,
-  `tok_per_s` (from the first token to the last), `finish_reason`, and `directory` under `BENCH_FRESH_DIR`.
+  `tok_per_s` (from the first piece of the reply to the last; null when it
+  came too short or too suddenly to tell), `finish_reason`, and `directory` under `BENCH_FRESH_DIR`.
   `setup` has `name: "setup"`, `agent`, `ok`, `tools`, `session` and the same
   metrics; a run that set up several agents has a `setups` list instead.
 - `--stats-csv PATH`: case rows only, columns
@@ -162,7 +164,8 @@ separates files between cases; it is not a sandbox.
   including DIR under `-C`.
 
 stderr shows per case `bench NAME: <first line of prompt>` and
-`NAME: N tok  T tok/s  ttft Xms  wall Ys` (or `NAME: <error>`), and
+`NAME: N tok  T tok/s  ttft Xms  wall Ys` (or `NAME: <error>`; `—`
+for a number the reply did not give), and
 `Stats: PATH`. NAME is `AGENT NAME` when the run has several agents, with
 ` (resumed)` for a continued case; a skipped case shows
 `bench NAME: finished in <chat>, skipped`.
@@ -178,11 +181,11 @@ not be written; 2 usage, selector or load errors; 130 interrupted.
 
 ```sh
 jq -r '.benchmarks[] | [.name, .ok, .output_tokens, .tok_per_s, .session] | @tsv' out.json
-js sessions mode:bench
+js --list-sessions --json | jq '.[] | select(.mode == "bench")'
 less "$JS_HOME/var/sessions/<project>/<session>/session.txt"
 ```
 
-`js sessions --json` records carry `name`, `folder`, `path`, `agent`,
+`--list-sessions --json` records carry `name`, `folder`, `path`, `agent`,
 `model`, `mode`, `cwd`, `user_turns`, `title`, `mtime`. To follow up on a case
 chat, use `js -a AGENT --session bench-.../CHAT` or choose the chat in the
 session picker; to finish a run, use its Resume line.

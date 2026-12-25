@@ -162,11 +162,11 @@ uv run python -c "from js import model_metadata as m; print(m.lookup_limits('tot
 # None
 ```
 
-The row's `provider_id` and `model_id` say what matched. There is no CLI listing that marks each `js models` entry as
-matched or unmatched. Loop over `js models --json` with `lookup_limits`:
+The row's `provider_id` and `model_id` say what matched. There is no CLI listing that marks each `js --list-models` entry as
+matched or unmatched. Loop over `js --list-models --json` with `lookup_limits`:
 
 ```sh
-js models --json | uv run python -c "
+js --list-models --json | uv run python -c "
 import json, sys
 from js import model_metadata as m
 for q in json.load(sys.stdin)['models']:
@@ -222,8 +222,8 @@ With vision off, images are not sent. The banner shows `vision=off`.
 - **When it stops:** a refresh that reads less than 50 % from cache, a failure, a route change, a history rewrite, or idle past the maximum. It skips requests carrying `THINKING_BUDGET`.
 
 **Accounting** (`usage.py`):
-- `input_tokens` includes cache reads. Anthropic cache writes are added back.
-- Cost prices reads at `cache_read` and writes at `cache_write` when models.dev gives those rates.
+- `input_tokens` includes cache reads and writes (`context_budget.usage_from_provider`): Anthropic's writes are added back, OpenAI's are read from the raw usage.
+- Cost prices reads at `cache_read` and writes at `cache_write` when models.dev gives those rates; a write kept for hours costs 2 (Anthropic, 1 h) or 2.5 (OpenAI, 12 h) times the input.
 - A read drop over 5 % and ≥ 2000 tokens prints a cache-break line (`NET_CACHE_BREAK`).
 
 ## 8. Parallel tool calls
@@ -247,7 +247,7 @@ Later entries win, compared case-insensitively. `X-JS-Scrub` (`paranoid.SCRUB_HE
 `PARANOID_MODE` (`off` | `on`) controls what the screen shows and what the tools' processes get; with `on`:
 - key prompts without echo;
 - `/set` shows `<set>` for secrets;
-- `js auth list --json` nulls keys (a key link still shows as the link);
+- `--list-logins --json` nulls keys (a key link still shows as the link);
 - shell commands get only `SHELL_ENV_KEEP` and their `env` names, and under `-C` the kernel and terminal sessions only `SHELL_ENV_KEEP` (with `off` they all get js's whole environment).
 
 Framing headers (`content-type`, `content-length`, `transfer-encoding`,

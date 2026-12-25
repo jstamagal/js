@@ -102,7 +102,7 @@ def test_acp_stdio_t3_session(tmp_path, acp_provider):
     async def running_agent():
         with stderr_path.open("ab") as stderr:
             process = await asyncio.create_subprocess_exec(
-                sys.executable, "-I", "-m", "js", "acp", cwd=tmp_path,
+                sys.executable, "-I", "-m", "js", "--acp", cwd=tmp_path,
                 env=env, stderr=stderr, stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
             )
@@ -224,7 +224,7 @@ def test_a_prompt_carrying_a_large_image_is_read(tmp_path):
     async def drive():
         with (tmp_path / "acp.stderr").open("ab") as stderr:
             process = await asyncio.create_subprocess_exec(
-                sys.executable, "-I", "-m", "js", "acp", cwd=tmp_path,
+                sys.executable, "-I", "-m", "js", "--acp", cwd=tmp_path,
                 env=env, stderr=stderr, stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE, limit=64 * 1024 * 1024,
             )

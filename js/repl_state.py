@@ -69,6 +69,9 @@ class ReplState:
     # What the chat's turns report to and draw through.
     telemetry: runtime.Telemetry | None = None
     aliases: dict[str, str] = field(default_factory=dict)
+    # Set when the history holds nothing of the last turn: the line it was of,
+    # "" when js began that turn or the line is back in the input line.
+    left_out: str | None = None
     # Reminders queued for the next user message.
     pending_notes: list[str] = field(default_factory=list)
     # The tools the model last saw, while a `/tools` note waits in pending_notes.
@@ -95,10 +98,8 @@ class ReplState:
     # The main turns and the sent lines that wait for one, while the REPL runs.
     turns: Turns | None = None
     running: bool = True
-    # The session `/sessions search` chose to continue in.
+    # The session `/session` chose to continue in.
     switch_session: SessionTarget | None = None
-    # The commands that still ran when the REPL ended, which it stopped.
-    stopped: list[str] = field(default_factory=list)
     # When this REPL run started (epoch): what /stats and the exit summary cover.
     started: float = field(default_factory=time.time)
     # The run named its endpoint (-u): the resume command names it too.

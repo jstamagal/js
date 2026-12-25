@@ -45,9 +45,8 @@ def scorecard(card: dict, *, cases: int = 3) -> str:
                    + (" on a busy machine" if ref["load"]["noisy"] else ""))
     else:
         out.append(f"baseline   none for {machine.get('name', '?')}: cases are timed, not scored. "
-                   "Record one: just jsmark --record-baseline")
-    out.append(f"runs       {', '.join(f'{mark} {n}' for mark, n in card.get('runs', {}).items())}; "
-               f"REPL backend {card.get('backend', '-')}")
+                   "Record one: just jsmark --record-reference")
+    out.append(f"runs       {card.get('runs', '-')}; REPL backend {card.get('backend', '-')}")
     if load := card.get("load"):
         out.append(f"load       {load_line(load)}")
     out.append("")

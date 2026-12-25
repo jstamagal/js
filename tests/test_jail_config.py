@@ -93,6 +93,7 @@ def test_a_dotenv_in_the_jail_dir_never_reaches_js_own_environment(project, monk
     environ: dict[str, str] = {}
 
     dotenv.load(project, environ, settings={"DOTENV_WALK_UP": True}, jailed=True)
+    dotenv.load_jailed(project)
 
     # The file above DIR is the operator's; the one in DIR is the jail's.
     assert environ == {"PARENT_VALUE": "above"}

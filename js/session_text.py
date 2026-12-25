@@ -302,7 +302,7 @@ class _Transcript:
     # (`js.memory` reads them): all but the rollbacks, compactions and events.
     first_start: dict | None = None
     marks: list[str] = field(default_factory=list)
-    # What the last start record says, as `js sessions --json` reports it, and
+    # What the last start record says, as `js session --json` reports it, and
     # how many turns the file holds, rolled back or not.
     start: dict | None = None
     user_records: int = 0
@@ -328,6 +328,7 @@ class _Transcript:
     # twice stay in it: replay undoes those (`memory._Reappends`) over the
     # whole file.
     replay: list[dict] = field(default_factory=list)
+    compacted: list[list[dict]] = field(default_factory=list)
     calls: dict[str, _Call] = field(default_factory=dict)
     # The ids of the tool calls in `replay`, and whether one came a second time.
     call_ids: set[str] = field(default_factory=set)
@@ -336,7 +337,7 @@ class _Transcript:
     numbers: dict[str, int] = field(default_factory=dict)
 
     def _mark(self, marker: str) -> None:
-        dropped = memory.rewrite_history(self.replay, marker)
+        dropped = memory.rewrite_history(self.replay, marker, self.compacted)
         if dropped is not None:
             for light in dropped:
                 if (row := self.entries.pop(light.get("_entry"), None)) is not None:

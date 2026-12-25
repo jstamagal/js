@@ -191,8 +191,6 @@ def test_demo_opens_a_window_a_changed_fset_redraws_and_q_closes(monkeypatch, tm
         await on_line("/demo colors")
         await _until(lambda: bool(row("COLOR_ERROR")))
         seen["current"] = windows.windows.current == view().number
-        shown = view().scrollback
-        seen["top"] = shown.cursor_row() < min(shown.line_count - 1, 40)
         seen["before"] = row("COLOR_ERROR")
 
         await on_line("/fset COLOR_ERROR 09")
@@ -212,17 +210,19 @@ def test_demo_opens_a_window_a_changed_fset_redraws_and_q_closes(monkeypatch, tm
 
     run_async(monkeypatch, from_env(), script)
 
-    assert seen["current"] and seen["top"] and seen["closed"] and seen["runs no agent"] and seen["listed"]
+    assert seen["current"] and seen["closed"] and seen["runs no agent"] and seen["listed"]
     assert seen["before"] != seen["after"]
 
 
-def test_the_status_bar_draws_while_the_demo_window_is_on_screen(monkeypatch, tmp_path):
+def test_the_demo_is_on_screen_from_its_first_line_with_the_status_bar(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
 
     async def script(screen):
         await screen.enter("/demo colors")
         await _until(lambda: isinstance(screen.session.windows.on_screen(), demo.DemoWindow))
         assert screen.status()
+        window = screen.windows.view(screen.windows.current).window
+        await _until(lambda: window.lines[:1] == [0] and window.scrollback.line_count > len(window.lines))
 
     run_on_screen(monkeypatch, from_env(), script)
 
