@@ -13,6 +13,7 @@ from . import (
     context_window,
     display,
     fset,
+    jail,
     login_defaults,
     logins,
     messages as msgs,
@@ -170,6 +171,8 @@ def apply_settings_result(result: setcmd.CommandResult, state: ReplState, cfg: C
         msgs.set_banner(str(settings.knob(state.settings, "BANNER")))
     for out in result.lines:
         print(out)
+    if "JAIL_BIND" in keys:
+        jail.say_left_out(settings.knob(state.settings, "JAIL_BIND"))
     if result.changed:
         from . import demo
 

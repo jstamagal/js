@@ -678,9 +678,14 @@ class _Layout:
 
     @cached_property
     def binds(self) -> dict[_Bound, str]:
-        """The operator's binds (`Jail.binds`), each with its real path."""
-        return {(str(bind.path), bind.rw): at for bind, at in self.jail.binds(self.setting, self.real).items()
-                if not self.led_out(str(bind.path))}
+        """The operator's binds (`Jail.binds`), each with its real path. Where
+        DIR holds uv's cache, what a command writes there stays, as in all of DIR."""
+        found = {(str(bind.path), bind.rw): at for bind, at in self.jail.binds(self.setting, self.real).items()
+                 if not self.led_out(str(bind.path))}
+        uv = f"{paths.user_home()}/.cache/uv", False
+        if uv in found and _in(found[uv], self.dir):
+            del found[uv]
+        return found
 
     @cached_property
     def uv_cache(self) -> str:
@@ -1376,6 +1381,16 @@ def follows(*found: Path) -> bool:
     return True
 
 
+def say_left_out(setting: object) -> None:
+    """Say which binds, with `JAIL_BIND` as ``setting``, go through a link in DIR
+    and what it leads to: the jail shows none of them (`_Layout.led_out`)."""
+    if (jail := active()) is not None:
+        layout = _Layout(jail)
+        for bind in jail.binds(setting):
+            if layout.led_out(str(bind.path)):
+                follows(bind.path)
+
+
 def root_view(source: object) -> str:
     """The jail's root view for ``source``, a tool context or a jailed
     process's record: its `JAIL_ROOT`, or with `auto` its model's
@@ -1645,6 +1660,7 @@ def enter(directory: Path | str, *, setting: object = (), hide: object = None,
         ACTIVE.cleanup()
     ACTIVE = jail
     os.environ["JS_JAIL"] = str(jail.root)
+    say_left_out(setting)
     atexit.register(jail.cleanup)
     return jail
 

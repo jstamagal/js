@@ -1634,3 +1634,7 @@ def test_the_uv_cache_takes_what_a_command_writes_and_leaves_the_hosts(jailed):
     assert run_shell(f"cat {shared}/package", jailed) == (0, "good\n")
     with pytest.raises(jail.JailError):
         jailed.resolve_path(str(shared / "package"), write=True)
+
+    # Where DIR holds the cache a write there is kept.
+    jail.enter(paths.user_home())
+    assert run_shell(f"echo new > {shared}/package", jailed) == (0, "") and (shared / "package").read_text() == "new\n"

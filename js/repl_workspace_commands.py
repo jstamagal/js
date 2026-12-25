@@ -132,7 +132,7 @@ def restore_workspace(cfg: Config) -> None:
                 bind = _jail.parse_bind(spec)
             except ValueError:
                 continue
-            if bind.path.exists() and not jail.led_out(bind.path):
+            if bind.path.exists() and (not jail.led_out(bind.path) or _jail.follows(bind.path)):
                 jail.add(bind)
     cwd = Path(str(mark.get("cwd") or ""))
     setting = settings.knob(getattr(cfg, "settings", None), "JAIL_BIND")

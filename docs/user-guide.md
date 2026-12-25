@@ -1301,9 +1301,10 @@ see `<dir>`, and it puts the tools in a jail:
   (read-only) or `"path:rw"` entries. The default binds `~/.gitconfig`,
   `~/.config/git`, `~/.local/share/uv` and `~/.cache/uv`, so git and uv work
   in the jail. What a command writes in a read-only `~/.cache/uv` is gone when
-  it ends, so nothing in the jail changes the packages other programs install. An entry
-  that goes through a link inside `<dir>` is skipped: name what the link
-  leads to. Tools installed as symlinks into another tree (Homebrew,
+  it ends, so nothing in the jail changes the packages other programs install;
+  where `<dir>` holds the cache (`js -C ~`) it stays. An entry
+  that goes through a link inside `<dir>` is left out, and a line says what the
+  link leads to: name that. Tools installed as symlinks into another tree (Homebrew,
   `uv tool`) need that tree bound: `set JAIL_BIND [..., "/home/linuxbrew"]`.
 - The `JAIL_HIDE` setting lists paths that are always empty in the jail,
   whatever DIR and `JAIL_BIND` show, and that the file tools refuse. The
