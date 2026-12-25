@@ -706,7 +706,8 @@ _parsed: OrderedDict[str, _Parsed] = OrderedDict()
 def _entry(session_file: Path) -> _Parsed:
     key = session_store.file_key(str(session_file))
     with _lock:
-        parsed = _parsed.setdefault(key, _Parsed())
+        if (parsed := _parsed.get(key)) is None:
+            parsed = _parsed[key] = _Parsed()
         _parsed.move_to_end(key)
         while len(_parsed) > _CACHED_FILES:
             _parsed.popitem(last=False)

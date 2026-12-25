@@ -207,6 +207,7 @@ def test_terminal_replacement_keeps_running_session_when_spawn_fails(tmp_path):
 
 def test_a_missing_engine_names_the_command_that_builds_it(tmp_path, monkeypatch):
     monkeypatch.setattr(tool_binaries, "TOOLS_DIR", tmp_path)
+    monkeypatch.setenv("PATH", str(tmp_path))  # an installed js has its parts there
     result = terminal_session(action="start", command="true", context=ToolContext(cwd=tmp_path))
     assert result.startswith("ERROR:")
     assert "js-term" in result and "just install" in result

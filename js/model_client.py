@@ -224,7 +224,7 @@ def _shared_http_client(key: _HttpClientKey) -> Any:
     if client is None or client.is_closed:
         # The openai SDK's own client is this one: it is not imported for it.
         client = clients[key] = (chat_completions.new_http_client() if sdk == "openai"
-                                 else importlib.import_module(sdk).DefaultAsyncHttpxClient())
+                                 else importlib.import_module(sdk).DefaultAsyncHttpxClient(verify=chat_completions.TLS))
     return client
 
 
@@ -267,7 +267,8 @@ def _sdk_client(model: ai.Model) -> Any:
     """The OpenAI or Anthropic SDK client of ``model``'s provider, built on
     first use; None for any other provider. Building the first one in a
     process imports the provider SDK, about a second of blocking work."""
-    if isinstance(model.provider, (OpenAICompatibleProvider, AnthropicCompatibleProvider)):
+    if (not isinstance(model.provider, chat_completions.ChatProvider)  # the others import both SDK adapters
+            and isinstance(model.provider, (OpenAICompatibleProvider, AnthropicCompatibleProvider))):
         return model.provider.sdk_client
     return None
 
@@ -309,7 +310,7 @@ async def _open_stream(
         sdk_client = _sdk_client(model)
         if sdk_client is not None:
             sdk_client.max_retries = 0
-        if isinstance(model.provider, (OpenAICompatibleProvider, AnthropicCompatibleProvider)) and model.provider.api_key == "":
+        if sdk_client is not None and model.provider.api_key == "":
             sdk = "openai" if isinstance(model.provider, OpenAICompatibleProvider) else "anthropic"
             params = params or ai_params.InferenceRequestParams()
             extra_headers = params.extra_headers or {}
@@ -327,7 +328,8 @@ async def _open_stream(
             ))
         if isinstance(model.provider, chat_completions.ChatProvider) and isinstance(messages, history_record.SentMessages):
             model.provider.sent = messages
-        async with ai.stream(model=model, messages=messages, tools=tools, params=params) as stream:
+        # `ai.stream` without its telemetry, which nobody listens to.
+        async with ai.models.Stream(model.provider.stream(model, list(messages), tools=tools, params=params)) as stream:
             yield stream
 
 
@@ -454,7 +456,7 @@ async def _stream_async(
     # first shows as it comes, a later one once it is whole. Over chat
     # completions that is when the reply is (`stream_model_async`).
     thoughts: dict[str, list[str]] = {}
-    claude = isinstance(model.provider, AnthropicCompatibleProvider)
+    claude = _sdk_client(model) is not None and isinstance(model.provider, AnthropicCompatibleProvider)
     collected = chat_completions.reasoning_blocks_sink.get()
     if claude:
         _keep_reply(model.provider.sdk_client.messages, pieces)
