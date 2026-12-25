@@ -329,7 +329,7 @@ def _format_payload(
                 (int(context.max_tool_result_bytes), "TOOL_RESULT_MAX"))
         spill_cap, limit_name = min((cap for cap in caps if cap[0] > 0), default=(0, "TOOL_RESULT_MAX"))
         return spill_oversized_result(text, spill_cap, limit_name=limit_name, force=True,
-                                      registry=context.tool_registry, spill_dir=context.tool_results_dir)
+                                      spill_dir=context.tool_results_dir)
     return text
 
 
@@ -360,10 +360,10 @@ def _fetch_file_url(
     # not land in RAM, and read_regular_bytes refuses devices/FIFOs whose
     # st_size is 0 and whose read never reaches EOF.
     if size > _DOWNLOAD_MAX_BYTES:
-        return f'ERROR: file exceeds {_DOWNLOAD_MAX_BYTES} byte read limit; use save= or fs_read'
+        return f'ERROR: file exceeds {_DOWNLOAD_MAX_BYTES} byte read limit; use save= or read'
     data = read_regular_bytes(path, _DOWNLOAD_MAX_BYTES + 1)
     if len(data) > _DOWNLOAD_MAX_BYTES:
-        return f'ERROR: file exceeds {_DOWNLOAD_MAX_BYTES} byte read limit; use save= or fs_read'
+        return f'ERROR: file exceeds {_DOWNLOAD_MAX_BYTES} byte read limit; use save= or read'
     truncated = len(data) > context.max_tool_result_bytes
     content_type = _guess_file_content_type(path, data)
     return _format_payload(

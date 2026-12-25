@@ -106,7 +106,7 @@ def test_a_turn_with_its_own_sink_gets_every_visible_thing_as_fields_and_prints_
         calls.append(kwargs)
         if len(calls) == 1:
             kwargs["on_reasoning"]("look first")
-            return _reply(tool_calls=[ModelToolCall(id="r1", name="read", arguments='{"file_path":"notes.txt"}')],
+            return _reply(tool_calls=[ModelToolCall(id="r1", name="read", arguments='{"path":"notes.txt"}')],
                           reasoning="look first")
         kwargs["on_text"]("done")
         return _reply("done")
@@ -122,7 +122,7 @@ def test_a_turn_with_its_own_sink_gets_every_visible_thing_as_fields_and_prints_
     assert any("offline-model" in field for field in fields)
     started = [event for event in sink.named("tool_call") if event["name"] == "read"]
     finished = [event for event in sink.named("tool_result") if event["name"] == "read"]
-    assert [event["args"] for event in started] == [{"file_path": "notes.txt"}]
+    assert [event["args"] for event in started] == [{"path": "notes.txt"}]
     assert finished[0]["call"] is started[0]["call"]
     assert "alpha" in finished[0]["result"]
     assert [event["text"] for event in sink.named("reasoning")] == ["look first"]

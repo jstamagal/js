@@ -49,9 +49,7 @@ For each call, in order:
 7. `tool_args.schema_error(arguments, schema)` runs jsonschema, its validator cached per schema. Arguments that fit a js tool's own schema as they stand (`tool_args.plainly_fits`) skip step 3's coercion and this.
 8. `registry.argument_refusal(tool, arguments)` applies tools.yaml argument bans
    (`refused=True`).
-9. An invalid `write` holds its content (`held.hold_failed_call`), so the model
-   can resend it with `from_held` instead of resending the whole file.
-10. A repeated id gets `<id>_2`, `_3`... so each result answers exactly one call.
+9. A repeated id gets `<id>_2`, `_3`... so each result answers exactly one call.
     `source_index` keeps the position in the batch.
 
 Invalid calls **stay in the batch**. `_dispatch_tool_calls` turns their
@@ -134,8 +132,8 @@ args)`, which is `tool.read_only`, or `tool.read_only_when(args)` (an exception
 there counts as not read-only).
 
 Stock read-only tools: `read`, `fs_search`, `serper_search`, `docs_search`, `skill`, `jev`, `who`,
-`tasks`, `pi_read`. Conditionally read-only: `fetch` (GET/HEAD with no `save`) and
-`browse` (no `screenshot`). **Not read-only: `shell`, `write`, `patch`,
+`tasks`. Conditionally read-only: `fetch` (GET/HEAD with no `save`) and
+`browse` (no `screenshot`). **Not read-only: `shell`, `write`, `edit`,
 `remove`, kernel, `task`**.
 
 Concurrent calls print their exchange whole (`trace_together=True`), so
@@ -159,8 +157,8 @@ not scoped, no read reconciliation). Steps:
 
 1. The arguments as parsed in normalization, or `repair_jsonish` again (`PendingToolCall.parsed_arguments`). On failure: `tool_error` record, result
    `ERROR: could not parse arguments for X: ...`.
-2. `registry.resolve`. Unknown: `tool_unknown`, `registry.unavailable_error`
-   (plus the held `write` content), capped.
+2. `registry.resolve`. Unknown: `tool_unknown`, `registry.unavailable_error`,
+   capped.
 3. `console.trace_call` (the header; deferred when concurrent).
 4. The handler runs under `_call_scopes`: the turn's output sink and
    `toolkit.core.enter_call` with `cell_call_observer`, so tool calls a kernel
@@ -171,11 +169,8 @@ not scoped, no read reconciliation). Steps:
    the operator sees.
 7. `error_tracker.record(name, result)` adds the `<retry>` note to an ERROR.
 8. `result_caps.cap_result(result, TOOL_RESULT_MAX, context=)` is the per-result
-   cap, applied last. Inline spill past `TOOL_RESULT_INLINE_MAX` goes to the chat's `tool-results/`.
-9. `reconcile_read_delivery`: when a cap clipped a `read`, its read coverage is
-   narrowed to the lines actually delivered, so `patch` cannot edit lines the
-   model never saw.
-10. `console.trace_result`.
+   cap, applied last (a `read`'s page becomes a shorter page, `toolkit.core.Page`). Inline spill past `TOOL_RESULT_INLINE_MAX` goes to the chat's `tool-results/`.
+9. `console.trace_result`.
 
 ## 6. Back into the history
 
@@ -184,23 +179,19 @@ In `_record_tool_results`'s `finally`, which also runs on cancellation:
 1. `dispatch_records` = the outcomes in `progress.records`, in model order.
 2. `result_caps.cap_batch_results(results, PARALLEL_RESULTS_MAX, context=)`
    (200000 bytes for the whole batch). The biggest results lose bytes first:
+   a `read` becomes a shorter page that names an earlier `offset`;
    a clipped result is spilled whole to the chat's `tool-results/` and keeps a
    head and the notice naming the file ("over its share of
    PARALLEL_RESULTS_MAX"); one already spilled keeps its notice. Only when the
    file cannot be written is it cut with `[truncated: PARALLEL_RESULTS_MAX (N)
-   reached]`. Read coverage is reconciled again. A call made the same 3, 5 or
+   reached]`. A call made the same 3, 5 or
    8 times in a row then gets the `repeated-tool-call` reminder after its
    result (`tool_calls.RepeatedCalls`).
-3. `context.reads.settle()`.
-4. For each: the `tool_result` event (`id`, canonical `name`, `result`), then
+3. For each: the `tool_result` event (`id`, canonical `name`, `result`), then
    `tool_result_messages.tool_result_record(id, name, result)` timestamped
    with when that call finished.
-5. `convo.append(*records)`: **one append for the batch**, so its media
+4. `convo.append(*records)`: **one append for the batch**, so its media
    follow all of its tool messages.
-
-Before dispatch, `context.reads.keep_shown(_tool_results_in(messages))`
-lets a repeated `read` return a stub naming the earlier result, but only
-while that result is still in the history the model sees.
 
 ## 7. Result caps
 

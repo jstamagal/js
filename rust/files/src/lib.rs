@@ -92,7 +92,7 @@ pub unsafe extern "C" fn js_files_places(
 }
 
 /// A page of a file, held as `data` or, when that is null, open as `fd`: `limit` lines from line `offset`, each NaN
-/// when the call has none, and at most `most` bytes of them. `shown` is the path as the page spells it.
+/// when the call has none, and at most `bytes` bytes and `lines` lines of them. `shown` is the path as the page spells it.
 ///
 /// # Safety
 /// As `lent` and `give`; `fd` is open for reading when `data` is null.
@@ -104,7 +104,8 @@ pub unsafe extern "C" fn js_files_read(
     fd: i32,
     offset: f64,
     limit: f64,
-    most: usize,
+    bytes: usize,
+    lines: usize,
     shown: *const u8,
     shown_size: usize,
     answer: *mut Answer,
@@ -112,7 +113,7 @@ pub unsafe extern "C" fn js_files_read(
     let source = if data.is_null() { read::Source::Open(fd) } else { read::Source::Held(unsafe { lent(data, size) }) };
     let shown = unsafe { lent_text(shown, shown_size) };
     let given = |number: f64| (!number.is_nan()).then_some(number);
-    let work = || match read::read(source, given(offset), given(limit), most, shown) {
+    let work = || match read::read(source, given(offset), given(limit), read::Room { bytes, lines }, shown) {
         Ok(read::Found::Page(page)) => Answer::page(page),
         Ok(read::Found::Image(kind)) => Answer::new(IMAGE, kind),
         Ok(read::Found::Binary) => Answer::new(NOT_TEXT, ""),
@@ -142,7 +143,8 @@ pub unsafe extern "C" fn js_files_shorten(
     unsafe { give(answer, || Answer::page(read::shorten(body, first, total, most, shown))) }
 }
 
-/// The file `data` with `count` edits made. `texts` and `sizes` hold each edit's old text and then its new one.
+/// The file `data` with `count` edits made, whose old texts may match in plain characters when `fuzzy`. `texts` and
+/// `sizes` hold each edit's old text and then its new one.
 ///
 /// # Safety
 /// As `lent` and `give`; `texts` and `sizes` have twice `count` entries.
@@ -156,13 +158,14 @@ pub unsafe extern "C" fn js_files_edit(
     texts: *const *const u8,
     sizes: *const usize,
     count: usize,
+    fuzzy: bool,
     answer: *mut Answer,
 ) {
     let (data, shown) = unsafe { (lent(data, size), lent_text(shown, shown_size)) };
     let part = |at: usize| unsafe { lent_text(*texts.add(at), *sizes.add(at)) };
     let edits: Vec<edit::Edit> = (0..count).map(|at| edit::Edit { old: part(at * 2), new: part(at * 2 + 1) }).collect();
     let work = || match std::str::from_utf8(data) {
-        Ok(text) => Answer::of(edit::edited(text, &edits, shown)),
+        Ok(text) => Answer::of(edit::edited(text, &edits, fuzzy, shown)),
         Err(_) => Answer::new(NOT_TEXT, ""),
     };
     unsafe { give(answer, work) }

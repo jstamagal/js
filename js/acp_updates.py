@@ -19,17 +19,14 @@ from .attach import fenced
 
 NOT_RUN = "Not run: the user stopped the turn"
 TOOL_KINDS = {
-    "read": "read", "write": "edit", "edit": "edit", "shell": "execute",
+    "read": "read", "write": "edit", "edit": "edit", "shell": "execute", "pi_bash": "execute",
     "patch": "edit", "remove": "delete",
-    "pi_read": "read", "pi_write": "edit", "pi_edit": "edit", "pi_bash": "execute",
     "search": "search", "fs_search": "search", "fetch": "fetch", "browse": "fetch",
     "serper_search": "search", "grok_search": "search", "docs_search": "search",
 }
 # The words before the argument that tells one call of a tool from another.
 _TITLES = {
-    "read": ("Read", "file_path"), "pi_read": ("Read", "path"),
-    "write": ("Write", "file_path"), "pi_write": ("Write", "path"),
-    "patch": ("Edit", "file_path"), "edit": ("Edit", "file_path"), "pi_edit": ("Edit", "path"),
+    "read": ("Read", "path"), "write": ("Write", "path"), "edit": ("Edit", "path"), "patch": ("Edit", "path"),
     "remove": ("Delete", "path"), "fs_search": ("Search files for", "pattern"),
     "fetch": ("Fetch", "url"), "browse": ("Open", "url"), "browser_probe": ("Open", "url"),
     "serper_search": ("Search the web for", "query"), "grok_search": ("Search the web for", "question"),
@@ -207,7 +204,7 @@ class TurnUpdates:
         path = self._path(name, args.get("file_path") or args.get("path"))
         locations = None
         if path is not None and kind in {"read", "edit", "delete", "search"}:
-            line = args.get("start_line")
+            line = args.get("offset", args.get("start_line"))
             locations = [{"path": path, "line": line} if type(line) is int and line > 0 else {"path": path}]
         return dict(title=self._title(name, arguments, path), name=name, kind=kind, rawInput=_finite(arguments),
                     locations=locations)
@@ -226,10 +223,11 @@ class TurnUpdates:
             with suppress(OSError, UnicodeDecodeError):
                 if os.path.getsize(path) <= DIFF_MAX_CHARS:
                     before = Path(path).read_text(encoding="utf-8")
-            after = (before or "") + args["content"] if args.get("append") else args["content"]
-            return _diffs([{"path": path, "before": before, "after": after}])
+            return _diffs([{"path": path, "before": before, "after": args["content"]}])
         edits = args.get("edits") if isinstance(args.get("edits"), list) else [args]
-        return _diffs([{"path": path, "before": edit.get("old_string"), "after": edit.get("new_string")}
+        # A saved chat's `patch` names its texts otherwise.
+        return _diffs([{"path": path, "before": edit.get("oldText", edit.get("old_string")),
+                        "after": edit.get("newText", edit.get("new_string"))}
                        for edit in edits if isinstance(edit, dict)])
 
     async def start_tool(self, call: dict) -> Call:

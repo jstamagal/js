@@ -90,7 +90,7 @@ def test_saved_literal_prompt_and_runtime_denial(tmp_path, monkeypatch, acp_prov
     asyncio.run(run())
     assert len(approvals) == 1
     assert approvals[0]["name"] == "read"
-    assert json.loads(approvals[0]["arguments"]) == {"file_path": "workspace-note.txt"}
+    assert json.loads(approvals[0]["arguments"]) == {"path": "workspace-note.txt"}
     assert any("Permission denied by test" in str(message) for message in requests[1][1]["messages"])
     for _, request in requests:
         assert marker not in str(request)
@@ -456,10 +456,10 @@ def _drive(workspace, text, capabilities=None):
 
 
 def test_a_call_ends_with_the_change_it_made_and_the_code_its_command_ended_with(tmp_path, monkeypatch):
-    replies = _script(_call("patch", file_path="workspace-note.txt", old_string="note", new_string="letter"),
+    replies = _script(_call("edit", path="workspace-note.txt", edits=[{"oldText": "note", "newText": "letter"}]),
                       _call("shell", command="echo said; exit 3"), ({"content": "Done."}, "stop"))
     with model_server(replies) as (base_url, _):
-        workspace = _workspace(tmp_path, monkeypatch, base_url, "patch:eager\n  - shell:eager")
+        workspace = _workspace(tmp_path, monkeypatch, base_url, "edit:eager\n  - shell:eager")
         updates = _drive(workspace, "change it")
     edit, command = [each for each in updates if getattr(each, "status", None) in ("completed", "failed")]
     diff, = edit.content

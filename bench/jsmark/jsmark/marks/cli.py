@@ -241,7 +241,7 @@ def print_cases(setup_values: dict) -> list[CliCase]:
         CliCase(T, "loop", run_prompt("--loop", "2"), contains="jsmark-answer"),
         CliCase(T, "lock", run_prompt("--lock"), contains="jsmark-answer"),
         CliCase(T, "tool-rounds", lambda s, slot, home: ["-p", "jsmark:calls rounds=5 b64=" + model_mod.encode(
-            {"name": "read", "arguments": {"file_path": str(s.files / "text-1k.txt")}})], contains="jsmark-done"),
+            {"name": "read", "arguments": {"path": str(s.files / "text-1k.txt")}})], contains="jsmark-done"),
         CliCase(T, "long-answer", P("-p", "jsmark:answer n=2000 kind=plain"),
                 contains="jsmark-end"),
     ]

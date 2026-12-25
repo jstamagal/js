@@ -56,7 +56,7 @@ def test_batch_cap_keeps_spill_pointer(is_content, tmp_path, monkeypatch):
     for result in capped:
         assert len(result.encode()) <= 25000
         assert str(next(tmp_path.glob("result-*.txt"))) in result
-        assert '"start_byte": 0' in result
+        assert "offset=1" in result
         assert isinstance(result, Output) is is_content
 
 
@@ -65,7 +65,7 @@ def test_per_result_cap_keeps_spill_pointer(tmp_path, monkeypatch):
     capped = result_caps.cap_result("line\n" * 1000, 400, inline_cap=1000)
     assert len(capped.encode()) <= 400
     assert str(next(tmp_path.glob("result-*.txt"))) in capped
-    assert '"start_byte": 0' in capped
+    assert "offset=1" in capped
 
 
 @pytest.mark.parametrize("budget", [1, 20, 200, 400, 800])
@@ -76,8 +76,8 @@ def test_repeated_spill_caps_keep_pointer_even_under_tiny_budget(budget, tmp_pat
     path = str(next(tmp_path.glob("result-*.txt")))
     assert path in first and path in second
     if first != spilled:
-        assert '"start_byte": 0' in first
-    assert '"start_byte": 0' in second
+        assert "offset=1" in first
+    assert "offset=1" in second
     # When the allowance can fit the pointer, preview + notice stays bounded.
     if budget >= len(spilled.restart_notice.encode()):
         assert len(first.encode()) <= budget

@@ -10,7 +10,7 @@ tools:
   - jev:lazy
   - task:eager
   - read:lazy
-  - patch:lazy
+  - edit:lazy
   - write:lazy
   - fs_search:lazy
   - fetch:lazy

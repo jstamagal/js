@@ -19,7 +19,7 @@ reasoning: medium
 tools:
   - read:eager
   - write:eager
-  - patch:eager
+  - edit:eager
   - shell:eager
   - fs_search:eager
   - skill:eager
@@ -31,7 +31,7 @@ tools:
   - remove:ban
 aliases:                   # canonical -> name the model sees
   shell: Bash
-  patch: Edit
+  edit: Edit
 ```
 
 ### Entry grammar: `NAME[:modifier]`
@@ -47,9 +47,9 @@ This is js's one grammar for a list of tools. agent.yaml `tools:`, tools.yaml ta
 **Noun**
 - A tool name. It is matched case-insensitively against `Tool.name` and its aliases. An agent is no tool: an entry naming one matches nothing.
 - A glob containing `*`, `?` or `[`, matched with `fnmatchcase`. Quote it in YAML when it starts with `*`.
-- `tag:NAME`. NAME is either a tag defined in tools.yaml, which expands in place, or the intrinsic `read_only` (tools with `read_only=True`: read, pi_read, fs_search, the search tools, jev, skill, who, tasks). Only an intrinsic tag takes a modifier, and a bare `tag:core` expands to that tag's own entries.
+- `tag:NAME`. NAME is either a tag defined in tools.yaml, which expands in place, or the intrinsic `read_only` (tools with `read_only=True`: read, fs_search, the search tools, jev, skill, who, tasks). Only an intrinsic tag takes a modifier, and a bare `tag:core` expands to that tag's own entries.
 - MCP tools need no entry: every configured server's tools are loadable through `tool_discovery` for any agent with a tool list. An entry bans them: `mcp:ban` (every server and the `mcp_*` controls), `ptyd:ban` (one server, by its normalized name), `ptyd__term_start:ban` (one tool), `ptyd__*:ban` (a glob), and `"*:ban"` too. A name that is `eager` or `lazy` lets a server or tool past a broader ban (`[mcp:ban, ptyd:lazy]`). Whether a tool let through is eager or lazy is its server's `MCP_SERVERS` `load` (`lazy` by default; `off` servers exist nowhere), unless the tool's own entry, its server's or a glob over that server's tools says otherwise for this agent (`notebooklm:eager`, `ptyd__term_start:eager`, `ptyd:lazy`); `mcp` and broader globs leave the load alone. There is no `mcp:NAME` noun; write the server or tool name itself. See [mcp.md](mcp.md).
-- There is **no `pi:` noun** either. Name `pi_read` and the other Pi tools directly, or use `--pi`.
+- There is **no `pi:` noun** either. Pi's read, write and edit are js's own; name `pi_bash` directly, or use `--pi`.
 
 **Resolution**
 1. Named entries and intrinsic tags are checked in order. The first match decides.
@@ -79,7 +79,7 @@ When you see "matched no tool":
 
 - `--tools LIST` replaces the agent's chain for the run with LIST, read in the grammar above and resolved the same way: `--tools "*:ban, jev"` is jev alone, `--tools "read shell fetch:lazy web*"`, `--tools tag:web`. A bad entry fails the run before any request (`--tools: tool entry 'shell:weird': modifier must be eager, lazy or ban.`), and so does an exact name that matches no tool (`--tools: 'x' matches no tool`). MCP stays on under `--tools` unless LIST bans it: `--tools "jev, mcp:ban"` and `--tools "*:ban, jev"` are jev alone.
 - `--no-tools` (also implied by `--chat` and `--you-are`) gives zero tools, with no skills and no MCP.
-- `--pi` publishes `pi_read`/`pi_write`/`pi_edit`/`pi_bash` as `read`/`write`/`edit`/`bash` and bans the native read, write, patch and shell. `--pi-strict` gives exactly those four, with no skills and no MCP.
+- `--pi` gives Pi's four tools: `read`, `write`, `edit`, and `pi_bash` as `bash`, with shell banned. `--pi-strict` gives exactly those four, with no skills and no MCP.
 - `--no-skills` prepends `skill:ban` and skips skill discovery. `--no-mcp` drops MCP servers. `--bare` is the slim agent with no envctx, skills or MCP.
 
 ### Per-model surfaces: `models:` and `TOOL_PROFILES`
@@ -107,7 +107,7 @@ When you see "matched no tool":
 ```yaml
 tags:
   core: [skill:eager, read:eager]               # kept by `replace` model profiles
-  editor: [read:eager, write:eager, patch:eager]
+  editor: [read:eager, write:eager, edit:eager]
   hacker: [shell:eager, tag:editor]             # tags may nest; cycles are caught
 ban:
   shell: ["rm -rf", "git push*"]                # per tool, lowercased key
@@ -117,7 +117,7 @@ ban:
 **Bans** are checked before dispatch against every string value in the arguments, recursively and ignoring case.
 - A pattern containing glob characters must match a whole string, so `git push*` matches `"git push origin"` but not `"echo git push"`.
 - A plain pattern matches as a substring.
-- Pi tools inherit their native counterpart's bans: `pi_bash` is checked against `shell`'s.
+- `pi_bash` inherits `shell`'s bans.
 - Bans also apply to kernel `tools.*` calls and to arguments a hook rewrote.
 - Refusal: `ERROR: shell call refused before running: an argument matches ban pattern 'rm -rf' in tools.yaml.`
 
@@ -158,10 +158,10 @@ ban:
 
 | Claude Code | js call shape |
 |---|---|
-| `Read(file_path, offset, limit)` | `read {"file_path", "start_line", "end_line"}`. `offset`/`limit` and `range:"170-185"` are also accepted |
-| `Write(file_path, content)` | `write {"file_path", "content"}`. Needs a prior read or `expected_hash` if the file exists |
-| `Edit(file_path, old_string, new_string, replace_all)` | `patch`, same parameter names |
-| `MultiEdit(file_path, edits)` | `patch {"file_path", "edits":[{old_string,new_string,replace_all}]}`. All edits apply or none do |
+| `Read(file_path, offset, limit)` | `read {"path", "offset", "limit"}` |
+| `Write(file_path, content)` | `write {"path", "content"}` |
+| `Edit(file_path, old_string, new_string, replace_all)` | `edit {"path", "edits":[{oldText,newText}]}`; no replace-all, each text must be there once |
+| `MultiEdit(file_path, edits)` | `edit {"path", "edits":[{oldText,newText}, …]}`. Each is matched against the original file; all apply or none do |
 | `Bash(command, timeout, run_in_background)` | `shell {"command", "timeout", "cwd", "env"}`. Long commands return a handle on their own |
 | `BashOutput(bash_id)` | `shell {"action":"poll","handle":"N"}` |
 | `KillShell(shell_id)` | `shell {"action":"kill","handle":"N"}` |
@@ -170,12 +170,12 @@ ban:
 | `WebFetch(url, prompt)` | `fetch {"url"}` (no prompt; you read the text), or `browse {"url","dump":"markdown"}` |
 | `WebSearch(query)` | `serper_search {"query"}` |
 | `Task(subagent_type, prompt)` | `task {"agent_id", "tasks":[...]}` |
-| `NotebookEdit` | none; `patch` the raw JSON after a ranged `read` |
+| `NotebookEdit` | none; `edit` the raw JSON, which a `read` with `offset` or `limit` shows |
 | `Skill(name)` | `skill {"name"}`, or `tool_discovery {"load":"skill:NAME"}` |
 | ToolSearch | `tool_discovery` |
 | TodoWrite | none |
 
 To make a Claude-trained model see Claude names, add to agent.yaml:
 ```yaml
-aliases: {read: Read, write: Write, patch: Edit, shell: Bash, fs_search: Grep}
+aliases: {read: Read, write: Write, edit: Edit, shell: Bash, fs_search: Grep}
 ```

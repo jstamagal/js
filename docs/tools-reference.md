@@ -6,157 +6,116 @@ act on.
 
 ## Core Filesystem Tools
 
+`read`, `write` and `edit` are Pi's (1.11.0): the model sees Pi's names,
+parameters, texts and errors. What they do with a text is Rust
+(`rust/files`, the library `js-files`), which js loads at the first file call;
+`js/toolkit/fs.py` opens, checks and saves the files.
+
+A path is relative to js's working directory, `~` is the home directory, and
+the name is otherwise taken as written. One that names nothing is tried as
+macOS may have saved it (a narrow no-break space before AM or PM, accents taken
+apart, a curly apostrophe).
+
 ### `read`
 
 Reads one file.
 
 Parameters:
 
-- `file_path`: required path.
-- `start_line`, `end_line`: optional inclusive 1-based line range for text
-  files.
-- `start_byte`, `end_byte`: optional byte range: `start_byte` is a 0-based
-  offset and `end_byte` the offset one past the last byte. A negative or
-  non-integer offset is an error. Given a line range too, the line range is
-  read and the result says the byte range was not.
-- `show_line_numbers`: default true.
+- `path`: required.
+- `offset`: the first line, from 1.
+- `limit`: how many lines.
 
-A nested `range` object with the same fields, `offset`/`limit` (first line,
-line count) and `line_start`/`line_end` are read as line ranges too
-(`prepare_read_arguments` in `js/toolkit/fs.py`).
-
-A byte-range read returns raw text, no line prefixes, at most half the tighter
-of `TOOL_RESULT_INLINE_MAX` and `TOOL_RESULT_MAX`
-per call, so a page is never spilled again. Both ends move back to a UTF-8
-character start, and a footer names the offsets returned and the `range` that
-continues. A file over `FILE_BYTES_MAX` is read by seeking to the page,
-and that read authorizes no edit; within the limit, the lines a page shows whole
-count as read for `patch`.
-
-A tool result over `TOOL_RESULT_INLINE_MAX` is spilled to the chat's
-`tool-results/` (`~/.js/tmp/tool-results/` for a run that saves no
-chat) and replaced by a preview plus a notice naming
-the file and the `range` that continues past the preview: always a byte range,
-plus a line range when the result has more than one line. A single-line
-payload, such as a JSON tool response, is reachable only by byte range.
-
-Text output lines are prefixed with their line number:
+The result is the file's text as it is, without line numbers. A page holds
+whole lines, at most `READ_LINES_MAX` (2,000) of them and 50 KB. One that is not the end of the
+file ends with the lines it shows, in the file's own numbers, and the `offset`
+that goes on exactly there:
 
 ```text
-12|line content
+[Showing lines 1-1204 of 5000 (50.0KB limit). Use offset=1205 to continue.]
 ```
 
-The prefix is not file content. Do not include it in `patch` strings.
+No page is cut a second time. A smaller `TOOL_RESULT_INLINE_MAX` or
+`TOOL_RESULT_MAX`, and several reads sharing `PARALLEL_RESULTS_MAX`, make a
+shorter page with its own `offset`; a read is never spilled to a file. A line
+longer than a page is not shown: the result names the command that shows its
+start. A file over `FILE_BYTES_MAX` is read in pages all the same, without
+being held.
 
-A line read that repeats an earlier one (same file content, same lines, same
-`show_line_numbers`) returns a one-line note naming the earlier read's call id
-instead of the lines, and counts as reading them. It does so only while that
-earlier result is in the history the model sees, whole: a result that was
-clipped, spilled, cleared by compaction or summarised away is not repeated, and
-the lines come back in full. Any write or patch of the file starts over.
+What a file is goes by its bytes, whatever its name: a text file named `.png`
+or `.db` is text. A binary file is refused, and bytes that are not UTF-8 show as
+U+FFFD.
 
-Images return either a vision-disabled text stub or an internal image marker
-that the runtime expands for vision models. An image is never refused for its
+Any other tool result over `TOOL_RESULT_INLINE_MAX` is spilled to the chat's
+`tool-results/` (`~/.js/tmp/tool-results/` for a run that saves no
+chat) and replaced by a preview plus a notice naming
+the file and the `offset` to `read` it on from. A single-line payload, such as
+a JSON tool response, is read on with the shell command the notice names.
+
+An image (PNG, JPEG, GIF, WebP, BMP) is attached for a model that sees images;
+another model is told that it was left out. An image is never refused for its
 size: one over 2000 px on a side is sent scaled to fit 2000 x 2000 (aspect
 kept), and one over 3.75 MiB is re-encoded smaller (palette PNG, then JPEG at
 falling quality), as Claude Code does. The text then says
 `[Image: original WxH, displayed at wxh. Multiply coordinates by N ...]`; the
 file on disk is unchanged. Attachments, pasted images and tool image blocks
-are fitted the same way. PDFs use `pdftotext` and are refused when the file
-exceeds `FILE_BYTES_MAX`.
+are fitted the same way. A PDF is read as the text `pdftotext` takes from it,
+paged like a text file; past `FILE_BYTES_MAX` of text it says how to get the
+rest.
 
-A notebook (`.ipynb`) read without a range shows its cells: index, id (the
-nbformat `id`, or a collision-free `cell-N` positional name for an older
+A notebook (`.ipynb`) read without `offset` and `limit` shows its cells: index,
+id (the nbformat `id`, or a collision-free `cell-N` positional name for an older
 notebook that has none), type, execution count and source, then each output
 summarised. A stream or `text/plain` output shows at most
 `NOTEBOOK_OUTPUT_LINES_MAX` lines; other MIME types show only their size; an
-error shows `ename: evalue`. That read records the file's hash for `write`, but
-no line coverage: a `patch` of the raw JSON needs a ranged read, which returns
-the raw JSON. A `.ipynb` that is not a notebook is read as text.
+error shows `ename: evalue`. With `offset` or `limit` it shows the raw JSON,
+which `edit` works on. A `.ipynb` that is not a notebook is read as text.
 
 ### `write`
 
-Creates, appends to, or replaces a file.
+Creates or replaces a file, and makes its missing folders.
 
 Parameters:
 
-- `file_path`
-- `content`
-- `overwrite`
-- `expected_hash`
-- `from_held`
-- `append`
+- `path`
+- `content`: written as given; line endings are not converted.
 
-Replacing an existing file requires a prior `read` of it; one page of the file
-is enough, and a read earlier in the session counts after a restart. The
-file's hash must still match the one the read saw. With `WRITE_REQUIRE_OVERWRITE` on, the call must also
-set `overwrite=true`.
+### `edit`
 
-A write that fails, before or after its arguments parse, keeps content of at
-least `HELD_WRITE_MIN` bytes in `~/.js/tmp/held` (the jail's private directory,
-read-only to its commands, under `-C`; mode 0600) and its ERROR names a held id, the call that finishes the
-write, and where the model is: agent, model, cwd, jail root and writable paths,
-and whether the target exists and was read. A jail refusal also names a path
-under the cwd. For an unread existing file, the recovery hint asks for a read
-before the retry. `from_held` writes the held content, through the same checks,
-and deletes it once written. Arguments cut off inside `content` hold the part
-that arrived; `from_held` with `append=true` adds `content` after it. `append`
-alone adds `content` to the end of the file without a prior read. Held content goes when js exits
-and after `HELD_TTL` seconds.
-
-### `patch`
-
-Performs exact replacements in one file, one or many.
+Replaces texts in one file.
 
 Parameters:
 
-- `file_path`
-- `old_string`
-- `new_string`
-- `replace_all`
-- `edits`: list of `{old_string, new_string, replace_all?}`, used instead of
-  `old_string`/`new_string`
+- `path`
+- `edits`: a list of `{oldText, newText}`. The list as JSON text, one object in
+  its place, and `oldText` and `newText` beside `path` are understood too.
 
-Requires a prior `read` that showed every line an edit touches.
+Every `oldText` is looked for in the file as it was before the call, has to be
+there once, and may not overlap another. Either all edits are made or nothing is
+written.
 
-When a `write` over an existing file or a `patch` finds the file changed on disk since
-the read (the hash differs), the call writes nothing. js keeps the bytes each
-read saw, so the error carries the diff from that content to the current one
-and names both hashes. Lines the model had seen that the change left alone stay
-seen at their new line numbers, and the lines the diff shows count as read, so
-the retry needs no second `read`. A diff larger than half the tighter of
-`TOOL_RESULT_INLINE_MAX` and `TOOL_RESULT_MAX` is
-replaced by the changed line numbers. `patch` then stays gated on those lines
-until they are read; an overwrite retry goes through and discards them.
+A text that is not there exactly is looked for again (unless `EDIT_FUZZY` is off) with whitespace at the end
+of lines ignored, compatibility characters read as what they stand for (NFKC),
+and smart quotes, Unicode dashes and odd spaces read as ASCII. The lines such an
+edit touches are written in that plain form; all others keep their bytes. The
+file keeps its BOM and its line endings; in a file that mixes them, new lines
+take the ending of the line the edit starts on.
 
-When `old_string` is not in the file exactly, it is matched again in a
-normalised view of both: trailing whitespace dropped from every line, smart
-quotes read as `'` and `"`, Unicode dashes and minus as `-`, and no-break and
-typographic spaces as a space. The replacement is applied over the original
-text. Every line of `old_string` that `new_string` keeps is written back from
-the file, byte for byte, and within a changed line the characters the edit kept
-come from the file too, so a smart quote the model typed as `"` stays a smart
-quote. A kept character stays ASCII where the edit inserts the same ASCII
-character beside it, so an en dash lengthened to `--` becomes `--`. Whitespace
-at the end of `old_string`, or a first line of only whitespace, takes in up to
-as much whitespace from the file as it holds, so an `old_string` that ends with
-the next line's indentation leaves that line as it was. The result says the
-match was normalised. A normalised match whose replacement would leave the file
-as it is is refused. With `replace_all`, the fallback runs only when there is
-no exact occurrence: one exact occurrence means only exact occurrences are
-replaced, and the result's count shows how many.
+A file that is binary or not UTF-8 is refused, because an edit would damage it.
+The model gets `Successfully replaced N block(s) in PATH.`; the screen, hooks,
+`--json-stream` and an editor over ACP get the diff as well.
 
-Each edit fails when its old string is absent, on
-multiple matches without `replace_all=true`, and when `old_string` equals
-`new_string` (also after line-ending normalization, which would leave the file
-unchanged). Overlapping occurrences count as separate matches, so `aba` in
-`ababa` needs `replace_all=true` (which then rewrites non-overlapping matches).
+### A file that changed since it was read
 
-`edits` applies its replacements in order, each seeing the previous one's
-result, and is atomic: any failure writes nothing and the error names the
-offending edit by position. Passing `edits` together with the scalar
-`old_string`/`new_string`/`replace_all` arguments is an error. A successful call
-writes once.
+js keeps what a file held when the model last read or wrote it
+(`js/toolkit/reads.py`; the hashes are in the chat's `reads.json`, so this holds
+after a restart). A `write` or `edit` of a file that holds something else now
+writes nothing and answers with the diff from the one to the other, or with the
+numbers of the changed lines when the diff is larger than half a page. The model
+has then seen the file as it is, and the same call goes through. An `edit` whose
+old texts are all at least `EDIT_READ_BYPASS_CHARACTERS` long and exactly in the
+file goes through at once. A file the model never read is written and edited
+without a question, and one over `FILE_BYTES_MAX` is not followed.
 
 ### `remove`
 
@@ -517,7 +476,7 @@ rule loads with a warning.
 A skill whose frontmatter sets `paths:` (a list of globs, or one string of
 comma-separated globs) is path-scoped. Globs may be unquoted (`paths: *.rs`,
 `- *.rs`), and `{a,b}` braces expand (`src/*.{ts,tsx}`). The first time `read`,
-`patch` or `write` succeeds on a file that matches, the tool result starts with
+`edit` or `write` succeeds on a file that matches, the tool result starts with
 one `<js-reminder>` that names the skill, its description and the
 `tool_discovery {"load":"skill:<name>"}` call. It goes first so a result spilled
 past `TOOL_RESULT_INLINE_MAX` or clipped still shows it. Each skill
@@ -699,8 +658,8 @@ time, and checks a per-session token. A call runs as a direct call does: the
 registry the `kernel` call was dispatched through resolves the name (so a cell
 reaches the agent's surface and nothing else), the arguments are checked
 against the schema and the tools.yaml argument bans, and the handler runs with
-the live ToolContext. Jail confinement, read-before-write and read coverage are
-therefore the same: a file a cell read counts as read for a later `patch`.
+the live ToolContext. Jail confinement is therefore the same, and what a cell
+read counts as read by the model.
 `kernel` and `toolbox` (they run cells in the busy kernel), fan-out tools
 (`task`) and async handlers (MCP tools, `tool_discovery`) are
 refused from a cell. A kernel driven without a dispatch registry — a direct

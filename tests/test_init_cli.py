@@ -237,10 +237,10 @@ def test_agents_new_tools_take_the_policy_grammar(project, tools):
 
 
 def test_agents_new_tools_without_a_modifier_are_eager(project):
-    assert entry.main(["agents", "new", "-t", "shell,fs_*,patch:lazy", "dan"]) == 0
+    assert entry.main(["agents", "new", "-t", "shell,fs_*,edit:lazy", "dan"]) == 0
     chosen = _chosen("dan")
-    assert {"shell", "fs_search"} <= chosen.eager and "patch" not in chosen.eager
-    assert chosen.lazy == {"patch"}
+    assert {"shell", "fs_search"} <= chosen.eager and "edit" not in chosen.eager
+    assert chosen.lazy == {"edit"}
 
 
 @pytest.mark.parametrize("tools", ["shell:weird", "tag:web:lazy", ":lazy", "shell:"])

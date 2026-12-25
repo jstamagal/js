@@ -1343,7 +1343,7 @@ AGENTS_NEW_OPT_NAME = Message("The agent's name; a/b makes agent b inside agent 
                               "object's agent key instead.")
 AGENTS_NEW_OPT_TOOLS = Message("The agent.yaml tools, replacing the scaffold's, in agent.yaml's grammar: "
                                "NAME:eager, NAME:lazy, NAME:ban, a bare NAME meaning NAME:eager, globs and "
-                               "tag:NAME, separated by commas or spaces, e.g. -t \"*:ban, shell, patch:lazy\".")
+                               "tag:NAME, separated by commas or spaces, e.g. -t \"*:ban, shell, edit:lazy\".")
 AGENTS_NEW_OPT_MODEL = Message("The agent.yaml model.")
 AGENTS_NEW_OPT_SECONDARY_MODEL = Message("The agent.yaml secondary_model.")
 AGENTS_NEW_OPT_REASONING = Message("The agent.yaml reasoning effort.")

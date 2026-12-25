@@ -117,7 +117,7 @@ def test_unknown_tool_error_names_only_tools_the_agent_has(tmp_path):
     assert 'tool_discovery' not in eager.by_name
     for name in ('dose_shell', 'imaginary'):
         assert 'tool_discovery' not in eager.unavailable_error(name)
-    assert 'tool_discovery' not in eager.unavailable_error('patch')
+    assert 'tool_discovery' not in eager.unavailable_error('edit')
     assert 'shell' in eager.unavailable_error('dose_shell').replace('dose_shell', '')
     assert 'write' in eager.unavailable_error('canal_write').replace('canal_write', '')
 

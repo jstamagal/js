@@ -461,7 +461,7 @@ def test_loading_a_tool_keeps_the_request_prefix_byte_identical(monkeypatch, tmp
         reply(("direct", "shell", '{"command":"printf direct-ran"}')),
         reply(("through", "tool_discovery", '{"call":"shell","arguments":{"command":"printf through-ran"}}')),
         reply(("skill", "tool_discovery", '{"load":"skill:inspect"}')),
-        reply(("read", "tool_discovery", '{"call":"read","arguments":{"file_path":"note.txt"}}')),
+        reply(("read", "tool_discovery", '{"call":"read","arguments":{"path":"note.txt"}}')),
         reply(text="done"),
     ])
 
@@ -494,7 +494,7 @@ def test_a_call_through_discovery_is_held_to_the_tools_own_schema(monkeypatch, t
     results = iter([
         reply(("load", "tool_discovery", '{"load":"native:shell"}')),
         reply(("bad", "tool_discovery", '{"call":"shell","arguments":{"nope":1}}'),
-              ("unloaded", "tool_discovery", '{"call":"read","arguments":{"file_path":"x"}}'),
+              ("unloaded", "tool_discovery", '{"call":"read","arguments":{"path":"x"}}'),
               ("self", "tool_discovery", '{"call":"tool_discovery","arguments":{}}')),
         reply(text="done"),
     ])

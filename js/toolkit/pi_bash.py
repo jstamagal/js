@@ -1,4 +1,4 @@
-"""Pi's synchronous bash tool, using js's confined command runner."""
+"""Pi's synchronous bash tool (its licence: rust/files/LICENSE-PI), using js's confined command runner."""
 
 from __future__ import annotations
 
@@ -12,11 +12,20 @@ from .. import jail, session_store
 from ..capped_process import start_capped
 from .core import Tool, ToolContext, ToolResult, view
 from .descriptions import load_description, load_parameter_description
-from .pi_files import _MAX_BYTES, _MAX_LINES, _size
 from .presentation import Presentation, command_counts
 from .shell import shell_environment
 
+_MAX_LINES = 2000
+_MAX_BYTES = 50 * 1024
 _MAX_SECONDS = 2_147_483_647 / 1000
+
+
+def _size(size: int) -> str:
+    if size < 1024:
+        return f"{size}B"
+    if size < 1024**2:
+        return f"{size / 1024:.1f}KB"
+    return f"{size / 1024**2:.1f}MB"
 
 
 def _output(stream) -> str:

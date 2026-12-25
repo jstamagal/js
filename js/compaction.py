@@ -15,6 +15,7 @@ import math
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from . import (
@@ -173,7 +174,8 @@ def _post_compact_rehydration(cfg: Config, context: Any, room: context_window.At
     for path in paths[:max_files]:
         try:
             data = file_bytes.read_regular_bytes(path, max(4096, byte_limit + 1))
-            if detect_visual_mime(path, data[:4096]) or b"\x00" in data[:4096]:
+            # By its bytes: a text file may be named .png.
+            if detect_visual_mime(Path(), data[:4096]) or b"\x00" in data[:4096]:
                 notice = 'compaction-file-nontext'
             elif len(data) > byte_limit:
                 notice = 'compaction-file-too-large'

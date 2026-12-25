@@ -214,7 +214,7 @@ def test_an_image_with_an_awkward_file_name_reaches_the_model_and_the_session(tm
         handle.write(b"\x89PNG\r\n\x1a\n" + b"x" * 50)
     context = ToolContext(cwd=tmp_path)
     context.vision_enabled = True
-    marker = fs.fs_read(os.fsdecode(raw), context=context)
+    marker = fs.read(os.fsdecode(raw), context=context)
 
     capped = result_caps.cap_result(marker, cap)
     texts, _media = _sent(capped)

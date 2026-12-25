@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass
 from functools import cache
@@ -26,7 +27,9 @@ def stock_tools() -> tuple[Any, ...]:
 
 @cache
 def _declarations() -> dict[str, Presentation]:
-    return {tool.name: tool.presentation for tool in stock_tools()}
+    declared = {tool.name: tool.presentation for tool in stock_tools()}
+    # Saved chats have calls of it.
+    return {**declared, "patch": declared["edit"]}
 
 
 def declared(name: str) -> Presentation:
@@ -49,11 +52,19 @@ def outcome_of(name: str, result: Any, args: Any = None) -> _outcome.Outcome:
     return _outcome.of_text(text, is_error, command=command, script=_script(args))
 
 
-# The note a paged `read` ends with, written for the model.
+# What js says before the text of a read or an edit (`fs_tools`), and that text.
+_LEAD = re.compile(r"(?:(<js-reminder>.*?</js-reminder>)\n)?(.*)", re.DOTALL)
+# How a page that is not the end of its file ends (rust/files/src/read.rs).
+_REST = re.compile(r"(?:^|\n\n)\[(?:Showing lines \d+-\d+ of (?P<total>\d+)(?: \(\S+ limit\))?\."
+                   r"|(?P<more>\d+) more lines in file\.) Use offset=(?P<next>\d+) to continue\.\]\Z")
+# A read that shows no lines: of an image, or of a line longer than a page.
+_NO_LINES = re.compile(r"Read image file .* \[image/\w+\]|\[Line \d+ is \S+, exceeds \S+ limit\. ")
 _READ_PAGING = re.compile(r"^\[(\d+) total lines; continue with .*\]$")
 
 
-_PATCHED = re.compile(r"^patched .*?\((.*), hash \w+\)$")
+_EDITED = re.compile(r"Successfully replaced (\d+) block\(s\) in .*\.$")
+# As `patch`, which chats saved before `edit` called, says it.
+_PATCHED = re.compile(r"patched .*?\((.*), hash \w+\)$")
 
 
 _HUNK = re.compile(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@")
@@ -129,15 +140,39 @@ def tool_output(name: str, result: Any, args: Any = None) -> ScreenResult:
     output = ScreenResult([(line, False) for line in body.split("\n")] if body else [],
                         is_error=is_error, tries=tries, outcome=outcome)
     if reads == "file":
-        output.read = read_data(output)
+        output.read = read_data(output, args)
     elif reads == "diff":
-        output.diff = diff_data(output)
+        output.diff = diff_data(output, args)
     return output
 
 
-def read_data(output: ScreenResult) -> tuple[list[tuple[str, str]], int | None] | None:
-    """A `read` result as numbered file rows and the file's total line count
-    from the paging note; None when the result has no `N|` lines."""
+def _offset(args: Any) -> int:
+    """The line a read with ``args`` starts at."""
+    offset = args.get("offset") if isinstance(args, dict) else None
+    return max(1, int(offset)) if isinstance(offset, (int, float)) and math.isfinite(offset) else 1
+
+
+def read_data(output: ScreenResult, args: Any) -> tuple[list[tuple[str, str]], int | None] | None:
+    """A `read` result as numbered file rows, what js says beside them
+    unnumbered at the end, and the file's line count when the page says it;
+    None when the result is no lines of a file."""
+    if isinstance(args, dict) and "file_path" in args:
+        return _numbered_data(output)
+    lead, text = _LEAD.match(output.text).groups()  # type: ignore[union-attr]
+    path = str(args.get("path", "")) if isinstance(args, dict) else ""
+    if output.is_error or not text or _NO_LINES.match(text) or (
+            path.lower().endswith(".ipynb") and args.get("offset") is None and args.get("limit") is None):
+        return None
+    total: int | None = None
+    if (rest := _REST.search(text)) is not None:
+        text = text[:rest.start()]
+        total = int(rest["total"] or int(rest["next"]) - 1 + int(rest["more"]))
+    rows = [(str(number), line) for number, line in enumerate(text.split("\n"), _offset(args))]
+    return rows + [("", line) for line in (lead or "").splitlines()], total
+
+
+def _numbered_data(output: ScreenResult) -> tuple[list[tuple[str, str]], int | None] | None:
+    """`read_data` of a chat saved while `read` numbered its lines `N|`."""
     total: int | None = None
     kept: list[tuple[str, str]] = []
     notes: list[str] = []
@@ -153,17 +188,24 @@ def read_data(output: ScreenResult) -> tuple[list[tuple[str, str]], int | None] 
     return (kept + [("", note) for note in notes], total) if kept else None
 
 
-def diff_data(output: ScreenResult) -> tuple[list[tuple[str, str, str]], str] | None:
-    """A `patch` result as numbered diff rows and its summary; None when the
-    result is not `patched … (summary, hash …)` followed by a unified diff."""
-    if not output.lines:
-        return None
-    summary = _PATCHED.match(output.lines[0][0])
-    if summary is None:
+def diff_data(output: ScreenResult, args: Any) -> tuple[list[tuple[str, str, str]], str] | None:
+    """An `edit` result as numbered diff rows and its summary; None when it
+    does not say that it changed the file. A saved chat holds only what the
+    model got, which has no diff: its rows are the texts of the call."""
+    lead, text = _LEAD.match(output.text).groups()  # type: ignore[union-attr]
+    first, *lines = text.split("\n")
+    if (edited := _EDITED.match(first)) is not None:
+        count = int(edited[1])
+        summary = f"{count} replacement{'' if count == 1 else 's'}"
+        if not lines:
+            return _asked_changes(args), summary
+    elif (patched := _PATCHED.match(first)) is not None:
+        summary = patched[1]
+    else:
         return None
     rows: list[tuple[str, str, str]] = []
     old = new = 0
-    for line, _ in output.lines[1:]:
+    for line in lines:
         hunk = _HUNK.match(line)
         if hunk is not None:
             if rows:
@@ -180,4 +222,18 @@ def diff_data(output: ScreenResult) -> tuple[list[tuple[str, str, str]], str] | 
         elif line.startswith(" "):
             rows.append((str(new), "  " + line[1:], "panel_text"))
             old, new = old + 1, new + 1
-    return rows, summary.group(1)
+    return rows + [("", line, "panel_text") for line in (lead or "").splitlines()], summary
+
+
+def _asked_changes(args: Any) -> list[tuple[str, str, str]]:
+    """The changes an `edit` with ``args`` asked for, as diff rows."""
+    edits = args.get("edits") if isinstance(args, dict) else None
+    rows: list[tuple[str, str, str]] = []
+    for edit in edits if isinstance(edits, list) else []:
+        if not isinstance(edit, dict):
+            continue
+        rows += [("", "", "gap")] if rows else []
+        for key, sign, role in (("oldText", "- ", "removed"), ("newText", "+ ", "added")):
+            text = clean(str(edit.get(key) or "")).removesuffix("\n")
+            rows += [("", sign + line, role) for line in text.split("\n")] if text else []
+    return rows

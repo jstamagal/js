@@ -36,7 +36,7 @@ def _reads(scrollback, results: list[str], monkeypatch) -> list[str]:
     draw = tool_display.render_exchange
 
     def counted(*args, **kwargs):
-        whole.append(args[1]["file_path"])
+        whole.append(args[1]["path"])
         return draw(*args, **kwargs)
 
     monkeypatch.setattr(tool_display, "render_exchange", counted)
@@ -46,7 +46,7 @@ def _reads(scrollback, results: list[str], monkeypatch) -> list[str]:
     context = ToolContext(cwd="/tmp")
     context.config = SimpleNamespace(settings={})
     for n, result in enumerate(results):
-        args = {"file_path": f"/tmp/f{n}.py"}
+        args = {"path": f"/tmp/f{n}.py"}
         opened = console.trace_call(telemetry, context, "read", args)
         console.trace_result(telemetry, context, "read", result, args=args, exchange=opened)
         console.settle_tool_trace(telemetry)

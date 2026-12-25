@@ -1,4 +1,4 @@
-//! Pi's `read`: whole lines up to 2,000 lines or 50 KB, and where to go on.
+//! Pi's `read`: whole lines up to so many lines or bytes, and where to go on.
 
 use std::fs::File;
 use std::io::{self, Read};
@@ -10,7 +10,12 @@ use memchr::{memchr, memchr_iter};
 
 use crate::{errno, image};
 
-const MAX_LINES: usize = 2000;
+/// How much of a file one page shows.
+#[derive(Clone, Copy)]
+pub struct Room {
+    pub bytes: usize,
+    pub lines: usize,
+}
 
 /// What a file's bytes come from.
 pub enum Source<'a> {
@@ -48,16 +53,16 @@ enum By {
     FirstLine,
 }
 
-fn cut(text: &str, most: usize) -> Cut {
+fn cut(text: &str, room: Room) -> Cut {
     let body = text.strip_suffix('\n').unwrap_or(text);
     let lines = if text.is_empty() { 0 } else { memchr_iter(b'\n', body.as_bytes()).count() + 1 };
-    if lines <= MAX_LINES && text.len() <= most {
+    if lines <= room.lines && text.len() <= room.bytes {
         return Cut { size: text.len(), lines, by: None };
     }
     let (mut size, mut shown, mut by) = (0, 0, By::Lines);
-    for line in body.split('\n').take(MAX_LINES) {
+    for line in body.split('\n').take(room.lines) {
         let more = line.len() + usize::from(shown > 0);
-        if size + more > most {
+        if size + more > room.bytes {
             by = if shown == 0 { By::FirstLine } else { By::Bytes };
             break;
         }
@@ -109,7 +114,7 @@ struct Picked {
 struct Picker {
     start: u64,
     end: u64,
-    most: usize,
+    room: Room,
     kept: Vec<u8>,
     breaks: usize,
     line: u64,
@@ -121,7 +126,7 @@ impl Picker {
         let mut at = 0;
         while at < chunk.len() {
             // A little over both limits, so that `cut` decides as it would on all of the text.
-            let full = self.kept.len() > self.most + 8 || self.breaks > MAX_LINES + 1;
+            let full = self.kept.len() > self.room.bytes + 8 || self.breaks > self.room.lines + 1;
             if self.line >= self.end || (full && self.line > self.start) {
                 self.line += memchr_iter(b'\n', &chunk[at..]).count() as u64;
                 break;
@@ -180,7 +185,7 @@ fn in_pieces(file: &File, mut take: impl FnMut(&[u8])) -> io::Result<()> {
 }
 
 /// Fractions and negative limits select what JavaScript's `slice` does.
-fn pick_unusual(bytes: &[u8], start: f64, limit: Option<f64>, most: usize) -> Result<Picked, String> {
+fn pick_unusual(bytes: &[u8], start: f64, limit: Option<f64>, room: Room) -> Result<Picked, String> {
     let text = String::from_utf8_lossy(bytes);
     let lines: Vec<&str> = text.split('\n').collect();
     let count = lines.len() as f64;
@@ -188,7 +193,7 @@ fn pick_unusual(bytes: &[u8], start: f64, limit: Option<f64>, most: usize) -> Re
     let (from, to) = (index(start), limit.map_or(lines.len(), |l| index((start + l).min(count))));
     let text = lines.get(from..to).unwrap_or_default().join("\n");
     let mut first_line_bytes = 0;
-    if cut(&text, most).by == Some(By::FirstLine) {
+    if cut(&text, room).by == Some(By::FirstLine) {
         if start.fract() != 0.0 {
             let wanted = "The \"string\" argument must be of type string or an instance of Buffer or ArrayBuffer.";
             return Err(format!("{wanted} Received undefined"));
@@ -218,9 +223,9 @@ fn size(bytes: usize) -> String {
 }
 
 /// The page that starts with `picked` at line `first`: what fits, and where the rest is.
-fn page(picked: Picked, first: f64, limit: Option<f64>, most: usize, shown: &str) -> Page {
+fn page(picked: Picked, first: f64, limit: Option<f64>, room: Room, shown: &str) -> Page {
     let Picked { mut text, file_lines: total, first_line_bytes } = picked;
-    let part = cut(&text, most);
+    let part = cut(&text, room);
     text.truncate(part.size);
     let body = part.size;
     match part.by {
@@ -233,13 +238,13 @@ fn page(picked: Picked, first: f64, limit: Option<f64>, most: usize, shown: &str
             }
         }
         Some(By::FirstLine) => {
-            let (line, long, cap) = (number(first), size(first_line_bytes), size(most));
-            let hint = format!("Use bash: sed -n '{line}p' {shown} | head -c {most}");
+            let (line, long, cap) = (number(first), size(first_line_bytes), size(room.bytes));
+            let hint = format!("Use bash: sed -n '{line}p' {shown} | head -c {}", room.bytes);
             text = format!("[Line {line} is {long}, exceeds {cap} limit. {hint}]");
         }
         Some(by) => {
             let last = first + part.lines as f64 - 1.0;
-            let cap = if by == By::Bytes { format!(" ({} limit)", size(most)) } else { String::new() };
+            let cap = if by == By::Bytes { format!(" ({} limit)", size(room.bytes)) } else { String::new() };
             let range = format!("{}-{} of {}{cap}", number(first), number(last), number(total));
             text += &format!("\n\n[Showing lines {range}. Use offset={} to continue.]", number(last + 1.0));
         }
@@ -247,13 +252,7 @@ fn page(picked: Picked, first: f64, limit: Option<f64>, most: usize, shown: &str
     Page { text, body, first, total }
 }
 
-pub fn read(
-    source: Source,
-    offset: Option<f64>,
-    limit: Option<f64>,
-    most: usize,
-    shown: &str,
-) -> Result<Found, String> {
+pub fn read(source: Source, offset: Option<f64>, limit: Option<f64>, room: Room, shown: &str) -> Result<Found, String> {
     let failed = |error: io::Error| errno::fault(error.raw_os_error().unwrap_or(0), "read", "");
     let mut bytes = [0; image::SNIFF_BYTES];
     // SAFETY: js holds the descriptor open during the call, and `ManuallyDrop` leaves the closing to it.
@@ -278,7 +277,7 @@ pub fn read(
         let mut picker = Picker {
             start: start as u64,
             end,
-            most,
+            room,
             kept: Vec::new(),
             breaks: 0,
             line: 0,
@@ -291,11 +290,11 @@ pub fn read(
         picker.done()
     } else {
         match source {
-            Source::Held(data) => pick_unusual(data, start, limit, most)?,
+            Source::Held(data) => pick_unusual(data, start, limit, room)?,
             Source::Open(fd) => {
                 let mut all = Vec::new();
                 in_pieces(&open(fd), |piece| all.extend_from_slice(piece)).map_err(failed)?;
-                pick_unusual(&all, start, limit, most)?
+                pick_unusual(&all, start, limit, room)?
             }
         }
     };
@@ -304,11 +303,12 @@ pub fn read(
         let offset = number(offset.unwrap_or(0.0));
         return Err(format!("Offset {offset} is beyond end of file ({} lines total)", number(total)));
     }
-    Ok(Found::Page(page(picked, start + 1.0, limit, most, shown)))
+    Ok(Found::Page(page(picked, start + 1.0, limit, room, shown)))
 }
 
 /// The page `body`, which starts at line `first` of a file with `total` lines, made to fit in `most` bytes.
 pub fn shorten(body: &str, first: f64, total: f64, most: usize, shown: &str) -> Page {
+    let room = Room { bytes: most, lines: usize::MAX };
     let first_line_bytes = body.find('\n').unwrap_or(body.len());
-    page(Picked { text: body.to_string(), file_lines: total, first_line_bytes }, first, None, most, shown)
+    page(Picked { text: body.to_string(), file_lines: total, first_line_bytes }, first, None, room, shown)
 }

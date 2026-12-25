@@ -799,6 +799,10 @@ def turn_cases(sf: dict) -> list[ReplCase]:
     ]
 
 
+# An edit that applies again and again: it adds a line below the one it finds.
+EDITS = [{"oldText": "# here\n", "newText": "# here\nadded = 1\n"}]
+
+
 def _call(name: str, **arguments) -> str:
     return "jsmark:call b64=" + model_mod.encode({"name": name, "arguments": arguments})
 
@@ -1273,9 +1277,9 @@ def screen_cases(sf: dict) -> list[ReplCase]:
         out.append(ReplCase("reasoning", f"display-{look}", lambda s, on=switch: (
             s.line(on, None), s.stream("jsmark:reason n=40 rate=50"))[1], samples=1, reset=_calm))
     for look, switch in looks("TOOLS_DISPLAY"):
-        for tool, args in (("read", {"file_path": f"{files}/text-100k.txt", "start_line": 1, "end_line": 300}),
-                           ("write", {"file_path": f"{files}/scratch-out.txt", "content": "x\n" * 50, "overwrite": True}),
-                           ("patch", {"file_path": f"{files}/patch-me.py", "old_string": "alpha = 1", "new_string": "alpha = 1"}),
+        for tool, args in (("read", {"path": f"{files}/text-100k.txt", "limit": 300}),
+                           ("write", {"path": f"{files}/scratch-out.txt", "content": "x\n" * 50}),
+                           ("edit", {"path": f"{files}/edit-me.py", "edits": EDITS}),
                            ("fs_search", {"pattern": "needle_marker", "path": f"{files}/tree", "output_mode": "content"})):
             out.append(ReplCase("file-tool-rows", f"{tool}-display-{look}", lambda s, t=tool, a=args, on=switch: (
                 s.line(on, None), _row(s, _call(t, **a)))[1], covers={"tool": [tool]}, reset=_calm,
@@ -1295,15 +1299,14 @@ def screen_cases(sf: dict) -> list[ReplCase]:
     out += [
         ReplCase("tool-row-states", "ok", lambda s: _row(s, _call("shell", command="echo ok"))),
         ReplCase("tool-row-states", "no", lambda s: _row(s, _call("shell", command=f"grep -q zz_nothing {files}/text-1k.txt"))),
-        ReplCase("tool-row-states", "failed", lambda s: _row(s, _call("read", file_path="/no/such/jsmark"))),
+        ReplCase("tool-row-states", "failed", lambda s: _row(s, _call("read", path="/no/such/jsmark"))),
         ReplCase("tool-row-states", "cancelled", lambda s: _interrupt(s, _call("shell", command="sleep 20"), "\x03", sf["interrupted"])),
         ReplCase("tool-row-states", "refused", lambda s: _row(s, _call("zz_no_such_tool", x=1))),
         ReplCase("tool-row-states", "timed-out", lambda s: _row(s, _call("shell", command="sleep 2", timeout=1))),
-        ReplCase("diffs", "small", lambda s: _row(s, _call("patch", file_path=f"{files}/patch-me.py",
-                                                            old_string="alpha = 1", new_string="alpha = 1"))),
-        ReplCase("diffs", "large", lambda s: _row(s, _call("write", file_path=f"{files}/big-diff.txt",
-                                                            content="changed line\n" * 3000, overwrite=True))),
-        ReplCase("images", "image-result", lambda s: _row(s, _call("read", file_path=f"{files}/image.png"))),
+        ReplCase("diffs", "small", lambda s: _row(s, _call("edit", path=f"{files}/edit-me.py", edits=EDITS))),
+        ReplCase("diffs", "large", lambda s: _row(s, _call("write", path=f"{files}/big-diff.txt",
+                                                            content="changed line\n" * 3000))),
+        ReplCase("images", "image-result", lambda s: _row(s, _call("read", path=f"{files}/image.png"))),
         A("images", "attached-image", f"see @{files}/image.png"),
         L("notices", "unknown-command", "/zzunknown", c),
         L("notices", "setting-error", f"/set {a_setting().split()[0]} notavalue", c),
@@ -1909,7 +1912,7 @@ def _files(setup: dict, name: str) -> Path:
     if not files.exists():
         shutil.copytree(setup["files"], files, copy_function=os.link)
         (files / "script.jsrc").write_text("set EDITING_MODE emacs\nset SHELL_LIVE_LINES_MAX 6\n")
-        (files / "patch-me.py").write_text("alpha = 1\n" * 3)
+        (files / "edit-me.py").write_text("alpha = 1\n# here\nbeta = 1\n")
     return files
 
 

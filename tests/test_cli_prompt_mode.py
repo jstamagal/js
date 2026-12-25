@@ -643,7 +643,7 @@ def test_a_prompt_run_says_what_it_does_on_stderr_and_answers_on_stdout(monkeypa
         calls.append(1)
         text = "I will read them both." if len(calls) == 1 else "They say alpha."
         on_text(text)
-        reads = [(name, "read", json.dumps({"file_path": f"{name}.txt"})) for name in "ab"]
+        reads = [(name, "read", json.dumps({"path": f"{name}.txt"})) for name in "ab"]
         return reply(*reads, text=text) if len(calls) == 1 else reply(text=text)
 
     monkeypatch.setattr(runtime.model_client, "stream_model_async", respond)

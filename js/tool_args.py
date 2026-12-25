@@ -121,7 +121,7 @@ def coerce_to_schema(value: object, schema: object) -> object:
     schema declares.
 
     Two shapes of the same mistake: a backend hands back
-    ``"edits": "[{\"old_string\": ...}]"`` (llama.cpp's grammar path and
+    ``"edits": "[{\"oldText\": ...}]"`` (llama.cpp's grammar path and
     several tool-call stream parsers) or ``"timeout": "15"`` — the right value
     in the wrong type. Left alone, the call fails schema validation before the
     handler is ever invoked.

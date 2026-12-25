@@ -9,7 +9,7 @@ from pathlib import Path
 
 from js import paths
 from js.capped_process import _StreamCapture
-from js.toolkit import ToolContext, fs, outcome
+from js.toolkit import ToolContext, outcome
 from js.toolkit.core import for_model
 from js.toolkit.shell import shell as _shell
 
@@ -106,17 +106,6 @@ def test_the_spill_file_holds_the_full_raw_output(tmp_path):
     assert spill.read_bytes() == MB_OUTPUT
     # The result itself has the escape codes stripped; the file keeps them.
     assert "\x1b[" not in result
-
-
-def test_read_with_start_byte_reaches_any_byte_of_the_spill_file(tmp_path):
-    context = ToolContext(cwd=tmp_path)
-    result = shell(MB_COMMAND, timeout=60, context=context)
-    spill = _marker(result)["path"]
-    middle = MB_OUTPUT.index(b"MIDDLE_TOKEN")
-    for offset, expected in ((middle, "MIDDLE_TOKEN"), (len(MB_OUTPUT) - len(b"LAST_LINE\n"), "LAST_LINE"),
-                             (0, "FIRST_LINE")):
-        read = fs.fs_read(file_path=spill, range={"start_byte": offset}, context=context)
-        assert expected in read
 
 
 def test_output_under_the_budget_is_whole_and_writes_no_file(tmp_path):

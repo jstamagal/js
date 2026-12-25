@@ -370,7 +370,7 @@ class Tools:
 
     Keyword arguments are the tool's parameters. Positional arguments fill the
     tool's parameters in the order its schema lists them, so
-    `tools.read("setup.py")` is `tools.read(file_path="setup.py")`.
+    `tools.read("setup.py")` is `tools.read(path="setup.py")`.
     `tools.call(name, ...)` does the same for a name that is not an identifier.
     """
 

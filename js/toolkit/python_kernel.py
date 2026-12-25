@@ -790,7 +790,7 @@ def compose(context: Any, head: list[str], output: CellOutput,
         # Leave room for the spill notice under both the inline and hard caps.
         reserve = max(0, inline - budget) if budget > 0 else 0
         model = spill_oversized_result(
-            whole, inline, registry=current_registry() or context.tool_registry,
+            whole, inline,
             spill_dir=context.tool_results_dir,
             preview=lambda room: _preview(head, body, tail, footer, max(0, room - reserve)),
         )

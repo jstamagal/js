@@ -1290,24 +1290,11 @@
       "details": "The most lines one file read gives the model. A longer file comes in pages, and the model is told where to pick up. If it asks for a bigger range, it gets cut down to this. Bigger pages mean fewer reads, but each read uses more of the context.",
       "when": "new_agents"
     },
-    "READ_BYTES_MAX": {
-      "label": "Whole-File Read Size Limit",
-      "help": "In bytes. 0 is no limit.",
-      "example": "1048576 for 1 MB",
-      "details": "The biggest file, in bytes, the model can read whole without naming a line range. A bigger file is refused with a hint to read part of it. Reads that name a range don't count against this. 0 removes this limit, but the Largest file loaded whole setting still applies.",
-      "when": "new_agents"
-    },
     "FILE_BYTES_MAX": {
       "label": "Largest File Loaded Whole",
       "help": "In bytes. Bigger files are read in parts.",
       "example": "10000000 for 10 MB",
-      "details": "Files bigger than this many bytes are never loaded into memory whole. The model can still page through one by line or byte range. Whole reads, PDFs, notebooks and binary files that big are refused, and lines streamed this way don't count as read before an edit.",
-      "when": "new_agents"
-    },
-    "READ_DEDUPLICATE": {
-      "label": "Skip Repeated Reads",
-      "help": "Lines the model already has aren't sent again.",
-      "details": "If the model rereads lines that haven't changed and are still in the conversation, it gets a short note pointing to the earlier read instead of the same text again. This saves context. Once the earlier result has been summarized or cleared, a reread returns the full text. Off always sends the text.",
+      "details": "Files bigger than this many bytes are never loaded into memory whole. The model still pages through one by lines, but js does not notice when such a file changes after it was read. A notebook that big is shown as the JSON it is, and of a PDF this many bytes of text are read.",
       "when": "new_agents"
     },
     "SEARCH_DEDUPLICATE": {
@@ -1325,40 +1312,14 @@
     "EDIT_FUZZY": {
       "label": "Forgiving Edit Matching",
       "help": "Ignores differences in quotes, dashes and spaces.",
-      "details": "When the text the model wants to replace isn't found exactly, js tries again with curly quotes, fancy dashes, odd spaces and trailing spaces treated as plain ones. The file keeps its own characters wherever the edit leaves them alone. Off means an edit fails unless the text matches exactly.",
+      "details": "When the text the model wants to replace isn't found exactly, js tries again with curly quotes, fancy dashes, odd spaces and trailing spaces treated as plain ones. The lines such an edit touches are written back in plain characters. Off means an edit fails unless the text matches exactly.",
       "when": "new_agents"
     },
     "EDIT_READ_BYPASS_CHARACTERS": {
-      "label": "Long Edits Skip Read Check",
-      "help": "Edits quoting at least this many characters don't need the file read first.",
+      "label": "Long Edits Skip Change Check",
+      "help": "Edits quoting at least this many characters go through on a changed file.",
       "example": "200",
-      "details": "An edit whose exact old text is at least this many characters long is trusted on its own. It goes through even if the model never read the file, or the file changed since it did. Shorter or approximate edits need those lines read first (when Read before editing is on), and are refused with a diff if the file changed. 0 trusts every exact edit.",
-      "when": "new_agents"
-    },
-    "FILE_REQUIRE_READ": {
-      "label": "Read Before Editing",
-      "help": "",
-      "details": "Makes the model read a file in this session before it may edit or overwrite it, so it never changes text it hasn't seen. Writing a whole file counts as having read it. Off allows edits to unread files. Either way, a file that changed since the model read it is still caught.",
-      "when": "new_agents"
-    },
-    "WRITE_REQUIRE_OVERWRITE": {
-      "label": "Explicit Overwrite Only",
-      "help": "The model has to say overwrite to replace a file.",
-      "details": "Stops the write tool from replacing a file that already exists unless the model says overwrite on purpose, so a file can't be wiped by accident. Adding to the end of a file still works. Off lets a write replace an existing file directly.",
-      "when": "new_agents"
-    },
-    "HELD_WRITE_MIN": {
-      "label": "Failed Write Rescue Size",
-      "help": "In bytes. Bigger failed writes are kept so the model can retry. 0 keeps all.",
-      "example": "4096",
-      "details": "When a write fails, for example a refused path or a broken or cut-off call, content at least this many bytes long is kept in ~/.js/tmp/held. The model can then finish the write by naming it instead of sending everything again. Smaller content is dropped. 0 keeps every failed write.",
-      "when": "new_agents"
-    },
-    "HELD_TTL": {
-      "label": "Keep Rescued Writes For",
-      "help": "In seconds. 0 is until js exits.",
-      "example": "3600",
-      "details": "How many seconds a kept failed write stays on disk. Older ones are deleted the next time something is kept or picked up, and everything a run kept is deleted when js exits. 0 keeps them until js exits.",
+      "details": "When a file changed since the model read it, an edit of it is refused once, with the diff. One whose old texts are all at least this many characters long and in the file exactly goes through anyway. 0 trusts every exact edit.",
       "when": "new_agents"
     },
     "NOTEBOOK_OUTPUT_LINES_MAX": {

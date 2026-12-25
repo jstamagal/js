@@ -35,7 +35,7 @@ from js import (
                                   "page.tpl", "x.php", "x.js", "x.css", "x.xhtml", "x.lasso8", "Dockerfile", ".bashrc"])
 @pytest.mark.parametrize("body", ["int main(){}\n", "<html>{% block %}</html>", "@interface Foo\n@end\n", "foo :- bar.\n"])
 def test_the_lexer_for_a_path_is_the_one_pygments_guesses(path, body):
-    assert tool_display._path_lexer({"file_path": path}, body) == Syntax.guess_lexer(path, body)
+    assert tool_display._path_lexer({"path": path}, body) == Syntax.guess_lexer(path, body)
 
 
 def test_coloured_source_has_the_tokens_pygments_gives_it(tmp_path):

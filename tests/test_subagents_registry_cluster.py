@@ -313,9 +313,9 @@ def test_a_parameter_edited_by_hand_reaches_the_next_subagents(tmp_path, monkeyp
         main = registry_mod.registry_for_roots(None)
         assert registry_mod.registry_for_workers(None, ("model_override",)) is main
 
-        mine.write_text(text.replace("### file_path\n", "### file_path\nEdited by hand. ", 1), encoding="utf-8")
+        mine.write_text(text.replace("### path\n", "### path\nEdited by hand. ", 1), encoding="utf-8")
 
         workers = registry_mod.registry_for_workers(None, ("model_override",))
-        assert "Edited by hand" in workers.resolve("read").params["file_path"]["description"]
+        assert "Edited by hand" in workers.resolve("read").params["path"]["description"]
     finally:
         registry_mod.reload_descriptions()

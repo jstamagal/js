@@ -161,7 +161,7 @@ The offline suite covers:
 - Runtime context cap hydration.
 - Claude provider-facing names with canonical persisted history.
 - Repeated tool errors and repeated calls: reminders, never a turn's end.
-- Filesystem read/write/patch/remove behavior, including multi-edit atomicity.
+- Filesystem read/write/edit/remove behavior, including multi-edit atomicity.
 - Image result dehydration.
 - Registry generation and tool selector behavior.
 - Tool description file coverage.

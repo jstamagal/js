@@ -202,11 +202,11 @@ the three, and the scorecard shows the three beside it.
 | Answer tables | narrow and wide tables arriving in chunks |
 | Answer code | fenced code with and without a language arriving in chunks |
 | Reasoning | streamed reasoning in both looks, calm and `DEBUG` |
-| File tool rows | read, write, patch, search exchanges in both looks |
+| File tool rows | read, write, edit, search exchanges in both looks |
 | Shell rows | a shell command with live output, a handle, a long result |
 | Kernel rows | a kernel cell with code, output, an error, in both looks |
 | Tool row states | ok, an answer of no, failed, cancelled, refused, timed out |
-| Diffs | patch diffs small and large |
+| Diffs | file diffs small and large |
 | Images | an image result and an attached image drawn |
 | Notices | every kind of notice and message line arriving |
 | Subagent notices | start and end lines for 1, 8 and 32 subagents |
@@ -216,7 +216,7 @@ the three, and the scorecard shows the three beside it.
 | Startup view | the banner, and a resumed chat being redrawn |
 
 #### Tool Mark tests
-One test per tool in the registry, named for the tool (Read, Write, Patch,
+One test per tool in the registry, named for the tool (Read, Write, Edit,
 Search, Remove, Shell, Kernel, Toolbox, Fetch, Browse, Skill, Tool
 discovery, and every other one the registry holds), each
 covering every way that tool can be used as described above. Plus:

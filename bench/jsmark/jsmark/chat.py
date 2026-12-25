@@ -3,7 +3,7 @@
 The standard chat is a made-up working session of the shape a real one has:
 ``PROMPTS`` prompts, about two replies each, most of them reasoning first,
 answers in paragraphs with tables, lists and fenced code now and then, and
-tool calls (shell, read, fs_search, patch, task, kernel) whose results run
+tool calls (shell, read, fs_search, edit, task, kernel) whose results run
 from one line to over a thousand. It is seeded, so every run of every commit
 gets the same messages. The deep chat is the standard chat ``DEEP`` times
 over, each copy's prompts marked with its copy number.
@@ -25,7 +25,7 @@ REASONING_SHARE = 0.7
 TABLE_SHARE = 0.2
 CODE_SHARE = 0.15
 LIST_SHARE = 0.35
-TOOLS = (("shell", 10), ("read", 6), ("fs_search", 4), ("patch", 3), ("task", 2), ("kernel", 2))
+TOOLS = (("shell", 10), ("read", 6), ("fs_search", 4), ("edit", 3), ("task", 2), ("kernel", 2))
 DEEP = 100
 
 _WORDS = ("the screen redraws the rows a fold changes while the model streams its answer and a tool "
@@ -68,14 +68,15 @@ def _tool(rng: random.Random, name: str, n: int) -> tuple[dict, str]:
                          for i in range(lines))
         return {"command": f"rg -n {rng.choice(_WORDS)} js/"}, f"{body}\n[exit 0, 0.1s]"
     if name == "read":
-        return ({"file_path": f"/work/js/{rng.choice(_WORDS)}.py"},
-                "\n".join(f"{i + 1}|    return {rng.choice(_WORDS)}({i})" for i in range(lines)))
+        return ({"path": f"/work/js/{rng.choice(_WORDS)}.py"},
+                "\n".join(f"    return {rng.choice(_WORDS)}({i})" for i in range(lines)))
     if name == "fs_search":
         return ({"pattern": rng.choice(_WORDS), "path": "/work/js"},
                 "\n".join(f"/work/js/{rng.choice(_WORDS)}_{i}.py" for i in range(min(lines, 200))))
-    if name == "patch":
-        return ({"file_path": f"/work/js/{rng.choice(_WORDS)}.py", "old_string": _sentence(rng, 6),
-                 "new_string": _sentence(rng, 6)}, f"patched /work/js/file{n}.py (1 replacement, hash 0123abcd)")
+    if name == "edit":
+        return ({"path": f"/work/js/{rng.choice(_WORDS)}.py",
+                 "edits": [{"oldText": _sentence(rng, 6), "newText": _sentence(rng, 6)}]},
+                f"Successfully replaced 1 block(s) in /work/js/file{n}.py.")
     if name == "task":
         return {"tasks": [_paragraph(rng, 2)]}, _answer(rng, n)
     return {"code": "\n".join(f"x{i} = {i}" for i in range(rng.randint(2, 8)))}, "\n".join(

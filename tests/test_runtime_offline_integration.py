@@ -340,7 +340,7 @@ def test_run_turn_surfaces_and_persists_incomplete_responses(monkeypatch, tmp_pa
 
 def test_incomplete_truncated_tool_call_is_not_persisted_or_dispatched(monkeypatch, tmp_path):
     hooks = RecordingHooks()
-    truncated_args = '{"file_path":"synthetic.txt","content":"unterminated'
+    truncated_args = '{"path":"synthetic.txt","content":"unterminated'
 
     def stream_stub(**kwargs):
         return model_incomplete_tool_call_result("write", truncated_args)
@@ -525,7 +525,7 @@ def test_repaired_tool_call_replays_clean_after_execution(monkeypatch, tmp_path)
         if first_turn_calls["count"] == 1:
             return model_tool_call_result(
                 "write",
-                ['{"file_path":"repaired.txt","content":"ok",}'],
+                ['{"path":"repaired.txt","content":"ok",}'],
                 call_id="call_repair",
             )
         return model_text_result("done")
@@ -547,7 +547,7 @@ def test_repaired_tool_call_replays_clean_after_execution(monkeypatch, tmp_path)
     assert (tmp_path / "repaired.txt").read_text(encoding="utf-8") == "ok"
     tool_call = next(call for m in messages for call in m.get("tool_calls", [])
                      if call["id"] == "call_repair")
-    assert json.loads(tool_call["function"]["arguments"]) == {"file_path": "repaired.txt", "content": "ok"}
+    assert json.loads(tool_call["function"]["arguments"]) == {"path": "repaired.txt", "content": "ok"}
 
     def second_stream_stub(**kwargs):
         history_utils.validate(kwargs["messages"])
@@ -575,7 +575,7 @@ def test_persisted_truncated_tool_call_history_does_not_reerror_while_new_tool_r
 ):
     from ai.providers import history_utils
 
-    poisoned_args = '{"file_path":"old.txt","content":"cut'
+    poisoned_args = '{"path":"old.txt","content":"cut'
     messages = [
         {"role": "user", "content": "old request"},
         {
@@ -607,7 +607,7 @@ def test_persisted_truncated_tool_call_history_does_not_reerror_while_new_tool_r
         if calls["count"] == 1:
             return model_tool_call_result(
                 "write",
-                [json.dumps({"file_path": "new.txt", "content": "new"})],
+                [json.dumps({"path": "new.txt", "content": "new"})],
                 call_id="call_new",
             )
         return model_text_result("clean")
@@ -670,7 +670,7 @@ def test_run_turn_emits_tool_call_and_result_events(monkeypatch, tmp_path):
     def stream_stub(**kwargs):
         calls.append(kwargs)
         if len(calls) == 1:
-            return model_tool_call_result("read", [json.dumps({"file_path": "note.txt"})])
+            return model_tool_call_result("read", [json.dumps({"path": "note.txt"})])
         return model_text_result("DONE")
 
     monkeypatch.setattr(runtime.model_client, "stream_model_async", after_loading(stream_stub, "read"))
@@ -712,7 +712,7 @@ def test_records_persisted_at_turn_end_carry_the_time_each_message_happened(monk
         calls.append(kwargs)
         time.sleep(0.05)
         if len(calls) == 1:
-            return model_tool_call_result("read", [json.dumps({"file_path": "note.txt"})])
+            return model_tool_call_result("read", [json.dumps({"path": "note.txt"})])
         return model_text_result("DONE")
 
     monkeypatch.setattr(runtime.model_client, "stream_model_async", after_loading(stream_stub, "read"))
@@ -884,7 +884,7 @@ def test_alias_profile_tool_call_dispatches_to_canonical_and_persists_lowercase(
         calls += 1
         if calls == 1:
             assert "Read" in callable_names(kwargs)
-            return model_tool_call_result("Read", [json.dumps({"file_path": "note.txt"})])
+            return model_tool_call_result("Read", [json.dumps({"path": "note.txt"})])
         return model_text_result("READ_OK")
 
     monkeypatch.setattr(runtime.model_client, "stream_model_async", after_loading(stream_stub, "read", aliases={"read": "Read"}))
@@ -1171,8 +1171,8 @@ def test_run_turn_streams_tool_call_dispatches_real_read_then_final_text(monkeyp
             return model_tool_call_result(
                 "read",
                 [
-                    '{"file_path":"worker.py",',
-                    '"show_line_numbers":false}',
+                    '{"path":"worker',
+                    '.py"}',
                 ],
             )
         return model_text_result("FOUND")
@@ -1307,7 +1307,7 @@ def test_container_arguments_serialized_as_strings_are_parsed_before_validation(
         },
     }
     arguments = {
-        "edits": '[{"old_string": "a", "new_string": "b"}]',
+        "edits": '[{"oldText": "a", "newText": "b"}]',
         "options": '{"replace_all": true}',
         "note": '["not", "an", "array"]',
         "either": "[1, 2]",
@@ -1317,7 +1317,7 @@ def test_container_arguments_serialized_as_strings_are_parsed_before_validation(
     actual = tool_args.coerce_to_schema(arguments, schema)
 
     assert actual == {
-        "edits": [{"old_string": "a", "new_string": "b"}],
+        "edits": [{"oldText": "a", "newText": "b"}],
         "options": {"replace_all": True},
         "note": '["not", "an", "array"]',
         "either": "[1, 2]",
@@ -1385,18 +1385,18 @@ def test_scalar_coercion_leaves_genuinely_wrong_arguments_to_fail_validation():
     assert tool_args.schema_error(wrong, schema) is not None
 
 
-def test_string_serialized_edits_reach_the_patch_handler_as_an_array(monkeypatch, tmp_path):
-    """Regression: patch's batch form was rejected as `is not of type 'array'`
+def test_string_serialized_edits_reach_the_edit_handler_as_an_array(monkeypatch, tmp_path):
+    """Regression: edit's list of edits was rejected as `is not of type 'array'`
     before dispatch, so only one replacement per call ever worked."""
-    tool, received = _recording_patch()
+    tool, received = _recording_edit()
     arguments = json.dumps(
-        {"file_path": str(tmp_path / "f.txt"), "edits": json.dumps([{"old_string": "a", "new_string": "b"}])}
+        {"path": str(tmp_path / "f.txt"), "edits": json.dumps([{"oldText": "a", "newText": "b"}])}
     )
 
-    turn = run_scripted_turn(tmp_path, monkeypatch, scripted_registry(tool), [[("call_1", "patch", arguments)]])
+    turn = run_scripted_turn(tmp_path, monkeypatch, scripted_registry(tool), [[("call_1", "edit", arguments)]])
 
     assert [event["invalid"] for event in turn.events("tool_call_batch_normalized")] == [0]
-    assert [args["edits"] for args in received] == [[{"old_string": "a", "new_string": "b"}]]
+    assert [args["edits"] for args in received] == [[{"oldText": "a", "newText": "b"}]]
 
 
 ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
@@ -1572,7 +1572,7 @@ def test_tool_batch_keeps_the_models_argument_text_for_replay(monkeypatch, tmp_p
     from js.toolkit import fs_tools
 
     tool = next(item for item in fs_tools.tools() if item.name == "write")
-    raw = '{"file_path":"hello.txt","content":"hi\\n"}'
+    raw = '{"path":"hello.txt","content":"hi\\n"}'
 
     turn = run_scripted_turn(tmp_path, monkeypatch, scripted_registry(tool), [[("call_1", "write", raw)]])
 
@@ -1581,15 +1581,15 @@ def test_tool_batch_keeps_the_models_argument_text_for_replay(monkeypatch, tmp_p
 
 
 def test_coerced_tool_arguments_keep_the_models_key_order(monkeypatch, tmp_path):
-    tool, received = _recording_patch()
-    raw = json.dumps({"file_path": "f.txt", "edits": json.dumps([{"old_string": "a", "new_string": "b"}])})
+    tool, received = _recording_edit()
+    raw = json.dumps({"path": "f.txt", "edits": json.dumps([{"oldText": "a", "newText": "b"}])})
 
-    turn = run_scripted_turn(tmp_path, monkeypatch, scripted_registry(tool), [[("call_1", "patch", raw)]])
+    turn = run_scripted_turn(tmp_path, monkeypatch, scripted_registry(tool), [[("call_1", "edit", raw)]])
 
     assert len(received) == 1
     for _call_id, _name, replayed in turn.calls() + turn.replayed_calls():
-        assert list(json.loads(replayed)) == ["file_path", "edits"]
-        assert list(json.loads(replayed)["edits"][0]) == ["old_string", "new_string"]
+        assert list(json.loads(replayed)) == ["path", "edits"]
+        assert list(json.loads(replayed)["edits"][0]) == ["oldText", "newText"]
 
 
 def test_duplicate_tool_calls_still_match_across_key_order(monkeypatch, tmp_path):
@@ -1612,11 +1612,11 @@ def test_duplicate_tool_calls_still_match_across_key_order(monkeypatch, tmp_path
     assert [event["duplicate"] for event in turn.events("tool_call_batch_normalized")] == [1]
 
 
-def _recording_patch() -> tuple[Tool, list[dict]]:
-    """fs's patch tool, schema and all, with a handler that records the
+def _recording_edit() -> tuple[Tool, list[dict]]:
+    """fs's edit tool, schema and all, with a handler that records the
     arguments it receives and changes nothing."""
     from js.toolkit import fs_tools
 
     received: list[dict] = []
-    tool = next(item for item in fs_tools.tools() if item.name == "patch")
+    tool = next(item for item in fs_tools.tools() if item.name == "edit")
     return replace(tool, handler=lambda **kwargs: received.append(kwargs) or "patched"), received

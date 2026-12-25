@@ -55,7 +55,7 @@ left out where `*-env.md` files are.
 **`look` changes nothing** because of `read_only: true` in its `agent.yaml`, not
 because its prompt says so (`ToolRegistry.select`, `Tool.reading`). Such an agent
 gets, of the tools on its list, those that write nothing; `fetch` and `browse`
-refuse a call that would save, POST or take a screenshot; `kernel`, `patch`, `task` and
+refuse a call that would save, POST or take a screenshot; `kernel`, `edit`, `task` and
 the like are left out, and so is every MCP tool. Its `shell` runs under bubblewrap (`jail._read_only`) with every
 file read-only but its own `$TMPDIR`, no network, no process it could signal and
 no unix socket of a service or terminal. Without `bwrap`, or on a kernel older
@@ -252,8 +252,7 @@ Child contexts copy:
 Child contexts do not inherit:
 
 - selected tool surface
-- read-before-write set
-- file hashes
+- what the parent's model has read
 - search cache
 
 ## Predefined Subagent Types

@@ -10,9 +10,8 @@ registry the kernel call was dispatched through resolves the name (so a cell
 reaches exactly the tools the agent's policy allows), the arguments are
 checked against the tool's schema and the tools.yaml argument bans, and the
 handler runs in this process with the live ToolContext. Path confinement
-under `js -C`, read-before-write, and read coverage therefore apply unchanged:
-a file a cell reads counts as read for a later `patch`, and a cell cannot
-write a file nobody read.
+under `js -C` therefore applies unchanged, and a cell cannot overwrite a file
+that changed since the model or a cell read it.
 
 The cell gets the handler's whole result. The per-result and per-turn caps
 exist to protect the model's context, and a cell's result reaches the model

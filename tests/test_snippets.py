@@ -202,7 +202,7 @@ def test_missing_rehydration_snippet_is_not_a_file_read_failure(monkeypatch, tmp
     path = tmp_path / "binary.dat"
     path.write_bytes(b"\x00data")
     context = ToolContext()
-    context.reads.remember(path, "read")
+    context.reads.saw(path, b"")
     real_find = paths.find
     monkeypatch.setattr(paths, "find", lambda relative: (
         tmp_path / "missing" / relative if "compaction-file-nontext" in str(relative) else real_find(relative)

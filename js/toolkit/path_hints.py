@@ -96,7 +96,3 @@ def missing_path_hint(context: ToolContext, target: Path) -> str:
     if same_tail:
         lines.append('Existing paths that end the same way:' + "".join(f"\n  {path}" for path in same_tail))
     return "".join(f"\n{line}" for line in lines)
-
-
-def no_such_file(context: ToolContext, target: Path) -> str:
-    return f"ERROR: no such file: {target}{missing_path_hint(context, target)}"

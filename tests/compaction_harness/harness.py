@@ -280,7 +280,7 @@ async def rehydration():
     file = cfg.agent_dir / "edited.py"
     file.write_text("FACT_99 = 1\n")
     context = ToolContext(cwd=cfg.agent_dir)
-    context.reads.remember(file, "read")
+    context.reads.saw(file, b"")
     messages = [
         {"role": "user", "content": "old " * 1000},
         {"role": "assistant", "content": "answer " * 1000},
@@ -519,8 +519,8 @@ async def context_isolation():
     a.write_text("FACT_11=1")
     b = cfg.agent_dir / "foreign.py"
     b.write_text("FACT_22=2")
-    own.reads.remember(a, "read")
-    foreign.reads.remember(b, "read")
+    own.reads.saw(a, b"")
+    foreign.reads.saw(b, b"")
     messages = [
         {"role": "user", "content": "prefix " * 2000},
         {"role": "user", "content": "current"},

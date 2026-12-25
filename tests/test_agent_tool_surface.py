@@ -219,7 +219,7 @@ def test_runtime_dispatch_rejects_unselected_tool_cleanly(tmp_path, monkeypatch)
     (tmp_path / "note.txt").write_text("unselected tool must not read this", encoding="utf-8")
     context = ToolContext(cwd=tmp_path)
 
-    turn = run(tmp_path, monkeypatch, registry, [[("c1", "read", '{"file_path":"note.txt"}')]], context=context)
+    turn = run(tmp_path, monkeypatch, registry, [[("c1", "read", '{"path":"note.txt"}')]], context=context)
 
     result = turn.results()["c1"]
     assert result.startswith("ERROR:")

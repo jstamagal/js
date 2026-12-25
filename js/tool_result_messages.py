@@ -12,7 +12,7 @@ import ai.types.messages
 
 from . import history_record, jail, media
 from .history_record import MEDIA_LABEL_ID_MAX, media_label
-from .toolkit.core import ToolResult, sorted_json
+from .toolkit.core import ToolResult, is_image_marker, sorted_json
 
 
 def _without_parts(messages: list[ai.messages.Message], dropped: Callable[[Any], bool]) -> list[ai.messages.Message]:
@@ -40,7 +40,7 @@ def without_empty_text_parts(messages: list[ai.messages.Message]) -> list[ai.mes
 
 
 def _image_result_payload(result: str) -> tuple[str, str, bytes] | str | None:
-    if not isinstance(result, str) or not result.startswith(media.IMAGE_RESULT_PREFIX):
+    if not is_image_marker(result):
         return None
     parts = result.split("\t", 3)
     if len(parts) != 4:
@@ -108,7 +108,7 @@ def provider_text(result: Any) -> str:
     longest call id. A native read's image marker is its stub and the label,
     as `build_tool_result_messages` sends it."""
     widest = "x" * MEDIA_LABEL_ID_MAX
-    if isinstance(result, str) and result.startswith(media.IMAGE_RESULT_PREFIX):
+    if is_image_marker(result):
         parts = result.split("\t", 3)
         if len(parts) != 4:
             return 'ERROR: malformed image result marker'

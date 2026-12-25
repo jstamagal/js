@@ -3,7 +3,7 @@
 The runtime depends on this module, not on individual tool implementations.
 Tools are small Python objects with an OpenAI-compatible schema and a handler
 that receives a shared ToolContext. The context carries per-session state: the
-read ledger behind read-before-write checks (`reads`) and search
+read ledger behind changed-since-read checks (`reads`) and search
 deduplication.
 """
 
@@ -27,6 +27,7 @@ from typing import TYPE_CHECKING, Any
 
 from .. import board_watch, jail as _jail, paths as _paths, turn_settings as _turn_settings
 from ..media import IMAGE_RESULT_PREFIX
+from ..text_bytes import byte_size
 from . import reads as _reads
 from .presentation import Presentation
 from .reads import ReadLedger
@@ -134,16 +135,44 @@ class Output(str):
     Output as a value even when the content itself starts with ERROR."""
 
 
+class Page(Output):
+    """A read's result: a part of a file, and the line that says where the
+    rest is. In less room than it takes it is cut by ``within``, which has
+    that line name where to go on, and by nothing else. ``page`` is a
+    `pi_text.Page` or a `notebook.Cells`; ``lead`` and ``tail`` are what js
+    says before and after it."""
+
+    def __new__(cls, page: Any, lead: str = "", tail: str = "") -> Page:
+        made = super().__new__(cls, f"{lead}{page}{tail}")
+        made.page, made.lead, made.tail = page, lead, tail
+        return made
+
+    def within(self, most: int) -> Page:
+        return Page(self.page.within(most - byte_size(self.lead) - byte_size(self.tail)), self.lead, self.tail)
+
+    def each(self, change: Callable[[str], str]) -> Page:
+        """``change`` made to the text of its parts."""
+        return Page(self.page.each(change), change(self.lead), change(self.tail))
+
+
+def is_image_marker(result: Any) -> bool:
+    """Whether ``result`` stands for an image js read. A file's own text that
+    starts like one is a `Page`."""
+    return isinstance(result, str) and result.startswith(IMAGE_RESULT_PREFIX) and not isinstance(result, Page)
+
+
 @dataclass(frozen=True)
 class ToolOutput:
     """A tool's result in two parts: ``model``, what the model receives, cut
     to its limits, and ``whole``, everything the call produced, which is what
     the operator sees on the screen, on stdout and in the transcript. A tool
     returns one when it cuts its own result for the model; any other result
-    is both at once (`as_output`)."""
+    is both at once (`as_output`). With ``told`` hooks and `--json` get
+    ``whole`` too, as for the diff of an edit."""
 
     model: Any
     whole: Any = None
+    told: bool = False
 
     def shown(self) -> Any:
         """What the operator sees: ``whole``, or ``model`` when nothing was cut."""
@@ -151,7 +180,7 @@ class ToolOutput:
 
     def each(self, change: Callable[[Any], Any]) -> ToolOutput:
         """``change`` made to both parts, as a jail path rewrite or a notice is."""
-        return ToolOutput(change(self.model), None if self.whole is None else change(self.whole))
+        return ToolOutput(change(self.model), None if self.whole is None else change(self.whole), self.told)
 
 
 def as_output(result: Any) -> ToolOutput:
@@ -682,7 +711,9 @@ def _as_jail_shows(result: Any) -> Any:
     path: the model client reads the image from it. An `Output` stays one."""
     if _jail.active() is None or not isinstance(result, str) or isinstance(result, _jail.Refusal):
         return result
-    if result.startswith(IMAGE_RESULT_PREFIX):
+    if isinstance(result, Page):
+        return result.each(_jail.shown)
+    if is_image_marker(result):
         prefix, host, rest = (result.split("\t", 2) + ["", ""])[:3]
         shown = f"{prefix}\t{host}\t{_jail.shown(rest)}"
     else:

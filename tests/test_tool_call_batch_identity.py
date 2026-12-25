@@ -21,7 +21,7 @@ def _read_registry(handler=lambda path: path):
                         aliases={})
 
 
-@pytest.mark.parametrize("name", ["write", "patch"])
+@pytest.mark.parametrize("name", ["write", "edit"])
 def test_distinct_malformed_calls_are_each_answered(tmp_path, monkeypatch, name):
     tool, received = recording(name, {"path": {"type": "string"}, "content": {"type": "string"}},
                                required=("path", "content"))

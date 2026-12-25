@@ -101,8 +101,8 @@ js/turn_dispatch.py               a turn's tool calls run and capped
 js/toolkit/core.py                Tool, ToolContext, call_tool
 js/toolkit/registry.py            registry assembly and selector filtering
 js/toolkit/fs_tools.py            the file tools' table
-js/toolkit/fs.py                  read/write/remove
-js/toolkit/patch.py               patch
+js/toolkit/fs.py                  read/write/edit/remove
+js/toolkit/pi_text.py             Pi's rules for them, in rust/files
 js/toolkit/file_search.py         fs_search
 js/toolkit/shell.py               shell
 js/toolkit/fetch.py               fetch

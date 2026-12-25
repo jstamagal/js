@@ -135,7 +135,7 @@ command output as `<\/js-reminder>`.
 | `/cd`, `/jail add`, `/jail drop` | `working-directory.md`, `jail-path-added.md`, `jail-path-removed.md` | queued |
 | `/exec`, `on EVENT exec` output | `hookexec.reminder` | queued (REPL) |
 | background task finished / cancelled | `background-task-finished.md` | steered user message at the next tool boundary, or a wake turn (`SUBAGENT_WAKE`) |
-| skill offered when a file is touched | `skill-offer.md` | prepended to the read/write/patch **tool result**, once per skill per session |
+| skill offered when a file is touched | `skill-offer.md` | prepended to the read/write/edit **tool result**, once per skill per session |
 | `/quit NOTE` | `<js-reminder>User closed the client with the message: …</js-reminder>` | appended to the last user message, or added as one |
 
 There is no date-change reminder; the clock is only in the frozen env block.

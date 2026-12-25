@@ -15,9 +15,8 @@ import threading
 
 import pytest
 
-from js.toolkit import ToolContext, file_bytes, file_search
+from js.toolkit import ToolContext, file_search
 from js.toolkit.file_search import fs_search
-from js.toolkit.fs import fs_read
 
 requires_rg = pytest.mark.skipif(shutil.which("rg") is None, reason="ripgrep not installed")
 
@@ -440,28 +439,6 @@ def test_fs_search_missing_rg_binary_degrades_cleanly(tmp_path, monkeypatch):
     actual = fs_search("needle", path=".", context=context)
 
     assert actual == file_search._RG_MISSING
-
-
-def test_fs_read_of_fifo_refuses_without_hanging(tmp_path):
-    context = ToolContext(cwd=tmp_path)
-    os.mkfifo(tmp_path / "pipe")
-
-    actual = _call_with_timeout(fs_read, path="pipe", context=context, timeout=10.0)
-
-    assert actual.startswith("ERROR:") and str(tmp_path / "pipe") in actual
-
-
-def test_fs_read_empty_file_message_uses_resolved_path(tmp_path):
-    context = ToolContext(cwd=tmp_path)
-    empty = tmp_path / "empty.txt"
-    empty.write_text("", encoding="utf-8")
-
-    # Read via the `path=` alias: the empty-file message must name the resolved
-    # target, never the literal "None" that file_path holds on this path.
-    actual = fs_read(path="empty.txt", context=context)
-
-    assert str(empty) in actual and file_bytes.hash_bytes(b"") in actual
-    assert "None" not in actual
 
 
 def _hidden_tree(tmp_path):

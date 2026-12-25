@@ -198,9 +198,7 @@ compaction is not done here. That is `Conversation.maybe_compact` /
    arguments are not a whole JSON object, **every** call in the reply is
    dropped. Its text becomes the `incomplete-tool-call` snippet ("Response
    incomplete (REASON); dropped truncated tool call arguments for TOOLS. Send
-   large content across several smaller calls."). A truncated `write` has its
-   content held (`held.hold_failed_call`), so the model can finish it with
-   `from_held`. Telemetry record: `tool_call_dropped`.
+   large content across several smaller calls."). Telemetry record: `tool_call_dropped`.
 3. `dispatch_registry = registry.dispatch_registry()` freezes what may run.
 4. `tool_calls.normalize_tool_call_batch(...)` (see tool-dispatch.md): every
    distinct call is kept; an exact duplicate in the same reply is dropped.

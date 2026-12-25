@@ -8,8 +8,8 @@ import json
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from . import held, snippets, tool_args
-from .toolkit.core import Output, ToolContext, ToolResult, compact_json, sorted_json
+from . import snippets, tool_args
+from .toolkit.core import Output, Page, ToolContext, ToolResult, compact_json, sorted_json
 from .toolkit.registry import ToolRegistry
 
 
@@ -124,6 +124,8 @@ class PendingToolCall:
     # Position of the call in the model's batch, set by normalization: the
     # model can give two calls one id, and the position still tells them apart.
     source_index: int | None = None
+    # What hooks and --json get as the result, when it is not the model's (`ToolOutput.told`).
+    told: str | None = None
     # A text that is a JSON object as it stands, and that object.
     parsed: tuple[str, dict] | None = field(default=None, repr=False, compare=False)
 
@@ -160,7 +162,7 @@ def _fitted(tool: Any, arguments: Any, schema: Any) -> tuple[Any, bool]:
 
     Before validation, not after: a container or number the model serialized
     as a string is the right value in the wrong type, and rejecting it means
-    the handler never runs (patch's `edits` batch form and shell's timeout=15
+    the handler never runs (edit's `edits` and shell's timeout=15
     were unusable for this reason). A tool's own prepare_args runs first,
     mapping the shapes it accepts onto its schema. An undeclared `_`-named key
     (`_message`) is then dropped, not refused."""
@@ -241,8 +243,6 @@ def normalize_tool_call_batch(
                 validation_error, refused = refusal, True
         if validation_error is not None:
             invalid += 1
-            if canonical_name == "write":
-                validation_error += held.hold_failed_call(context, raw_args, arguments)
 
         # A second call under an id already given out gets the id with a
         # suffix no call in the batch has, so each result answers one call.
@@ -313,6 +313,8 @@ def with_reminder(result: Any, reminder: str) -> Any:
     """``result`` with ``reminder`` after its text, of the kind it was."""
     if isinstance(result, ToolResult):
         return replace(result, blocks=[*result.blocks, {"type": "text", "text": reminder}])
+    if isinstance(result, Page):
+        return Page(result.page, result.lead, f"{result.tail}\n\n{reminder}")
     if not isinstance(result, str):
         return result
     text = f"{result}\n\n{reminder}" if result else reminder

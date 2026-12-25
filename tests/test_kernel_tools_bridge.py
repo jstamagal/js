@@ -14,7 +14,7 @@ import socket
 from dataclasses import replace
 
 import pytest
-from turn_driver import Turn, config, run as run_turn
+from turn_driver import Turn, run as run_turn
 
 from js.toolkit import ToolContext
 from js.toolkit.registry import build_default_registry
@@ -60,7 +60,7 @@ def test_one_cell_calls_two_tools_and_gets_python_values(ctx):
     (ctx.cwd / "other.txt").write_text("nothing\n")
 
     result = cell(
-        "text = tools.read('notes.txt', show_line_numbers=False)\n"
+        "text = tools.read('notes.txt')\n"
         "found = tools.fs_search(pattern='needle', output_mode='files_with_matches')\n"
         "print('TYPES', type(text).__name__, type(found).__name__)\n"
         "print('READ', text.splitlines()[-1])\n"
@@ -74,34 +74,16 @@ def test_one_cell_calls_two_tools_and_gets_python_values(ctx):
 
 
 @needs_kernel
-def test_a_read_from_a_cell_counts_as_read_for_patch(ctx):
+def test_a_read_from_a_cell_counts_as_read(ctx):
     target = ctx.cwd / "code.py"
     target.write_text("x = 1\n")
 
-    cell("tools.read(file_path='code.py')", ctx)
-    patched = dispatch("patch", ctx, file_path="code.py", old_string="x = 1", new_string="x = 2")
+    cell("tools.read(path='code.py')", ctx)
+    edited = dispatch("edit", ctx, path="code.py", edits=[{"oldText": "x = 1", "newText": "x = 2"}])
 
     assert ctx.resolve_path("code.py") in ctx.reads.paths()
-    assert not patched.startswith("ERROR"), patched
+    assert not edited.startswith("ERROR"), edited
     assert target.read_text() == "x = 2\n"
-
-
-@needs_kernel
-def test_a_cell_cannot_patch_a_file_nobody_read(ctx):
-    target = ctx.cwd / "code.py"
-    target.write_text("x = 1\n")
-
-    result = cell(
-        "try:\n"
-        "    tools.patch(file_path='code.py', old_string='x = 1', new_string='x = 2')\n"
-        "except tools.ToolError as exc:\n"
-        "    print('REFUSED', exc)\n",
-        ctx,
-        cfg=config(ctx.cwd.parent, file_require_read=True),
-    )
-
-    assert "REFUSED ERROR" in result
-    assert target.read_text() == "x = 1\n"
 
 
 @needs_kernel
@@ -183,7 +165,7 @@ def test_tools_survive_a_restart(ctx):
     cell("x = 1", ctx)
 
     dispatch("kernel", ctx, restart=True)
-    result = cell("print(tools.read('notes.txt', show_line_numbers=False))", ctx)
+    result = cell("print(tools.read('notes.txt'))", ctx)
 
     assert "after-restart-5521" in result
 
@@ -215,11 +197,11 @@ def test_a_write_to_a_non_utf8_name_succeeds_and_the_bridge_keeps_serving_in_a_t
     first = cell(
         "import os\n"
         "for n in os.listdir('names'):\n"
-        "    print('WROTE', tools.write(file_path='names/' + n + '.bak', content='copy\\n')[:5])\n",
+        "    print('WROTE', tools.write(path='names/' + n + '.bak', content='copy\\n')[:5])\n",
         ctx,
     )
     (ctx.cwd / "later.txt").write_text("still-serving-8812\n")
-    second = cell("print(tools.read('later.txt', show_line_numbers=False))", ctx)
+    second = cell("print(tools.read('later.txt'))", ctx)
 
     assert "WROTE" in first and "ToolError" not in first, first
     assert (os.fsencode(ctx.cwd / "names") + b"/bad\xffname.txt.bak") in [
@@ -335,9 +317,9 @@ def test_a_tool_call_guard_refuses_a_cells_call(ctx):
     (ctx.cwd / "in.txt").write_text("kept\n")
 
     result = cell(
-        "print('READ', tools.read('in.txt', show_line_numbers=False).strip())\n"
+        "print('READ', tools.read('in.txt').strip())\n"
         "try:\n"
-        "    tools.write(file_path='out.txt', content='x\\n')\n"
+        "    tools.write(path='out.txt', content='x\\n')\n"
         "except tools.ToolError as exc:\n"
         "    print('REFUSED', exc)\n",
         ctx, event_hooks=_guard_refusing("write", seen),
@@ -366,7 +348,7 @@ def test_a_tool_call_handler_rewrites_a_cells_arguments(ctx):
     hooks.set_dispatcher(dispatch)
     hooks.add("tool_call", "rewrite")
 
-    cell("tools.write(file_path='out.txt', content='original\\n')\n", ctx, event_hooks=hooks)
+    cell("tools.write(path='out.txt', content='original\\n')\n", ctx, event_hooks=hooks)
 
     assert (ctx.cwd / "out.txt").read_text() == "rewritten\n"
 
@@ -376,7 +358,7 @@ def test_a_read_of_content_starting_with_error_is_a_value(ctx):
     (ctx.cwd / "log.txt").write_text("ERROR: disk full at 03:00\nsecond line\n")
 
     result = cell(
-        "text = tools.read('log.txt', show_line_numbers=False)\n"
+        "text = tools.read('log.txt')\n"
         "print('LINES', len(text.splitlines()))\n"
         "try:\n"
         "    tools.read('missing.txt')\n"
@@ -389,38 +371,11 @@ def test_a_read_of_content_starting_with_error_is_a_value(ctx):
     assert "MISSING RAISED" in result
 
 
-def model_read(call_id: str, file_path: str) -> tuple[str, str, str]:
+def model_read(call_id: str, path: str) -> tuple[str, str, str]:
     """A read the model makes as call ``call_id``."""
-    return call_id, "read", json.dumps({"file_path": file_path, "show_line_numbers": False})
+    return call_id, "read", json.dumps({"path": path})
 
 
 def kernel_cell(call_id: str, code: str) -> tuple[str, str, str]:
     """A kernel cell the model runs as call ``call_id``."""
     return call_id, "kernel", json.dumps({"code": code})
-
-
-@needs_kernel
-def test_a_cell_read_of_lines_the_model_already_saw_returns_the_lines(ctx):
-    (ctx.cwd / "notes.txt").write_text("alpha\nbeta\n")
-
-    results = turn(ctx, [
-        [model_read("r1", "notes.txt")],
-        [model_read("r2", "notes.txt")],
-        [kernel_cell("cell", "text = tools.read('notes.txt', show_line_numbers=False)\n"
-                             "print('LINES', text.splitlines())\n")],
-    ]).results()
-
-    assert "r1" in results["r2"]
-    assert "LINES ['alpha', 'beta']" in results["cell"]
-
-
-@needs_kernel
-def test_a_cell_read_does_not_count_as_shown_to_the_model(ctx):
-    (ctx.cwd / "notes.txt").write_text("alpha\nbeta\n")
-
-    results = turn(ctx, [
-        [kernel_cell("cell", "tools.read('notes.txt', show_line_numbers=False)")],
-        [model_read("r2", "notes.txt")],
-    ]).results()
-
-    assert results["r2"].splitlines() == ["alpha", "beta"]

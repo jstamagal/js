@@ -54,8 +54,7 @@ to draw the exchange whole when it finishes. Every call still reaches the sink.
 (`toolkit.core.view`), or None:
 
     read           path, start_line, end_line, total_lines, lines
-                   or path, start_byte, end_byte, total_bytes, text for a byte range
-    patch          path, before, after, edits, replacements
+    edit           path, before, after, edits, replacements
     write          path, before (None for a new file), after, bytes
     remove         path
     shell          command, handle, running, exit_code, stdout, stderr

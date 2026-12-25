@@ -74,9 +74,9 @@ Cells run on a live event loop, so use top-level `await`. `asyncio.run(...)` and
 1. the schema
 2. tools.yaml bans
 3. `on tool_call` hooks, which can refuse or rewrite the call
-4. path confinement and the read-before-write gate
+4. path confinement
 
-A cell's `read` therefore counts for a later `patch`.
+A cell's `read` counts as the model's: a later `write` or `edit` is refused only when the file changed after it.
 
 **Behaviour**
 - Calls are served one at a time.

@@ -15,8 +15,7 @@ import pytest
 
 from js.toolkit import ToolContext
 from js.toolkit.file_search import fs_search
-from js.toolkit.fs import fs_read
-from js.toolkit.patch import patch
+from js.toolkit.fs import edit
 from js.toolkit.shell import shell
 
 requires_rg = pytest.mark.skipif(shutil.which("rg") is None, reason="ripgrep not installed")
@@ -31,13 +30,7 @@ def test_editing_a_file_makes_the_next_identical_search_see_the_edit(tmp_path):
     first = fs_search("MARKER_ALPHA", path=str(tmp_path), output_mode="content", context=context)
     assert "MARKER_ALPHA" in first
 
-    fs_read(str(target), context=context)
-    patch(
-        str(target),
-        old_string="MARKER_ALPHA = 1",
-        new_string="MARKER_BETA = 1",
-        context=context,
-    )
+    edit(str(target), [{"oldText": "MARKER_ALPHA = 1", "newText": "MARKER_BETA = 1"}], context=context)
 
     again = fs_search("MARKER_ALPHA", path=str(tmp_path), output_mode="content", context=context)
     assert "deduplicated" not in again
@@ -60,15 +53,14 @@ def test_a_shell_command_makes_the_next_identical_search_see_its_writes(tmp_path
 
 
 @requires_rg
-def test_a_patch_makes_the_next_identical_search_see_the_new_bytes(tmp_path):
+def test_an_edit_makes_the_next_identical_search_see_the_new_bytes(tmp_path):
     target = tmp_path / "file.txt"
     target.write_text("before", encoding="utf-8")
     context = ToolContext(cwd=tmp_path)
-    fs_read(str(target), context=context)
-    patch(str(target), old_string="before", new_string="after", context=context)
+    edit(str(target), [{"oldText": "before", "newText": "after"}], context=context)
     assert "after" in fs_search("after", path=str(target), output_mode="content", context=context)
 
-    patch(str(target), old_string="after", new_string="before", context=context)
+    edit(str(target), [{"oldText": "after", "newText": "before"}], context=context)
     again = fs_search("after", path=str(target), output_mode="content", context=context)
 
     assert "deduplicated" not in again

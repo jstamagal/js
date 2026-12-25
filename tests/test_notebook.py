@@ -76,7 +76,7 @@ def test_synthetic_id_does_not_shadow_explicit_id(nb):
     write_notebook(path, notebook)
     ids = cell_ids(notebook["cells"])
     assert len(set(ids)) == 2
-    view = tool("read", context, file_path=str(path))
+    view = tool("read", context, path=str(path))
     assert all(names_cell(view, cell_id) for cell_id in ids)
 
 
@@ -84,7 +84,7 @@ def test_bom_notebook_reads_as_cells(nb):
     path, context = nb
     path.write_bytes(b"\xef\xbb\xbf" + path.read_bytes())
     original = path.read_bytes()
-    view = tool("read", context, file_path=str(path))
+    view = tool("read", context, path=str(path))
     assert names_cell(view, "a1")
     assert '"cell_type"' not in view
     assert path.read_bytes() == original
@@ -94,7 +94,7 @@ def test_read_shows_cells_with_ids_and_summarised_outputs(nb):
     path, context = nb
     context.notebook_output_lines = 10
 
-    view = tool("read", context, file_path=str(path))
+    view = tool("read", context, path=str(path))
 
     for cell_id in ("a1", "b2", "c3"):
         assert names_cell(view, cell_id)
@@ -114,7 +114,7 @@ def test_notebook_output_lines_setting_bounds_each_output(nb):
     path, context = nb
     context.notebook_output_lines = 30
 
-    view = tool("read", context, file_path=str(path))
+    view = tool("read", context, path=str(path))
 
     assert "line 30" in view
 
@@ -122,7 +122,7 @@ def test_notebook_output_lines_setting_bounds_each_output(nb):
 def test_ranged_read_returns_the_raw_json(nb):
     path, context = nb
 
-    raw = tool("read", context, file_path=str(path), range={"start_line": 1, "end_line": 5})
+    raw = tool("read", context, path=str(path), offset=1, limit=5)
 
     assert '"cells"' in raw
 
@@ -131,7 +131,7 @@ def test_a_file_that_is_not_a_notebook_reads_as_text(tmp_path):
     path = tmp_path / "broken.ipynb"
     path.write_text("not json at all\n")
 
-    result = tool("read", ToolContext(cwd=tmp_path), file_path=str(path))
+    result = tool("read", ToolContext(cwd=tmp_path), path=str(path))
 
     assert "not json at all" in result
 
@@ -143,20 +143,8 @@ def test_notebook_without_ids_names_every_cell(tmp_path):
     write_notebook(path, old_notebook())
     context = ToolContext(cwd=tmp_path)
 
-    view = tool("read", context, file_path=str(path))
+    view = tool("read", context, path=str(path))
 
     ids = cell_ids(old_notebook()["cells"])
     assert len(set(ids)) == 3
     assert all(names_cell(view, cell_id) for cell_id in ids)
-
-
-def test_a_notebook_view_read_does_not_authorize_a_raw_patch(nb):
-    path, context = nb
-    context.file_require_read = True
-    tool("read", context, file_path=str(path))
-
-    result = tool("patch", context, file_path=str(path), old_string='"nbformat": 4', new_string='"nbformat": 5')
-
-    assert result.startswith("ERROR")
-
-

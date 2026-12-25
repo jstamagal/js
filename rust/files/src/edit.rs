@@ -38,9 +38,10 @@ fn is_plain(text: &str) -> bool {
     text.is_ascii() && !ends.any(|end| end > 0 && matches!(bytes[end - 1], b'\t' | b'\x0B'..=b'\r' | b' '))
 }
 
-/// The text in plain characters: NFKC, no trailing spaces, straight quotes, `-` for dashes, plain spaces.
-fn loose(text: &str) -> Cow<'_, str> {
-    if is_plain(text) {
+/// The text in plain characters: NFKC, no trailing spaces, straight quotes, `-` for dashes, plain spaces. Without
+/// `fuzzy`, the text as it is.
+fn loose(text: &str, fuzzy: bool) -> Cow<'_, str> {
+    if !fuzzy || is_plain(text) {
         return Cow::Borrowed(text);
     }
     let mut out = String::with_capacity(text.len());
@@ -190,24 +191,24 @@ fn apply_to_original(text: &str, changes: &[Change]) -> String {
 }
 
 /// Every edit's place in `text`, all looked up in the same text. One loose match makes all of them loose.
-fn changes(text: &str, edits: &[Edit], path: &str) -> Result<Vec<Change>, String> {
+fn changes(text: &str, edits: &[Edit], fuzzy: bool, path: &str) -> Result<Vec<Change>, String> {
     let one = edits.len() == 1;
     let edits: Vec<(Cow<str>, Cow<str>)> = edits.iter().map(|e| (plain_breaks(e.old), plain_breaks(e.new))).collect();
     if let Some(index) = edits.iter().position(|(old, _)| old.is_empty()) {
         let which = if one { "oldText".to_string() } else { format!("edits[{index}].oldText") };
         return Err(format!("{which} must not be empty in {path}."));
     }
-    let mut plain = loose(text);
+    let mut plain = loose(text, fuzzy);
     let exact: Vec<_> = edits.iter().map(|(old, _)| position(text, old)).collect();
     let is_loose =
-        edits.iter().zip(&exact).any(|((old, _), at)| at.is_none() && position(&plain, &loose(old)).is_some());
+        edits.iter().zip(&exact).any(|((old, _), at)| at.is_none() && position(&plain, &loose(old, fuzzy)).is_some());
     let base = if is_loose { Cow::Owned(std::mem::take(&mut plain).into_owned()) } else { Cow::Borrowed(text) };
     if is_loose {
-        plain = loose(&base);
+        plain = loose(&base, fuzzy);
     }
     let mut found: Vec<(usize, Change)> = Vec::new();
     for (index, (old, new)) in edits.iter().enumerate() {
-        let plain_old = loose(old);
+        let plain_old = loose(old, fuzzy);
         let place = if is_loose { position(&base, old) } else { exact[index] }.map(|at| (at, old.len()));
         let Some((start, length)) = place.or_else(|| position(&plain, &plain_old).map(|at| (at, plain_old.len())))
         else {
@@ -238,11 +239,11 @@ fn changes(text: &str, edits: &[Edit], path: &str) -> Result<Vec<Change>, String
     if is_loose { widen(text, &base, found) } else { Ok(found) }
 }
 
-/// The file's new text.
-pub fn edited(raw: &str, edits: &[Edit], path: &str) -> Result<String, String> {
+/// The file's new text. An old text that is not in it exactly is looked for in plain characters when `fuzzy`.
+pub fn edited(raw: &str, edits: &[Edit], fuzzy: bool, path: &str) -> Result<String, String> {
     let (bom, text) = raw.split_at(if raw.starts_with('\u{FEFF}') { '\u{FEFF}'.len_utf8() } else { 0 });
     let plain = plain_breaks(text);
-    let changes = changes(&plain, edits, path)?;
+    let changes = changes(&plain, edits, fuzzy, path)?;
     let new = apply(&plain, &changes, 0);
     if new == plain {
         let why = match edits.len() {

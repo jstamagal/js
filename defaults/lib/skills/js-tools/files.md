@@ -1,142 +1,84 @@
-# File tools, the read gate, held content, caps and spills
+# File tools, files that changed, caps and spills
 
-Code: `js/toolkit/fs.py` (read/write/remove handlers), `fs_tools.py` (schemas), `reads.py` (ReadLedger), `patch.py`, `file_search.py`, `notebook.py`, `file_bytes.py` (hash), `path_hints.py`, `js/held.py`, `js/result_caps.py`, `js/toolkit/results.py`. Contracts: `defaults/etc/tool_descriptions/{read,write,patch,remove,fs_search}.md`.
+`read`, `write` and `edit` are Pi's (1.11.0): the names, parameters, texts and errors the model sees are Pi's own. The rules for the text are Rust, a library js loads at the first file call; js opens, checks and saves the files.
+
+Code: `js/toolkit/fs.py` (the handlers), `fs_tools.py` (schemas, the path-skill offer), `pi_text.py` (calls the library), `rust/files/` (the library `js-files`), `reads.py` (ReadLedger), `file_search.py`, `notebook.py`, `file_bytes.py`, `js/result_caps.py`, `js/toolkit/results.py`. Contracts: `defaults/etc/tool_descriptions/{read,write,edit,remove,fs_search}.md`.
 
 ## Settings (defaults from `defaults/settings.json`)
 
 | Setting | Default | Effect |
 |---|---|---|
-| `READ_LINES_MAX` | 2000 | lines per read page |
-| `READ_BYTES_MAX` | 262144 | largest whole-file read with no range |
-| `FILE_BYTES_MAX` | 2000000 | above this, line ranges stream and record no read coverage |
-| `TOOL_RESULT_INLINE_MAX` | 51200 | spill threshold |
+| `READ_LINES_MAX` | 2000 | lines per page of a read |
+| `FILE_BYTES_MAX` | 2000000 | a larger file is read in pages without being held, so js does not notice when it changes; also the most text taken from a PDF |
+| `EDIT_FUZZY` | on | off: `edit` takes an exact match only |
+| `EDIT_READ_BYPASS_CHARACTERS` | 24 | an edit whose old texts are all this long and exactly in the file goes through though the file changed since it was read |
+| `NOTEBOOK_OUTPUT_LINES_MAX` | 10 | lines of each cell output a read of a notebook shows |
+| `TOOL_RESULT_INLINE_MAX` | 51200 | spill threshold; a read's page is no larger |
 | `TOOL_RESULT_MAX` | 262144 | hard clip per result; an MCP result past it spills |
-| `PARALLEL_RESULTS_MAX` | 200000 | shared budget for one batch of parallel results; what it clips spills |
+| `PARALLEL_RESULTS_MAX` | 200000 | shared budget for one batch of parallel results; what it clips spills, a read becomes a shorter page |
 | `TOOL_MEDIA_MAX` | 5242880 | largest image block |
-| `FILE_REQUIRE_READ` | off | the read gate |
-| `WRITE_REQUIRE_OVERWRITE` | off | when on, overwriting needs `overwrite=true` |
-| `EDIT_READ_BYPASS_CHARACTERS` | 24 | an exact old_string this long needs no read |
-| `EDIT_FUZZY` | on | quote/dash/whitespace-tolerant patch matching |
-| `READ_DEDUPLICATE` / `SEARCH_DEDUPLICATE` | on | repeat-read stub / repeat-search marker |
-| `HELD_WRITE_MIN` / `HELD_TTL` | 512 / 86400 | hold failed writes this big / for this long |
+| `SEARCH_DEDUPLICATE` | on | repeat-search marker |
 
-All of these are on `ToolContext`, so subagents inherit them. Change one for a session with `/set NAME value`, or in `settings.json` (the `tools` tab's `files` section).
+All of these are on `ToolContext`, so subagents inherit them. Change one for a session with `/set NAME value`, or in `settings.json` (the `tools` tab's `files` and `results` sections).
+
+## Paths
+
+A path is relative to js's working directory; `~` is the home directory. The name is taken as written, a leading `@` included. When it names nothing, it is tried the way macOS saves screenshots (narrow no-break space before AM/PM, decomposed accents, a curly apostrophe).
 
 ## read
 
-Parameters: `file_path` (required), `start_line`, `end_line`, `show_line_numbers` (default true), `start_byte` and `end_byte`. It also accepts `path`; `line_start`/`line_end`; `offset`/`limit` (start line plus count); and `range` given as a dict, `"170-185"`, `"170:185"`, `[170,185]` or JSON text.
+Parameters: `path` (required), `offset` (the first line, from 1), `limit` (how many lines). The result is the file's own text, without line numbers.
 
-**Line pages**
-- Output is `N|text`. Lines are returned whole, however long.
-- An omitted `end_line` gives one page of `READ_LINES_MAX` lines, and a longer range is clamped to that.
-- When more lines follow, the footer is `[T total lines; continue with {"file_path": …, "start_line": N}]`.
+**A long file comes in pages** of at most `READ_LINES_MAX` lines and 50 KB, whole lines only. A page that is not the end of the file says so in lines of the file:
+```
+[Showing lines 1-1204 of 5000 (50.0KB limit). Use offset=1205 to continue.]
+[3 more lines in file. Use offset=8 to continue.]
+```
+The `offset` it names goes on exactly there. A page is never cut again: a smaller `TOOL_RESULT_INLINE_MAX` or `TOOL_RESULT_MAX`, or many reads in one response sharing `PARALLEL_RESULTS_MAX`, make the page shorter and the `offset` it names smaller. No read result is spilled to a file.
 
-**Byte pages**
-- A page is at most half of min(inline, max), which is 25600 bytes by default. The ends snap to UTF-8 character starts.
-- Output is raw text with no prefixes. The footer is `[bytes S-E of SIZE; continue with {"file_path": …, "start_byte": E}]` or `…; end of file]`.
-- Byte pages are for text files with few line breaks. On a binary file the result is `ERROR: byte ranges read text files; X is not text`.
-- If you give both a line range and a byte range, the line range is read and the result says the byte range was not.
+A single line larger than a page is not shown; the result names a shell command that shows its start.
 
-**Whole reads of big files are refused**, and the error names the ranged call to use instead:
-`ERROR: file size (N bytes) exceeds READ_BYTES_MAX (262144) for a whole-file read. Read a range instead, e.g. {"file_path": …, "start_line": 1, "end_line": 2000} — ranged reads are not subject to this cap.`
+**Kinds of file** go by the bytes, not the name: a text file called `.png` or `.db` is text.
+- Images (PNG, JPEG, GIF, WebP, BMP): with vision on the image itself is attached, made smaller when it is over the limits; without vision a line says it was left out.
+- PDFs: their text (`pdftotext`), paged as a text file is.
+- A notebook (`.ipynb`) read without `offset` and `limit` shows its cells and their outputs. With either it shows the raw JSON.
+- A binary file (a NUL among its first 4100 bytes) is refused.
+- Bytes that are not UTF-8 show as `�`. `edit` refuses such a file.
 
-**Other kinds of file**
-- Images are detected by magic bytes. With vision on, the image itself is returned; without it, `VISUAL_FILE path mime=… size=…`.
-- PDFs go through `pdftotext`.
-- A notebook read without a range shows a cell view: a header line `PATH: notebook, N cells (…), hash H`, then `[cell N id=ID type]` blocks.
-- Other binary files are refused: a file with a NUL byte in its first 4096 bytes, unless its suffix is a source or text one (`_TEXT_EXTS`). No suffix makes a file binary.
-- Text that is not UTF-8 (a Latin-1 file) is shown with `�` for each byte that is not, and a last line says so. `patch` refuses such a file.
-
-**Repeat-read stub.** Re-reading a range that an earlier call delivered whole, and whose result is still in history, returns:
-`Lines A-B are unchanged since read call <id> returned them (hash H); that result is current.`
-Do not read again; the earlier result is current. Any write or patch of the file clears the stub.
-
-**A missing path** gives `ERROR: no such file: X` plus three lists of hints: the nearest existing directory, close names in it, and existing paths that end the same way.
-
-**Skill offer.** The first read, write or patch of a file that matches a skill's `paths:` gets a one-time `<js-reminder>` offering that skill.
-
-## The hash
-
-`sha256(raw file bytes).hexdigest()[:16]` (`file_bytes.py`). It is printed as `(hash H)` in write and patch results, in the empty-file and past-EOF read messages, in the notebook header and in the dedupe stub. An ordinary line page does not print it. Get it from a write result, or by computing it: `sha256sum f | cut -c1-16`.
-
-## The read-before-write gate (`reads.py` `ReadLedger`)
-
-**What counts as a read**
-- Any `read` result: a line page, a byte page (when the file is at most `FILE_BYTES_MAX`), an image, a PDF, the notebook view, or the dedupe stub.
-- Any successful write or patch of the file.
-- Coverage is narrowed to what the model actually received. A read whose result was spilled covers only the preview, and a clipped byte read covers nothing.
-
-**What each tool needs**
-
-| Tool | Needs |
-|---|---|
-| `write` over an existing file | a read of the path whose hash matches the file now. **One page anywhere is enough.** |
-| `write` with `expected_hash` | that hash equal to the current hash. **It replaces the read.** |
-| `write` with `append=true` | nothing (any `expected_hash` given is still checked) |
-| `write` to a new path | nothing |
-| `patch` | the hash still matching, and every line an edit touches already shown. **Except:** an exact `old_string` of at least `EDIT_READ_BYPASS_CHARACTERS` (24) characters needs no read at all |
-| `pi_write`, `pi_edit` | nothing; the Pi tools have no gate |
-
-**Persistence.** The ledger is saved to `<chat>/reads.json` as `{path: {hash, ranges, total, whole}}`, so it survives a restart and a resume. The cached file *content* (up to 64 MiB) is kept in memory only.
-
-**Messages, exactly**
-- Never read: `ERROR: You must read the file with the read tool before attempting to overwrite it.` For patch the action reads `edit it`.
-- Lines not shown: `ERROR: You must read the target lines (9-12) before attempting to edit it.`
-- Changed on disk since the read, content cached:
-  ```
-  ERROR: X changed on disk since it was read (hash OLD when read, NEW now); nothing was written. Diff from what you read to what is there now:
-  --- X (as read)
-  +++ X (now)
-  …
-  Retry to overwrite it against the current text.
-  ```
-  The diff counts as read, so **retry directly; do not re-read**. If the diff is larger than 25600 bytes, the message lists the changed line spans instead. For a write, a retry then overwrites them; for a patch, read those spans first.
-- Changed, with no cached content (after a restart, or a non-UTF-8 file): `ERROR: X changed since it was read (hash OLD when read, NEW now); read it again before attempting to overwrite it.`
-- `expected_hash` mismatch: `ERROR: X has hash CUR, not the expected EXP; nothing was written. Read it, then retry.`
-- With `WRITE_REQUIRE_OVERWRITE` on: `ERROR: X already exists. To change part of it use patch; to replace it whole, read it first and pass overwrite=true.`
+**Skill offer.** The first read, write or edit of a file that matches a skill's `paths:` gets a one-time `<js-reminder>` offering that skill.
 
 ## write
 
-Parameters: `file_path` (required), `content`, `overwrite`, `expected_hash`, `from_held` and `append`.
-- It creates missing parent directories. An existing file keeps its line endings, line by line when they are mixed; an added line takes the ending of the line before it.
-- Results: `wrote N bytes to X (hash H)` or `appended N bytes to X (hash H)`.
-- After a write the whole file counts as read, so a `patch` can follow at once.
+Parameters: `path` and `content`, both required. It creates or replaces the file and makes missing folders. The bytes are the content as given; line endings are not converted. The result is `Successfully wrote to PATH`.
 
-## Held content (`js/held.py`)
+## edit
 
-**When content is held.** A `write` carrying at least `HELD_WRITE_MIN` (512) bytes that fails with an ERROR keeps its content. So does one refused before it runs (broken JSON arguments, or `write` not on the surface). js appends:
-
-```
-Your content (601 bytes, 1 lines) is held at <home>/tmp/held/<session>-1-b.txt as held id h1. Do not write it again.
-To finish: read the target with the read tool, then write {"file_path": "/…/b.txt", "from_held": "h1"}
-```
-
-**Finishing a held write**
-- `{"file_path": …, "from_held": "h1"}` writes the held text, after a read if the message asked for one.
-- If the call was cut off mid-content, the message shows how it ends. Finish with `{"from_held": "h1", "append": true, "content": "<the rest>"}`, which writes the held text plus the rest as the whole file.
-- `content` with `from_held` but without `append` is an error.
-
-**Where it lives and for how long**
-- Files are under `<JS_HOME>/tmp/held/` (`held/` in the jail's private directory under `-C`), with mode 0600.
-- A held file is deleted when written, when the js process exits, and after `HELD_TTL` seconds.
-- After a successful write the id is gone: `ERROR: no held content h1 in this session`.
-
-## patch
-
-Parameters: `file_path`, `old_string`, `new_string` and `replace_all`, or `edits: [{old_string, new_string, replace_all}, …]`. Do not mix the two forms.
+Parameters: `path` and `edits`, a list of `{oldText, newText}`. Also accepted: the list as JSON text, a single object, and `oldText`/`newText` beside `path`.
 
 **Matching**
-- `old_string` must be unique unless `replace_all` is set. Overlapping occurrences count separately.
-- It matches on LF text, so mixed line endings never cause a miss. Every line then gets its own ending back.
-- With `EDIT_FUZZY` on and no exact hit, the match is retried ignoring trailing whitespace and with smart quotes, Unicode dashes and odd spaces read as ASCII. The file's own characters are kept wherever the edit did not change them, and the result says `old_string matched after normalising quotes, dashes and whitespace`.
-- `edits` apply in order, in memory. If any edit fails, nothing is written and the error is prefixed `edit N:`.
-- An edit whose old equals new is skipped. If every edit is like that, the result is a non-error `X unchanged: … nothing was written (hash H).`
+- Every `oldText` is looked for in the original file, not in the result of the edit before it. It must be there once, and no two may overlap.
+- With `EDIT_FUZZY` on, text that is not there exactly is looked for again with trailing whitespace ignored, NFKC forms (`ﬁ` as `fi`), and smart quotes, Unicode dashes and odd spaces read as ASCII. The lines such an edit touches are then written in that plain form; the others keep their bytes.
+- The file's BOM and line endings stay. In a file of mixed endings, the lines an edit writes take the ending of the line it starts on.
+- All edits apply, or nothing is written.
 
 **Results and errors**
-- Success: `patched X (N replacements, hash H)` followed by a unified diff, cut at 4000 characters.
-- No match: `ERROR: Could not find match for search text: '…'. Closest line is N: '…'. Anchor old_string on the file as it is now.` The tail is `Nothing similar is in the file; read it again.` when nothing is close.
-- Ambiguous: `ERROR: Multiple matches found for search text: … Either provide a more specific search pattern or use replace_all.`
-- The most common cause of a failed match is copying the `N|` line-number prefixes from `read` output into `old_string`. Strip them.
+- Success: `Successfully replaced N block(s) in PATH.` The model gets that line; the screen, hooks, `--json-stream` and an editor also get the diff.
+- `Could not find the exact text in PATH. The old text must match exactly including all whitespace and newlines.`, `Found N occurrences of the text in PATH. The text must be unique. Please provide more context to make it unique.`, `edits[I] and edits[J] overlap in PATH. …`, `No changes made to PATH. …`
+- A file that is binary or not UTF-8 is refused: an edit would damage it.
+
+## A file that changed since it was read (`reads.py` `ReadLedger`)
+
+js keeps what each file held when the model last read or wrote it. A file the model never read may be written and edited: there is no read gate. `write` or `edit` of a file that holds something else now is refused once:
+```
+ERROR: X changed on disk since it was read; nothing was written. Diff from what you read to what is there now:
+--- X (as read)
++++ X (now)
+…
+Retry if you still want to edit it.
+```
+With that the model has seen the file as it is, so the same call goes through when it is repeated. A diff larger than half a page is replaced by the numbers of the changed lines. Without the earlier text (after a restart, or a file that is not UTF-8) the message says to read the file again.
+
+The hashes are saved in `<chat>/reads.json`, so this works after a restart and a resume. The files' text (up to 64 MiB) is kept in memory only. Compaction attaches the files of this ledger again.
 
 ## remove
 
@@ -167,8 +109,9 @@ It also accepts the short forms `-A`, `-B`, `-C`, `-n`, `-i` and `type`.
 1. The text is made well-formed.
 2. If it is larger than `TOOL_RESULT_INLINE_MAX`, it is **spilled**: the full text goes to `<chat>/tool-results/result-<sha256[:16]>.txt` (or `<JS_HOME>/tmp/tool-results/` when the run saves no chat), and the model receives a head of about 25600 bytes plus this notice:
    ```
-   [result was 187782 bytes, over TOOL_RESULT_INLINE_MAX (51200); the full text is at /…/tool-results/result-….txt — read it on with range {"start_byte": 25600}, or by line with range {"start_line": 278}]
+   [result was 187782 bytes, over TOOL_RESULT_INLINE_MAX (51200); the full text is at /…/tool-results/result-….txt — read it on with offset=278]
    ```
+   A result that is one line names a shell command, `tail -c +N PATH`, in place of the offset. A `read` is never spilled; it is a page.
 3. The result is clipped at `TOOL_RESULT_MAX` with `[truncated: TOOL_RESULT_MAX (N) reached]`.
 4. Images larger than `TOOL_MEDIA_MAX` are dropped, with a notice.
 
@@ -179,13 +122,6 @@ It also accepts the short forms `-A`, `-B`, `-C`, `-n`, `-i` and `type`.
 **Tools with their own cap**
 - `shell`: head and tail with a spill log (see shell-and-net.md).
 - `kernel`: the middle of the output is cut, and the traceback and footer are kept.
-- `patch`: the diff is cut at 4000 characters.
-- `pi_read`/`pi_bash`: 2000 lines or 50 KB.
+- `read` and `pi_bash`: 2000 lines or 50 KB.
 
-**Continuing after a spill.** Use `read` on the spill path with the exact range the notice names. Reading a spill file can itself spill into a new file. Read the original file further with `start_line`/`end_line` rather than following the chain of spills.
-
-## Pi tools
-
-`pi_read(path, offset, limit)`, `pi_write(path, content)` and `pi_edit(path, edits[{oldText,newText}])` are ports of Pi's tools (`js/toolkit/pi_files.py`).
-- They have no read gate, no hash, no diff on change and no held content.
-- `pi_edit` matches every edit against the *original* file. Each edit must be unique and must not overlap another. The matching is `patch`'s (`patch.find_changes`): an exact match wins, and a loose one keeps the file's own characters where the edit left them alone. It also reads characters by their NFKC form (`ﬁ` as `fi`, `…` as `...`).
+**Continuing after a spill.** `read` the spill file with the `offset` the notice names, and go on at the offset each page names.

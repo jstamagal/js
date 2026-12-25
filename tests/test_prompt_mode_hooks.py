@@ -46,12 +46,25 @@ def test_a_turn_end_handler_runs(project, tmp_path, monkeypatch, capsys):
 def test_a_tool_call_handler_reads_the_call(project, tmp_path, monkeypatch):
     seen = tmp_path / "call.json"
     _jsrc(project, f"on tool_call exec cat > {seen}")
-    script(tmp_path, monkeypatch, [[("c1", "read", '{"file_path": "notes.txt"}')]])
+    script(tmp_path, monkeypatch, [[("c1", "read", '{"path": "notes.txt"}')]])
 
     assert js(monkeypatch, "-n", "-p", "hi") == 0
 
     call = json.loads(seen.read_text(encoding="utf-8"))
     assert (call["event"], call["id"], call["name"]) == ("tool_call", "c1", "read")
+
+
+def test_a_tool_result_handler_reads_the_diff_of_an_edit(project, tmp_path, monkeypatch):
+    seen = tmp_path / "result.json"
+    (project / "f").write_text("a\nb\n")
+    _jsrc(project, f"on tool_result exec cat > {seen}")
+    edit = {"path": "f", "edits": [{"oldText": "b", "newText": "B"}]}
+    turn = script(tmp_path, monkeypatch, [[("c1", "edit", json.dumps(edit))]])
+
+    assert js(monkeypatch, "-n", "--tools", "edit", "-p", "hi") == 0
+
+    assert "-b\n+B\n" in json.loads(seen.read_text(encoding="utf-8"))["result"]
+    assert "+B" not in turn.received_results()[0]["c1"]
 
 
 def test_a_tool_call_handler_refuses_the_call(project, tmp_path, monkeypatch):
@@ -82,7 +95,7 @@ def test_a_handler_that_needs_the_repl_is_reported_once_and_not_run(project, tmp
     elsewhere.mkdir()
     # `prompt` fires before each model call: twice in this turn.
     _jsrc(project, f"on prompt cd {elsewhere}")
-    script(tmp_path, monkeypatch, [[("c1", "read", '{"file_path": "notes.txt"}')]])
+    script(tmp_path, monkeypatch, [[("c1", "read", '{"path": "notes.txt"}')]])
 
     assert js(monkeypatch, "-n", "-p", "hi") == 0
 

@@ -60,20 +60,18 @@ you print comes back. `<name>` is the tool's short js name, such as
 schema shows. `tools.names()` lists the names a cell can use.
 
 {{#if read}}
-    src = tools.read("setup.py", show_line_numbers=False)
+    src = tools.read("setup.py")
 {{/if}}
 {{#if fs_search}}
     hits = tools.fs_search(pattern="TODO", output_mode="files_with_matches")
 {{/if}}
 
 - Arguments are the tool's parameters, by keyword or in schema order. The
-  value is the whole text a direct call returns, uncapped.
+  value is the whole text a direct call returns, uncapped; a long file still
+  comes in pages, so open() one to have all of it.
 - A refusal or failure raises `tools.ToolError` carrying the `ERROR` text.
-- A call runs as a direct call does: same argument checks, path limits,
-  read-before-write rule and hooks.
-{{#if patch}}
-  A file read in a cell counts as read for a later edit of it.
-{{/if}}
+- A call runs as a direct call does: same argument checks, path limits and
+  hooks.
 - Relative paths resolve against js's working directory, not the cell's
   `os.getcwd()`; after an `os.chdir`, pass absolute paths.
 - `kernel`, the toolbox tool, `task` and MCP tools are not in

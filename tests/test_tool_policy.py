@@ -20,7 +20,7 @@ tags:
     - "*:ban"
     - read:eager
     - write:eager
-    - patch:eager
+    - edit:eager
     - docs_search:lazy
   code_hacker:
     - shell:eager
@@ -58,7 +58,7 @@ def test_spec_example_code_hacker_has_shell_eager_above_the_editor_drop(tmp_path
     states = _states(full, ["tag:code_hacker"], config)
 
     assert states["shell"] == "eager"
-    assert {states[name] for name in ("read", "write", "patch")} == {"eager"}
+    assert {states[name] for name in ("read", "write", "edit")} == {"eager"}
     assert states["docs_search"] == "lazy"
     assert states["fetch"] == "ban"
     assert states["task"] == "ban"
@@ -98,7 +98,7 @@ def test_select_splits_eager_lazy_and_leaves_banned_and_unnamed_tools_off(tmp_pa
     selected = full.select(["tag:code_hacker"], config=config)
 
     names = {tool.name for tool in selected.tools}
-    assert names == {"shell", "read", "write", "patch", "docs_search"}
+    assert names == {"shell", "read", "write", "edit", "docs_search"}
     assert selected.lazy == {"docs_search"}
 
     unnamed = full.select(["read:eager"], config=config)
@@ -109,7 +109,7 @@ def test_intrinsic_read_only_tag_with_a_ban_ahead_of_it():
     full = build_default_registry()
     read_only = {tool.name for tool in full.tools if tool.read_only}
     assert {"read", "fs_search", "serper_search"} <= read_only
-    assert not {"write", "shell", "patch", "remove", "task"} & read_only
+    assert not {"write", "shell", "edit", "remove", "task"} & read_only
 
     states = _states(full, ["serper_search:ban", "tag:read_only"], policy.ToolsConfig())
 
@@ -195,7 +195,7 @@ def offline_model(monkeypatch):
 def test_an_eager_tool_is_published_on_the_first_call_and_runs(monkeypatch, tmp_path, offline_model):
     (tmp_path / "note.txt").write_text("EAGER CONTENT\n", encoding="utf-8")
     published: list[set[str]] = []
-    replies = iter([reply(("call_1", "read", json.dumps({"file_path": "note.txt"}))), reply(text="done")])
+    replies = iter([reply(("call_1", "read", json.dumps({"path": "note.txt"}))), reply(text="done")])
 
     def stream(**kwargs):
         published.append({tool.name for tool in kwargs.get("tools") or ()})
@@ -281,7 +281,7 @@ def test_ban_patterns_match_substrings_and_whole_string_globs():
     assert policy.argument_refusal("shell", {"command": "git reset --soft HEAD"}, bans) is None
     assert policy.argument_refusal("fetch", {"url": "https://www.pornhub.com/x"}, bans)
     assert policy.argument_refusal("fetch", {"url": "https://example.com/?q=www.pornhub.com/"}, bans) is None
-    assert policy.argument_refusal("read", {"file_path": "git reset --hard"}, bans) is None
+    assert policy.argument_refusal("read", {"path": "git reset --hard"}, bans) is None
 
 
 def test_an_agent_naming_a_removed_tool_is_told_which(capsys):

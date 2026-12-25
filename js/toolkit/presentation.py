@@ -33,12 +33,12 @@ class Presentation:
     # The argument holding what the call says, shown as text under the header.
     said: str | None = None
     # The dim note the header opens its other arguments with: "range", the
-    # line or byte range read; "lines", the body's line count; "edits", how
-    # many `edits` the call carries.
+    # lines read; "lines", the body's line count; "edits", how many `edits`
+    # the call carries.
     note: str | None = None
     # How the result reads: "text"; "command", a `shell=… exit=…` envelope
-    # around stdout and stderr; "file", a `read`'s numbered `N|` rows;
-    # "diff", a `patched …` summary over a unified diff.
+    # around stdout and stderr; "file", a `read`'s lines of a file; "diff",
+    # an `edit`'s summary over a unified diff.
     result: str = "text"
     # What the row of a run of calls counts this call as, a key of
     # `tool_display.COUNTED`, or a function of its arguments giving one;

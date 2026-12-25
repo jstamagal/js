@@ -110,7 +110,7 @@ def test_every_model_call_of_a_turn_adds_to_the_session_totals(tmp_path, monkeyp
     target = tmp_path / "f.txt"
     target.write_text("x\n", encoding="utf-8")
     _run(cfg, monkeypatch, [
-        _reply(calls=[("c1", "read", json.dumps({"file_path": str(target)}))],
+        _reply(calls=[("c1", "read", json.dumps({"path": str(target)}))],
                use=_usage(1000, 50, cache_read=200, reasoning=10)),
         _reply(text="done", use=_usage(3000, 70, cache_read=1000)),
     ])

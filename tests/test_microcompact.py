@@ -86,8 +86,8 @@ def test_post_compact_rehydration_reattaches_recent_files(tmp_path, monkeypatch)
     b.write_text("print('b')\n", encoding="utf-8")
 
     context = ToolContext()
-    context.reads.remember(a, "read")
-    context.reads.remember(b, "read")
+    context.reads.saw(a, b"")
+    context.reads.saw(b, b"")
 
     msg = compaction_rehydration(monkeypatch, tmp_path, context)
     assert msg["role"] == "user"
@@ -101,7 +101,7 @@ def test_post_compact_rehydration_names_but_skips_huge_files(tmp_path, monkeypat
     big.write_text("q" * 500_000, encoding="utf-8")
 
     context = ToolContext()
-    context.reads.remember(big, "read")
+    context.reads.saw(big, b"")
 
     msg = compaction_rehydration(monkeypatch, tmp_path, context, per_file_tokens=1_000)
     assert snippets.render("compaction-file-too-large", PATH=big) in msg["content"]
@@ -116,7 +116,7 @@ def test_post_compact_rehydration_is_none_without_reads(tmp_path, monkeypatch):
 
 def test_post_compact_rehydration_rechecks_the_jail_after_a_file_becomes_a_symlink(tmp_path, monkeypatch):
     from js import jail
-    from js.toolkit.fs import fs_read
+    from js.toolkit.fs import read
 
     root = tmp_path / "project"
     root.mkdir()
@@ -128,7 +128,7 @@ def test_post_compact_rehydration_rechecks_the_jail_after_a_file_becomes_a_symli
     private.mkdir()
     monkeypatch.setattr(jail, "ACTIVE", jail.Jail(root=root, bwrap="bwrap", private=private))
     context = ToolContext(cwd=root)
-    assert "project notes" in fs_read(file_path=str(target), context=context)
+    assert "project notes" in read(path=str(target), context=context)
     assert target in context.reads.paths()
     target.unlink()
     target.symlink_to(outside)

@@ -8,7 +8,7 @@ and its fold row (`js.tool_display`, `js.console`), `--json-stream`'s
 error  The tool or the command failed. A result that says ERROR or is marked
        `is_error` (a command that ran is read by its exit, whatever it
        printed): a refused, unknown or malformed call; a `read` of a file
-       that is not there; a `patch` that did not apply; a `fetch` that got an
+       that is not there; an `edit` that did not apply; a `fetch` that got an
        HTTP error status (a 404 included) or timed out. A shell command whose
        exit is not 0 and not an answer, among them one killed at its deadline
        (SHELL_KILL_UNFINISHED), which ends on a signal.

@@ -5,5 +5,5 @@ tools:
   - read:eager
   - write:eager
   - fs_search:eager
-  - patch:eager
+  - edit:eager
   - shell:eager

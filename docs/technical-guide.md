@@ -146,9 +146,10 @@ persists each completed turn.
 | `js/toolkit/core.py` | `Tool`, `ToolContext`, argument coercion, handler invocation |
 | `js/toolkit/registry.py` | default registry assembly, per-agent surfaces, lazy catalog |
 | `js/toolkit/policy.py` | the one tool-entry grammar (agent.yaml, `--tools`, `js agents new -t`, `/tools session`), `tools.yaml` tags and argument bans, `/tools` table |
-| `js/toolkit/fs_tools.py` | the fs suite's tool table, and the path-skill offer on read, write and patch results |
-| `js/toolkit/fs.py` | read, write and remove tools; the file byte and text helpers and the stale-read guard patch and the searches share |
-| `js/toolkit/patch.py` | patch tool: exact and fuzzy string replacement behind the read guard |
+| `js/toolkit/fs_tools.py` | the fs suite's tool table, and the path-skill offer on read, write and edit results |
+| `js/toolkit/fs.py` | read, write, edit and remove tools: files opened as the jail allows, checked against what the model has seen, saved; the unified diff |
+| `js/toolkit/pi_text.py` | the `js-files` library (`rust/files`): Pi's rules for the text of the file tools |
+| `js/toolkit/file_bytes.py` | opening and reading regular files, and their hash |
 | `js/toolkit/file_search.py` | fs_search (ripgrep), its child processes, and stopping them on cancel |
 | `js/toolkit/path_hints.py` | the hint for a path that does not exist: nearest directory, close names, same-tail paths |
 | `js/toolkit/shell.py` | shell tool: commands, their background jobs and the output it reports |
@@ -158,7 +159,7 @@ persists each completed turn.
 | `js/toolkit/results.py` | tool results: the adapters output sinks share, and the spill and cut that bound what a model gets |
 | `js/toolkit/outcome.py` | how a call came out (ok, an answer of no, an error), the rule for every tool, read by the row, the fold, `--json-stream` and toolstats |
 | `js/toolkit/presentation.py` | how the screen shows a tool (`Presentation`), and its result parsed for drawing |
-| `js/toolkit/reads.py` | the read ledger: what of each file the model has seen, so an edit of unread or changed lines is refused |
+| `js/toolkit/reads.py` | the read ledger: what each file held when the model last saw it, so one changed since is not overwritten unseen |
 
 ## Rust
 
@@ -176,12 +177,12 @@ builds them (`tests/conftest.py`). A program's README is its contract
 with js: arguments in, JSON or a JSON line out on stdout, `NAME: why` on stderr
 and exit 2 on failure.
 
-`rust/term` is `js-term`, the terminal engine behind `terminal_session` and
 `rust/files` is the `js-files` library: what Pi's `read`, `write` and `edit` do
 with paths and text, as a copy of Pi 1.11.0's rules in its words
 (`LICENSE-PI`). `js/toolkit/pi_text.py` calls it through ctypes, loaded by the
 first file call. It opens nothing but a descriptor js hands it.
 
+`rust/term` is `js-term`, the terminal engine behind `terminal_session` and
 `terminal_snapshot` (`js/toolkit/terminal.py`). It is ptyd
 (github.com/jstamagal/ptyd, the engine's source of truth; `rust/Cargo.lock`
 pins the commit) built without its MCP server: a program on a PTY, Ghostty's
@@ -469,7 +470,7 @@ subagent run directories, its workspace and log directories),
 - tool result and shell output caps
 - fetch timeout
 - vision enabled flag
-- the read ledger (`reads`) behind read-before-write checks
+- the read ledger (`reads`): what the files the model read held
 - search cache
 
 `run_turn_async()` hydrates the active context from `Config` each turn: the
@@ -520,7 +521,7 @@ reasoning, notices) is an `OutputEvent` with structured fields, sent to
 `Telemetry.sink`; `js/output.py` lists the events. Without a sink of its own a
 telemetry uses js's console (`js/console.py`).
 A program that sets `Telemetry(None, sink=...)` gets the events and js
-prints nothing. Beside the text the model gets, read, patch, write, remove and
+prints nothing. Beside the text the model gets, read, edit, write, remove and
 shell hand the screen their result as fields with `toolkit.core.view` (path,
 text before and after, line numbers, exit code, stdout and stderr); the
 tool_result event carries them as `view`.
@@ -668,7 +669,7 @@ other calls from that turn run in model order under a readers-writer rule:
 read-only calls next to each other run together, up to
 `PARALLEL_TOOLS_MAX` at once (default 8; 1 runs every call in turn),
 and a call that writes runs alone, after every call before it. Read, read,
-patch, read runs as [read ∥ read] → patch → read. Result messages are restored
+edit, read runs as [read ∥ read] → edit → read. Result messages are restored
 to original tool-call order before being appended. See
 [Dispatch Semantics](tool-system.md#dispatch-semantics) for which calls count
 as read-only and how shared state is kept consistent.

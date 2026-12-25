@@ -67,7 +67,7 @@ def acp_provider():
         "index": 0,
         "id": "call_workspace_read",
         "type": "function",
-        "function": {"name": "read", "arguments": '{"file_path":"workspace-note.txt"}'},
+        "function": {"name": "read", "arguments": '{"path":"workspace-note.txt"}'},
     }
     replies = [
         ({"tool_calls": [tool_call]}, "tool_calls"),

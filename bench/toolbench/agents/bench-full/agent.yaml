@@ -2,7 +2,7 @@ tools:
   - shell:eager
   - read:eager
   - write:eager
-  - patch:eager
+  - edit:eager
   - remove:eager
   - fs_search:eager
   - fetch:eager

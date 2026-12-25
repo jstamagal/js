@@ -74,11 +74,6 @@ class Env:
         return f"http://127.0.0.1:{self.http}{path}"
 
 
-# The cases of the read-before-edit guard turn it on: FILE_REQUIRE_READ is off
-# by default, and with it off nothing is refused or held.
-GUARDED = lambda e: {"file_require_read": True}  # noqa: E731
-
-
 def result_text(js, result: Any) -> str:
     text, _is_error = js.tool_screen.result_text(js.tool_screen.for_model(result))
     return text
@@ -188,88 +183,55 @@ def _p(env: Env, name: str) -> str:
     return str(env.ws / name)
 
 
-class _Flip:
-    """A file whose marker line flips between two values, so every patch
-    applies."""
-
-    def __init__(self) -> None:
-        self.n = 0
-
-    def pair(self) -> tuple[str, str]:
-        self.n += 1
-        return ("alpha_marker = 1", "alpha_marker = 2") if self.n % 2 else ("alpha_marker = 2", "alpha_marker = 1")
-
-
 def _write(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
 
 
-def _read_first(env: Env, ctx, path: str, **extra) -> None:
+def _read_first(env: Env, ctx, path: str) -> None:
     """A read of ``path`` on ``ctx``, as the model would have made before an edit."""
-    tool = env.registry.resolve("read")
-    env.js.call_tool(tool, {"file_path": path, **extra}, ctx)
+    env.js.call_tool(env.registry.resolve("read"), {"path": path}, ctx)
 
 
 def file_cases(env: Env) -> list[ToolCase]:
     L = data.line_count(data.SIZES["1m"])
+
+    def read(name: str, file: str, contains: str = "", **more) -> ToolCase:
+        args = {key: more.pop(key) for key in ("offset", "limit") if key in more}
+        return ToolCase("read", name, lambda e: [("read", {"path": _p(e, file), **args})], contains=contains, **more)
+
     out = [
         # read
-        ToolCase("read", "whole-1k", lambda e: [("read", {"file_path": _p(e, "text-1k.txt")})],
-                 contains=data.code_line(3).strip()),
-        ToolCase("read", "whole-100k-spilled", lambda e: [("read", {"file_path": _p(e, "text-100k.txt")})],
-                 contains=data.code_line(3).strip()),
-        ToolCase("read", "whole-over-read-max", lambda e: [("read", {"file_path": _p(e, "text-1m.txt")})],
-                 expect="error"),
-        ToolCase("read", "line-range", lambda e: [("read", {"file_path": _p(e, "text-1m.txt"), "start_line": 5000,
-                                                            "end_line": 5100})], contains=data.code_line(5050).strip()),
-        ToolCase("read", "line-range-to-end", lambda e: [("read", {"file_path": _p(e, "text-1m.txt"),
-                                                                   "start_line": L - 20})],
-                 contains=data.code_line(L - 5).strip()),
-        ToolCase("read", "byte-range", lambda e: [("read", {"file_path": _p(e, "text-1m.txt"), "start_byte": 500_000,
-                                                            "end_byte": 520_000})], contains="jsmark line"),
-        ToolCase("read", "line-and-byte-range", lambda e: [("read", {"file_path": _p(e, "text-1m.txt"),
-                                                                     "start_line": 10, "end_line": 30,
-                                                                     "start_byte": 0, "end_byte": 4000})],
-                 contains=data.code_line(20).strip()),
-        ToolCase("read", "long-lines", lambda e: [("read", {"file_path": _p(e, "long-lines.txt")})], contains="wide wide"),
-        ToolCase("read", "no-line-breaks", lambda e: [("read", {"file_path": _p(e, "one-line.txt"), "start_byte": 0,
-                                                                "end_byte": 60_000})], contains="no line break"),
-        ToolCase("read", "pdf", lambda e: [("read", {"file_path": _p(e, "doc.pdf")})], contains="jsmark pdf line 7"),
-        ToolCase("read", "image", lambda e: [("read", {"file_path": _p(e, "image.png")})],
-                 context=lambda e: {"vision_enabled": True}),
-        ToolCase("read", "image-without-vision", lambda e: [("read", {"file_path": _p(e, "image.png")})]),
-        ToolCase("read", "notebook", lambda e: [("read", {"file_path": _p(e, "book.ipynb")})], contains="jsmark cell 4"),
-        ToolCase("read", "notebook-line-range", lambda e: [("read", {"file_path": _p(e, "book.ipynb"), "start_line": 1,
-                                                                     "end_line": 40})]),
-        ToolCase("read", "without-line-numbers", lambda e: [("read", {"file_path": _p(e, "text-100k.txt"),
-                                                                      "show_line_numbers": False, "start_line": 1,
-                                                                      "end_line": 200})],
-                 contains=data.code_line(100).strip()),
-        ToolCase("read", "with-line-numbers", lambda e: [("read", {"file_path": _p(e, "text-100k.txt"),
-                                                                   "show_line_numbers": True, "start_line": 1,
-                                                                   "end_line": 200})], contains="100|"),
-        ToolCase("read", "same-lines-again", lambda e: [("read", {"file_path": _p(e, "text-100k.txt")})],
-                 prepare=lambda e, ctx: _read_first(e, ctx, _p(e, "text-100k.txt"))),
-        ToolCase("read", "too-large-whole", lambda e: [("read", {"file_path": _p(e, "text-30m.txt")})],
-                 expect="error"),
-        ToolCase("read", "range-of-30m", lambda e: [("read", {"file_path": _p(e, "text-30m.txt"),
-                                                              "start_line": 300_000, "end_line": 300_100})],
-                 contains=data.code_line(300_050).strip()),
-        ToolCase("read", "byte-range-of-30m", lambda e: [("read", {"file_path": _p(e, "text-30m.txt"),
-                                                                   "start_byte": 25_000_000, "end_byte": 25_040_000})]),
-        ToolCase("read", "binary", lambda e: [("read", {"file_path": _p(e, "data.bin")})], expect="error"),
-        ToolCase("read", "directory", lambda e: [("read", {"file_path": _p(e, "tree")})], expect="error"),
-        ToolCase("read", "missing-path", lambda e: [("read", {"file_path": _p(e, "no/such/file.txt")})], expect="error"),
+        read("whole-1k", "text-1k.txt", data.code_line(3).strip()),
+        read("whole-100k", "text-100k.txt", (data.code_line(3).strip(), "offset=")),
+        read("whole-1m", "text-1m.txt", (data.code_line(3).strip(), "offset=")),
+        read("whole-30m", "text-30m.txt", (data.code_line(3).strip(), "offset=")),
+        read("line-range", "text-1m.txt", data.code_line(5050).strip(), offset=5000, limit=101),
+        read("line-range-to-end", "text-1m.txt", data.code_line(L - 5).strip(), offset=L - 20),
+        read("range-of-30m", "text-30m.txt", data.code_line(300_050).strip(), offset=300_000, limit=101),
+        read("long-lines", "long-lines.txt"),
+        read("no-line-breaks", "one-line.txt", "Line 1 is "),
+        read("pdf", "doc.pdf", "jsmark pdf line 7"),
+        read("image", "image.png", context=lambda e: {"vision_enabled": True}),
+        read("image-without-vision", "image.png"),
+        read("notebook", "book.ipynb", "jsmark cell 4"),
+        read("notebook-line-range", "book.ipynb", offset=1, limit=40),
+        read("same-lines-again", "text-100k.txt",
+             prepare=lambda e, ctx: _read_first(e, ctx, _p(e, "text-100k.txt"))),
+        read("binary", "data.bin", expect="error"),
+        read("directory", "tree", expect="error"),
+        read("missing-path", "no/such/file.txt", expect="error"),
+        read("past-the-end", "text-1k.txt", offset=100_000, expect="error"),
     ]
-    flip = _Flip()
-    edit = lambda e: e.ws / "scratch" / "edit.py"  # noqa: E731
+    target = env.ws / "scratch" / "edit.py"
 
-    def edit_file(e: Env, ctx, *, read: bool = True) -> None:
-        _write(edit(e), "".join(data.code_line(n) for n in range(1, 400)) + "alpha_marker = 1\n" * 3)
-        flip.n = 0
-        if read:
-            _read_first(e, ctx, str(edit(e)))
+    def edit_file(e: Env, ctx, *, seen: bool = True, changed: bool = False) -> None:
+        text = "".join(data.code_line(n) for n in range(1, 400)) + "alpha_marker = 1\n" * 3
+        _write(target, text)
+        if seen:
+            _read_first(e, ctx, str(target))
+        if changed:
+            _write(target, "# changed\n" + text)
 
     counter = [0]
 
@@ -277,95 +239,41 @@ def file_cases(env: Env) -> list[ToolCase]:
         counter[0] += 1
         return str(env.ws / "scratch" / f"{stem}-{counter[0]}{suffix}")
 
-    held_state: dict = {}
+    def write(name: str, path: Callable[[], str], content: str, **more) -> ToolCase:
+        return ToolCase("write", name, lambda e: [("write", {"path": path(), "content": content})], **more)
 
-    def held_prepare(e: Env, ctx) -> None:
-        # A write refused for want of a read holds its content: the case
-        # finishes it from the held id.
-        target = e.ws / "scratch" / "held.txt"
-        _write(target, "existing\n")
-        tool = e.registry.resolve("write")
-        refused = e.js.call_tool(tool, {"file_path": str(target), "content": "held content " * 50}, ctx)
-        text = result_text(e.js, refused)
-        held_state["id"] = next((w.strip("`(),.:") for w in text.split() if w.strip("`(),.:").startswith("h")
-                                 and w.strip("`(),.:")[1:].isdigit()), "h1")
-        _read_first(e, ctx, str(target))
+    def edit(name: str, *changes: tuple[str, str], file: Path = target, **more) -> ToolCase:
+        edits = [{"oldText": old, "newText": new} for old, new in changes]
+        return ToolCase("edit", name, lambda e: [("edit", {"path": str(file), "edits": edits})],
+                        **{"prepare": edit_file, **more})
 
-    def hash_prepare(e: Env, ctx) -> None:
-        target = e.ws / "scratch" / "hashed.txt"
-        _write(target, "hashed content\n")
-        held_state["hash"] = _file_hash(e, ctx, str(target))
-
+    quotes, big = env.ws / "scratch" / "quotes.py", env.ws / "scratch" / "big.txt"
     out += [
         # write
-        ToolCase("write", "new-file-1k", lambda e: [("write", {"file_path": fresh_name("w1k"), "content": "x" * 1000})]),
-        ToolCase("write", "new-file-1m", lambda e: [("write", {"file_path": fresh_name("w1m"),
-                                                               "content": data.text_of(1_000_000).decode()})]),
-        ToolCase("write", "new-file-10m", lambda e: [("write", {"file_path": fresh_name("w10m"),
-                                                                "content": data.text_of(10_000_000).decode()})],
-                 samples_min=3, samples_max=3, warm=False),
-        ToolCase("write", "new-directories", lambda e: [("write", {"file_path": fresh_name("deep/a/b/c/new"),
-                                                                   "content": "nested\n"})]),
-        ToolCase("write", "replace-after-read", lambda e: [("write", {"file_path": str(edit(e)), "content": "replaced\n"})],
-                 prepare=edit_file),
-        ToolCase("write", "replace-unread", lambda e: [("write", {"file_path": str(edit(e)), "content": "replaced\n"})],
-                 prepare=lambda e, ctx: edit_file(e, ctx, read=False), context=GUARDED, expect="error"),
-        ToolCase("write", "overwrite", lambda e: [("write", {"file_path": str(edit(e)), "content": "replaced\n",
-                                                             "overwrite": True})],
-                 prepare=edit_file, context=lambda e: {"write_require_overwrite": True}),
-        ToolCase("write", "require-overwrite", lambda e: [("write", {"file_path": str(edit(e)),
-                                                                     "content": "replaced\n"})],
-                 prepare=edit_file, context=lambda e: {"write_require_overwrite": True}, expect="error"),
-        ToolCase("write", "expected-hash", lambda e: [("write", {"file_path": _p(e, "scratch/hashed.txt"),
-                                                                 "content": "new\n",
-                                                                 "expected_hash": held_state.get("hash", "")})],
-                 prepare=hash_prepare),
-        ToolCase("write", "expected-hash-mismatch", lambda e: [("write", {"file_path": _p(e, "scratch/hashed.txt"),
-                                                                          "content": "new\n",
-                                                                          "expected_hash": "0000000000000000"})],
-                 prepare=hash_prepare, expect="error"),
-        ToolCase("write", "append", lambda e: [("write", {"file_path": _p(e, "scratch/append.txt"), "content": "more\n",
-                                                          "append": True})],
-                 prepare=lambda e, ctx: _write(e.ws / "scratch" / "append.txt", "start\n")),
-        ToolCase("write", "from-held", lambda e: [("write", {"file_path": _p(e, "scratch/held.txt"),
-                                                             "from_held": held_state.get("id", "h1")})],
-                 prepare=held_prepare, context=GUARDED),
-        ToolCase("write", "from-held-append", lambda e: [("write", {"file_path": _p(e, "scratch/held.txt"),
-                                                                    "from_held": held_state.get("id", "h1"),
-                                                                    "append": True, "content": " the rest"})],
-                 prepare=held_prepare, context=GUARDED),
-        # patch
-        ToolCase("patch", "one-edit", lambda e: [("patch", {"file_path": str(edit(e)), "old_string": data.code_line(200),
-                                                            "new_string": "# patched line\n"})], prepare=edit_file),
-        ToolCase("patch", "replace-all", lambda e: [("patch", {"file_path": str(edit(e)), "old_string": "alpha_marker = 1",
-                                                               "new_string": "alpha_marker = 2", "replace_all": True})],
-                 prepare=edit_file),
-        ToolCase("patch", "edits", lambda e: [("patch", {"file_path": str(edit(e)), "edits": [
-            {"old_string": data.code_line(n), "new_string": f"# edit {n}\n"} for n in range(10, 210, 20)]})],
-                 prepare=edit_file),
-        ToolCase("patch", "long-match-unread", lambda e: [("patch", {"file_path": str(edit(e)),
-                                                                     "old_string": data.code_line(300),
-                                                                     "new_string": "# patched\n"})],
-                 prepare=lambda e, ctx: edit_file(e, ctx, read=False)),
-        ToolCase("patch", "short-match-unread", lambda e: [("patch", {"file_path": str(edit(e)),
-                                                                      "old_string": "handler_300(",
-                                                                      "new_string": "h300("})],
-                 prepare=lambda e, ctx: edit_file(e, ctx, read=False), context=GUARDED, expect="error"),
-        ToolCase("patch", "smart-quote-fallback", lambda e: [("patch", {"file_path": _p(e, "scratch/quotes.py"),
-                                                                        "old_string": "say(\u201cjsmark quoted text here\u201d)",
-                                                                        "new_string": "say('done')"})],
-                 prepare=lambda e, ctx: (_write(e.ws / "scratch" / "quotes.py", 'say("jsmark quoted text here")\n'),
-                                         _read_first(e, ctx, _p(e, "scratch/quotes.py")))),
-        ToolCase("patch", "no-match", lambda e: [("patch", {"file_path": str(edit(e)),
-                                                            "old_string": "this text is not in the file at all",
-                                                            "new_string": "x"})], prepare=edit_file, expect="error"),
-        ToolCase("patch", "ambiguous", lambda e: [("patch", {"file_path": str(edit(e)), "old_string": "alpha_marker = 1",
-                                                             "new_string": "y"})], prepare=edit_file, expect="error"),
-        ToolCase("patch", "large-file", lambda e: [("patch", {"file_path": _p(e, "scratch/big.txt"),
-                                                              "old_string": data.code_line(100_000),
-                                                              "new_string": "# patched\n"})],
-                 prepare=lambda e, ctx: shutil.copyfile(e.ws / "text-10m.txt", e.ws / "scratch" / "big.txt"),
-                 samples_max=5),
+        write("new-file-1k", lambda: fresh_name("w1k"), "x" * 1000),
+        write("new-file-1m", lambda: fresh_name("w1m"), data.text_of(1_000_000).decode()),
+        write("new-file-10m", lambda: fresh_name("w10m"), data.text_of(10_000_000).decode(),
+              samples_min=3, samples_max=3, warm=False),
+        write("new-directories", lambda: fresh_name("deep/a/b/c/new"), "nested\n"),
+        write("replace-after-read", lambda: str(target), "replaced\n", prepare=edit_file),
+        write("replace-unread", lambda: str(target), "replaced\n",
+              prepare=lambda e, ctx: edit_file(e, ctx, seen=False)),
+        write("changed-since-read", lambda: str(target), "replaced\n",
+              prepare=lambda e, ctx: edit_file(e, ctx, changed=True), expect="error", contains="+# changed"),
+        # edit
+        edit("one-edit", (data.code_line(200), "# edited line\n")),
+        edit("edits", *((data.code_line(n), f"# edit {n}\n") for n in range(10, 210, 20))),
+        edit("long-match-unread", (data.code_line(300), "# edited\n"),
+             prepare=lambda e, ctx: edit_file(e, ctx, seen=False)),
+        edit("changed-since-read", ("handler_300(", "h300("),
+             prepare=lambda e, ctx: edit_file(e, ctx, changed=True), expect="error", contains="+# changed"),
+        edit("smart-quote-fallback", ("say(\u201cjsmark quoted text here\u201d)", "say('done')"), file=quotes,
+             prepare=lambda e, ctx: (_write(quotes, 'say("jsmark quoted text here")\n'),
+                                     _read_first(e, ctx, str(quotes)))),
+        edit("no-match", ("this text is not in the file at all", "x"), expect="error"),
+        edit("ambiguous", ("alpha_marker = 1", "y"), expect="error"),
+        edit("large-file", (data.code_line(100_000), "# edited\n"), file=big,
+             prepare=lambda e, ctx: shutil.copyfile(e.ws / "text-10m.txt", big), samples_max=5),
         # remove
         ToolCase("remove", "delete", lambda e: [("remove", {"path": _p(e, "scratch/doomed.txt")})],
                  prepare=lambda e, ctx: _write(e.ws / "scratch" / "doomed.txt", "gone\n")),
@@ -375,15 +283,6 @@ def file_cases(env: Env) -> list[ToolCase]:
         ToolCase("remove", "missing", lambda e: [("remove", {"path": _p(e, "scratch/never-there.txt")})], expect="error"),
     ]
     return out
-
-
-def _file_hash(env: Env, ctx, path: str) -> str:
-    """The hash a read result prints for ``path``."""
-    result = result_text(env.js, env.js.call_tool(env.registry.resolve("read"), {"file_path": path}, ctx))
-    for word in result.replace("(", " ").replace(")", " ").replace(",", " ").split():
-        if len(word) == 16 and all(c in "0123456789abcdef" for c in word):
-            return word
-    return ""
 
 
 def search_cases(env: Env) -> list[ToolCase]:
@@ -466,26 +365,6 @@ def shell_cases(env: Env) -> list[ToolCase]:
         ToolCase("pi_bash", "echo", lambda e: [("pi_bash", {"command": "echo pi-bash"})], contains="pi-bash"),
         ToolCase("pi_bash", "timeout", lambda e: [("pi_bash", {"command": "echo t", "timeout": 5})]),
         ToolCase("pi_bash", "exit-error", lambda e: [("pi_bash", {"command": "exit 2"})], expect="error"),
-    ]
-
-
-def pi_cases(env: Env) -> list[ToolCase]:
-    def edit_file(e, ctx):
-        _write(e.ws / "scratch" / "pi.txt", "".join(data.code_line(n) for n in range(1, 300)))
-        _read_first(e, ctx, str(e.ws / "scratch" / "pi.txt"))
-
-    return [
-        ToolCase("pi_read", "whole", lambda e: [("pi_read", {"path": _p(e, "text-100k.txt")})],
-                 contains=data.code_line(10).strip()),
-        ToolCase("pi_read", "offset-limit", lambda e: [("pi_read", {"path": _p(e, "text-1m.txt"), "offset": 1000,
-                                                                    "limit": 50})], contains=data.code_line(1020).strip()),
-        ToolCase("pi_read", "missing", lambda e: [("pi_read", {"path": _p(e, "nope.txt")})], expect="error"),
-        ToolCase("pi_write", "new-file", lambda e: [("pi_write", {"path": _p(e, "scratch/pi-new.txt"),
-                                                                  "content": "pi\n" * 100})]),
-        ToolCase("pi_edit", "edits", lambda e: [("pi_edit", {"path": _p(e, "scratch/pi.txt"), "edits": [
-            {"oldText": data.code_line(n), "newText": f"# pi {n}\n"} for n in (10, 20, 30)]})], prepare=edit_file),
-        ToolCase("pi_edit", "no-match", lambda e: [("pi_edit", {"path": _p(e, "scratch/pi.txt"), "edits": [
-            {"oldText": "not there at all", "newText": "x"}]})], prepare=edit_file, expect="error"),
     ]
 
 
@@ -824,22 +703,22 @@ def batch_cases(env: Env) -> list[ToolCase]:
     out = []
     for n in range(1, width + 1):
         out.append(ToolCase("batches", f"read-only-{n}", lambda e, n=n: [
-            ("read", {"file_path": _p(e, files[i % 3]), "start_line": 1 + 50 * i, "end_line": 200 + 50 * i})
+            ("read", {"path": _p(e, files[i % 3]), "offset": 1, "limit": 200 + 50 * i})
             for i in range(n)]))
     out.append(ToolCase("batches", f"read-only-{2 * width}", lambda e: [
         ("fs_search", {"pattern": f"handler_{i}\\b", "path": _p(e, "tree")}) for i in range(2 * width)]))
     out.append(ToolCase("batches", "search-and-read", lambda e: [
         ("fs_search", {"pattern": "needle_marker", "path": _p(e, "tree")}),
-        ("read", {"file_path": _p(e, "text-100k.txt")}),
+        ("read", {"path": _p(e, "text-100k.txt")}),
         ("fs_search", {"pattern": "handler_9", "path": _p(e, "text-1m.txt"), "output_mode": "count"}),
-        ("read", {"file_path": _p(e, "book.ipynb")})]))
+        ("read", {"path": _p(e, "book.ipynb")})]))
     out.append(ToolCase("batches", "mixed-read-write", lambda e: [
-        ("read", {"file_path": _p(e, "text-1k.txt")}),
-        ("read", {"file_path": _p(e, "text-100k.txt")}),
-        ("write", {"file_path": (out := fresh_batch(e)), "content": "x\n"}),
-        ("read", {"file_path": out}),
+        ("read", {"path": _p(e, "text-1k.txt")}),
+        ("read", {"path": _p(e, "text-100k.txt")}),
+        ("write", {"path": (out := fresh_batch(e)), "content": "x\n"}),
+        ("read", {"path": out}),
         ("shell", {"command": "echo batch"}),
-        ("read", {"file_path": _p(e, "text-1m.txt"), "start_line": 1, "end_line": 10})]))
+        ("read", {"path": _p(e, "text-1m.txt"), "limit": 10})]))
     out.append(ToolCase("batches", "shell-reads", lambda e: [
         ("shell", {"command": f"wc -l {_p(e, 'text-1m.txt')} # {i}"}) for i in range(width)]))
     return out
@@ -855,10 +734,9 @@ def result_cases(env: Env) -> list[ToolCase]:
     for name, size in sizes.items():
         out.append(ToolCase("results", f"shell-{name}", lambda e, s=size: [
             ("shell", {"command": f"head -c {s} {_p(e, 'text-30m.txt')}"})]))
-    for name, size in sizes.items():
-        if size <= 30_000_000:
-            out.append(ToolCase("results", f"read-bytes-{name}", lambda e, s=size: [
-                ("read", {"file_path": _p(e, "text-30m.txt"), "start_byte": 0, "end_byte": s})]))
+    out.append(ToolCase("results", "reads-over-turn-cap", lambda e: [
+        ("read", {"path": _p(e, "text-30m.txt"), "offset": 1 + 1000 * i}) for i in range(8)],
+        contains="offset="))
     if batch:
         each = batch // 3
         out.append(ToolCase("results", "batch-over-turn-cap", lambda e: [
@@ -880,11 +758,11 @@ def refusal_cases(env: Env, tools) -> list[ToolCase]:
             out.append(ToolCase("refusals", f"{slug(tool.name)}-missing-required",
                                 lambda e, t=tool.name: [(t, {})], expect="error",
                                 context=_bus_context if tool.source in ("swarm", "board") else None))
-        typed = next(((k, v) for k, v in props.items() if v.get("type") in ("integer", "boolean", "array", "object")),
+        typed = next(((k, v) for k, v in props.items() if v.get("type") in ("integer", "number", "boolean", "array", "object")),
                      None)
         if typed is not None:
             name, spec = typed
-            bad = {"integer": "not a number", "boolean": "maybe", "array": 17, "object": 17}[spec["type"]]
+            bad = {"integer": "not a number", "number": "not a number", "boolean": "maybe", "array": 17, "object": 17}[spec["type"]]
             args = {k: _good_value(props[k]) for k in required}
             args[name] = bad
             out.append(ToolCase("refusals", f"{slug(tool.name)}-wrong-type-{slug(name)}",
@@ -892,7 +770,7 @@ def refusal_cases(env: Env, tools) -> list[ToolCase]:
                                 context=_bus_context if tool.source in ("swarm", "board") else None))
     out += [
         ToolCase("refusals", "unknown-tool", lambda e: [("zz_no_such_tool", {"x": 1})], expect="error"),
-        ToolCase("refusals", "mistyped-tool", lambda e: [("raed", {"file_path": "x"})], expect="error"),
+        ToolCase("refusals", "mistyped-tool", lambda e: [("raed", {"path": "x"})], expect="error"),
     ]
     return out
 
@@ -974,7 +852,7 @@ def generate_cases(env: Env) -> list[ToolCase]:
     ]
 
 
-BUILDERS = (file_cases, search_cases, shell_cases, pi_cases, web_cases, meta_cases, kernel_cases, toolbox_cases,
+BUILDERS = (file_cases, search_cases, shell_cases, web_cases, meta_cases, kernel_cases, toolbox_cases,
             terminal_cases, swarm_cases, board_cases, batch_cases, result_cases, generate_cases)
 
 

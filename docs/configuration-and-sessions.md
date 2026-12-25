@@ -508,7 +508,7 @@ project.
         <chat>/          # one chat: repl-2026-11-28-15-35, or the name it was given
           session.jsonl  # the record, append-only
           session.txt    # its readable transcript
-          reads.json     # what the model has read, for read-before-write
+          reads.json     # what the files the model read held
           images/        # images the chat sent: hard links of var/cache/images
           tool-results/  # results too large to inline
           kernel/<run>/  # kernel.log and rich-output images

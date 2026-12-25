@@ -19,7 +19,7 @@ def _agent():
 
 
 def test_a_client_that_starts_anew_gets_the_whole_chat_back(tmp_path, monkeypatch):
-    replies = _script(_call("read", file_path="workspace-note.txt"), ({"content": "It says note."}, "stop"))
+    replies = _script(_call("read", path="workspace-note.txt"), ({"content": "It says note."}, "stop"))
     with model_server(replies) as (base_url, _requests):
         workspace = _workspace(tmp_path, monkeypatch, base_url)
 
@@ -96,7 +96,7 @@ def test_a_fork_knows_the_chat_and_leaves_it_alone(tmp_path, monkeypatch):
 
 def test_a_replayed_call_through_tool_discovery_is_the_tool_it_ran(tmp_path, monkeypatch):
     replies = _script(_call("tool_discovery", load="read"),
-                      _call("tool_discovery", call="read", arguments={"file_path": "workspace-note.txt"}),
+                      _call("tool_discovery", call="read", arguments={"path": "workspace-note.txt"}),
                       ({"content": "It says note."}, "stop"))
     with model_server(replies) as (base_url, _requests):
         workspace = _workspace(tmp_path, monkeypatch, base_url, "read:lazy")

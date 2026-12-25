@@ -2,8 +2,8 @@
 
 The tool system is the main contract between the model and the local machine.
 Canonical tool names, rich
-unambiguous model-facing descriptions, exact edit tools, read-before-write
-guards, task parallelism, and provider-specific name handling at the boundary.
+unambiguous model-facing descriptions, Pi's file tools, a guard against
+overwriting a file that changed, task parallelism, and provider-specific name handling at the boundary.
 
 ## Core Types
 
@@ -26,8 +26,7 @@ guards, task parallelism, and provider-specific name handling at the boundary.
 - shell output cap
 - fetch timeout
 - vision flag
-- read-before-write paths
-- file hashes
+- what the files the model read held (`reads`)
 - search result cache
 
 `call_tool()` filters unknown args, refuses nan and infinity, turns 2.0 into 2
@@ -38,8 +37,8 @@ handler.
 
 `build_default_registry()` concatenates:
 
-1. the Pi tools (`pi_files.py`, `pi_bash.py`)
-2. filesystem tools (`fs_tools.py`)
+1. Pi's bash (`pi_bash.py`)
+2. filesystem tools (`fs_tools.py`), Pi's read, write and edit among them
 3. shell and fetch (`shell.py`, `fetch.py`)
 4. web search, docs search and browse (`web_search.py`)
 5. jev, terminal session and browser probe tools (`jev.py`, `terminal.py`, `browser.py`)
@@ -67,31 +66,26 @@ registered name and the value is the name the model sees and calls. Select
 tools by their registered names. This agent exposes three tools.
 
 ```yaml
-tools: [pi_read:eager, pi_edit:eager, shell:eager]
+tools: [read:eager, edit:eager, shell:eager]
 aliases:
-  pi_read: read
-  pi_edit: edit
+  read: view
   shell: run_command
 ```
 
 ### Pi tool surface
 
-`js --pi` publishes `pi_read`, `pi_bash`, `pi_edit` and `pi_write` as
-`read`, `bash`, `edit` and `write`. It replaces the native read, shell, patch
-and write tools. The agent keeps its other selected tools, including lazy tools.
-`js --pi-strict` publishes just the four Pi tools. Without either flag an agent
-can select the `pi_*` names and choose its own aliases.
+js's `read`, `write` and `edit` are Pi's. `js --pi` adds Pi's bash
+(`pi_bash`), published as `bash`, in place of `shell`, so the model has Pi's
+four tools; the agent keeps its other selected tools, including lazy tools.
+`js --pi-strict` publishes just the four. Without either flag an agent
+can select `pi_bash` and choose its own alias.
 
-Pi read takes a 1-based line `offset` and a line count, `limit`. Pi edit takes `path` and an
-`edits` array of `{oldText, newText}` replacements against the original UTF-8 file. An invalid UTF-8 sequence makes
-the edit fail before writing.
-Pi write takes `path` and `content` and can overwrite a file directly.
 Pi bash takes `command` and an optional numeric `timeout` in seconds. It waits
 for completion, combines stdout and stderr, and returns the tail plus the
 full output path when a command exceeds 2,000 lines or 50 KiB. An explicit
 timeout kills the command. The js jail and shell environment policy apply.
 
-The native Python tools track the upstream Pi coding agent at
+The file tools follow Pi 1.11.0 (`rust/files`). `pi_bash` tracks the upstream Pi coding agent at
 [8209929](https://github.com/earendil-works/pi/tree/8209929fb553e7a8c91dc0894569f9ec43dd201f/packages/coding-agent/src/core/tools).
 
 ### Selection rules
@@ -237,7 +231,7 @@ An agent can give particular models their own surface. `agent.yaml` takes an
 optional `models:` list:
 
 ```yaml
-tools: [read:eager, write:eager, patch:eager, shell:eager, ...]
+tools: [read:eager, write:eager, edit:eager, shell:eager, ...]
 models:
   - match: [qwen, gemma]      # string or list
     mode: replace             # replace (default) or prepend
@@ -248,7 +242,7 @@ models:
     reasoning: low
   - match: deepseek
     mode: prepend
-    tools: [remove:ban, patch:ban]
+    tools: [remove:ban, edit:ban]
 ```
 
 `match` values name model families (`opus`, `sonnet`, `haiku`, `fable`,
@@ -293,8 +287,9 @@ what each costs.
 The filename must match the registered tool name.
 
 These descriptions are not comments. They are model-facing contract text,
-explicit about ambiguity and failure modes: when to read first, what the line-number gutter means, how to patch, when to
-use `cwd`, how tasks run, and what not to infer.
+explicit about ambiguity and failure modes: when to
+use `cwd`, how tasks run, and what not to infer. Those of `read`, `write` and
+`edit` are Pi's word for word.
 
 Tests check description files for registered tools and protect the canonical
 surface.
@@ -306,7 +301,7 @@ read
 write
 fs_search
 remove
-patch
+edit
 shell
 fetch
 plan
@@ -330,7 +325,7 @@ grep
 
 Tool names remain canonical by default. There is no automatic Claude-specific capitalization.
 
-Optional `TOOL_ALIASES` settings map canonical names to model-facing aliases. Each profile contains a `match` string or list of strings and an `aliases` table. Matching is case-insensitive substring matching against the model ID and provider ID. The first matching profile with usable aliases supplies defaults. The agent’s aliases take precedence, and the Pi flags set the four Pi names.
+Optional `TOOL_ALIASES` settings map canonical names to model-facing aliases. Each profile contains a `match` string or list of strings and an `aliases` table. Matching is case-insensitive substring matching against the model ID and provider ID. The first matching profile with usable aliases supplies defaults. The agent’s aliases take precedence, and the Pi flags publish `pi_bash` as `bash`.
 
 The runtime rewrites outgoing tool schema names and backtick-wrapped tool-name references in descriptions. The active registry resolves aliases back to canonical handlers, and tool-call history records canonical names.
 
@@ -349,7 +344,7 @@ Dispatch rules:
     `PARALLEL_TOOLS_MAX` at once (default 8)
   - a call that is not read-only runs alone: it starts after every earlier
     call has finished, and later calls wait for it
-  - so read, read, patch, read runs as [read ∥ read] → patch → read
+  - so read, read, edit, read runs as [read ∥ read] → edit → read
   - `PARALLEL_TOOLS_MAX 1` runs every call in turn
 - results are appended in original tool-call order
 - tool result content is capped, per result and then per batch
@@ -457,14 +452,11 @@ discovered and loaded by catalog id.
 
 ## File Safety
 
-`read` records that a file was read and remembers its hash. `write` and `patch`
-require a prior read before changing existing files (`FILE_REQUIRE_READ`); an
-exact `patch` whose `old_string` is at least `EDIT_READ_BYPASS_CHARACTERS` long
-applies to an unread file. New file creation does not require a prior read.
-`patch` matches `old_string` exactly first, then (with `EDIT_FUZZY` on) in a
-view that drops trailing whitespace and reads smart quotes, Unicode dashes and
-no-break spaces as ASCII; a match found that way is replaced over the original
-text, keeping the file's bytes wherever the edit kept `old_string`.
+js keeps what a file held when the model last read or wrote it. A `write` or
+`edit` of a file that holds something else now is refused once, with the diff;
+the same call then goes through (`docs/tools-reference.md`). A file the model
+never read may be written. `edit` refuses a file that is not UTF-8. No link put
+in the place of a file between the check and the use is followed (`js/jail.py`).
 
 ## Search
 
@@ -521,7 +513,7 @@ output keeps its first and last `SHELL_OUTPUT_MAX / 2` bytes in memory; once
 it passes `SHELL_OUTPUT_MAX`, every byte from the first goes to
 `<state>/tool-results/shell-<handle>-<random>-stdout.log` as it arrives, ANSI
 and all. Output cut only by the inline limit has its file written when the
-result is cut. `read` with a `start_byte` range reaches any byte of it.
+result is cut. The model reads it with `read`, or with `tail -c` when its lines are longer than a page.
 
 A command still running when the call returns hands back its output so far
 and a `[still running after Ns: handle N, pid P. …]` line. Each poll or wait
@@ -536,8 +528,8 @@ For another Python project, the behavior to preserve is:
 - descriptions as contract text
 - `agent.yaml` tool selection
 - `Tool` plus `ToolContext` separation
-- read-before-write state in context
-- patch/multi-patch behavior: exact match first, then the normalised fallback
+- what the model has read, kept in the context
+- edit behavior: exact match first, then the normalised one
 - `SHELL_PROGRAM` shell execution
 - task parallelism and child context isolation
 - model-facing aliases from the agent, tool mode and model profile

@@ -454,7 +454,7 @@ def terminal_snapshot(
             target.write_bytes(png)
         except OSError as exc:
             return f"ERROR: could not write terminal snapshot: {exc}"
-    return fs.fs_read(file_path=str(target), context=context)
+    return fs.read(path=str(target), context=context)
 
 
 _CLICK = {

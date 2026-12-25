@@ -77,13 +77,13 @@ always runs.
    - **sync leaf** (everything else): run in `_dispatch_tool_calls` on a `js-tool-call` thread (`_call_threads`, kept from batch to batch)
 4. Among sync leaves, **consecutive read-only calls run together** (on up to
    `PARALLEL_TOOLS_MAX` such threads, default 8). **Any other call
-   runs alone**, after the calls before it. read, read, patch, read →
-   [read ∥ read] → patch → read. Read-only means `Tool.read_only` or
+   runs alone**, after the calls before it. read, read, edit, read →
+   [read ∥ read] → edit → read. Read-only means `Tool.read_only` or
    `read_only_when(args)`: `read`, `fs_search`, the web searches,
    `skill`, `jev`, a GET/HEAD `fetch` that saves nothing, `browse` without a
    screenshot. **`shell` is not read-only, so two shell calls never overlap.**
 5. Batch with no async leaf: every fan-out call and the whole sync-leaf group
-   run **concurrently** (so a `patch` can run beside a `task`). Batch with any
+   run **concurrently** (so an `edit` can run beside a `task`). Batch with any
    async leaf: everything runs **in model order**, one fan-out/async call at a
    time, with the sync leaves between them flushed in order.
 6. Results come back in model order. `tool_result` events and history records
@@ -198,7 +198,7 @@ parent through `inherit()` (`subagents._child_context`). How to add one:
 ## Mistakes agents make here
 
 - **"All tools run in parallel."** No. Only consecutive read-only sync calls
-  overlap. `shell`, `write`, `patch` and kernel calls each run alone, and one
+  overlap. `shell`, `write`, `edit` and kernel calls each run alone, and one
   MCP call in the batch puts the whole batch in model order.
 - **Expecting `tool_result` per call as it finishes.** The events and history
   records for a batch come together after it ends. Live per-call output comes

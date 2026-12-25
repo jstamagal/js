@@ -17,7 +17,7 @@ from turn_driver import (
 )
 
 from js import runtime, tool_args, tool_errors
-from js.toolkit import Tool, ToolContext, fs, fs_tools, outcome, python_kernel, shell, web_search
+from js.toolkit import Tool, ToolContext, outcome, python_kernel, shell, web_search
 from js.toolkit.registry import ToolRegistry, build_default_registry
 
 
@@ -53,23 +53,6 @@ def _run(monkeypatch, tmp_path, registry, replies, *, telemetry=None, seen=None,
 
 def test_raw_newlines_and_tabs_inside_argument_strings_parse():
     assert tool_args.repair_jsonish('{"content": "a\nb\tc"}') == {"content": "a\nb\tc"}
-
-
-def test_stringified_edits_with_raw_newlines_reach_patch(monkeypatch, tmp_path):
-    target = tmp_path / "f.txt"
-    target.write_text("one\ntwo\n", encoding="utf-8")
-    context = ToolContext(cwd=tmp_path)
-    fs.fs_read("f.txt", context=context)
-    patch = next(tool for tool in fs_tools.tools() if tool.name == "patch")
-    # The inner JSON carries literal newlines inside its string values.
-    edits = '[{"old_string": "one\ntwo", "new_string": "ONE\nTWO"}]'
-    arguments = json.dumps({"file_path": "f.txt", "edits": edits})
-
-    turn = run(tmp_path, monkeypatch, turn_registry(patch), [[("c1", "patch", arguments)]], context=context)
-
-    assert [e["invalid"] for e in turn.events("tool_call_batch_normalized")] == [0]
-    assert not turn.results()["c1"].startswith("ERROR"), turn.results()["c1"]
-    assert target.read_text(encoding="utf-8") == "ONE\nTWO\n"
 
 
 # --- proxy-cloaked tool names --------------------------------------------------

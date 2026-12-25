@@ -20,7 +20,7 @@ CORE_TOOL_NAMES = {
     "write",
     "fs_search",
     "remove",
-    "patch",
+    "edit",
     "shell",
     "fetch",
     "skill",
@@ -76,23 +76,15 @@ def test_file_tool_alias_resolution():
     assert registry.resolve("Task").name == "task"
     assert registry.resolve("fs_search").name == "fs_search"
     assert registry.resolve("remove").name == "remove"
-    assert registry.resolve("patch").name == "patch"
+    assert registry.resolve("edit").name == "edit"
 
 
 def test_core_tool_schemas_match_canonical_surface_names():
     registry = build_default_registry()
 
-    read = registry.resolve("read")
-    write = registry.resolve("write")
     search = registry.resolve("fs_search")
     task = registry.resolve("task")
 
-    assert read.required == ("file_path",)
-    assert {
-        "file_path", "start_line", "end_line", "start_byte", "end_byte", "show_line_numbers",
-    }.issubset(read.params)
-    assert write.required == ("file_path",)
-    assert {"file_path", "content", "overwrite", "expected_hash", "from_held", "append"}.issubset(write.params)
     assert {
         "before_context", "after_context", "context_lines",
         "case_insensitive", "show_line_numbers", "file_type",
@@ -248,7 +240,7 @@ def test_openai_specs_never_leak_raw_markers_on_any_surface():
     full = build_default_registry()
     surfaces = [
         ["shell"], ["read"], ["fs_search"], ["shell", "read"],
-        ["read", "fs_search", "patch", "write", "task"], None,
+        ["read", "fs_search", "edit", "write", "task"], None,
     ]
     for sel in surfaces:
         registry = full if sel is None else full.select([f"{name}:eager" for name in sel])

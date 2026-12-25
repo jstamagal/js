@@ -471,7 +471,7 @@ def test_rejected_escalation_falls_back_to_resume_nudges(monkeypatch, tmp_path):
 
 def test_cut_off_tool_call_is_dropped_and_the_model_resumes(monkeypatch, tmp_path):
     monkeypatch.setattr(model_metadata, "resolve_max_output", lambda *a, **k: 4096)
-    dangling = [ModelToolCall(id="c1", name="write", arguments='{"file_path": "a.txt", "content": "unfin')]
+    dangling = [ModelToolCall(id="c1", name="write", arguments='{"path": "a.txt", "content": "unfin')]
     calls = _scripted_model(monkeypatch, [_cut("", dangling), _done("smaller pieces")])
     messages = [{"role": "user", "content": "go"}]
 
@@ -488,7 +488,7 @@ def test_a_cut_off_tool_call_keeps_no_thinking_blocks(monkeypatch, tmp_path):
     # The rewritten reply drops its signed reasoning; the blocks go with it.
     monkeypatch.setattr(model_metadata, "resolve_max_output", lambda *a, **k: 4096)
     blocks = [{"type": "thinking", "thinking": "plan", "signature": "sig"}]
-    dangling = [ModelToolCall(id="c1", name="write", arguments='{"file_path": "a.txt", "content": "unfin')]
+    dangling = [ModelToolCall(id="c1", name="write", arguments='{"path": "a.txt", "content": "unfin')]
     cut = _cut("", dangling)
     cut = replace(cut, reasoning_blocks=blocks,
                   assistant_message=history_record.with_reasoning_blocks(cut.assistant_message, blocks))

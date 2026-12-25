@@ -16,7 +16,7 @@ from js.config import Config
 from js.mcp_config import resolve as resolve_mcp
 from js.memory import load_replay_messages
 from js.model_client import ModelStreamResult, ModelToolCall
-from js.toolkit import ToolContext, discovery, file_search, fs, task_jobs
+from js.toolkit import ToolContext, discovery, file_search, task_jobs
 from js.toolkit.bus_tools import BOARD_TOOLS
 from js.toolkit.registry import build_default_registry
 from js.toolkit.subagents import task, task_async
@@ -335,7 +335,7 @@ def test_parent_dispatch_passes_effective_config_and_shared_instructions(monkeyp
     cfg = replace(
         make_cfg(tmp_path, "parent", prompts.parent.parent / "parent"),
         agents_files=(rules,), prompt_roots=(prompts.parent.parent,),
-        lock_subagent_model=True, prefer_inherit=True, max_read_bytes=12345,
+        lock_subagent_model=True, prefer_inherit=True, max_file_bytes=12345,
     )
     context = ToolContext(cwd=tmp_path)
     if stale_context:
@@ -376,7 +376,7 @@ def test_parent_dispatch_passes_effective_config_and_shared_instructions(monkeyp
     assert env_calls == []
     assert len(children) == 1
     child, system, registry = children[0]
-    for field in ("agents_files", "prompt_roots", "lock_subagent_model", "prefer_inherit", "max_read_bytes"):
+    for field in ("agents_files", "prompt_roots", "lock_subagent_model", "prefer_inherit", "max_file_bytes"):
         assert getattr(child, field) == getattr(cfg, field)
     assert child.model == "effective-model"
     assert child.provider_id == "openai"
@@ -409,35 +409,6 @@ def test_subagent_boolean_task_max_depth_falls_back_to_default(monkeypatch, tmp_
     actual = task(["work"], agent_id="worker", context=parent)
 
     assert "BOOL_DEPTH_DONE" in actual
-
-def test_subagent_does_not_inherit_parent_read_set(monkeypatch, tmp_path):
-    prompts = prompt_dir(tmp_path, "worker", "tools:\n  - write:lazy\n")
-    patch_from_env(monkeypatch, tmp_path, prompts.parent.parent, file_require_read=True)
-    target = tmp_path / "guard.txt"
-    target.write_text("old\n", encoding="utf-8")
-    parent = ToolContext(cwd=tmp_path, file_require_read=True)
-    fs.fs_read("guard.txt", context=parent)
-    tool_results: list[str] = []
-    calls = 0
-
-    def completion_stub(**kwargs):
-        nonlocal calls
-        calls += 1
-        if calls == 1:
-            return _fake_tool_result("write", '{"file_path":"guard.txt","content":"new\\n","overwrite":true}')
-        tool_results.append(kwargs["messages"][-1].parts[0].get_model_input())
-        return _fake_stream_result("WRITE_TEST_DONE")
-
-    monkeypatch.setattr(runtime.model_client, "stream_model_async", after_loading(completion_stub, "write"))
-
-    actual = task(["try overwrite"], agent_id="worker", context=parent)
-
-    assert "WRITE_TEST_DONE" in actual
-    # Refused as it is to one that never read the file.
-    unread = ToolContext(cwd=tmp_path, file_require_read=True)
-    assert tool_results[0] == fs.write("guard.txt", "new\n", overwrite=True, context=unread)
-    assert tool_results[0].startswith("ERROR") and str(target) in tool_results[0]
-    assert target.read_text(encoding="utf-8") == "old\n"
 
 
 def test_subagent_search_cache_is_fresh(monkeypatch, tmp_path):
