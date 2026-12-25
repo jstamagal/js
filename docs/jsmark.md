@@ -472,6 +472,8 @@ profile, number of runs and load it was recorded with too. The file is named for
 as its model name says it (`ryzen-9950x`), and a run finds the one of the CPU
 it is on. Without one its cases are timed, not scored, and the scorecard says how to
 record one. The commit is always 0d9fbf24 (`results.BASELINE_COMMIT`).
+The Ryzen 9600X's is recorded, and an old js is measured with the benchmark of
+its time: 1f57c4cf's for 0d9fbf24 and 0c20a24b, whose file tools took other arguments.
 `--record-reference` refuses to run off profile `full`, with fewer than 5 runs,
 without all three REPL conditions, or when `bench/jsmark` has uncommitted
 changes; a void mark is not recorded. REPL Mark is scored only on the backend
