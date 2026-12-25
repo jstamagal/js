@@ -355,7 +355,7 @@ class Handler(BaseHTTPRequestHandler):
         self.close_connection = True
         out = [b"event: hello\ndata: %s\n\n" % json.dumps({
             "run": relay.run, "now": time.time() * 1000, "last": relay.last, "cwd": str(relay.cwd),
-            "home": str(paths.user_home())}).encode()]
+            "home": os.path.realpath(paths.user_home())}).encode()]
         try:
             self._head(200, {"Content-Type": "text/event-stream", "Connection": "close",
                              **({"Content-Encoding": "gzip"} if squeeze else {})})

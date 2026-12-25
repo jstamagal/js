@@ -466,8 +466,10 @@ async function fresh(cwd = S.cwd) {
   );
   if (empty) show(empty.id);
   else {
+    const was = S.chat;
     try {
       const r = await wire.call('session/new', { cwd, mcpServers: [] });
+      if (S.chat !== was) return; // another chat was chosen meanwhile
       show(r.sessionId);
     } catch (e) {
       S.trouble = e?.code === -32602 ? `There is no folder ${home(cwd)}.` : why(e);
