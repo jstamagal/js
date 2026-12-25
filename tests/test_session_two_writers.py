@@ -9,7 +9,8 @@ import sys
 
 import pytest
 
-from js import memory
+from js import memory, messages as msgs, run_assembly, run_opening, session_store
+from js.config import InvocationSources
 from js.toolkit import subagents
 
 RESUME = """
@@ -71,3 +72,13 @@ def test_an_unreadable_record_is_said_and_costs_only_itself(tmp_path, capsys):
     path.write_bytes(lines[0] + lines[1].replace(b'"message"', b'"mess\x00age"') + lines[2])
     assert [m["content"] for m in memory.load_replay_messages(path)] == ["0", "2"]
     assert str(path) in capsys.readouterr().err
+
+
+def test_a_run_shows_what_reading_its_chat_had_to_say(tmp_path, monkeypatch):
+    """The REPL's screen covers what is printed before it."""
+    monkeypatch.chdir(tmp_path)
+    path = session_store.session_file_of(session_store.project_folder(tmp_path) / "damaged")
+    memory.persist_messages(path, [{"role": "user", "content": str(number)} for number in range(2)])
+    path.write_bytes(path.read_bytes().replace(b'"kind"', b'"ki\x00d"', 1))
+    opened = run_opening.open_run("damaged", InvocationSources(), run_assembly.REPL, save=False)
+    assert msgs.SESSION_RECORDS_UNREADABLE in [notice.message for notice in opened.notices]

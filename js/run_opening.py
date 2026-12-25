@@ -16,6 +16,7 @@ from . import (
     login_defaults,
     memory as M,
     messages as msgs,
+    output,
     repl_workspace_commands,
     run_assembly,
     runtime,
@@ -99,8 +100,9 @@ def open_run(session: str | None, sources: InvocationSources, mode: str, *, save
             stamped=resumed.unreachable, model=conversation.stamp_label(cfg.model, cfg.provider_id)))
     if save:
         session_catalog.activate_saved_session(cfg, caller_key=caller_key, handover=_handover(settled))
-    opened = OpenRun(cfg, settled, M.load_replay_messages(cfg.session_file), notices=notices,
-                     saved=save and read_only is None)
+    with output.using_sink(_Kept(notices)):
+        messages = M.load_replay_messages(cfg.session_file)
+    opened = OpenRun(cfg, settled, messages, notices=notices, saved=save and read_only is None)
     if mode == run_assembly.COMPACT:
         return opened
     if M.turn_cut_off(opened.messages):
@@ -124,6 +126,18 @@ def open_run(session: str | None, sources: InvocationSources, mode: str, *, save
         if opened.messages and (wrote := session_text.current(cfg.session_file).replying_agent()):
             history_record.credit_reply(opened.messages, wrote)
     return opened
+
+
+class _Kept:
+    """A sink that keeps each notice for the run to show: the REPL's screen
+    covers what is printed before it."""
+
+    def __init__(self, notices: list[msgs.Said]) -> None:
+        self.notices = notices
+
+    def emit(self, event: output.OutputEvent) -> None:
+        if event.name == "notice":
+            self.notices.append(event.fields["message"].said(**event.fields["fields"]))
 
 
 def _config(session: str | None, sources: InvocationSources, mode: str, save: bool, agent_id: str | None) -> Config:
