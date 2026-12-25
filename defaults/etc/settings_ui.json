@@ -1310,12 +1310,6 @@
       "details": "If the model rereads lines that haven't changed and are still in the conversation, it gets a short note pointing to the earlier read instead of the same text again. This saves context. Once the earlier result has been summarized or cleared, a reread returns the full text. Off always sends the text.",
       "when": "new_agents"
     },
-    "SEARCH_DEDUPLICATE": {
-      "label": "Reuse Repeated File Searches",
-      "help": "While the file hasn't changed.",
-      "details": "Repeating the exact same search of one file that hasn't changed reuses the earlier result, marked as a repeat, instead of running the search again. Folder searches always run fresh. Any edit, shell command or finished subagent clears the remembered results. Off always runs the search.",
-      "when": "new_agents"
-    },
     "SEARCH_ONE_FILE_SYSTEM": {
       "label": "Search Stays on One Drive",
       "help": "Off searches network mounts too.",

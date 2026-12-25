@@ -433,18 +433,6 @@ def test_fs_search_boolean_head_limit_is_ignored(tmp_path):
     assert str(tmp_path / "one.txt") in actual
     assert str(tmp_path / "two.txt") in actual
 
-def test_fs_search_repeated_query_is_deduplicated(tmp_path, monkeypatch):
-    (tmp_path / "one.txt").write_text("needle\n", encoding="utf-8")
-    context = ToolContext(cwd=tmp_path)
-
-    first = file_search.fs_search("needle", path="one.txt", output_mode="files_with_matches", context=context)
-    # A search that ran again would find no ripgrep.
-    monkeypatch.setattr(file_search, "resolve_binary", lambda _name: None)
-    second = file_search.fs_search("needle", path="one.txt", output_mode="files_with_matches", context=context)
-
-    assert str(tmp_path / "one.txt") in first
-    assert first in second
-
 
 def test_tool_resolution_is_canonical_and_case_insensitive():
     registry = build_default_registry()

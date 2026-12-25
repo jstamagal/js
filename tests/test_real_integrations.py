@@ -55,9 +55,6 @@ def test_toolkit_exercises_grounded_file_lifecycle_and_search(tmp_path):
 
     actual_search = fs_search("TaskRunner", path=str(target), output_mode="content", context=context)
     assert str(target) in actual_search and re.search(r"\b1\W+class TaskRunner:", actual_search)
-    actual_search_again = fs_search("TaskRunner", path=str(target), output_mode="content", context=context)
-    # The same matches, and that the search is a repeat.
-    assert actual_search in actual_search_again and actual_search_again != actual_search
 
     created = write("created.txt", "created\n", context=context)
     path = tmp_path / "created.txt"

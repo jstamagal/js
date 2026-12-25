@@ -70,7 +70,6 @@ def bash(command: str, timeout: float | None = None, *, context: ToolContext) ->
                            ("PI_REASONING_LEVEL", cfg.reasoning_effort)):
             if value:
                 env[key] = value
-    context.invalidate_search_cache()
     try:
         process = start_capped(
             [executable, "-c", command], context, extra_ro=(Path(executable),),

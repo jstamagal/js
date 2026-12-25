@@ -340,8 +340,6 @@
       "FILE_BYTES_MAX": 2000000,
       "_READ_DEDUPLICATE": "on: rereading an unchanged range returns a short note instead of the text again.",
       "READ_DEDUPLICATE": true,
-      "_SEARCH_DEDUPLICATE": "on: repeating an unchanged file search returns a short note instead of the results again.",
-      "SEARCH_DEDUPLICATE": true,
       "_SEARCH_ONE_FILE_SYSTEM": "on: directory searches do not cross into other mounted file systems.",
       "SEARCH_ONE_FILE_SYSTEM": true,
       "_EDIT_FUZZY": "on: an edit whose old text is not found exactly may match after quotes, dashes and whitespace are normalised.",

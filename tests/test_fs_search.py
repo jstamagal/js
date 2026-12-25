@@ -208,20 +208,6 @@ def test_fs_search_head_limit_exact_fit_is_not_marked_truncated(tmp_path):
 
 
 @requires_rg
-def test_fs_search_deduplicates_repeated_search(tmp_path, monkeypatch):
-    context = ToolContext(cwd=tmp_path)
-    (tmp_path / "a.txt").write_text("token\n", encoding="utf-8")
-
-    first = fs_search("token", path="a.txt", output_mode="content", context=context)
-    # The repeat has no ripgrep to run: it is answered from the first.
-    monkeypatch.setattr(file_search, "resolve_binary", lambda _cmd: None)
-    second = fs_search("token", path="a.txt", output_mode="content", context=context)
-
-    assert f"{tmp_path / 'a.txt'}:1:token" in first
-    assert second.startswith(first)
-
-
-@requires_rg
 def test_fs_search_no_matches_is_said_and_is_not_an_error(tmp_path):
     context = ToolContext(cwd=tmp_path)
     (tmp_path / "a.txt").write_text("nothing relevant\n", encoding="utf-8")

@@ -78,9 +78,6 @@ def tools(*, result_wrapper=_offering_path_skills) -> tuple[Tool, ...]:
                 "path": {"type": "string", "description": load_parameter_description('fs_search', 'path')},
                 "glob": {"type": "string", "description": load_parameter_description('fs_search', 'glob')},
                 "output_mode": {"type": "string", "enum": ["files", "content", "files_with_matches", "count"], "default": "files_with_matches", "description": load_parameter_description('fs_search', 'output_mode')},
-                # The handler also takes ripgrep's short spellings (-B/-A/-C/-n/-i and
-                # `type`) through **rg_flags, but only the readable names are declared:
-                # the schema is what the model reads, and declaring both doubled it.
                 "before_context": {"type": "integer", "description": load_parameter_description('fs_search', 'before_context')},
                 "after_context": {"type": "integer", "description": load_parameter_description('fs_search', 'after_context')},
                 "context_lines": {"type": "integer", "description": load_parameter_description('fs_search', 'context_lines')},

@@ -17,7 +17,7 @@ Code: `js/toolkit/fs.py` (read/write/remove handlers), `fs_tools.py` (schemas), 
 | `WRITE_REQUIRE_OVERWRITE` | off | when on, overwriting needs `overwrite=true` |
 | `EDIT_READ_BYPASS_CHARACTERS` | 24 | an exact old_string this long needs no read |
 | `EDIT_FUZZY` | on | quote/dash/whitespace-tolerant patch matching |
-| `READ_DEDUPLICATE` / `SEARCH_DEDUPLICATE` | on | repeat-read stub / repeat-search marker |
+| `READ_DEDUPLICATE` | on | repeat-read stub |
 | `HELD_WRITE_MIN` / `HELD_TTL` | 512 / 86400 | hold failed writes this big / for this long |
 
 All of these are on `ToolContext`, so subagents inherit them. Change one for a session with `/set NAME value`, or in `settings.json` (the `tools` tab's `files` section).

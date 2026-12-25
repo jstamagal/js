@@ -498,7 +498,6 @@ class ToolContext(_turn_settings.ContextSettings):
     # The directory of the chat this context works for; None for a run that
     # saves no chat.
     chat_dir: Path | None = None
-    search_cache: dict[str, str] = field(default_factory=dict)
     terminal_sessions: dict[str, Any] = field(default_factory=dict)
     last_prompt_tokens: int = 0
     last_cached_tokens: int = 0
@@ -610,24 +609,9 @@ class ToolContext(_turn_settings.ContextSettings):
             return _jail.scratch_dir() / _paths.TOOL_RESULTS_DIR
         return _paths.tool_results_dir(self.chat_dir)
 
-    def invalidate_search_cache(self) -> None:
-        """Drop memoized fs_search results after anything may have changed the tree.
-
-        A `fs_search` entry is keyed on the search arguments plus the root's
-        `(mtime_ns, size, inode)` when the root is a regular file; a directory
-        root is not memoized at all, because a directory's own stat does not move
-        when a nested file changes. Without invalidation a model that edits a file and
-        re-runs the same search gets the PRE-EDIT hit list back, labelled
-        `[deduplicated repeated search]` — it looks like a confirmation that
-        nothing changed. Every mutating fs tool funnels through `changed()`;
-        `shell` clears it directly because a command can touch anything, and
-        `task` clears it when a subagent returns for the same reason."""
-        self.search_cache.clear()
-
     def changed(self, path: Path) -> None:
-        """A tool is about to change ``path``: memoized searches go stale."""
-        self.invalidate_search_cache()
-        # A subagent's change outside its folder goes on its board.
+        """A tool is about to change ``path``: a subagent's change outside its
+        folder goes on its board."""
         board_watch.noted(self, path)
 
 

@@ -350,9 +350,6 @@ def shell(
     if shell_path is None:
         return f"ERROR: SHELL_PROGRAM {program!r} is not an executable on PATH"
     cap = int(context.max_bash_output_bytes)
-    # A command can create/edit/delete anything, so memoized fs_search results are
-    # no longer trustworthy once one has run.
-    context.invalidate_search_cache()
     job_id = str(next(_JOB_IDS))
     try:
         path_first = str(TOOLS_DIR) if _managed_path(context, allowed) else ""

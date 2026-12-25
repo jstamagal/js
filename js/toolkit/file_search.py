@@ -183,15 +183,8 @@ def fs_search(
     offset: int | None = None,
     multiline: bool | None = False,
     context: ToolContext | None = None,
-    **rg_flags,
 ) -> str:
     assert context is not None
-    before_context = rg_flags.get("-B", before_context)
-    after_context = rg_flags.get("-A", after_context)
-    context_lines = rg_flags.get("-C", context_lines)
-    show_line_numbers = rg_flags.get("-n", show_line_numbers)
-    case_insensitive = rg_flags.get("-i", case_insensitive)
-    file_type = rg_flags.get("type", file_type)
     root = context.resolve_path(path or ".")
     if not root.exists():
         return f"ERROR: Path does not exist: {root}{missing_path_hint(context, root)}"
@@ -213,17 +206,6 @@ def fs_search(
             "ERROR: file_type cannot be combined with a positive glob; ripgrep "
             "would apply the glob and drop file_type. Pass one filter."
         )
-    # A directory's own stat does not move when a nested file changes, so the
-    # stamp cannot vouch for a directory-root result: skip the memo for
-    # directory roots. A regular-file root's stamp does establish what the hit
-    # described (st_ino catches a rename-over that preserves size and mtime).
-    memoized = context.search_deduplicate and not stat.S_ISDIR(root_stat.st_mode)
-    stamp = (root_stat.st_mtime_ns, root_stat.st_size, root_stat.st_ino) if memoized else None
-    cache_key = repr((pattern, str(root), glob, mode, before_context, after_context, context_lines, show_line_numbers, case_insensitive, file_type, head_limit, offset, multiline, stamp))
-    cached = context.search_cache.get(cache_key) if memoized else None
-    if cached is not None:
-        return cached + "\n[deduplicated repeated search]"
-
     rg = resolve_binary("rg")
     if rg is None:
         return _RG_MISSING
@@ -346,8 +328,6 @@ def fs_search(
             )
         else:
             out += f"\n[not searched, rg could not read {len(unread)} path(s): {named}]"
-    if memoized:
-        context.search_cache[cache_key] = out
     return out
 
 

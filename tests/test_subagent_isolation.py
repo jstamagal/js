@@ -16,7 +16,7 @@ from js.config import Config
 from js.mcp_config import resolve as resolve_mcp
 from js.memory import load_replay_messages
 from js.model_client import ModelStreamResult, ModelToolCall
-from js.toolkit import ToolContext, discovery, file_search, fs, task_jobs
+from js.toolkit import ToolContext, discovery, fs, task_jobs
 from js.toolkit.bus_tools import BOARD_TOOLS
 from js.toolkit.registry import build_default_registry
 from js.toolkit.subagents import task, task_async
@@ -438,49 +438,6 @@ def test_subagent_does_not_inherit_parent_read_set(monkeypatch, tmp_path):
     assert tool_results[0] == fs.write("guard.txt", "new\n", overwrite=True, context=unread)
     assert tool_results[0].startswith("ERROR") and str(target) in tool_results[0]
     assert target.read_text(encoding="utf-8") == "old\n"
-
-
-def test_subagent_search_cache_is_fresh(monkeypatch, tmp_path):
-    prompts = prompt_dir(tmp_path, "worker", "tools:\n  - fs_search:lazy\n")
-    patch_from_env(monkeypatch, tmp_path, prompts.parent.parent)
-    (tmp_path / "needle.txt").write_text("needle\n", encoding="utf-8")
-    parent = ToolContext(cwd=tmp_path)
-    first = file_search.fs_search("needle", path="needle.txt", context=parent)
-    assert parent.search_cache
-    parent.search_cache.update(dict.fromkeys(parent.search_cache, "THE PARENT'S"))
-    tool_results: list[str] = []
-    calls = 0
-
-    def completion_stub(**kwargs):
-        nonlocal calls
-        calls += 1
-        if calls == 1:
-            return _fake_tool_result("fs_search", '{"pattern":"needle","path":"needle.txt"}')
-        tool_results.append(kwargs["messages"][-1].parts[0].get_model_input())
-        return _fake_stream_result("STATE_TEST_DONE")
-
-    monkeypatch.setattr(runtime.model_client, "stream_model_async", after_loading(completion_stub, "fs_search"))
-
-    actual = task(["mutate child state"], agent_id="worker", context=parent)
-
-    assert "STATE_TEST_DONE" in actual
-    assert tool_results[0] == first
-
-
-def test_task_return_clears_the_parent_search_cache(monkeypatch, tmp_path):
-    prompts = prompt_dir(tmp_path, "worker", "tools: []\n")
-    patch_from_env(monkeypatch, tmp_path, prompts.parent.parent)
-    (tmp_path / "needle.txt").write_text("needle\n", encoding="utf-8")
-    parent = ToolContext(cwd=tmp_path)
-    file_search.fs_search("needle", path="needle.txt", context=parent)
-    assert parent.search_cache
-
-    monkeypatch.setattr(runtime.model_client, "stream_model_async", lambda **kwargs: _fake_stream_result("CACHE_TEST_DONE"))
-
-    actual = task(["work"], agent_id="worker", context=parent)
-
-    assert "CACHE_TEST_DONE" in actual
-    assert parent.search_cache == {}
 
 
 def test_agent_id_loads_real_persona_tools_and_creates_session(monkeypatch, tmp_path):

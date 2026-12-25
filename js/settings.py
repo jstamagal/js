@@ -193,7 +193,6 @@ REGISTRY: tuple[SettingSpec, ...] = (
     SettingSpec("SHELL_MANAGED_PATH", "bool"),
     SettingSpec("SHELL_ANSWER_EXITS", "map"),
     SettingSpec("SEARCH_ONE_FILE_SYSTEM", "bool"),
-    SettingSpec("SEARCH_DEDUPLICATE", "bool"),
     SettingSpec("READ_DEDUPLICATE", "bool"),
     SettingSpec("EDIT_FUZZY", "bool"),
     SettingSpec("EDIT_READ_BYPASS_CHARACTERS", "int"),

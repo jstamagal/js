@@ -687,8 +687,6 @@ def _settled(job: TaskJob, context: ToolContext) -> None:
     job.finished_at = time.monotonic()
     # Cancelled before it ran, it has ended none of them.
     job.cancel_workers()
-    # A worker can change any file the owner has searched.
-    context.invalidate_search_cache()
     if job.background and listener is not None:
         listener(job)
     trim(job.root().owner)
