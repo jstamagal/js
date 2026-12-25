@@ -5,13 +5,13 @@ from __future__ import annotations
 import pytest
 from repl_driver import type_into_js
 
-from js import commands, logins, paths, repl_state
+from js import logins, paths, repl_commands, repl_state
 from js.replcomplete import JsCompleter, path_candidates, value_candidates
 
 
 def _table():
     """Verb -> argument completion source, as the command table gives it."""
-    return {verb: command.complete for verb, command in commands.COMMANDS.items() if command.in_repl}
+    return {verb: command.complete for verb, command in repl_commands.COMMANDS.items()}
 
 
 def _repl_completer(monkeypatch, tmp_path, lines=()) -> JsCompleter:
@@ -38,7 +38,7 @@ def test_command_prefix_match_not_fuzzy(completer):
 
 
 def test_every_table_command_completes(completer):
-    assert sorted(completer.candidates("/")[0]) == sorted("/" + verb for verb in _table())
+    assert sorted(completer.candidates("/")[0]) == sorted("/" + verb for verb in repl_commands.COMMANDS)
 
 
 def test_bare_quit_words_complete(completer):
@@ -47,7 +47,7 @@ def test_bare_quit_words_complete(completer):
 
 
 def test_a_new_table_entry_completes_with_no_completer_change(monkeypatch, tmp_path):
-    monkeypatch.setitem(commands.COMMANDS, "frobnicate", commands.COMMANDS["stats"])
+    monkeypatch.setitem(repl_commands.COMMANDS, "frobnicate", repl_commands.COMMANDS["stats"])
     completer = _repl_completer(monkeypatch, tmp_path)
 
     assert completer.candidates("/frob")[0] == ["/frobnicate"]
@@ -56,12 +56,12 @@ def test_a_new_table_entry_completes_with_no_completer_change(monkeypatch, tmp_p
 def test_aliases_complete_as_commands(monkeypatch, tmp_path):
     completer = _repl_completer(monkeypatch, tmp_path, ["/alias sesame save"])
 
-    assert {"/sesame", "/sessions"} <= set(completer.candidates("/se")[0])
+    assert {"/sesame", "/session"} <= set(completer.candidates("/se")[0])
 
 
 def test_shared_prefix_yields_all_for_rotation(completer):
     cands = completer.candidates("/s")[0]
-    assert {"/save", "/sessions", "/set", "/skill", "/stats"} <= set(cands)
+    assert {"/save", "/session", "/set", "/skill", "/stats"} <= set(cands)
 
 
 def test_agent_prefix_rotates_agent_and_agents(completer):

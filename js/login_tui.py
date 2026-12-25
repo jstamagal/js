@@ -1,4 +1,4 @@
-"""`js auth login`: one full-screen app for everything js logs in with and runs on.
+"""`js --login`: one full-screen app for everything js logs in with and runs on.
 
 Four tabs, each a stack of views (`js.login_tui_kit.View`):
 
@@ -638,7 +638,7 @@ def key_name(press: Any) -> str:
 
 
 class LoginScreen:
-    """The state of `js auth login`'s screen: the data it shows, a stack of
+    """The state of `js --login`'s screen: the data it shows, a stack of
     views per tab, and what is said at the bottom."""
 
     def __init__(self, tab: str = "providers") -> None:
@@ -742,7 +742,7 @@ class LoginScreen:
                           if not (isinstance(view, ProviderDetail) and view.pid == pid)]
 
     def open_provider(self, name: str, models: bool = False) -> None:
-        """Where `js auth login NAME` and `js auth models NAME` open: a saved
+        """Where `js --login NAME` and `js --models-edit NAME` open: a saved
         login's details or its models; else the form that adds it."""
         pid = providers.normalize_provider_id(name) or name
         self.tab = 0
@@ -1027,7 +1027,7 @@ def _terminal() -> tuple[Any, Any]:
 
 
 def run(*, tab: str = "providers", provider: str | None = None, models: bool = False) -> int:
-    """`js auth login`: the screen, open on ``tab``; ``provider`` opens that
+    """`js --login`: the screen, open on ``tab``; ``provider`` opens that
     login's details, or the form that adds it when it is not saved;
     ``models`` opens its model list."""
     screen = LoginScreen(tab)

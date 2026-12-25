@@ -11,9 +11,6 @@ from dataclasses import replace
 import pytest
 
 from js import (
-    commit_cli,
-    config,
-    login_defaults,
     logins,
     memory as M,
     messages as msgs,
@@ -26,12 +23,12 @@ from js import (
     setting_layers,
     settings_watch,
 )
-from js.config import InvocationSources, OpenChat, config_files, from_env
+from js.config import InvocationSources, config_files, from_env
 from js.logins import Login, cache_models, save_login
 from js.repl import live_state
 from js.repl_commands import run_rc_commands
 from js.repl_state import ReplState
-from js.routing import Ask, ProviderNotLoggedInError, asks_of, resolve
+from js.routing import Ask, ProviderNotLoggedInError, resolve
 from js.setting_layers import collect_settings
 
 ALPHA = ("https://alpha.test/v1", "alpha-key")
@@ -80,12 +77,6 @@ class Chat:
     @property
     def route(self):
         return route(self.state.config_for_turn(self.cfg))
-
-    def typed(self, *extras):
-        """What a run typed in the chat with ``extras`` has for its sources."""
-        turn = self.state.config_for_turn(self.cfg)
-        chat = OpenChat(asks=asks_of(turn), settings=turn.settings, layer=login_defaults.chat_layer(turn))
-        return InvocationSources(extras=extras, chat=chat)
 
 
 def agent(model):
@@ -208,30 +199,6 @@ def test_no_other_key_takes_the_place_of_one_that_stayed_behind(home, tmp_path, 
     assert route(start())[2:] == ("http://two.test/v1", "stand-in")
 
 
-@pytest.mark.parametrize("line", ["BASE_URL=http://two.test/v1", "PROVIDER=beta", "MODEL=beta/m"])
-@pytest.mark.parametrize("held", ["environment", "settings file", "command line", "/set"])
-def test_the_key_of_a_chat_does_not_go_to_the_server_a_run_typed_in_it_names(home, monkeypatch, held, line):
-    configure(home, MODEL="alpha/m", **({"API_KEY": "the-key"} if held == "settings file" else {}))
-    if held == "environment":
-        monkeypatch.setenv("JS_API_KEY", "the-key")
-    chat = Chat(start(*(["API_KEY=the-key"] if held == "command line" else []))).set("BASE_URL http://one.test/v1")
-    if held == "/set":
-        chat.set("API_KEY the-key")
-    assert route(from_env(save_session=False, sources=chat.typed()))[2:] == ("http://one.test/v1", "the-key")
-    _, _, url, key = route(from_env(save_session=False, sources=chat.typed(line)))
-    assert url != "http://one.test/v1"
-    assert key != "the-key"
-
-
-@pytest.mark.parametrize("extras, model", [((), "n"), (("MODEL=n",), None)])
-def test_a_model_named_for_a_typed_commit_is_the_chats_providers(home, extras, model):
-    configure(home, MODEL="beta/m", MODEL_ROLES={"smol": "alpha/s"})
-    chat = Chat(start())
-    assert route(from_env(save_session=False, sources=commit_cli._on_commit_role(chat.typed(), None)))[:2] == ("s", "alpha")
-    cfg = from_env(save_session=False, sources=commit_cli._on_commit_role(chat.typed(*extras), model))
-    assert route(cfg if model is None else config.asked(cfg, Ask("given", model=model)))[:2] == ("n", "beta")
-
-
 @pytest.mark.parametrize("line, then", [
     ("API_KEY new-key", ("claude-haiku-5-1", "beta", BETA[0], "new-key")),
     ("MODEL alpha/other", ("other", "alpha", *ALPHA)),
@@ -327,34 +294,34 @@ def test_the_flag_beats_the_stamp_and_the_stamp_beats_the_agent(home):
     assert settled(kept, agent("alpha/of-agent"), "alpha/of-flag", False) == ("of-flag", "alpha", *ALPHA)
 
 
-@pytest.mark.parametrize(("ran_on", "old", "new", "goes_on"), [
-    ("chosen", "beta/of-old", "beta/of-new", "of-new"),  # the agent brings its own
-    ("chosen", "beta/of-old", None, "chosen"),           # a model picked for the chat stays with it
-    ("of-old", "beta/of-old", None, None),               # the one the old agent brought goes with it
-    ("claude-opus-5-5", "opus", None, None),             # also by a name that means a newer one now
-])
-def test_a_chat_another_agent_takes_over_runs_that_agents_model_live_as_reopened(home, ran_on, old, new, goes_on):
-    """`/agent NAME` and `--agent NAME --session X` answer alike."""
-    cache_models("beta", ["claude-opus-5-5", "claude-opus-5-9"])
-    for name, model in (("old", old), ("new", new)):
+@pytest.mark.parametrize(("said", "goes_on", "effort"), [(True, "chosen", "low"), (False, "of-new", "high")])
+def test_a_chat_another_agent_takes_over_stays_on_its_model_live_as_reopened(home, said, goes_on, effort):
+    """`/agent NAME` and `--agent NAME --session X` answer alike: only a chat
+    with nothing in it takes NAME's own model and effort."""
+    for name in ("old", "new"):
         (home / "etc" / "agents" / name).mkdir(parents=True)
         (home / "etc" / "agents" / name / "01-prompt.md").write_text(name)
-        (home / "etc" / "agents" / name / "agent.yaml").write_text("tools: []\n" + (f"model: {model}\n" if model else ""))
-    goes_on = goes_on or start().model
-    kept = stamped(start(agent_id="old"), ran_on, "beta")
-    session_catalog.record_session_start(kept.session_file, cwd=home, agent="old", model=ran_on, provider="beta")
+        (home / "etc" / "agents" / name / "agent.yaml").write_text(
+            f"tools: []\nmodel: beta/of-{name}\nreasoning: high\n")
+    file = home / "kept" / "session.jsonl"
+    session_catalog.record_session_start(file, cwd=home, agent="old", model="of-old", provider="beta")
+    messages = [{"role": "user", "content": "hi"}, {"role": "assistant", "content": "yo"}] if said else []
+    if said:
+        M.persist_messages(file, messages, stamp=M.stamp_for("chosen", "beta", "low"))
 
-    reopened = replace(start(agent_id="new"), session_file=kept.session_file)
-    settled = run_assembly.settle_for(run_assembly.REPL, reopened, resumed=run_assembly.resume(reopened, None, None))
-    assert settled.config.model == goes_on
-    if goes_on == start().model:  # a model this run pins was no pin when the old agent ran
-        pinned = replace(start("MODEL=alpha/pinned", agent_id="new"), session_file=kept.session_file)
-        resumed = run_assembly.resume(pinned, None, None)
-        assert run_assembly.settle_for(run_assembly.REPL, pinned, resumed=resumed).config.model == "pinned"
+    def opened(name, model=None):
+        cfg = replace(start(agent_id=name), session_file=file)
+        return run_assembly.settle_for(run_assembly.PROMPT, cfg, resumed=run_assembly.resume(cfg, model, None))
 
-    opened = run_assembly.settle_for(run_assembly.REPL, kept, resumed=run_assembly.resume(kept, None, None))
-    chat = Chat(opened.config)
-    assert repl_agent_commands._settled_as(chat.state, chat.cfg, "new").config.model == goes_on
+    reopened = opened("new").config
+    assert (reopened.model, reopened.reasoning_effort) == (goes_on, effort)
+    assert opened("new", "alpha/named").config.model == "named"
+
+    old = opened("old")
+    chat = Chat(old.config)
+    chat.state.messages, chat.state.live_resume = messages, old.resume.layer
+    live = repl_agent_commands._settled_as(chat.state, chat.cfg, "new")
+    assert (live.config.model, live.resume.layer.get("EFFORT", "high")) == (goes_on, effort)
     chat.model("alpha/typed")
     assert repl_agent_commands._settled_as(chat.state, chat.cfg, "new").config.model == "typed"
 

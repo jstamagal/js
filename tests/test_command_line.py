@@ -26,7 +26,7 @@ from js.cli_options import RunOptions, invocation
 def _parse(argv: list[str]):
     """`argv` as js reads it; a command line js refuses fails the test."""
     parser = command_line.parser()
-    command_line.refuse_glued_short_options(parser, argv)
+    command_line.refuse_glued_short_options(argv)
     return parser.parse_args(argv)
 
 
@@ -42,7 +42,8 @@ def _run(command: str):
     ["-s", "--model", "m"], ["-s=name"], ["--session", "-5"], ["--session", "-"],
     ["-C", "-"], ["--max-out", "5"], ["--extra", "a=1", "--extra", "b=2", "-f", "x", "-f", "y"],
     ["-qn", "--last", "-d"], ["--you-are"],
-    ["--you-are", "--chat"], ["--you-are", "voice"], ["--loop", "2h", "-p", "two words"], ["--loop"],
+    ["--you-are", "--chat"], ["--you-are", "voice"], ["--list-models"], ["--list-models", "deepseek", "flash", "--json"], ["--list-models=^cpa"],
+    ["--list-models", "gpt", "--", "hi"], ["--commit", "--", "--last"], ["--commit", "msg"], ["--loop", "2h", "-p", "two words"], ["--loop"],
     ["--system-prompt", "--last x"], ["--extra", "x=--loop", "--loop=3"], ["--home", "/h", "--json"],
 ])
 def test_read_takes_the_values_the_parser_takes(argv):
@@ -67,7 +68,10 @@ def test_read_takes_the_values_the_parser_takes(argv):
         else:
             taken[arg.dest] = value
     assert {dest: parsed[dest] for dest in taken} == taken
-    assert all(arg.option is not None for arg in args)
+    positional = [arg.value for arg in args if arg.option is None]
+    if positional[:1] == ["--"]:
+        positional = positional[1:]
+    assert parsed["target"] == (positional[0] if positional else None)
 
 
 @pytest.mark.parametrize("prompt", ["-v is broken, fix", "--fix this", "-4", "-4.5", "-.5", "plain opener", "-", ""])
@@ -106,6 +110,7 @@ def test_options_argv_reproduces_the_options(options):
 
 @pytest.mark.parametrize(("argv", "child"), [
     (["-C", "/tmp", "--loop", "10", "-m", "sol", "--extra", "x=y"], ["-C", "/tmp", "-m", "sol", "--extra", "x=y"]),
+    (["--loop=45M", "--bench", "a"], ["--bench", "a"]),
     (["--loop"], []),
     (["--loop", "-p", "x"], ["-p", "x"]),
     (["-p", "--loop", "3"], ["-p"]),

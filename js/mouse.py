@@ -143,6 +143,10 @@ class Mouse:
         self._copying = asyncio.Lock()
         # When the last event came.
         self._used = float("-inf")
+        # How the terminal reads its keys while no screen is up.
+        self._terminal: list | None = None
+        with contextlib.suppress(OSError, ValueError, termios.error, NotImplementedError):
+            self._terminal = termios.tcgetattr(app.input.fileno())
         report_drags(app.output)
         keys, feed = app.key_processor, app.key_processor.feed_multiple
         keys.feed_multiple = lambda presses, first=False: feed(self.take(presses), first)  # type: ignore[method-assign]
@@ -160,9 +164,11 @@ class Mouse:
             self._drop_sent()
 
     def give_back(self) -> None:
-        """The terminal gets its own screen, paste and mouse back from a js
-        that is stuck, before it is killed."""
+        """The terminal gets its own screen, paste, mouse and line editing
+        back, from a js that is stuck or a program that died on it."""
         os.write(self._app.output.fileno(), b"\x1b[?1006l\x1b[?1002l\x1b[?2004l\x1b[?1049l\x1b[?25h")
+        if self._terminal is not None:
+            termios.tcsetattr(self._app.input.fileno(), termios.TCSANOW, self._terminal)
         self._drop_sent()
 
     def _drop_sent(self) -> None:

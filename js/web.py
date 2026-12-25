@@ -1,5 +1,5 @@
 """The server of `js web`: the page (`js/web_page/`), and the lines of the
-Agent Client Protocol between it and one `js acp`.
+Agent Client Protocol between it and one `js --acp`.
 
 The page is the protocol's client. The server numbers the lines of both sides
 and keeps them, so that every tab and every phone, one that was away too,
@@ -33,10 +33,10 @@ from . import paths
 PAGE = Path(__file__).with_name("web_page")
 # Past this many bytes the chats nobody runs are forgotten here; js still has them.
 KEEP_BYTES = 64 << 20
-# js acp reads no longer line.
+# js --acp reads no longer line.
 BODY_MAX = 4 << 20
 HEARTBEAT_S = 15
-# Longest wait for js acp to end its turns.
+# Longest wait for js --acp to end its turns.
 STOP_S = 6
 # A subagent's session, named after its chat's.
 _CHILD = re.compile(r"(.+)\.[^.]+\.[0-9a-f]{8}")
@@ -53,7 +53,7 @@ _HEADERS = {
 
 
 class Relay:
-    """One `js acp` and every line said to it and by it."""
+    """One `js --acp` and every line said to it and by it."""
 
     def __init__(self, cwd: Path) -> None:
         self.cwd = cwd
@@ -75,7 +75,7 @@ class Relay:
             # js's open questions; the page's open requests; each chat's open prompts.
             self.asked, self.sent, self.running = set(), {}, {}
             self.lines, self.said = queue.SimpleQueue(), b""
-            self.js = subprocess.Popen([sys.executable, "-P", "-m", "js", "acp"], cwd=self.cwd, stdin=subprocess.PIPE,
+            self.js = subprocess.Popen([sys.executable, "-P", "-m", "js", "--acp"], cwd=self.cwd, stdin=subprocess.PIPE,
                                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
             self._note(up=self.js.pid)
             jobs = [threading.Thread(target=job, args=(self.js,), daemon=True)

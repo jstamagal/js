@@ -107,8 +107,9 @@ class PromptInputs:
     stdin_attachment: bytes | None = None
     stats_json: str | None = None
     stats_csv: str | None = None
-    # A plain `js -p`: under --debug it ends with the session summary's lines. A
-    # side mode that runs its turn through here (`js commit`) leaves it False.
+    # A plain `js -p`: it begins with its model, and under --debug ends with the
+    # session summary's lines. A side mode that runs its turn through here
+    # (`js --commit`) leaves it False.
     plain: bool = False
     caller_key: str | None = None
     events: headless.JsonEvents | None = None
@@ -127,7 +128,8 @@ def run(prompt: str | None, **kwargs) -> int:
     line prints on every exit: an answer, no answer, an error, ^C; once its
     turns start, session_end fires before it."""
     inputs = PromptInputs(prompt, **kwargs)
-    with output.unbroken_stdio(), contextlib.ExitStack() as at_exit:
+    # Outermost, so that a signal finds it while a session_end handler runs too.
+    with console.stopped_like_ctrl_c(), output.unbroken_stdio(), contextlib.ExitStack() as at_exit:
         code = _prompt_run(inputs, at_exit)
         events = inputs.events
         if events is not None and code not in (0, *loop_controller.CONTROL_EXITS) and not events.errored:
@@ -149,17 +151,20 @@ def _prompt_run(inputs: PromptInputs, at_exit: contextlib.ExitStack) -> int:
     except run_assembly.RunNotSettled as exc:
         msgs.warn(msgs.FAILED, error=exc.shown)
         return 2
-    if inputs.client is not None and (held := session_catalog.read_only(opened.config.session_file)) is not None:
-        # Its user would not know that a copy took the turn.
-        msgs.warn(msgs.CHAT_OPEN_ELSEWHERE, pid=held.pid, path=session_store.chat_of(held.held))
-        session_catalog.close_read_only(opened.config.session_file)
-        return 2
-    if inputs.save and inputs.session is None and os.environ.get("JS_SESSION") is None:
+    if (inputs.save and inputs.session is None and os.environ.get("JS_SESSION") is None
+            and not sys.stderr.isatty()):
         session_catalog.announce_generated_session(opened.config)
-    for notice in opened.notices:
-        if notice.message not in _REPL_NOTICES:
-            msgs.say_said(notice, file=sys.stderr, flush=True)
     run = _Run(inputs, opened)
+    if inputs.plain and inputs.client is None and not display_mod.debugging(run.cfg.settings):
+        # Under --debug the run line says it.
+        msgs.warn(msgs.PROMPT_MODEL, model=run_assembly.model_words(run.cfg, inputs.sources.explicit_endpoint)[-1],
+                  effort=f" · {run.effort}" if run.effort else "")
+    for notice in opened.notices:
+        if notice.message is msgs.CHAT_READ_ONLY and inputs.client is not None:
+            # A client's user sees no stderr.
+            inputs.events.emit("text", delta=f"{notice}\n\n")
+        elif notice.message not in _REPL_NOTICES:
+            msgs.say_said(notice, file=sys.stderr, flush=True)
     # A read-only run is in no chat it could be resumed from.
     if opened.saved and inputs.show_continue:
         at_exit.callback(run.say_continue)
@@ -169,8 +174,7 @@ def _prompt_run(inputs: PromptInputs, at_exit: contextlib.ExitStack) -> int:
         msgs.warn(msgs.FAILED, error=exc)
         return 2
     run.emit_start()
-    with console.stopped_like_ctrl_c():
-        code = run.turns(at_exit)
+    code = run.turns(at_exit)
     return run.finish() if code is None else code
 
 

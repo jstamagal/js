@@ -30,6 +30,7 @@ from . import (
     dotenv,
     endpoint_uri,
     logins,
+    messages as msgs,
     model_metadata,
     paths,
     reasoning,
@@ -280,7 +281,7 @@ class Agent:
 
     def _options(self, session: Session, chat: Path) -> list[acp.SessionConfigOptionSelect]:
         """The options of ``chat``, for the client: each on what the next turn
-        runs with. One that `js acp` was started with is not the client's to change."""
+        runs with. One that `js --acp` was started with is not the client's to change."""
         cwd = session.cwd
         with self._as_a_turn(cwd):
             picks, now, default = self._settled(chat)
@@ -502,7 +503,13 @@ class Agent:
             if option.current_value != value:
                 # A chat that ran keeps what it ran on: going back to a default is a choice.
                 ran = session_store.session_file_of(marker).is_file()
-                chosen = {key: each for key, each in (_chosen(marker) | {config_id: value}).items()
+                chosen = _chosen(marker)
+                if ran and config_id == AGENT_CONFIG_ID:
+                    # The defaults it went back to were the old agent's: it stays on them by name.
+                    with self._as_a_turn(session.cwd):
+                        picks = self._settled(marker)[0]
+                    chosen = {key: picks.get(key, each) for key, each in chosen.items()}
+                chosen = {key: each for key, each in (chosen | {config_id: value}).items()
                           if ran or each != MODEL_VALUE}
                 data = json.dumps(chosen).encode("utf-8") if chosen else b""
                 os.ftruncate(fd, 0)
@@ -541,6 +548,8 @@ class Agent:
             steer = await session.steers.steer(text, files, typed)
         else:
             steer = None
+            if "js" in self.shows and (pid := session_catalog.holder(session_store.session_file_of(marker))) is not None:
+                raise RequestError.invalid_request({"message": msgs.CHAT_OPEN_ELSEWHERE.text(pid=pid, path=marker)})
             held = ExitStack()
             held.enter_context(_session_lock(marker))
             session.cancelled = False

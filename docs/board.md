@@ -22,7 +22,7 @@ has an inbox, every message is a line of the room's `log.jsonl`.
 - What the operator launches himself (a window's agent) reports to `owner`:
   its posts are on the board and in nobody's inbox.
 
-`ToolContext.seat` holds an agent's seat. `task action="send"`, `/jobs send`
+`ToolContext.seat` holds an agent's seat. `task action="send"`, `/agents send`
 and the agents pane's `m` put a message in a worker's inbox; the worker reads
 its inbox at its next tool boundary (`Worker.steer`), or as a turn of its own
 when it makes no more tool calls.

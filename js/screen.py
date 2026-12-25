@@ -25,6 +25,7 @@ from prompt_toolkit.enums import DEFAULT_BUFFER, EditingMode
 from prompt_toolkit.filters import (
     Condition,
     FilterOrBool,
+    has_completions,
     has_focus,
     is_searching,
     to_filter,
@@ -1148,7 +1149,9 @@ def build_app(
                 search_toolbar,
             ], style=_watched(status_bar.screen_style)),
             floats=[Float(xcursor=True, ycursor=True, transparent=True,
-                          content=MultiColumnCompletionsMenu())],
+                          content=MultiColumnCompletionsMenu(
+                              # prompt_toolkit divides by the width its arrows leave, 0 in 3 columns.
+                              extra_filter=has_completions & Condition(lambda: _screen_size().columns > 3)))],
         ),
         focused_element=input_buffer,
     )
@@ -1385,7 +1388,7 @@ def _agents_pane(agents, input_buffer: Buffer, handlers: dict[str, Handler], pan
         (msgs.AGENTS_KEY_MESSAGE, (((("m",),), lambda: to_input(agents.message_line())),)),
         (msgs.AGENTS_KEY_PAUSE, (((("p",),), agents.pause),)),
         (msgs.AGENTS_KEY_STOP, (((("x",),), agents.stop),)),
-        (msgs.AGENTS_KEY_NEW, (((("n",),), lambda: to_input("/jobs new ")),)),
+        (msgs.AGENTS_KEY_NEW, (((("n",),), lambda: to_input("/agents new ")),)),
         (msgs.AGENTS_KEY_INPUT, (((("escape",),), focus_input),)),
         (msgs.AGENTS_KEY_CLOSE, (((("q",),), close),)),
         (msgs.AGENTS_KEY_HELP, (((("?",),), agents.toggle_help),)),

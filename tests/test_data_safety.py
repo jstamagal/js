@@ -208,10 +208,10 @@ def test_new_leaves_the_old_chat_whole_and_continues_in_a_new_one(tmp_path, monk
 
 def test_a_new_chat_of_the_same_run_starts_with_the_runs_options(tmp_path, monkeypatch):
     # The command line as cli dispatched it: run options, and the chat and
-    # agent the new start names for itself. --last refuses -s once the
-    # command line is recorded.
+    # agent the new start names for itself. The listing refuses -a and -s
+    # once the command line is recorded.
     cli.main(["-m", "prov/model", "--extra", "A=1", "--preset", "fast", "-r", "high",
-              "-a", "default", "-s", "old-chat", "--last"])
+              "-a", "default", "-s", "old-chat", "--list-sessions", "--json"])
     assert command_line.run_option_words(command_line.INVOKED) == [
         "-m", "prov/model", "--extra", "A=1", "--preset", "fast", "-r", "high"]
     chat = _chat()

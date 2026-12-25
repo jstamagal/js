@@ -95,7 +95,7 @@ def _shown(row: dict) -> bool:
 
 def listed(cwd: str | None, cursor: str | None, query: str = "", tell_open: bool = False) -> acp.ListSessionsResponse:
     """A page of the user's chats, the newest first, of ``cwd`` when given.
-    ``query`` finds chats as `js sessions WORD...` does, the best match first.
+    ``query`` finds chats as `js session WORD...` does, the best match first.
     With ``tell_open`` a chat a js has open says so in its `_meta`."""
     try:
         before = float(cursor) if cursor else float("inf")
