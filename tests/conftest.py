@@ -2,6 +2,7 @@
 and keep the models.dev catalog local."""
 
 import asyncio
+import atexit
 import fcntl
 import gc
 import os
@@ -94,6 +95,9 @@ def isolated_user_profile(monkeypatch, tmp_path):
     # it started with.
     environ = dict(os.environ)
     monkeypatch.setattr("js.setting_layers.FROM_DOTENV", [])
+    # A test that fakes `os.execv` lives on: with the exit handlers run, no
+    # `weakref.finalize` of this worker would do anything any more.
+    monkeypatch.setattr(atexit, "_run_exitfuncs", lambda: None)
     # Clear XDG overrides rather than fixing them to this HOME: individual
     # tests deliberately replace HOME again and expect the default layout.
     # Tests of explicit XDG configuration can still set their own overrides.
@@ -238,28 +242,17 @@ def no_main_model(main_model, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def no_unsaved_surface():
-    """Each test starts as a new process does: no unsaved (-n) session's tool
-    surface or tool list held from an earlier test."""
-    from js import turn_surface
-
-    turn_surface.forget_unsaved()
-    yield
-    turn_surface.forget_unsaved()
-
-
-@pytest.fixture(autouse=True)
 def stock_context_as_it_was():
     """Each test ends with the main agent's stock context as it found it: a
     turn run with no context of its own (`runtime.run_turn_async`) leaves its
     config, tool surface and counts on it, which the next test's REPL, on the
-    same context, would take as its own. The read ledger is filled in place,
-    so each test gets one of its own."""
+    same context, would take as its own. The read ledger and the unsaved
+    surfaces are filled in place, so each test gets its own."""
     from js import toolkit
 
     context = toolkit.STOCK_CONTEXT
     saved = dict(vars(context))
-    context.reads = type(context.reads)()
+    context.reads, context.unsaved_surfaces = type(context.reads)(), {}
     yield
     vars(context).clear()
     vars(context).update(saved)

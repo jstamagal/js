@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import signal
 import subprocess
+import sys
 import threading
 import time
 
@@ -229,3 +230,33 @@ def test_a_kill_is_logged_with_its_command(tmp_path, monkeypatch):
     job.kill()
     assert str(job.pid) in log.read_text()
     assert "sleep 30" in log.read_text()
+
+
+@pytest.mark.parametrize("ended", ["killed", "with js"])
+def test_what_left_the_session_of_a_command_ends_too(ended, tmp_path):
+    """`setsid -f` leaves the session, and its parent is gone at once. The second has
+    no environment, and nobody may read its memory (ssh-agent, gpg-agent)."""
+    pids, closed = tmp_path / "pids", tmp_path / "closed.py"
+    closed.write_text("import ctypes, sys, os, time\nctypes.CDLL(None).prctl(4, 0, 0, 0, 0)\n"
+                      "print(os.getpid(), file=open(sys.argv[1], 'a'), flush=True)\ntime.sleep(47)\n")
+    command = (f"setsid -f sh -c 'echo $$ >>{pids}; exec sleep 47'; env -i setsid -f {sys.executable} {closed} {pids}; "
+               f"until [ $(wc -l <{pids}) = 2 ]; do sleep 0.01; done; ")
+    code = ("import sys; from js.capped_process import start_capped;"
+            "job = start_capped(['/bin/sh', '-c', sys.argv[1]], None, cwd=None, cap=99);"
+            "job.wait(1) is None and job.kill()")
+    subprocess.run([sys.executable, "-c", code, command + ("sleep 48" if ended == "killed" else "")],
+                   capture_output=True, timeout=20, check=True)
+    left = [int(pid) for pid in pids.read_text().split()]
+    assert len(left) == 2
+    deadline = time.monotonic() + 2
+    while (left := [pid for pid in left if _runs(pid)]) and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert not left
+
+
+def _runs(pid: int) -> bool:
+    try:
+        with open(f"/proc/{pid}/stat") as stat:
+            return stat.read().rpartition(")")[2].split()[0] != "Z"
+    except OSError:
+        return False

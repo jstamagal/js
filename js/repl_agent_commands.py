@@ -8,7 +8,6 @@ import contextlib
 import copy
 import fnmatch
 import json
-import os
 import shutil
 from dataclasses import replace
 from pathlib import Path
@@ -31,8 +30,6 @@ from . import (
     run_assembly,
     runtime,
     screen,
-    session_catalog,
-    session_store,
     settings_file,
     skill_picker,
     snippets,
@@ -87,7 +84,7 @@ def _next_surface(state: ReplState, cfg: Config) -> Built:
     surface = base.runnable(context, turn_cfg.model)[0].lazy_surface(
         context.cwd, mcp_host=state.mcp_host, disabled_skills=turn_cfg.skills_disabled,
         pool=lambda name: full.runnable_tool(name, context, turn_cfg.model))
-    journal = SurfaceJournal(turn_cfg.session_file, agent_id=turn_cfg.agent_id, registry=surface)
+    journal = SurfaceJournal(turn_cfg.session_file, context.unsaved_surfaces, agent_id=turn_cfg.agent_id, registry=surface)
     surface.restore_known(journal.saved)
     return surface, journal, full
 
@@ -167,8 +164,6 @@ async def go_on_as(state: ReplState, agent: str) -> str | None:
     file = Path(now.session_file)
     M.hand_over(file, state.messages, cfg.agent_id,
                 M.agent_marks(agent, M.config_stamp(live), settled.system, spec.source))
-    if file != Path(os.devnull) and session_catalog.read_only(file) is None:
-        session_store.write_latest(now.agent_dir, file)
     compaction.history_rewritten(main)
     if main.seat is not None:
         board.write_seat(main.seat, main, agent)

@@ -710,9 +710,16 @@ async def fetch_models_with_metadata(login: Login) -> tuple[list[str], dict[str,
                 raise openai_errors.map_error(exc, provider=provider.name) from exc
             model_ids = sorted(str(model.id) for model in page.data)
             metadata = metadata_from_openai_models_payload(page.to_dict(warnings=False))
-        elif omissions:
-            page = await provider.sdk_client.models.list(extra_headers=omissions)
-            model_ids = sorted(str(model.id) for model in page.data)
+        elif sdk == "anthropic":
+            from ai.providers.anthropic import errors as anthropic_errors
+            from anthropic import AnthropicError
+
+            try:
+                # The listing comes in pages: `provider.list_models` reads only the first.
+                listed = provider.sdk_client.models.list(extra_headers=omissions)
+                model_ids = sorted([str(model.id) async for model in listed])
+            except AnthropicError as exc:
+                raise anthropic_errors.map_error(exc, provider=provider.name) from exc
         else:
             model_ids = await provider.list_models()
     finally:

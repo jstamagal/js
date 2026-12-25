@@ -9,6 +9,7 @@ from pathlib import Path
 
 from js import paths
 from js.capped_process import _StreamCapture
+from js.console import _Kept
 from js.toolkit import ToolContext, outcome
 from js.toolkit.core import for_model
 from js.toolkit.shell import shell as _shell
@@ -122,14 +123,19 @@ def test_output_between_the_budget_and_the_cap_still_names_a_file_with_all_of_it
     # 20 kB fits the in-memory cap but not an 8 kB inline limit: the file is
     # written when the result is cut.
     context = ToolContext(cwd=tmp_path, max_tool_result_inline_bytes=8192)
-    result = shell("head -c 20000 /dev/zero | tr '\\0' z; printf END", timeout=30, context=context)
+    produced = _shell("head -c 20000 /dev/zero | tr '\\0' z; printf END", timeout=30, context=context)
+    result = for_model(produced)
     marker = _marker(result)
     assert Path(marker["path"]).read_bytes() == b"z" * 20000 + b"END"
+    # With no chat to keep it the file is swept while the window is open: its row unfolds all the same.
+    Path(marker["path"]).unlink()
+    assert "z" * 20000 + "END" in _Kept(None, "result", "c1", produced.whole).value()
     assert outcome.shell_exit(result)[1].rstrip().endswith("END")
 
 
 def test_a_background_job_reports_head_and_tail_of_new_output_and_spills_it_whole(tmp_path):
     context = ToolContext(cwd=tmp_path)
+    context.attach_chat(tmp_path / "chat" / "session.jsonl")
     gate = tmp_path / "gate"
     started = shell(
         "printf 'EARLY\\n'; while [ ! -e gate ]; do sleep 0.01; done; " + MB_COMMAND,
@@ -138,7 +144,9 @@ def test_a_background_job_reports_head_and_tail_of_new_output_and_spills_it_whol
     assert outcome.shell_exit(started) is None
     handle = _handle(started)
     gate.touch()
-    finished = shell(action="wait", handle=handle, timeout=60, context=context)
+    produced = _shell(action="wait", handle=handle, timeout=60, context=context)
+    assert produced.whole.again() == produced.whole and "MIDDLE_TOKENred" in produced.whole
+    finished = for_model(produced)
 
     assert "EARLY" not in finished  # delivered already
     assert "FIRST_LINE" in finished and "LAST_LINE" in finished
@@ -194,3 +202,6 @@ def test_excerpt_splits_on_character_boundaries(tmp_path):
     first, stop = excerpt.omitted
     assert excerpt.head == text.encode()[:first]
     assert excerpt.tail == text.encode()[stop:]
+    # The file it names has what came last too, while the command goes on.
+    capture.feed(b"last" * 40)
+    assert capture.excerpt(10000, 101).path.read_bytes() == text.encode() + b"last" * 40

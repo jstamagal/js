@@ -13,12 +13,17 @@ def themes_dir(monkeypatch, tmp_path):
     return themes
 
 
-def test_missing_theme_can_be_created_after_lookup(themes_dir):
-    with pytest.raises(ValueError):
-        fset.theme_entries("new-theme")
-    with pytest.raises(ValueError):
-        fset.theme_entries("new-theme")
-    (themes_dir / "new-theme").write_text("fset PALETTE_04 #123456\n", encoding="utf-8")
+def test_a_theme_whose_file_is_gone_still_draws_and_may_come_back(themes_dir, monkeypatch):
+    theme = themes_dir / "new-theme"
+    theme.write_text("fset PALETTE_04 #123456\n", encoding="utf-8")
+    assert fset.set_entry(fset.THEME, "new-theme") is None
+    theme.unlink()
+    monkeypatch.setattr(fset, "_looked", None)
+    try:
+        assert fset.runs("%C04x", [])
+    finally:
+        fset.reset()
+    theme.write_text("fset PALETTE_04 #123456\n", encoding="utf-8")
     assert fset.theme_entries("new-theme") == {"PALETTE_04": "#123456"}
 
 

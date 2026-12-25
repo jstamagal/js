@@ -234,12 +234,12 @@ class EffortPicker(ListView):
 
     def _off_ladder(self, effort: str | None) -> bool:
         """Whether the model's own efforts leave this one out."""
-        return self.allowed is not None and effort not in (None, "off") and effort not in self.allowed
+        return None not in (self.allowed, effort) and reasoning.ladder_stop(effort) not in self.allowed
 
     def body(self, room: int, height: int) -> Body:
         head: list[Line] = [[("label", self.role.upper()), ("quiet", "  →  "), ("value", self.model)]]
         if self.allowed is not None:
-            ladder = [stop for stop in EFFORTS[1:] if stop in self.allowed]
+            ladder = [stop for stop in EFFORTS[1:] if not self._off_ladder(stop)]
             head.append([("quiet", elide(msgs.LOGIN_EFFORT_TAKES.text(efforts=", ".join(ladder)), room))])
         head.append([])
         word_w = max(get_cwidth(self._word(effort)) for effort in EFFORTS) + 3
@@ -253,7 +253,7 @@ class EffortPicker(ListView):
         if self.custom:
             extra.append([("quiet", msgs.LOGIN_EFFORT_CUSTOM.text(effort=self.custom))])
         if self._off_ladder(effort):
-            nearest = reasoning.snap_effort(effort, self.allowed) or ""
+            nearest = reasoning.translate_effort(effort, self.allowed)
             extra.append([("money", elide(msgs.LOGIN_EFFORT_NEAREST.text(effort=effort, nearest=nearest), room))])
         return self.listed(EFFORTS, draw, head=head, foot=described(self._meaning(effort), room, extra),
                            foot_title=[("value", self._word(effort))])

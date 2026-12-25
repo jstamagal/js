@@ -143,13 +143,14 @@ def _fold_cost(monkeypatch, rounds: int) -> list[int]:
     return drawn
 
 
-def test_a_fold_draws_each_block_at_most_once_and_folding_again_draws_nothing(monkeypatch):
+def test_an_unfold_draws_each_block_once_and_a_fold_draws_nothing(monkeypatch):
     small, large = _fold_cost(monkeypatch, 20), _fold_cost(monkeypatch, 200)
 
-    # The first unfold draws each block's open form once: in step with the
+    # An unfold draws each block's open form once: in step with the
     # blocks, not with the blocks times the scrollback.
-    assert large[0] <= 11 * small[0]
-    assert small[1:] == large[1:] == [0, 0]
+    for unfold in (0, 2):
+        assert large[unfold] <= 11 * small[unfold]
+    assert small[1] == large[1] == 0
 
 
 def test_the_rows_and_text_stay_what_the_blocks_hold_through_changes_and_trims():

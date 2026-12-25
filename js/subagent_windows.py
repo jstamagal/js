@@ -55,7 +55,6 @@ from . import (
     console,
     fset,
     login_defaults,
-    memory,
     messages as msgs,
     model_roles,
     network_display,
@@ -338,7 +337,10 @@ class SubagentWindow(_Launched):
             try:
                 with subagents.worker_session(chat.cfg.session_file):
                     chat.catch_up()
-                    await subagents.go_on_as(chat, self._starter(), agent)
+                    try:
+                        await subagents.go_on_as(chat, self._starter(), agent)
+                    finally:
+                        chat.context.task_worker.rest()
                 self.agent = agent
                 msgs.say(msgs.CHAT_AGENT_SET, number=self.number, agent=agent, model=self.worker.model)
             except Exception as exc:  # noqa: BLE001 - shown in this window, like errors from its turns
@@ -356,7 +358,10 @@ class SubagentWindow(_Launched):
         try:
             with subagents.worker_session(chat.cfg.session_file):
                 chat.catch_up()
-                removed, line = rewind(chat.cfg, chat.messages, chat.context, back)
+                try:
+                    removed, line = rewind(chat.cfg, chat.messages, chat.context, back)
+                finally:
+                    chat.context.task_worker.rest()
         except (OSError, ValueError) as exc:
             return msgs.of_error(exc)
         say_rewound(back, removed, line)
@@ -380,11 +385,13 @@ class SubagentWindow(_Launched):
         with self.writing():
             try:
                 with subagents.worker_session(cfg.session_file):
-                    # The journal may have advanced since this window's last turn.
-                    chat.messages = memory.load_replay_messages(cfg.session_file)
-                    await compact_and_say(
-                        cfg, chat.system, chat.messages, model=model, focus=focus, forced=forced,
-                        context=chat.context, emit=compaction.printing())
+                    chat.catch_up()
+                    try:
+                        await compact_and_say(
+                            cfg, chat.system, chat.messages, model=model, focus=focus, forced=forced,
+                            context=chat.context, emit=compaction.printing())
+                    finally:
+                        chat.context.task_worker.rest()
             except Exception as exc:  # noqa: BLE001 - shown in this window, like errors from its turns
                 msgs.say(msgs.COMPACTION_FAILED, error=network_display.error_text(exc))
             finally:

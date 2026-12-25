@@ -91,3 +91,19 @@ def test_a_mark_replay_skips_hides_no_rows(tmp_path):
 
     assert [row.first() for row in session_text.parse(path).rows()] == ["one", "two", "three"]
     assert len(memory.load_replay_messages(path)) == 3
+
+
+def test_a_tool_result_written_again_keeps_the_call_it_answers(tmp_path):
+    """What clearing old tool results does (`js.microcompact`): roll back to
+    the first one, write it again shorter."""
+    path = tmp_path / "session.jsonl"
+    call = {"id": "a", "type": "function", "function": {"name": "shell", "arguments": '{"command": "ls"}'}}
+    memory.append_message(path, {"role": "assistant", "content": "beside it", "tool_calls": [call]})
+    memory.append_message(path, {"role": "tool", "tool_call_id": "a", "name": "shell", "content": "long"})
+    [before] = session_text.parse(path).rows()
+    memory.append_mark(path, "rollback_to:1")
+    memory.append_message(path, {"role": "tool", "tool_call_id": "a", "name": "shell", "content": "cleared"})
+    transcript = session_text.parse(path)
+    [row] = transcript.rows()
+    assert (row.label, row.call) == (before.label, before.call) and "ls" in row.call
+    assert transcript.prose() == [("assistant", "beside it")]

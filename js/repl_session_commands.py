@@ -37,7 +37,6 @@ from . import (
     setcmd,
     skills,
     snippets,
-    turn_surface,
     usage as usage_mod,
     usage_display,
 )
@@ -258,11 +257,10 @@ def _cmd_new(arg: str, state: ReplState, cfg: Config) -> str | None:
     task_jobs.forget(runtime.T.STOCK_CONTEXT.task_owner)
     compaction.history_rewritten(runtime.T.STOCK_CONTEXT)
     if cfg.session_file == Path(os.devnull):
-        turn_surface.forget_unsaved()
+        runtime.T.STOCK_CONTEXT.unsaved_surfaces.clear()
         msgs.say(msgs.WIPE_NOTHING)
         return None
     left, fresh = start_new_chat(state, cfg)
-    session_store.write_latest(cfg.agent_dir, fresh)
     msgs.say(msgs.WIPE_DONE, left=session_store.display_name(left), fresh=session_store.display_name(fresh))
     return None
 

@@ -207,9 +207,6 @@ class ModelCaller:
         self._escalated = False
         self._on_first_specs = on_first_specs
         self._after_failure = after_failure
-        # What a refused request can be changed into, tried in this order.
-        # Each takes the error and returns whether the next request differs.
-        self._recoveries = (self._shed_history, self._drop_signed_reasoning, self._drop_images)
 
     async def call(self, *, phase: str) -> ModelReply:
         """One model call. ``phase`` names the budget check before it:
@@ -315,8 +312,9 @@ class ModelCaller:
         await owning_loop.one_per_pass()
         if self._mcp_host is not None:
             await self._mcp_host.refresh()
-        self._tell_definitions()
+        # The list first: a tool it is published again with needs no telling.
         specs = self._alias(self._request_specs())
+        self._tell_definitions()
         if self._on_first_specs is not None:
             on_first_specs, self._on_first_specs = self._on_first_specs, None
             on_first_specs(specs)
@@ -326,8 +324,8 @@ class ModelCaller:
         return specs
 
     async def _recovered(self, error: ai.ProviderAPIError) -> bool:
-        """Whether one of the recoveries changed the request ``error`` refused."""
-        for recovery in self._recoveries:
+        """Whether one of the recoveries, tried in this order, changed the request ``error`` refused."""
+        for recovery in (self._shed_history, self._drop_signed_reasoning, self._drop_images):
             if await recovery(error):
                 return True
         return False
@@ -378,7 +376,7 @@ class ModelCaller:
         if not self._convo.vision or not provider_errors.is_image_rejection(error):
             return False
         model = self._request.model
-        mark_text_only(model)
+        mark_text_only(model, self._request.provider_id, self._request.base_url)
         self._context.vision_enabled = False
         self._convo.drop_vision()
         compaction.history_rewritten(self._context)

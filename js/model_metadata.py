@@ -340,10 +340,7 @@ def _probe_target(
         return None
     # OpenAI's default endpoint has no context metadata; explicit custom bases
     # can report their own allocation through the same transport.
-    if provider.transport == "openai" and (
-        not base_url
-        or (provider.id == "openai" and not providers.is_custom_base_url(provider, base_url))
-    ):
+    if provider.transport == "openai" and not providers.is_custom_base_url(providers.get_provider("openai"), base_url):
         return None
     resolved_base_url = providers.provider_base_url(provider, base_url)
     if not resolved_base_url:
@@ -718,10 +715,12 @@ def model_prices(model_id: str, provider_id: str | None = None) -> tuple[Any, ..
 
 
 def own_hardware(provider_id: str | None) -> bool:
-    """Whether ``provider_id`` is the user's own hardware, priced at $0."""
+    """Whether ``provider_id`` is the user's own hardware, priced at $0:
+    not CLIProxyAPI, a local server that passes calls on."""
     name = providers.normalize_provider_id(provider_id)
     provider = providers.get_provider(name)
-    return name in OWN_HARDWARE_PROVIDERS or (provider is not None and provider.local)
+    return name in OWN_HARDWARE_PROVIDERS or (
+        provider is not None and provider.local and provider.transport != "cliproxyapi")
 
 
 def _routes(model_id: str, provider_id: str | None) -> tuple[str, ...]:

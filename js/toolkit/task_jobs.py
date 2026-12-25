@@ -200,6 +200,8 @@ class Worker:
         # a later run of it goes on with when nothing of it is saved.
         self.chat: Any = None
         self.session_file: Path | None = None
+        # What `rest` kept to show of it: the tools it called, its latest text.
+        self._shown: tuple[list[str], str] = [], ""
         # The finished run whose chat this one goes on with, until it has that
         # chat; and the run that went on with this one's (`latest`).
         self.resumes: Worker | None = None
@@ -370,25 +372,37 @@ class Worker:
         """What it and every subagent beneath it used, those still running included."""
         return self.usage_breakdown()[1]
 
+    def rest(self) -> None:
+        """It has no turn now: its chat rests, and what the tree shows of it stays."""
+        self._shown = self.tool_names(), self.latest_text()
+        self.chat.rest()
+
     @property
-    def messages(self) -> list[dict]:
-        return list(self.chat.messages) if self.chat is not None else []
+    def _messages(self) -> list[dict] | None:
+        """Its chat's messages, None when `_shown` stands for them."""
+        return None if self.chat is None or self.chat.resting else list(self.chat.messages)
 
     def tool_calls(self) -> list[dict]:
-        return [call for message in self.messages if message.get("role") == "assistant"
+        return [call for message in self._messages or () if message.get("role") == "assistant"
                 for call in (message.get("tool_calls") or ())]
+
+    def tool_names(self) -> list[str]:
+        """The tools it has called, in order."""
+        return self._shown[0] if self._messages is None else [
+            call.get("function", {}).get("name") or call.get("name") or "?" for call in self.tool_calls()]
 
     def latest_text(self) -> str:
         """The text it last wrote, stripped; "" before it wrote any."""
-        return next((text.strip() for m in reversed(self.messages) if m.get("role") == "assistant"
-                     and isinstance(text := history_record.said(m), str) and text.strip()), "")
+        messages = self._messages
+        return self._shown[1] if messages is None else next(
+            (text.strip() for m in reversed(messages) if m.get("role") == "assistant"
+             and isinstance(text := history_record.said(m), str) and text.strip()), "")
 
     def detail(self) -> list[str]:
         """What a detailed look shows beneath its line: its task, the tools
         it has called, the text it last wrote, its inbox and its session."""
         lines = [f"task: {_one_line(self.prompt, 200)}"]
-        names = [call.get("function", {}).get("name") or call.get("name") or "?" for call in self.tool_calls()]
-        if names:
+        if names := self.tool_names():
             lines.append(f"tool calls: {len(names)} (latest: {', '.join(names[-5:])})")
         text = self.latest_text()
         if text:

@@ -86,6 +86,24 @@ if have flock; then # one install at a time in a checkout
     exec 8<"$TOOLS"
     flock -n 8 || { say "Another install of js is running. This one goes on when it is done."; flock 8; }
 fi
+# An install that stops half way says which js runs now.
+launcher="${JS_LAUNCHER:-$HOME/.local/bin/js}"
+current="${JS_RELEASE_ROOT:-$HOME/.local/share/js}/current"
+before="$(readlink "$current" || true)"
+stopped() {
+    [ $? != 0 ] && [ "$do_js" = 1 ] && [ -e "$launcher" ] && [ "$before" = "$(readlink "$current")" ] || return 0
+    if grep -qF -- "--project \"$JS_DIR\"" "$launcher"; then
+        # A launcher from before releases runs the checkout itself. The way back is the last commit here from before them.
+        old="$(git -C "$JS_DIR" reflog --format=%h | while read -r c; do
+            git -C "$JS_DIR" cat-file -e "$c:scripts/prune-releases.py" 2>/dev/null || { echo "$c"; break; }; done)"
+        warn "The install stopped, and js runs from $JS_DIR as it is now. To go on: $again.${old:+ To go back: git -C $JS_DIR reset --keep $old}"
+    else
+        warn "The install stopped, and js is still the one you had. To go on: $again"
+    fi
+}
+trap stopped EXIT
+trap 'exit 130' INT TERM # dash runs no EXIT trap on a signal
+
 if [ "$update" = 1 ]; then say "Updating. This can take a few minutes."
 elif [ ! -f "$TOOLS/env.sh" ]; then say "Installing into $JS_DIR. The first time takes a few minutes."; fi
 # A compiler is there for js's Rust programs, which one source needs once.
@@ -94,8 +112,8 @@ if [ "$update" = 0 ] && [ -x "$JS_DIR/scripts/rust-build.sh" ] && "$JS_DIR/scrip
 
 fetch() { # fetch URL FILE: curl, else wget (a box's curl can be broken)
     have curl || have wget || die "need curl or wget to download $1"
-    if have curl && curl -fsSL --retry 3 -o "$2" "$1" 2>/dev/null; then return 0; fi
-    have wget && wget -q -O "$2" "$1"
+    if have curl && curl -fsSL --connect-timeout 15 --retry 3 -o "$2" "$1" 2>/dev/null; then return 0; fi
+    have wget && wget -q -T 15 -t 3 -O "$2" "$1"
 }
 
 # ── 1. the package manager: git, cc, bash, tar, headers ─────────────────────
@@ -128,7 +146,7 @@ fi
 # Downloads need a working TLS: a minimal image can lack CA certificates, or
 # ship a curl missing its libraries (Slackware's container).
 tls_ok() {
-    curl -fsS -o /dev/null https://github.com 2>/dev/null || wget -q -O /dev/null https://github.com 2>/dev/null
+    curl -fsS --connect-timeout 15 -o /dev/null https://github.com 2>/dev/null || wget -q -T 15 -t 1 -O /dev/null https://github.com 2>/dev/null
 }
 # A box that has js's tools passed this once, and may have nothing to download.
 if [ "$update" = 0 ] && [ -f "$TOOLS/env.sh" ]; then tls_ok() { :; }; fi
@@ -219,7 +237,7 @@ if [ -n "$need" ]; then
         if have update-ca-certificates; then $pm_s update-ca-certificates --fresh >/dev/null 2>&1 || true; fi
     fi
 fi
-tls_ok || die "https does not work here (no CA certificates, or a broken curl and wget): fix that and rerun"
+tls_ok || die "https://github.com cannot be reached. Check the network, the CA certificates and curl, and run this again."
 
 # ── 2. eget, git, the checkout ──────────────────────────────────────────────
 have tar || die "Unpacking the downloads needs tar. Install it and run this again."
@@ -458,9 +476,8 @@ done
 # ── 4. js, then the hooks ───────────────────────────────────────────────────
 if [ "$do_js" = 1 ]; then
     cd "$JS_DIR"
-    current="${JS_RELEASE_ROOT:-$HOME/.local/share/js}/current"
-    before="$(readlink "$current" || true)"
     if [ "$ask" = 1 ]; then just release </dev/tty; else JS_INSTALL_YES=1 just release </dev/null; fi
+    trap - EXIT
     JS_PY="$(realpath "$current")/.venv/bin/python"
     export JS_DIR TOOLS BIN JS_HOME JS_PY
     while read -r name hook; do
@@ -490,7 +507,7 @@ missing="" wanted="git eget $(cat "$state/names")"
 for t in $wanted; do have "$t" || missing="$missing $t"; done
 if [ "$do_js" = 1 ]; then
     now="$(readlink "$current")" open=""
-    [ "$(PATH="$terminal_path" command -v js)" = "${JS_LAUNCHER:-$HOME/.local/bin/js}" ] || open=" Open a new terminal and type js."
+    [ "$(PATH="$terminal_path" command -v js)" = "$launcher" ] || open=" Open a new terminal and type js."
     if [ "$before" = "$now" ]; then say "js is up to date (${now##*/}).$open"
     else
         say "js ${now##*/} is installed.$open"

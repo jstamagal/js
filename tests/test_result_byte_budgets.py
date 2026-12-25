@@ -89,7 +89,8 @@ def test_batch_caps_multibyte_and_structured_text(tmp_path):
     capped = result_caps.cap_batch_results(results, 2000, context=ToolContext(cwd=tmp_path))
     assert sum(byte_size(r.dehydrated() if isinstance(r, ToolResult) else r) for r in capped) <= 2000
     assert capped[-1] == "ok"
-    # What the cap took is in the file each clipped result names.
+    # What the cap took is in the file each clipped result names, also when it is cut again.
+    capped = result_caps.cap_batch_results(capped, 1000, context=ToolContext(cwd=tmp_path))
     for whole, clipped in zip(("😀" * 1000, "é" * 1000), capped, strict=False):
         text = clipped.dehydrated() if isinstance(clipped, ToolResult) else clipped
         [path] = [p for p in tmp_path.rglob("result-*.txt") if str(p) in text]

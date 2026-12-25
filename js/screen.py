@@ -64,6 +64,7 @@ from . import (
     media_preview,
     messages as msgs,
     mouse,
+    paranoid,
     pastes,
     screen_scrollback,
     status_bar,
@@ -99,7 +100,7 @@ class _Drawn:
 class _Answer(_Drawn):
     """`display.LiveSurface` over an open reply (`screen_scrollback.Reply`)."""
 
-    def __init__(self, pane: Pane, thought: str) -> None:
+    def __init__(self, pane: Pane, thought: screen_scrollback.Whole | None) -> None:
         super().__init__(pane.loop, lambda: pane.scrollback.reply(thought))
         self.width, self.shown = pane.width, pane.scrollback.on_screen
 
@@ -129,7 +130,7 @@ class Pane:
         as a folded tool row is."""
         self.exchange().close(folded, whole)
 
-    def reply(self, markdown: bool, thought: str = "") -> display.Display:
+    def reply(self, markdown: bool, thought: screen_scrollback.Whole | None = None) -> display.Display:
         """What one streamed answer draws with: rendered Markdown, else its
         text as it comes. `Display.end` closes the reply, which the fold keys
         then unfold to ``thought``, the thinking before it."""
@@ -776,7 +777,8 @@ class InputEditor:
     async def run(argv: list[str]) -> int:
         """Run a program on the real terminal, the screen suspended until it
         exits; its exit status."""
-        return await run_in_terminal(lambda: subprocess.call(argv), in_executor=True)
+        env = paranoid.operator_environment()
+        return await run_in_terminal(lambda: subprocess.call(argv, env=env), in_executor=True)
 
 
 @dataclass(frozen=True)

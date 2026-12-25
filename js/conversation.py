@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from . import (
+    allocator,
     attach,
     compaction,
     compaction_settings,
@@ -89,11 +90,39 @@ class Conversation:
             Path(cfg.session_file).parent.mkdir(parents=True, exist_ok=True)
         self.messages = memory.load_replay_messages(cfg.session_file) if messages is None else messages
 
+    @property
+    def messages(self) -> list[dict]:
+        """The history its turns continue; while it rests, a copy read from the chat's file each time."""
+        return memory.load_replay_messages(self.cfg.session_file) if self._messages is None else self._messages
+
+    @messages.setter
+    def messages(self, messages: list[dict]) -> None:
+        self._messages = messages
+
+    @property
+    def resting(self) -> bool:
+        return self._messages is None
+
+    def rest(self) -> None:
+        """Hold nothing of the chat that its file has, until `catch_up` takes
+        it up again for the next turn. A chat whose file lacks some of it (a
+        full disk, or a chat that is not saved) stays held as it is."""
+        if str(self.cfg.session_file) == os.devnull:
+            return
+        try:
+            self.save(refresh_text=False)
+        except Exception:  # noqa: BLE001 - the turn's own save has said why
+            return
+        self._messages = None
+        self.context.rest()
+        session_text.refresh_soon(self.cfg.session_file, keep=False)
+        allocator.trim()
+
     def catch_up(self) -> None:
         """Take up what others wrote to the chat since this Conversation last
         read or saved it. For one kept while the chat was not held: with the
         chat held again, before its next turn."""
-        if memory.behind(self.cfg.session_file, self.messages):
+        if self.resting or memory.behind(self.cfg.session_file, self._messages):
             self.messages = memory.load_replay_messages(self.cfg.session_file)
 
     @property
@@ -304,10 +333,9 @@ async def compact_and_say(cfg: Config, system: str, messages: list[dict], *, emi
     """A `/compact` of any window's chat: compact ``messages`` in place and
     say what came of it, once: ``emit`` has said why a skip was one.
     ``options`` go to `compaction.compact_now`."""
-    emit, skipped = compaction.track_compact_skips(emit)
     with stream_transport.net_role(msgs.COMPACTING_ROLE.words()):
         result = await compaction.compact_now(cfg, system, messages, emit=emit, **options)
-    if result not in skipped:
+    if compaction.compacted(result):
         _say_compacted(result)
 
 

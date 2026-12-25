@@ -3,7 +3,9 @@ from __future__ import annotations
 import io
 import json
 import sys
+import threading
 import tomllib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -208,6 +210,29 @@ def test_fetch_models_passes_through_live_list_without_allowlist(monkeypatch):
         provider_api_key="k",
     )
     assert sorted(logins.test_login_with_metadata(login)[0]) == sorted(live)  # nothing filtered out
+
+
+def test_an_anthropic_listing_is_read_to_its_last_page():
+    class _Pages(BaseHTTPRequestHandler):
+        def log_message(self, *args) -> None:
+            pass
+
+        def do_GET(self) -> None:
+            ids, more = (["m3"], False) if "after_id=m2" in self.path else (["m1", "m2"], True)
+            body = json.dumps({"data": [{"id": name} for name in ids], "has_more": more, "last_id": ids[-1]}).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Pages)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        login = logins.Login(provider_id="anthropic-custom", provider_api_key="k",
+                             provider_base_url=f"http://127.0.0.1:{server.server_port}")
+        assert logins.test_login_with_metadata(login)[0] == ["m1", "m2", "m3"]
+    finally:
+        server.shutdown()
 
 
 def test_run_login_caches_server_model_metadata(monkeypatch):

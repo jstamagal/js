@@ -60,12 +60,12 @@ def _vision_by_name(model: str) -> bool:
 
 
 # Models whose endpoint refused a request for carrying an image, this process.
-_TEXT_ONLY_MODELS: set[str] = set()
+_TEXT_ONLY_MODELS: set[tuple[str, str | None, str | None]] = set()
 
 
-def mark_text_only(model: str) -> None:
-    """``model``'s endpoint refused images: send it none for the rest of the run."""
-    _TEXT_ONLY_MODELS.add(model)
+def mark_text_only(model: str, provider_id: str | None, base_url: str | None) -> None:
+    """``model`` refused images at this endpoint: send it none for the rest of the run."""
+    _TEXT_ONLY_MODELS.add((model, provider_id, base_url))
 
 
 def vision_enabled_for_model(
@@ -92,7 +92,7 @@ def vision_enabled_for_model(
         explicit = _settings.get_dotted(settings, ("VISION",))
     if isinstance(explicit, bool):
         return explicit
-    if model in _TEXT_ONLY_MODELS:
+    if (model, provider_id, base_url) in _TEXT_ONLY_MODELS:
         return False
 
     try:
@@ -393,8 +393,8 @@ def locate_session_file(sessions_dir: Path, session: str, *, create: bool = Fals
         return concrete_path
 
     found = (
-        _existing_tail_match(sessions_dir, relative_path, resolved_sessions_dir)
-        or _existing_tail_match(root, relative_path, resolved_root, first=0)
+        _existing_tail_match(root, relative_path, resolved_root, first=0)
+        or _existing_tail_match(sessions_dir, relative_path, resolved_sessions_dir)
         or _session_store.find(session, relative_path, sessions_dir, Path.cwd() if start is None else start)
     )
     if found is not None:
@@ -581,6 +581,7 @@ def configured_asks(asks: Iterable[_routing.Ask], settings: dict, *,
     with them. With no MODEL, or an empty JS_MODEL, the stock one is asked for
     last. A -u URL names the endpoint's own id, and the JS_API_KEY it took
     (`endpoint_uri.typed`) is for no other server."""
+    asks = list(asks)
     if explicit_endpoint:
         taken = {ask.api_key for ask in asks if ask.source == _routing.FLAG}
         asks = [replace(ask, whole=True) if ask.source == _routing.FLAG
@@ -653,10 +654,9 @@ def from_env(
     mcp = None if options.skips_mcp else mcp_config.resolve(js_root_settings)
 
     # Sessions are filed by the project js started in; what belongs to the
-    # agent across directories (its latest session) is in its cache directory,
-    # made when something is written there. The REPL's prompt history is one
-    # file for every agent.
-    own_chat = sessions_dir is None
+    # agent across directories (its --lock) is in its cache directory, made
+    # when something is written there. The REPL's prompt history is one file
+    # for every agent.
     sessions_dir = _session_store.project_folder(project_dir) if sessions_dir is None else Path(sessions_dir)
     state_dir = _paths.agent_cache_dir(agent_id)
     history_setting = _settings.knob(js_root_settings, "HISTORY_FILE")
@@ -667,16 +667,12 @@ def from_env(
         session_name = env.get("JS_SESSION")
     if session_name is not None:
         session_file = resolve_session_file(sessions_dir, session_name, create=save_session, start=project_dir)
-        # A swarm agent's chat is filed with its swarm, and --last does not open it.
-        if save_session and own_chat:
-            _session_store.write_latest(state_dir, session_file)
     elif save_session:
         if chat_kind is None:
             from .session_catalog import session_leases
 
             chat_kind = chat_kind_for((getattr(session_leases, "start", None) or {}).get("mode"))
         session_file = _session_store.claim(sessions_dir, chat_kind)
-        _session_store.write_latest(state_dir, session_file)
     else:
         session_file = Path(os.devnull)
 

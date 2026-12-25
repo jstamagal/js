@@ -183,11 +183,13 @@ def load(cwd: Path | None = None, environ: dict[str, str] | None = None, *, sett
     return applied
 
 
-def load_jailed(directory: Path) -> None:
+def load_jailed(directory: Path, exported: frozenset[str]) -> None:
     """The `.env` of the DIR of a `js -C DIR` run, once that jail is entered.
     The jail lets tools write it, so it fills only the environment of the
-    processes those tools start (`paranoid.give_jailed`)."""
+    processes those tools start (`paranoid.give_jailed`), but for the names
+    ``exported``, those js was started with."""
     path = directory / FILENAME
     if path.is_file() and jail.follows(path):
         with contextlib.suppress(OSError):
-            paranoid.give_jailed(parse(jail.named(path).read_text(encoding="utf-8", errors="replace")))
+            values = parse(jail.named(path).read_text(encoding="utf-8", errors="replace"))
+            paranoid.give_jailed({name: value for name, value in values.items() if name not in exported})

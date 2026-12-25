@@ -369,7 +369,7 @@ INVOKED: list[str] = []
 RUN_OPTION_DESTS = frozenset({
     "model", "url", "reasoning", "max_out", "template_kwargs", *sampling_mod.SAMPLING_FIELDS,
     "system_prompt_file", "system_prompt", "you_are", "append_system_prompt", "no_env", "chat", "tools",
-    "no_tools", "pi", "pi_strict", "no_agents_md", "no_skills", "no_mcp", "debug", "debug_file", "quiet",
+    "no_tools", "pi", "pi_strict", "no_agents_md", "no_skills", "no_mcp", "debug", "debug_file", "quiet", "lock",
     "extras", "presets", "no_local_config", "no_global_config", "im_a_pussy", "no_shell_history",
 })
 

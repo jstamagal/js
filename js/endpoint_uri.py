@@ -75,12 +75,9 @@ def _settings_of(model: str, url: EndpointURL, provider_id: str) -> dict[str, st
 
 
 def shown(text: str) -> str:
-    """``text`` for an error message: the part after the last colon before the
-    last ``@`` reads ``***``, so a key never reaches the terminal."""
-    head, _, rest = text.partition("://")
-    userinfo, _, host = rest.rpartition("@")
-    model, colon, _ = userinfo.rpartition(":")
-    return f"{head}://{model}:***@{host}" if colon else text
+    """``text`` for an error message: what stands between a colon and an ``@``,
+    and each value in the query, reads ``***``, so a key never reaches the terminal."""
+    return re.sub(r"(:)(?!//)[^:]*(?=@)|([?&][^=&]*=)[^&]*", r"\1\2***", text)
 
 
 def is_key(word: str) -> bool:

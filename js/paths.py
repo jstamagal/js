@@ -335,6 +335,21 @@ def _dirs_with(names: tuple[str, ...], current: Path) -> list[Path]:
             and directory not in homes and (directory / ".js").resolve(strict=False) not in homes]
 
 
+# DIR of a `js -C DIR` run (`jail.distrust`).
+jail_dir: Path | None = None
+
+
+def in_jail_dir(path: Path | str) -> bool:
+    """Whether ``path`` is in DIR, by its name or by what it resolves to: a
+    jailed command, of this run or an earlier one, can have written it. The
+    js home is not, also where DIR is a directory above it."""
+    if jail_dir is None:
+        return False
+    named, real, tree = os.path.abspath(path), os.path.realpath(path), f"{jail_dir}/"
+    return ((f"{named}/".startswith(tree) or f"{real}/".startswith(tree))
+            and not any(Path(real).is_relative_to(layer) for layer in _home_layers()))
+
+
 _MARKERS = (ISOLATE_MARKER, f".js/{ISOLATE_MARKER}")
 
 
@@ -860,7 +875,7 @@ def cache_root() -> Path:
 
 
 def agent_cache_dir(agent_id: str) -> Path:
-    """Agent ``agent_id``'s `latest.json` (for --last) and `run.lock`."""
+    """The directory of agent ``agent_id``'s `run.lock`."""
     return cache_root() / "agents" / agent_slug(agent_id)
 
 
