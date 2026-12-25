@@ -411,14 +411,14 @@
       "JEV_MODEL": null
     },
     "terminal": {
-      "_comment": "terminal_session: the program the model drives.",
-      "_TERMINAL_COLUMNS": "Columns of a terminal_session started without cols.",
+      "_comment": "ptyd: the programs the model drives in terminals.",
+      "_TERMINAL_COLUMNS": "Columns of a ptyd session started without cols.",
       "TERMINAL_COLUMNS": 64,
-      "_TERMINAL_ROWS": "Rows of a terminal_session started without rows.",
+      "_TERMINAL_ROWS": "Rows of a ptyd session started without rows.",
       "TERMINAL_ROWS": 36,
-      "_TERMINAL_SHELL_PROGRAM": "Shell the terminal tool starts. Empty = $SHELL, else /bin/sh.",
+      "_TERMINAL_SHELL_PROGRAM": "Shell that runs a ptyd session's command. Empty = $SHELL, else /bin/sh.",
       "TERMINAL_SHELL_PROGRAM": "",
-      "_TERMINAL_ENVIRONMENT_INHERIT": "on: the terminal tool's shell inherits js's environment when not jailed. off: it gets only the names in SHELL_ENV_KEEP. Under js -C, PARANOID_MODE decides.",
+      "_TERMINAL_ENVIRONMENT_INHERIT": "on: a ptyd session inherits js's environment when not jailed. off: it gets only the names in SHELL_ENV_KEEP. Under js -C, PARANOID_MODE decides.",
       "TERMINAL_ENVIRONMENT_INHERIT": true
     },
     "names": {

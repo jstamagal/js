@@ -44,15 +44,15 @@ def test_patch_schema_has_complete_scalar_and_nonempty_batch_forms():
 
 
 def test_closed_sets_offer_every_value_the_handlers_take():
-    specs = _specs("browse", "terminal_session")
+    specs = _specs("browse", "ptyd")
     properties = {name: spec["parameters"]["properties"] for name, spec in specs.items()}
 
     assert {
         "markdown", "text", "html", "links", "original", "assets", "cookies",
     } <= set(properties["browse"]["dump"]["enum"])
     assert {
-        "start", "send", "look", "resize", "stop", "list",
-    } <= set(properties["terminal_session"]["action"]["enum"])
+        "start", "do", "view", "screenshot", "stop", "list",
+    } <= set(properties["ptyd"]["action"]["enum"])
 
 
 def test_mcp_control_catalog_ids_load_callable_tools():

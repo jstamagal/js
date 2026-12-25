@@ -267,7 +267,7 @@ the network shared, `--die-with-parent`, and a Landlock domain
 sockets (`jail.DAEMON_SOCKETS`: docker, containerd, podman, libvirt, incus,
 lxd), to unix sockets inside a `JAIL_BIND` or `/jail add` path, or to abstract
 unix sockets (X11), made outside the jail. `kernel` and
-`terminal_session` run in the same jail. The file tools
+`ptyd` run in the same jail. The file tools
 refuse paths outside DIR and the bound paths with one `ERROR` line, `fs_search`'s
 ripgrep runs in the jail, and `fetch` saves without aria2c. A skill, command, agent,
 `AGENTS.md`, `.env`, attachment or saved tool that is a link from DIR to a place
@@ -411,64 +411,60 @@ PATH.
 
 ## Interactive And Visual Tools
 
-### `terminal_session`
+### `ptyd`
 
-Starts and drives commands inside persistent real PTYs. Use it for TUIs,
-editors, REPLs, pagers, installers, prompts, and terminal-dependent programs.
-Each session is a `js-term` process (`rust/term`, ptyd's engine): the program
-leads its own session on the PTY (^C, ^Z, job control, `/dev/tty`), Ghostty's
-VT core emulates the screen and answers terminal queries, and the engine
-drains output between calls and records an asciicast under the chat's
-`probes/terminal/`.
+Runs a program in a real PTY that keeps running between calls: TUIs, editors,
+REPLs, pagers, installers, prompts. Each session is a `js-term` process
+(`rust/term`, the engine of [ptyd](https://github.com/jstamagal/ptyd), whose
+names for actions and arguments the tool has): the program leads its own
+session on the PTY (^C, ^Z, job control, `/dev/tty`), Ghostty's VT core
+emulates the screen and answers terminal queries, and the engine drains output
+between calls and records an asciicast.
 
 Parameters:
 
-- `action`: required; `start`, `send`, `look`, `resize`, `stop`, or `list`.
+- `action`: required.
+  - `start`: run `command`, wait, show the whole screen. A session of the same
+    name is stopped first.
+  - `do`: send `actions`, wait, show the rows that changed. Without `actions`
+    it only waits.
+  - `view`: show the screen now.
+  - `screenshot`: draw the screen as a PNG with a real font: colours, bold,
+    underline, wide characters and the cursor (a yellow box).
+  - `stop`: end the program and everything it started, daemons too.
+  - `list`: the running sessions.
 - `session`: name, default `main`.
-- `command`: shell command required by `start`.
-- `text`: literal text for `send`, including commas; sent before `keys`.
-- `keys`: comma-separated key chords for `send` (`enter`, `ctrl-c`,
-  `alt-x`, `shift-tab`, `f5`, a single character, `comma`), encoded for the
-  program's keyboard mode.
-- `actions`: steps after `text` and `keys`, one field each: `text`, `key`,
-  `keys`, `paste`, `click`, `scroll`, `signal`, `pause_ms`.
-- `wait_for`: a regex the screen must match before the call returns.
-- `until`: `gone` (until `wait_for` stops matching), `exit`, `quiet:MS`,
-  `fg:NAME`; without it and `wait_for`, the call waits for the program to
-  settle (blocked reading input, output quiet).
-- `wait_ms`: the most the wait takes, default 10000, at most 120000. `look`
-  answers at once unless given a wait. ^C, Esc and a
-  message for the turn leave the wait at once and the program goes on; the next
-  call on the session waits for the wait that was left to end.
-- `view`: `diff` (the default for `send`), `full`, or `scrollback` (with
-  `look`; `search` filters it by regex).
-- `cwd`: working directory for `start`.
-- `cols`, `rows`: terminal dimensions for `start` and `resize`; unset, the
+- `command`, `cwd`, `cols`, `rows`: for `start`. Unset, the size is the
   `TERMINAL_COLUMNS` and `TERMINAL_ROWS` settings.
+- `actions`: steps with one field each: `text` (typed as it is, a newline is
+  Enter), `key`, `keys` (chords: `enter`, `ctrl-c`, `alt-x`, `shift-tab`, `f5`,
+  a single character), `paste`, `click`, `scroll`, `resize`, `signal`,
+  `pause_ms`.
+- `until`: what `start` and `do` wait for, one of `text` or `regex` on the
+  screen (with `gone`: until it is gone), `exit`, `foreground` (a program's
+  name) or `quiet_ms`. Without it they wait for the program to settle (blocked
+  reading input, output quiet).
+- `timeout_ms`: the most a wait takes, default 10000, at most 120000. ^C, Esc
+  and a message for the turn leave the wait at once and the program goes on;
+  the next call on the session waits for the wait that was left to end.
+- `view`: for `do`, `diff` (the default), `full` or `none`; for `view`, `full`
+  (the default), `diff` or `scrollback`, which `search` filters by regex.
+- `path`: a `.png` that `screenshot` writes too.
 
 The result is text: a status line (foreground program, size, cursor, modes,
 title, why the wait ended), the numbered rows, `highlights` (the selected
-item or focused field) and `styles` (coloured or bold text by style).
-Sessions are isolated per `ToolContext`; stopping a session, closing its
-context or js exiting stops the program and its engine.
+item or focused field) and `styles` (coloured or bold text by style). A
+screenshot follows the standard js image contract: `IMAGE_RESULT` when vision
+is enabled, otherwise a visual-file metadata stub.
 
-### `terminal_snapshot`
+Recordings and screenshots are in the chat's `probes/terminal/`
+(`~/.js/var/lib/probes/terminal/` for a run that saves no chat, the jail's
+private directory for one under `-C`).
 
-Renders an existing `terminal_session` screen to a PNG, drawn by the engine
-from Ghostty's cells with a real font: colours, bold, underline, wide
-characters and the cursor (a yellow box). It is separate from terminal control
-so callers only pay for an image when layout, colour, borders, wrapping,
-clipping, or blank-screen diagnosis matters.
-
-Parameters:
-
-- `session`: existing session name, default `main`.
-- `output_path`: optional `.png` destination.
-- `wait_ms`: how long it may wait for the program to settle first, default `100`.
-
-Default output lands in the chat's `probes/terminal/` (`~/.js/var/lib/probes/terminal/` for a run that saves no chat), never in the working
-directory. The result follows the standard js image contract: `IMAGE_RESULT`
-when vision is enabled, otherwise a visual-file metadata stub.
+Each agent has its own sessions, so two may use the same name. A subagent's
+end with its turn. The main agent's outlive a `/compact`; `/jobs` lists them,
+`/cancel NAME` stops one, and they end when js does, however it does. A resumed
+chat has none, and a call on an old one says so.
 
 ### `browser_probe`
 

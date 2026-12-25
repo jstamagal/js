@@ -5,8 +5,7 @@ tools:
   - read:eager
   - kernel:eager
   - toolbox:eager
-  - terminal_session:eager
-  - terminal_snapshot:eager
+  - ptyd:eager
   - browser_probe:eager
   - jev:lazy
   - task:eager

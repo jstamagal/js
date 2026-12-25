@@ -171,13 +171,14 @@ test suite builds it (`tests/conftest.py`). A crate's README is its contract
 with js: arguments in, JSON or a JSON line out on stdout, `NAME: why` on stderr
 and exit 2 on failure.
 
-`rust/term` is `js-term`, the terminal engine behind `terminal_session` and
-`terminal_snapshot` (`js/toolkit/terminal.py`). It is ptyd
+`rust/term` is `js-term`, the terminal engine behind the `ptyd` tool
+(`js/toolkit/terminal.py`). It is ptyd
 (github.com/jstamagal/ptyd, the engine's source of truth; `rust/Cargo.lock`
 pins the commit) built without its MCP server: a program on a PTY, Ghostty's
 VT core (libghostty-vt, built with the Zig 0.15.2 `scripts/ghostty-zig.sh`
 provides), kernel-judged settle waits and a PNG renderer. js starts one per
-session and speaks JSON lines to it (`rust/term/README.md`); under `-C` the
+session, which ends all its program started when js closes its stdin or dies,
+and speaks JSON lines to it (`rust/term/README.md`); under `-C` the
 argv it hands the engine is already the jail's.
 
 `rust/sessions` is the `js-sessions` binary: the session picker and catalog. Python still owns the session files and their parse;

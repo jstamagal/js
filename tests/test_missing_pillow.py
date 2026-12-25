@@ -1,4 +1,4 @@
-"""Without Pillow, browser_probe raises one error, not a traceback, and\nterminal_snapshot, drawn by the terminal engine, works."""
+"""Without Pillow, browser_probe raises one error, not a traceback, and\nthe terminal's screenshot, drawn by the terminal engine, works."""
 
 import builtins
 import shlex
@@ -21,13 +21,13 @@ def without_pillow(monkeypatch):
     monkeypatch.setattr(builtins, "__import__", without_optional)
 
 
-def test_terminal_snapshot_needs_no_pillow(monkeypatch, tmp_path):
+def test_a_screenshot_needs_no_pillow(monkeypatch, tmp_path):
     context = ToolContext(cwd=tmp_path)
     command = f"{shlex.quote(sys.executable)} -c {shlex.quote('import time; time.sleep(60)')}"
     try:
-        terminal.terminal_session("start", command=command, wait_ms=0, context=context)
+        terminal.ptyd("start", command=command, timeout_ms=0, context=context)
         without_pillow(monkeypatch)
-        result = terminal.terminal_snapshot(output_path=str(tmp_path / "screen.png"), wait_ms=0, context=context)
+        result = terminal.ptyd("screenshot", path=str(tmp_path / "screen.png"), context=context)
     finally:
         monkeypatch.undo()
         terminal.close_terminal_sessions(context)

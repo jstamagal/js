@@ -102,13 +102,12 @@ def told_definitions(messages: Iterable[dict]) -> dict[str, dict]:
 # Intent vocabulary supplements metadata without changing tool schemas or policy.
 _NATIVE_INTENTS = {
     "fetch": "download url http web",
-    "terminal_snapshot": "screenshot image screen capture",
+    "ptyd": "terminal shell interactive process program tui screenshot image screen capture kill stop terminate",
     "kernel": "jupyter notebook python ipython",
     "patch": "edit file modify replace patch",
     "write": "write file create save overwrite",
     "fs_search": "find files filename glob search directory",
     "task": "spawn agent delegate worker subagent",
-    "terminal_session": "terminal shell interactive process kill stop terminate",
 }
 
 # Words that carry no search intent on their own. Without this a query like

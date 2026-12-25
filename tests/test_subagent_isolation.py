@@ -163,7 +163,7 @@ def test_a_task_that_names_no_agent_is_refused_with_the_agents_it_may_name(monke
 
 @pytest.mark.parametrize("outcome", ["success", "error", "cancel"])
 def test_child_terminal_sessions_close_when_turn_exits(monkeypatch, tmp_path, outcome):
-    from js.toolkit.terminal import close_terminal_sessions, terminal_session
+    from js.toolkit.terminal import close_terminal_sessions, ptyd
 
     prompts = prompt_dir(tmp_path, "worker")
     cfg = make_cfg(tmp_path, "parent", prompts.parent.parent / "parent")
@@ -174,7 +174,7 @@ def test_child_terminal_sessions_close_when_turn_exits(monkeypatch, tmp_path, ou
 
     async def turn(cfg, system, messages, telemetry, *, tool_context, **kwargs):
         children.append(tool_context)
-        terminal_session(action="start", session="owned", command="sleep 300", wait_ms=0, context=tool_context)
+        ptyd(action="start", session="owned", command="sleep 300", timeout_ms=0, context=tool_context)
         process = tool_context.terminal_sessions["owned"]
         processes.append(process)
         assert process.process.poll() is None

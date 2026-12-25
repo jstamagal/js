@@ -19,7 +19,7 @@ Deeper references sit beside this file:
 |---|---|
 | [surface.md](surface.md) | agent.yaml `tools:`, tools.yaml, eager/lazy/ban, `tool_discovery`, aliases, `--tools`/`--pi`, Claude Code → js names |
 | [files.md](files.md) | read/write/patch/remove/fs_search, the read gate and hashes, held content, result caps and spill files |
-| [shell-and-net.md](shell-and-net.md) | shell process model, terminal_session, pi_bash, fetch, browse, browser_probe, web search, jev, managed binaries, `on tool_call` hooks |
+| [shell-and-net.md](shell-and-net.md) | shell process model, ptyd, pi_bash, fetch, browse, browser_probe, web search, jev, managed binaries, `on tool_call` hooks |
 | [kernel-toolbox.md](kernel-toolbox.md) | the stateful IPython kernel, `tools.*` bridge, toolbox save/load/history/restore and where files live |
 | [skills.md](skills.md) | skill roots across layers, frontmatter keys, how a skill loads, `/skill` |
 | [mcp.md](mcp.md) | `MCP_SERVERS`, `load` (eager, lazy, off), transports, `server__tool` naming, controls, redaction |
@@ -42,7 +42,7 @@ for t in registry_for_roots(paths.agent_roots()).tools: print(t.source, t.name)"
 | shell | `shell` `fetch` | `toolkit/shell.py`, `toolkit/fetch.py` | Commands with wait-then-handle; HTTP and `file://` with HTML-to-text and streamed `save` |
 | search | `serper_search` `grok_search` `docs_search` `browse` | `toolkit/web_search.py` | Keyed web search, Context7 library docs, JS-rendered page reads (obscura) |
 | browser | `browser_probe` | `toolkit/browser.py` | Chromium screenshots, metrics and clicks (Playwright) |
-| terminal | `terminal_session` `terminal_snapshot` | `toolkit/terminal.py` | Drive interactive programs in a PTY; PNG of the screen |
+| terminal | `ptyd` | `toolkit/terminal.py` | Drive programs in a PTY that keep running; text or PNG of the screen |
 | kernel | `kernel` | `toolkit/python_kernel*.py` | Stateful IPython; cells can call other tools as `tools.<name>()` |
 | toolbox | `toolbox` | `toolkit/toolbox.py` | Save kernel functions as revisioned files that later sessions load |
 | jev | `jev` | `toolkit/jev.py` | TypeSafe's judgment model: calibrated yes/no, choice and score answers |

@@ -33,14 +33,14 @@ def _spec_names(specs: list[dict]) -> list[str]:
 
 
 def test_catalog_search_is_stable_and_respects_selected_policy(tmp_path, monkeypatch):
-    allowed = build_default_registry().select(["browser_probe:lazy", "terminal_session:lazy", "read:lazy"])
+    allowed = build_default_registry().select(["browser_probe:lazy", "ptyd:lazy", "read:lazy"])
     surface = allowed.lazy_surface(tmp_path)
 
     assert "tool_discovery" in _names(surface)
     results = json.loads(surface.discover(kind="native"))["results"]
     ids = [item["id"] for item in results]
     assert json.loads(allowed.lazy_surface(tmp_path).discover(kind="native"))["results"] == results
-    assert {"native:browser_probe", "native:terminal_session"} <= set(ids)
+    assert {"native:browser_probe", "native:ptyd"} <= set(ids)
     assert {item["name"] for item in results} | (set(_names(surface)) - {"tool_discovery"}) == set(allowed.by_name)
     assert all(item["loadable"] for item in results)
     assert json.loads(surface.discover(source="browser"))["results"][0]["name"] == "browser_probe"
@@ -232,26 +232,26 @@ def test_discovery_loaded_state_is_kind_aware_for_native_skill_and_mcp(tmp_path,
     _without_builtin_skills(monkeypatch, tmp_path)
     skills = tmp_path / ".js" / "lib" / "skills"
     skills.mkdir(parents=True)
-    _skill_file(skills, "terminal_session").write_text(
+    _skill_file(skills, "ptyd").write_text(
         "---\ndescription: Skill sharing a native name\n---\nInstructions.\n",
         encoding="utf-8",
     )
     host = MCPHost(MCPConfiguration((MCPServer("files", "files", "stdio", command="unused"),)))
     surface = build_default_registry().select(
-        ["skill:lazy", "terminal_session:lazy"]
+        ["skill:lazy", "ptyd:lazy"]
     ).lazy_surface(tmp_path, mcp_host=host)
 
-    surface.discover(load="native:terminal_session")
+    surface.discover(load="native:ptyd")
     by_id = {
         item["id"]: item
-        for item in json.loads(surface.discover(query="terminal_session"))["results"]
+        for item in json.loads(surface.discover(query="ptyd"))["results"]
     }
-    assert by_id["native:terminal_session"]["loaded"] is True
-    assert by_id["skill:terminal_session"]["loaded"] is False
+    assert by_id["native:ptyd"]["loaded"] is True
+    assert by_id["skill:ptyd"]["loaded"] is False
 
-    surface.discover(load="skill:terminal_session")
+    surface.discover(load="skill:ptyd")
     skill = json.loads(surface.discover(kind="skill"))["results"][0]
-    assert skill["id"] == "skill:terminal_session"
+    assert skill["id"] == "skill:ptyd"
     assert skill["loaded"] is True
 
     surface.discover(load="mcp:mcp_resource_list")

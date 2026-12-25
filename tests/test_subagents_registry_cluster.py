@@ -282,9 +282,9 @@ def test_metachar_selector_is_treated_as_glob(capsys):
 
 
 def test_good_exact_and_glob_selectors_still_resolve(capsys):
-    names = [tool.name for tool in build_default_registry().select(["read:lazy", "terminal_*:lazy"]).tools]
+    names = [tool.name for tool in build_default_registry().select(["read:lazy", "pt*:lazy"]).tools]
     assert "read" in names
-    assert "terminal_session" in names and "terminal_snapshot" in names
+    assert "ptyd" in names
     assert capsys.readouterr().err == ""
 
 

@@ -1,4 +1,4 @@
-"""What a program on a terminal_session sees: the bytes keys and text send,
+"""What a program in a terminal sees: the bytes keys and text send,
 answers to its terminal queries, and its output through control sequences."""
 
 import re
@@ -8,7 +8,7 @@ import sys
 import pytest
 
 from js.toolkit.core import ToolContext
-from js.toolkit.terminal import close_terminal_sessions, terminal_session
+from js.toolkit.terminal import close_terminal_sessions, ptyd
 
 
 def _python(script):
@@ -19,7 +19,7 @@ def _run_output(tmp_path, output):
     context = ToolContext(cwd=tmp_path)
     script = f"import sys, time; sys.stdout.write({output!r}); sys.stdout.flush(); time.sleep(5)"
     try:
-        return terminal_session("start", command=_python(script), until="quiet:200", context=context)
+        return ptyd("start", command=_python(script), until={"quiet_ms": 200}, context=context)
     finally:
         close_terminal_sessions(context)
 
@@ -60,15 +60,15 @@ def _received(screen):
     ("alt-left", b"\x1b[1;3D"),
     ("shift-tab", b"\x1b[Z"),
     ("f5", b"\x1b[15~"),
-    ("comma", b","),
+    (",", b","),
     ("space", b" "),
 ])
 def test_key_chords_reach_actual_pty(tmp_path, key, expected):
     context = ToolContext(cwd=tmp_path)
     try:
-        assert "READY" in terminal_session("start", command=_python(_ECHO_HEX), wait_for="READY",
+        assert "READY" in ptyd("start", command=_python(_ECHO_HEX), until={"regex": "READY"},
                                            context=context)
-        sent = terminal_session("send", keys=key, view="full", wait_for="GOT:", context=context)
+        sent = ptyd("do", actions=[{"key": key}], view="full", until={"regex": "GOT:"}, context=context)
         assert _received(sent) == expected
     finally:
         close_terminal_sessions(context)
@@ -78,8 +78,8 @@ def test_literal_text_precedes_keys_without_interpreting_commas(tmp_path):
     context = ToolContext(cwd=tmp_path)
     text = "echo a, b,enter,ctrl-r,comma"
     try:
-        terminal_session("start", command=_python(_ECHO_HEX), wait_for="READY", context=context)
-        sent = terminal_session("send", text=text, keys="enter", view="full", wait_for=r"GOT:\w*0d$",
+        ptyd("start", command=_python(_ECHO_HEX), until={"regex": "READY"}, context=context)
+        sent = ptyd("do", actions=[{"text": text}, {"key": "enter"}], view="full", until={"regex": r"GOT:\w*0d$"},
                                 context=context)
         assert _received(sent) == text.encode() + b"\r"
     finally:
@@ -89,11 +89,11 @@ def test_literal_text_precedes_keys_without_interpreting_commas(tmp_path):
 def test_an_unknown_key_is_an_error_and_sends_nothing(tmp_path):
     context = ToolContext(cwd=tmp_path)
     try:
-        terminal_session("start", command=_python(_ECHO_HEX), wait_for="READY", context=context)
-        refused = terminal_session("send", text="typed", keys="ctrl-banana", context=context)
+        ptyd("start", command=_python(_ECHO_HEX), until={"regex": "READY"}, context=context)
+        refused = ptyd("do", actions=[{"text": "typed"}, {"key": "ctrl-banana"}], context=context)
         assert refused.startswith("ERROR:")
         assert "banana" in refused
-        looked = terminal_session("look", until="quiet:200", context=context)
+        looked = ptyd("do", until={"quiet_ms": 200}, view="full", context=context)
         assert "GOT:" not in looked
     finally:
         close_terminal_sessions(context)
@@ -103,8 +103,8 @@ def test_cursor_keys_follow_application_cursor_mode(tmp_path):
     context = ToolContext(cwd=tmp_path)
     script = "import sys; sys.stdout.write('\\x1b[?1h'); sys.stdout.flush()\n" + _ECHO_HEX
     try:
-        terminal_session("start", command=_python(script), wait_for="READY", context=context)
-        sent = terminal_session("send", keys="up,left", view="full", wait_for="GOT:1b4f44", context=context)
+        ptyd("start", command=_python(script), until={"regex": "READY"}, context=context)
+        sent = ptyd("do", actions=[{"keys": ["up", "left"]}], view="full", until={"regex": "GOT:1b4f44"}, context=context)
         assert _received(sent) == b"\x1bOA\x1bOD"
     finally:
         close_terminal_sessions(context)
@@ -123,16 +123,8 @@ def test_queries_get_answers(tmp_path, name, query):
         "os.write(1, b'\\r\\nANSWERED' if ready and os.read(0,1024) else b'\\r\\nSILENT')"
     )
     try:
-        screen = terminal_session("start", command=_python(script), wait_for="ANSWERED|SILENT",
+        screen = ptyd("start", command=_python(script), until={"regex": "ANSWERED|SILENT"},
                                   context=context)
         assert "ANSWERED" in screen, name
     finally:
         close_terminal_sessions(context)
-
-
-def test_text_and_actions_are_in_the_tool_schema():
-    from js.toolkit.terminal import tools
-
-    tool = next(tool for tool in tools() if tool.name == "terminal_session")
-    assert tool.params["text"] == {"type": "string"}
-    assert tool.params["actions"]["type"] == "array"

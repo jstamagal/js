@@ -1,6 +1,6 @@
 #!/bin/sh
 # Why js has a Zig script at all:
-#   js's terminal tools (terminal_session, terminal_snapshot) run on ptyd's
+#   js's ptyd tool, programs in a terminal, runs on ptyd's
 #   engine, which is Ghostty's terminal core. js compiles that engine itself
 #   as rust/term (the js-term binary), and Ghostty's core only compiles with
 #   Zig 0.15.2: a newer system Zig (0.17.x) refuses it. js does not use

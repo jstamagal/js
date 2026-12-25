@@ -8,3 +8,4 @@ edition = "2024"
 # of truth; Cargo.lock pins the commit js ships. Without its `mcp` feature it
 # is the engine alone. `cargo update -p ptyd` moves to its newest commit.
 ptyd = { git = "https://github.com/jstamagal/ptyd", default-features = false }
+nix = { version = "0.32", default-features = false, features = ["poll", "process", "signal"] }

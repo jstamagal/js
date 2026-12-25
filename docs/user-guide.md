@@ -911,7 +911,7 @@ Every key is a command too, by the handle the pane shows:
 
 | Command | |
 |---|---|
-| `/jobs` | The running jobs, then the tree as the main agent's `task` list gives it |
+| `/jobs` | The running jobs, the programs in the main agent's terminals (`/cancel NAME` stops one), then the tree as the main agent's `task` list gives it |
 | `/jobs stop HANDLE` | Stop a task (`t1`) or a subagent (`t2.1`) and everything beneath it; says what stopped |
 | `/jobs pause HANDLE`, `/jobs resume HANDLE` | Hold it and everything beneath it at the next tool call, or let them go on |
 | `/jobs send HANDLE TEXT` | A message to it, read at its next tool call; a finished one answers it in a new turn; `t1` reaches every running subagent of the task |
@@ -1184,7 +1184,7 @@ doing anything, so the working directory, project config lookup, and tools all
 see `<dir>`, and it puts the tools in a jail:
 
 - Every tool that starts a process (`shell`, `kernel` and the toolbox on it,
-  `terminal_session`, the MCP stdio servers) runs under
+  `ptyd`, the MCP stdio servers) runs under
   bubblewrap. `<dir>` is
   bound read-write at its real path. What else `/` shows is `JAIL_ROOT`:
   `full` is the host's `/`, read-only; `system` is only the `JAIL_SYSTEM_DIRS`

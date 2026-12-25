@@ -18,10 +18,9 @@ from js.toolkit.browser import browser_probe
 from js.toolkit.core import ToolContext
 from js.toolkit.registry import build_default_registry
 from js.toolkit.terminal import (
-    WAIT_MS_DEFAULT,
+    TIMEOUT_MS_DEFAULT,
     close_terminal_sessions,
-    terminal_session,
-    terminal_snapshot,
+    ptyd,
 )
 
 pytestmark = pytest.mark.usefixtures("chromium_cache")
@@ -94,8 +93,8 @@ def _ok(result: str) -> str:
 def _in_time(**call) -> str:
     """The answer to a call that got what it waits for before its wait ran out."""
     begun = time.monotonic()
-    answer = _ok(terminal_session(**call))
-    assert time.monotonic() - begun < WAIT_MS_DEFAULT / 1000, answer
+    answer = _ok(ptyd(**call))
+    assert time.monotonic() - begun < TIMEOUT_MS_DEFAULT / 1000, answer
     return answer
 
 
@@ -110,18 +109,18 @@ def test_terminal_sessions_are_real_persistent_ptys_and_accept_keys(tmp_path):
         )
         assert "ready" in started
 
-        sent = _ok(terminal_session(action="send", session="demo", text="hello", keys="enter",
-                                    wait_for="^got:", view="diff", context=context))
+        sent = _ok(ptyd(action="do", actions=[{"text": "hello"}, {"key": "enter"}], session="demo",
+                                    until={"regex": "^got:"}, view="diff", context=context))
         assert "got:hello" in sent
         assert "ready" not in sent  # a row that did not change
 
-        listed = terminal_session(action="list", context=context)
+        listed = ptyd(action="list", context=context)
         assert "demo" in listed and "printf" in listed
 
         process = context.terminal_sessions["demo"].process
-        _ok(terminal_session(action="stop", session="demo", context=context))
+        _ok(ptyd(action="stop", session="demo", context=context))
         assert process.poll() is not None
-        assert "demo" not in _ok(terminal_session(action="list", context=context))
+        assert "demo" not in _ok(ptyd(action="list", context=context))
     finally:
         close_terminal_sessions(context)
 
@@ -129,19 +128,19 @@ def test_terminal_sessions_are_real_persistent_ptys_and_accept_keys(tmp_path):
 def test_ctrl_c_reaches_the_foreground_job_and_job_control_works(tmp_path):
     context = ToolContext(cwd=tmp_path)
     try:
-        _ok(terminal_session(action="start", command="bash --norc -i", context=context))
-        _in_time(action="send", text="sleep 30; echo FINISHED\n", until="fg:sleep", context=context)
-        _in_time(action="send", keys="ctrl-c", text="", until="fg:bash", context=context)
-        answered = _ok(terminal_session(action="send", text="echo rc=$?\n", wait_for="^rc=",
+        _ok(ptyd(action="start", command="bash --norc -i", context=context))
+        _in_time(action="do", actions=[{"text": "sleep 30; echo FINISHED\n"}], until={"foreground": "sleep"}, context=context)
+        _in_time(action="do", actions=[{"key": "ctrl-c"}], until={"foreground": "bash"}, context=context)
+        answered = _ok(ptyd(action="do", actions=[{"text": "echo rc=$?\n"}], until={"regex": "^rc="},
                                         context=context))
         assert "rc=130" in answered
         assert "FINISHED" not in answered
 
-        _ok(terminal_session(action="send", text="sleep 30\n", wait_ms=300, context=context))
-        stopped = _ok(terminal_session(action="send", keys="ctrl-z", context=context))
+        _ok(ptyd(action="do", actions=[{"text": "sleep 30\n"}], timeout_ms=300, context=context))
+        stopped = _ok(ptyd(action="do", actions=[{"key": "ctrl-z"}], context=context))
         assert "Stopped" in stopped  # bash's own word
-        _in_time(action="send", actions=[{"text": "fg\n"}, {"pause_ms": 200}, {"signal": "INT"}],
-                 until="fg:bash", context=context)
+        _in_time(action="do", actions=[{"text": "fg\n"}, {"pause_ms": 200}, {"signal": "INT"}],
+                 until={"foreground": "bash"}, context=context)
     finally:
         close_terminal_sessions(context)
 
@@ -149,8 +148,8 @@ def test_ctrl_c_reaches_the_foreground_job_and_job_control_works(tmp_path):
 def test_a_terminal_report_over_the_result_cap_is_cut_to_it(tmp_path):
     context = ToolContext(cwd=tmp_path, max_tool_result_bytes=300)
     try:
-        report = terminal_session(action="start", session="long", command="seq 1 500; sleep 5",
-                                  wait_ms=300, context=context)
+        report = ptyd(action="start", session="long", command="seq 1 500; sleep 5",
+                                  timeout_ms=300, context=context)
     finally:
         close_terminal_sessions(context)
 
@@ -164,10 +163,10 @@ def test_terminal_session_state_is_isolated_by_tool_context(tmp_path):
     first.cwd.mkdir()
     second.cwd.mkdir()
     try:
-        _ok(terminal_session(action="start", session="same-name", command="printf first; sleep 5",
-                             wait_ms=0, context=first))
-        assert terminal_session(action="look", session="same-name", context=second).startswith("ERROR:")
-        assert "same-name" not in _ok(terminal_session(action="list", context=second))
+        _ok(ptyd(action="start", session="same-name", command="printf first; sleep 5",
+                             timeout_ms=0, context=first))
+        assert ptyd(action="view", session="same-name", context=second).startswith("ERROR:")
+        assert "same-name" not in _ok(ptyd(action="list", context=second))
     finally:
         close_terminal_sessions(first)
         close_terminal_sessions(second)
@@ -176,15 +175,15 @@ def test_terminal_session_state_is_isolated_by_tool_context(tmp_path):
 def test_terminal_replacement_keeps_running_session_when_cwd_is_invalid(tmp_path):
     context = ToolContext(cwd=tmp_path)
     try:
-        _ok(terminal_session(action="start", session="main", command="cat", wait_ms=0, context=context))
-        failed = terminal_session(action="start", session="main", command="printf replacement",
+        _ok(ptyd(action="start", session="main", command="cat", timeout_ms=0, context=context))
+        failed = ptyd(action="start", session="main", command="printf replacement",
                                   cwd="missing", context=context)
 
         assert failed.startswith("ERROR:")
         assert str(tmp_path / "missing") in failed
         assert context.terminal_sessions["main"].command == "cat"
         # The session started without a wait: its shell may not have run cat yet.
-        _in_time(action="look", session="main", until="fg:cat", context=context)
+        _in_time(action="do", session="main", until={"foreground": "cat"}, view="full", context=context)
     finally:
         close_terminal_sessions(context)
 
@@ -192,9 +191,9 @@ def test_terminal_replacement_keeps_running_session_when_cwd_is_invalid(tmp_path
 def test_terminal_replacement_keeps_running_session_when_spawn_fails(tmp_path):
     context = ToolContext(cwd=tmp_path)
     try:
-        _ok(terminal_session(action="start", session="main", command="cat", wait_ms=0, context=context))
+        _ok(ptyd(action="start", session="main", command="cat", timeout_ms=0, context=context))
         context.terminal_shell_program = str(tmp_path / "no-such-shell")
-        failed = terminal_session(action="start", session="main", command="printf replacement",
+        failed = ptyd(action="start", session="main", command="printf replacement",
                                   context=context)
 
         assert failed.startswith("ERROR:")
@@ -207,39 +206,40 @@ def test_terminal_replacement_keeps_running_session_when_spawn_fails(tmp_path):
 
 def test_a_missing_engine_names_the_command_that_builds_it(tmp_path, monkeypatch):
     monkeypatch.setattr(terminal, "engine_path", lambda: tmp_path / "js-term")
-    result = terminal_session(action="start", command="true", context=ToolContext(cwd=tmp_path))
+    result = ptyd(action="start", command="true", context=ToolContext(cwd=tmp_path))
     assert result.startswith("ERROR:")
     assert str(tmp_path / "js-term") in result
     assert "just install" in result
 
 
-def test_terminal_snapshot_output_is_not_credited_to_later_input(tmp_path):
+def test_a_screenshots_output_is_not_credited_to_later_input(tmp_path):
     context = ToolContext(cwd=tmp_path)
     try:
-        _ok(terminal_session(
+        _ok(ptyd(
             action="start", session="main",
             command="stty -echo; sleep 0.15; printf 'BANNER_PRINTED_BY_ITSELF\\n'; exec cat >/dev/null",
-            wait_ms=0, context=context,
+            timeout_ms=0, context=context,
         ))
-        terminal_snapshot(session="main", wait_ms=1000, context=context)
-        sent = _ok(terminal_session(action="send", session="main", keys="q", view="diff", context=context))
+        ptyd("do", until={"text": "BANNER"}, context=context)
+        ptyd("screenshot", context=context)
+        sent = _ok(ptyd(action="do", actions=[{"key": "q"}], session="main", view="diff", context=context))
 
         assert "BANNER_PRINTED_BY_ITSELF" not in sent
     finally:
         close_terminal_sessions(context)
 
 
-def test_terminal_look_answers_at_once_and_waits_when_asked(tmp_path):
+def test_terminal_view_answers_at_once_and_waits_when_asked(tmp_path):
     context = ToolContext(cwd=tmp_path)
     try:
-        _ok(terminal_session(action="start", command="sleep 0.5; printf 'HELLO_FROM_CHILD\\n'; sleep 5",
-                             wait_ms=0, context=context))
+        _ok(ptyd(action="start", command="sleep 0.5; printf 'HELLO_FROM_CHILD\\n'; sleep 5",
+                             timeout_ms=0, context=context))
         started = time.monotonic()
-        early = _ok(terminal_session(action="look", context=context))
+        early = _ok(ptyd(action="view", context=context))
         assert time.monotonic() - started < 0.4
         assert "HELLO_FROM_CHILD" not in early
 
-        later = _ok(terminal_session(action="look", wait_for="HELLO", context=context))
+        later = _ok(ptyd(action="do", until={"regex": "HELLO"}, view="full", context=context))
         assert "HELLO_FROM_CHILD" in later
     finally:
         close_terminal_sessions(context)
@@ -250,12 +250,12 @@ def test_terminal_renders_a_multibyte_code_point_split_across_reads(tmp_path):
     try:
         # The two halves of U+1F98D (the gorilla emoji) arrive in separate
         # writes with a pause between them.
-        _ok(terminal_session(
+        _ok(ptyd(
             action="start", session="split",
             command="printf '\\360\\237'; sleep 0.5; printf '\\246\\215 END\\n'; sleep 5",
-            wait_ms=0, context=context,
+            timeout_ms=0, context=context,
         ))
-        rest = _ok(terminal_session(action="look", session="split", wait_for="END", context=context))
+        rest = _ok(ptyd(action="do", session="split", until={"regex": "END"}, view="full", context=context))
         assert "🦍 END" in rest
         assert "\ufffd" not in rest
     finally:
@@ -265,12 +265,12 @@ def test_terminal_renders_a_multibyte_code_point_split_across_reads(tmp_path):
 def test_terminal_scrollback_keeps_what_scrolled_off(tmp_path):
     context = ToolContext(cwd=tmp_path, terminal_rows=10)
     try:
-        _ok(terminal_session(action="start", command="seq 1 100; sleep 5", until="quiet:200",
+        _ok(ptyd(action="start", command="seq 1 100; sleep 5", until={"quiet_ms": 200},
                              context=context))
-        found = _ok(terminal_session(action="look", view="scrollback", search="^4[0-2]$",
+        found = _ok(ptyd(action="view", view="scrollback", search="^4[0-2]$",
                                      context=context))
         assert [row[-2:] for row in found.splitlines() if row[-2:].isdigit()] == ["40", "41", "42"]
-        assert terminal_session(action="send", view="scrollback", keys="q",
+        assert ptyd(action="do", actions=[{"key": "q"}], view="scrollback",
                                 context=context).startswith("ERROR:")
     finally:
         close_terminal_sessions(context)
@@ -279,61 +279,51 @@ def test_terminal_scrollback_keeps_what_scrolled_off(tmp_path):
 def test_terminal_resize_reaches_the_program(tmp_path):
     context = ToolContext(cwd=tmp_path)
     try:
-        _ok(terminal_session(action="start", command="bash --norc -i", cols=80, rows=24, context=context))
-        _ok(terminal_session(action="resize", cols=100, rows=30, context=context))
-        sized = _ok(terminal_session(action="send", text="stty size\n", wait_for="^30 1..$", context=context))
+        _ok(ptyd(action="start", command="bash --norc -i", cols=80, rows=24, context=context))
+        _ok(ptyd(action="do", actions=[{"resize": {"cols": 100, "rows": 30}}], context=context))
+        sized = _ok(ptyd(action="do", actions=[{"text": "stty size\n"}], until={"regex": "^30 1..$"}, context=context))
         assert "30 100" in sized
     finally:
         close_terminal_sessions(context)
 
 
-def test_terminal_snapshot_validates_path_before_numbering(tmp_path):
+def test_two_agents_screenshots_of_one_session_name_are_two_files(tmp_path):
+    agents = [ToolContext(cwd=tmp_path), ToolContext(cwd=tmp_path)]
+    try:
+        for n, context in enumerate(agents):
+            _ok(ptyd("start", command=f"printf 'AGENT {n}\\n'; sleep 5", until={"text": f"AGENT {n}"}, context=context))
+        assert ptyd("screenshot", path="bad.jpg", context=agents[0]).startswith("ERROR:")
+        shown = [_ok(ptyd("screenshot", context=context)) for context in (*agents, agents[0])]
+    finally:
+        for context in agents:
+            close_terminal_sessions(context)
+    drawn = list(paths.terminal_snapshots_dir().glob("*/*.png"))
+    assert len(drawn) == 3
+    assert all(any(str(path) in answer for path in drawn) for answer in shown)
+
+
+@pytest.mark.parametrize("call", [
+    {"action": "view", "cols": 120}, {"action": "stop", "until": {"exit": True}}, {"action": "view", "search": "x"},
+    {"action": "do", "view": "scrollback"}, {"action": "do", "until": {"gone": True}},
+    {"action": "do", "until": {"text": "x", "exit": True}},
+])
+def test_an_argument_that_would_do_nothing_is_refused(tmp_path, call):
     context = ToolContext(cwd=tmp_path)
     try:
-        _ok(terminal_session(action="start", session="shot", command="printf 'OUTPUT\\n'; sleep 5",
-                             wait_ms=0, context=context))
-        state = context.terminal_sessions["shot"]
-
-        for bad in ("bad.txt", "still-bad.jpg"):
-            refused = terminal_snapshot(session="shot", output_path=bad, context=context)
-            assert refused.startswith("ERROR:") and ".png" in refused
-        assert state.snapshot_n == 0
-
-        terminal_snapshot(session="shot", wait_ms=500, context=context)
-        assert len(list(paths.terminal_snapshots_dir().glob("*.png"))) == 1
-        assert state.snapshot_n == 1
+        _ok(ptyd("start", command="sleep 5", timeout_ms=0, context=context))
+        assert ptyd(**call, context=context).startswith("ERROR:")
+        assert "main" in context.terminal_sessions
     finally:
         close_terminal_sessions(context)
 
 
-def test_terminal_dimensions_are_rejected_outside_start(tmp_path):
-    context = ToolContext(cwd=tmp_path)
-    try:
-        _ok(terminal_session(action="start", session="main", command="sleep 5", wait_ms=0,
-                             context=context))
-
-        result = terminal_session(action="look", session="main", cols=120, rows=50, context=context)
-
-        assert result.startswith("ERROR:")
-        assert "cols" in result and "rows" in result
-    finally:
-        close_terminal_sessions(context)
-
-
-@pytest.mark.parametrize("until,wait_for", [("later", ""), ("gone", ""), ("exit", "x")])
-def test_terminal_until_is_checked(tmp_path, until, wait_for):
-    result = terminal_session(action="look", until=until, wait_for=wait_for,
-                              context=ToolContext(cwd=tmp_path))
-    assert result.startswith("ERROR:")
-
-
-def test_terminal_snapshot_writes_png_and_uses_image_result(tmp_path):
+def test_a_screenshot_writes_png_and_uses_image_result(tmp_path):
     context = ToolContext(cwd=tmp_path, vision_enabled=True)
     try:
-        _ok(terminal_session(action="start", session="picture",
-                             command="printf '\\033[31mRED\\033[0m\\n'; sleep 5", wait_ms=250,
+        _ok(ptyd(action="start", session="picture",
+                             command="printf '\\033[31mRED\\033[0m\\n'; sleep 5", timeout_ms=250,
                              context=context))
-        result = terminal_snapshot(session="picture", output_path="shot.png", context=context)
+        result = ptyd("screenshot", session="picture", path="shot.png", context=context)
         assert result.startswith("IMAGE_RESULT\t")
         target = tmp_path / "shot.png"
         with Image.open(target) as image:
@@ -344,16 +334,16 @@ def test_terminal_snapshot_writes_png_and_uses_image_result(tmp_path):
         close_terminal_sessions(context)
 
 
-def test_terminal_snapshot_draws_colour_and_the_cursor(tmp_path):
+def test_a_screenshot_draws_colour_and_the_cursor(tmp_path):
     """Red text is drawn red, and the cursor is drawn and moves."""
     context = ToolContext(cwd=tmp_path)
     try:
-        _ok(terminal_session(action="start", cols=20, rows=3,
+        _ok(ptyd(action="start", cols=20, rows=3,
                              command="printf '\\033[31mRRRR\\033[0m'; read x; printf '\\r\\033[10C'; read y",
                              context=context))
-        terminal_snapshot(output_path="a.png", context=context)
-        _ok(terminal_session(action="send", keys="enter", context=context))
-        terminal_snapshot(output_path="b.png", context=context)
+        ptyd("screenshot", path="a.png", context=context)
+        _ok(ptyd(action="do", actions=[{"key": "enter"}], context=context))
+        ptyd("screenshot", path="b.png", context=context)
     finally:
         close_terminal_sessions(context)
 

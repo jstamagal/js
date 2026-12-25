@@ -200,21 +200,21 @@ def test_a_line_typed_in_a_subagents_window_wakes_its_wait(context):
 @pytest.mark.parametrize("stopped", [False, True])
 def test_a_terminal_sessions_wait_is_left_and_the_program_goes_on(context, stopped):
     def session(action, **args):
-        return timed(terminal.terminal_session, action, context=context, **args)
+        return timed(terminal.ptyd, action, context=context, **args)
 
-    session("start", command="cat", wait_ms=2000)
+    session("start", command="cat", timeout_ms=2000)
     try:
         if stopped:
             threading.Timer(0.3, context.stops.stop).start()
         else:
             tell(context, 0.3)
-        left, took = session("send", text="one\n", wait_for="never shown", wait_ms=3000)
+        left, took = session("do", actions=[{"text": "one\n"}], until={"regex": "never shown"}, timeout_ms=3000)
         assert took < 2 and "main" in left
         assert left.startswith(MESSAGE_CAME) is not stopped
         context.came.clear()
         context.stops.rearm()
         # The reply to the wait that was left is not taken for this one's.
-        shown, _ = session("send", text="two\n", wait_for="two", wait_ms=5000)
+        shown, _ = session("do", actions=[{"text": "two\n"}], until={"regex": "two"}, timeout_ms=5000)
         assert "two" in shown and "never shown" not in shown
     finally:
         terminal.close_terminal_sessions(context)
@@ -222,23 +222,23 @@ def test_a_terminal_sessions_wait_is_left_and_the_program_goes_on(context, stopp
 
 def test_a_terminal_sessions_start_that_is_left_keeps_the_session(context):
     tell(context, 0.3)
-    left, took = timed(terminal.terminal_session, "start", command="echo up; sleep 30", wait_for="never shown",
-                       wait_ms=3000, context=context)
+    left, took = timed(terminal.ptyd, "start", command="echo up; sleep 30", until={"regex": "never shown"},
+                       timeout_ms=3000, context=context)
     try:
         assert took < 2 and left.startswith(MESSAGE_CAME)
         context.came.clear()
-        assert "up" in terminal.terminal_session("look", context=context)
+        assert "up" in terminal.ptyd("view", context=context)
         assert context.terminal_sessions["main"].pid > 1
     finally:
         terminal.close_terminal_sessions(context)
 
 
 def test_a_terminal_session_whose_wait_was_left_lists_and_closes_at_once(context):
-    terminal.terminal_session("start", command="sleep 60", wait_ms=2000, context=context)
+    terminal.ptyd("start", command="sleep 60", timeout_ms=2000, context=context)
     pid = context.terminal_sessions["main"].pid
     tell(context, 0.2)
-    terminal.terminal_session("look", wait_for="never shown", wait_ms=30000, context=context)
-    listed, took = timed(terminal.terminal_session, "list", context=context)
+    terminal.ptyd("do", until={"regex": "never shown"}, timeout_ms=30000, view="full", context=context)
+    listed, took = timed(terminal.ptyd, "list", context=context)
     assert took < 3 and "sleep 60" in listed
     assert context.terminal_sessions["main"].process.poll() is None
     _, took = timed(terminal.close_terminal_sessions, context)

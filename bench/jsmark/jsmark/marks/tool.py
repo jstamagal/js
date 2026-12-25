@@ -679,61 +679,50 @@ def toolbox_cases(env: Env) -> list[ToolCase]:
 
 
 def terminal_cases(env: Env) -> list[ToolCase]:
-    TS, SN = "terminal_session", "terminal_snapshot"
+    T = "ptyd"
     sessions: dict = {}
     counter = [0]
 
     def started(e, ctx):
         if sessions.get("name"):
-            e.js.call_tool(e.registry.resolve(TS), {"action": "stop", "session": sessions["name"]}, ctx)
+            e.js.call_tool(e.registry.resolve(T), {"action": "stop", "session": sessions["name"]}, ctx)
         counter[0] += 1
         name = f"s{counter[0]}"
         sessions["name"] = name
-        e.js.call_tool(e.registry.resolve(TS), {"action": "start", "session": name, "command": "bash --norc",
-                                                "wait_ms": 100, "cwd": str(e.ws)}, ctx)
+        e.js.call_tool(e.registry.resolve(T), {"action": "start", "session": name, "command": "bash --norc",
+                                               "timeout_ms": 100, "cwd": str(e.ws)}, ctx)
 
-    def stop_all(e, results):
-        return ""
+    def case(name: str, action: str, **args) -> ToolCase:
+        """One call on a session `started` made."""
+        return ToolCase(T, name, lambda e: [(T, {"action": action, "session": sessions.get("name", "s1"),
+                                                 **{k: v(e) if callable(v) else v for k, v in args.items()}})],
+                        prepare=started, samples_min=3, samples_max=5)
 
-    s = lambda: sessions.get("name", "s1")  # noqa: E731
+    def typed(text: str) -> list[dict]:
+        return [{"text": text}]
+
     cases = [
-        ToolCase(TS, "start-stop", lambda e: [(TS, {"action": "start", "session": "fresh", "command": "bash --norc",
-                                                    "wait_ms": 100, "cols": 100, "rows": 30, "cwd": str(e.ws)}),
-                                              (TS, {"action": "stop", "session": "fresh"})],
+        ToolCase(T, "start-stop", lambda e: [(T, {"action": "start", "session": "fresh", "command": "bash --norc",
+                                                  "timeout_ms": 100, "cols": 100, "rows": 30, "cwd": str(e.ws)}),
+                                             (T, {"action": "stop", "session": "fresh"})],
                  samples_min=3, samples_max=5),
-        ToolCase(TS, "send-text", lambda e: [(TS, {"action": "send", "session": s(), "text": "echo jsmark-term\n",
-                                                   "wait_ms": 100})], prepare=started, samples_min=3, samples_max=5),
-        ToolCase(TS, "send-keys", lambda e: [(TS, {"action": "send", "session": s(), "keys": "C-c", "wait_ms": 50})],
-                 prepare=started, samples_min=3, samples_max=5),
-        ToolCase(TS, "look", lambda e: [(TS, {"action": "look", "session": s(), "wait_ms": 0})], prepare=started,
-                 samples_min=3, samples_max=5),
-        ToolCase(TS, "list", lambda e: [(TS, {"action": "list"})], prepare=started, samples_min=3, samples_max=5),
-        ToolCase(TS, "send-wait-for", lambda e: [(TS, {"action": "send", "session": s(), "text": "echo jsmark-done\n",
-                                                       "wait_for": "^jsmark-done", "wait_ms": 2000})],
-                 prepare=started, samples_min=3, samples_max=5),
-        ToolCase(TS, "send-until-quiet", lambda e: [(TS, {"action": "send", "session": s(), "text": "echo jsmark\n",
-                                                          "until": "quiet:50", "wait_ms": 2000})],
-                 prepare=started, samples_min=3, samples_max=5),
-        ToolCase(TS, "send-actions-full", lambda e: [(TS, {"action": "send", "session": s(), "view": "full",
-                                                           "actions": [{"text": "echo jsmark"}, {"key": "enter"}],
-                                                           "wait_ms": 2000})],
-                 prepare=started, samples_min=3, samples_max=5),
-        ToolCase(TS, "look-diff", lambda e: [(TS, {"action": "look", "session": s(), "view": "diff"})],
-                 prepare=started, samples_min=3, samples_max=5),
-        ToolCase(TS, "look-scrollback", lambda e: [(TS, {"action": "look", "session": s(), "view": "scrollback",
-                                                         "search": "jsmark"})],
-                 prepare=started, samples_min=3, samples_max=5),
-        ToolCase(TS, "resize", lambda e: [(TS, {"action": "resize", "session": s(), "cols": 100, "rows": 30,
-                                                "wait_ms": 50})], prepare=started, samples_min=3, samples_max=5),
-        ToolCase(TS, "stop", lambda e: [(TS, {"action": "stop", "session": s()})], prepare=started, samples_min=3,
-                 samples_max=5),
-        ToolCase(TS, "look-missing", lambda e: [(TS, {"action": "look", "session": "zz-none"})], expect="error"),
-        ToolCase(SN, "snapshot", lambda e: [(SN, {"session": s(), "wait_ms": 0})], prepare=started, samples_min=3,
-                 samples_max=5, check=stop_all),
-        ToolCase(SN, "snapshot-to-file", lambda e: [(SN, {"session": s(), "output_path": _p(e, "scratch/term.png"),
-                                                          "wait_ms": 0})], prepare=started, samples_min=3,
-                 samples_max=5),
-        ToolCase(SN, "missing-session", lambda e: [(SN, {"session": "zz-none"})], expect="error"),
+        case("do-text", "do", actions=typed("echo jsmark-term\n"), timeout_ms=100),
+        case("do-key", "do", actions=[{"key": "ctrl-c"}], view="none", timeout_ms=50),
+        case("view", "view"),
+        ToolCase(T, "list", lambda e: [(T, {"action": "list"})], prepare=started, samples_min=3, samples_max=5),
+        case("do-until-regex", "do", actions=typed("echo jsmark-done\n"), until={"regex": "^jsmark-done"},
+             timeout_ms=2000),
+        case("do-until-quiet", "do", actions=typed("echo jsmark\n"), until={"quiet_ms": 50}, timeout_ms=2000),
+        case("do-full", "do", actions=[{"text": "echo jsmark"}, {"key": "enter"}], view="full", timeout_ms=2000),
+        case("view-diff", "view", view="diff"),
+        case("view-scrollback", "view", view="scrollback", search="jsmark"),
+        case("resize", "do", actions=[{"resize": {"cols": 100, "rows": 30}}], timeout_ms=50),
+        case("stop", "stop"),
+        ToolCase(T, "view-missing", lambda e: [(T, {"action": "view", "session": "zz-none"})], expect="error"),
+        case("screenshot", "screenshot"),
+        case("screenshot-to-file", "screenshot", path=lambda e: _p(e, "scratch/term.png")),
+        ToolCase(T, "screenshot-missing", lambda e: [(T, {"action": "screenshot", "session": "zz-none"})],
+                 expect="error"),
     ]
     return [replace(case, shared="terminal") for case in cases]
 
