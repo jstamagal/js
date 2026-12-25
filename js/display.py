@@ -273,6 +273,21 @@ HIDDEN_TEXT_MAX = 16_000
 CODE_LINES_MAX = 400
 
 
+# The answers streaming to a terminal or a pipe now, and the lines that wait
+# for them to end.
+_streaming: set[Display] = set()
+_waiting: list[Callable[[], None]] = []
+
+
+def between_answers(show: Callable[[], None]) -> None:
+    """Call ``show``, which prints lines of its own, now, or once no answer is
+    streaming outside a window: a subagent's line would break one in two."""
+    if _streaming:
+        _waiting.append(show)
+    else:
+        show()
+
+
 class Display:
     """One stream of answer text.
 
@@ -300,6 +315,7 @@ class Display:
         on_end: Callable[[], None] | None = None,
     ) -> None:
         self._write = write
+        self._shared = False  # with every other line js prints (`between_answers`)
         self._on_end = on_end
         self._colour = colour  # the stream takes colour escapes
         self._flush = flush or (lambda: None)
@@ -325,7 +341,9 @@ class Display:
         flush = getattr(stream, "flush", None)
         tty = msgs.is_terminal(stream)
         live = TtyLive(stream.write, flush) if (markdown and tty) else None
-        return cls(stream.write, live=live, flush=flush, colour=tty and fset.colour_on())
+        shown = cls(stream.write, live=live, flush=flush, colour=tty and fset.colour_on())
+        shown._shared = True
+        return shown
 
     def speaker(self, mark: str, indent: int) -> None:
         """Hang the stream off `mark`: its first row starts with it and every
@@ -350,6 +368,8 @@ class Display:
     def chunk(self, text: str) -> None:
         if not text:
             return
+        if self._shared:
+            _streaming.add(self)
         cleaned = self._cleaner.feed(text)
         if self.live is None:
             if cleaned:
@@ -474,6 +494,9 @@ class Display:
             self._flush()
         self._wrote = False
         self._last_char = "\n"
+        _streaming.discard(self)
+        while _waiting and not _streaming:
+            _waiting.pop(0)()
 
     def end(self) -> None:
         """Finish the stream for good: `finish`, then tell ``on_end`` once."""
