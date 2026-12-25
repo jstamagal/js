@@ -1226,6 +1226,8 @@ def build_app(
     )
     # Seconds a lone Esc byte waits to be the start of an arrow or Alt key.
     app.ttimeoutlen = 0.05
+    # prompt_toolkit's private names below: without `_update_invalidate_events`
+    # js does not start, without `_last_redraw_time` the first key fails.
     # A frame is drawn when it is due, not once the loop has nothing else to do.
     app.max_render_postpone_time = None
     app.key_processor = KeyProcessor(frames.Bindings(app))

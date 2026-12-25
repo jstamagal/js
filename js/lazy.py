@@ -2,7 +2,11 @@
 and the methods `dataclasses` writes. `js/__init__.py` sets both up before any
 other module of js loads. Every press of Tab in a shell loads this module
 (`js.complete_values`), so it does not import `dataclasses`, which costs nearly
-half as much as Python's own start: it is patched as it is first imported."""
+half as much as Python's own start: it is patched as it is first imported.
+
+A Python without the two private names of `dataclasses` patched here runs js as
+well, and starts it slower. One whose `_FuncBuilder` keeps the methods in other
+fields fails at the first dataclass of js."""
 
 import sys
 from importlib.machinery import PathFinder

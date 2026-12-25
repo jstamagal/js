@@ -5,6 +5,10 @@ Pygments tries the regexes of a lexer's state one by one at every token, a
 call each, and compiles all of a lexer's before its first token. Here the
 regexes of a state are one regex, which finds the first that matches at once,
 compiled when the state is first entered. The tokens are the same.
+
+A Pygments that no longer compiles through `_process_regex` colours as well, and
+later; one whose lexers have no `_tokens`, or rules of other parts, fails at the
+first code block (tests/test_harness_repeated_work.py holds the tokens to its own).
 """
 
 from __future__ import annotations
