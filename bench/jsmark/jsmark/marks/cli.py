@@ -195,6 +195,7 @@ def print_cases(setup_values: dict) -> list[CliCase]:
         CliCase(T, "cd", lambda s, slot, home: ["-C", str(s.project / "sub"), "-p", "x"], contains="jsmark-answer"),
         CliCase(T, "max-out", run_prompt("--max-out", "200"), contains="jsmark-answer"),
         CliCase(T, "cap", run_prompt("--cap", "10m", "--cap", "1M"), contains="jsmark-answer"),
+        CliCase(T, "leg", run_prompt("--leg", "100k"), contains="jsmark-answer"),
         CliCase(T, "reasoning", run_prompt("-r", "low"), contains="jsmark-answer"),
         CliCase(T, "reasoning-long", run_prompt("--reasoning", "high"), contains="jsmark-answer"),
         CliCase(T, "template-kwargs", run_prompt("--template-kwargs", "enable_thinking=false"), contains="jsmark-answer"),
@@ -288,7 +289,9 @@ def listing_cases() -> list[CliCase]:
     if not jsapi.has_command("session"):
         return out
     return out + [
-        CliCase(T, "session-table", P("session"), contains="jsmark-standard"),
+        # the newest chats: each run adds some, and the standard chat leaves the page
+        CliCase(T, "session-table", P("session"), check=lambda out: "" if "jsmark-standard" in out
+                or "--json prints every chat" in out else f"no chats listed: {out[-200:]!r}"),
         CliCase(T, "logins-table", P("auth", "list")), CliCase(T, "logins-table-json", P("auth", "list", "--json")),
         CliCase(T, "models-names", P("--list-models", "names", "--json"), contains="opus"),
         CliCase(T, "session-words", P("session", "dir:/", "mode:repl"), exits=(0, 1)),

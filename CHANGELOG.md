@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - An address set over the `PROVIDER` of another file, with `-u URL` or with `/set BASE_URL` gets no key of that login, unless it is on the login's own server, nor an `API_KEY` meant for another one. `PROVIDER` and `BASE_URL` set in one place still send the login's key to that address, and a `-u URL` without a key takes `JS_API_KEY`, else an `API_KEY` set with no `PROVIDER` or `BASE_URL`.
   - A redirect to another server takes no key and none of the login's headers along.
   - js generate and js web keep to the same.
+- **DeepSeek's own address gets `max_reasoning_tokens` under any model name**, also with no `PROVIDER` set. Before, js then sent it only when the model's name had `deepseek` in it, which still counts.
 
 - **Esc, Ctrl-C and Ctrl-D do what they do in Claude Code.**
   - Esc or Ctrl-C stops the whole turn at once, with the command it runs, and the model is told with your next message. A turn that had shown nothing yet is taken back: its message is in the input line again.
@@ -61,7 +62,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - A file keeps its line endings and its BOM. A text file named `.png` or `.db` reads as text.
   - Gone: `FILE_REQUIRE_READ`, `READ_BYTES_MAX`, `READ_DEDUPLICATE`, `WRITE_REQUIRE_OVERWRITE`, `HELD_WRITE_MIN` and `HELD_TTL`, with byte ranges, `append`, `replace_all`, `expected_hash` and held content.
 - **js's Rust parts are in `tools/bin` with its other tools**, each under the name of its source, so installs beside each other run their own. When one is missing, js says what to run. A wheel carries them.
-- **`grok_search` works through any login that lists `GROK_SEARCH_MODEL`**, not only one named `cpa`; when none does, js says so once as it starts. The setting is unset in stock, and the tool is off then. xAI's own paid API is asked only for a model you write as `xai/MODEL`. Its errors name what broke: the proxy, the Grok login or the model.
+- **`grok_search` works through any login that lists `GROK_SEARCH_MODEL`**, not only one named `cpa`; when none does, js says so once as it starts. The setting is unset in stock, and the tool is off then. xAI's own paid API is asked only for a model you write as `xai/MODEL`. When that is the only login you have for it, the line at the start says so: `xAI's own API is asked only for a model written xai/MODEL`. Its errors name what broke: the proxy, the Grok login or the model.
 - **`docs_search` is now `context7`**: change it in your agent.yaml files. It finds a library by its whole id too, like `vercel/next.js`.
 - With no model set, js says so as it starts, and how to pick one.
 - The login screen keeps a finished model list that came while another tab was open.
