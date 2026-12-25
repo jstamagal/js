@@ -1003,7 +1003,7 @@ COMMANDS_HELP = Message("Show the options of a command.", banner=False)
 COMMANDS_ROW = Message("  js {name}   {summary}", banner=False)
 COMMAND_GENERATE = Message("Generate images, video, music and speech.", banner=False)
 COMMAND_AGENTS = Message("List the agents, show what one is, or make a new one.", banner=False)
-COMMAND_SESSIONS = Message("List the saved chats, search them in the picker, show one or rename it.", banner=False)
+COMMAND_SESSION = Message("List the saved chats, search them in the picker, show one or rename it.", banner=False)
 COMMAND_INIT = Message("Make this directory a js project, or make the js home's directories.", banner=False)
 COMMAND_ROTATE = Message("Move old sessions and logs to ~/.js/var/archive; --restore puts them back.", banner=False)
 COMMAND_CLEANUP = Message("Archive old work in the agent workspaces on a clock, with its junk gone.", banner=False)
@@ -1258,48 +1258,48 @@ OPT_REFRESH_MODEL_CATALOG = Message("Force-refresh js's local models.dev catalog
 OPT_COMMIT = Message(
     "Run the built-in commit agent against the target dir, the cwd by default. A missing repo is initialized.")
 OPT_COMPACT = Message("Compact an existing session id or path offline, append-only.")
-# `js sessions`.
-SESSIONS_USAGE = Message("js sessions [WORD...] [--json]", banner=False)
-SESSIONS_DESCRIPTION = Message(
+# `js session`.
+SESSION_USAGE = Message("js session [WORD...] [--json]", banner=False)
+SESSION_DESCRIPTION = Message(
     "List the saved chats, the newest first. Words search every chat, best match first.\n"
     "\n"
     "commands:\n"
     "  search [WORD...]    open the picker, which continues the chat you choose\n"
     "  show NAME           one chat: its title, agent, model, directory and files\n"
     "  rename NAME TITLE   give a chat a title", banner=False)
-SESSIONS_EPILOG = Message(
+SESSION_EPILOG = Message(
     "examples:\n"
-    "  js sessions today\n"
-    "  js sessions agent:defaultagent 'dir:~/js/**' compaction\n"
-    "  js sessions rename repl-2026-10-04-19-47 framebuffer lag\n"
+    "  js session today\n"
+    "  js session agent:defaultagent 'dir:~/js/**' compaction\n"
+    "  js session rename repl-2026-10-04-19-47 framebuffer lag\n"
     "  js --session repl-2026-10-04-19-47", banner=False)
-SESSIONS_OPT_WORD = Message(
+SESSION_OPT_WORD = Message(
     "text in the chat, a \"phrase\", a day (today, yesterday, week, 2026-10, 2026-10-04), a number of turns ('>10'), "
     "agent:NAME, dir:PATH, model:NAME or mode:MODE", banner=False)
-SESSIONS_OPT_JSON = Message("print one JSON array; without words, every chat, subagent runs included", banner=False)
-SESSIONS_OPT_NAME = Message("the chat, as js --session takes it", banner=False)
-SESSIONS_SHOW_DESCRIPTION = Message("Print what one chat is: its title, agent, model, directory and files.", banner=False)
-SESSIONS_SHOW_OPT_JSON = Message("print it as one JSON object", banner=False)
-SESSIONS_RENAME_DESCRIPTION = Message("Give a chat a title. The name --session takes stays.", banner=False)
-SESSIONS_RENAME_EMPTY = Message("The title is empty.")
-SESSIONS_RENAME_OPT_TITLE = Message("the new title", banner=False)
-SESSIONS_SEARCH_DESCRIPTION = Message("Open the picker: search the chats, read one, continue it or branch it.", banner=False)
-SESSIONS_HEAD_LAST = Message("last", banner=False)
-SESSIONS_HEAD_TURNS = Message("turns", banner=False)
-SESSIONS_HEAD_AGENT = Message("agent", banner=False)
-SESSIONS_HEAD_DIR = Message("dir", banner=False)
-SESSIONS_HEAD_NAME = Message("name", banner=False)
-SESSIONS_HEAD_TITLE = Message("title", banner=False)
-SESSIONS_HEAD_MODEL = Message("model", banner=False)
-SESSIONS_HEAD_MODE = Message("mode", banner=False)
-SESSIONS_HEAD_FILE = Message("file", banner=False)
-SESSIONS_HEAD_TRANSCRIPT = Message("transcript", banner=False)
-SESSIONS_MORE = Message("{count} more. Words narrow the list; --json prints every chat.", banner=False)
-SESSIONS_LEFT_OUT = Message("Left out: {counts}. To see them: {commands}", banner=False)
-SESSIONS_NONE = Message("No saved chats to list.")
-SESSIONS_NONE_MATCH = Message("No chat matches {query!r}.")
-SESSIONS_OPEN_NOW = Message("Open in a running js.", banner=False)
-SESSIONS_ROTATED = Message("Rotated into the archive; continuing it brings it back.", banner=False)
+SESSION_OPT_JSON = Message("print one JSON array; without words, every chat, subagent runs included", banner=False)
+SESSION_OPT_NAME = Message("the chat, as js --session takes it", banner=False)
+SESSION_SHOW_DESCRIPTION = Message("Print what one chat is: its title, agent, model, directory and files.", banner=False)
+SESSION_SHOW_OPT_JSON = Message("print it as one JSON object", banner=False)
+SESSION_RENAME_DESCRIPTION = Message("Give a chat a title. The name --session takes stays.", banner=False)
+SESSION_RENAME_EMPTY = Message("The title is empty.")
+SESSION_RENAME_OPT_TITLE = Message("the new title", banner=False)
+SESSION_SEARCH_DESCRIPTION = Message("Open the picker: search the chats, read one, continue it or branch it.", banner=False)
+SESSION_HEAD_LAST = Message("last", banner=False)
+SESSION_HEAD_TURNS = Message("turns", banner=False)
+SESSION_HEAD_AGENT = Message("agent", banner=False)
+SESSION_HEAD_DIR = Message("dir", banner=False)
+SESSION_HEAD_NAME = Message("name", banner=False)
+SESSION_HEAD_TITLE = Message("title", banner=False)
+SESSION_HEAD_MODEL = Message("model", banner=False)
+SESSION_HEAD_MODE = Message("mode", banner=False)
+SESSION_HEAD_FILE = Message("file", banner=False)
+SESSION_HEAD_TRANSCRIPT = Message("transcript", banner=False)
+SESSION_MORE = Message("{count} more. Words narrow the list; --json prints every chat.", banner=False)
+SESSION_LEFT_OUT = Message("Left out: {counts}. To see them: {commands}", banner=False)
+SESSION_NONE = Message("No saved chats to list.")
+SESSION_NONE_MATCH = Message("No chat matches {query!r}.")
+SESSION_OPEN_NOW = Message("Open in a running js.", banner=False)
+SESSION_ROTATED = Message("Rotated into the archive; continuing it brings it back.", banner=False)
 
 # `js agents`.
 AGENTS_COMMAND_USAGE = Message("js agents [FILTER] [--json]", banner=False)

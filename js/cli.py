@@ -478,6 +478,9 @@ def _main(argv: list[str] | None = None) -> int:
             if _json_run_requested(args):
                 return headless.json_run(run, stream=args.json_stream)
             return run()
+    except KeyboardInterrupt:
+        msgs.warn(msgs.TURN_INTERRUPTED)
+        return 130
     except (ValueError, OSError) as exc:
         msgs.warn(msgs.FAILED, error=exc)
         return 2

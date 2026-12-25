@@ -4,8 +4,8 @@ Code: `js/command_line.py` (flags), `js/config.py` (`locate_session_file`),
 `js/session_store.py` (names, `find`, `latest.json`), `js/session_catalog.py`
 (start records, titles, branches, liveness), `js/session_index.py`
 (SQLite index), `rust/sessions/` (the `js-sessions` binary: the picker, its
-search grammar and kinds, the lists of `js sessions`; its README is the contract),
-`js/sessions_cli.py` (`js sessions`), `js/session_picker.py` (runs the picker), `js/repl_session_commands.py` (slash
+search grammar and kinds, the lists of `js session`; its README is the contract),
+`js/session_cli.py` (`js session`), `js/session_picker.py` (runs the picker), `js/repl_session_commands.py` (slash
 commands), `js/run_assembly.py` (what a resume restores; `resume_command`, the
 Continue line of `-p` and the REPL's Resume line), `js/prompt_history.py`.
 
@@ -125,7 +125,7 @@ saved. Resume unavailable.`
 js --list-sessions --json | jq -r '.[] | select(.folder=="-home-me-js") | "\(.mtime|strflocaltime("%F %R")) \(.agent) \(.mode) \(.user_turns) \(.name)"' | head
 ```
 
-- With words (`js sessions week agent:reviewer --json`) only the chats the
+- With words (`js session week agent:reviewer --json`) only the chats the
   picker would list for them, in its order.
 - Without words, walks every chat file (subagent runs and swarm members included), not the
   index; sorted by mtime, newest first; one JSON array.
@@ -172,7 +172,7 @@ sqlite3 -readonly "$DB" "SELECT json_extract(info,'$.agent'), json_extract(info,
   ORDER BY json_extract(info,'$.last') DESC LIMIT 10;"
 ```
 
-## Picker search grammar (`/` in the picker, `js sessions WORD...`)
+## Picker search grammar (`/` in the picker, `js session WORD...`)
 
 Terms are ANDed:
 - words → FTS5, each word a prefix; `"exact phrase"`;
@@ -188,7 +188,7 @@ under `agents/`, or a `task-` chat), **script** (mode in `SESSION_SCRIPT_MODES`,
 turn, ≤ `SESSION_QUICK_TOOL_CALLS_MAX` 2 calls, final reply <
 `SESSION_QUICK_REPLY_CHARACTERS_MAX` 1000 chars).
 
-`js sessions WORD...` prints what the picker would list. For the lines themselves use
+`js session WORD...` prints what the picker would list. For the lines themselves use
 the SQLite query above or `rg` over `session.txt`.
 
 ## The picker
