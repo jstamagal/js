@@ -937,7 +937,7 @@ class DemoWindow:
     """The owner of the window /demo opens (`screen.View.owner`). It runs
     no agent: a line typed in it names the groups to show (`all` for every
     one), `q` closes it, and `draw` draws it again, as a changed /set or
-    /fset does. A redraw keeps the row the window was scrolled to."""
+    /fset does. A redraw keeps the window where it was scrolled to."""
 
     agent = ""
     launch = None
@@ -951,7 +951,6 @@ class DemoWindow:
         self._state = state
         self.groups = groups
         self._lock = threading.Lock()
-        self._drawn = False
         view.scrollback.lines_max = 0
 
     @property
@@ -989,22 +988,22 @@ class DemoWindow:
 
     def draw(self) -> None:
         """Draw the demo in the window again, off the loop. The window
-        keeps the row it was on; the first draw starts at the top."""
+        keeps the line at its top; the first draw starts at the first."""
         loop, app, scrollback = self._windows.loop, self._windows.app, self.view.scrollback
         with self._lock:
-            kept: dict[str, int] = {}
-            first = not self._drawn
-            self._drawn = True
+            window, top = self.view.window, []
 
             def start() -> None:
-                rows = self.view.rows() or app.output.get_size().rows - 2
-                kept["row"] = rows - 1 if first else scrollback.cursor_row()
+                if scrollback.line_count == 1 or not scrollback.following():
+                    top.append(next(iter(window.lines), 0))
                 scrollback.clear()
 
             def finish() -> None:
                 scrollback.flush()
-                row = max(0, min(kept["row"], scrollback.line_count - 1))
-                scrollback.scroll(row - scrollback.cursor_row())
+                if top:
+                    # The frames drawn meanwhile moved the window along.
+                    window.show_from(min(top[0], scrollback.line_count - 1))
+                    scrollback.moved()
                 # Drawn again off screen, it has nothing new to point out.
                 if self.view.number not in self._windows.windows.visible:
                     self.view.active = False
