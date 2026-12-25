@@ -247,10 +247,10 @@ def shown_value(entry: Entry, value: Any, hidden: bool) -> tuple[str, bool]:
         return (json.dumps(value, ensure_ascii=False), False) if value else (json.dumps(value), True)
     if value == "":
         return msgs.LOGIN_VALUE_EMPTY_TEXT.text(), True
-    return as_text(entry, value), False
+    return as_text(value), False
 
 
-def as_text(entry: Entry, value: Any) -> str:
+def as_text(value: Any) -> str:
     """``value`` as it is typed back in."""
     if value is None:
         return ""
@@ -452,21 +452,21 @@ class RowsView(ListView):
             self.app.push(ModelPicker(self.app, msgs.LOGIN_FRAME_PICK_SETTING.text(setting=entry.label),
                                       lambda model: self.take(entry, model), current=current))
         elif kind == "json":
-            self.app.push(JsonEditor(self.app, entry, as_text(entry, current), lambda text: self.typed(entry, text)))
+            self.app.push(JsonEditor(self.app, entry, as_text(current), lambda text: self.typed(entry, text)))
         else:
-            self.editing = LineEdit(as_text(entry, current), secret=entry.secret)
+            self.editing = LineEdit(as_text(current), secret=entry.secret)
 
     def cycle(self, entry: Entry, step: int) -> None:
         found = choices(entry)
         values = [*([""] if found.empty is not None else []), *found.values]
         if values:
-            text = as_text(entry, self.value(entry))
+            text = as_text(self.value(entry))
             at = values.index(text) if text in values else -1
             self.take(entry, values[(at + step) % len(values)])
 
     def pick_choice(self, entry: Entry) -> None:
         found = choices(entry)
-        current = as_text(entry, self.value(entry))
+        current = as_text(self.value(entry))
         items: list[PickItem] = []
         groups = found.groups or ((None, found.values),)
         if found.empty is not None:

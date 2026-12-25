@@ -15,6 +15,7 @@ from js import (
     cache_keepalive,
     cli,
     events,
+    login_defaults,
     logins,
     messages as msgs,
     model_client,
@@ -265,7 +266,7 @@ def test_repl_cancel_hook_partial_load_sampling_change_updates_next_turn(monkeyp
         calls += 1
         if calls == 1:
             raise asyncio.CancelledError
-        temperatures.append(kwargs["sampling"].temperature)
+        temperatures.append(login_defaults.sampling(args[0]).temperature)
 
     monkeypatch.setattr(cli.runtime, "run_turn_async", turn_stub(run_turn_stub))
 
@@ -297,7 +298,7 @@ def test_repl_input_hook_does_not_drop_existing_sampling_override(monkeypatch, t
     temperatures: list[float | None] = []
 
     def run_turn_stub(*args, **kwargs):
-        temperatures.append(kwargs["sampling"].temperature)
+        temperatures.append(login_defaults.sampling(args[0]).temperature)
 
     monkeypatch.setattr(cli.runtime, "run_turn_async", turn_stub(run_turn_stub))
 
@@ -313,7 +314,7 @@ def test_repl_input_hook_sampling_change_updates_turn_sampling(monkeypatch, tmp_
     temperatures: list[float | None] = []
 
     def run_turn_stub(*args, **kwargs):
-        temperatures.append(kwargs["sampling"].temperature)
+        temperatures.append(login_defaults.sampling(args[0]).temperature)
 
     monkeypatch.setattr(cli.runtime, "run_turn_async", turn_stub(run_turn_stub))
 
@@ -603,7 +604,7 @@ def test_repl_turn_end_hook_partial_load_sampling_change_updates_next_turn(monke
         if calls == 1:
             kwargs["event_hooks"].emit("turn_end", reason="stop")
             return None
-        temperatures.append(kwargs["sampling"].temperature)
+        temperatures.append(login_defaults.sampling(args[0]).temperature)
         return None
 
     monkeypatch.setattr(cli.runtime, "run_turn_async", turn_stub(run_turn_stub))

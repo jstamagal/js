@@ -846,7 +846,6 @@ async def compacted_turn_cancel(error=False):
 
     async def turn(*args, **kw):
         user = messages[-1]
-        context.compacted_during_turn = True
         append_compaction_mark(cfg.session_file, summary="previous work", keep_from=20)
         messages[:] = [
             M.compaction_summary_message("previous work"),

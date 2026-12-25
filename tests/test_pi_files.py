@@ -64,7 +64,7 @@ def test_pi_read_uses_complete_lines_at_each_cap(tmp_path):
     path.write_text(fits + "\nnext\n")
     cut = pi_read("sample", context=context)
     assert "offset=2" in _notice(cut, fits) and "\nnext" not in cut
-    assert provider_text(cap_result(read_tool("sample", context=context), 262144, _MAX_BYTES, context)) == cut
+    assert provider_text(cap_result(read_tool("sample", context=context), 262144, context)) == cut
     path.write_text(fits + "é\nnext\n")
     too_long = pi_read("sample", context=context)
     assert "é" not in too_long and "sample" in too_long

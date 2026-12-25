@@ -89,16 +89,17 @@ def _stream_once(status: TurnStatus, events: list):
         server = await asyncio.start_server(_serve_sse, "127.0.0.1", 0)
         port = server.sockets[0].getsockname()[1]
         try:
-            with stream_transport.net_role(status=status):
-                def on_text(chunk):
-                    events.append(("text", chunk, status.waiting_since))
+            stream_transport.set_role(status=status)
 
-                return await asyncio.wait_for(model_client.stream_model_async(
-                    model_id="t", provider_id="openai",
-                    provider_base_url=f"http://127.0.0.1:{port}/v1", provider_api_key="k",
-                    messages=[ai.user_message("hi")], tools=None, max_output_tokens=16,
-                    reasoning_effort=None, on_text=on_text,
-                ), 10)
+            def on_text(chunk):
+                events.append(("text", chunk, status.waiting_since))
+
+            return await asyncio.wait_for(model_client.stream_model_async(
+                model_id="t", provider_id="openai",
+                provider_base_url=f"http://127.0.0.1:{port}/v1", provider_api_key="k",
+                messages=[ai.user_message("hi")], tools=None, max_output_tokens=16,
+                reasoning_effort=None, on_text=on_text,
+            ), 10)
         finally:
             server.close()
             await server.wait_closed()
@@ -224,8 +225,9 @@ def test_requests_print_nothing_while_debugging_is_off(sink):
 def test_roles_label_subagent_and_compaction_lines(sink):
     lines = sink
     settings.bind_screen_settings({"DEBUG": True})
-    with stream_transport.net_role("Subagent 2", agent="summarizer"):
-        call = stream_transport.begin_call("https://api.deepseek.com", "deepseek/deepseek-v4-flash")
+    token = stream_transport.set_role("Subagent 2", agent="summarizer")
+    call = stream_transport.begin_call("https://api.deepseek.com", "deepseek/deepseek-v4-flash")
+    stream_transport.reset_role(token)
     with stream_transport.net_role(msgs.COMPACTING_ROLE.words()):
         stream_transport.begin_call("https://api.deepseek.com", "deepseek/deepseek-v4-flash")
     call.connected()

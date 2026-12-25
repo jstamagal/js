@@ -46,7 +46,7 @@ async def run_turn_async(cfg, system, messages, telemetry,
     trace=True,
     reasoning_effort_override=_UNSET, max_output_override=_UNSET,
     tool_registry=None, tool_context=None, suppress_output=False,
-    sampling=None, call_stats=None, event_hooks=None, mcp_host=None,
+    call_stats=None, event_hooks=None, mcp_host=None,
     steer=None, event_sink=None, approve=None,
     *, skill_catalog=None, checkpoint=None) -> None
 ```
@@ -187,7 +187,7 @@ forced) or the window is unknown. It emits a `context_budget` record. When
    (`COMPACTION_KEEP_RECENT_TOKENS`, halved for each overflow round when forced).
 
 Every rewrite calls `_rewritten()`: token state reset, `convo.rebuild()`,
-`context.compacted_during_turn = True`, cache marked broken. Between-turn
+cache marked broken. Between-turn
 compaction is not done here. That is `Conversation.maybe_compact` /
 `conversation.maybe_auto_compact_async` after the turn.
 

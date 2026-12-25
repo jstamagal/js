@@ -90,8 +90,8 @@ def reset_role(token: contextvars.Token) -> None:
 
 
 @contextlib.contextmanager
-def net_role(label: str = "", *, agent: str = "", status: Any = None) -> Iterator[None]:
-    token = set_role(label, agent=agent, status=status)
+def net_role(label: str) -> Iterator[None]:
+    token = set_role(label)
     try:
         yield
     finally:

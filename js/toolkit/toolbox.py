@@ -343,11 +343,10 @@ def write_revision(
     *,
     model: str = "",
     note: str = "",
-    scope: str = "",
     layer: Layer | None = None,
 ) -> str:
     """Promote a body to disk as revision N+1, archiving revision N first.
-    It goes to ``layer``, else to where ``scope`` saves ``name`` from ``cwd``."""
+    It goes to ``layer``, else to where a save of ``name`` from ``cwd`` goes."""
     if not _SAFE_NAME.match(name):
         return f"ERROR: {name!r} is not a valid tool name"
     body = body.strip()
@@ -361,7 +360,7 @@ def write_revision(
     if not any(isinstance(node, definitions) and node.name == name for node in tree.body):
         return f"ERROR: source must define a top-level function or class named {name!r}"
 
-    layer = layer or save_layer(cwd, scope, name)
+    layer = layer or save_layer(cwd, name=name)
     if isinstance(layer, str):
         return layer
     if not _jail_writes(layer):

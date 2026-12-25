@@ -302,7 +302,7 @@ async def _compact(state: ReplState, cfg: Config, model: str | None, focus: str,
         compact_cfg = state.config_for_turn(state.config_now(cfg))
         with output.using_sink(output.sink_of(state.telemetry)):
             await conversation.compact_and_say(compact_cfg, state.system, state.messages, model=model, focus=focus,
-                                               forced=forced, **compaction.compact_hooks(state, compact_cfg))
+                                               forced=forced, **compaction.compact_hooks(state))
     except snippets.SnippetError:
         raise
     except Exception as e:  # noqa: BLE001

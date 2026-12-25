@@ -17,16 +17,13 @@ the bug was that the path was never passed.
 
 from __future__ import annotations
 
-import asyncio
 import os
-import re
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from js import paths, run_assembly
-from js.toolkit import ToolContext, subagents
 from js.toolkit.registry import _agent_directories, described_agents, registry_for_roots
 
 
@@ -467,28 +464,3 @@ def test_the_task_list_is_every_agent_under_subagents_by_its_name_there(tmp_path
 
     assert sorted(described_agents(_agent_directories(root))) == [
         ("do", "Writes code."), ("research/deep", ""), ("triage", ""), ("worker", "")]
-
-
-def _task_agent(root: Path, **args) -> str:
-    async def worker(idx, total, item, context, cfg, tools, agent_id, *rest):
-        return agent_id
-
-    registry = registry_for_roots((root,))
-    ctx = ToolContext()
-    ctx.config = _cfg((root,))
-    ctx.subagent_worker = worker
-    return asyncio.run(subagents.dispatch_fan_out_async(registry.resolve("task"), {"tasks": ["test"], **args}, ctx))
-
-
-def test_a_task_agent_id_is_a_name_under_subagents_or_its_full_id(tmp_path):
-    root = _subagents_root(tmp_path)
-
-    assert _task_agent(root, agent_id="do") == "subagents/do"
-    assert _task_agent(root, agent_id="subagents/do") == "subagents/do"
-    assert _task_agent(root, agent_id="research/deep") == "subagents/research/deep"
-    refused = _task_agent(root)
-    assert refused.startswith("ERROR") and "agent_id" in refused
-    assert {"do", "research/deep", "triage", "worker"} <= set(re.findall(r"[\w/]+", refused))
-    assert "reviewer" not in refused
-    for outside in ("reviewer", "subagents", "research", "do:specific"):
-        assert _task_agent(root, agent_id=outside).startswith("ERROR"), outside

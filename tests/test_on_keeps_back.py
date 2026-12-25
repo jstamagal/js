@@ -130,7 +130,7 @@ def test_a_handler_with_an_unknown_command_says_so_and_gives_the_output_back(mon
             state.messages = [{"role": role, "content": "long " * 9000} for role in ("user", "assistant") * 4]
             keep = config(tmp_path, {"COMPACTION_KEEP_RECENT_TOKENS": 10})
             with output.using_sink(output.sink_of(telemetry)):
-                asyncio.run(conversation.compact_and_say(keep, "", state.messages, **compaction.compact_hooks(state, keep)))
+                asyncio.run(conversation.compact_and_say(keep, "", state.messages, **compaction.compact_hooks(state)))
             text = ""
         else:
             state.events.emit(event)
@@ -309,8 +309,8 @@ def test_a_compaction_says_what_no_handler_keeps_back(monkeypatch, tmp_path, cap
 
     async def compact():
         with output.using_sink(output.sink_of(state.telemetry)):
-            await conversation.compact_and_say(cfg, "SYS", state.messages, **compaction.compact_hooks(state, cfg))
-            await conversation.compact_and_say(cfg, "SYS", [], **compaction.compact_hooks(state, cfg))
+            await conversation.compact_and_say(cfg, "SYS", state.messages, **compaction.compact_hooks(state))
+            await conversation.compact_and_say(cfg, "SYS", [], **compaction.compact_hooks(state))
 
     asyncio.run(compact())
 

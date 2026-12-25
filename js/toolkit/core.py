@@ -459,8 +459,6 @@ class ToolContext(_turn_settings.ContextSettings):
     vision_enabled: bool = False
     model: str = ""                       # model id, for toolbox revision provenance
     kernel_session: Any = None            # the live IPython kernel, one per process
-    # Runs one subagent in place of `subagents._run_one_task_async`, here and below; None is that.
-    subagent_worker: Any = field(default=None, repr=False)
     skill_catalog: SkillCatalog | None = field(default=None, repr=False)
     # This agent's seat on the bus (js.swarm.Agent, js.board): the main
     # agent's, a subagent's, a swarm agent's. None until one is given.
@@ -488,8 +486,6 @@ class ToolContext(_turn_settings.ContextSettings):
     task_depth: int = 0                   # subagent nesting: 0 on the main turn, parent's + 1 on a child
     # The context size the turn last measured, in tokens.
     context_tokens: int = 0
-    tokens_until_compaction: int | None = None
-    compacted_during_turn: bool = False
     # Token accounting kept across the turns of this context; the runtime
     # creates it on the first turn.
     context_budget_state: TokenState | None = field(default=None, repr=False)
@@ -502,7 +498,6 @@ class ToolContext(_turn_settings.ContextSettings):
     last_prompt_tokens: int = 0
     last_cached_tokens: int = 0
     last_output_tokens: int = 0
-    last_incomplete_reason: str | None = None
     # Wall-clock time the last main-conversation response finished; None
     # until one has. Compaction reads it as the age of the prompt cache.
     last_request_at: float | None = None

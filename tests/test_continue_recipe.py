@@ -5,7 +5,7 @@ import shlex
 import pytest
 from turn_driver import config, reply
 
-from js import cli, command_line, logins, run_assembly, runtime
+from js import cli, command_line, login_defaults, logins, run_assembly, runtime
 
 
 class Terminal:
@@ -28,7 +28,7 @@ def _requests(monkeypatch):
         requests.append({
             "model": cfg.model, "provider": cfg.provider_id, "url": cfg.provider_base_url,
             "effort": kw.get("reasoning_effort_override", cfg.reasoning_effort),
-            "sampling": kw["sampling"].as_dict_nonnull(),
+            "sampling": login_defaults.sampling(cfg).as_dict_nonnull(),
             "tools": kw["tool_registry"].openai_specs(), "system": system,
         })
         return await original(cfg, system, messages, telemetry, **kw)

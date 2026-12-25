@@ -7,7 +7,7 @@ import asyncio
 import time
 from concurrent.futures import Future
 
-from js.toolkit import ToolContext, task_jobs
+from js.toolkit import task_jobs
 
 
 def on_loop(loop, coro, timeout: float = 10):
@@ -33,4 +33,4 @@ def finish(job, text: str = "synthetic result") -> None:
     job.task.set_result(text)
     for worker in job.workers:
         worker.fate = "done"
-    task_jobs._settled(job, ToolContext())
+    task_jobs._settled(job)

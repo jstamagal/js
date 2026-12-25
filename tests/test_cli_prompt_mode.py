@@ -25,6 +25,7 @@ from js import (
     compaction_settings,
     context_window,
     conversation,
+    login_defaults,
     messages as msgs,
     model_metadata,
     owning_loop,
@@ -1149,22 +1150,6 @@ def test_auto_compact_triggers_at_80_and_forces_at_90(monkeypatch, tmp_path):
     assert [call["forced"] for call in calls] == [False, True]
 
 
-def test_auto_compact_measures_fullness_after_truncated_replies(monkeypatch, tmp_path):
-    calls = []
-    monkeypatch.setattr(cli.compaction, "compact_now", AsyncMock(side_effect=lambda *a, **kw: calls.append(kw) or msgs.COMPACTED.said(keep_from=1, total=2, model="fixture")))
-    monkeypatch.setattr(cli.runtime.T.STOCK_CONTEXT, "context_budget_state", CountedTokens(10))
-    monkeypatch.setattr(cli.runtime.T.STOCK_CONTEXT, "last_incomplete_reason", "max_output_tokens", raising=False)
-    cfg = _auto_compact_cfg(tmp_path)
-    state = _auto_state(cfg)
-    for _ in range(3):
-        _auto_compact(cfg, state)
-    assert calls == []
-    monkeypatch.setattr(cli.runtime.T.STOCK_CONTEXT, "context_budget_state", CountedTokens(95))
-    _auto_compact(cfg, state)
-    assert len(calls) == 1
-    assert calls[0]["forced"] is True
-
-
 def test_auto_compact_pauses_after_two_consecutive_fires_and_resets_below_trigger(monkeypatch, tmp_path, capsys):
     calls: list[dict] = []
     monkeypatch.setattr(cli.compaction, "compact_now", AsyncMock(side_effect=lambda *a, **kw: calls.append(kw) or msgs.COMPACTED.said(keep_from=1, total=2, model="fixture")))
@@ -1568,7 +1553,7 @@ def test_one_shot_model_override_sends_that_models_saved_sampling(monkeypatch, t
     seen = {}
 
     def fake_run_turn(cfg, system, messages, telemetry, trace=False, tool_context=None, **kwargs):
-        seen["sampling"] = kwargs.get("sampling")
+        seen["sampling"] = login_defaults.sampling(cfg)
         messages.append({"role": "assistant", "content": "ok"})
 
     monkeypatch.setattr(cli.runtime, "run_turn_async", turn_stub(fake_run_turn))

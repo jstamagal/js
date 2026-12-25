@@ -72,7 +72,6 @@ def test_turn_recovery_does_not_rebuild_or_summarize_after_required_persist_fail
     assert setup.messages == before
     assert setup.convo.ai is ai_before
     assert (setup.convo.sent, setup.convo.schemas) == trace_before
-    assert not getattr(setup.context, "compacted_during_turn", False)
     assert "context_clear_failed" in setup.kinds()
     assert "context_results_cleared" not in setup.kinds()
 

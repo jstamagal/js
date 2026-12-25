@@ -117,18 +117,13 @@ def stat(live: Path) -> os.stat_result:
 
 
 @contextlib.contextmanager
-def open_read(live: Path, *, binary: bool = False, shared_lock: bool = False) -> Iterator[IO[Any]]:
-    """Open `live`'s bytes for reading, from the live file or its archive.
-    `shared_lock` takes LOCK_SH on a live file, as session readers do; an
-    archive is never written, so it needs none."""
+def open_read(live: Path, *, binary: bool = False) -> Iterator[IO[Any]]:
+    """Open `live`'s bytes for reading, from the live file or its archive."""
     found = located(live)
     if found is None:
         raise FileNotFoundError(2, "No such file", str(live))
-    is_live = found == Path(live)
-    opener = open if is_live else _opener(found)
+    opener = open if found == Path(live) else _opener(found)
     with opener(found, "rb") if binary else opener(found, "rt", encoding="utf-8", errors="replace") as stream:
-        if shared_lock and is_live:
-            fcntl.flock(stream.fileno(), fcntl.LOCK_SH)
         yield stream
 
 

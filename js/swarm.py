@@ -613,10 +613,6 @@ def roster_text(members: list[dict]) -> str:
     return "\n".join(lines) or msgs.SWARM_ROSTER_EMPTY
 
 
-def roster(room: Room, me: str | None = None) -> str:
-    return roster_text(standing(room, me))
-
-
 def board_text(cells: list[Cell]) -> str:
     """The work board as the model and the operator read it."""
     from . import messages as msgs
@@ -791,7 +787,7 @@ def main(argv: list[str] | None = None) -> int:
         msg = Room(a.root).send(a.sender, a.to, body, a.kind)
         print(msgs.SWARM_SENT.words(seq=msg.seq))
     elif a.cmd == "members":
-        print(roster(Room(a.root)))
+        print(roster_text(standing(Room(a.root))))
     elif a.cmd == "quiet":
         return 0 if Room(a.root).quiet() else 1
     elif a.cmd == "cells":

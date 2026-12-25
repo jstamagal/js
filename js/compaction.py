@@ -451,7 +451,7 @@ async def maybe_auto_compact_async(
     return out
 
 
-def compact_hooks(state: ReplState, cfg: Config) -> dict:
+def compact_hooks(state: ReplState) -> dict:
     """The ``emit`` keyword a compaction call takes: notices print, other
     events go to the state's `on` handler table when it has one."""
     hook_table = state.events

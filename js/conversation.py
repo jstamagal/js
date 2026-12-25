@@ -296,7 +296,7 @@ async def idle_compact_async(cfg: Config, state: ReplState) -> None:
             result = await compaction.compact_now(
                 active_cfg, state.system, state.messages, context=context,
                 trigger={"phase": "idle", "context_tokens": context.last_prompt_tokens + context.last_output_tokens},
-                **compaction.compact_hooks(state, active_cfg),
+                **compaction.compact_hooks(state),
             )
     except snippets.SnippetError:
         raise
@@ -330,7 +330,7 @@ async def maybe_auto_compact_async(cfg: Config, state: ReplState) -> None:
                 lambda: context_window.resolve_context_window(
                     active_cfg.model, active_cfg.provider_id, active_cfg.provider_base_url
                 ),
-                **compaction.compact_hooks(state, active_cfg),
+                **compaction.compact_hooks(state),
             )
             for notice in outcome.notices:
                 msgs.say_said(notice)

@@ -14,8 +14,7 @@ from `Repl.run` with these arguments:
 
 A sent line is echoed and handed to `on_line` as its Enter is read, before the keys after it.
 
-Tests swap parts through the hooks `application_factory` and
-`handler_factory`.
+Tests take the application through the hook `application_factory`.
 
 The layout is an `HSplit` inside a `FloatContainer`. Top to bottom:
 
@@ -271,13 +270,13 @@ agent's window closes by itself (`WINDOW_CLOSE`), and then the row and o both
 say `/window reopen HANDLE` opens it again.
 
 Bare `/jobs open` and Ctrl-W a give the pane the focus; it keeps it once the
-command is done (`screen.KeysPane.asked`, re-applied after `on_line`) until
+command is done, until
 esc, q or Ctrl-W a. While it has the focus the status bar is replaced by its
 keys, `AGENTS: ↑↓ move · enter fold · o window · m message · p pause · x stop
 · n new · esc input · q close · ? keys`, built from the same table that binds
 them (`screen._agents_pane`, `screen.pane_keys`); the normal bar comes back
 when the focus leaves. Another focusable pane gets the same by adding a
-`screen.KeysPane` to `build_app`'s ``panes``. k/j move too, m puts `/jobs
+`screen.KeysPane` to ``panes`` in `build_app`. k/j move too, m puts `/jobs
 send HANDLE ` on the input line, p pauses or resumes it and what is beneath
 it, x twice stops them (any other key between the two calls the stop off; x
 on an agent that has ended says so), n puts `/jobs new ` on the input line,

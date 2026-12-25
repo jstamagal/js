@@ -269,7 +269,6 @@ def _child_context(parent: ToolContext, registry: Any, agent: str) -> ToolContex
     # A subagent gets its own kernel (kernel_session stays None) but the
     # parent's per-turn settings, which it keeps while it runs.
     child = ToolContext(cwd=parent.cwd, model=parent.model, **_turn_settings.inherit(parent))
-    child.subagent_worker = parent.subagent_worker
     child.tool_registry = registry
     child.tool_ceiling = parent.tool_ceiling
     child.agent_id = agent
@@ -642,7 +641,6 @@ async def _run_one_task_async(
         turn_kwargs = {
             "trace": window is not None,
             "suppress_output": window is None,
-            "sampling": login_defaults.sampling(cfg),
             "event_hooks": (None if parent_context.tool_call_hooks is None
                             else RefusableOnly(parent_context.tool_call_hooks)),
             "approve": parent_context.tool_approval,
@@ -683,7 +681,7 @@ async def _run_one_task_async(
 
                 async def resume(text: str) -> None:
                     """One turn typed in its window, on its own session."""
-                    kwargs = {**turn_kwargs, "sampling": login_defaults.sampling(chat.cfg)}
+                    kwargs = dict(turn_kwargs)
                     if worker.agent != agent_id:
                         # The task call chose its effort for the agent it named.
                         kwargs.pop("reasoning_effort_override", None)
@@ -878,7 +876,6 @@ def _prepare_fan_out(
         except ValueError as exc:
             raise task_jobs.Refused(f"ERROR: {exc}") from exc
 
-    worker = context.subagent_worker or _run_one_task_async
     # With no chat to file it under, the run is a chat of its own, kind `task`.
     parent_cfg = context.config or config.from_env(save_session=True, chat_kind="task")
     # The roots the child loads from (`agent_prompt_config`); a config that
@@ -901,8 +898,8 @@ def _prepare_fan_out(
         node.queue()
         async with subagent_gate.slot(limit):
             node.begin()
-            return await worker(idx, len(labelled), item, context, parent_cfg, full_registry, agent_id, session_id,
-                                model, **more)
+            return await _run_one_task_async(idx, len(labelled), item, context, parent_cfg, full_registry, agent_id,
+                                             session_id, model, **more)
 
     return _Run(agent_id, list(enumerate((item for item, _label in labelled), 1)),
                 [label for _item, label in labelled], start)
@@ -994,10 +991,10 @@ def _start(run: _Run, context: ToolContext, *, background: bool = True) -> task_
     return job
 
 
-def _start_background(run: _Run, context: ToolContext, *, resuming: str = "") -> str:
+def _start_background(run: _Run, context: ToolContext) -> str:
     return task_jobs.started_text(_start(run, context), pollable=_pollable(context),
                                   comes_back=_when_idle(context) if _results_come_back(context) else None,
-                                  left=subagent_budget.left(context), resuming=resuming)
+                                  left=subagent_budget.left(context))
 
 
 def _results_come_back(context: ToolContext) -> bool:
@@ -1131,7 +1128,7 @@ def _resumed(worker: task_jobs.Worker, handle: str, text: str, model: str, reaso
     run = _prepare_fan_out([text], worker.agent, str(session_store.chat_of(worker.session_file)),
                            model or worker.model, context, reasoning or worker.effort, "background",
                            any_agent=True, resumed=kept)
-    started = _start_background(run, context, resuming=handle)
+    started = _start_background(run, context)
     # Said before its handle line, which stays the last.
     lead, _, last = started.rpartition("\n")
     runs_on = ", effort ".join(part for part in (worker.model, worker.effort) if part)

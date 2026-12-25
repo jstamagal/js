@@ -216,7 +216,7 @@ def test_send_tool_posts_from_the_agent_on_the_context(tmp_path):
     assert [m.body for m in other.inbox.drain()] == ["hi b"]
     roster = who.handler(context=on_bus)
     assert all(re.search(rf"\b{name}\b", roster) for name in ("a", "b"))
-    assert swarm.roster(agent.room, "a") in roster  # as "a" sees it
+    assert swarm.roster_text(swarm.standing(agent.room, "a")) in roster  # as "a" sees it
     assert send.handler(to="b", text="x", context=ToolContext(cwd=tmp_path)).startswith("ERROR")
 
 
@@ -741,16 +741,6 @@ def test_swarm_agent_turn_is_on_disk_before_it_ends(tmp_path, monkeypatch):
     spec = _spec(tmp_path, [{"name": "a", "agent": "voice", "opener": "go", "session": "s-a", "cwd": str(tmp_path)}])
     assert swarm_run.run(spec, out=io.StringIO()) == 0
     assert on_disk == [["user", "assistant", "tool"]]
-
-
-def test_swarm_runner_accepts_agent_configuration_service(tmp_path):
-    configured = []
-    def configure(spec):
-        configured.append(spec.name)
-        raise ValueError("configuration refused")
-    spec = _spec(tmp_path, [{"name": "a", "opener": "go", "cwd": str(tmp_path)}])
-    assert swarm_run.run(spec, out=io.StringIO(), configure=configure) == 1
-    assert configured == ["a"]
 
 
 def test_bus_send_hands_its_message_to_the_result_event(tmp_path, capsys):

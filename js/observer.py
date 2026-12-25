@@ -113,9 +113,9 @@ def observe(seat: Any, owner: str, chat: Any, turn_kwargs: dict | None = None) -
     """Start the observer, in the background, on the worker whose
     conversation is ``chat`` (`js.conversation.Conversation`), sitting at
     ``seat``, whose parent's task owner is ``owner``. ``turn_kwargs`` are
-    what its turns ran with: the observer's turn keeps its sampling and
-    effort. False when none starts: the worker reports to no one or has no
-    saved chat. Whether it is wanted at all is `wanted`."""
+    what its turns ran with: the observer's turn keeps its effort. False
+    when none starts: the worker reports to no one or has no saved chat.
+    Whether it is wanted at all is `wanted`."""
     if seat is None or getattr(seat, "up", None) is None:
         return False
     session_file = Path(chat.cfg.session_file)
@@ -127,8 +127,7 @@ def observe(seat: Any, owner: str, chat: Any, turn_kwargs: dict | None = None) -
     # Its board, its inbox and its job are the worker's, not the observer's.
     context.seat = None
     context.task_worker = None
-    kept = {key: value for key, value in (turn_kwargs or {}).items()
-            if key in ("sampling", "reasoning_effort_override")}
+    kept = {key: value for key, value in (turn_kwargs or {}).items() if key == "reasoning_effort_override"}
     prompt = snippets.render("observer")
     with _lock:
         _pending[owner] += 1
@@ -202,9 +201,6 @@ def _audit(chat: Any, session_file: Path, messages: list[dict], context: Any, ke
                 kept = {key: value for key, value in kept.items() if key != "reasoning_effort_override"}
         kwargs: dict[str, Any] = {**kept, "trace": False, "suppress_output": True,
                                   "approve": lambda call: None if call.get("name") == TOOL else REFUSED}
-        if model:
-            # The sampling the worker's model had is not this one's.
-            kwargs.pop("sampling", None)
         if effort:
             kwargs["reasoning_effort_override"] = effort
         stats: list[dict] = []

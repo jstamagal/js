@@ -206,11 +206,8 @@ def _prepare_turn_context(context: ToolContext, cfg: Config, request: ModelReque
     context.attach_chat(cfg.session_file)
     context_window.install_context_window_overrides(cfg)
     context.model = request.model
-    context.last_incomplete_reason = None
     context.last_output_tokens = 0
-    context.compacted_during_turn = False
     context.context_tokens = 0
-    context.tokens_until_compaction = None
     context.turn_status.reset()
     token_state = context_window.token_state(cfg, context)
     context.vision_enabled = context.config.vision_enabled
@@ -287,7 +284,7 @@ def _note_user_skill(messages: list[dict], registry: ToolRegistry) -> None:
         note_skill_loaded(user_skill)
 
 
-async def _record_assistant(reply: ModelReply, *, cfg: Config, request: ModelRequest, system: str,
+async def _record_assistant(reply: ModelReply, *, request: ModelRequest, system: str,
                             messages: list[dict], convo: TurnConvo, registry: ToolRegistry,
                             context: ToolContext, token_state: context_budget.TokenState,
                             telemetry: Telemetry, events: TurnEvents, sink: StreamSink,
@@ -529,7 +526,6 @@ async def run_turn_async(cfg: Config, system: str, messages: list[dict],
              tool_registry: ToolRegistry | None = None,
              tool_context: ToolContext | None = None,
              suppress_output: bool = False,
-             sampling: Sampling | None = None,
              call_stats: list[dict] | None = None,
              event_hooks: event_mod.EventHooks | event_mod.RefusableOnly | None = None,
              mcp_host: Any = None,
@@ -578,15 +574,15 @@ async def run_turn_async(cfg: Config, system: str, messages: list[dict],
     while True:
         if now is not cfg:
             # Its role is on another entry than the caller's: the caller goes on with it.
-            sampling, context.moved_to = None, now
+            context.moved_to = now
             if (worker := context.task_worker) is not None:
                 worker.model = providers.qualified_model_id(now.provider_id, now.model)
         try:
             return await _run_turn(
                 now, system, messages, telemetry, trace=trace, reasoning_effort_override=reasoning_effort_override,
                 max_output_override=max_output_override, tool_registry=tool_registry, tool_context=context,
-                suppress_output=suppress_output, sampling=sampling, call_stats=call_stats, event_hooks=event_hooks,
-                mcp_host=mcp_host, steer=steer, event_sink=event_sink, approve=approve, skill_catalog=skill_catalog,
+                suppress_output=suppress_output, call_stats=call_stats, event_hooks=event_hooks, mcp_host=mcp_host,
+                steer=steer, event_sink=event_sink, approve=approve, skill_catalog=skill_catalog,
                 checkpoint=checkpoint, begun=events, tried=tried)
         except ModelMovedError as moved:
             now, events = moved.cfg, moved.events
@@ -604,17 +600,16 @@ def _tell_passed(cfg: Config, context: ToolContext) -> None:
 
 async def _run_turn(cfg: Config, system: str, messages: list[dict], telemetry: Telemetry, *, trace: bool,
                     reasoning_effort_override: Any, max_output_override: Any, tool_registry: ToolRegistry | None,
-                    tool_context: ToolContext, suppress_output: bool, sampling: Sampling | None,
-                    call_stats: list[dict] | None, event_hooks: Any, mcp_host: Any, steer: Any, event_sink: Any,
-                    approve: Any, skill_catalog: skills.SkillCatalog | None, checkpoint: Callable[[], None] | None,
+                    tool_context: ToolContext, suppress_output: bool, call_stats: list[dict] | None,
+                    event_hooks: Any, mcp_host: Any, steer: Any, event_sink: Any, approve: Any,
+                    skill_catalog: skills.SkillCatalog | None, checkpoint: Callable[[], None] | None,
                     begun: TurnEvents | None, tried: set[str]) -> None:
     """`run_turn_async` on one model. ``begun`` are the events of a turn that
     another entry of the role began, and ``tried`` the entries it was on.
     Raises `ModelMovedError` when the model fails for good and its role has
     another."""
-    if sampling is None:
-        # The sampling of the model this turn runs, resolved like every other.
-        sampling = login_defaults.sampling(cfg)
+    # The sampling of the model this turn runs, resolved like every other.
+    sampling = login_defaults.sampling(cfg)
     cfg = login_defaults.for_turn(cfg)
     _settings.bind_live_settings(getattr(cfg, "settings", None))
     request = _turn_request(
@@ -738,7 +733,7 @@ async def _run_turn(cfg: Config, system: str, messages: list[dict], telemetry: T
         while True:
             reply = await caller.call(phase="midturn" if durable_side_effects_started else "preflight")
             pending_calls, incomplete_reason, dispatch_registry = await _record_assistant(
-                reply, cfg=cfg, request=request, system=system, messages=messages, convo=convo,
+                reply, request=request, system=system, messages=messages, convo=convo,
                 registry=active_registry, context=active_context, token_state=token_state,
                 telemetry=telemetry, events=events, sink=sink, suppress_output=suppress_output,
             )

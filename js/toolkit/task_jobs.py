@@ -681,7 +681,7 @@ def _save(job: TaskJob, text: str) -> None:
         job.saved = False
 
 
-def _settled(job: TaskJob, context: ToolContext) -> None:
+def _settled(job: TaskJob) -> None:
     """``job``'s task is over: its call has its result, or, when nobody
     waits for it, its owner is told."""
     job.finished_at = time.monotonic()
@@ -759,7 +759,7 @@ def start(
 
     gathered = job.gather(assemble)
     job.task = listed(gathered, f"task {job.id} (background)") if background else asyncio.create_task(gathered)
-    job.task.add_done_callback(lambda _done: _settled(job, context))
+    job.task.add_done_callback(lambda _done: _settled(job))
     for worker, (idx, item) in zip(job.workers, indexed_items):
         run = worker.run(coro_factory, idx, item)
         worker.started_as(asyncio.create_task(run) if background else listed(run, f"{worker.handle} {job.agent_id}"))
@@ -833,7 +833,7 @@ def pause_tree(target: TaskJob | Worker, paused: bool) -> list[Worker]:
 # -- what the caller reads ----------------------------------------------------------
 
 def started_text(job: TaskJob, *, pollable: bool = True, comes_back: str | None = None,
-                 left: int | None = None, resuming: str = "") -> str:
+                 left: int | None = None) -> str:
     """What a call that starts ``job`` returns. ``pollable`` says the caller
     has the `task` tool to watch and talk to it with. ``comes_back``, when
     the result is handed to the caller on its own so it does not wait on it,

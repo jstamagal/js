@@ -178,7 +178,6 @@ class AgentsView:
         self.note = ""
         # Set by the screen: move the focus to the pane, or back to the input.
         self.focus_pane: Callable[[], None] | None = None
-        self.focus_input: Callable[[], None] | None = None
         self._touched = 0
         self._cache: tuple[float, tuple, list] | None = None
         # The rows of the last frame by what they say, and the formats of the

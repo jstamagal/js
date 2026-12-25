@@ -17,12 +17,12 @@ from js.toolkit.core import Tool, ToolContext, ToolResult
 @pytest.mark.parametrize("cap", [1, 10, 64, 129])
 @pytest.mark.parametrize("text", ["é" * 200, "😀" * 200], ids=["two-byte", "four-byte"])
 def test_hard_result_caps_include_marker_bytes(cap, text):
-    result = result_caps.cap_result(text, cap, inline_cap=0)
+    result = result_caps.cap_result(text, cap, ToolContext(max_tool_result_inline_bytes=0))
     assert len(result.encode("utf-8")) <= cap
     assert "�" not in result
     # Not a bare head of the text: something in it says that it was cut.
     assert not text.startswith(result)
-    assert result_caps.cap_result("é", 2, inline_cap=0) == "é"
+    assert result_caps.cap_result("é", 2, ToolContext(max_tool_result_inline_bytes=0)) == "é"
 
 
 def test_spill_counts_utf8_and_budgets_notice_and_preview(tmp_path):

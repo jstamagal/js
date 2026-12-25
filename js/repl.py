@@ -510,7 +510,6 @@ class Turns:
             await agent_messages.initialize(
                 turn_cfg, state.prompt_spec, state.messages, self.telemetry, system=state.system,
                 tool_registry=state.tool_registry,
-                sampling=login_defaults.sampling(turn_cfg),
                 event_hooks=state.events, mcp_host=state.mcp_host,
                 echo_user=display_mod.echo_user,
             )
@@ -780,7 +779,6 @@ class Turns:
                 started=lambda: conversation.append_turn(cfg, user_message),
                 reasoning_effort_override=turn_cfg.reasoning_effort,
                 max_output_override=turn_cfg.max_output_tokens,
-                sampling=login_defaults.sampling(turn_cfg),
                 event_hooks=state.events,
                 mcp_host=state.mcp_host,
                 steer=lambda: self._take_steer(turn_cfg),

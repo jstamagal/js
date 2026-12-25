@@ -5,7 +5,7 @@ import copy
 import pytest
 
 from js import paths, result_caps, tool_errors
-from js.toolkit.core import Output
+from js.toolkit.core import Output, ToolContext
 from js.toolkit.results import result_text
 
 
@@ -24,7 +24,7 @@ def test_output_content_is_not_an_error(content):
 @pytest.mark.parametrize("cap", [0, 40])
 def test_output_semantics_survive_result_caps(cap):
     result = Output("ERROR " + "log line\n" * 100)
-    capped = result_caps.cap_result(result, cap, inline_cap=0)
+    capped = result_caps.cap_result(result, cap, ToolContext(max_tool_result_inline_bytes=0))
     assert isinstance(capped, Output)
     assert not result_text(capped, screen=True)[1]
     batch = result_caps.cap_batch_results([result], 40)
@@ -36,8 +36,8 @@ def test_output_semantics_survive_result_caps(cap):
 
 @pytest.mark.parametrize("content", ["ERROR " + "line\n" * 1000, "ERROR \udc80 malformed log"])
 def test_output_semantics_survive_spill_and_sanitizing(content, tmp_path, monkeypatch):
-    monkeypatch.setattr(paths, "tool_results_dir", lambda: tmp_path)
-    capped = result_caps.cap_result(Output(content), 2000, inline_cap=1000)
+    monkeypatch.setattr(paths, "tool_results_dir", lambda *_: tmp_path)
+    capped = result_caps.cap_result(Output(content), 2000, ToolContext(max_tool_result_inline_bytes=1000, chat_dir=tmp_path))
     assert isinstance(capped, Output)
     assert not result_text(capped, screen=True)[1]
     tracker = tool_errors.ToolErrorTracker(limit=1)
@@ -50,8 +50,8 @@ def test_batch_cap_keeps_spill_pointer(is_content, tmp_path, monkeypatch):
     raw = "ERROR log entry\n" * 10000
     if is_content:
         raw = Output(raw)
-    monkeypatch.setattr(paths, "tool_results_dir", lambda: tmp_path)
-    spilled = result_caps.cap_result(raw, 200000, inline_cap=51200)
+    monkeypatch.setattr(paths, "tool_results_dir", lambda *_: tmp_path)
+    spilled = result_caps.cap_result(raw, 200000, ToolContext(max_tool_result_inline_bytes=51200, chat_dir=tmp_path))
     capped = result_caps.cap_batch_results([spilled] * 8, 200000)
     for result in capped:
         assert len(result.encode()) <= 25000
@@ -61,8 +61,9 @@ def test_batch_cap_keeps_spill_pointer(is_content, tmp_path, monkeypatch):
 
 
 def test_per_result_cap_keeps_spill_pointer(tmp_path, monkeypatch):
-    monkeypatch.setattr(paths, "tool_results_dir", lambda: tmp_path)
-    capped = result_caps.cap_result("line\n" * 1000, 400, inline_cap=1000)
+    monkeypatch.setattr(paths, "tool_results_dir", lambda *_: tmp_path)
+    capped = result_caps.cap_result("line\n" * 1000, 400,
+                                    ToolContext(max_tool_result_inline_bytes=1000, chat_dir=tmp_path))
     assert len(capped.encode()) <= 400
     assert str(next(tmp_path.glob("result-*.txt"))) in capped
     assert '"start_byte": 0' in capped

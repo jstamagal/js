@@ -212,7 +212,6 @@ def test_a_cold_cache_clears_old_tool_results_first(tmp_path, monkeypatch):
     assert calls == []
     assert setup.convo.ai is not before
     assert microcompact.MICROCOMPACT_CLEARED_MESSAGE in str(setup.convo.ai)
-    assert setup.context.compacted_during_turn is True
     assert setup.context.cache_read_baseline is None
 
 
@@ -278,7 +277,6 @@ def test_overflow_recovery_clears_and_rebuilds_the_convo(tmp_path, monkeypatch):
     assert calls == []
     assert microcompact.MICROCOMPACT_CLEARED_MESSAGE in str(setup.convo.ai)
     assert (setup.convo.sent, setup.convo.schemas) == (0, True)
-    assert setup.context.compacted_during_turn is True
     assert setup.context.cache_read_baseline is None
 
 
@@ -320,7 +318,6 @@ def test_the_turn_compacts_past_the_window_less_the_reply_and_the_headroom(tmp_p
         setup.tokens.record_provider_usage(SimpleNamespace(input_tokens=held, output_tokens=0),
                                            messages=setup.messages, system="SYSTEM")
         assert setup.fit(phase="preflight") is compacts
-        assert setup.context.tokens_until_compaction == 17_000 - held
     assert len(calls) == 1
 
 

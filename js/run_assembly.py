@@ -90,7 +90,7 @@ class SettledRun:
     def turn_kwargs(self, **more: Any) -> dict[str, Any]:
         """The `runtime.run_turn_async` arguments for this run, with ``more`` on top."""
         effort = {} if self.effort is None else {"reasoning_effort_override": self.effort}
-        return {"tool_registry": self.registry, "sampling": login_defaults.sampling(self.config), **effort, **more}
+        return {"tool_registry": self.registry, **effort, **more}
 
 
 def registry_for(cfg: Any) -> Any:

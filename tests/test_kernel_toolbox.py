@@ -65,7 +65,7 @@ def saved_header(path: Path) -> dict:
 
 def save_global(cwd: Path, name: str, body: str, **options) -> str:
     """A save to the top of the home toolbox, where `layers(cwd)[0].directory` is."""
-    return tbmod.write_revision(cwd, name, body, scope="global", **options)
+    return tbmod.write_revision(cwd, name, body, layer=tbmod.save_layer(cwd, "global", name), **options)
 
 
 def project_toolbox(cwd: Path) -> Path:
@@ -223,7 +223,8 @@ def test_revision_numbering_does_not_mix_global_and_project_archives(ctx):
     cwd = Path(ctx.cwd)
     project_dir = project_toolbox(cwd)
     for scope in ("global", "local"):
-        tbmod.write_revision(cwd, "adder", "def adder():\n    return 1\n", scope=scope)
+        tbmod.write_revision(cwd, "adder", "def adder():\n    return 1\n",
+                             layer=tbmod.save_layer(cwd, scope, "adder"))
     global_dir = tbmod.layers(cwd)[0].directory
     archive = global_dir / ".history" / "adder.r9.py"
     archive.parent.mkdir()
@@ -352,7 +353,8 @@ def test_history_and_restore_reach_a_global_tool_a_project_copy_hides(ctx):
     project_toolbox(cwd)
     save_global(cwd, "bar", "def bar():\n    return 'g1'\n")
     save_global(cwd, "bar", "def bar():\n    return 'g2'\n")
-    tbmod.write_revision(cwd, "bar", "def bar():\n    return 'p1'\n", scope="local")
+    tbmod.write_revision(cwd, "bar", "def bar():\n    return 'p1'\n",
+                         layer=tbmod.save_layer(cwd, "local"))
 
     global_file, project_file = tbmod.layers(cwd)[0].directory / "bar.py", project_toolbox(cwd) / "bar.py"
     assert str(project_file) in tbmod.toolbox(action="history", name="bar", context=ctx)
@@ -1086,12 +1088,12 @@ def test_saving_to_global_archives_the_global_body_even_when_a_project_copy_shad
     cwd = Path(ctx.cwd)
     global_dir, project_dir = tbmod.layers(cwd)[0].directory, project_toolbox(cwd)
     tbmod.write_revision(cwd, "summarise", "def summarise():\n    return 'g1'\n",
-                         model="qwen", scope="global")
+                         model="qwen", layer=tbmod.save_layer(cwd, "global"))
     tbmod.write_revision(cwd, "summarise", "def summarise():\n    return 'p1'\n",
-                         model="fable", scope="local")
+                         model="fable", layer=tbmod.save_layer(cwd, "local"))
 
     report = tbmod.write_revision(cwd, "summarise", "def summarise():\n    return 'g2'\n",
-                                  model="opus", scope="global")
+                                  model="opus", layer=tbmod.save_layer(cwd, "global"))
 
     archived = global_dir / ".history" / "summarise.r1.py"
     assert str(global_dir / "summarise.py") in report and "2" in numbers(report, global_dir / "summarise.py")
