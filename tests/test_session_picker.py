@@ -254,6 +254,7 @@ def test_the_picker_is_given_the_settings_and_the_theme(monkeypatch):
 
 def test_a_missing_binary_is_an_error_that_names_the_build_command(monkeypatch, tmp_path):
     monkeypatch.setattr(tool_binaries, "TOOLS_DIR", tmp_path)
+    monkeypatch.setenv("PATH", str(tmp_path))  # an installed js has its parts there
     with pytest.raises(tool_binaries.NotBuilt, match="js-sessions .*just install"):
         session_picker.pick_session(tmp_path)
 
