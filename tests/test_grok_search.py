@@ -131,7 +131,7 @@ def test_a_search_the_reply_lists_counts_without_a_count_or_a_link(monkeypatch: 
     assert web_search.grok_search("anything", context=ToolContext(cwd=tmp_path)) == "Nothing was published on it."
 
 
-_FROM_MEMORY = {"output": [{"type": "message", "content": [{"type": "output_text", "text": "From memory."}]}],
+_FROM_MEMORY = {"output": [{"type": "web_search_call", "status": "failed"}, {"type": "message", "content": [{"type": "output_text", "text": "From memory."}]}],
                 "usage": {"num_server_side_tools_used": 0}}
 
 

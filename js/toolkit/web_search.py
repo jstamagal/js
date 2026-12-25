@@ -420,7 +420,7 @@ def _ask_grok(route: ModelRoute, payload: dict[str, Any], context: ToolContext) 
         return f"ERROR: {model} gave no answer (status {status or 'unknown'}){detail}"
     searches = (reply.get("usage") or {}).get("num_server_side_tools_used")
     # A web_search_call or the like is a search: the request has no other tools.
-    if not (searches or urls or any(item["type"].endswith("_call") for item in items)):
+    if not (searches or urls or any(item["type"].endswith("_call") and item.get("status") != "failed" for item in items)):
         return f"ERROR: {model} answered without searching, so its answer is left out"
     parts = ["\n\n".join(texts)]
     if urls:
