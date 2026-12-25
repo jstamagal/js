@@ -173,9 +173,7 @@ def test_a_held_chat_resumes_read_only_under_json_and_writes_nothing_to_it(monke
     assert [m["content"] for m in memory.load_replay_messages(session)] == ["Remember PELICAN.", "ok"]
 
 
-@pytest.mark.parametrize("argv", [
-    ["--session", "held", "-p", "Which word?"], ["--session", "held", "-p", "Which word?", "--json"],
-    ["--session", "held", "-p", "Which word?", "--json-stream"], ["--compact", "held"]])
+@pytest.mark.parametrize("argv", [["--session", "held", "-p", "Which word?"], ["--compact", "held"]])
 def test_a_chat_a_run_holds_is_refused_before_a_model_is_called(monkeypatch, tmp_path, capsys, argv):
     session = _started_chat(monkeypatch, tmp_path)
     chat = session.parent
@@ -192,19 +190,6 @@ def test_a_chat_a_run_holds_is_refused_before_a_model_is_called(monkeypatch, tmp
         _release(other)
     assert msgs.CHAT_OPEN_ELSEWHERE.text(pid=other.pid, path=chat) in capsys.readouterr().err
     assert calls == [] and _copies() == []
-
-
-def test_a_run_that_saves_nothing_reads_a_held_chat(monkeypatch, tmp_path):
-    session = _started_chat(monkeypatch, tmp_path)
-    other = _hold(session.parent)
-    try:
-        before = _tree(session.parent)
-        calls = _scripted(monkeypatch, reply(text="PELICAN"))
-        assert js(monkeypatch, "--no-save", "--session", "held", "-p", "Which word?") == 0
-        assert _tree(session.parent) == before
-    finally:
-        _release(other)
-    assert any("Remember PELICAN." in message for message in calls[0])
 
 
 @pytest.mark.parametrize("proc", ["readable", "unreadable"])

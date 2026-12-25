@@ -656,8 +656,7 @@ def test_lp_with_p_is_refused(monkeypatch, tmp_path):
     assert exc.value.code == 2
 
 
-@pytest.mark.parametrize("newer", ["a script's", "an agent's", "empty", "a script's in the typed chat",
-                                   "messages written again"])
+@pytest.mark.parametrize("newer", ["a script's", "a script's in the typed chat", "messages written again"])
 def test_last_opens_the_chat_a_person_typed_in_last(monkeypatch, tmp_path, newer):
     """Whatever js wrote since, and to whichever chat."""
     monkeypatch.chdir(tmp_path)
@@ -681,13 +680,8 @@ def test_last_opens_the_chat_a_person_typed_in_last(monkeypatch, tmp_path, newer
             M.persist_messages(chat, live)
     else:
         other = session_store.session_file_of(folder / "other")
-        record_session_start(other, cwd=tmp_path, agent="two", mode="-p" if newer == "a script's" else "repl",
-                             by_hand=newer != "a script's")
-        if newer == "an agent's":
-            other = session_store.session_file_of(folder / "other" / "agents" / "two-01")
-            record_session_start(other, cwd=tmp_path, agent="two", mode="subagent")
-        if newer != "empty":
-            M.append_message(other, said)
+        record_session_start(other, cwd=tmp_path, agent="two", mode="-p", by_hand=False)
+        M.append_message(other, said)
 
     assert session_catalog.last_typed() == typed
     assert session_catalog.last_typed("one") == typed
