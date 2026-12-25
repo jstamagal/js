@@ -23,7 +23,7 @@ import copy
 import os
 from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from . import (
     endpoint_uri,
@@ -33,7 +33,6 @@ from . import (
     model_roles,
     output,
     paths as _paths,
-    routing,
     setcmd,
     settings_file,
     spelling,
@@ -47,6 +46,9 @@ from .settings import (
     seed_defaults,
     set_dotted,
 )
+
+if TYPE_CHECKING:
+    from . import routing
 
 # ---------------------------------------------------------------------------
 # CLI --extra one-shots
@@ -111,7 +113,7 @@ def apply_env_overrides(settings: dict, env: Mapping[str, str] | None = None,
     far = {key: FROM_DOTENV.get("JS_BASE_URL" if key in together else f"JS_{key}", -1) for key in values}
     for place in sorted({*far.values()}, reverse=True):
         part = {key: value for key, value in values.items() if far[key] == place}
-        with asking(settings, asks, routing.ENV, whole=bool(together) and "BASE_URL" in part):
+        with asking(settings, asks, "env", whole=bool(together) and "BASE_URL" in part):
             settings.update(part)
     return settings
 
@@ -252,7 +254,7 @@ class _Below(str):
 
 
 @contextlib.contextmanager
-def asking(settings: dict, asks: list[routing.Ask] | None, source: str = routing.CONFIG, *,
+def asking(settings: dict, asks: list[routing.Ask] | None, source: str = "config", *,
            whole: bool = False) -> Iterator[None]:
     """The body lays one layer over ``settings``. What it sets of the route is
     one more of ``asks``, also a value equal to the one below: which provider,
@@ -262,6 +264,8 @@ def asking(settings: dict, asks: list[routing.Ask] | None, source: str = routing
     if asks is None:
         yield
         return
+    from . import routing  # a command that asks for no route starts without it
+
     below, roles = {key: settings.get(key) for key in routing.FIELDS}, copy.deepcopy(settings.get("MODEL_ROLES"))
     settings.update({key: _Below(value) for key, value in below.items() if value})
     try:
@@ -323,7 +327,7 @@ def overlay(settings: dict, paths: list[Path], env: Mapping[str, str] | None = N
     what the config files ``paths`` gave; and remember both for ``paths``."""
     extras = tuple(extras or ())
     apply_env_overrides(settings, env, asks)
-    with asking(settings, asks, routing.FLAG):
+    with asking(settings, asks, "flag"):
         apply_cli_extras(settings, extras)
     _COLLECTED[tuple(paths)] = (env, extras)
     return settings
