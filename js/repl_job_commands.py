@@ -17,7 +17,8 @@ def _list_jobs() -> None:
     sup = supervisor.get_current()
     jobs = sup.jobs() if sup is not None else []
     tasks = task_jobs.jobs(runtime.T.STOCK_CONTEXT.task_owner)
-    terminals = runtime.T.STOCK_CONTEXT.terminal_sessions
+    terminals = {name: session for name, session in list(runtime.T.STOCK_CONTEXT.terminal_sessions.items())
+                 if session.running()}
     if not jobs and not tasks and not terminals:
         msgs.say(msgs.NO_JOBS)
     for j in jobs:

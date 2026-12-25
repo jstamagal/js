@@ -16,6 +16,7 @@ import math
 import os
 import re
 import select
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -142,6 +143,11 @@ class _Session:
             self.lock.release()
         return reply["text"]
 
+    def running(self) -> bool:
+        """Whether the program or anything it started still runs. The engine
+        is two processes: the one js started and its child."""
+        return len(descendants(self.process.pid)) > 1
+
     def hang_up(self) -> None:
         """Tell the engine to end, and with it all that runs below it; a call
         that waits on the session ends too. js dying closes the pipe as well."""
@@ -174,11 +180,26 @@ def close_terminal_sessions(context: ToolContext) -> None:
         state.close()
 
 
+# Held while a name goes from one session to the next: two calls may start the same one.
+_NAMING = threading.Lock()
+
+
+def _drop(session: str, state: _Session, context: ToolContext) -> None:
+    """End ``state``, and free its name unless another session has it by now."""
+    with _NAMING:
+        if context.terminal_sessions.get(session) is state:
+            del context.terminal_sessions[session]
+    state.close()
+
+
+def _gone(session: str, exc: EngineError) -> str:
+    return f"ERROR: terminal session {session!r} is gone: {exc}"
+
+
 def _jail_refusal(state: _Session, session: str, context: ToolContext) -> str | None:
     if state.jail == jail.shape(context):
         return None
-    context.terminal_sessions.pop(session, None)
-    state.close()
+    _drop(session, state, context)
     return (f'ERROR: terminal session {session!r} was started under other jail settings (JAIL_BIND, JAIL_HIDE, JAIL_ENV, PARANOID_MODE or SHELL_ENV_KEEP) and is stopped; start it again')
 
 
@@ -225,6 +246,8 @@ def _start(context: ToolContext, session: str, command: str, cwd: str, cols: int
     if not workdir.is_dir():
         return f"ERROR: no such directory: {workdir}"
     shell = context.terminal_shell_program or os.environ.get("SHELL") or "/bin/sh"
+    if shutil.which(shell) is None:
+        return f"ERROR: no such shell: {shell}"
     env = dict(os.environ)
     if jail.active() is not None:
         # In the jail the command gets all of js's environment with
@@ -250,21 +273,24 @@ def _start(context: ToolContext, session: str, command: str, cwd: str, cols: int
     state = _Session(process, command, workdir, jail.shape(context))
     request = {"argv": argv, "command": command, "cwd": str(workdir), "env": env, "name": session,
                "cols": cols, "rows": rows, "dir": str(record), "until": until, "timeout_ms": timeout_ms}
-    try:
-        reply = state.ask({"start": request}, timeout_ms / 1000, context)
-    except EngineError as exc:
-        state.close()
-        return f"ERROR: could not start terminal command: {exc}"
-    except WaitLeft:
-        reply = None
-    if reply is not None and not reply.get("ok"):
-        state.close()
-        return _answer(reply, context)
-    old = context.terminal_sessions.get(session)
-    if old is not None:
-        old.close()
-    context.terminal_sessions[session] = state
-    return _left(session, context) if reply is None else _answer(reply, context)
+    # Named before it runs, so that `/jobs` and a stop reach it while this call
+    # waits; locked, so that no other call's request comes before its start.
+    with state.lock:
+        with _NAMING:
+            old = context.terminal_sessions.get(session)
+            context.terminal_sessions[session] = state
+        if old is not None:
+            old.close()
+        try:
+            reply = state.ask({"start": request}, timeout_ms / 1000, context)
+        except EngineError as exc:
+            _drop(session, state, context)
+            return _gone(session, exc)
+        except WaitLeft:
+            return _left(session, context)
+    if not reply.get("ok"):
+        _drop(session, state, context)
+    return _answer(reply, context)
 
 
 def _screenshot(state: _Session, path: str, context: ToolContext) -> str:
@@ -339,8 +365,7 @@ def ptyd(
                 "and a subagent's with its turn; action=start starts one")
 
     if action == "stop":
-        sessions.pop(session, None)
-        state.close()
+        _drop(session, state, context)
         return f"[{session}] stopped"
 
     refusal = _jail_refusal(state, session, context)
@@ -363,9 +388,8 @@ def ptyd(
         request = {"do": {"actions": actions, **wait}} if actions else {"wait": wait}
         return _answer(state.ask(request, wait_ms / 1000 + _paused_s(actions or []), context), context)
     except EngineError as exc:
-        sessions.pop(session, None)
-        state.close()
-        return f"ERROR: terminal session {session!r} is gone: {exc}"
+        _drop(session, state, context)
+        return _gone(session, exc)
     except WaitLeft:
         return _left(session, context)
 

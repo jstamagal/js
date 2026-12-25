@@ -4,6 +4,7 @@ import asyncio
 import importlib.util
 import inspect
 import json
+import threading
 import time
 import urllib.request
 from pathlib import Path
@@ -170,6 +171,56 @@ def test_terminal_session_state_is_isolated_by_tool_context(tmp_path):
     finally:
         close_terminal_sessions(first)
         close_terminal_sessions(second)
+
+
+def test_terminal_replacement_stops_the_old_program_before_the_new_one_runs(tmp_path):
+    context = ToolContext(cwd=tmp_path)
+    held = "flock -n held -c 'echo got it; sleep 300' || echo held by another"
+    try:
+        for _ in range(2):
+            shown = ptyd("start", command=held, until={"regex": "^(got it|held)"}, context=context)
+            assert "got it" in shown and "held by another" not in shown.split("\n", 1)[1]
+    finally:
+        close_terminal_sessions(context)
+
+
+def test_a_session_whose_start_or_do_waits_can_be_stopped_and_replaced(tmp_path):
+    context, answers = ToolContext(cwd=tmp_path), []
+
+    def held() -> bool:
+        state = context.terminal_sessions.get("main")
+        if state is None or not state.running():
+            return False
+        if state.lock.acquire(blocking=False):
+            state.lock.release()
+            return False
+        return True
+
+    def waits(*call, **args):
+        thread = threading.Thread(target=lambda: answers.append(
+            ptyd(*call, until={"text": "never"}, timeout_ms=60000, context=context, **args)))
+        thread.start()
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline and not held():
+            time.sleep(0.02)
+        return thread
+
+    try:
+        first = waits("start", command="sleep 300")
+        ptyd("stop", context=context)
+        first.join(10)
+        assert context.terminal_sessions == {}
+        _ok(ptyd("start", command="sleep 300", timeout_ms=0, context=context))
+        second = waits("do")
+        _ok(ptyd("start", command="cat", timeout_ms=0, context=context))
+        second.join(10)
+        assert len(answers) == 2
+        # The call that waited on the old session has not taken the new one's name.
+        assert context.terminal_sessions["main"].command == "cat" and context.terminal_sessions["main"].running()
+        _ok(ptyd("start", command="echo done", until={"exit": True}, context=context))
+        assert not context.terminal_sessions["main"].running()
+    finally:
+        close_terminal_sessions(context)
 
 
 def test_terminal_replacement_keeps_running_session_when_cwd_is_invalid(tmp_path):
