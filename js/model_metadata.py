@@ -575,7 +575,8 @@ def run_refresh_model_catalog(args: argparse.Namespace) -> int | None:
     the mode beside it run."""
     if not force_refresh_model_catalog():
         return 1
-    alone = args.prompt is None and not args.commit and args.compact is None and args.bench is None
+    alone = (args.prompt is None and not args.commit and args.compact is None and args.bench is None
+             and args.target is None)
     return 0 if alone else None
 
 

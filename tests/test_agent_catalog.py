@@ -1,7 +1,7 @@
 """The agent catalog: what agent.yaml declares about each agent (`description:`,
 `kind:`), which agents a directory tree holds (a directory that only groups
 nested agents is a namespace, not an agent), each agent's health with the
-check that failed, the `js agents` filter, and where the model reads a
+check that failed, the `--list-agents` filter, and where the model reads a
 description: the named-agent tool."""
 from __future__ import annotations
 
@@ -284,10 +284,10 @@ def test_a_filter_keeps_the_agents_every_named_sort_admits(catalog, text, expect
     assert kept & {"worker", "persona", "plain", "blank", "suite/one", "suite/deep/two"} == expected
 
 
-# --- js agents -----------------------------------------------------------------
+# --- --list-agents -------------------------------------------------------------
 
 def test_list_agents_json_carries_the_catalog(catalog, capsys):
-    assert cli.main(["agents", "subagent", "--json"]) == 0
+    assert cli.main(["--list-agents", "subagent", "--json"]) == 0
     agents = {agent["name"]: agent for agent in json.loads(capsys.readouterr().out)["agents"]}
     assert {"worker", "suite/one"} <= set(agents)
     assert all(agent["kind"] == "subagent" for agent in agents.values())
@@ -296,7 +296,7 @@ def test_list_agents_json_carries_the_catalog(catalog, capsys):
 
 
 def test_list_agents_text_shows_each_problem_with_its_agent(catalog, capsys):
-    assert cli.main(["agents", "unhealthy"]) == 0
+    assert cli.main(["--list-agents", "unhealthy"]) == 0
     out = capsys.readouterr().out
     assert "blank" in out
     blank = _entries()["blank"]
@@ -304,7 +304,7 @@ def test_list_agents_text_shows_each_problem_with_its_agent(catalog, capsys):
 
 
 def test_list_agents_with_a_filter_nothing_matches_exits_one(catalog, capsys):
-    assert cli.main(["agents", "stage,suite/"]) == 1
+    assert cli.main(["--list-agents", "stage,suite/"]) == 1
 
 
 def test_show_is_the_catalogs_entry_of_one_agent_and_its_files(catalog, capsys):

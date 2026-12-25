@@ -1,5 +1,5 @@
 {
-  "_comment": "The Settings tab of js auth login (js/login_tui_settings.py): a label, help, an example, details and when a change takes effect, for every setting in js/settings.py REGISTRY and the /fset entries of look/theme. help says only what the label does not (a unit, what empty or 0 means) and is empty when the label is enough. details is the long version, which ? shows. Tabs and sections follow defaults/settings.json. when: now = a running js uses it at once; next_turn = from its next turn; new_agents = from its next turn, subagents already running keep theirs; restart = read when js starts; next_command = read by a separate command the next time it runs.",
+  "_comment": "The Settings tab of js --login (js/login_tui_settings.py): a label, help, an example, details and when a change takes effect, for every setting in js/settings.py REGISTRY and the /fset entries of look/theme. help says only what the label does not (a unit, what empty or 0 means) and is empty when the label is enough. details is the long version, which ? shows. Tabs and sections follow defaults/settings.json. when: now = a running js uses it at once; next_turn = from its next turn; new_agents = from its next turn, subagents already running keep theirs; restart = read when js starts; next_command = read by a separate command the next time it runs.",
   "tabs": {
     "model": {
       "label": "Model"
@@ -222,7 +222,7 @@
       "label": "Chat Model",
       "help": "A role, or login/model. Used when you don't pass -m.",
       "example": "deepseek/deepseek-flash",
-      "details": "What answers you when you don't pick a model with -m. default means the default role on the Roles tab, which has a main model and fallbacks. Any other role works by its name, and so does a plain model written login/model, like cpa/claude-opus-5-6, which has no fallback. The part before the slash is a login you made with js auth login or a provider js knows. A name with no slash goes to Default Provider, or with none set, to Server Address as an OpenAI-compatible server.",
+      "details": "What answers you when you don't pick a model with -m. default means the default role on the Roles tab, which has a main model and fallbacks. Any other role works by its name, and so does a plain model written login/model, like cpa/claude-opus-5-6, which has no fallback. The part before the slash is a login you made with js --login or a provider js knows. A name with no slash goes to Default Provider, or with none set, to Server Address as an OpenAI-compatible server.",
       "when": "new_agents"
     },
     "EFFORT": {
@@ -235,7 +235,7 @@
       "label": "Job-Specific Models",
       "help": "tiny titles chats; look, do, check and custom are the subagents.",
       "example": "{\"tiny\": {\"model\": \"cpa/gpt-6-luna\", \"fallback\": [\"claude-haiku >= 5.5\"], \"effort\": \"low\"}}",
-      "details": "js ships no model: you name yours here, by role. default is your main chat, tiny names your chats, commit is js commit; look, do, check and custom are the subagents of those names, and any other subagent takes the role of its own name. smol, vision, fast, slow and visual-design are there for -m, like js -m fast. A role is a main model, a list of fallbacks as long as you like, and an effort. Each model is login/model, or a family from a version up, like gpt-luna >= 6, which takes the newest your logins list. When a model has no login here or its request fails for good, js says so in one line and goes on with the next for the rest of the run. An unset tiny uses smol, and with both unset chats get no title; an unset subagent role runs on the model of the agent that started it. js auth login's Roles tab edits this.",
+      "details": "js ships no model: you name yours here, by role. default is your main chat, tiny names your chats, commit is js --commit; look, do, check and custom are the subagents of those names, and any other subagent takes the role of its own name. smol, vision, fast, slow and visual-design are there for -m, like js -m fast. A role is a main model, a list of fallbacks as long as you like, and an effort. Each model is login/model, or a family from a version up, like gpt-luna >= 6, which takes the newest your logins list. When a model has no login here or its request fails for good, js says so in one line and goes on with the next for the rest of the run. An unset tiny uses smol, and with both unset chats get no title; an unset subagent role runs on the model of the agent that started it. js --login's Roles tab edits this.",
       "when": "next_turn"
     },
     "AUTO_TITLE": {
@@ -296,7 +296,7 @@
       "label": "API Key",
       "help": "For Default Provider or Server Address. Empty uses the saved login's key.",
       "example": "sk-or-...",
-      "details": "The key sent on Default Provider's route or to Server Address; with neither set, it goes to whichever provider the model's prefix names. Empty uses the key saved by js auth login, then the provider's own variable, such as DEEPSEEK_API_KEY. Get one from your provider's account page; it is always shown masked.",
+      "details": "The key sent on Default Provider's route or to Server Address; with neither set, it goes to whichever provider the model's prefix names. Empty uses the key saved by js --login, then the provider's own variable, such as DEEPSEEK_API_KEY. Get one from your provider's account page; it is always shown masked.",
       "when": "new_agents"
     },
     "EXTRA_HEADERS": {
@@ -324,7 +324,7 @@
       "label": "Key for Keyless Servers",
       "help": "Saved in place of a key when the server doesn't need one.",
       "example": "local",
-      "details": "What js auth login saves as the key when you add a server you run yourself that needs no key, such as vLLM, LM Studio or a custom endpoint, and press Enter at the key prompt. The OpenAI-style protocol still wants some key, and these servers ignore it. Only logins made after a change use it; saved logins keep theirs.",
+      "details": "What js --login saves as the key when you add a server you run yourself that needs no key, such as vLLM, LM Studio or a custom endpoint, and press Enter at the key prompt. The OpenAI-style protocol still wants some key, and these servers ignore it. Only logins made after a change use it; saved logins keep theirs.",
       "when": "next_command"
     },
     "TEMPERATURE": {
@@ -894,7 +894,7 @@
     "PARANOID_MODE": {
       "label": "Privacy Mode",
       "help": "Hides API keys on screen and from the programs tools run.",
-      "details": "Hides API keys on your screen and from the programs the agent runs. on: key prompts don't echo, /set shows secrets as <set>, js auth login shows only a key's ends, and tool processes get only the variables on the shell's keep list. off: keys print in full and tools inherit your whole environment. Keys are scrubbed from logs and model-bound output either way.",
+      "details": "Hides API keys on your screen and from the programs the agent runs. on: key prompts don't echo, /set shows secrets as <set>, js --login shows only a key's ends, and tool processes get only the variables on the shell's keep list. off: keys print in full and tools inherit your whole environment. Keys are scrubbed from logs and model-bound output either way.",
       "when": "new_agents"
     },
     "DOTENV_WALK_UP": {
@@ -919,7 +919,7 @@
     "BENCH_FRESH_DIR": {
       "label": "Benchmark Work Folder",
       "help": "off uses the run's folder, run makes a new one per run, benchmark one for each.",
-      "details": "Where js bench lets the agent work. off: the run's own folder (DIR under -C). run: a new folder inside it for the whole run, named by time, agent and model, shared by all its benchmarks. benchmark: inside that, a new folder for each benchmark, so none sees another's files. Under -C, DIR itself stays shared.",
+      "details": "Where js --bench lets the agent work. off: the run's own folder (DIR under -C). run: a new folder inside it for the whole run, named by time, agent and model, shared by all its benchmarks. benchmark: inside that, a new folder for each benchmark, so none sees another's files. Under -C, DIR itself stays shared.",
       "when": "next_command"
     },
     "DEBUG": {
@@ -952,7 +952,7 @@
       "label": "Recent History on Resume",
       "help": "Past exchanges to show. 0 shows none.",
       "example": "10",
-      "details": "When you reopen a saved chat, how many of its last exchanges are drawn above the prompt so you can see where you left off. An exchange is one message of yours and everything that answered it, tool calls included. 0 shows none. Read when js opens the chat: js --last, --session, or picking one with /sessions search.",
+      "details": "When you reopen a saved chat, how many of its last exchanges are drawn above the prompt so you can see where you left off. An exchange is one message of yours and everything that answered it, tool calls included. 0 shows none. Read when js opens the chat: js --last, --session, or picking one with /session.",
       "when": "restart"
     },
     "MARKDOWN": {
@@ -1123,7 +1123,7 @@
       "label": "Hidden Chat Types",
       "help": "empty, quick, subagent, script. Press a in the list to show them.",
       "example": "[\"subagent\"]",
-      "details": "Kinds of chat the picker hides until you press a (show all) or search for that kind with mode:. A JSON list of: empty (no reply ever came back), quick (short one-off questions), subagent (runs another agent started), script (runs from modes like js commit).",
+      "details": "Kinds of chat the picker hides until you press a (show all) or search for that kind with mode:. A JSON list of: empty (no reply ever came back), quick (short one-off questions), subagent (runs another agent started), script (runs from modes like js --commit).",
       "when": "now"
     },
     "SESSION_STATUS_MARK": {
@@ -1158,7 +1158,7 @@
       "label": "Script Run Modes",
       "help": "Count as scripts in the chat list.",
       "example": "[\"commit\", \"-p\"]",
-      "details": "Run modes whose chats count as script runs, which the picker hides by default (see Hidden Chat Types). A JSON list of the modes a chat can be started in, such as commit for js commit, -p for one-shot prompt runs, or bench.",
+      "details": "Run modes whose chats count as script runs, which the picker hides by default (see Hidden Chat Types). A JSON list of the modes a chat can be started in, such as commit for js --commit, -p for one-shot prompt runs, or bench.",
       "when": "now"
     },
     "SESSION_TEXT_AUTO_REFRESH": {
@@ -1486,7 +1486,7 @@
       "label": "Grok Search Model",
       "help": "Needs a cpa login. Empty turns grok_search off.",
       "example": "grok-4.7",
-      "details": "Which xAI Grok model the grok_search tool asks. Grok searches the web and X itself, then answers with its sources. Requests go through your saved cpa login (a CLIProxyAPI signed in to xAI, set up with js auth login). Without that login, or with no model here, the tool is hidden.",
+      "details": "Which xAI Grok model the grok_search tool asks. Grok searches the web and X itself, then answers with its sources. Requests go through your saved cpa login (a CLIProxyAPI signed in to xAI, set up with js --login). Without that login, or with no model here, the tool is hidden.",
       "when": "new_agents"
     },
     "GROK_SEARCH_TIMEOUT": {
@@ -1807,7 +1807,7 @@
       "label": "Largest @file Pasted Whole",
       "help": "In bytes. Bigger ones are sent as a path.",
       "example": "262144 for 256 KB",
-      "details": "The biggest text file, in bytes, that an @path in your message pastes in whole. The same goes for a line typed mid-turn and an editor prompt through js acp. A bigger file is sent as its path and size, and the model reads the parts it needs. 0 sends every text file that way. A file under this size is still cut if it doesn't fit the room left in the context.",
+      "details": "The biggest text file, in bytes, that an @path in your message pastes in whole. The same goes for a line typed mid-turn and an editor prompt through js --acp. A bigger file is sent as its path and size, and the model reads the parts it needs. 0 sends every text file that way. A file under this size is still cut if it doesn't fit the room left in the context.",
       "when": "next_turn"
     },
     "COMPACTION_EXTERNAL_MODEL": {
@@ -2009,9 +2009,9 @@
     },
     "ACP_STEER_TIMEOUT": {
       "label": "Editor Steer Wait",
-      "help": "Seconds js acp waits for a new prompt after an editor cancels.",
+      "help": "Seconds js --acp waits for a new prompt after an editor cancels.",
       "example": "5",
-      "details": "For editors that run js through js acp. Such an editor steers by cancelling the turn and then sending a new prompt. js keeps the cancelled turn alive this many seconds for that prompt, which joins at the next tool step. With no prompt in time the turn ends. 0 ends it at the cancel. js acp reads this from your saved settings at each cancel.",
+      "details": "For editors that run js through js --acp. Such an editor steers by cancelling the turn and then sending a new prompt. js keeps the cancelled turn alive this many seconds for that prompt, which joins at the next tool step. With no prompt in time the turn ends. 0 ends it at the cancel. js --acp reads this from your saved settings at each cancel.",
       "when": "next_command"
     },
     "LOOP_BACKOFF_MAX": {
