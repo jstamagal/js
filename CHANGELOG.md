@@ -66,7 +66,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **`/save` writes an `OUTPUT_TOKENS_MAX` you set to the agent's own `max_tokens`.** It took your number for the agent's and left it out.
 
-- **`js agents` lists the agents, `js agents show NAME` shows one, `js agents new NAME` makes one, as `js init agent NAME` does. `js sessions` lists the saved chats, with `search`, `show` and `rename`.**
+- **`js -p` begins with the model it runs on and its effort.** The `js_session` line shows only to programs. Every Continue and Resume line names the model or its role, except for a benchmark run over several agents.
+
+- **`js agents` lists the agents, `js agents show NAME` shows one, `js agents new NAME` makes one, as `js init agent NAME` does. `js session` lists the saved chats, with `search`, `show` and `rename`.**
 
 - **A benchmark suite in a window ends with the REPL**, also when the window is closed or js is killed. A key, URL or provider set while `/model NAME` still reads a model list no longer drops the name.
 

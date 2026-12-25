@@ -40,6 +40,7 @@ streamed stays on screen and the fresh reply follows it.
 What a run prints (real output, dead endpoint, `--extra RETRY_COUNT_MAX=1`):
 
 ```
+*** openai+http://qwen@127.0.0.1:9/v1 · medium
 *** openai/qwen: Connection failed: 127.0.0.1 All connection attempts failed; trying again in 8.0s (1 of 1)
 *** openai/qwen: Connection failed: 127.0.0.1 All connection attempts failed; stopped after 1 retries
 *** Continue: js -u openai+http://qwen@127.0.0.1:9/v1 -r medium --home ... --session prompt-...

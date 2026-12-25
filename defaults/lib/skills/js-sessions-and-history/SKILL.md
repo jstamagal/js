@@ -66,14 +66,14 @@ var/sessions/<project-slug>/<chat>/
      done
      rg -l -i --glob session.txt 'words they used' "${roots[@]}"
    fi
-   js sessions words they used                 # best match first; agent:NAME dir:PATH today '>10' narrow it
+   js session words they used                 # best match first; agent:NAME dir:PATH today '>10' narrow it
    js --list-sessions --json | jq -r '.[] | "\(.mtime|strflocaltime("%F %R")) \(.agent) \(.mode) \(.user_turns) \(.name)"' | head
    for db in "$H/var/cache/sessions.sqlite" "$H/cache/sessions.sqlite"; do [ -f "$db" ] &&
      sqlite3 -readonly "$db" "SELECT s.path FROM docs JOIN sessions s ON s.id=docs.rowid
        WHERE docs MATCH '\"exact phrase\"' ORDER BY bm25(docs) LIMIT 10;"; done   # the picker's FTS index
    ```
    A `--session` name, a Continue line, or `{"js_session":…}` on a `-p` run's
-   stderr gives the display name directly: `<slug>/<name>/` under the sessions root.
+   stderr (not on a terminal) gives the display name directly: `<slug>/<name>/` under the sessions root.
 2. Read it (`scripts/` is relative to this skill's directory):
    ```bash
    python3 scripts/js-session-mine.py "$H/var/sessions/-home-me-js/repl-2026-11-29-11-19" --marks   # everything said
@@ -117,9 +117,9 @@ lines: `reference/record-format.md`.
   directory's, then every project; also takes a pasted chat path). **Not found →
   it is created**, so `js --session my-build -p …` in a script gives a resumable
   named chat. A generated-looking name that misses is an error.
-- `js sessions [WORD...]` lists chats, `js sessions show NAME` prints one and its files,
-  `js sessions rename NAME TITLE` titles it.
-- `js sessions search [WORD...]`, bare `js --session`, or `/session [query]` in the REPL opens the picker:
+- `js session [WORD...]` lists chats, `js session show NAME` prints one and its files,
+  `js session rename NAME TITLE` titles it.
+- `js session search [WORD...]`, bare `js --session`, or `/session [query]` in the REPL opens the picker:
   search, browse messages, branch, resume.
 - `js --last` / `-lp "…"`: the default agent's most recently used session, whichever
   agent it is with now; with `--agent NAME`, the last one that is NAME's now. The
@@ -220,7 +220,7 @@ automatically when opened. Details: `reference/disk-layout.md`.
   replay and save algorithms, `session.txt`, real lines, jq one-liners, using
   `js.memory` as the reader.
 - `reference/finding-and-resuming.md`: session flags and lookup, the picker and
-  its search grammar, the SQLite index, `js sessions --json` fields, what a resume
+  its search grammar, the SQLite index, `js session --json` fields, what a resume
   restores, slash commands, prompt history, branches.
 - `reference/compaction-and-context.md`: triggers, window math, what is kept, the
   summary request, breakers, compaction records, cache keys and keepalive, all settings.
@@ -241,7 +241,7 @@ automatically when opened. Details: `reference/disk-layout.md`.
 | `js/conversation.py` | `Conversation`: replay → turn → save, used by `-p`, subagents, swarm and library callers (`ask()` adds between-turn compaction; swarm and `-p` use it, subagent runs do not); mode/model-switch notes; idle compaction |
 | `js/session_text.py` | `session.txt` rendering and refresh; the index summary, preview and message rows |
 | `js/session_index.py` | `var/cache/sessions.sqlite` (summaries, message rows, FTS5); `catch_up` |
-| `js/session_picker.py`, `rust/sessions/` | the picker: js runs the `js-sessions` binary; it also serves `js sessions` (`js/sessions_cli.py`) |
+| `js/session_picker.py`, `rust/sessions/` | the picker: js runs the `js-sessions` binary; it also serves `js session` (`js/session_cli.py`) |
 | `js/resume_view.py`, `js/message_times.py` | redraw on resume; message timestamps |
 | `js/repl_session_commands.py`, `js/repl_workspace_commands.py` | `/session /name /new /compact /stats /copy /view /quit`, `/cd /jail` |
 | `js/run_assembly.py` | what a resume restores (model, effort, prompt, chat mode) |
