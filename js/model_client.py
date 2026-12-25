@@ -46,6 +46,7 @@ from . import (
     stream_protocols,
     stream_transport,
     tool_result_messages,
+    usage as usage_mod,
 )
 from .reasoning import is_narration, narrates
 from .sampling import Sampling
@@ -657,7 +658,7 @@ async def stream_model_async(
         )
         collected = chat_completions.ReasoningBlocks()
         blocks_token = chat_completions.reasoning_blocks_sink.set(collected)
-        pieces = _Pieces()
+        pieces, result = _Pieces(), None
         try:
             result = await _stream_async(
                 model=model,
@@ -695,6 +696,10 @@ async def stream_model_async(
             raise
         finally:
             chat_completions.reasoning_blocks_sink.reset(blocks_token)
+            if result is None and pieces.first is not None:
+                # Cancelled or cut off: the provider charges it, and never said for how much.
+                usage_mod.record(None, model=model_id, provider_id=provider_id,
+                                 seconds=time.perf_counter() - pieces.start)
 
 
 def stream_model(*, retry_budget: retry.Budget | None = None, **kwargs: Any) -> ModelStreamResult:

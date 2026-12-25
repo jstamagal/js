@@ -11,7 +11,8 @@ call on an unpriced model adds tokens only and counts as unpriced.
 
 `input_tokens` is every prompt token of the call, cache reads and writes
 included, whichever provider it went to (`context_budget.usage_from_provider`).
-A call whose tokens nobody reported counts as unpriced.
+A call whose tokens nobody reported, a cancelled one among them, counts as
+unpriced.
 
 Each charge appends a `usage` record to the session file: the call, the
 session's totals after it and, when the caller timed it, the call's

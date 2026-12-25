@@ -984,7 +984,8 @@ workers it started, which are charged to their own session and to every
 session above them. A call adds its input, output, cache-read, cache-write and
 reasoning tokens. `input_tokens` counts every prompt token, cache reads and
 writes included, for every provider, also one that reports them beside the
-rest.
+rest. A reply that was cancelled or cut off after its first token is a call
+whose tokens nobody reported: it adds to `unpriced_calls`.
 
 A call's cost comes from the models.dev catalog js caches. Price lookups
 check for updates and can start a background refresh when the catalog is

@@ -176,6 +176,35 @@ def test_a_call_with_no_reported_usage_counts_as_an_unpriced_call(tmp_path, monk
     assert (live.calls, live.unpriced_calls, live.input_tokens) == (1, 1, 0)
 
 
+def test_a_reply_cut_off_after_its_first_token_counts_as_an_unpriced_call(tmp_path, monkeypatch):
+    class Broken:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        async def __aiter__(self):
+            for event in self.events:
+                yield event
+            raise ConnectionError("gone")
+
+    cfg = _priced_cfg(tmp_path)
+    monkeypatch.setattr(model_client.ai, "stream", lambda *a, **k: Broken())
+    for Broken.events, calls in (([], 0), ([ai.types.events.TextDelta(chunk="par", block_id="t")], 1)):
+        token = usage.start(usage.Meter((cfg.session_file,)))
+        try:
+            with pytest.raises(ConnectionError):
+                model_client.stream_model(
+                    model_id="gpt-5", provider_id="openai", provider_base_url="http://localhost:1/v1",
+                    provider_api_key="x", messages=[ai.user_message("hi")], tools=None, max_output_tokens=100,
+                    reasoning_effort=None, on_text=lambda _chunk: None)
+        finally:
+            usage.stop(token)
+        live = usage.totals(cfg.session_file)
+        assert (live.calls, live.unpriced_calls) == (calls, calls)
+
+
 def test_a_task_worker_call_is_charged_to_its_parent_session_too(tmp_path, monkeypatch):
     cfg = _priced_cfg(tmp_path)
     parent_file = tmp_path / "parent.jsonl"
