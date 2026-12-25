@@ -2448,7 +2448,7 @@ CHOICES_FROM_PYGMENTS = Message("the Pygments styles installed, by the style's b
 CHOICES_FROM_THEMES = Message("the theme files in {searched}", banner=False)
 CHOICES_FROM_PROVIDERS = Message("the provider table and the saved logins", banner=False)
 # What each value of a setting does.
-CHOICE_NO_THEME = Message("no theme: the palette is js/fset's", banner=False)
+CHOICE_NO_THEME = Message("no theme: the palette is defaults/etc/fset's", banner=False)
 CHOICE_STEER_NOW = Message("joins the running turn at its next tool boundary", banner=False)
 CHOICE_STEER_BATCH = Message("every line typed during the turn is one message after it", banner=False)
 CHOICE_STEER_ONE = Message("each line is its own turn, in order", banner=False)

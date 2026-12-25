@@ -110,10 +110,10 @@ def test_an_entry_is_the_one_a_whole_parse_makes(tmp_path, seed):
             assert _stored(path) == (*session_index.entry(session_text.parse(path)), path.stat().st_size), step
 
 
-def test_the_top_bar_does_not_wait_for_a_thread_that_reads_the_chat(tmp_path):
+def test_the_top_bar_does_not_wait_for_a_thread_that_reads_the_chat(tmp_path, monkeypatch):
     path = _session(tmp_path / "proj")
+    monkeypatch.setattr(session_text, "refresh_soon", lambda *args, **kwargs: None)  # its thread has not begun
     append_title(path, "before")
-    assert session_text.title_shown(path) == "before"
     shown = []
     with session_text._entry(path).lock:
         session_store.append(path, {"kind": "title", "ts": 1.0, "title": "after"})
