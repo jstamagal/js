@@ -209,8 +209,8 @@ def balance_orphaned_tool_calls(messages: list[dict]) -> list[dict]:
 
 # The key a walk that asks where a message came from tags it under.
 _TAG = "_tag"
-# The key `retained_messages` gives a message's time under.
-AT = "_at"
+# The keys `retained_messages` gives a message's time and a reply's model call under.
+AT, CALL = "_at", "_call"
 
 
 def _compared(message: dict) -> dict:
@@ -406,13 +406,15 @@ def retained_messages(memory_file: Path, *, timed: bool = False) -> list[dict]:
     messages out, as they do from replay, while compaction keeps the history
     it summarized. The compaction summary and reattached files replay sends
     in its place are not among them. ``timed`` gives each the epoch second it
-    happened at, under `AT`."""
+    happened at, under `AT`, and a reply what its model call used, under `CALL`."""
     chat = _chat_prefix(memory_file)
-    messages, records = [], []
+    messages, records, call = [], [], None
     with session_store.journal(memory_file) as stream:
         for _, _, record in session_store.records(stream) if stream is not None else ():
             if record is None:
                 continue
+            if record.get("kind") == "usage":
+                call = record.get("call")
             if "kind" not in record and record.get("role") in _ROLES:
                 # A session from before the record envelope: bare messages,
                 # which the transcript shows and replay does not send.
@@ -421,7 +423,8 @@ def retained_messages(memory_file: Path, *, timed: bool = False) -> list[dict]:
                 if record["kind"] == "message":
                     messages.append(_swap_paths(record["message"], paths.CHAT_TOKEN + "/", chat))
                     if timed:
-                        messages[-1] = {**messages[-1], AT: record.get("ts")}
+                        reply = {CALL: call} if messages[-1].get("role") == "assistant" else {}
+                        messages[-1] = {**messages[-1], AT: record.get("ts"), **reply}
                     record["message"] = {**messages[-1], _TAG: len(messages) - 1}
                 records.append(record)
     gone = {message.get(_TAG) for message in _replay(records)[1]}

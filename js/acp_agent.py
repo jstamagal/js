@@ -471,8 +471,8 @@ class Agent:
     def _reopen(self, session_id: str, path: Path, mcp_servers: list | None) -> list[acp.SessionConfigOptionSelect]:
         """Take up a saved chat: its options."""
         chat = acp_sessions.marker(path, session_id)
-        # A turn runs in the project of its folder.
-        if not chat.is_dir() or chat.parent != session_store.project_folder(path):
+        # A chat runs in the project of its folder, or where a js took it since.
+        if not chat.is_dir() or not (chat.parent == session_store.project_folder(path) or acp_sessions.last_in(chat, path)):
             raise RequestError.resource_not_found(session_id)
         _restored(chat)
         session = self.sessions.get(session_id)

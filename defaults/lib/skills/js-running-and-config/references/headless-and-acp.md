@@ -208,8 +208,10 @@ settled run; `js/prompt_run.py` runs it), but it binds process-wide state
 - **Sessions**: `session/new` makes a uuid4 hex id and the chat
   `var/sessions/<project of cwd>/<id>/`. No shared or constant session name:
   each ACP session is its own chat. Any other chat's id is
-  `<project of cwd>/<name>`, as a REPL name can be in two projects
-  (`acp_sessions.id_of`). `cwd` must be an existing absolute dir.
+  `<project>/<name>`, as a REPL name can be in two projects, and so is the id
+  of a chat a js went on with in another project (`acp_sessions.id_of`). `cwd`
+  must be an existing absolute dir, the chat's project or where it was last
+  open.
 - **A chat another js has open**: the prompt fails with `CHAT_OPEN_ELSEWHERE`
   and nothing runs; only `-p` and the REPL go on in a copy.
 - **Each prompt is a fresh worker process**:
@@ -270,8 +272,9 @@ settled run; `js/prompt_run.py` runs it), but it binds process-wide state
   (up to 1 MiB). A subagent's `subagent_update` has `_meta.js` `state`
   (running, done, failed, stopped), `model` and `cost`, and its session gets
   `usage_update`. `session/load` says when each thing happened (`_meta.js.at`,
-  epoch ms), tells the subagents too, and shows a saved `write` as what it
-  wrote, without the older text. A chat nothing was said in is removed when
+  epoch ms), tells the subagents too, ends with a `usage_update` (`size` 0 when
+  the catalog has no window for the model), and shows a saved `write` as what
+  it wrote, without the older text. A chat nothing was said in is removed when
   `js acp` ends.
 - **Client setup** (T3 Code: Settings → Providers → Add provider → Local ACP
   command): executable = the absolute path of `command -v js`, then one
