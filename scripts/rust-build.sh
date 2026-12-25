@@ -53,10 +53,9 @@ if ! command -v cargo >/dev/null; then
     echo "!! js's Rust programs cannot be compiled without cargo. Install Rust with: curl https://sh.rustup.rs -sSf | sh" >&2
     exit 1
 fi
-echo "Compiling js's Rust programs. This can take a few minutes."
 target="$from/rust/target/release"
 zig="$(scripts/ghostty-zig.sh)"
-build() { PATH="$zig:$PATH" CARGO_TARGET_DIR="$from/rust/target" cargo "$@" --release --locked --quiet --manifest-path "$from/rust/Cargo.toml" 9<&-; }
+build() { PATH="$zig:$PATH" CARGO_TARGET_DIR="$from/rust/target" cargo "$@" --release --locked --manifest-path "$from/rust/Cargo.toml" 9<&-; }
 # A first build starts from the crates compiled before: a worktree's from the
 # main checkout's, a release's from its checkout's. js's own two are cleaned
 # out, since cargo goes by file times and takes another folder's for current.
@@ -68,10 +67,18 @@ for part in deps .fingerprint build; do
         mkdir -p "$target/.new-$part"
         cp -a "$compiled/$part/." "$target/.new-$part/"
         mv "$target/.new-$part" "$target/$part"
-        build clean -p js-term -p js-sessions
+        build clean --quiet -p js-term -p js-sessions
     fi
 done
-build build
+# cargo names each crate that it compiles, and none when the binaries are current.
+{ build build 2>&1 || echo failed; } | while IFS= read -r line; do
+    case "$line" in
+        *" Compiling "*) [ -n "${said:-}" ] || echo "Compiling js's Rust programs. This can take a few minutes."; said=1 ;;
+        *" Finished "* | *" Downloading "* | *" Downloaded "* | *" Updating "* | *" Blocking "*) ;;
+        failed) exit 1 ;;
+        *) printf '%s\n' "$line" >&2 ;;
+    esac
+done
 if [ "$from" = "$checkout" ] && ! is_source; then
     [ "$checkout" != "$here" ] || exit 0
     echo "!! rust/ in $checkout changed while it was compiled. Run just install again." >&2

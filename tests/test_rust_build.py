@@ -29,6 +29,7 @@ def checkout(tmp_path, monkeypatch):
     for name, text in (("cargo", CARGO), ("zig", "#!/bin/sh\necho 0.15.2\n")):
         (programs / name).write_text(text)
         (programs / name).chmod(0o755)
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
     monkeypatch.setenv("PATH", f"{programs}:{os.environ['PATH']}")
     main = tmp_path / "main"
     for name in PROGRAMS:
@@ -64,9 +65,10 @@ def start(where, *args):
 
 
 def build(where, *args):
+    """What it says when it worked, else None."""
     with start(where, *args) as running:
-        running.communicate()
-    return running.returncode == 0
+        said, _ = running.communicate()
+    return said.decode() or "nothing" if running.returncode == 0 else None
 
 
 def binaries(where):
@@ -93,7 +95,7 @@ def test_every_checkout_gets_the_binaries_of_its_own_source_compiled_once(checko
     assert compiled(tmp_path) == 1
 
     commit(checkout, "two")
-    assert build(checkout) and binaries(checkout) == ["two"] * 2
+    assert "Compiling" in build(checkout) and binaries(checkout) == ["two"] * 2
     assert release(checkout, tmp_path / "release") and binaries(tmp_path / "release") == ["two"] * 2
     assert build(tree) and binaries(tree) == ["one"] * 2
     (checkout / "rust" / "README.md").write_text("no crate is built from this")
@@ -101,6 +103,8 @@ def test_every_checkout_gets_the_binaries_of_its_own_source_compiled_once(checko
     git(checkout, "commit", "-qm", "readme")
     assert release(checkout, tmp_path / "next") and binaries(tmp_path / "next") == ["two"] * 2
     assert compiled(tmp_path) == 2
+    shutil.rmtree(tmp_path / "cache")  # as at the first run: cargo is asked, and has nothing to compile
+    assert build(checkout) == "nothing" and binaries(checkout) == ["two"] * 2
 
 
 def test_uncommitted_and_broken_rust_is_never_kept(checkout, tmp_path):
