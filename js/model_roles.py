@@ -400,9 +400,10 @@ def placed(entry: str, lists: Mapping[str, Sequence[str]]) -> list[tuple[str, st
 
     entry = model_of(entry) or entry
     login, _, model = entry.partition("/")
+    # A login removed since it gave its list has no provider any more.
     return [(name, entry if entry in models else model) for name, models in lists.items()
             if entry in models or model in models and providers.normalize_provider_id(login) in (
-                name, providers.get_provider(name).kind_id)]
+                name, getattr(providers.get_provider(name), "kind_id", None))]
 
 
 def short_models(name: str, lists: Mapping[str, Sequence[str]], login: str | None = None, *,
