@@ -330,7 +330,7 @@ async def _record_assistant(reply: ModelReply, *, cfg: Config, request: ModelReq
     dispatch_registry = registry.dispatch_registry()
     if pending_calls:
         pending_calls, batch_stats = tool_calls.normalize_tool_call_batch(
-            pending_calls, dispatch_registry, context)
+            pending_calls, dispatch_registry, context, _tool_results_in(messages))
         for received, tool in batch_stats.repaired:
             telemetry.event("tool_name_repaired", received=received, tool=tool)
         telemetry.event(
