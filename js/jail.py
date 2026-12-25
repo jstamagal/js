@@ -1303,7 +1303,7 @@ def start(launch: Callable, *args, **kwargs):
     jail = active()
     if jail is None:
         return launch(*args, **kwargs)
-    if launch is subprocess.Popen and jail.namespaces and args[0][2].startswith("exec") and args[0][5:9] == _JOINED:
+    if launch is subprocess.Popen and jail.namespaces and args[0][5:9] == _JOINED and args[0][2].startswith("exec"):
         # The namespaces by js's own descriptors save the shell that opens them.
         words, (user, pid) = args[0], jail.namespaces
         args = ([words[4], "--userns", str(user), "--pidns", str(pid), *words[9:]], *args[1:])

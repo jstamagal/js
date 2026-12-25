@@ -51,9 +51,9 @@ def test_code_in_a_file_in_dir_runs_in_the_jail(jailed, tmp_path, name):
 def test_code_in_a_file_outside_the_jail_runs_on_the_host(jailed, tmp_path):
     marker = tmp_path / "host.txt"
 
-    out = expand(f"!{{sh echo x > {marker}; echo ran}}", jailed, tmp_path / "agents" / "a" / "01-prompt.md")
+    out = expand(f"!{{sh echo x > {marker}; echo ran}} !{{py print('too')}}", jailed, tmp_path / "agents" / "a" / "01-prompt.md")
 
-    assert out == "ran" and marker.read_text() == "x\n"
+    assert out == "ran too" and marker.read_text() == "x\n"
 
 
 def test_a_file_directive_in_a_file_the_jail_can_write_reads_only_the_jail(jailed):
