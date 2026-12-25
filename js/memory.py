@@ -240,8 +240,8 @@ def user_wrote(message: dict) -> str | None:
     js or an agent wrote it. The reminders js put after it are left out."""
     if message.get("role") != "user" or history_record.author(message) is not None:
         return None
-    if isinstance(typed := message.get("typed"), str):
-        return typed
+    if "typed" in message:
+        return message["typed"]
     text = resume_view.content_text(message.get("content"))
     if text.startswith(HARNESS_USER_PREFIXES):
         return None
