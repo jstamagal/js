@@ -4,7 +4,6 @@ Three triggers end in ``compact_now``: the between-turn check
 (``maybe_auto_compact_async``), the in-turn budget check, which measures the
 request itself (`turn_budget`), and the escalation of an overflow recovery
 that found no old tool results to clear (`microcompact.recover_overflow`).
-``compact_now_sync`` runs the same coroutine for callers off the event loop.
 """
 
 from __future__ import annotations
@@ -32,7 +31,6 @@ from . import (
     messages as msgs,
     microcompact,
     network_display,
-    owning_loop,
     snippets,
     toolkit as T,
 )
@@ -362,11 +360,6 @@ async def _told(emit: Callable[..., Any], event: str, **payload: Any) -> None:
         await told
 
 
-def compact_now_sync(cfg: Config, system: str, messages: list[dict], **options: Any) -> msgs.Said:
-    """:func:`compact_now`, with its ``options``, for callers off the event loop."""
-    return owning_loop.run_owning_loop(compact_now(cfg, system, messages, **options))
-
-
 # --------------------------------------------------------------------------
 # The REPL trigger: between-turn auto-compaction policy
 # --------------------------------------------------------------------------
@@ -466,15 +459,3 @@ def compact_hooks(state: ReplState, cfg: Config) -> dict:
     events go to the state's `on` handler table when it has one."""
     hook_table = state.events
     return {"emit": printing(None if hook_table is None else hook_table.emit_waiting)}
-
-
-def track_compact_skips(emit: Callable[..., Any]) -> tuple[Callable[..., Any], set[str]]:
-    skipped: set[str] = set()
-
-    def tracked(event: str, **payload: Any) -> Any:
-        result = emit(event, **payload)
-        if event == "compaction_notice" and payload.get("stage") == "skipped":
-            skipped.add(payload.get("detail", ""))
-        return result
-
-    return tracked, skipped

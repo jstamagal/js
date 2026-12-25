@@ -180,7 +180,7 @@ every Continue line.
     sessions/<project>/<chat>/   chats; history.jsonl = prompt history
     log/                logs that belong to no chat (kill.log, board.log, schedule/)
     cache/              rebuildable: models-cache.json, modelsdotdev/, images/<sha256>,
-                        agents/<agent>/{latest.json,run.lock}, jail/<pid>-…/, sessions.sqlite
+                        agents/<agent>/run.lock, jail/<pid>-…/, sessions.sqlite
     lib/                notes/, probes/
     archive/            js rotate / js cleanup output
   tmp/                  scratch; top-level entries older than TMP_AGE_MAX (86400 s) removed at start

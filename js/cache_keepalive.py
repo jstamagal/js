@@ -17,7 +17,7 @@ ends. Refreshing stops when:
   first, so the request that ends the idle stretch writes a small prefix;
 - a refresh reads less than half its prompt from the cache: the replay does
   not match what the provider cached, and every further one would be a write;
-- a refresh fails, or the cache already ran out before one was sent (the
+- a refresh fails (the chat is told when the login or the account is why), or the cache already ran out before one was sent (the
   machine slept). An expired cache still gets its idle compaction at the
   idle deadline;
 - the model or provider changed, or the history was rewritten.
@@ -42,7 +42,9 @@ from typing import TYPE_CHECKING, Any
 from . import (
     messages as msgs,
     model_client,
+    network_display,
     output,
+    provider_errors,
     request_params,
     retry,
     routing,
@@ -56,6 +58,9 @@ if TYPE_CHECKING:
 
 # How often the idle loop looks at the clock, in seconds.
 POLL_S = 5.0
+# The statuses of a failure that lasts until the user logs in, pays or gets
+# access. Any other passes, or the next turn meets it itself.
+_USERS = frozenset({401, 402, 403})
 # A refresh goes out at this fraction of the cache lifetime...
 REFRESH_FRACTION = 0.9
 # ...and at least this many seconds before the lifetime ends.
@@ -145,7 +150,8 @@ class CacheKeepalive:
     ``busy`` is true while a turn runs or waits in the queue; ``route``
     returns what names the live model and provider, so a switch stops the
     refreshing; ``compact`` queues the idle compaction and is called at most
-    once per idle stretch. Nothing of it shows in the chat: the status
+    once per idle stretch. Only a failure the user has to put right shows in
+    the chat: the status
     bar has the next refresh, the trace why the refreshing stopped.
     """
 
@@ -250,6 +256,8 @@ class CacheKeepalive:
                     result = await self._send(cached)
             except Exception as exc:  # noqa: BLE001 - a failed refresh ends the refreshing, never the REPL
                 self._stop(msgs.KEEPALIVE_WHY_FAILED.words(error=msgs.of_error(exc)))
+                if isinstance(exc, routing.ProviderNotLoggedInError) or provider_errors.error_status(exc) in _USERS:
+                    msgs.say(msgs.KEEPALIVE_FAILED, error=network_display.error_text(exc))
                 return
             request, usage = cached.request, result.usage
             call = (usage_mod.record(usage, model=request.model, provider_id=request.provider_id,

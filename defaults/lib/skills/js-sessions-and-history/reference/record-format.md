@@ -26,7 +26,7 @@ last line from a crashed writer is closed with `\n` before the next record.
 
 ### `session_metadata`: one per launch or resume
 
-`{"id","parent","kind":"session_metadata","version":3,"ts","cwd","home","caller_key","job_id","agent","model", "provider"?, "mode"?, "command"?, "chat"?, "parent_session"?, "branched_from"?}`
+`{"id","parent","kind":"session_metadata","version":3,"ts","cwd","home","caller_key","job_id","agent","model", "provider"?, "mode"?, "command"?, "chat"?, "by_hand"?, "parent_session"?, "branched_from"?}`
 
 - `cwd`: resolved start directory. The **first** start record is the chat's
   origin; `js session --json` reports the **last** one's fields.
@@ -36,6 +36,8 @@ last line from a crashed writer is closed with `\n` before the next record.
 - `mode`: `repl`, `-p`, `pipe`, `commit`, `subagent`, `swarm`, `bench`; absent
   when no mode was set.
 - `command`: `["js", *argv]`.
+- `by_hand`: whether a person started the run (`--last` goes by it); absent for
+  modes nobody types in, and in older files, where a `repl` start counts as one.
 - `caller_key`: the `--session-key` value.
 - `parent_session`: subagent runs; the parent's path under `var/sessions`.
 - `branched_from`: `{"session": <parent link name>, "message": <record id>}`.
@@ -48,6 +50,9 @@ last line from a crashed writer is closed with `\n` before the next record.
 - `ts` is when the message happened, not when it was written (a turn's records
   are written at checkpoints and at its end).
 - `version` must be 1; replay skips others and prints `SESSION_RECORDS_SKIPPED`.
+- A line that holds no record, or a message that cannot be read, is skipped with
+  `SESSION_RECORDS_UNREADABLE`; one a kill cut off, which the next run's start
+  record follows, without a word.
 - `stamp` is on assistant messages written by current turn writers; it is how
   the resume model is found.
 
@@ -156,9 +161,9 @@ records; replay builds them from the compaction mark.
 - An error is a result whose text starts with `ERROR`. A finished shell
   result is its output (stderr merged in) and a last line `[exit N, X.Xs]`;
   one written before 2026-12 starts `shell=…\nexit=N\n--- stdout ---`.
-- A result whose call has none on disk is healed in memory with a synthetic
-  `ERROR: tool result was not recorded (session interrupted)`; that text is never
-  written.
+- A call without a result gets a synthetic one,
+  `ERROR: tool result was not recorded (session interrupted)`: in memory when the
+  chat is read, in the file at the next save.
 
 ## How replay rebuilds the history (`memory.load_replay_messages`)
 
@@ -191,8 +196,14 @@ twice); js repairs those epochs (`memory._Reappends`).
   only the new suffix.
 - Otherwise it replays the file, finds the first index where the live list
   differs, appends `rollback_to:<index>`, then the live messages from there.
+- A call without a result is given one first, in the live list and the file.
+- A message written again after a `rollback_to:` keeps the `ts` it had.
 - If another writer added history-changing records meanwhile, it refuses with
   `OSError(ESTALE, "session changed; reload before saving")`.
+- If the file is gone, or lost its end, and holds no message the live list has
+  not, what is missing is written again and `SESSION_WRITTEN_BACK` says so. The
+  last start record and the title come back too; the usage records and the times
+  of the messages do not.
 
 | operation | what lands in the file |
 |---|---|

@@ -164,7 +164,7 @@ def _prompt_run(inputs: PromptInputs, at_exit: contextlib.ExitStack) -> int:
             # A client's user sees no stderr.
             inputs.events.emit("text", delta=f"{notice}\n\n")
         elif notice.message not in _REPL_NOTICES:
-            msgs.say_said(notice, file=sys.stderr, flush=True)
+            output.notice(notice.message, **notice.fields)
     # A read-only run is in no chat it could be resumed from.
     if opened.saved and inputs.show_continue:
         at_exit.callback(run.say_continue)

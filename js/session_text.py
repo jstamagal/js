@@ -296,6 +296,7 @@ class _Transcript:
     parent: str | None = None
     branch: dict | None = None
     title: str | None = None
+    last_title: dict | None = None    # its record
     # Whether js wrote the title, not the user, and how many messages the user
     # had written by then.
     title_auto: bool = False
@@ -311,6 +312,12 @@ class _Transcript:
     # how many turns the file holds, rolled back or not.
     start: dict | None = None
     user_records: int = 0
+    # When the run the next records are from began, if a person started it.
+    # Before js recorded that, a REPL was such a run and another is not known
+    # to be one. A message from before then is only written again.
+    by_hand: float | None = None
+    # When a person last typed in the chat, undone since or not; 0 for never.
+    typed_ts: float = 0.0
     # The numbers of the messages the conversation no longer holds.
     taken_out: set[int] = field(default_factory=set)
     first_ts: float | None = None
@@ -396,7 +403,8 @@ class _Transcript:
         elif kind == "mark" and memory.replays(record) and isinstance(record.get("marker"), str):
             self._mark(record["marker"])
         elif kind == "title" and isinstance(record.get("title"), str):
-            self.title, self.title_auto, self.titled_at = record["title"], record.get("auto") is True, self.written()
+            self.title, self.last_title = record["title"], record
+            self.title_auto, self.titled_at = record.get("auto") is True, self.written()
         elif kind is None and record.get("role") in {"user", "assistant", "tool", "system"}:
             # Sessions predating the record envelope stored bare messages.
             self._message(record, None, record, replayed=False)
@@ -416,6 +424,8 @@ class _Transcript:
 
     def _metadata(self, record: dict) -> None:
         self.start = {key: record.get(key) for key in _START_FIELDS}
+        by_hand = record.get("by_hand", record.get("mode") == "repl") is True
+        self.by_hand = _timestamp(record.get("ts")) if by_hand else None
         if self.first_start is None:
             self.first_start = record
         if self.started_ts is None:
@@ -501,6 +511,8 @@ class _Transcript:
             self.user_records += turn
             self.turns += turn
             self.entries[number] = Row(number, role, ts, USER, "\n".join(lines), id=record_id, typed=typed, turn=turn)
+            if typed and None not in (self.by_hand, ts) and ts >= self.by_hand:
+                self.typed_ts = max(self.typed_ts, ts)
         elif role == "assistant":
             lines = _lines(_content_text(history_record.said(message)))
             if not calls:

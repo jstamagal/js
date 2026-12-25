@@ -16,6 +16,7 @@ from . import (
     login_defaults,
     memory as M,
     messages as msgs,
+    output,
     repl_workspace_commands,
     run_assembly,
     runtime,
@@ -64,8 +65,8 @@ def open_run(session: str | None, sources: InvocationSources, mode: str, *, save
     subagents the chat's killed process left mid-turn, the main agent when
     None. ``prepared`` is a config to use in place of reading one.
 
-    Nothing is written, and no chat held, until the run has settled. Raises
-    `RunNotSettled` when it does not."""
+    Nothing is written, and no chat held but one to compact, until the run
+    has settled. Raises `RunNotSettled` when it does not."""
     cfg = _config(session, sources, mode, save, agent_id) if prepared is None else prepared
     if mode == run_assembly.BENCH:
         # A benchmark measures the agent as its own files define it: the
@@ -97,8 +98,9 @@ def open_run(session: str | None, sources: InvocationSources, mode: str, *, save
             stamped=resumed.unreachable, model=conversation.stamp_label(cfg.model, cfg.provider_id)))
     if save:
         session_catalog.activate_saved_session(cfg, caller_key=caller_key, handover=_handover(settled))
-    opened = OpenRun(cfg, settled, M.load_replay_messages(cfg.session_file), notices=notices,
-                     saved=save and read_only is None)
+    with output.using_sink(_Kept(notices)):
+        messages = M.load_replay_messages(cfg.session_file)
+    opened = OpenRun(cfg, settled, messages, notices=notices, saved=save and read_only is None)
     if mode == run_assembly.COMPACT:
         return opened
     if M.turn_cut_off(opened.messages):
@@ -124,17 +126,32 @@ def open_run(session: str | None, sources: InvocationSources, mode: str, *, save
     return opened
 
 
+class _Kept:
+    """A sink that keeps each notice for the run to show: the REPL's screen
+    covers what is printed before it."""
+
+    def __init__(self, notices: list[msgs.Said]) -> None:
+        self.notices = notices
+
+    def emit(self, event: output.OutputEvent) -> None:
+        if event.name == "notice":
+            self.notices.append(event.fields["message"].said(**event.fields["fields"]))
+
+
 def _config(session: str | None, sources: InvocationSources, mode: str, save: bool, agent_id: str | None) -> Config:
     try:
         if mode == run_assembly.BENCH:
             cfg = config.from_env(save_session=False, inherit_session=False, sources=sources, agent_id=agent_id)
         else:
-            cfg = run_assembly.from_env(session, save_session=save, sources=sources, agent_id=agent_id)
+            cfg = run_assembly.from_env(session, save_session=save, sources=sources, agent_id=agent_id,
+                                        repl=mode == run_assembly.REPL)
     except ValueError as exc:
         raise run_assembly.RunNotSettled(exc) from exc
     if mode == run_assembly.COMPACT and not cfg.session_file.is_file():
         raise run_assembly.RunNotSettled(ValueError(
             msgs.CONFIG_SESSION_MUST_IDENTIFY_AN_EXISTING_JSONL_FILE.format(session=session)))
+    if mode == run_assembly.COMPACT:
+        session_catalog.session_leases.items.append(session_catalog.acquire_session(cfg.session_file))
     return cfg
 
 

@@ -108,7 +108,7 @@ class TurnUpdates:
     for the main agent) and its id, which two agents may both use."""
 
     def __init__(self, connection, session_id: str, cwd: Path, allowed: set[str] | None = None,
-                 shows: frozenset[str] = frozenset()):
+                 shows: frozenset[str] = frozenset(), told: set[str] | None = None):
         self.connection = connection
         self.session_id = session_id
         self.cwd = cwd
@@ -119,6 +119,8 @@ class TurnUpdates:
         # a terminal of its own, told in `_meta`). `js`: it reads what js adds
         # under `_meta.js`, and takes outputs whole.
         self.shows = shows
+        # What the client was told in this session that the chat's file lost.
+        self.told = told if told is not None else set()
         self.compacting: set[str] = set()
         self.children: dict[str, str] = {}
         self.calls: dict[tuple[str | None, Any], Call] = {}
@@ -509,6 +511,13 @@ class TurnUpdates:
                 "notice", severity="warning",
                 title=f"Retry {event.get('attempt')} of {event.get('attempts')} in {event.get('delay') or 0:.0f} s",
                 description=event.get("message") or None))
+        elif kind == "loss" and event["text"] not in self.told:
+            self.told.add(event["text"])
+            if "notices" in self.shows:
+                await self.send(update("notice", severity="warning", title=event["text"]))
+            else:
+                await self.send(update("agent_message_chunk", content={"text": event["text"], "type": "text"},
+                                       messageId=str(uuid4())))
         elif kind == "notice" and "notices" in self.shows:
             await self.send(update("notice", severity="warning", title=event["text"]))
         elif kind == "held":

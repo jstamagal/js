@@ -20,7 +20,6 @@ exported as `JS_HOME`). Every file name below is a constant in `js/paths.py`.
   var/cache/
     images/<sha256>                   one copy of every image any chat sent
     sessions.sqlite                   picker catalog + FTS5 search index (derived, rebuildable)
-    agents/<agent>/latest.json        what --last resumes
     agents/<agent>/run.lock           --lock
     jail/<pid>-XXXX/                  a -C jail's private /tmp and ~/.js/tmp, held writes, a chatless run's tool-results
   var/lib/                            state that belongs to no chat (plans, probes, notes)
@@ -136,7 +135,7 @@ has no lock files. Holding is per open file description.
 
 | lock | target | mode | when busy |
 |---|---|---|---|
-| chat hold | the chat **directory** | shared, for the run | an exclusive holder is waited for: `Waiting for {chat}: another process holds it alone.`; a chat another js is in opens read-only (below) |
+| chat hold | the chat **directory** | shared, for the run | an exclusive holder is waited for: `Waiting for {chat}: another process holds it alone.`; for a chat another js is in, see below |
 | worker hold | a subagent run / swarm member directory | exclusive, non-blocking | `ValueError("worker session is already running: …")` |
 | journal | `session.jsonl` | exclusive per append (readers shared) | blocks; reopens up to 3× if a rotation swapped the inode |
 | index rebuild | `var/cache/` directory | exclusive | blocks |
@@ -146,10 +145,12 @@ Lock *files* js does keep, outside chats: `var/cache/agents/<agent>/run.lock`
 (`--lock`; a second `--lock` run of the same agent exits 2), a swarm bus's
 `.recruit.lock` and `.lock`, and an ACP chat's `model` file.
 
-**Two js processes on one chat**: the second works on a copy under
-`<home>/tmp/read-only-*/` (`session_catalog.open_read_only`), says which pid
-holds the chat, and saves nothing to it; when the chat was taken after it
-started, it exits 2 instead. A writer whose snapshot went stale gets
+**Two js processes on one chat**: a REPL, and a `-p` run or an ACP
+prompt on a chat a REPL has open, work on a copy under `<home>/tmp/read-only-*/`
+(`session_catalog.open_read_only`), say which pid holds the chat, and save
+nothing to it. A `-p` run or an ACP prompt on a chat another run holds, and
+`--compact`, say which pid holds it and exit 2 before they call a model; of
+several that start at once one gets the chat (`oslock.ChatHold.alone`). A writer whose snapshot went stale gets
 `[Errno 116] session changed; reload before saving` (the REPL then reloads the
 history from disk and drops its in-memory turn).
 

@@ -6,7 +6,7 @@ from dataclasses import replace
 import ai
 import pytest
 from test_compaction_breaker_and_cache import _config, _turn
-from turn_driver import reply
+from turn_driver import compact_now, reply
 
 from js import compaction, compaction_summary, context_window, model_client, model_metadata
 from js.toolkit import ToolContext
@@ -71,7 +71,7 @@ def _dump(messages) -> list[dict]:
 
 
 def _compact(cfg, messages, context):
-    return compaction.compact_now_sync(cfg, "system", messages, forced=True, context=context)
+    return compact_now(cfg, "system", messages, forced=True, context=context)
 
 
 def _setup(monkeypatch, tmp_path, provider, **settings):
