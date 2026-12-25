@@ -585,7 +585,8 @@ class _Follower:
 
         worker = CURRENT_WORKER.get()
         if not label if worker is None else self.server.whole:
-            self.server._replied(prompt_tokens + tokens, worker)
+            # The call is charged right after this event, and the reply tells what the chat cost with it.
+            asyncio.get_running_loop().call_soon(self.server._replied, prompt_tokens + tokens, worker)
 
     def _on_network(self, *, line, debug, fallback) -> None:
         """What `js -p` says too, like a move to the role's next model."""

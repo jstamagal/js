@@ -104,9 +104,14 @@ def _cost_text(tally: usage_mod.Tally) -> str:
     if not tally.priced:
         return msgs.COST_UNPRICED.said()
     dollars = usage_display.format_dollars(tally.cost)
-    if tally.unpriced_calls:
-        return msgs.COST_PARTLY_PRICED.said(cost=dollars, calls=msgs.plural(tally.unpriced_calls, "call"))
-    return dollars
+    if no_price := tally.unpriced_calls - tally.partly_priced_calls:
+        return msgs.COST_PARTLY_PRICED.said(cost=dollars, calls=msgs.plural(no_price, "call"))
+    return msgs.SUMMARY_PARTLY_PRICED.words(cost=dollars) if tally.unpriced_calls else dollars
+
+
+def _tokens(*counts: int | None) -> str:
+    known = [count for count in counts if count is not None]
+    return f"{sum(known):,}" if known else "—"
 
 
 def _print_cost(session_file: Path) -> None:
@@ -116,12 +121,12 @@ def _print_cost(session_file: Path) -> None:
         msgs.say(msgs.COST_NONE)
         return
     msgs.say(msgs.COST_TOTAL, calls=msgs.plural(live.calls, "call"), cost=_cost_text(live))
-    msgs.say(msgs.COST_TOKENS, input=f"{live.input_tokens:,}", cache_read=f"{live.cache_read_tokens:,}",
-             cache_write=f"{live.cache_write_tokens:,}", output=f"{live.output_tokens:,}",
-             reasoning=f"{live.reasoning_tokens:,}")
+    msgs.say(msgs.COST_TOKENS, input=_tokens(live.input_tokens), cache_read=_tokens(live.cache_read_tokens),
+             cache_write=_tokens(live.cache_write_tokens), output=_tokens(live.output_tokens),
+             reasoning=_tokens(live.reasoning_tokens))
     for model, tally in live.by_model.items():
         msgs.say(msgs.COST_MODEL, model=model, calls=msgs.plural(tally.calls, "call"),
-                 tokens=f"{tally.input_tokens + tally.output_tokens:,}", cost=_cost_text(tally))
+                 tokens=_tokens(tally.input_tokens, tally.output_tokens), cost=_cost_text(tally))
 
 
 def _holds_chat(window) -> bool:
