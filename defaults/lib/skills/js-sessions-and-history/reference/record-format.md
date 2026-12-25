@@ -127,6 +127,7 @@ OpenAI-shaped, plus js's own keys. Roles: `user`, `assistant`, `tool`, `system`.
   everything written before the field existed. Never sent to a provider.
 - `typed`: the line the user typed, where `content` says something else (an
   `@file`, a pasted image, a skill or command file); `/rewind` gives it back.
+  `null`: not the user's words (a subagent's task, an agent's example message).
   Never sent to a provider.
 - `steered: true`: injected into a running turn (typed while it ran,
   background-task completions, swarm messages).
