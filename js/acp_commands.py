@@ -52,21 +52,25 @@ async def run(text: str, typed: str, state: ReplState, cfg: Config, *,
     What the client put beside a command (`BESIDE`) goes to the model with
     what the command says; js's own commands do not read it."""
     text, _, beside = text.partition(BESIDE)
-    message, answer = await _run(text, typed, state, cfg, turn_running)
+    message, answer = for_model(text, typed, state.settings)
+    if message is answer is None:
+        answer = await _ran(text.strip(), state, cfg, turn_running)
     return (message if message is None or not beside else f"{message}\n\n{beside}"), answer
 
 
-async def _run(text: str, typed: str, state: ReplState, cfg: Config, turn_running: bool) -> tuple[str | None, str | None]:
+def for_model(text: str, typed: str, values: dict) -> tuple[str | None, str | None]:
+    """The message ``text`` is for the model, or None and why it is none; None
+    for both when it is a command js runs."""
     from . import repl_commands
 
     line = text.strip()
     if not line.startswith("/"):
-        return _with_skills(text, typed, _catalog(Path.cwd(), state.settings)), None
+        return _with_skills(text, typed, _catalog(Path.cwd(), values)), None
     verb, _, rest = line[1:].partition(" ")
     # `/compact auto off` would hold for this worker, so for nothing.
     if verb in OFFERED and not (verb == "compact" and rest.split()[:1] == ["auto"]):
-        return None, await _ran(line, state, cfg, turn_running)
-    catalog = _catalog(Path.cwd(), state.settings)
+        return None, None
+    catalog = _catalog(Path.cwd(), values)
     name = verb.removeprefix("$")
     if verb != "skill" and verb not in repl_commands.COMMANDS:
         if (expanded := prompt_commands.expand(text, prompt_commands.discover(Path.cwd()))) is not None:

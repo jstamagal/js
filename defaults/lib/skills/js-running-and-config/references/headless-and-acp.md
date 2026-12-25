@@ -253,7 +253,10 @@ settled run; `js/prompt_run.py` runs it), but it binds process-wide state
   model had said stays in the chat. With one running, the prompt is answered
   at once and what runs goes on for `ACP_STEER_TIMEOUT` (stock 2 s). A
   `session/prompt` in that time **steers**: the text joins at the next tool
-  boundary. No prompt in time (or `ACP_STEER_TIMEOUT 0`) → SIGTERM to the
+  boundary, and ends the wait for a command or a kernel cell, which runs on
+  until the turn's worker ends, as its result says. A prompt js answers itself
+  (`acp_commands.for_model`) ends no wait.
+  No prompt in time (or `ACP_STEER_TIMEOUT 0`) → SIGTERM to the
   worker's group, SIGKILL after 1 s.
 - **Options**: selects `model` (`configured` plus every cached
   `provider/model`), `effort` (category `thought_level`) and `agent` (kind
