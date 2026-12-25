@@ -78,7 +78,7 @@ Retry if you still want to edit it.
 ```
 With that the model has seen the file as it is, so the same call goes through when it is repeated. A read of some lines counts as seeing the change only when all the changed lines are in the result the model got, after every cap. A diff larger than half a page is replaced by the numbers of the changed lines. Without the earlier text (after a restart, or a file that is not UTF-8) the message says to read the file again; after a restart an `edit` goes through once some of the file has been read as it is now.
 
-The hashes are saved in `<chat>/reads.json`, so this works after a restart and a resume. The files' text (up to 64 MiB) is kept in memory only. Compaction attaches the files of this ledger again.
+The hashes are saved in `<chat>/reads.json`, so this works after a restart and a resume. The files' text (up to 8 MiB) is kept in memory only, and a finished subagent's not at all. Compaction attaches the files of this ledger again.
 
 ## remove
 

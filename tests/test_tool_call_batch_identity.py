@@ -63,12 +63,13 @@ def test_unknown_tool_keeps_its_parse_failure():
 
 @pytest.mark.parametrize("identifier", ["same", ""])
 @pytest.mark.parametrize("malformed", [False, True])
-def test_calls_sharing_an_id_get_results_of_their_own(tmp_path, monkeypatch, identifier, malformed):
+@pytest.mark.parametrize("own_replies", [False, True])
+def test_calls_sharing_an_id_get_results_of_their_own(tmp_path, monkeypatch, identifier, malformed, own_replies):
     tool, received = recording("read", {"path": {"type": "string"}}, required=("path",))
     calls = [(identifier, "read", '{"path":"A"}'), (identifier, "read", '{"path":"B"}')]
     if malformed:
         calls = [(call_id, name, raw[:-2]) for call_id, name, raw in calls]
-    turn = run(tmp_path, monkeypatch, registry(tool), [calls])
+    turn = run(tmp_path, monkeypatch, registry(tool), [[call] for call in calls] if own_replies else [calls])
     history_utils.validate(turn.received[-1])
     ids = [call_id for call_id, _, _ in turn.replayed_calls()]
     assert len(ids) == len(set(ids)) == 2

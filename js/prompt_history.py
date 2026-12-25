@@ -134,9 +134,8 @@ _WORD = re.compile(r"[\w.~+-]+")
 def _looks_like_key(word: str) -> bool:
     """`endpoint_uri.is_key` for a word that may as well be a name or a digest:
     `sk-learn`, `anthropic-claude-3-5-sonnet-20241022`, a dashed model or folder, a sha256."""
-    known = secret_patterns.load()
     return any(map(str.isdigit, word)) and (
-        known.prefix(word) not in (None, "anthropic-")
+        (known := secret_patterns.load()).prefix(word) not in (None, "anthropic-")
         or word.isalnum() and not re.fullmatch("[0-9A-Fa-f]+", word) and known.high_entropy(word))
 
 

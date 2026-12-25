@@ -210,10 +210,10 @@ def test_a_new_chat_of_the_same_run_starts_with_the_runs_options(tmp_path, monke
     # The command line as cli dispatched it: run options, and the chat and
     # agent the new start names for itself. The listing refuses -a and -s
     # once the command line is recorded.
-    cli.main(["-m", "prov/model", "--extra", "A=1", "--preset", "fast", "-r", "high",
+    cli.main(["-m", "prov/model", "--extra", "A=1", "--preset", "fast", "-r", "high", "--lock",
               "-a", "default", "-s", "old-chat", "--list-sessions", "--json"])
     assert command_line.run_option_words(command_line.INVOKED) == [
-        "-m", "prov/model", "--extra", "A=1", "--preset", "fast", "-r", "high"]
+        "-m", "prov/model", "--extra", "A=1", "--preset", "fast", "-r", "high", "--lock"]
     chat = _chat()
     state = SimpleNamespace(messages=[], switch_session=None, running=True)
     cfg = SimpleNamespace(session_file=chat, agent_dir=paths.agent_cache_dir("agent"), agent_id="agent")
@@ -330,6 +330,5 @@ def test_an_old_home_is_left_byte_identical_by_listing_indexing_rotate_and_clean
     assert rotate_cli.main(["0h"]) == 1
     # The old work/ is no workspace of the layout: nothing is there to clean.
     assert cleanup_cli.main(["--no-model"]) == 0
-    session_store.write_latest(paths.agent_cache_dir("agent"), _chat())
 
     assert {home / rel: (home / rel).read_bytes() for rel in old} == {home / rel: data for rel, data in old.items()}

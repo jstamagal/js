@@ -157,8 +157,8 @@ def fork(chat: Path, copy: Path, cwd: Path) -> None:
     if (record_file := session_store.session_file_of(chat)).exists():
         with session_store.journal(record_file) as stream:
             for _, _, record in session_store.records(stream) if stream is not None else ():
-                if record is not None and record.get("kind") == "message" and session_store.on_path(record):
-                    last = record["id"]
+                if record is not None and session_store.on_path(record):
+                    last = record.get("id")
     copy.parent.mkdir(parents=True, exist_ok=True)
     if last is None:
         copy.mkdir()

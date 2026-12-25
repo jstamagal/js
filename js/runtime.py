@@ -317,7 +317,8 @@ async def _record_assistant(reply: ModelReply, *, cfg: Config, request: ModelReq
     dispatch_registry = registry.dispatch_registry()
     if pending_calls:
         pending_calls, batch_stats = tool_calls.normalize_tool_call_batch(
-            pending_calls, dispatch_registry, context)
+            pending_calls, dispatch_registry, context,
+            [message.get("tool_call_id") for message in messages if message.get("role") == "tool"])
         for received, tool in batch_stats.repaired:
             telemetry.event("tool_name_repaired", received=received, tool=tool)
         telemetry.event(
@@ -647,8 +648,8 @@ async def _run_turn(cfg: Config, system: str, messages: list[dict], telemetry: T
             active_context.cwd, mcp_host=mcp_host, disabled_skills=cfg.skills_disabled,
             skill_catalog=skill_catalog, pool=pool if ceiling is None else None)
         active_context.skill_catalog = skill_catalog
-        surface = SurfaceJournal(getattr(cfg, "session_file", None), agent_id=cfg.agent_id,
-                                 registry=active_registry)
+        surface = SurfaceJournal(getattr(cfg, "session_file", None), active_context.unsaved_surfaces,
+                                 agent_id=cfg.agent_id, registry=active_registry)
         token_state = _prepare_turn_context(active_context, cfg, request, vision, active_registry, event_hooks, approve)
         turn_approval = active_context.tool_approval
         turn_status = active_context.turn_status

@@ -33,6 +33,10 @@ _RG_WALK_ERROR = re.compile(r"^rg: (?P<path>.+?): (?:.*: )?(?P<reason>[^:]+?) \(
 _RG_WALK_ERRORS_SHOWN = 5
 
 
+# Language names rg has under another name.
+_RG_TYPE_OF = {"javascript": "js", "golang": "go", "bash": "sh", "shell": "sh", "c++": "cpp"}
+
+
 @lru_cache(maxsize=1)
 def _rg_types(rg: str) -> frozenset[str]:
     """Names rg accepts for `--type` (`rust`, `py`, `js`, ...), from `rg --type-list`."""
@@ -270,14 +274,11 @@ def fs_search(
     if glob:
         argv += [glob_flag, str(glob)]
     if file_type:
-        # Prefer rg's own type table so `type=rust` matches *.rs (and `py` also
-        # matches .pyi/.pyw), as ripgrep's `--type` does. A bare extension
-        # rg has no type for ("gdshader") still works via an extension glob —
-        # previously EVERY value became `*.<value>`, so `type=rust` silently matched
-        # nothing at all.
+        # A type of rg's (`rust` is *.rs), else an extension (`gdshader`).
         name = str(file_type).strip().lstrip(".")
-        if name in _rg_types(rg):
-            argv += ["--type", name]
+        known = _RG_TYPE_OF.get(name.lower(), name.lower())
+        if known in _rg_types(rg):
+            argv += ["--type", known]
         else:
             argv += ["--glob", f"*.{name}"]
     if mode == "files":

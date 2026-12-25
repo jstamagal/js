@@ -26,7 +26,7 @@ from ..capped_process import (
 )
 from ..control_sequences import SGR, clean
 from ..tool_binaries import TOOLS_DIR
-from .core import MESSAGE_WAIT_S, Tool, ToolContext, ToolOutput, view as _view
+from .core import MESSAGE_WAIT_S, Stored, Tool, ToolContext, ToolOutput, changed, view as _view
 from .descriptions import load_description, load_parameter_description
 from .presentation import Presentation, command_counts
 from .reads import FOR_MODEL
@@ -207,8 +207,8 @@ def stream_output(stream: _StreamCapture, start: int, end: int, context: Any, fr
     and no more than leave room for ``frame``, the lines around it. Past the
     budget it shows its head and tail with a marker naming the bytes between
     them and the file holding the whole output. With it, when it was cut, the
-    whole output, read back from memory or the spill file, for the operator;
-    else None."""
+    whole output, read back from memory or the spill file, for the operator
+    (`Stored` when a file in the chat has it); else None."""
     budget, knob = end - start if shell_cap is None else shell_cap, f"SHELL_OUTPUT_MAX ({shell_cap})"
     room, limit = _output_room(context, frame) or (None, "")
     if room is not None and room < budget:
@@ -224,7 +224,20 @@ def stream_output(stream: _StreamCapture, start: int, end: int, context: Any, fr
             break
         knob = limit
         budget = max(0, min(budget - 1, budget * room // used - 64))
-    return rendered, _clean(stream.read(start, end), keep_ansi) if excerpt.omitted is not None else None
+    if excerpt.omitted is None:
+        return rendered, None
+    whole = _clean(stream.read(start, end), keep_ansi)
+    # The scratch directory of an unsaved chat is swept while its window is open.
+    if excerpt.path is not None and context.chat_dir in excerpt.path.parents:
+        whole = Stored(whole)
+        whole.again = functools.partial(_stored_output, excerpt.path, start, end, keep_ansi)
+    return rendered, whole
+
+
+def _stored_output(path: Path, start: int, end: int, keep_ansi: bool) -> str:
+    with open(path, "rb") as stream:
+        stream.seek(start)
+        return _clean(stream.read(end - start), keep_ansi)
 
 
 def _framed(lead: list[str], output: str, last: str) -> str:
@@ -266,7 +279,7 @@ def _report(job: _ShellJob, result: CappedProcessResult | None, context: Any, *,
     _view(command=job.command, handle=job.id, running=result is None, exit_code=code,
           stdout=whole if whole is not None else output, stderr="")
     text = _framed(lead, output, last)
-    return text if whole is None else ToolOutput(text, _framed(lead, whole, last))
+    return text if whole is None else ToolOutput(text, changed(whole, lambda body: _framed(lead, body, last)))
 
 
 def _wait(job: _ShellJob, seconds: int, context: ToolContext, stop: Callable[[], None], *,

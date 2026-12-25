@@ -36,6 +36,7 @@ def _capture(monkeypatch, tmp_path):
 @pytest.mark.parametrize("resume", ["name", "absolute", "last", "env", "picker", "repl"])
 def test_chat_resumes_without_tools_env_or_project_instructions(resume, tmp_path, monkeypatch):
     requests = _capture(monkeypatch, tmp_path)
+    monkeypatch.setattr(session_catalog, "run_from_a_shell", lambda: True)
     assert cli.main(["--chat", "--session", "chatty", "-p", "first"]) == 0
     path = session_store.folder_for(tmp_path) / "chatty" / "session.jsonl"
     assert session_catalog.first_metadata(path)["chat"] is True

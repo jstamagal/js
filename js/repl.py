@@ -33,6 +33,7 @@ from prompt_toolkit.key_binding import merge_key_bindings
 from . import (
     agent_messages,
     agents_view,
+    allocator,
     attach,
     board,
     board_panel,
@@ -733,6 +734,8 @@ class Turns:
     def _turn_ended(self, task: asyncio.Task) -> None:
         self.on_end(None if task.cancelled() else task.exception())
         self.advance()
+        if not self.busy():
+            allocator.trim()
 
     def _command_ended(self, command: _Command, task: asyncio.Task) -> None:
         self.waiting.remove(command)
@@ -1617,7 +1620,7 @@ def start_repl(args: argparse.Namespace, sources: InvocationSources, agent: str 
     system prompt, seed the live settings from the flags, run the jsrc, then
     the loop. Its exit code."""
     os.environ["JS_MODE"] = "repl"
-    session_catalog.session_leases.start["mode"] = "repl"
+    session_catalog.session_leases.start |= {"mode": "repl", "by_hand": True}
     try:
         opened = run_opening.open_run(args.session, sources, run_assembly.REPL, save=not args.no_save, agent_id=agent,
                                       model=args.model, reasoning=args.reasoning, caller_key=args.session_key)

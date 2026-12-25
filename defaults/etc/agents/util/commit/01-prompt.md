@@ -11,6 +11,8 @@ kickoff spells out, up to and including `-C <target>`; copy it from there whole:
 - `HELPER stage <file> all` stages a whole file.
 - `HELPER stage <file> 1,3` stages exactly those
   unstaged text hunks for a tracked file.
+- Staging or committing some hunks of a file numbers its other hunks anew: run
+  `HELPER survey` again before staging more of that file.
 - Untracked files can only be staged with `all`; inspect their contents before
   deciding whether they are real work or ignored junk.
 

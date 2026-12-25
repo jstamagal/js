@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 from repl_driver import output_of, record_turns, type_into_js
-from turn_driver import one_turn, reply
+from turn_driver import compact_now, one_turn, reply
 
 from js import cli, messages as msgs, setcmd, setting_layers, settings, settings_file, settings_save
 from js.config import Config, from_env
@@ -344,7 +344,7 @@ def test_text_attachment_room_is_what_the_configured_window_holds(monkeypatch, t
 def test_rehydrate_max_files_knob_decides_whether_files_come_back(
     monkeypatch, tmp_path, max_files, reattached,
 ):
-    from js import compaction, model_client
+    from js import model_client
 
     project = _isolated_home(monkeypatch, tmp_path)
     user = tmp_path / "home" / ".js" / "jsrc"
@@ -367,7 +367,7 @@ def test_rehydrate_max_files_knob_decides_whether_files_come_back(
         {"role": "assistant", "content": "done"},
     ]
 
-    result = compaction.compact_now_sync(cfg, "SYSTEM", messages, forced=True, context=context)
+    result = compact_now(cfg, "SYSTEM", messages, forced=True, context=context)
 
     assert cli.compaction.compacted(result)
     assert any("rehydrated-marker" in str(m.get("content")) for m in messages) is reattached

@@ -18,7 +18,7 @@ from test_runtime_offline_integration import (
     model_tool_call_result,
     offline_config,
 )
-from turn_driver import one_turn
+from turn_driver import compact_now, one_turn
 
 from js import (
     cli,
@@ -284,6 +284,16 @@ def test_tool_call_handler_decides_from_the_call_on_stdin(tmp_path):
 
     assert ran == []
     assert results[0]["content"].splitlines()[0] == "ERROR: no echo"
+
+
+def test_a_tool_call_handler_that_cannot_start_refuses_the_call(tmp_path, monkeypatch):
+    monkeypatch.setenv("SHELL", "/nonexistent-shell")
+    state, cfg = _state(tmp_path)
+    _on(state, cfg, "tool_call exec exit 0")
+
+    ran, results = _run_one_tool_call(tmp_path, state)
+
+    assert ran == [] and results[0]["content"].startswith("ERROR:")
 
 
 def test_tool_call_handler_timeout_refuses_the_call(tmp_path):
@@ -600,7 +610,7 @@ def test_compaction_fires_pre_compact_then_post_compact(tmp_path, summarize_stub
     heard: list[tuple[str, dict]] = []
     messages = _long_history()
 
-    result = compaction.compact_now_sync(
+    result = compact_now(
         _compact_cfg(tmp_path), "sys", messages, forced=True,
         emit=lambda event, **payload: event != compaction.NOTICE and heard.append((event, payload)),
     )
@@ -615,7 +625,7 @@ def test_a_skipped_compaction_fires_neither(tmp_path, summarize_stub):
     heard: list[str] = []
     messages = [{"role": "user", "content": "hi"}]
 
-    compaction.compact_now_sync(_compact_cfg(tmp_path), "sys", messages,
+    compact_now(_compact_cfg(tmp_path), "sys", messages,
                                 emit=lambda event, **_payload: event != compaction.NOTICE and heard.append(event))
 
     assert heard == []

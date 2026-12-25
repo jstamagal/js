@@ -74,7 +74,7 @@ def _why_no_window(state: ReplState, target, handle: str) -> str:
     if not isinstance(target, task_jobs.Worker):
         return msgs.AGENTS_NO_WINDOWS.words(handle=handle)
     if state.windows is not None and state.windows.window_of(target)[0] == agents_view.WINDOW_CLOSED:
-        return msgs.AGENTS_WINDOW_SHUT.words(handle=handle)
+        return msgs.AGENTS_WINDOW_SHUT.words(handle=target.handle)
     return agents_view.no_window(target, windows=state.windows is not None)
 
 
@@ -110,7 +110,7 @@ def _cmd_agents(arg: str, state: ReplState, cfg: Config) -> Outcome:
             return msgs.USAGE.said(usage=msgs.AGENTS_USAGE.words())
         handle = words[1]
         job, worker = task_jobs.find_worker(handle, context.task_owner)
-        target = worker if "." in handle else job
+        target = worker if "." in handle else worker or job
         if target is None:
             msgs.say(msgs.AGENTS_NO_SUCH, handle=handle)
             return None
