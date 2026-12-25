@@ -1478,8 +1478,8 @@
     },
     "CONTEXT7_API_KEY": {
       "label": "Context7 API Key",
-      "help": "For docs_search, from context7.com. Works without one, at a lower rate limit.",
-      "details": "Your key for Context7 (context7.com), which gives the docs_search tool up-to-date docs for libraries and frameworks. It works without a key, at a lower rate limit, and a key from context7.com raises that limit. If the key is rejected, js tries again without it. Empty means the CONTEXT7_API_KEY environment variable, or no key.",
+      "help": "For context7, from context7.com. Works without one, at a lower rate limit.",
+      "details": "Your key for Context7 (context7.com), which gives the context7 tool up-to-date docs for libraries and frameworks. It works without a key, at a lower rate limit, and a key from context7.com raises that limit. If the key is rejected, js tries again without it. Empty means the CONTEXT7_API_KEY environment variable, or no key.",
       "when": "new_agents"
     },
     "GROK_SEARCH_MODEL": {

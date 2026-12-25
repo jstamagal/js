@@ -141,7 +141,7 @@ def test_a_search_shows_what_it_looks_for():
     searches = {
         "fs_search": ("pattern", "needle.*"),
         "serper_search": ("query", "the query"),
-        "docs_search": ("topic", "the topic"),
+        "context7": ("topic", "the topic"),
     }
     for name, (key, value) in searches.items():
         text = _text(name, {"path": "/srv/elsewhere", key: value}, FIVE_LINES)

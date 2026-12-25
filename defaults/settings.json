@@ -399,7 +399,7 @@
       "_comment": "Search, docs and judgment services, and their keys.",
       "_SERPER_API_KEY": "Key for serper_search. Empty = the SERPER_API_KEY environment variable.",
       "SERPER_API_KEY": "",
-      "_CONTEXT7_API_KEY": "Key for docs_search. Empty = the CONTEXT7_API_KEY environment variable, else the keyless rate limit.",
+      "_CONTEXT7_API_KEY": "Key for context7. Empty = the CONTEXT7_API_KEY environment variable, else the keyless rate limit.",
       "CONTEXT7_API_KEY": "",
       "_GROK_SEARCH_MODEL": "The Grok model grok_search asks, as the cpa login lists it, or a role that names one. Unset: agents get no grok_search.",
       "GROK_SEARCH_MODEL": null,

@@ -106,10 +106,15 @@ class ToolCase:
     check: Callable[[Env, list], str] | None = None
 
 
+# A tool's name in the js of an older commit (`--against`, `--record-baseline`).
+_NAMED_BEFORE = {"context7": "docs_search"}
+
+
 def _sample(env: Env, case: ToolCase, state: dict) -> tuple[float, str]:
     js = env.js
     ctx = state.get("ctx")
-    calls = case.calls(env)
+    named = state["registry"].by_name
+    calls = [(name if name in named else _NAMED_BEFORE.get(name, name), args) for name, args in case.calls(env)]
     pcs = [js.PendingToolCall(id=f"jsmark-{i}", name=name, arg_chunks=[json.dumps(args)])
            for i, (name, args) in enumerate(calls)]
     registry = state["registry"]
@@ -550,12 +555,12 @@ def web_cases(env: Env) -> list[ToolCase]:
         ToolCase("grok_search", "excluded-domains", lambda e: [("grok_search", {
             "question": "jsmark", "excluded_domains": ["example.org"]})],
                  contains=('"excluded_domains": ["example.org"]', "x_search")),
-        ToolCase("docs_search", "library", lambda e: [("docs_search", {"library": "prompt-toolkit"})],
+        ToolCase("context7", "library", lambda e: [("context7", {"library": "prompt-toolkit"})],
                  contains="jsmark docs line"),
-        ToolCase("docs_search", "topic-tokens", lambda e: [("docs_search", {"library": "prompt-toolkit",
-                                                                            "topic": "keys", "tokens": 20000})],
+        ToolCase("context7", "topic-tokens", lambda e: [("context7", {"library": "prompt-toolkit",
+                                                                         "topic": "keys", "tokens": 20000})],
                  contains="topic: keys"),
-        ToolCase("docs_search", "no-library", lambda e: [("docs_search", {"library": "nothing-at-all"})]),
+        ToolCase("context7", "no-library", lambda e: [("context7", {"library": "nothing-at-all"})]),
         ToolCase("jev", "noul", lambda e: [("jev", {"state": '{"claim": "x"}', "questions": [{"question": "Is it?"}]})],
                  contains="noul"),
         ToolCase("jev", "choice-score", lambda e: [("jev", {"state": "plain text state", "questions": [

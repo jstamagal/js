@@ -374,7 +374,7 @@ by `js auth login`: a `cpa` login whose `GET /` does not answer
 `"CLI Proxy API Server"` is saved with a warning that grok_search and other
 cpa-only features will not work through it.
 
-### `docs_search`
+### `context7`
 
 Resolves a library through Context7 and fetches current documentation snippets.
 Use it before coding against libraries, frameworks, SDKs, or APIs.

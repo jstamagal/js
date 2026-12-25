@@ -58,7 +58,7 @@ def _browse_stub(monkeypatch: pytest.MonkeyPatch, run: Callable[..., CappedProce
     ("handler", "key_name", "host"),
     [
         (web_search.serper_search, "SERPER_API_KEY", "google.serper.dev"),
-        (web_search.docs_search, None, "context7.com"),
+        (web_search.context7, None, "context7.com"),
     ],
 )
 @pytest.mark.parametrize(
@@ -86,7 +86,7 @@ def test_provider_root_response_must_be_an_object(
     ("handler", "key_name", "body"),
     [
         (web_search.serper_search, "SERPER_API_KEY", b'{"organic":["bad hit"]}'),
-        (web_search.docs_search, None, b'{"results":["bad hit"]}'),
+        (web_search.context7, None, b'{"results":["bad hit"]}'),
     ],
 )
 def test_provider_result_entries_must_be_objects(
@@ -124,7 +124,7 @@ def test_serper_answer_box_must_be_an_object(monkeypatch: pytest.MonkeyPatch, tm
     ("handler", "key_name"),
     [
         (web_search.serper_search, "SERPER_API_KEY"),
-        (web_search.docs_search, None),
+        (web_search.context7, None),
     ],
 )
 def test_required_search_text_rejects_whitespace(
@@ -142,7 +142,7 @@ def test_required_search_text_rejects_whitespace(
 
     actual = handler(" \t\n ", context=ToolContext(cwd=tmp_path, **keys))
 
-    noun = "library" if handler is web_search.docs_search else "query"
+    noun = "library" if handler is web_search.context7 else "query"
     assert actual.startswith("ERROR") and noun in actual
 
 
@@ -184,14 +184,14 @@ def test_docs_token_budget_clamps_to_minimum(
 ) -> None:
     calls = _responses(monkeypatch, b'{"results":[{"id":"/tiangolo/fastapi"}]}', b"routing docs")
 
-    actual = web_search.docs_search("fastapi", topic="routing", tokens=tokens, context=ToolContext(cwd=tmp_path))
+    actual = web_search.context7("fastapi", topic="routing", tokens=tokens, context=ToolContext(cwd=tmp_path))
 
     assert "/tiangolo/fastapi" in actual and "routing docs" in actual
     query = urllib.parse.parse_qs(urllib.parse.urlsplit(calls[1][0].full_url).query)
     assert query["tokens"] == [expected]
 
 
-def test_docs_search_rejects_a_hit_that_is_not_the_requested_library(
+def test_context7_rejects_a_hit_that_is_not_the_requested_library(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     # Live shape: the top hit shares one word (`real`) with the query but is a
@@ -206,14 +206,14 @@ def test_docs_search_rejects_a_hit_that_is_not_the_requested_library(
     ).encode()
     calls = _responses(monkeypatch, body)
 
-    actual = web_search.docs_search("not-a-real-library", context=ToolContext(cwd=tmp_path))
+    actual = web_search.context7("not-a-real-library", context=ToolContext(cwd=tmp_path))
 
     assert "not-a-real-library" in actual
     assert "notjustacar" not in actual and "real-esrgan" not in actual
     assert len(calls) == 1
 
 
-def test_docs_search_resolves_a_hit_named_after_the_query(
+def test_context7_resolves_a_hit_named_after_the_query(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     # Live shape: the query is the hit's own project name, so it resolves.
@@ -222,13 +222,13 @@ def test_docs_search_resolves_a_hit_named_after_the_query(
     ).encode()
     calls = _responses(monkeypatch, body, b"zzz docs")
 
-    actual = web_search.docs_search("zzz", context=ToolContext(cwd=tmp_path))
+    actual = web_search.context7("zzz", context=ToolContext(cwd=tmp_path))
 
     assert "/tardy-org/zzz" in actual and "zzz docs" in actual
     assert "/tardy-org/zzz" in calls[1][0].full_url
 
 
-def test_docs_search_picks_the_best_relevant_hit(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def test_context7_picks_the_best_relevant_hit(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     body = json.dumps(
         {
             "results": [
@@ -239,7 +239,7 @@ def test_docs_search_picks_the_best_relevant_hit(monkeypatch: pytest.MonkeyPatch
     ).encode()
     calls = _responses(monkeypatch, body, b"next docs")
 
-    actual = web_search.docs_search("next.js", context=ToolContext(cwd=tmp_path))
+    actual = web_search.context7("next.js", context=ToolContext(cwd=tmp_path))
 
     assert "/vercel/next.js" in actual and "next docs" in actual
     assert "/vercel/next.js" in calls[1][0].full_url
@@ -248,7 +248,7 @@ def test_docs_search_picks_the_best_relevant_hit(monkeypatch: pytest.MonkeyPatch
 def test_docs_empty_body_is_an_error(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     calls = _responses(monkeypatch, b'{"results":[{"id":"/tiangolo/fastapi"}]}', b" \n\t")
 
-    actual = web_search.docs_search("fastapi", topic=" routing ", context=ToolContext(cwd=tmp_path))
+    actual = web_search.context7("fastapi", topic=" routing ", context=ToolContext(cwd=tmp_path))
 
     assert actual.startswith("ERROR") and "/tiangolo/fastapi" in actual and "routing" in actual
     query = urllib.parse.parse_qs(urllib.parse.urlsplit(calls[1][0].full_url).query)
@@ -256,7 +256,7 @@ def test_docs_empty_body_is_an_error(monkeypatch: pytest.MonkeyPatch, tmp_path: 
 
 
 @pytest.mark.parametrize("status", [401, 403])
-def test_docs_search_retries_rejected_key_without_authorization(
+def test_context7_retries_rejected_key_without_authorization(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     status: int,
@@ -286,7 +286,7 @@ def test_docs_search_retries_rejected_key_without_authorization(
 
     monkeypatch.setattr(web_search, "urlopen", fake_urlopen)
 
-    actual = web_search.docs_search("fastapi", context=ToolContext(cwd=tmp_path, context7_api_key="test-key"))
+    actual = web_search.context7("fastapi", context=ToolContext(cwd=tmp_path, context7_api_key="test-key"))
 
     assert "/tiangolo/fastapi" in actual and "routing docs" in actual
     assert [request.headers.get("Authorization") for request in calls] == [
@@ -498,7 +498,7 @@ _LONG = "é" * 400
 _LONG_REPLIES: dict[str, tuple[str | None, tuple[bytes, ...]]] = {
     "serper_search": ("SERPER_API_KEY", (json.dumps(
         {"organic": [{"title": "t", "link": "https://x.test", "snippet": _LONG}]}).encode(),)),
-    "docs_search": (None, (json.dumps(
+    "context7": (None, (json.dumps(
         {"results": [{"id": "/tardy-org/zzz", "title": "Zzz"}]}).encode(), _LONG.encode())),
 }
 

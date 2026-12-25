@@ -40,7 +40,7 @@ for t in registry_for_roots(paths.agent_roots()).tools: print(t.source, t.name)"
 |---|---|---|---|
 | fs | `read` `write` `patch` `remove` `fs_search` | `toolkit/fs_tools.py`, `fs.py`, `patch.py`, `file_search.py` | Files: read text/PDF/image/notebook, gated writes, exact-string edits, delete, ripgrep search |
 | shell | `shell` `fetch` | `toolkit/shell.py`, `toolkit/fetch.py` | Commands with wait-then-handle; HTTP and `file://` with HTML-to-text and streamed `save` |
-| search | `serper_search` `grok_search` `docs_search` `browse` | `toolkit/web_search.py` | Keyed web search, Context7 library docs, JS-rendered page reads (obscura) |
+| search | `serper_search` `grok_search` `context7` `browse` | `toolkit/web_search.py` | Keyed web search, Context7 library docs, JS-rendered page reads (obscura) |
 | browser | `browser_probe` | `toolkit/browser.py` | Chromium screenshots, metrics and clicks (Playwright) |
 | terminal | `terminal_session` `terminal_snapshot` | `toolkit/terminal.py` | Drive interactive programs in a PTY; PNG of the screen |
 | kernel | `kernel` | `toolkit/python_kernel*.py` | Stateful IPython; cells can call other tools as `tools.<name>()` |
@@ -54,7 +54,7 @@ for t in registry_for_roots(paths.agent_roots()).tools: print(t.source, t.name)"
 | (per turn) | `tool_discovery`; `mcp_resource_*`, `mcp_prompt_*`; remote `server__tool` | `toolkit/discovery.py`, `js/mcp/host.py` | Deferred loading; MCP |
 
 Some tools are only published when something is present:
-- `serper_search` is dropped from the surface without `SERPER_API_KEY`; `grok_search` without a `cpa` login. `docs_search` works without `CONTEXT7_API_KEY`.
+- `serper_search` is dropped from the surface without `SERPER_API_KEY`; `grok_search` without a `cpa` login. `context7` works without `CONTEXT7_API_KEY`.
 - `kernel` is dropped without `jupyter_client` and `ipykernel`.
 - `jev` stays published without `TYPESAFE_API_KEY` and errors when called.
 - `browse` needs obscura and `browser_probe` needs Playwright and Chromium. Both only check when called.

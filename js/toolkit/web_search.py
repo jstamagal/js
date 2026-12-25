@@ -445,7 +445,7 @@ def _context7_rank(result: dict[str, Any]) -> tuple[float, int, float]:
     )
 
 
-def docs_search(
+def context7(
     library: str,
     topic: str | None = "",
     tokens: int | None = 4000,
@@ -743,9 +743,9 @@ def tools() -> tuple[Tool, ...]:
             presentation=Presentation(key=("question",), counts="web"),
         ),
         Tool(
-            "docs_search",
-            load_description("docs_search"),
-            docs_search,
+            "context7",
+            load_description("context7"),
+            context7,
             {
                 "library": {"type": "string"},
                 "topic": {"type": "string"},

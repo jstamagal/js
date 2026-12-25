@@ -7,7 +7,7 @@ tools:
   - shell:eager
   - fetch:eager
   - serper_search:eager
-  - docs_search:eager
+  - context7:eager
   - jev:lazy
   - grok_search:lazy
   - skill:lazy

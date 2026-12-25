@@ -38,7 +38,7 @@ from . import (
 KEYS: tuple[tuple[str, str], ...] = (
     ("TYPESAFE_API_KEY", "jev"),
     ("SERPER_API_KEY", "serper_search"),
-    ("CONTEXT7_API_KEY", "docs_search, which also runs without one at a lower rate limit"),
+    ("CONTEXT7_API_KEY", "context7, which also runs without one at a lower rate limit"),
 )
 
 Ask = Callable[[str], "str | None"]

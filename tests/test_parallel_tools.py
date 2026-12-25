@@ -274,7 +274,7 @@ def test_which_calls_are_read_only():
     def ro(name: str, **args) -> bool:
         return call_is_read_only(registry.resolve(name), args)
 
-    for name in ("read", "fs_search", "skill", "docs_search", "serper_search"):
+    for name in ("read", "fs_search", "skill", "context7", "serper_search"):
         assert ro(name), name
     assert ro("fetch", url="https://example.com")
     assert ro("fetch", url="https://example.com", method="head")

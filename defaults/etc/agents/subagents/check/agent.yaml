@@ -11,7 +11,7 @@ tools:
   - jev:lazy
   - task:eager
   - fs_search:lazy
-  - docs_search:lazy
+  - context7:lazy
   - fetch:lazy
   - browse:lazy
   - serper_search:lazy

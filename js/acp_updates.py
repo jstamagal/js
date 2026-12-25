@@ -23,7 +23,7 @@ TOOL_KINDS = {
     "patch": "edit", "remove": "delete",
     "pi_read": "read", "pi_write": "edit", "pi_edit": "edit", "pi_bash": "execute",
     "search": "search", "fs_search": "search", "fetch": "fetch", "browse": "fetch",
-    "serper_search": "search", "grok_search": "search", "docs_search": "search",
+    "serper_search": "search", "grok_search": "search", "context7": "search",
 }
 # The words before the argument that tells one call of a tool from another.
 _TITLES = {
@@ -33,7 +33,7 @@ _TITLES = {
     "remove": ("Delete", "path"), "fs_search": ("Search files for", "pattern"),
     "fetch": ("Fetch", "url"), "browse": ("Open", "url"), "browser_probe": ("Open", "url"),
     "serper_search": ("Search the web for", "query"), "grok_search": ("Search the web for", "question"),
-    "docs_search": ("Look up", "topic"), "skill": ("Skill", "name"), "kernel": ("Python:", "code"),
+    "context7": ("Look up", "topic"), "skill": ("Skill", "name"), "kernel": ("Python:", "code"),
     "terminal_session": ("Terminal:", "command"), "generate": ("Generate", "operation"),
 }
 TITLE_CHARS = 200
