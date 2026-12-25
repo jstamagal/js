@@ -50,6 +50,7 @@ from . import (
     session_summary,
     settings,
     settings_file,
+    skills,
     snippets,
     standalone_hooks,
     stats,
@@ -346,11 +347,12 @@ class _Run:
                         loop.run(_stop_subagents(context.task_owner, running))
                     return run_cap.EXIT if capped else 130
                 except Exception as e:  # noqa: BLE001
-                    msgs.warn(msgs.FAILED, error=network_display.error_text(e))
-                    code = 2 if isinstance(e, (attach.AttachmentError, snippets.SnippetError)) else 1
+                    asked_wrong = isinstance(e, (attach.AttachmentError, skills.SkillInvocationError, snippets.SnippetError))
+                    said, code = (msgs.of_error(e), 2) if asked_wrong else (network_display.error_text(e), 1)
+                    msgs.warn(msgs.FAILED, error=said)
                     events = inputs.events
                     if events is not None and not events.errored:
-                        headless.emit_failure(events, network_display.error_text(e), code)
+                        headless.emit_failure(events, said, code)
                     return code
         finally:
             context.delivers_task_results = delivered_before
@@ -389,13 +391,15 @@ class _Run:
         the prompt's turn. Exchanges that end on LOOP or HALT end the run: the
         prompt is not sent."""
         inputs, cfg, chat = self.inputs, self.cfg, self.chat
-        prompt_spec = self.opened.settled.prompt_spec
+        prompt_spec, prompt = self.opened.settled.prompt_spec, inputs.prompt
         if inputs.client is not None and inputs.client.expand is not None:
             prompt = await inputs.client.expand(inputs.prompt or "", self.state, cfg)
             if prompt is None:
                 self.was_command = True
                 return
             inputs = self.inputs = replace(inputs, prompt=prompt)
+        elif prompt is not None:
+            prompt = skills.user_message(prompt, cfg.skills_disabled)
         # When a user file carried the prompt to the model (`takes_prompt`), the
         # prompt's own turn is not sent after the exchanges. A prompt with
         # attachments still sends its turn: the attachments ride on it.
@@ -404,12 +408,12 @@ class _Run:
             initialization = await agent_messages.initialize(
                 cfg, prompt_spec, chat.messages, self.telemetry,
                 system=chat.system, save=inputs.save, tool_context=chat.context, echo_user=self.echo_user,
-                prompt=inputs.prompt or "", **self.turn_kwargs,
+                prompt=prompt or "", **self.turn_kwargs,
             )
             self.control = initialization.control
             taken = initialization.took_prompt and not inputs.files and inputs.stdin_attachment is None
-        sent = self.control is None and not taken and inputs.prompt is not None
-        message = self._user_message() if sent else None
+        sent = self.control is None and not taken and prompt is not None
+        message = self._user_message(prompt) if sent else None
         if inputs.save:
             M.record_turn_mode(cfg.session_file, self._turn_mode)
         if message is not None:
@@ -422,8 +426,8 @@ class _Run:
         """The mode the model is told of: a protocol client's user is there, as in the REPL."""
         return "-p" if self.inputs.client is None else "repl"
 
-    def _user_message(self) -> dict:
-        """The message the prompt sends: its attachments, and the notes on a
+    def _user_message(self, prompt: str) -> dict:
+        """The message ``prompt`` sends: its attachments, and the notes on a
         switch of mode or model and on what opening the run found."""
         inputs, cfg, chat, settled = self.inputs, self.cfg, self.chat, self.opened.settled
         # The settled config still names the session that a -n run reads.
@@ -434,7 +438,7 @@ class _Run:
         # The notes follow the attachments, and take their room first.
         before = [*chat.messages, {"role": "user", "content": "\n\n".join(notes)}] if notes else chat.messages
         message = attach.build_user_message(
-            inputs.prompt, inputs.files, cfg,
+            prompt, inputs.files, cfg,
             stdin_attachment=inputs.stdin_attachment,
             # An editor's prompt (ACP) references a big file as the REPL does; a
             # one-shot run's -f files and stdin always go in.

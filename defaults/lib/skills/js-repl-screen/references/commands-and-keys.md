@@ -80,7 +80,7 @@ A command that changes `state.messages` must be `turn_state=True`.
 - **Which files count:** the stem must match `^[A-Za-z0-9][A-Za-z0-9_.-]*$`. Names are case-sensitive.
 - **Frontmatter:** optional, YAML between `---` lines. Only `description` is read; without it, /help shows the body's first non-blank line, cut to 60 characters.
 - **Placeholders:** `$1`, `$2`…, `$@`/`$ARGUMENTS` (the raw argument text), `${N:-default}`, `${@:-default}`, `${@:N}`, `${@:N:L}`, and `$$` for a literal `$`. Substitution is a single pass. Arguments split the way a shell splits them.
-- **When it expands:** when the turn starts (`repl._expand_skill_line`), so a steered `/cmd` line expands too. Discovery uses `Path.cwd()`, so `/cd` changes which commands exist.
+- **When it expands:** when the turn starts (`skills.user_message`, which `js -p` and ACP call too), so a steered `/cmd` line expands too. Discovery uses `Path.cwd()`, so `/cd` changes which commands exist.
 
 ## Tab completion (`js/replcomplete.py`)
 

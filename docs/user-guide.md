@@ -424,7 +424,10 @@ argument N or `text`; `${@:-text}` all of them or `text`; `${@:N}` and
 `${@:N:L}` the arguments from the Nth on, or L of them. Text an argument
 brings in is not substituted again. YAML frontmatter may give a
 `description`, which `/help` shows; without one the first line is shown. Tab
-completes the names. A built-in command or an alias of the same name wins.
+completes the names. In the REPL a built-in command or an alias of the same
+name wins. `js -p "/NAME args"` and `js -p "/skill NAME request"` send the same
+message the REPL sends for that line; a prompt whose first word names neither
+goes as it is.
 
 ```text
 $ cat ~/.js/etc/commands/review.md

@@ -63,7 +63,7 @@ pipes and swarm agents): `exec`, `name`, `stats` (the cost alone).
 `.js/etc/commands/` is `/NAME`; nearest wins. Optional frontmatter
 `description:`. Placeholders filled once from shell-split arguments: `$1`…,
 `$@`/`$ARGUMENTS` (raw text), `${N:-default}`, `${@:N}`, `${@:N:L}`, `$$`.
-The expanded body is sent as a normal turn.
+The expanded body is sent as a normal turn, from the REPL, `js -p "/NAME args"` and ACP.
 
 ## Input
 

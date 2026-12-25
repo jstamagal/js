@@ -32,6 +32,7 @@ from . import (
     run_assembly,
     session_store,
     settings_file,
+    skills,
 )
 from .cli_options import invocation
 from .text_bytes import elide
@@ -161,8 +162,14 @@ def _agent_of(path: Path) -> str | None:
     return None
 
 
+def _prompt(args: argparse.Namespace, cfg) -> str | None:
+    """The -p text as a run sends it."""
+    return None if args.prompt is None else skills.user_message(args.prompt, cfg.skills_disabled)
+
+
 def _files(args: argparse.Namespace, stdin_text: str | None, cfg, traced: bool) -> list[Section]:
     """Each FILE (and stdin) expanded as the run's agent would expand it."""
+    prompt = _prompt(args, cfg)
     sections = []
     for name in args.files or ["-"]:
         if name == "-":
@@ -172,7 +179,7 @@ def _files(args: argparse.Namespace, stdin_text: str | None, cfg, traced: bool) 
             text, origin = P.agent_file_text(path), str(path)
             user = agent_files.is_message_file(path) and agent_files.MESSAGE_FILE.fullmatch(path.stem)[2] == "user"
         # A user file always has PROMPT, empty with no -p; -p gives any file it.
-        variables = {"PROMPT": args.prompt or ""} if user or args.prompt is not None else None
+        variables = {"PROMPT": prompt or ""} if user or prompt is not None else None
         trace: list | None = [] if traced else None
         parts = (P.PromptPart(origin, text),)
         expanded = P.expand_agent_text(text, cfg, variables, trace=trace, parts=parts)
@@ -201,7 +208,8 @@ def _turns(args: argparse.Namespace, settled: run_assembly.SettledRun, traced: b
         exchanges = ()
     else:
         exchanges = spec.exchanges
-    prompt = args.prompt or ""
+    asked = _prompt(args, cfg)
+    prompt = asked or ""
     took_prompt = prompt_in_history = False
     for exchange in exchanges:
         if exchange.user is not None:
@@ -227,8 +235,8 @@ def _turns(args: argparse.Namespace, settled: run_assembly.SettledRun, traced: b
             text = agent_messages.expand_agent(exchange, cfg, trace=trace)
             sections += _sections("assistant", exchange.agent,
                                   (P.PromptPart(str(exchange.agent_file), exchange.agent),), trace, text)
-    if args.prompt is not None and not took_prompt:
-        sections.append(Section("user", msgs.EXPAND_PROMPT_ORIGIN.text(), args.prompt))
+    if asked is not None and not took_prompt:
+        sections.append(Section("user", msgs.EXPAND_PROMPT_ORIGIN.text(), asked))
     return sections
 
 

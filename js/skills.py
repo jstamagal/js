@@ -15,7 +15,7 @@ from typing import Any
 
 import yaml
 
-from . import jail, messages as msgs, output, paths, snippets
+from . import jail, messages as msgs, output, paths, prompt_commands, snippets
 from .cli_options import current
 from .toolkit import policy
 
@@ -274,6 +274,20 @@ def expand_user_invocation(catalog: SkillCatalog, text: str) -> str | None:
         notes.append(snippets.render('skill-tools-header') + ", ".join(metadata.tools))
     block = skill_content(metadata, loaded.instructions, notes)
     return f"{block}\n\n{request}" if request else block
+
+
+def user_message(prompt: str, disabled: Iterable[str]) -> str:
+    """What the model gets for ``prompt``: the skill of a `/skill NAME` line,
+    unless ``disabled`` names it, or the text of the command file of a
+    `/NAME args` line (`prompt_commands`); any other prompt as it is."""
+    if not prompt.lstrip().startswith("/"):
+        return prompt
+    here = Path.cwd()
+    if match_user_invocation(prompt) is not None:
+        expanded = expand_user_invocation(discover_skills(here, disabled=disabled), prompt)
+    else:
+        expanded = prompt_commands.expand(prompt, prompt_commands.discover(here))
+    return prompt if expanded is None else expanded
 
 
 def _glob_match(parts: Sequence[str], pattern: tuple[str, ...]) -> bool:
