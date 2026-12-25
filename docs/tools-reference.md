@@ -221,7 +221,8 @@ as its output so far and a `[still running after Ns: handle N, …]` line, and
 keeps running. `poll` returns new output without blocking,
 `wait` blocks up to `timeout` more seconds, `kill` stops the whole process
 tree. Finished jobs are kept for five more calls so a late `poll` still finds
-its output. Live jobs are killed when js exits. When ^C cancels the turn, the
+its output. Live jobs are killed when js exits, and so is everything a
+finished command left running. When ^C cancels the turn, the
 command a `run` call is blocked on is killed with it, and a `wait` ends; jobs
 that already came back as a handle keep running.
 

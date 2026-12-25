@@ -49,6 +49,7 @@ from typing import Any
 
 from .. import (
     board,
+    capped_process,
     jail,
     paranoid,
     paths,
@@ -204,6 +205,7 @@ class KernelSession:
     paranoid_mode: str = "off"
     # A subagent's: what has its commits, pushes and file changes posted to its board.
     board_env: dict[str, str] = field(default_factory=dict, repr=False)
+    mark: str = field(default="", init=False)   # `capped_process.with_mark`
     launch_env: dict[str, str] | None = field(default=None, init=False, repr=False)
     # Why this kernel replaced an earlier one in the same context: "died",
     # "jail" (the jail settings changed), or "" for the first kernel.
@@ -244,16 +246,14 @@ class KernelSession:
             transport="ipc",
             connection_file=str(self.socket_dir / "kernel.json"),
         )
-        launch: dict[str, Any] = {}
         self.launch_env = _jailed_environment(self)
         if self.launch_env is not None:
             self._jail_kernel_command(self.launch_env)
-            launch["env"] = self.launch_env
-        elif self.board_env:
-            launch["env"] = {**os.environ, **self.board_env}
+        env, self.mark = capped_process.with_mark(
+            {**os.environ, **self.board_env} if self.launch_env is None else self.launch_env)
         # IPython's history database makes each cell wait until the one before is on disk.
         jail.start(self.manager.start_kernel, cwd=str(self.cwd), stdout=self.log_handle,
-                   stderr=self.log_handle, extra_arguments=["--HistoryManager.enabled=False"], **launch)
+                   stderr=self.log_handle, extra_arguments=["--HistoryManager.enabled=False"], env=env)
         self._connect()
         _LIVE_SESSIONS.add(self)
         self.install_tools()
@@ -311,6 +311,8 @@ class KernelSession:
                 self.manager.shutdown_kernel(now=True)
         except Exception:  # noqa: BLE001 - teardown must never raise into a tool result
             pass
+        if self.mark:
+            capped_process.end(lambda: capped_process.marked(self.mark))
         if self.bridge is not None:
             self.bridge.close()
             self.bridge = None

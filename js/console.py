@@ -33,7 +33,7 @@ from . import (
     tool_display,
     toolkit as T,
 )
-from .capped_process import descendants
+from .capped_process import descendants, end_started, kill_pids
 from .reasoning_display import ReasoningDisplay, StderrReasoning, whole_thought
 from .screen import Windows, writing_to
 from .toolkit import shell, task_jobs
@@ -84,9 +84,8 @@ def end_within_limit(last: Callable[[], object] = lambda: None) -> None:
         time.sleep(STOP_LIMIT_S)
         with contextlib.suppress(Exception):
             last()
-        for pid, _group in descendants(os.getpid()):
-            with contextlib.suppress(OSError):
-                os.kill(pid, signal.SIGKILL)
+        kill_pids(pid for pid, _group in descendants(os.getpid()))
+        end_started()
         os._exit(1)
 
     _thread.start_new_thread(end, ())

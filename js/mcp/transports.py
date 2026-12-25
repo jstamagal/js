@@ -13,7 +13,7 @@ from typing import Any
 
 import httpx2
 
-from ..capped_process import _signal_tree, session_members
+from ..capped_process import _signal_tree, tree, with_mark
 from .client import LATEST_PROTOCOL_VERSION, TransportError
 
 # Takes a server's command line and its configured environment values and
@@ -60,6 +60,7 @@ class StdioTransport:
         self.protocol_version = LATEST_PROTOCOL_VERSION
         # The server's process, once it is started.
         self.process: asyncio.subprocess.Process | None = None
+        self._mark = ""
         self._command = command
         self._args = tuple(args)
         self._env = dict(env or {})
@@ -80,6 +81,7 @@ class StdioTransport:
                 raise self._error("is closed")
             if self.process is None:
                 argv, env, cwd = self._launch([self._command, *self._args], dict(self._env))
+                env, self._mark = with_mark(env)
                 try:
                     self.process = await asyncio.create_subprocess_exec(
                         *argv, env=env, cwd=cwd, start_new_session=True, limit=_LINE_MAX,
@@ -123,7 +125,7 @@ class StdioTransport:
     async def close(self) -> None:
         """Stop the server: its stdin closes and it has ``close_timeout``
         seconds to exit, then SIGTERM and ``terminate_timeout`` more. Then
-        what is left of its session, helpers it started included, is killed."""
+        what is left of it, helpers it started included, is killed."""
         async with self._process_lock:
             self._closed = True
             process = self.process
@@ -137,8 +139,8 @@ class StdioTransport:
                 with contextlib.suppress(ProcessLookupError):
                     process.terminate()
                 await self._exits(process, self._terminate_timeout)
-            if process.returncode is None or session_members(process.pid):
-                _signal_tree(process._transport.get_extra_info("subprocess"))
+            if process.returncode is None or tree(process.pid, self._mark):
+                _signal_tree(process._transport.get_extra_info("subprocess"), self._mark)
             # A helper that left the session can still hold the pipes.
             process._transport.close()
             await process.wait()

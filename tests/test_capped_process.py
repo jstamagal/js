@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import signal
 import subprocess
+import sys
 import threading
 import time
 
@@ -229,3 +230,22 @@ def test_a_kill_is_logged_with_its_command(tmp_path, monkeypatch):
     job.kill()
     assert str(job.pid) in log.read_text()
     assert "sleep 30" in log.read_text()
+
+
+@pytest.mark.parametrize("ended", ["killed", "with js"])
+def test_what_left_the_session_of_a_command_ends_too(ended):
+    """`setsid -f` leaves the session, and its parent is gone at once."""
+    code = ("import sys, time; from js.capped_process import start_capped;"
+            "job = start_capped(['/bin/sh', '-c', 'setsid -f sleep 47 & sleep 0.2; ' + sys.argv[1]], None, cwd=None, cap=99);"
+            "time.sleep(0.5); from js import capped_process;"
+            "print(*capped_process.marked(job._mark), flush=True);"
+            "job.kill() if sys.argv[1] == 'sleep 48' else job.wait(5);"
+            "print(*capped_process.marked(job._mark), flush=True)")
+    done = subprocess.run([sys.executable, "-c", code, "sleep 48" if ended == "killed" else "true"],
+                          capture_output=True, text=True, timeout=20, check=True)
+    before, after = ([int(pid) for pid in line.split()] for line in done.stdout.split("\n")[:2])
+    assert before and bool(after) is (ended == "with js")
+    deadline = time.monotonic() + 2
+    while (left := [pid for pid in before if os.path.exists(f"/proc/{pid}/root")]) and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert not left

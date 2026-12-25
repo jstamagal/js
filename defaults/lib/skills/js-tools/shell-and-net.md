@@ -24,12 +24,12 @@
   [still running after 120s: handle 7, pid 556336. action="poll" or "wait" with handle="7" gets more, action="kill" stops it]
   ```
 - `poll` returns at once. `wait` blocks for up to `timeout`. Both return only the output produced **since the last delivery**.
-- `kill` kills every process in the job's session and opens its result with `killed handle N after Xs`, or `handle N had already exited`.
+- `kill` kills every process the job started, one that called `setsid` included, and opens its result with `killed handle N after Xs`, or `handle N had already exited`.
 - To limit how long a command runs, put the limit in the command itself: `timeout 600 make test`.
 - Handle numbers come from one counter per js process, and the job table persists across turns. Jobs belong to their owner, so a subagent cannot see its parent's handles. With no `handle`, the call acts on your newest running job, or your newest job if none is running.
 - The 5 most recent finished jobs are kept. Other errors: `ERROR: no shell job 9 to poll`, `ERROR: shell job N already finished and its result was returned; nothing left to poll`.
 - A message for the agent (a typed line, a `send`) ends the wait of `run` and `wait` early: the result opens with `A message came for you while you waited…` and the command runs on, even with `SHELL_KILL_UNFINISHED` on. The next calls of that batch wait 2 s at most. `tools.shell` in a kernel cell always waits for the command's end.
-- ^C and Esc kill only the jobs a call is blocked on, and ^C those only a message cut short. Other jobs that have come back as handles keep running. Live jobs are killed when js exits.
+- ^C and Esc kill only the jobs a call is blocked on, and ^C those only a message cut short. Other jobs that have come back as handles keep running. When js exits, live jobs are killed, and so is what a finished command left running.
 
 **The result.** A finished command's result is:
 - an optional `killed handle …` line (after `action=kill`) and an optional `environment=filtered …` line (only with `PARANOID_MODE on`)

@@ -170,6 +170,8 @@ def exec_session(target: session_picker.SessionTarget) -> None:
         ("-C", target.cwd if target.jailed and target.cwd else None),
         *command_line.isolate_argv(),
     ), *target.options, *(cap.argv() if (cap := run_cap.active()) is not None else ())]
+    # exec runs no exit handlers: this chat's jail, kernels and commands would stay.
+    atexit._run_exitfuncs()
     sys.stdout.flush()
     sys.stderr.flush()
     os.execv(sys.executable, argv)
