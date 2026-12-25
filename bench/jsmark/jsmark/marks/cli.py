@@ -647,8 +647,8 @@ def session_cases() -> list[CliCase]:
         CliCase(T, "save-new", lambda s, slot, home: ["-s", f"jsmark-saved-{slot.tag}", "-p", "x"],
                 contains="jsmark-answer", prepare=lambda s, slot, home, cwd: slot.fresh("noop")),
         CliCase(T, "save-generated-name", run_prompt(), contains="jsmark-answer"),
-        CliCase(T, "list", P("session", "--json"), contains="jsmark-deep"),
-        CliCase(T, "list-many", P("session", "--json"), contains="jsmark-many-49"),
+        CliCase(T, "list", P("--list-sessions", "--json"), contains="jsmark-deep"),
+        CliCase(T, "list-many", P("--list-sessions", "--json"), contains="jsmark-many-49"),
         CliCase(T, "compact-standard", P("--compact", "jsmark-standard"), copy_home=True),
         CliCase(T, "compact-deep", P("--compact", "jsmark-deep"), copy_home=True, samples=2),
     ]
