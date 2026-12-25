@@ -93,6 +93,7 @@ _BROKE_OFF = (
     "timed out", "deadline exceeded", "connection refused", "no route to host", "network is unreachable",
     "temporary failure in name resolution", "upstream connect error", "fetch failed",
     "i/o timeout", "you can retry your request", "stream closed before",  # js: Go, OpenAI, CLIProxyAPI
+    "without a finish event",  # js: the SDK, of a reply whose connection closed cleanly half way
 )
 # The chat itself is broken: the next model would be sent the same.
 _BROKEN_REQUEST = (

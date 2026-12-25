@@ -95,6 +95,8 @@ CASES: dict[str, tuple] = {
     "stream-rate-type": (200, _error("m", type="rate_limit_error"), RETRY, SWITCH),
     "stream-rate-code": (200, _error("m", code="rate_limit_exceeded"), RETRY, SWITCH),
     "stream-broken": (200, _error("m", code="server_error"), SWITCH),
+    # The connection closed cleanly half way: no error of the server's, and no finish reason.
+    "stream-cut": (200, {"choices": [{"index": 0, "delta": {"role": "assistant", "content": "half a"}}]}, RETRY),
     "stream-credit": (200, _error("Your credit balance is too low", type="invalid_request_error"), SWITCH),
     # No second try helps; another model can.
     "openai-broken": (500, _error("The server had an error", type="server_error", code="server_error"), SWITCH),
