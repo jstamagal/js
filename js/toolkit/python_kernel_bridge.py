@@ -279,6 +279,8 @@ class ToolBridge:
             if refusal is not None:
                 if observer is not None:
                     observer(tool.name, arguments, refusal, 0.0, None, refused=True)
+                if hooks is not None:
+                    hooks.forget(call_id)  # no tool_result comes to do it
                 return {"error": refusal}
             started = time.monotonic()
             try:

@@ -205,6 +205,21 @@ def test_a_limited_login_is_asked_by_no_other_role(server):
     assert server.asked == ["claude-anthropic-rate"]
 
 
+def test_a_reply_waits_for_a_stream_handlers_command(server):
+    """Which takes longer than the provider may stay silent."""
+    drawn = []
+
+    async def handler(text: str) -> None:
+        await asyncio.sleep(0.4)
+        drawn.append(text)
+
+    result = asyncio.run(model_client.stream_model_async(
+        model_id="ok", provider_id="cliproxyapi", provider_base_url=server.url, provider_api_key="k",
+        messages=[ai.user_message("hi")], tools=None, max_output_tokens=None, reasoning_effort=None,
+        on_text=handler, stream_limits=retry.StreamLimits(idle=0.2)))
+    assert (result.text, drawn) == ("fine", ["fine"])
+
+
 @pytest.fixture
 def roles(server, monkeypatch, no_main_model):
     """Sets a role's models, on the logins `box`, `spare` and the proxy `gate`."""
