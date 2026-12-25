@@ -1548,13 +1548,14 @@ def test_a_jail_at_the_home_keeps_its_hidden_paths_whatever_a_command_moves(oper
 
 
 @needs_bwrap
-def test_path_shows_nothing_through_a_link_a_command_can_have_put_in_dir(jailed, tmp_path, monkeypatch):
-    outside = tmp_path / "outside"
+def test_path_shows_what_a_link_in_dir_leads_to_and_not_the_home(jailed, tmp_path, monkeypatch):
+    outside = tmp_path / "venv"
     outside.mkdir()
-    (outside / "notes").write_text(SECRET)
-    link = jailed.cwd / "bin"
+    (outside / "tool").write_text("#!/bin/sh\necho it runs\n")
+    (outside / "tool").chmod(0o755)
+    link = jailed.cwd / ".venv"
     link.symlink_to(outside)
     monkeypatch.setenv("PATH", f"{link}:{os.environ['HOME']}:{os.environ['PATH']}")
 
-    code, out = run_shell("cat bin/notes ~/notes.txt", jailed)
-    assert code != 0 and SECRET not in out
+    code, out = run_shell("tool; cat ~/notes.txt", jailed)
+    assert code != 0 and "it runs" in out and SECRET not in out

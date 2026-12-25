@@ -5,7 +5,9 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import os
 import re
+import signal
 import subprocess
 import sys
 import threading
@@ -125,25 +127,28 @@ def _started(text: str) -> list[int]:
     return [int(pid) for pid in re.findall(r"pid (\d+)", text)]
 
 
-START_TWO = """import os, subprocess
-for session in (False, True):
-    print('pid', subprocess.Popen(['sleep', '300'], start_new_session=session).pid)
+def test_only_what_was_told_to_stay_outlives_its_kernel(ctx):
+    *ended, nohup, session = _started(run(ctx, """import os, subprocess
 print('pid', os.getpid())
-"""
+for command, own in (['sleep', '300'], False), (['nohup', 'sleep', '300'], False), (['sleep', '300'], True):
+    print('pid', subprocess.Popen(command, start_new_session=own, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).pid)
+import time; time.sleep(0.3)"""))
+    try:
+        ctx.kernel.end()
+        deadline = time.monotonic() + 5
+        while not all(map(_gone, ended)) and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert len(ended) == 2 and all(map(_gone, ended)) and not _gone(nohup) and not _gone(session)
+    finally:
+        for pid in (nohup, session):
+            os.kill(pid, signal.SIGKILL)
 
 
-def test_nothing_a_cell_started_outlives_its_kernel(ctx):
-    pids = _started(run(ctx, START_TWO))
-    assert len(pids) == 3
-    ctx.kernel.end()
-    assert all(_gone(pid) for pid in pids)
-
-
-def test_nothing_a_cell_started_outlives_a_js_that_was_killed(tmp_path):
+def test_a_kernel_does_not_outlive_a_js_that_was_killed(tmp_path):
     js = subprocess.Popen(
         [sys.executable, "-c", "import sys, time\nfrom pathlib import Path\nfrom js.toolkit import ToolContext, kernel\n"
          "context = ToolContext(cwd=Path(sys.argv[1]))\ncontext.kernel_wait_seconds = 30\n"
-         "print(kernel.kernel(sys.argv[2], context=context), flush=True)\ntime.sleep(300)", str(tmp_path), START_TWO],
+         "print(kernel.kernel(sys.argv[2], context=context), flush=True)\ntime.sleep(300)", str(tmp_path), "import os; print('pid', os.getpid())"],
         stdout=subprocess.PIPE, text=True)
     try:
         said = ""
@@ -153,7 +158,7 @@ def test_nothing_a_cell_started_outlives_a_js_that_was_killed(tmp_path):
         js.kill()
         js.communicate()
     pids = _started(said)
-    assert len(pids) == 3
+    assert len(pids) == 1
     deadline = time.monotonic() + 10
     while not all(_gone(pid) for pid in pids) and time.monotonic() < deadline:
         time.sleep(0.02)

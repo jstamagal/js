@@ -6,8 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- **Esc, Ctrl-C and Ctrl-D do what they do in Claude Code.**
+  - Esc or Ctrl-C stops the whole turn at once, with the command it runs, and the model is told with your next message. A turn that had shown nothing yet is taken back: its message is in the input line again.
+  - Esc twice clears the text in the input line; on an empty line it lists your messages, to go back to one.
+  - Ctrl-C clears the text; twice on an empty line it quits, as Ctrl-D twice does. The second press counts for 0.8 seconds (`EXIT_ARM_TIMEOUT`, which was 2), and the row under the input says so for as long.
+  - Quitting asks first while a subagent, a command, a terminal or a kernel cell still runs.
+
 - **Under `js -C DIR` a write that would be lost fails.** `echo hi > ~/notes.txt` said it went well, and the file was gone with its command. It now says `Permission denied`, in the shell, a kernel cell and a terminal alike. Programs still write their caches and state (`~/.cache`, `~/.config`, `~/.npm`, `~/.cargo` and the like) for as long as a command runs.
-- **What a command started ends when js does**, also what moved to a session of its own (`setsid`, a server that went into the background), with and without `-C`, and under `-C` also when js itself is killed. An MCP server takes its helpers with it.
+- **Under `js -C DIR` nothing a command started outlives js**, also what moved to a session of its own (`setsid`, a server that went into the background), and also when js itself is killed. Without `-C` such a program stays, as before.
 - **`js -C` holds in more places.**
   - With your home on `PATH`, a command could list it. A command could also rename a folder above a hidden path such as `~/.config/gh`, and the next command could read it.
   - A command sees and stops only the processes of its own jail, and cannot read the keys in your kernel keyring.
@@ -36,7 +42,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **`/say TEXT` sends your message, `/echo TEXT` prints a line the model does not see**, `/xecho` the same with ircII's flags (`-b` banner, `-w` window, `-e` seconds): typed, in the jsrc and in `/on`.
 
-- **The Python kernel is written new, and the model sees the pictures a cell shows**: a matplotlib figure, a PIL image, `display(...)`, the bytes of an image file. A model that takes no pictures is told so and gets the file's name. Tools, settings and saved functions keep their names. What a cell started ends with js, also when js is killed with `kill -9`. The `kernel` extra needs IPython alone; ipykernel, pyzmq, tornado and eleven more packages are gone.
+- **The Python kernel is written new, and the model sees the pictures a cell shows**: a matplotlib figure, a PIL image, `display(...)`, the bytes of an image file. A model that takes no pictures is told so and gets the file's name. Tools, settings and saved functions keep their names. The kernel ends with js, also when js is killed with `kill -9`; what a cell started with `nohup` or `setsid` stays. The `kernel` extra needs IPython alone; ipykernel, pyzmq, tornado and eleven more packages are gone.
 - **In an editor, a prompt sent while a command or a cell runs is answered at once**, and `/stats` and js's other commands leave the command alone.
 - **`js -p "/skill NAME ..."` and `js -p "/COMMAND ..."` send the skill's or the command file's text**, as the REPL does; js sent the line itself. They work in a subagent's window too.
 - **The prompt history keeps no key**: a command with a key, a login's header or a password in a URL is left out, whatever the command. Long model names, folders and digests stay.
@@ -209,9 +215,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **Stopping a turn gives back what you typed.** ^C dropped the lines waiting behind a turn or steering it. They go back to the input line, ahead of the text in it, as do lines the model had not answered yet and a prompt it had not begun to answer; a large paste comes back as its label. ^C on an idle line keeps the text for Up. A turn you stop also stays stopped: a background task that had finished by then no longer starts the next one by itself.
 
-- **Esc stops the running tool, not the turn.** The command is killed, the model is told and carries on. Esc again within two seconds, or with no tool running, stops the turn as ^C does. Every press says what it stops at once, in a subagent's window too, and a cancelled MCP call no longer stays on screen as running.
-
-- **Esc acts at once.** It took 1.5 s to stop a turn, waiting for the rest of a key sequence. Alt keys and `bind escape KEY` lines work as before, typed as Alt and the key; Esc, a pause and then the key is Esc and the key. With the completion menu open Esc closes it, where it did nothing, and with no turn running it says so.
+- **Esc acts at once.** It took 1.5 s to stop a turn, waiting for the rest of a key sequence. Alt keys and `bind escape KEY` lines work as before, typed as Alt and the key; Esc, a pause and then the key is Esc and the key. With the completion menu open Esc closes it, where it did nothing.
 
 - **A chat's title can follow the chat.** `AUTO_TITLE_CHECK` is how many of your messages pass between looks at the title: the `smol` model reads it with your last 20 messages and the agent's answers, and renames the chat when another subject has taken over, not for a side trip. 0, the stock value, titles a chat once. A title you set with `/name TEXT` is never replaced; `/name auto` hands it back. Titles are written for the top bar now, up to about 70 characters with the most telling words first, not for a narrow sidebar.
 

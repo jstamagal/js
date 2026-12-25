@@ -16,8 +16,7 @@ Under `-C`:
   to this js process. DIR is bound read-write at its real path. The PATH
   directories, rustup's toolchains and js's interpreter under a hidden
   tree or the host's `/tmp`, the `JAIL_BIND` entries and the `/jail add`
-  binds are bound back, but no PATH directory that a link in DIR leads to: a
-  command can have made the link.
+  binds are bound back.
   Each `JAIL_HIDE` path (~/.js, ~/.ssh and the like) those binds would show
   is mounted empty, so a jail rooted at $HOME still shows no keys. The
   writable directories above such a path are mounts too, so that no command
@@ -717,7 +716,7 @@ class _Layout:
         operator's home or one above it, whose files it is there to hide."""
         above = {str(at) for home in self.homes for at in (home, *Path(home).parents)}
         return [entry for entry in dict.fromkeys(path.split(os.pathsep))
-                if entry.startswith("/") and self.reach(entry)[-1] not in above and not self.led_out(entry)]
+                if entry.startswith("/") and self.reach(entry)[-1] not in above]
 
     @cached_property
     def _hide_entries(self) -> list[str]:
