@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import functools
 import json
+import time
 from typing import Any
 
 from .. import messages as msgs
@@ -150,6 +151,17 @@ def _report(done: Any) -> str:
     return "\n".join(lines)
 
 
+def _charge(a: Any, ticks: int | None, seconds: float) -> None:
+    """Charge a run to the chat, at the cost the provider reported; one it
+    reported none for has no price. A Space takes no dollars."""
+    from .. import usage
+
+    if a.space or not getattr(a, "route", None):
+        return
+    usage.record(None, model=a.route.model, provider_id=a.route.provider_id, seconds=seconds,
+                 cost=None if ticks is None else ticks / 10**10)
+
+
 def generate(context: ToolContext | None = None, **args: Any) -> str:
     assert context is not None
     from .. import config, generate_cli, generate_http
@@ -158,6 +170,7 @@ def generate(context: ToolContext | None = None, **args: Any) -> str:
         a = generate_cli.read_args(argv(args, context), _parser())
     except Exception as exc:  # noqa: BLE001 - a command line js generate refuses is the call's error
         return f"ERROR: {exc}"
+    began = time.perf_counter()
     try:
         # Each output is checked as it is named (`a.writable`), not the
         # directory: under -C a directory holding a read-only `.js/` may not
@@ -166,11 +179,18 @@ def generate(context: ToolContext | None = None, **args: Any) -> str:
         a.writable = lambda path: context.resolve_path(path, write=True)
         values = getattr(context.config, "settings", None) or config.run_settings(context.cwd)
         with context.stoppable(a.network.abort):
-            return _report(generate_cli.run(a, values))
+            done = generate_cli.run(a, values)
+        if (done.outputs or done.data is not None) and not a.list_voices:
+            _charge(a, done.cost_ticks, time.perf_counter() - began)
+        return _report(done)
     except Exception as exc:  # noqa: BLE001 - any failure of the run is the call's error, as js generate reports it
         error = "cancelled" if a.network.aborted.is_set() else exc
+        charged = isinstance(exc, generate_http.Charged)
+        ticks = exc.ticks if charged else a.cost_ticks
+        if ticks is not None:
+            _charge(a, ticks, time.perf_counter() - began)
         # A Charged error names the charge itself.
-        cost = "" if isinstance(exc, generate_http.Charged) else generate_cli.cost_line(a.cost_ticks)
+        cost = "" if charged else generate_cli.cost_line(ticks)
         known = [f"job {a.job} (resume={a.job} fetches it)"] if a.job and not a.submit_only else []
         return "\n".join([f"ERROR: {error}", *known, *([cost] if cost else [])])
 

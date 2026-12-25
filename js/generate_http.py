@@ -29,6 +29,7 @@ class Charged(ValueError):
     """A failed request whose response reports a charge."""
 
     def __init__(self, ticks, where, detail):
+        self.ticks = ticks
         if "moderat" in detail.lower():
             first = f"the provider's content filter rejected the result after generating it ({where}: {detail})"
         else:

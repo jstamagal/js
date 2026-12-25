@@ -979,9 +979,9 @@ other mark; they remain in JSONL as audit notes.
 ## Usage And Cost
 
 Every model call a session makes is charged to it (`js/usage.py`): the turn's
-own calls, the compaction summaries made for it, and the calls of the `task`
-workers it started, which are charged to their own session and to every
-session above them. A call adds its input, output, cache-read, cache-write and
+own calls, the compaction summaries made for it, what the `generate` tool
+made, and the calls of the `task` workers it started, which are charged to
+their own session and to every session above them. A call adds its input, output, cache-read, cache-write and
 reasoning tokens. `input_tokens` counts every prompt token, cache reads and
 writes included, for every provider, also one that reports them beside the
 rest. A reply that was cancelled or cut off after its first token is a call
@@ -995,7 +995,8 @@ their own rate per million tokens, cache rates falling back to the input rate.
 A cache write that is kept for an hour (Anthropic) costs 2 times the input
 rate and one kept for 12 hours (OpenAI) 2.5 times. The whole request is
 charged at the price tier its prompt, cached part included, is over
-(`min_context`); xAI's higher price starts at the edge itself. The price is the
+(`min_context`); xAI's higher price starts at the edge itself. Media costs
+what its provider reports, and has no price when it reports none. The price is the
 model's, not the route's, so on a subscription login js shows what the calls
 would cost at the API price. Route prefixes are dropped (`cpa/exp/free/`), known
 other spellings of a model count as it (`deepseek-flash-latest` and

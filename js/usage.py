@@ -29,7 +29,7 @@ import os
 import threading
 import time
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 from typing import Any
 
@@ -323,10 +323,12 @@ def stop(token: contextvars.Token) -> None:
 
 
 def record(usage: Any, *, model: str, provider_id: str | None,
-           session_file: Path | None = None, seconds: float | None = None) -> CallUsage | None:
+           session_file: Path | None = None, seconds: float | None = None,
+           cost: float | None = None) -> CallUsage | None:
     """Charge one model call to the running meter's sessions, or to
     `session_file` when no meter runs; ``seconds`` is how long the call took,
-    which its records carry (the exit summary's API time). `call_observer`
+    which its records carry (the exit summary's API time), and ``cost`` the
+    dollars the provider itself said it cost. `call_observer`
     sees the call last, charged or not. Returns the call, or None when there
     was nowhere to charge it."""
     meter = _METER.get()
@@ -336,6 +338,8 @@ def record(usage: Any, *, model: str, provider_id: str | None,
     # force at the time its records carry.
     ts = time.time()
     call = call_usage(usage, model=model, provider_id=provider_id, at=ts)
+    if cost is not None:
+        call = replace(call, cost=cost)
     # One charge per session even when it is named twice (relative and
     # absolute, or through a symlink): dedupe on the resolved key, keeping the
     # first occurrence so the running session stays first.
