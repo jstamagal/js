@@ -14,7 +14,7 @@ from dataclasses import dataclass, replace
 from typing import Any, ClassVar
 
 from prompt_toolkit.application import Application, in_terminal
-from prompt_toolkit.application.current import get_app_or_none
+from prompt_toolkit.application.current import get_app, get_app_or_none
 from prompt_toolkit.filters import Condition
 from prompt_toolkit.formatted_text import StyleAndTextTuples
 from prompt_toolkit.input import Input, create_input
@@ -495,7 +495,13 @@ def pick_model(**route: Any) -> dict[str, Any] | None:
 
 def run_modal(app: Application[Any]) -> Any:
     """Run a full-screen picker app to its result, blocking."""
-    return with_terminal(app.run, app.run_async)
+    async def nested() -> Any:
+        # The REPL's app does not end while another has the terminal.
+        picker = asyncio.current_task()
+        get_app().future.add_done_callback(lambda _: picker.cancel())
+        return await app.run_async()
+
+    return with_terminal(app.run, nested)
 
 
 def with_terminal(alone: Callable[[], Any], nested: Callable[[], Awaitable[Any]]) -> Any:
