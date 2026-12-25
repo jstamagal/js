@@ -5,10 +5,10 @@ import re
 from pathlib import Path
 from typing import Any
 
-from . import paths
+from . import messages as msgs, paths
 
 
-class SnippetError(ValueError):
+class SnippetError(msgs.AskedWrong):
     """Required model instruction configuration could not be loaded."""
 
 

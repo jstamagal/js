@@ -6,7 +6,82 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- **Under `js -C DIR` a write that would be lost fails.** `echo hi > ~/notes.txt` said it went well, and the file was gone with its command. It now says `Permission denied`, in the shell, a kernel cell and a terminal alike. Programs still write their caches and state (`~/.cache`, `~/.config`, `~/.npm`, `~/.cargo` and the like) for as long as a command runs.
+- **Under `js -C DIR` nothing a command started outlives js**, also what moved to a session of its own (`setsid`, a server that went into the background), and also when js itself is killed. Without `-C` such a program stays, as before.
+- **`js -C` holds in more places.**
+  - With your home on `PATH`, a command could list it. A command could also rename a folder above a hidden path such as `~/.config/gh`, and the next command could read it.
+  - A command sees and stops only the processes of its own jail, and cannot read the keys in your kernel keyring.
+  - js runs no program of its own from a `PATH` folder inside DIR, where an agent can have put a `git`. Your editor, `/exec`, hooks and `COPY_COMMAND` still find theirs there, after all other folders.
+  - `/jail add` of a link inside DIR shows what the link led to at that moment.
+  - A tool gets the value of DIR's `.env` over the same name in a `.env` above it.
+- **js in the browser: `js web`.** It prints an address and shows every chat of every folder, with search, subagents, diffs, questions, cost and a stop button. A message sent while js works steers it. Alone it answers only you on this machine. `js web --lan` also answers the computers and phones of your home network, without a login: anybody on that network can run commands here while it runs. The port is `WEB_PORT` (7457). Four themes come with it, and your own go in `~/.js/etc/web/`.
+
 - **A closed terminal or a kill loses no message and no answer.** When the terminal closed, or js got SIGTERM, `/quit` or `^D` before the model had begun its answer, your message, or a finished subagent's result, was taken out of the chat; it stays now. What the model had said so far is saved before the `on turn_end` commands run: with one that took over 10 seconds, a killed `js -p` lost it.
+
+- **The numbers js shows are the ones the provider counted.** Tokens per second are the output over the time it came in, no longer over reading the prompt and waiting too, and are left out for a reply too short or too sudden to tell. A reply you stop, or one that breaks off, is a call in the chat's cost (`$0.0110+`: the `+` says more was spent than has a price); so are the pictures, sounds and videos the `generate` tool makes. Cache writes kept for an hour or longer cost what they cost, xAI's and OpenAI's tokens are counted whole, and what nobody counted shows as `—`, not 0.
+
+- **To change in your scripts:** in `--json`, `--stats-json` and `--stats-csv` a number nobody said is `null` (empty in CSV): `cost` without a price, `tok_per_s` of a short reply, tokens a provider did not report.
+
+- **`/on` reacts to certain words and runs several commands.** A quoted pattern after the event picks it by its text (`*` any text, `?` one character), and a `{ }` block in the jsrc holds one command a line, with no semicolons:
+
+  ```text
+  on ^error "*content*filter*" {
+      xecho -b the provider refused that
+      rewind 1
+      say Stop here and tell me what you were about to do.
+  }
+  ```
+
+  When several patterns fit, only the closest runs. `error` now comes for whatever ends a turn, also when a content filter stops the reply, and `^error` keeps back js's own line. A handler that said something waits until a turn has ended well before it runs again, so it cannot go round for ever. A handler's command no longer holds up typing, and Ctrl-C ends it.
+
+- **`/say TEXT` sends your message, `/echo TEXT` prints a line the model does not see**, `/xecho` the same with ircII's flags (`-b` banner, `-w` window, `-e` seconds): typed, in the jsrc and in `/on`.
+
+- **The Python kernel is written new, and the model sees the pictures a cell shows**: a matplotlib figure, a PIL image, `display(...)`, the bytes of an image file. A model that takes no pictures is told so and gets the file's name. Tools, settings and saved functions keep their names. The kernel ends with js, also when js is killed with `kill -9`; what a cell started with `nohup` or `setsid` stays. The `kernel` extra needs IPython alone; ipykernel, pyzmq, tornado and eleven more packages are gone.
+- **In an editor, a prompt sent while a command or a cell runs is answered at once**, and `/stats` and js's other commands leave the command alone.
+- **`js -p "/skill NAME ..."` and `js -p "/COMMAND ..."` send the skill's or the command file's text**, as the REPL does; js sent the line itself. They work in a subagent's window too.
+- **The prompt history keeps no key**: a command with a key, a login's header or a password in a URL is left out, whatever the command. Long model names, folders and digests stay.
+- **`js auth list --json` shows a key and a header's value by their ends**, as the plain list does. `js --list-logins --json` is as it was.
+- `/exec` shows a command's output without its escape sequences, `/jail drop` reads `PATH:rw` as `/jail add` does, `-u` takes a key of 32 hex digits, and `SUBAGENT_DEPTH_MAX` refuses 0, which meant 2. `logins.toml` may be a link.
+- **`read`, `write` and `edit` are Pi 1.11.0's, in Rust**, and replace js's `read`, `write` and `patch`, and `pi_read`, `pi_write` and `pi_edit`. In your agent.yaml files `patch` and `pi_edit` become `edit`, `pi_read` becomes `read`, `pi_write` becomes `write`.
+  - A long file comes in pages, and the line at a page's end names the `offset` that goes on exactly there, for one read and for many at once. No page is cut a second time.
+  - A file the model never read may be written. One that changed since it was read is still refused once, with what changed; an edit whose own text is long and there exactly goes through.
+  - A file keeps its line endings and its BOM. A text file named `.png` or `.db` reads as text.
+  - Gone: `FILE_REQUIRE_READ`, `READ_BYTES_MAX`, `READ_DEDUPLICATE`, `WRITE_REQUIRE_OVERWRITE`, `HELD_WRITE_MIN` and `HELD_TTL`, with byte ranges, `append`, `replace_all`, `expected_hash` and held content.
+- **js's Rust parts are in `tools/bin` with its other tools**, each under the name of its source, so installs beside each other run their own. When one is missing, js says what to run. A wheel carries them.
+- **`grok_search` works through any login that lists `GROK_SEARCH_MODEL`** (stock `grok-4.7-build-fast`), not only one named `cpa`; when none does, js says so once as it starts. Empty turns it off. Its errors name what broke: the proxy, the Grok login or the model.
+- **`docs_search` is now `context7`**: change it in your agent.yaml files. It finds a library by its whole id too, like `vercel/next.js`.
+- With no model set, js says so as it starts, and how to pick one.
+- The login screen keeps a finished model list that came while another tab was open.
+- **What you type in a subagent's window stays with that subagent.** When the main agent killed it, your unsent lines landed in what you were typing to the main agent; they come back in the subagent's window. A line typed while the main agent's own message to it waited started a second run that failed without a word. `/model` and `/set EFFORT` typed there reach its next request, also after the window was closed and opened again, and a typed line that fails says why. A subagent's lines no longer land in the middle of the main agent's sentence under `js -p --debug`.
+- **A swarm agent hears its own subagents**: their questions and their results, and those still running when it ends are stopped.
+- **A restarted subagent that has ended is not listed as interrupted again** at every resume.
+- **`js --last` opens the chat you typed in last**, whichever agent it is with; with `--agent NAME` the last one of that agent. A chat that only a script wrote to is passed over.
+
+- **A second `js -p` or `js --compact` on a chat that is open in another js is refused at once**, with exit 2 and the process that holds it. Beside an open window `js -p` still answers, on a copy that is not saved.
+
+- **Nothing a chat's file loses goes unsaid.** When the file is deleted or cut while js has the chat open, js writes the messages back and says so. A line that cannot be read is named when the chat opens. A failed cache refresh that you have to put right is said too.
+
+- **A window that stays open for days holds less memory.** What you can unfold is read from the chat's file when you unfold it, and a finished subagent keeps only what its next line needs. `/rewind` in a subagent's window goes on from the shorter chat.
+
+- **Fixed in chats:** a compaction whose summary was only blank headings no longer replaces the chat. On btrfs two js could open one chat and lose turns. A fork no longer brings back messages that were rolled back or reset. A tool call without arguments is no longer lost on some servers, and chats with servers that number tool calls from 0 in each reply no longer stop. `/new` keeps `--lock`. `--session PROJECT/CHAT` no longer opens another project's chat. A cleared tool result keeps its command in the chat's text, and an MCP result cut twice names the right file.
+
+- **Fixed for models and logins:** Claude 4.7 and later are no longer sent sampling settings they refuse, and with effort `off` Haiku 5.5 does not think. An Anthropic login lists all its models. A saved login uses the context window its server states. Calls through a cliproxyapi login show their cost. `--models-edit` counts while it fetches, and `--list-models --json` lists the other logins when one is down.
+
+- **Fixed in `js --commit`:** a later hunk of a file is staged at the right place, and the repository's hooks see the files they would see in a commit by hand.
+
+- **Also fixed:** a `tool_call` hook whose shell could not start no longer lets the call through. `/jail drop` stops terminals and MCP servers that still see the path. Tokens in an MCP server's arguments and URL are masked in its results. The board shows files that were moved in with an old date. `/agents open tN` finds the window of a single subagent. A stop or cancel to a swarm agent goes out at once. Open windows survive a deleted theme file. `/save` after `/set MODEL` and `/model` writes the model the chat is on. With `COPY_COMMAND` set, a mouse selection reaches the middle button too.
+
+- **An install that stops half way says which js runs now and how to go on.** ^C stops it at every step, a dead network after 15 seconds. An `etc/auth/.env` js may not read, or settings that do not load, are one line and no longer end it.
+
+- **`/rewind` takes the chat back to before your last message**, `/rewind 3` to before the third-last, also past a compaction. The message returns to the input line with its pastes and pictures, to edit and send again. `/rewind tool` drops only the last tool call. The session file keeps everything, files stay as they are, and what stays in the chat is sent as it was, so the provider's cache still holds. It works in a subagent's window, in an editor, and after a failed turn as `/on error rewind 1`.
+
+- **js reads what the server says when a model request fails**, and tries again, goes on to the role's next model, or stops. An empty credit balance on a 400 or a used-up daily limit takes the next model at once; an overloaded server is tried again. One line says it, once: the model, the server's own words and what js does. `js generate` and `js commit` do the same with a role's models. The phrase lists are from Hermes Agent by Nous Research (MIT).
+
+- **A Claude, Codex or Antigravity login that is rate limited is not asked again until your next message**: no retry, no other model on that login, no title, subagent or later run of `--loop`. js sent it up to three more requests, which can cost the account.
+
+- **A reply cut off by its output cap is kept when the larger request fails.** It was gone.
+
+- **Text pasted or typed over a slow line arrives whole.** A paste that came in pieces was read as keys: a ^C in it acted, and colours in it covered the screen with an error. When the terminal was slow to say its background colour, that answer stood in the input line, so `/agent foo` went to the model as a message. js no longer waits for it at the start.
 
 - **A picker or an editor that is open ends with js.** With one open SIGTERM took 10 seconds and js was then killed, and so did a closed terminal with the session picker open; under `nohup` js and the picker stayed behind for good.
 

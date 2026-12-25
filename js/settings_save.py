@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from . import fset, setting_layers, settings_file
+from . import fset, jsrc_line, setting_layers, settings_file
 from .settings import REGISTRY, SPEC_BY_KEY, SettingSpec, knob, seed_defaults
 
 
@@ -81,7 +81,7 @@ def save_settings(
         saved.settings = len(values)
     if extra_lines:
         text = jsrc_path.read_text(encoding="utf-8-sig") if jsrc_path.exists() else ""
-        present = {line.strip() for line in text.splitlines()}
+        present = {command.strip() for _number, command in jsrc_line.commands_in(text)}
         new = [line for line in extra_lines if line.strip() not in present]
         if new:
             body = text if not text or text.endswith("\n") else text + "\n"

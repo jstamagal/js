@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from session_marks import append_compaction_mark
-from turn_driver import config, reply
+from turn_driver import compact_now, config, reply
 
 from js import (
     compaction,
@@ -127,7 +127,7 @@ def test_compact_messages_invalid_numeric_settings_fall_back(monkeypatch, tmp_pa
 
     monkeypatch.setattr(compaction_summary, "summarize", summarize_stub)
 
-    result = compaction.compact_now_sync(cfg, "SYSTEM", messages, forced=True)
+    result = compact_now(cfg, "SYSTEM", messages, forced=True)
 
     assert compaction.compacted(result)
     assert messages[0] == memory.compaction_summary_message("Summary")
@@ -147,7 +147,7 @@ def test_summarize_invalid_summary_max_tokens_falls_back(monkeypatch, tmp_path):
         {"role": "assistant", "content": "done"},
     ]
 
-    result = compaction.compact_now_sync(cfg, "SYSTEM", messages, forced=True)
+    result = compact_now(cfg, "SYSTEM", messages, forced=True)
 
     assert compaction.compacted(result)
     assert captured == [settings.default_value("COMPACTION_SUMMARY_TOKENS_MAX")]
@@ -210,7 +210,7 @@ def test_compact_model_same_is_normalized_and_malformed_values_fall_back(monkeyp
         cfg = config(tmp_path, {"COMPACTION_EXTERNAL_MODEL": raw})
         messages = [{"role": "user", "content": "old " * 20000},
                     {"role": "assistant", "content": "latest answer"}]
-        compaction.compact_now_sync(cfg, "SYSTEM", messages, forced=True)
+        compact_now(cfg, "SYSTEM", messages, forced=True)
 
     assert seen_models == ["offline-test", "offline-test", "offline-test"]
 
@@ -227,7 +227,7 @@ def test_compact_now_model_argument_overrides_the_configured_summary_model(monke
     cfg = config(tmp_path, {"COMPACTION_EXTERNAL_MODEL": "configured-summarizer"})
     messages = [{"role": "user", "content": "old " * 20000},
                 {"role": "assistant", "content": "latest answer"}]
-    result = compaction.compact_now_sync(cfg, "SYSTEM", messages, forced=True, model="flag-summarizer")
+    result = compact_now(cfg, "SYSTEM", messages, forced=True, model="flag-summarizer")
 
     assert seen_models == ["flag-summarizer"]
     assert compaction.compacted(result) and result.fields["model"] == "flag-summarizer"

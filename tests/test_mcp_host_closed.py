@@ -5,6 +5,7 @@ import asyncio
 import pytest
 from test_mcp_runtime import FakeClient
 
+from js.mcp import host as mcp_host
 from js.mcp.client import MCPClientError
 from js.mcp.host import MCPHost
 from js.mcp_config import MCPConfiguration, MCPServer
@@ -73,6 +74,31 @@ def test_client_finishing_initialization_after_close_is_closed_again(operation):
             release.set()
             await asyncio.gather(opening, return_exceptions=True)
             await host.close()
+
+    asyncio.run(scenario())
+
+
+def test_a_server_whose_jail_changed_is_not_started_again_on_a_host_that_closed_meanwhile(monkeypatch):
+    async def scenario():
+        clients = []
+
+        class ClosingHost(FakeClient):
+            async def close(self):
+                await super().close()
+                if not host._closed:
+                    await host.close()
+
+        def factory(*args, **kwargs):
+            clients.append(ClosingHost(*args, **kwargs))
+            return clients[-1]
+
+        host = MCPHost(configuration(), client_factory=factory)
+        await host.discover()
+        monkeypatch.setattr(mcp_host, "jail_key", lambda _context: ("another jail",))
+        with pytest.raises(MCPClientError):
+            await host.discover()
+        assert len(clients) == 1
+        assert host.clients == {}
 
     asyncio.run(scenario())
 

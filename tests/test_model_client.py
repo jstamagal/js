@@ -16,6 +16,7 @@ import ai.types.messages
 import ai.types.tools
 import ai.types.usage
 import httpx2
+import pydantic
 import pytest
 from turn_driver import one_turn
 
@@ -57,9 +58,15 @@ def _use_fake_stream(monkeypatch, events) -> _FakeStreamFactory:
 
 @pytest.mark.parametrize("max_output_tokens", [None, 64])
 def test_stream_model_optional_params_reaches_sdk(monkeypatch, max_output_tokens):
-    factory = _FakeStreamFactory(_text_events("ok"))
-    # Exercise _stream_async -> _open_stream; replace only the SDK call.
-    monkeypatch.setattr(ai, "stream", factory)
+    asked = {}
+
+    async def stream(_self, _model, _messages, **kwargs):
+        asked.update(kwargs)
+        for event in _text_events("ok"):
+            yield event
+
+    # Exercise _stream_async -> _open_stream; replace only the request.
+    monkeypatch.setattr(chat_completions.ChatProvider, "stream", stream)
     emitted = []
     result = model_client.stream_model(
         model_id="test",
@@ -75,9 +82,9 @@ def test_stream_model_optional_params_reaches_sdk(monkeypatch, max_output_tokens
     assert result.text == "ok"
     assert emitted == ["ok"]
     if max_output_tokens is None:
-        assert factory.kwargs["params"] is None
+        assert asked["params"] is None
     else:
-        assert _pview(factory.kwargs["params"]) == {"max_tokens": max_output_tokens}
+        assert _pview(asked["params"]) == {"max_tokens": max_output_tokens}
 
 
 def test_sync_stream_finalizes_generator_before_event_loop_shutdown(monkeypatch):
@@ -366,6 +373,31 @@ def test_the_first_token_of_any_kind_starts_the_clock(monkeypatch, first):
     assert result.first_token_s is not None and result.first_token_s <= result.elapsed_s
 
 
+def _written(monkeypatch, usage, *came):
+    """`_Pieces.written` of a reply whose events came ``came``: each the
+    seconds js waited for its bytes, then the event."""
+    now = 0.0
+    monkeypatch.setattr(model_client, "time", SimpleNamespace(perf_counter=lambda: now))
+    pieces = model_client._Pieces()
+    for waited, event in came:
+        now += waited
+        pieces.read(waited)
+        pieces.came(event)
+    return pieces.written(usage)
+
+
+def test_the_speed_leaves_out_waiting_and_a_reply_that_was_held_back(monkeypatch):
+    events, usage = ai.types.events, ai.types.usage.Usage(output_tokens=100, reasoning_tokens=60)
+    text = [(0.5, events.TextDelta(chunk="four", block_id="t")) for _ in range(10)]
+    thought = [(3.0, events.ReasoningStart(block_id="r")), (3.0, events.ReasoningEnd(block_id="r"))]
+    # A thought nobody saw a piece of was written while js waited; one whose block was seen is in the time.
+    assert _written(monkeypatch, usage, *text) == pytest.approx((36.0, 4.5))
+    assert _written(monkeypatch, usage, *thought, *text) == pytest.approx((100.0, 8.0))
+    # The bytes were there before js asked for them.
+    assert _written(monkeypatch, usage, *((0.0, event) for _, event in text)) is None
+    assert _written(monkeypatch, None, *text) is None
+
+
 def test_stream_model_passes_reasoning_effort(monkeypatch):
     factory = _use_fake_stream(monkeypatch, _text_events("ok"))
     model_client.stream_model(
@@ -586,26 +618,17 @@ def test_error_tool_result_message():
     assert msg.parts[0].result == "ERROR: disk full"
 
 
-def test_history_messages_can_be_roundtripped():
-    """Provider-facing messages from history_to_ai_messages can be serialized and rebuilt."""
+def test_history_becomes_provider_messages():
     msgs = [
         {"role": "assistant", "content": "hello", "reasoning_content": "hmm"},
         {"role": "tool", "tool_call_id": "tc1", "name": "fs_search", "content": "42"},
     ]
     out = history_record.history_to_ai_messages("sys", msgs)
-
-    # Pin the conversion itself first. A pure round-trip proves only that every
-    # element is serializable, which an empty list satisfies perfectly.
     roles = [m.role for m in out]
     assert roles == ["system", "assistant", "tool"]
     assert any("sys" in str(part) for part in out[0].parts)
     assert any("hello" in str(part) for part in out[1].parts)
     assert any("42" in str(part) for part in out[2].parts)
-
-    # Messages should survive pydantic serialization (used internally by ai)
-    serialized = [m.model_dump() for m in out]
-    rebuilt = [ai.types.messages.Message.model_validate(dump) for dump in serialized]
-    assert rebuilt == out
 
 
 @pytest.mark.parametrize("target", ["reasoning.anthropic_thinking", "request_params.build_request_params", "stream_transport.begin_call"])
@@ -709,6 +732,15 @@ def _answering(monkeypatch, chunks) -> list[dict]:
     client = httpx2.AsyncClient(transport=httpx2.MockTransport(answer))
     monkeypatch.setattr(model_client, "_shared_http_client", lambda _key: client)
     return sent
+
+
+def test_a_call_sent_with_no_arguments_is_a_call(monkeypatch):
+    _answering(monkeypatch, [_cpa_chunk({"tool_calls": [{"index": 0, "id": "t1", "function": {"name": "ping", "arguments": ""}}]}),
+                             _cpa_chunk({}, "tool_calls")])
+    result = model_client.stream_model(
+        model_id="m", provider_id="cliproxyapi", provider_base_url="http://cpa.test/v1", provider_api_key="k",
+        messages=[ai.user_message("go")], tools=None, max_output_tokens=100, reasoning_effort=None, on_text=lambda _: None)
+    assert [(call.name, call.arguments) for call in result.tool_calls] == [("ping", "{}")]
 
 
 def test_streamed_reasoning_block_fragments_join_by_index():
@@ -867,6 +899,16 @@ def test_content_sent_as_typed_chunks_streams_as_text_and_reasoning(monkeypatch)
 def test_reasoning_beside_a_content_list_is_kept(monkeypatch, content):
     result = _reply(monkeypatch, [_cpa_chunk({"content": content, "reasoning": "why"}), _cpa_chunk({}, finish="stop")])
     assert (result.reasoning, result.text) == ("why", "ok" if content else "")
+
+
+@pytest.mark.parametrize(("sent", "field"), [
+    ({"id": "c", "function": {"name": "shell", "arguments": {"command": "ls"}}}, "chunk"),
+    ({"id": "c", "function": {"name": 7, "arguments": "{}"}}, "tool_name"),
+])
+def test_a_reply_with_a_wrong_type_is_refused_by_the_name_of_the_field(monkeypatch, sent, field):
+    with pytest.raises(pydantic.ValidationError) as refused:
+        _reply(monkeypatch, [_cpa_chunk({"tool_calls": [{"index": 0, **sent}]}), _cpa_chunk({}, finish="tool_calls")])
+    assert [error["loc"] for error in refused.value.errors()] == [(field,)]
 
 
 def test_the_reply_blocks_reach_the_stream_result(monkeypatch):

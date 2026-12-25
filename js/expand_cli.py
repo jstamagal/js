@@ -32,6 +32,7 @@ from . import (
     run_assembly,
     session_store,
     settings_file,
+    skills,
 )
 from .cli_options import invocation
 from .text_bytes import elide
@@ -102,6 +103,8 @@ def main(argv: list[str]) -> int:
             if agent is None and files:
                 agent = _agent_of(files[0])
             cfg = run_assembly.from_env(args.session, save_session=False, sources=sources, agent_id=agent)
+            if args.prompt is not None:
+                args.prompt = skills.user_message(args.prompt, cfg.skills_disabled)
             resumed = run_assembly.resume(cfg, args.model, None)
             if args.files or stdin_text is not None:
                 settled = run_assembly.settle_for(mode, cfg, resumed=resumed, expand_prompt=False)
@@ -301,7 +304,7 @@ def _detail(d: promptexpand.Directive) -> str:
                   else msgs.EXPAND_DETAIL_EXIT_SILENT.text(code=d.exit_code))
         if d.output:
             detail += msgs.EXPAND_DETAIL_BYTES.text(bytes=len(d.output.encode("utf-8")))
-    elif d.status == promptexpand.OK:
+    elif d.status == "ok":
         detail = msgs.EXPAND_DETAIL_BYTES.text(bytes=len(d.output.encode("utf-8")))
     elif d.reason:
         detail = msgs.EXPAND_DETAIL_REASON.text(reason=d.reason)

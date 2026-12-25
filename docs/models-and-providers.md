@@ -77,8 +77,8 @@ Provider env overrides (always win over the config files):
   the base URL.
 - Model and key: everything between `://` and the last `@`. The text after the
   last colon is the key when `secret-patterns` (`defaults/etc/secret-patterns`, or
-  `~/.js/etc/secret-patterns`) calls it a secret or it is a UUID; otherwise it
-  stays in the model,
+  `~/.js/etc/secret-patterns`) calls it a secret or it is 32 hex
+  digits, dashed as a UUID or not; otherwise it stays in the model,
   so `:free`, `:27b` and `:Q4_K_M` survive. A key it misses goes in
   `JS_API_KEY`. No key: `JS_API_KEY`, else `ENDPOINT_DEFAULT_KEY`.
 - No `@`: the model is `JS_MODEL`; with no `JS_MODEL` it is an error.
@@ -299,11 +299,14 @@ the fewest `/` in the name goes first, `free` routes last, then by name.
 **The next entry is used** when the one before has no login here or is on no
 login's list, and when its request fails for good: at once for an error a retry
 cannot cure (no credit, a bad key, no such model), else after the usual retries.
+After a rate limit on a Codex, Antigravity or Claude login the role's entries on
+that login are passed over too. A request that is broken itself goes to no other
+model.
 The turn goes on from where it stood and says so in one line, and the role stays
 on that entry for the rest of the run:
 
 ```text
-*** default: cpa/claude-opus-5-6 failed (Your credit balance is too low); running on cpa/gpt-6.1-terra
+*** cpa/claude-opus-5-6: 400 Your credit balance is too low; going on with cpa/gpt-6.1-terra
 ```
 
 When the last entry fails its error ends the turn, and the next message starts at
@@ -429,7 +432,7 @@ carries the effort as `output_config.effort` (`js/reasoning.py`):
   `thinking: {"type": "adaptive", "display": "summarized"}` with the effort
   snapped to the stops the model serves (no `xhigh` on 4.6). `off` sends
   `thinking: {"type": "disabled"}`; on the models that always think (Fable,
-  Mythos, Claude 5.5 and later) it sends `ANTHROPIC_REQUIRED_EFFORT` (`low`)
+  Mythos, Claude 5.5 and later except Haiku) it sends `ANTHROPIC_REQUIRED_EFFORT` (`low`)
   instead, and the run line shows `low`.
 - Every other model gets the effort word as typed and no `thinking`.
 - `THINKING_BUDGET`, when set beside an effort, makes `thinking`
@@ -572,14 +575,16 @@ Precedence for a turn is:
 4. `JS_*` sampling env vars
 5. flags (`--temperature ...`, `--extra TEMPERATURE=...`), REPL `/set ...`
 
-Every set field is sent; an unset one never is. The fields a wire's SDK takes
+Every set field is sent, but for those Claude refuses; an unset one never is. The fields a wire's SDK takes
 as its own parameters go there, every other one goes in `extra_body` under its
 lower-case name, which puts it at the top of the request body all the same:
 
 - OpenAI chat wires: `temperature`, `top_p`, `presence_penalty` as parameters.
 - Responses wires (`custom_responses`): `temperature`, `top_p`.
 - Anthropic wires: none (the anthropic SDK's stream call takes no sampling
-  parameter), so every field rides `extra_body`.
+  parameter), so every field rides `extra_body`. While the model thinks,
+  `temperature` and `top_k` are left out; Claude 4.7 and later get neither, nor
+  `top_p`, thinking or not.
 
 A server that rejects a field answers with its own error.
 
@@ -718,6 +723,8 @@ pickers (e.g. the Go picker), all printing a single line to stdout:
   key. With `PARANOID_MODE on`, other API keys are nulled and
   provider headers are empty. With it off, other providers'
   credentials remain available for a picker to reconnect.
+  `js auth list --json` shows each key and header by its ends, as the plain
+  list does.
 - `python -m js --list-models [WORD...] --json` — `{"models": [...]}`, one
   `provider/model` id per model (the exact `--model` value) of every saved
   login and the active provider, cached models when available, else the live

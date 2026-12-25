@@ -73,7 +73,7 @@ Write these, not an exact version from memory.
 js ships no model. Stock `MODEL` is `default`, a **role** (`js/model_roles.py`):
 a main model, fallbacks in order and an effort, in `MODEL_ROLES`, which is empty
 until the user fills it (`js --login`, Roles). A fresh home says
-`model: none is set; run js --login`.
+`model: none is set; run js --login`; with a login, `pick one with /model or -m`.
 
 ```json
 "MODEL_ROLES": {"tiny": {"model": "cpa/gpt-6-luna", "fallback": ["claude-haiku >= 5.5"], "effort": "low"},
@@ -150,6 +150,7 @@ js --list-logins --json          # [{provider_id, sdk_provider_id, shape_provide
 
 `--list-logins --json` prints **raw API keys** unless `PARANOID_MODE` is not
 `off` (the default is `off`); a login with a key link shows the link instead. Never paste that output into a file or chat.
+`js auth list`, with `--json` too, shows a key and a header's value by their ends.
 
 ## Effort (`-r`)
 
@@ -166,11 +167,11 @@ only where it knows the family:
 | `kimi` | minimal low medium high | same |
 | `glm` | none low medium high xhigh max | same |
 | `deepseek` | low medium high xhigh max | same |
-| `minimax-m3.1-flash` | low medium high xhigh max | same, and the minimax provider |
+| `minimax-m4`, `minimax-m3.1-flash` | low medium high xhigh max | same, and the minimax provider |
 
 Any other model gets the word **as typed**. A 400 for `max` on an unknown
-model is the endpoint's answer. Pick a level it serves. `off` on Claude ≥ 5.5,
-fable or mythos sends effort `low` (`ANTHROPIC_REQUIRED_EFFORT`), because
+model is the endpoint's answer. Pick a level it serves. `off` on Claude ≥ 5.5
+(not haiku), fable or mythos sends effort `low` (`ANTHROPIC_REQUIRED_EFFORT`), because
 `disabled` is a 400 there. The run banner shows what was sent (`effort=...`).
 
 ## Precedence of per-run values

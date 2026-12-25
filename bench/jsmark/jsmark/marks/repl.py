@@ -114,7 +114,10 @@ def surface() -> dict:
     out["code_styles"] = list(getattr(code, "values", None) or ["monokai", "default"])[:2]
     from js import messages
 
-    out["interrupted"] = messages.TURN_INTERRUPTED.words().rstrip(".")
+    # Up to 66e41308 Esc stopped the running tool first, and a stopped turn said "Turn interrupted".
+    out["escape_stops_tool"] = hasattr(messages, "TOOL_STOPPING")
+    out["interrupted"] = (messages.TURN_INTERRUPTED.words().rstrip(".") if hasattr(messages, "TURN_ABORTED")
+                          else messages.TURN_INTERRUPTED_KEPT.words())
     return out
 
 
@@ -770,12 +773,15 @@ def turn_cases(sf: dict) -> list[ReplCase]:
                  covers={"action": ["cancel_turn"]}),
         ReplCase("interrupt", "ctrl-c-streaming", lambda s: _interrupt(s, slow, "\x03", stopped), covers={"action": ["interrupt"]}),
         ReplCase("interrupt", "ctrl-c-running-tool", lambda s: _interrupt(s, _call("shell", command="sleep 30"), "\x03", stopped)),
-        # up to 9d9fe389 Esc stopped the turn at once; now it stops the tool, and the turn goes on
-        ReplCase("interrupt", "escape-running-tool", lambda s: _interrupt(s, _call("shell", command="sleep 30"), "\x1b", stopped))
-        if jsapi.has_setting("TOOLS_DISPLAY") else
-        ReplCase("interrupt", "escape-stops-tool", lambda s: _interrupt(s, _call("shell", command="sleep 30"), "\x1b", "exit 137")),
+        ReplCase("interrupt", "escape-stops-tool", lambda s: _interrupt(s, _call("shell", command="sleep 30"), "\x1b", "exit 137"))
+        if sf["escape_stops_tool"] else
+        ReplCase("interrupt", "escape-running-tool", lambda s: _interrupt(s, _call("shell", command="sleep 30"), "\x1b", stopped)),
         ReplCase("interrupt", "ctrl-c-reasoning", lambda s: _interrupt(s, "jsmark:reason n=300 rate=40", "\x03", stopped)),
     ]
+
+
+# An edit that applies again and again: it adds a line below the one it finds.
+EDITS = [{"oldText": "# here\n", "newText": "# here\nadded = 1\n"}]
 
 
 def _call(name: str, **arguments) -> str:
@@ -788,8 +794,8 @@ def _calls(*calls: tuple[str, dict]) -> str:
 
 def _interrupt(s: Session, prompt: str, key: str, stopped: str) -> float | None:
     """A turn started; ``key`` timed to js saying the turn is interrupted:
-    the notice below this turn's own prompt or answer, not one an earlier
-    sample left on screen (hammered, a running row's timer changes the screen before it)."""
+    the notice below this turn's own prompt or answer, or its prompt back in
+    the input line, not a notice an earlier sample left on screen (hammered, a running row's timer changes the screen before it)."""
     tid = s.token()
     tag = f"tag={tid}"
     mine = re.compile(rf"{tid}r?-\d{{4}}")
@@ -815,7 +821,7 @@ def _interrupt(s: Session, prompt: str, key: str, stopped: str) -> float | None:
         # has scrolled the prompt away
         text = "".join(transcript(sc.lines))
         asked = text.find(tid)
-        return asked >= 0 and stopped in text[asked:]
+        return asked >= 0 and stopped in text[asked:] or tid in input_text(sc)
 
     ms = s.key(key, interrupted)
     s.idle_prompt()
@@ -889,6 +895,9 @@ def command_cases(sf: dict) -> list[ReplCase]:
         L("session-commands", "copy", "/copy", c, covers={"command": ["copy"]}),
         *([ReplCase("session-commands", "view", lambda s: _viewed(s, viewed), covers={"command": ["view"]},
                     reset=lambda s: viewed.unlink(missing_ok=True))] if "view" in sf["commands"] else []),
+        *([ReplCase("session-commands", "rewind", lambda s: (_chatted(s, 1), s.line("/rewind", c))[1],
+                    covers={"command": ["rewind"]}, reset=Session.clear)] if "rewind" in sf["commands"] else []),
+        *([A("session-commands", "say", "/say", covers={"command": ["say"]})] if "say" in sf["commands"] else []),
         L("session-commands", "new-chat", "/new", c, covers={"command": ["new"]}, conditions=("idle", "hammered")),
         ReplCase("compaction", "compact", lambda s: (_chatted(s), s.line("/compact", c))[1],
                  covers={"command": ["compact"]}, samples=2),
@@ -913,6 +922,8 @@ def command_cases(sf: dict) -> list[ReplCase]:
         L("shell-commands", "jail-add", f"/jail add {sf['files']}/text-1k.txt", c, covers={"command": ["jail"]}),
         L("shell-commands", "jail-drop", f"/jail drop {sf['files']}/text-1k.txt", c),
         L("shell-commands", "exec", "/exec echo jsmark-exec", shows("jsmark-exec"), covers={"command": ["exec"]}),
+        L("shell-commands", "echo", "/echo jsmark-echo", shows("jsmark-echo"), covers={"command": ["echo"]}),
+        L("shell-commands", "xecho", "/xecho -b jsmark-xecho", shows("jsmark-xecho"), covers={"command": ["xecho"]}),
         L("shell-commands", "alias", f"/alias jt /set {name}", c, covers={"command": ["alias"]}),
         L("shell-commands", "alias-run", "/jt", c),
         L("shell-commands", "on", "/on", c, covers={"command": ["on"]}),
@@ -1249,9 +1260,9 @@ def screen_cases(sf: dict) -> list[ReplCase]:
         out.append(ReplCase("reasoning", f"display-{look}", lambda s, on=switch: (
             s.line(on, None), s.stream("jsmark:reason n=40 rate=50"))[1], samples=2, reset=_calm))
     for look, switch in looks("TOOLS_DISPLAY"):
-        for tool, args in (("read", {"file_path": f"{files}/text-100k.txt", "start_line": 1, "end_line": 300}),
-                           ("write", {"file_path": f"{files}/scratch-out.txt", "content": "x\n" * 50, "overwrite": True}),
-                           ("patch", {"file_path": f"{files}/patch-me.py", "old_string": "alpha = 1", "new_string": "alpha = 1"}),
+        for tool, args in (("read", {"path": f"{files}/text-100k.txt", "limit": 300}),
+                           ("write", {"path": f"{files}/scratch-out.txt", "content": "x\n" * 50}),
+                           ("edit", {"path": f"{files}/edit-me.py", "edits": EDITS}),
                            ("fs_search", {"pattern": "needle_marker", "path": f"{files}/tree", "output_mode": "content"})):
             out.append(ReplCase("file-tool-rows", f"{tool}-display-{look}", lambda s, t=tool, a=args, on=switch: (
                 s.line(on, None), _row(s, _call(t, **a)))[1], covers={"tool": [tool]}, reset=_calm))
@@ -1269,15 +1280,14 @@ def screen_cases(sf: dict) -> list[ReplCase]:
     out += [
         ReplCase("tool-row-states", "ok", lambda s: _row(s, _call("shell", command="echo ok"))),
         ReplCase("tool-row-states", "no", lambda s: _row(s, _call("shell", command=f"grep -q zz_nothing {files}/text-1k.txt"))),
-        ReplCase("tool-row-states", "failed", lambda s: _row(s, _call("read", file_path="/no/such/jsmark"))),
+        ReplCase("tool-row-states", "failed", lambda s: _row(s, _call("read", path="/no/such/jsmark"))),
         ReplCase("tool-row-states", "cancelled", lambda s: _interrupt(s, _call("shell", command="sleep 20"), "\x03", sf["interrupted"])),
         ReplCase("tool-row-states", "refused", lambda s: _row(s, _call("zz_no_such_tool", x=1))),
         ReplCase("tool-row-states", "timed-out", lambda s: _row(s, _call("shell", command="sleep 2", timeout=1))),
-        ReplCase("diffs", "small", lambda s: _row(s, _call("patch", file_path=f"{files}/patch-me.py",
-                                                            old_string="alpha = 1", new_string="alpha = 1"))),
-        ReplCase("diffs", "large", lambda s: _row(s, _call("write", file_path=f"{files}/big-diff.txt",
-                                                            content="changed line\n" * 3000, overwrite=True))),
-        ReplCase("images", "image-result", lambda s: _row(s, _call("read", file_path=f"{files}/image.png"))),
+        ReplCase("diffs", "small", lambda s: _row(s, _call("edit", path=f"{files}/edit-me.py", edits=EDITS))),
+        ReplCase("diffs", "large", lambda s: _row(s, _call("write", path=f"{files}/big-diff.txt",
+                                                            content="changed line\n" * 3000))),
+        ReplCase("images", "image-result", lambda s: _row(s, _call("read", path=f"{files}/image.png"))),
         A("images", "attached-image", f"see @{files}/image.png"),
         L("notices", "unknown-command", "/zzunknown", c),
         L("notices", "setting-error", f"/set {a_setting().split()[0]} notavalue", c),
@@ -1879,7 +1889,7 @@ def _files(setup: dict, name: str) -> Path:
     if not files.exists():
         shutil.copytree(setup["files"], files, copy_function=os.link)
         (files / "script.jsrc").write_text("set EDITING_MODE emacs\nset SHELL_LIVE_LINES_MAX 6\n")
-        (files / "patch-me.py").write_text("alpha = 1\n" * 3)
+        (files / "edit-me.py").write_text("alpha = 1\n# here\nbeta = 1\n")
     return files
 
 

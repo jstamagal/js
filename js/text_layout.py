@@ -1,6 +1,4 @@
-"""Text laid out in terminal columns: how many cells a text takes
-(`cells`), where a line breaks into rows (`cut_points`), text and coloured
-runs wrapped to a width, and the width of the terminal itself."""
+"""Text laid out in terminal columns."""
 
 from __future__ import annotations
 
@@ -13,13 +11,11 @@ from wcwidth import wcswidth, wcwidth
 
 from . import fset
 
-# What `field_rows` breaks a line at: put before each field in
-# place of its separator before the line is rendered.
+# Callers put this before each field; `field_rows` breaks between fields first.
 FIELD_BREAK = "\x00"
 
 
 def slice_runs(parts: list[fset.Run], start: int, end: int) -> list[fset.Run]:
-    """The runs covering characters ``start``..``end`` of their plain text."""
     out: list[fset.Run] = []
     position = 0
     for colour, text in parts:
@@ -34,46 +30,37 @@ def field_rows(parts: list[fset.Run], width: int) -> list[list[fset.Run]]:
     """Runs whose fields each follow a `FIELD_BREAK` as rows of runs at most
     ``width`` columns wide, broken between two fields; the rows after the
     first start under the first field. A field wider than its row breaks at
-    the column and goes on under the first field. A line with no field is
-    word-wrapped. Wrapping works on the plain text; the colours ride along."""
+    the column. A line with no field is word-wrapped."""
     parts = [(colour, text.expandtabs(TAB)) for colour, text in parts]
     plain = fset.to_plain(parts)
     head, *fields = plain.split(FIELD_BREAK)
     if not fields:
         return [slice_runs(parts, low, high) for low, high in word_rows(plain, width)]
-    # The text before the first field wraps like any line.
-    head_cuts = cut_points(head, width)
-    rows = [slice_runs(parts, start, end) for start, end in itertools.pairwise([0, *head_cuts])]
-    used = cells(head[head_cuts[-2]:] if len(head_cuts) > 1 else head)
+    cuts = [0, *cut_points(head, width)]
+    rows = [slice_runs(parts, low, high) for low, high in itertools.pairwise(cuts)]
+    used = cells(head[cuts[-2]:])
     lead = used if used < width // 2 else 0
-    high = len(head)
-    for index, field in enumerate(fields):
-        low = high + len(FIELD_BREAK)
-        high = low + len(field)
-        size = cells(field)
-        gap = 2 if index else 0
-        if used + gap + size > width and used > lead:
-            rows.append([("", " " * lead)] if lead else [])
+    margin = [("", " " * lead)] if lead else []
+    start, gap = len(head), 0
+    for field in fields:
+        start += len(FIELD_BREAK)
+        if used > lead and used + gap + cells(field) > width:
+            rows.append([*margin])
             used, gap = lead, 0
-        room = width - used - gap
         if gap:
             rows[-1].append(("", " " * gap))
-        if size <= room:
-            rows[-1] += slice_runs(parts, low, high)
-            used += gap + size
-            continue
-        # Wider than what is left of the row: it breaks at the column.
-        cuts = cut_points(field, max(room, 1), max(width - lead, 1), words=False)
-        for start, end in itertools.pairwise([0, *cuts]):
-            if start:
-                rows.append([("", " " * lead)] if lead else [])
-            rows[-1] += slice_runs(parts, low + start, low + end)
-        used = (lead if len(cuts) > 1 else used + gap) + cells(field[cuts[-2] if len(cuts) > 1 else 0:])
+        cuts = [0, *cut_points(field, max(width - used - gap, 1), max(width - lead, 1), words=False)]
+        for low, high in itertools.pairwise(cuts):
+            if low:
+                rows.append([*margin])
+                used, gap = lead, 0
+            rows[-1] += slice_runs(parts, start + low, start + high)
+        used += gap + cells(field[cuts[-2]:])
+        start, gap = start + len(field), 2
     return rows
 
 
 def hanging_rows(parts: list[fset.Run], width: int, indent: int) -> list[str]:
-    """Coloured runs word-wrapped with subsequent rows under ``indent`` cells."""
     width = max(2, width)
     indent = indent if 0 <= indent <= width - 2 else min(4, width // 2, width - 2)
     rows: list[str] = []
@@ -84,7 +71,6 @@ def hanging_rows(parts: list[fset.Run], width: int, indent: int) -> list[str]:
     return rows
 
 
-# Columns between tab stops.
 TAB = 8
 
 
@@ -96,17 +82,13 @@ def char_width(char: str) -> int:
 
 
 def cells(text: str) -> int:
-    """Terminal columns ``text`` takes on one line from column 0: colour
-    escapes not counted, a tab out to the next stop, a wide character two.
-    Every measure of js's own screen goes through here."""
     if text.isascii() and text.isprintable():
         return len(text)
     return sum(map(char_width, fset.plain(text).expandtabs(TAB)))
 
 
 def joined_cells(text: str) -> int:
-    """`cells` where the lines go to the terminal itself: it draws an emoji of
-    several characters as one. js's own screen draws each character."""
+    """The terminal draws an emoji sequence as one glyph; js's own screen does not."""
     if text.isascii():
         return cells(text)
     columns = wcswidth(fset.plain(text))
@@ -114,14 +96,12 @@ def joined_cells(text: str) -> int:
 
 
 def elide(text: str, columns: int) -> str:
-    """``text`` in at most ``columns`` columns, ending in … when it is cut."""
     if columns <= 0:
         return ""
     return text if cells(text) <= columns else head(text, columns - 1) + "…"
 
 
 def head(text: str, columns: int) -> str:
-    """The start of plain ``text`` that fits in ``columns`` columns."""
     start = text[:cut_points(text, columns, words=False)[0]] if columns > 0 else ""
     return start if cells(start) <= columns else ""
 
@@ -131,9 +111,8 @@ def cut_points(plain: str, room: int, rest: int | None = None, *, words: bool = 
     each row, the last one ``len(plain)``. The first row holds ``room``
     columns, the rest ``rest`` (``room`` by default). With ``words`` a row
     ends after its last space that fits, else at the column; a row always
-    holds at least one character. An answer's Markdown breaks its rows by
-    `pieces.word_breaks`."""
-    # The columns used up to the end of each character.
+    holds at least one character. Markdown answers break their rows in
+    `pieces.word_breaks` instead."""
     if plain.isascii() and plain.isprintable():
         used = range(1, len(plain) + 1)
     else:
@@ -151,9 +130,8 @@ def cut_points(plain: str, room: int, rest: int | None = None, *, words: bool = 
 
 
 def word_rows(plain: str, room: int, rest: int | None = None) -> list[tuple[int, int]]:
-    """Where the rows of ``plain``, cut at its words (`cut_points`), start and
-    end. The spaces at a break are the break: they end no row and start none,
-    and a row of nothing else is none."""
+    """Where the rows of ``plain`` start and end. The spaces at a break are
+    the break: they end no row and start none, and a row of nothing else is none."""
     rows: list[tuple[int, int]] = []
     start = 0
     for end in cut_points(plain, room, rest):
@@ -166,10 +144,7 @@ def word_rows(plain: str, room: int, rest: int | None = None) -> list[tuple[int,
 
 
 def wrap_words(text: str, width: int, *, wrap: str = "", split: str = "") -> str:
-    """``text`` with each line wider than ``width`` columns broken at the
-    last space that fits, or at the column when no space does (`word_rows`).
-    A row broken off the one above starts with ``wrap`` or, inside a word,
-    with ``split``."""
+    """Rows broken inside a word start with ``split``, rows at a space with ``wrap``."""
     rows: list[str] = []
     for line in text.expandtabs(TAB).split("\n"):
         end = 0
@@ -184,7 +159,5 @@ def terminal_width() -> int:
 
 
 def block_width() -> int:
-    """Columns a drawn block may fill: one short of the terminal. The async
-    screen's scrollback keeps a cursor cell after every line, so a row as wide
-    as the window wraps onto a blank second row."""
+    """Columns a drawn block may fill: one short of the terminal."""
     return terminal_width() - 1

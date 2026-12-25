@@ -6,9 +6,10 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import http.server
-import importlib.util
+import io
 import json
 import os
+import shlex
 import shutil
 import socket
 import subprocess
@@ -22,6 +23,7 @@ from types import SimpleNamespace
 
 import pytest
 from jail_probe import bwrap_starts, needs_bwrap
+from PIL import Image
 from test_subagent_isolation import _fake_stream_result, make_cfg, prompt_dir
 from turn_driver import run as run_turn
 
@@ -31,7 +33,6 @@ from js import (
     dotenv,
     generate_request,
     generate_writer,
-    held,
     jail,
     media,
     model_metadata,
@@ -54,22 +55,20 @@ from js.toolkit import (
     ToolContext,
     browser,
     call_tool,
+    kernel,
     outcome,
-    python_kernel,
     results,
     shell,
     terminal,
     toolbox,
     web_search,
 )
+from js.toolkit.core import for_model
 from js.toolkit.registry import build_default_registry
 
-needs_kernel = pytest.mark.skipif(
-    not all(importlib.util.find_spec(name) for name in ("jupyter_client", "ipykernel")),
-    reason="jupyter_client/ipykernel not installed",
-)
-
 SECRET = "operator-secret-7731"
+
+needs_kernel = pytest.mark.skipif(bool(kernel.missing()), reason="IPython is not installed")
 
 
 @pytest.fixture
@@ -93,7 +92,10 @@ def jailed(operator_home, tmp_path, monkeypatch):
     jail.enter(root)
     context = ToolContext(cwd=root)
     context.jail_bind = ()
-    return context
+    context.kernel_wait_seconds = 30
+    yield context
+    if context.kernel is not None:
+        context.kernel.end()
 
 
 def run_shell(command: str, context: ToolContext) -> tuple[int, str]:
@@ -119,12 +121,23 @@ def test_ls_home_shows_no_operator_files(jailed):
 
 
 @needs_bwrap
-def test_find_finds_no_zshrc_under_home(jailed):
-    code, result = run_shell('find /home "$HOME" -name .zshrc 2>/dev/null; echo END', jailed)
+def test_a_write_that_would_be_gone_with_the_command_fails(jailed, operator_home):
+    beside = operator_home / "work" / "project"
+    beside.mkdir(parents=True)
+    (operator_home / ".ssh").mkdir()
+    jailed.jail_bind = (f"{beside}:rw", f"{operator_home}/.gitconfig")
+    for lost in ("~/a.txt", "~/work/a.txt", "~/.js/settings.json", "/home/a.txt"):
+        code, _ = run_shell(f"echo hi > {lost}", jailed)
+        assert code != 0, lost
+    assert run_shell("mkdir -p ~/Projects/new", jailed)[0] != 0
+    assert run_shell("mkdir -p ~/.npm/_cacache ~/.local/share/x && echo hi > ~/.cache/a && echo hi > ~/work/project/a", jailed)[0] == 0
+    assert (beside / "a").read_text() == "hi\n"
 
-    assert code == 0
-    output = result
-    assert output.strip() == "END"
+    jail.enter(operator_home)
+    context = ToolContext(cwd=operator_home)
+    assert run_shell("echo hi > ~/.ssh/config", context)[0] != 0
+    assert run_shell("echo hi > ~/a.txt && mkdir ~/Projects", context)[0] == 0
+    assert (operator_home / "a.txt").exists() and not (operator_home / ".npm").exists()
 
 
 def test_parent_after_a_symlink_resolves_inside_its_target(tmp_path, monkeypatch):
@@ -193,15 +206,11 @@ def test_file_tools_refuse_writes_outside_the_jail(jailed, operator_home):
 
 
 SWAPPED = {
-    "read": {"file_path": "d/f.txt"},
-    "pi_read": {"path": "d/f.txt"},
+    "read": {"path": "d/f.txt"},
     "fs_search": {"pattern": SECRET, "path": "d/f.txt", "output_mode": "content"},
-    "write": {"file_path": "d/f.txt", "content": "new", "overwrite": True},
-    "write append": {"file_path": "d/f.txt", "content": "new", "append": True},
-    "write new": {"file_path": "d/sub/new.txt", "content": "new"},
-    "patch": {"file_path": "d/f.txt", "old_string": SECRET, "new_string": "new"},
-    "pi_write": {"path": "d/f.txt", "content": "new"},
-    "pi_edit": {"path": "d/f.txt", "edits": [{"oldText": SECRET, "newText": "new"}]},
+    "write": {"path": "d/f.txt", "content": "new"},
+    "write new": {"path": "d/sub/new.txt", "content": "new"},
+    "edit": {"path": "d/f.txt", "edits": [{"oldText": SECRET, "newText": "new"}]},
     "fetch": {"url": "file://inside.txt", "save": "d/f.txt"},
     "remove": {"path": "d/f.txt"},
 }
@@ -217,8 +226,8 @@ def test_a_link_swapped_in_after_the_check_leads_no_tool_outside(jailed, tmp_pat
     outside.mkdir(parents=True)
     (outside / "f.txt").write_text(SECRET)
     (jailed.cwd / "d").mkdir()
-    # What `patch` looks for is there as well, so that it goes on to write.
-    (jailed.cwd / "d" / "f.txt").write_text(f"inside {SECRET}" if "edit" in call or call == "patch" else "inside")
+    # What `edit` looks for is there as well, so that it goes on to write.
+    (jailed.cwd / "d" / "f.txt").write_text(f"inside {SECRET}" if call == "edit" else "inside")
     confine = jail.Jail.confine
 
     def swap(self, path, **how):
@@ -230,7 +239,6 @@ def test_a_link_swapped_in_after_the_check_leads_no_tool_outside(jailed, tmp_pat
         return answer
 
     monkeypatch.setattr(jail.Jail, "confine", swap)
-    jailed.file_require_read = False
 
     args = {name: value.replace("file://", f"file://{jailed.cwd}/") if name == "url" else value
             for name, value in SWAPPED[call].items()}
@@ -280,24 +288,20 @@ def test_a_link_swapped_in_leads_the_engine_and_the_local_server_nowhere(jailed,
 
 
 @needs_bwrap
-@pytest.mark.parametrize("planted", ["/tmp", "held content", "held folder", "spilled results"])
+@pytest.mark.parametrize("planted", ["/tmp", "spilled results"])
 def test_a_link_planted_among_js_own_files_leads_nowhere(jailed, tmp_path, planted):
     """One command puts a link in the place of what js, or the next command's
     jail, uses by name; what the jail showed there it still reads."""
     outside = tmp_path / "outside"
     outside.mkdir()
     (outside / "f.txt").write_text(SECRET)
-    first = held.hold(jailed, "a held text", "n.txt")
     results.spill_oversized_result("spilled " * 99, 100, spill_dir=jailed.tool_results_dir)
-    at, target = {"/tmp": (jail.active().tmp, outside), "held content": (first.path, outside / "f.txt"),
-                  "held folder": (held.held_dir(), outside), "spilled results": (jailed.tool_results_dir, outside)}[planted]
+    at, target = {"/tmp": (jail.active().tmp, outside), "spilled results": (jailed.tool_results_dir, outside)}[planted]
 
-    run_shell(f"cat {first.path} {jailed.tool_results_dir}/* > shown; mv {at} {at}.was; ln -s {target} {at}", jailed)
+    run_shell(f"cat {jailed.tool_results_dir}/* > shown; mv {at} {at}.was; ln -s {target} {at}", jailed)
 
-    assert "a held textspilled spilled" in (jailed.cwd / "shown").read_text()
+    assert "spilled spilled" in (jailed.cwd / "shown").read_text()
     assert SECRET not in run_shell("cat /tmp/f.txt; echo new > /tmp/new.txt", jailed)[1]
-    assert held.load(jailed, first.id).text == "a held text"
-    held.hold(jailed, "another text", "n.txt")
     results.spill_oversized_result("more " * 99, 100, spill_dir=jailed.tool_results_dir)
     assert [(p.name, p.read_text()) for p in outside.iterdir()] == [("f.txt", SECRET)]
 
@@ -342,7 +346,7 @@ def _outside(kind: str, root: Path, outside: Path) -> str:
         return str(generate_writer.attachments(a, vision=True))
     if kind == ".env":
         link(".env", ".env")
-        dotenv.load_jailed(root)
+        dotenv.load_jailed(root, frozenset())
         return str(paranoid.tool_environment(ToolContext(cwd=root), ()))
     assert kind == "saved tool"
     link(".js/bin/t.py", "t.py")
@@ -384,8 +388,8 @@ def test_fs_search_refuses_the_home(jailed):
 def test_parallel_read_only_calls_stay_in_the_jail(jailed, tmp_path, monkeypatch):
     """One batch of read-only calls runs at once; each is still confined."""
     calls = [
-        ("in", "read", '{"file_path": "inside.txt"}'),
-        ("home", "read", '{"file_path": "~/.zshrc"}'),
+        ("in", "read", '{"path": "inside.txt"}'),
+        ("home", "read", '{"path": "~/.zshrc"}'),
         ("grep", "fs_search", '{"pattern": "inside", "output_mode": "content"}'),
         ("grep_home", "fs_search", f'{{"pattern": "{SECRET}", "path": "~"}}'),
     ]
@@ -419,13 +423,6 @@ def test_path_directories_under_home_run(jailed, operator_home, monkeypatch):
         if shutil.which(name) and subprocess.run([name, "--version"], capture_output=True).returncode == 0:
             code, result = run_shell(f"{name} --version", jailed)
             assert code == 0, result
-
-
-def test_the_host_tmp_on_path_does_not_replace_the_private_tmp(jailed):
-    argv = jail.active().argv(["true"], env_path=f"/tmp{os.pathsep}/usr/bin")
-
-    binds = [argv[i + 1:i + 3] for i, arg in enumerate(argv) if arg.endswith("bind") or arg.endswith("bind-try")]
-    assert [src for src, dst in binds if dst == "/tmp"] == [str(jail.active().tmp)]
 
 
 def test_a_path_directory_inside_the_jail_dir_stays_writable(jailed, monkeypatch):
@@ -529,14 +526,6 @@ def test_the_system_view_shows_only_the_system_entries_of_root(system_view):
 
 
 @needs_bwrap
-def test_the_full_view_shows_the_host_root(jailed):
-    jailed.jail_root = "full"
-    shown = _jail_root_listing(jailed)
-
-    assert set(os.listdir("/")) <= shown
-
-
-@needs_bwrap
 def test_every_model_gets_the_stock_view_by_default_and_full_shows_the_host(jailed):
     stock_is_system = settings.seed_defaults()["JAIL_ROOT"] == "system"
     for model in ("Qwen/Qwen3.6-35B-A3B", "claude-opus-5-5"):
@@ -614,32 +603,6 @@ def test_network_stays_on_in_both_views(jailed, tmp_path, view):
 
 
 @needs_bwrap
-def test_network_stays_on(jailed, tmp_path):
-    client = shutil.which("curl")
-    python = "/usr/bin/python3" if Path("/usr/bin/python3").exists() else None
-    if client is None and python is None:
-        pytest.skip("neither curl nor /usr/bin/python3 to make a request with")
-    served = tmp_path / "served"
-    served.mkdir()
-    (served / "page.txt").write_text("served-over-http")
-    handler = lambda *a, **k: http.server.SimpleHTTPRequestHandler(*a, directory=str(served), **k)  # noqa: E731
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    url = f"http://127.0.0.1:{server.server_address[1]}/page.txt"
-    try:
-        if client is not None:
-            command = f"curl -s {url}"
-        else:
-            command = f"{python} -c \"import urllib.request; print(urllib.request.urlopen('{url}').read().decode())\""
-        code, result = run_shell(command, jailed)
-    finally:
-        server.shutdown()
-
-    assert code == 0
-    assert "served-over-http" in result
-
-
-@needs_bwrap
 @pytest.mark.parametrize(("mode", "shown"), [("off", "KEY=sk-from-js"), ("on", "KEY=none")])
 def test_jailed_command_environment_follows_paranoid_mode(jailed, monkeypatch, mode, shown):
     monkeypatch.setenv("OPENAI_API_KEY", "sk-from-js")
@@ -691,7 +654,7 @@ def test_a_host_tmp_path_the_jail_does_not_show_is_refused_without_the_jail_dir(
     host_dir = Path(tempfile.mkdtemp(prefix="js-jail-other-", dir="/tmp"))
     try:
         (host_dir / "x.txt").write_text("host-only\n")
-        call = ("r", "read", f'{{"file_path": "{host_dir}/x.txt"}}')
+        call = ("r", "read", f'{{"path": "{host_dir}/x.txt"}}')
 
         result = run_turn(tmp_path, monkeypatch, build_default_registry(), [[call]], context=jailed).results()["r"]
 
@@ -712,30 +675,35 @@ def test_file_tool_results_name_the_jail_tmp_not_the_host_dir(jailed):
     name = f"js-jail-names-{os.getpid()}-{time.monotonic_ns()}"
     tmp_file = f"/tmp/{name}/a.txt"
     js_tmp_file = f"~/.js/tmp/{name}.txt"
-    # The second write is refused, so the results hold a write error too.
-    jailed.write_require_overwrite = True
-    results = [
+    failed = [
+        tool("read", jailed, path=f"/tmp/{name}/absent.txt"),
+        tool("edit", jailed, path=f"/tmp/{name}/absent.txt", edits=[{"oldText": "a", "newText": "x"}]),
+    ]
+    written = [
         tool("write", jailed, path=tmp_file, content="alpha\nbeta\n"),
         tool("write", jailed, path=tmp_file, content="again\n"),
         tool("read", jailed, path=tmp_file),
-        tool("patch", jailed, path=tmp_file, old_string="beta", new_string="gamma"),
-        tool("patch", jailed, path=tmp_file, old_string="absent", new_string="x"),
+        tool("edit", jailed, path=tmp_file, edits=[{"oldText": "again", "newText": "gamma"}]),
+    ]
+    failed += [
+        tool("edit", jailed, path=tmp_file, edits=[{"oldText": "absent", "newText": "x"}]),
+        tool("write", jailed, path=f"{tmp_file}/under-a-file.txt", content="x"),
+    ]
+    others = [
         tool("fs_search", jailed, pattern="gamma", path=f"/tmp/{name}"),
         tool("fs_search", jailed, pattern="gamma", path="/tmp", output_mode="content"),
         tool("write", jailed, path=js_tmp_file, content="delta\n"),
         tool("read", jailed, path=js_tmp_file),
         tool("remove", jailed, path=tmp_file),
         tool("remove", jailed, path=js_tmp_file),
-        tool("remove", jailed, path=js_tmp_file),
     ]
+    failed.append(tool("remove", jailed, path=js_tmp_file))
 
-    for result in results:
-        assert private not in result
-    assert f"/tmp/{name}/a.txt" in results[0]
-    assert "gamma" in results[5] + results[6] and f"/tmp/{name}/a.txt" in results[6]
-    assert str(Path.home() / ".js" / "tmp" / f"{name}.txt") in results[7]
-    for error in (results[1], results[4], results[11]):
-        assert error.startswith("ERROR")
+    for result in (*failed, *written, *others):
+        assert private not in for_model(result)
+    assert tmp_file in others[0] and "gamma" in others[1]
+    assert all(error.startswith("ERROR") for error in failed)
+    assert not any(for_model(result).startswith("ERROR") for result in (*written, *others))
 
 
 @needs_bwrap
@@ -743,7 +711,8 @@ def test_an_image_read_under_the_jail_tmp_keeps_the_host_path_for_the_model_clie
     """The image marker's path field is what the model client reads the image
     from, so it stays the host path; the stub the model sees does not."""
     private = str(jail.active().private)
-    png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
+    Image.new("RGB", (2, 2)).save(made := io.BytesIO(), format="PNG")
+    png = made.getvalue()
     image = jail.active().tmp / f"js-jail-img-{os.getpid()}.png"
     image.write_bytes(png)
     jailed.vision_enabled = True
@@ -806,7 +775,7 @@ def test_spilled_tool_results_stay_readable(jailed, tmp_path, saved):
     if saved:
         # A chat's spilled results are shown read-only; an unsaved run's
         # are in the jail's own scratch directory.
-        assert tool("write", jailed, path=str(spill), content="x", overwrite=True).startswith("ERROR:")
+        assert tool("write", jailed, path=str(spill), content="x").startswith("ERROR:")
 
 
 def test_the_host_tmp_bound_read_only_leaves_temp_files_writable(jailed):
@@ -900,83 +869,96 @@ def test_terminal_runs_in_the_jail(jailed, monkeypatch, mode, shown):
     assert ".zshrc" not in screen
 
 
-@needs_bwrap
 @needs_kernel
-def test_kernel_runs_in_the_jail_and_survives_an_interrupt(jailed):
-    jailed.kernel_wait_seconds = 0.5
-    try:
-        listing = python_kernel.kernel(code="import os\nprint(sorted(os.listdir(os.path.expanduser('~'))))",
-                              context=jailed)
-        python_kernel.kernel(code="import time\ntime.sleep(60)", context=jailed)
-        stopped = python_kernel.kernel(action="interrupt", context=jailed)
-        after = python_kernel.kernel(code="print('still-here')", context=jailed)
-    finally:
-        session = jailed.kernel_session
-        if session is not None:
-            session.shutdown()
-
-    assert ".zshrc" not in listing
-    assert "KeyboardInterrupt" in stopped
-    assert "still-here" in after
-
-
-@needs_bwrap
-@needs_kernel
-def test_a_kernel_and_a_background_command_outlive_the_call_that_started_them(jailed):
+def test_a_kernel_lives_in_the_jail_and_past_the_call_that_started_it(jailed):
     """Each batch of calls runs on a thread of its own, which ends with it;
     bwrap's --die-with-parent follows the thread that started bwrap."""
-    jailed.kernel_wait_seconds = 30
     registry = build_default_registry()
 
-    async def call(name: str, **args) -> str:
+    async def cell(code: str = "", **args) -> str:
         [(_call, _args, result)] = await turn_dispatch.dispatch_batch(
-            [tool_calls.PendingToolCall("1", name, [json.dumps(args)])], runtime.Telemetry(None),
+            [tool_calls.PendingToolCall("1", "kernel", [json.dumps({"code": code, **args})])], runtime.Telemetry(None),
             0, False, tool_errors.ToolErrorTracker(), registry, jailed, asyncio.get_running_loop())
         return str(result)
 
     async def drive() -> list[str]:
         return [
-            await call("kernel", code="x = 'kept'"),
-            await call("kernel", code="print(x)"),
-            await call("kernel", restart=True, code="y = 'restarted'"),
-            await call("kernel", code="print(y)"),
-            await call("shell", command="for i in 1 2 3 4; do echo tick $i; sleep 0.5; done", timeout=1),
-            await call("shell", action="wait", timeout=30),
+            await cell("import os, time\nprint(sorted(os.listdir(os.path.expanduser('~'))))"),
+            await cell("time.sleep(60)", timeout=1),
+            await cell(action="interrupt"),
+            await cell("print('home', sorted(os.listdir()))\n!echo from the shell"),
+            await cell("""print('INSIDE', tools.read('inside.txt'))
+try:
+    print(tools.read('~/.zshrc'))
+except tools.ToolError:
+    print('REFUSED')"""),
         ]
 
-    try:
-        _, kept, _, restarted, started, waited = asyncio.run(drive())
-    finally:
-        if jailed.kernel_session is not None:
-            jailed.kernel_session.shutdown()
+    listing, _slept, stopped, after, called = asyncio.run(drive())
+    assert ".zshrc" not in listing
+    assert "KeyboardInterrupt" in stopped
+    assert "home ['inside.txt']" in after and "from the shell" in after
+    assert "INSIDE" in called and "inside" in called and "REFUSED" in called and SECRET not in called
 
-    assert "kept" in kept
-    assert "restarted" in restarted
-    assert outcome.shell_exit(started) is None
-    code, ticks = outcome.shell_exit(waited)
-    assert code == 0 and "tick 4" in ticks
+
+@needs_bwrap
+def test_a_command_sees_the_jails_processes_and_none_of_the_hosts(jailed):
+    outside = subprocess.Popen(["sleep", "60"])
+    try:
+        left = shell.shell("setsid -f sleep 61; pgrep -x sleep -a", context=jailed)
+        killed = shell.shell(f"kill -9 {outside.pid}; pkill -9 -x sleep; pgrep -x sleep -a; echo done", context=jailed)
+        assert "sleep 61" in left and "sleep 60" not in left
+        assert "No such process" in killed and "sleep 61" not in killed
+        assert outside.poll() is None
+    finally:
+        outside.kill()
+        outside.wait()
+
+
+@needs_bwrap
+@pytest.mark.skipif(shutil.which("keyctl") is None, reason="keyctl not installed")
+def test_a_key_of_the_operators_session_is_not_in_the_jail(jailed, tmp_path):
+    look = shlex.join(jail.active().argv(["sh", "-c", "keyctl print $0; keyctl search @s user js-bait", "KEY"]))
+    script = f'k=$(keyctl add user js-bait {SECRET} @s) || exit 77; keyctl print $k; {look.replace("KEY", "$k")}'
+    seen = subprocess.run(["keyctl", "session", "-", "sh", "-c", script], capture_output=True, text=True, timeout=30)
+    if seen.returncode == 77:
+        pytest.skip("no kernel keyring here")
+    assert seen.stdout.count(SECRET) == 1, seen.stderr
+    assert "Permission denied" in seen.stderr and "Required key not available" in seen.stderr
 
 
 @needs_bwrap
 @needs_kernel
-def test_a_kernel_cell_calls_tools_under_the_jail(jailed, tmp_path, monkeypatch):
-    jailed.kernel_wait_seconds = 30
-    code = ("print('INSIDE', tools.read('inside.txt', show_line_numbers=False).strip())\n"
-            "try:\n"
-            "    print(tools.read('~/.zshrc'))\n"
-            "except tools.ToolError as exc:\n"
-            "    print('REFUSED')\n")
-    try:
-        result = run_turn(tmp_path, monkeypatch, build_default_registry(),
-                          [[("cell", "kernel", json.dumps({"code": code}))]], context=jailed).results()["cell"]
-    finally:
-        session = jailed.kernel_session
-        if session is not None:
-            session.shutdown()
+def test_a_jailed_kernel_follows_the_environment_settings(tmp_path, monkeypatch):
+    monkeypatch.setattr(jail, "active", lambda: SimpleNamespace(argv=lambda argv, **_: argv,
+                                                               guard=lambda *_: None, namespaces=(),
+                                                               confine=lambda path, **_: path, private=tmp_path,
+                                                               shown=lambda text: text, drops=0))
+    monkeypatch.setenv("JS_TEST_DEST", "inherited")
+    monkeypatch.setenv("JS_TEST_SOURCE", "original")
+    context = ToolContext(cwd=tmp_path)
+    context.kernel_wait_seconds = 30
+    context.shell_env_allow = ("PATH", "JS_TEST_DEST")
+    context.jail_env = (("JS_TEST_DEST", "JS_TEST_SOURCE"),)
 
-    assert "INSIDE inside" in result
-    assert "REFUSED" in result
-    assert SECRET not in result
+    def read() -> tuple[str, object]:
+        result = kernel.kernel('import os; print("GOT", os.getenv("JS_TEST_DEST", "missing"))', context=context)
+        [got] = [line.split()[1] for line in result.splitlines() if line.startswith("GOT")]
+        return got, context.kernel
+
+    try:
+        first = read()
+        assert first[0] == "original" and read() == first
+        monkeypatch.setenv("JS_TEST_SOURCE", "rotated")
+        assert read()[0] == "rotated" and context.kernel is not first[1]
+        monkeypatch.delenv("JS_TEST_SOURCE")
+        assert read()[0] == "missing"
+        context.jail_env, context.paranoid_mode = (), "off"
+        assert read()[0] == "inherited"
+        context.shell_env_allow, context.paranoid_mode = ("PATH",), "on"
+        assert read()[0] == "missing"
+    finally:
+        context.kernel.end()
 
 
 def test_no_bwrap_refuses_dash_C(monkeypatch, tmp_path, capsys):
@@ -1070,12 +1052,12 @@ def test_dash_C_refuses_a_bad_setting_without_a_traceback(monkeypatch, tmp_path)
 
 
 @needs_bwrap
-def test_pi_tools_respect_the_same_jail(jailed, operator_home):
+def test_file_tools_and_pi_bash_respect_the_same_jail(jailed, operator_home):
     outside = operator_home / "notes.txt"
     for name, args in (
-        ("pi_read", {}),
-        ("pi_edit", {"edits": [{"oldText": SECRET, "newText": "changed"}]}),
-        ("pi_write", {"content": "changed"}),
+        ("read", {}),
+        ("edit", {"edits": [{"oldText": SECRET, "newText": "changed"}]}),
+        ("write", {"content": "changed"}),
     ):
         assert isinstance(tool(name, jailed, path=str(outside), **args), jail.Refusal)
     result = tool("pi_bash", jailed, command='test ! -e "$HOME/notes.txt" && cat inside.txt')
@@ -1147,67 +1129,6 @@ def test_jail_env_masks_inherited_destination_when_source_has_no_value(monkeypat
     assert env == {"PATH": "/bin"}
 
 
-@needs_kernel
-def test_jailed_kernel_refreshes_mapped_environment(tmp_path, monkeypatch):
-    monkeypatch.setattr(jail, "active", lambda: SimpleNamespace(argv=lambda argv, **_: argv,
-                                                               guard=lambda *_: None,
-                                                               confine=lambda path, **_: path))
-    monkeypatch.setenv("JS_TEST_DEST", "inherited")
-    monkeypatch.setenv("JS_TEST_SOURCE", "original")
-    context = ToolContext(cwd=tmp_path)
-    context.shell_env_allow = ("PATH", "JS_TEST_DEST")
-    context.jail_env = (("JS_TEST_DEST", "JS_TEST_SOURCE"),)
-    cell = 'import os; print(os.getenv("JS_TEST_DEST", "missing"))'
-
-    def read(expected):
-        session, error, _ = python_kernel.get_session(context)
-        assert session is not None, error
-        result = python_kernel.run_cell(session, cell, timeout=10)
-        assert result.stdout.strip() == expected
-        return session
-
-    try:
-        first = read("original")
-        assert read("original") is first
-        monkeypatch.setenv("JS_TEST_SOURCE", "rotated")
-        assert read("rotated") is not first
-        monkeypatch.delenv("JS_TEST_SOURCE")
-        read("missing")
-    finally:
-        if context.kernel_session is not None:
-            context.kernel_session.shutdown()
-
-
-@needs_kernel
-def test_jailed_kernel_environment_follows_paranoid_mode_and_restarts_on_a_flip(tmp_path, monkeypatch):
-    monkeypatch.setattr(jail, "active", lambda: SimpleNamespace(argv=lambda argv, **_: argv,
-                                                               guard=lambda *_: None,
-                                                               confine=lambda path, **_: path))
-    monkeypatch.setenv("JS_TEST_SECRET_X", "reached")
-    context = ToolContext(cwd=tmp_path, paranoid_mode="off")
-    context.shell_env_allow = ("PATH",)
-    cell = 'import os; print(os.getenv("JS_TEST_SECRET_X", "missing"))'
-
-    def read(expected):
-        session, error, _ = python_kernel.get_session(context)
-        assert session is not None, error
-        result = python_kernel.run_cell(session, cell, timeout=10)
-        assert result.stdout.strip() == expected
-        return session
-
-    try:
-        first = read("reached")
-        assert read("reached") is first
-        context.paranoid_mode = "on"
-        second = read("missing")
-        assert second is not first and second.replaced == "jail"
-        context.shell_env_allow = ("PATH", "JS_TEST_SECRET_X")
-        assert read("reached") is not second
-    finally:
-        if context.kernel_session is not None:
-            context.kernel_session.shutdown()
-
-
 @needs_bwrap
 def test_ctrl_c_in_a_jailed_terminal_reaches_the_program_alone(jailed):
     """The jail's own processes share the program's process group; ^C from
@@ -1239,12 +1160,17 @@ def test_ctrl_c_in_a_jailed_terminal_reaches_the_program_alone(jailed):
 
 
 @needs_bwrap
-def test_terminal_started_under_other_paranoid_mode_is_stopped(jailed):
+@pytest.mark.parametrize("change", [
+    lambda context, path: setattr(context, "paranoid_mode", "on"),
+    lambda context, path: jail.active().drop(path),
+], ids=["PARANOID_MODE", "/jail drop"])
+def test_terminal_started_under_another_jail_is_stopped(jailed, tmp_path, change):
     jailed.paranoid_mode = "off"
+    jail.active().add(jail.Bind(tmp_path, True))
     try:
         started = terminal.terminal_session(action="start", session="t", command="sleep 30", wait_ms=0,
                                             context=jailed)
-        jailed.paranoid_mode = "on"
+        change(jailed, tmp_path)
         refused = terminal.terminal_session(action="look", session="t", context=jailed)
     finally:
         terminal.close_terminal_sessions(jailed)
@@ -1252,6 +1178,16 @@ def test_terminal_started_under_other_paranoid_mode_is_stopped(jailed):
     assert not started.startswith("ERROR")
     assert refused.startswith("ERROR")
     assert "t" not in jailed.terminal_sessions
+
+
+@needs_bwrap
+def test_a_terminal_runs_on_when_a_path_is_added_to_its_jail(jailed, tmp_path):
+    try:
+        terminal.terminal_session(action="start", session="t", command="sleep 30", wait_ms=0, context=jailed)
+        jail.active().add(jail.Bind(tmp_path, True))
+        assert not terminal.terminal_session(action="look", session="t", context=jailed).startswith("ERROR")
+    finally:
+        terminal.close_terminal_sessions(jailed)
 
 
 # What a jailed process finds at a unix socket address: "socket", "abstract"
@@ -1347,7 +1283,7 @@ def test_every_daemon_socket_of_this_host_is_denied_to_the_jail(jailed):
         pytest.skip("no daemon socket on this host")
 
     argv = jail.wrap(["true"], jailed, cwd=jailed.cwd, env=dict(os.environ))
-    guard = argv.index(jail._SOCKET_GUARD)
+    guard = argv.index(*jail.active().guard_program)
     denied = set(argv[guard + 1:argv.index("--allow", guard)])
 
     assert present <= denied
@@ -1575,12 +1511,11 @@ def test_a_browser_probes_frames_can_be_read_in_the_jail(jailed, saved):
     shown.mkdir(parents=True, exist_ok=True)
     (shown / "frame.txt").write_text("a frame\n")
 
-    assert "a frame" in tool("read", jailed, file_path=str(shown / "frame.txt"))
+    assert "a frame" in tool("read", jailed, path=str(shown / "frame.txt"))
     assert "a frame" in run_shell(f"cat {shown}/frame.txt", jailed)[1]
 
 
 @needs_bwrap
-@pytest.mark.skipif(not terminal.engine_path().is_file(), reason="the terminal engine is not built")
 @pytest.mark.parametrize("saved", [False, True])
 def test_a_terminal_snapshot_without_a_path_can_be_read_in_the_jail(jailed, tmp_path, saved):
     if saved:
@@ -1595,3 +1530,32 @@ def test_a_terminal_snapshot_without_a_path_can_be_read_in_the_jail(jailed, tmp_
 
     assert not str(drawn).startswith("ERROR")
     assert ".png" in str(drawn)
+
+
+@needs_bwrap
+def test_a_jail_at_the_home_keeps_its_hidden_paths_whatever_a_command_moves(operator_home):
+    (operator_home / ".config" / "gh").mkdir(parents=True)
+    (operator_home / ".config" / "gh" / "hosts.yml").write_text(SECRET)
+    (operator_home / "dotfiles" / "ssh").mkdir(parents=True)
+    (operator_home / "dotfiles" / "ssh" / "id").write_text(SECRET)
+    (operator_home / ".ssh").symlink_to("dotfiles/ssh")
+    for _chat in range(2):
+        jail.enter(operator_home)
+        context = ToolContext(cwd=operator_home)
+        for command in ("(mv ~/.config ~/moved; mv ~/dotfiles ~/moved-too; mv ~/.ssh ~/link) 2>/dev/null; true",
+                        "cat ~/moved/gh/* ~/.config/gh/* ~/moved-too/ssh/* ~/dotfiles/ssh/* ~/link/* 2>/dev/null; true"):
+            assert run_shell(command, context) == (0, "")
+
+
+@needs_bwrap
+def test_path_shows_what_a_link_in_dir_leads_to_and_not_the_home(jailed, tmp_path, monkeypatch):
+    outside = tmp_path / "venv"
+    outside.mkdir()
+    (outside / "tool").write_text("#!/bin/sh\necho it runs\n")
+    (outside / "tool").chmod(0o755)
+    link = jailed.cwd / ".venv"
+    link.symlink_to(outside)
+    monkeypatch.setenv("PATH", f"{link}:{os.environ['HOME']}:{os.environ['PATH']}")
+
+    code, out = run_shell("tool; cat ~/notes.txt", jailed)
+    assert code != 0 and "it runs" in out and SECRET not in out

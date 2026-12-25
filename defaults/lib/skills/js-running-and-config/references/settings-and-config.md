@@ -144,6 +144,11 @@ fset MARK_USER >
 # also `source`; a relative path is taken from this file's directory
 load ~/.js/jsrc.d/extra
 on tool_call exec ~/bin/guard.sh
+# only an `on` handler goes over several lines, in a { } block
+on turn_end "error*" {
+    xecho -b that did not work
+    exec notify-send js "turn failed"
+}
 alias gs exec git status
 # a leading / is optional
 /set SHELL_WAIT 60
@@ -245,7 +250,8 @@ defaults file > the message's own text. The defaults file is
 `defaults/etc/fset` whole — else `defaults/etc/fset`. To change one entry put a
 single `"NAME": "value"` in the `look` tab of `~/.js/settings.json` (or
 `/fset NAME value` then `/save`); never copy `defaults/etc/fset` into the home, which freezes every
-entry. Themes: `<home>/etc/themes/NAME`, else `defaults/etc/themes/NAME`.
+entry. Themes: `<home>/etc/themes/NAME`, else `defaults/etc/themes/NAME`;
+those of the `js web` page: `etc/web/NAME` in the same two places.
 Format codes: `$0..$9`, `$N-`, `$*`, `%Cnn`, `%{COLOR_NAME}`, `%{*COLOR_NAME}` (bold), `%C`, `%G`, `%%`, `$$`.
 
 ## Stock files and the home's `etc/`
@@ -295,7 +301,11 @@ Events (case-insensitive, `-` = `_`): `input`, `prompt`, `stream`,
 `tool_call`, `tool_result`, `response`, `turn_start`, `turn_end`, `error`,
 `cancel`, `session_start`, `session_end`, `pre_compact`, `post_compact`,
 `mcp_log`, `mcp_progress`, `mcp_resource_updated`, `mcp_catalog_collision`,
-`mcp_server_error`. A leading `^` is stored and shown but does nothing.
+`mcp_server_error`. A leading `^` keeps back what js prints for the event
+(`/help on`). `on EVENT "PATTERN" COMMAND` runs only when the event's text fits the
+wildcard (`*`, `?`, in any case); when several fit, only the one with the most
+other characters runs. `{ }` holds several commands, one a line or `;` between
+them, `#` starts a comment line, `\;` `\{` `\}` are the plain characters.
 
 `exec` as a handler:
 - runs `[HOOK_SHELL_PROGRAM or $SHELL or /bin/sh, "-c", CMD]` in its own

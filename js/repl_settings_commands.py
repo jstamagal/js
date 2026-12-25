@@ -12,6 +12,7 @@ from dataclasses import replace
 from . import (
     context_window,
     display,
+    events,
     fset,
     login_defaults,
     logins,
@@ -31,6 +32,7 @@ from . import (
 )
 from .config import Config
 from .repl_state import Outcome, ReplState
+from .subagent_windows import SubagentWindow
 from .toolkit import subagents
 
 # ---------------------------------------------------------------------------
@@ -276,6 +278,11 @@ def cmd_set(arg: str, state: ReplState, cfg: Config) -> Outcome:
 
     if error is not None:
         return error
+    # A handler sets the setting alone, whatever window is on screen.
+    typed = state.windows is not None and events.current_call() is None
+    shown = state.windows.on_screen() if typed else None
+    if spec is not None and spec.key == "EFFORT" and isinstance(shown, SubagentWindow):
+        shown.set_effort(state.config_for_turn(cfg).reasoning_effort)
     names_model = any(key.partition(".")[0] in ("MODEL", model_roles.SETTING) for key in result.changed_keys)
     if names_model and state.route(cfg).unread:
         return read()
@@ -354,9 +361,13 @@ def _cmd_save(arg: str, state: ReplState, cfg: Config) -> str | None:
     }
     live = copy.deepcopy(state.settings)
     keys = settings_save.changed_keys(saved["settings"], live)
-    route = state.route(cfg)
-    if _model_said(route) != saved["model"] and "MODEL" not in keys:
-        live["MODEL"] = _model_said(route)
+    model = _model_said(state.route(cfg))
+    asked = next((ask.source for ask in reversed(state.typed) if ask.model), None)
+    if asked == routing.MODEL_COMMAND:
+        # The store still holds the /set MODEL that /model NAME left.
+        keys = [key for key in keys if key != "MODEL"]
+    if model != saved["model"] and "MODEL" not in keys:
+        live["MODEL"] = model
         keys.append("MODEL")
     fset_names = settings_save.changed_fset_names(saved["fset"])
     extra = [line for line in _rc_lines(state) if line not in saved["lines"]]

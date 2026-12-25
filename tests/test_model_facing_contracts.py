@@ -25,22 +25,18 @@ def test_fs_search_schema_exposes_filename_mode_and_readable_flag_names():
     }.issubset(params["properties"])
 
 
-def test_patch_schema_has_complete_scalar_and_nonempty_batch_forms():
-    schema = _specs("patch")["patch"]["parameters"]
+def test_edit_schema_is_one_a_grammar_can_be_made_of():
+    schema = _specs("edit")["edit"]["parameters"]
     props = schema["properties"]
 
     # Flat, not oneOf: llama.cpp's schema-to-grammar path emits {} for a bare
     # oneOf with no top-level properties, so a grammar-constrained model cannot
-    # call patch at all. patch() rejects mixing the two forms in code.
+    # call edit at all.
     assert "oneOf" not in schema
-    assert schema["required"] == ["file_path"]
+    assert sorted(schema["required"]) == ["edits", "path"]
     assert schema["additionalProperties"] is False
 
-    assert {"old_string", "new_string", "replace_all"}.issubset(props)
-    assert props["edits"]["minItems"] == 1
-    # Required names may be reordered, but duplicates make the schema invalid.
-    assert sorted(props["edits"]["items"]["required"]) == ["new_string", "old_string"]
-    assert props["edits"]["items"]["additionalProperties"] is False
+    assert sorted(props["edits"]["items"]["required"]) == ["newText", "oldText"]
 
 
 def test_closed_sets_offer_every_value_the_handlers_take():

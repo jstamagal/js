@@ -48,7 +48,7 @@ fi
 case $_bin in *[/]*) ;; *) _bin=./$_bin ;; esac
 if [ ! -x "$_bin" ] || [ "$_src" -nt "$_bin" ]; then
   mkdir -p "${_bin%/*}"
-  ${CC:-cc} -O2 -o "$_bin.$$" -x c "$_src" 2>/dev/null && mv -f "$_bin.$$" "$_bin" || {
+  ${CC:-cc} -O0 -o "$_bin.$$" -x c "$_src" 2>/dev/null && mv -f "$_bin.$$" "$_bin" || {
     rm -f "$_bin.$$"; echo "envctx: build failed" >&2; exit 1; }
 fi
 exec "$_bin" "$@"

@@ -50,32 +50,38 @@ _METADATA_KIND = session_store.START_KIND
 _METADATA_VERSION = 3
 _TITLE_KIND = "title"
 _MODEL_SWITCH_KIND = "model_switch"
+# How often a held chat without a known holder is looked at again: one that
+# only looks whether the chat is in use holds it for a moment, and Android
+# tells no holder at all.
+_LOOKS = 10
+_LOOK_SECONDS = 0.02
 
 
 def acquire_session(session_file: Path) -> oslock.ChatHold:
     """Record one open of *session_file*: hold its chat's directory shared
     until the hold is released. A process that holds the chat alone
     (a rotation, a worker) is waited for, said once on stderr; the chat's
-    rotated files are put back once it is held."""
+    rotated files are put back once it is held. A chat another js runs is
+    refused, `SystemExit` 2: a second one would run its turns and subagents
+    beside the first's and fail when it saves."""
     session_file = Path(session_file).resolve(strict=False)
     chat = session_store.chat_of(session_file)
     chat.mkdir(parents=True, exist_ok=True)
-    try:
-        hold = oslock.ChatHold(chat, wait=False)
-    except oslock.Busy:
-        msgs.warn(msgs.SESSION_WAITING, path=chat)
-        hold = oslock.ChatHold(chat)
-    # A chat runs in one process: a second one would run its turns and
-    # subagents beside the first's and fail when it saves. A run that finds
-    # the chat held when it starts runs read-only instead (`open_read_only`);
-    # this is one whose chat was taken after that.
-    others = oslock.holders(chat)
-    if others:
-        hold.release()
-        msgs.warn(msgs.CHAT_OPEN_ELSEWHERE, pid=others[0], path=chat)
-        raise SystemExit(2)
-    session_store.restore_rotated(session_file)
-    return hold
+    for _ in range(_LOOKS):
+        try:
+            hold = oslock.ChatHold(chat, wait=False)
+        except oslock.Busy:
+            msgs.warn(msgs.SESSION_WAITING, path=chat)
+            hold = oslock.ChatHold(chat)
+        if hold.alone():
+            session_store.restore_rotated(session_file)
+            return hold
+        if others := oslock.holders(chat):
+            msgs.warn(msgs.CHAT_OPEN_ELSEWHERE, pid=others[0], path=chat)
+            raise SystemExit(2)
+        time.sleep(_LOOK_SECONDS)
+    msgs.warn(msgs.CHAT_OPEN_SOMEWHERE, path=chat)
+    raise SystemExit(2)
 
 
 def holder(session_file: Path) -> int | None:
@@ -186,7 +192,7 @@ def record_session_start(
     branched_from: dict[str, Any] | None = None,
     chat: bool = False,
     subagent: dict[str, Any] | None = None,
-    terminal: bool | None = None,
+    by_hand: bool | None = None,
     handover: Sequence[dict[str, Any]] = (),
 ) -> None:
     """Append non-message session start metadata to a conversation JSONL file.
@@ -197,8 +203,8 @@ def record_session_start(
     is the session file a subagent run belongs to, recorded as `parent_session`
     by its path under the sessions directory (`session_store.link_name`);
     *branched_from* is `{"session": <parent link name>, "message": <message id>}`.
-    *chat* records `"chat": true` for a --chat run. *terminal* records
-    whether stdin was a terminal when js started: a person typing at a console. *subagent* is a subagent
+    *chat* records `"chat": true` for a --chat run. *by_hand* records
+    whether a person started the run, whose messages are then typed (`last_typed`). *subagent* is a subagent
     run's place and why it runs as it does: its depth, the agent that started
     it, its effort, where its model and effort came from (`model_from`,
     `effort_from`) and its tree's starts so far and cap. *handover* are the
@@ -216,19 +222,22 @@ def record_session_start(
         "model": model,
     }
     optional = {
-        "provider": provider, "mode": mode, "command": command, "chat": chat or None, "terminal": terminal,
+        "provider": provider, "mode": mode, "command": command, "chat": chat or None, "by_hand": by_hand,
         "parent_session": None if parent is None else session_store.link_name(Path(parent)),
         "branched_from": branched_from, "subagent": subagent,
     }
     record |= {key: value for key, value in optional.items() if value is not None}
-    session_store.append_all(session_file, [record, *handover], sync=False)
+    started = session_store.append_all(session_file, [record, *handover], sync=False)[0]
     session_text.refresh(session_file, index=None)
+    title = session_text.current(session_file).last_title
+    session_store.kept[session_store.file_key(str(session_file))] = {
+        _METADATA_KIND: started, **({_TITLE_KIND: title} if title else {})}
 
 
 def append_title(session_file: Path, title: str, *, auto: bool = False) -> None:
     """Pin `title` as the session's name; ``auto``: js wrote it, and may replace it."""
-    session_store.append(session_file, {"kind": _TITLE_KIND, "ts": time.time(), "title": title,
-                                        **({"auto": True} if auto else {})})
+    session_store.kept.setdefault(session_store.file_key(str(session_file)), {})[_TITLE_KIND] = session_store.append(
+        session_file, {"kind": _TITLE_KIND, "ts": time.time(), "title": title, **({"auto": True} if auto else {})})
     # Taken in here: the top bar is drawn again before the thread has read it.
     session_text.title_shown(session_file)
     session_text.refresh_soon(session_file)
@@ -279,6 +288,37 @@ def agent_left(session_file: Path, agent: str) -> str | None:
     return last if last != agent else None
 
 
+def run_from_a_shell() -> bool:
+    """Whether js is the foreground command of a shell somebody types in: such
+    a shell gives each command a process group of its own, a script or another
+    program leaves js in its own group, or off the terminal."""
+    try:
+        terminal = os.open("/dev/tty", os.O_RDONLY | os.O_NOCTTY)
+        try:
+            return os.tcgetpgrp(terminal) == os.getpgrp() != os.getpgid(os.getppid())
+        finally:
+            os.close(terminal)
+    except OSError:
+        return False
+
+
+def last_typed(agent: str | None = None) -> Path | None:
+    """The chat a person typed in last, in any project: a message of a REPL,
+    of an ACP client, or of a `-p` run from a shell. With ``agent`` only one
+    that is with it now. A subagent's or a swarm agent's chat is in the
+    directory of the chat or run it belongs to, and is not looked at."""
+    best, at = None, 0.0
+    for changed, file in session_store.latest_changed():
+        # A chat is written to after it was typed in, so none from here on was
+        # typed in later.
+        if changed < at:
+            break
+        chat = session_text.current(file)
+        if chat.typed_ts > at and chat.entries and agent in (None, chat.last_agent):
+            best, at = file, chat.typed_ts
+    return best
+
+
 def last_stamp(session_file: Path) -> dict[str, Any] | None:
     """The newest model record of a session: an assistant message's stamp, the
     stamp of a `/model` switch or of a change of agent, or a start's model,
@@ -319,7 +359,7 @@ def branch_session(parent_file: Path, message: str, *, cwd: Path | str, agent: s
                    mode: str | None = None) -> Path:
     """A new chat in the parent's project directory, of the parent's kind
     (`repl` for a named or subagent parent), holding the parent's records up
-    to and including the message record whose id is `message`, with its branch
+    to and including the message or mark whose id is `message`, with its branch
     point recorded. The copied records keep their ids, and the images and
     spilled results they name are linked into the branch first
     (`_carry_files`). Usage records are not copied: the branch's usage
@@ -343,7 +383,7 @@ def branch_session(parent_file: Path, message: str, *, cwd: Path | str, agent: s
                     continue
                 kept.append(line if line.endswith("\n") else line + "\n")
                 parts += media.parts_of(record)
-                if record.get("id") == message and session_store.on_path(record) and record.get("kind") != "mark":
+                if record.get("id") == message and session_store.on_path(record):
                     break
             else:
                 raise ValueError(msgs.SESSION_BRANCH_NO_MESSAGE.said(path=parent_file, message=message))
@@ -413,7 +453,8 @@ def activate_saved_session(
         mode=start.get("mode"),
         command=start.get("command"),
         chat=options.chat,
-        terminal=start.get("terminal"),
+        # Nobody types in what a js tool runs.
+        by_hand=start.get("by_hand") and "JS_WORK" not in os.environ,
         handover=handover,
     )
 

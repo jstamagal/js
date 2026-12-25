@@ -3,6 +3,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use rusqlite::Connection;
 
@@ -72,6 +73,7 @@ pub enum Key {
     Escape,
     Backspace,
     CtrlC,
+    CtrlD,
     CtrlU,
     CtrlW,
 }
@@ -171,6 +173,10 @@ pub struct Picker {
     rows: Vec<Row>,
     message_cursor: usize,
     message_positions: HashMap<String, usize>,
+    /// It shows one chat's messages and nothing else (`open_chat`).
+    pub one_chat: bool,
+    /// The ^C or ^D whose second press closes the picker, and when it came.
+    closing: Option<(&'static str, Instant)>,
 }
 
 /// A search expression, its scores, and the matching rows read so far.
@@ -261,6 +267,8 @@ impl Picker {
             rows: Vec::new(),
             message_cursor: 0,
             message_positions: HashMap::new(),
+            one_chat: false,
+            closing: None,
         };
         picker.refresh(connection, None);
         picker
@@ -457,6 +465,29 @@ impl Picker {
         self.screen = Screen::Messages;
     }
 
+    /// Show only the messages numbered in `numbers` of the one session listed,
+    /// and after them where the chat is now, with the cursor on it.
+    pub fn open_chat(&mut self, connection: &Connection, numbers: &HashSet<i64>) {
+        self.one_chat = true;
+        self.show_all = true;
+        self.refresh(connection, None);
+        self.screen = Screen::Messages;
+        self.rows = index::rows(connection, &self.sessions[0].path);
+        self.rows.retain(|row| numbers.contains(&row.number));
+        self.message_cursor = self.rows.len();
+        self.rows.push(Row { number: 0, ts: None, who: String::new(), heading: "(current)".into(), id: None });
+    }
+
+    /// How long the hint of a first ^C still stands.
+    pub fn closing_for(&self) -> Option<Duration> {
+        self.closing.map(|(_, since)| self.settings.second_press.saturating_sub(since.elapsed()))
+    }
+
+    /// Take the hint off once its time is over: whether it did.
+    pub fn stop_closing(&mut self) -> bool {
+        self.closing_for().is_some_and(|left| left.is_zero()) && self.closing.take().is_some()
+    }
+
     fn back(&mut self) {
         if self.screen == Screen::Messages
             && let Some(i) = self.current()
@@ -480,8 +511,16 @@ impl Picker {
 
     /// Apply one key.
     pub fn press(&mut self, connection: &Connection, key: Key) -> Outcome {
-        if key == Key::CtrlC {
-            return Outcome::Closed;
+        if let Some(name) = match key {
+            Key::CtrlC => Some("Ctrl-C"),
+            Key::CtrlD => Some("Ctrl-D"),
+            _ => None,
+        } {
+            if self.closing_for().is_some_and(|left| !left.is_zero()) {
+                return Outcome::Closed;
+            }
+            self.closing = Some((name, Instant::now()));
+            return Outcome::Open;
         }
         match self.screen {
             Screen::List => self.list_key(connection, key),
@@ -597,9 +636,14 @@ impl Picker {
         }
         let session = self.current();
         match key {
+            Key::Escape | Key::Char('q') if self.one_chat => return Outcome::Closed,
+            Key::Char('r' | 'b') if self.one_chat => {}
             Key::Home | Key::Char('g') => self.message_cursor = 0,
             Key::End | Key::Char('G') => self.message_cursor = last as usize,
             Key::Enter => {
+                if self.one_chat && self.message_cursor as i64 == last {
+                    return Outcome::Closed;
+                }
                 if let (Some(i), Some(row)) = (session, self.rows.get(self.message_cursor)) {
                     return Outcome::Chosen(Choice::Branch { session: i, number: row.number, id: row.id.clone() });
                 }
@@ -677,6 +721,9 @@ impl Picker {
     fn title(&self) -> Line {
         let current = self.current().map(|i| &self.sessions[i]);
         let (text, keys) = match (self.screen, current) {
+            _ if self.one_chat => {
+                (" REWIND  to before this message".into(), "enter=go back, its text in the input  esc=close")
+            }
             (Screen::Messages, Some(s)) => (
                 format!(
                     " MESSAGES  {} · {} · {} · {}",
@@ -711,7 +758,8 @@ impl Picker {
                 },
             ),
         };
-        vec![(Style::Title, text), (Style::Plain, "    ".into()), (Style::Keys, keys.into())]
+        let keys = self.closing.map_or(keys.into(), |(name, _)| format!("{name} again to close"));
+        vec![(Style::Title, text), (Style::Plain, "    ".into()), (Style::Keys, keys)]
     }
 
     fn subtitle(&self) -> Vec<Line> {
@@ -862,6 +910,9 @@ impl Picker {
         self.rows
             .iter()
             .map(|row| {
+                if self.one_chat && row.number == 0 {
+                    return row.heading.clone();
+                }
                 let heading = row.heading.split_whitespace().collect::<Vec<_>>().join(" ");
                 let mut line = format!(
                     "{} {} {} | {heading}",
@@ -1113,7 +1164,11 @@ mod tests {
         assert_eq!(json["cwd"], "/home/op/js");
         assert!(matches!(p.press(&c, Key::Char('q')), Outcome::Closed));
         assert!(matches!(p.press(&c, Key::Escape), Outcome::Closed));
+        assert!(matches!(p.press(&c, Key::CtrlC), Outcome::Open));
         assert!(matches!(p.press(&c, Key::CtrlC), Outcome::Closed));
+        p.settings.second_press = Duration::ZERO;
+        p.press(&c, Key::CtrlC);
+        assert!(matches!(p.press(&c, Key::CtrlC), Outcome::Open));
     }
 
     #[test]

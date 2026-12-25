@@ -128,14 +128,15 @@ command output as `<\/js-reminder>`.
 | env / welcome block | the agent's `02-env.md`: `<js-reminder welcome-to="!{sh hostname}">` + envctx output | part of the **system prompt**, frozen in the `system:` mark; a resume does not refresh it. `-i`/`--no-shell-history` drops its recent-shell block for a run |
 | prompt changed | `prompt-changed.md` | queued onto the next user message at launch (REPL and saved `-p`), again at the next launch when none was sent |
 | turn cut off | `turn-cut-off.md` | queued onto the next user message |
-| tool call stopped with Esc | `tool-stopped.md` | after the call's result |
+| tool call stopped with Esc or ^C | `tool-stopped.md` | after the call's result, or as it |
+| turn stopped with Esc or ^C | `turn-interrupted.md` | a user message after the turn |
 | mode switch (REPL ↔ `-p`) | `mode-switch.md` + `mode-presence-*.md` | appended to the user message |
 | agent switch (`/agent NAME`, `--agent` on a chat of another) | `agent-changed.md` | appended to the user message |
 | model switch | `model-changed.md` | appended to the user message |
 | `/cd`, `/jail add`, `/jail drop` | `working-directory.md`, `jail-path-added.md`, `jail-path-removed.md` | queued |
 | `/exec`, `on EVENT exec` output | `hookexec.reminder` | queued (REPL) |
 | background task finished / cancelled | `background-task-finished.md` | steered user message at the next tool boundary, or a wake turn (`SUBAGENT_WAKE`) |
-| skill offered when a file is touched | `skill-offer.md` | prepended to the read/write/patch **tool result**, once per skill per session |
+| skill offered when a file is touched | `skill-offer.md` | prepended to the read/write/edit **tool result**, once per skill per session |
 | `/quit NOTE` | `<js-reminder>User closed the client with the message: …</js-reminder>` | appended to the last user message, or added as one |
 
 There is no date-change reminder; the clock is only in the frozen env block.

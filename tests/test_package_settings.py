@@ -16,11 +16,11 @@ from pathlib import Path
 
 import pytest
 from repl_driver import output_of, record_turns, type_into_js
-from turn_driver import one_turn, reply
+from turn_driver import compact_now, one_turn, reply
 
 from js import cli, messages as msgs, setcmd, setting_layers, settings, settings_file, settings_save
 from js.config import Config, from_env
-from js.toolkit import ToolContext, python_kernel
+from js.toolkit import ToolContext
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -82,7 +82,7 @@ def test_a_number_changed_in_package_settings_changes_behaviour_and_show(monkeyp
     project = _isolated_home(monkeypatch, tmp_path)
 
     context = ToolContext(cwd=tmp_path)
-    assert python_kernel.wait_seconds(context) == 9.0
+    assert context.kernel_wait_seconds == 9
     assert context.max_read_lines == 17
 
     cfg = from_env(save_session=False, cwd=project)
@@ -344,7 +344,7 @@ def test_text_attachment_room_is_what_the_configured_window_holds(monkeypatch, t
 def test_rehydrate_max_files_knob_decides_whether_files_come_back(
     monkeypatch, tmp_path, max_files, reattached,
 ):
-    from js import compaction, model_client
+    from js import model_client
 
     project = _isolated_home(monkeypatch, tmp_path)
     user = tmp_path / "home" / ".js" / "jsrc"
@@ -356,7 +356,7 @@ def test_rehydrate_max_files_knob_decides_whether_files_come_back(
     source = project / "kept.py"
     source.write_text("print('rehydrated-marker')\n", encoding="utf-8")
     context = ToolContext(cwd=project)
-    context.reads.remember(source, "read")
+    context.reads.saw(source, b"")
 
     async def stream_stub(**_kwargs):
         return reply(text="Summary")
@@ -367,7 +367,7 @@ def test_rehydrate_max_files_knob_decides_whether_files_come_back(
         {"role": "assistant", "content": "done"},
     ]
 
-    result = compaction.compact_now_sync(cfg, "SYSTEM", messages, forced=True, context=context)
+    result = compact_now(cfg, "SYSTEM", messages, forced=True, context=context)
 
     assert cli.compaction.compacted(result)
     assert any("rehydrated-marker" in str(m.get("content")) for m in messages) is reattached

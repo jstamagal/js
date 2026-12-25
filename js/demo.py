@@ -30,7 +30,7 @@ import sys
 import threading
 import time
 from collections import defaultdict
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
@@ -259,17 +259,17 @@ def shell_result(output: str, *, exit_code: int = 0, seconds: float = 0.4) -> st
     return f"{output}[exit {exit_code}, {seconds:.1f}s]"
 
 
-def read_result(lines: Iterable[str], *, total: int | None = None) -> str:
-    """A `read` result as the tool writes it: `N|` rows, a paging note when more is left."""
-    rows = [f"{number}|{line}" for number, line in enumerate(lines, 1)]
-    if total is not None:
-        rows.append(f"[{total} total lines; continue with start_line={len(rows) + 1}]")
-    return "\n".join(rows)
+def read_result(lines: Sequence[str], *, total: int | None = None) -> str:
+    """A `read` result as the tool writes it: the lines, and how many more the file has."""
+    text = "\n".join(lines)
+    if total is None:
+        return text
+    return f"{text}\n\n[{total - len(lines)} more lines in file. Use offset={len(lines) + 1} to continue.]"
 
 
-def patch_result(path: str, before: str, after: str) -> str:
-    """A `patch` result as the tool writes it: its summary over the change's diff."""
-    return f"patched {path} (1 replacement, hash 5f1c0e9a2b7d4c31)\n{unified_diff(before, after, path, path)}"
+def edit_result(path: str, before: str, after: str) -> str:
+    """An `edit` result as the screen gets it: what the model is told over the change's diff."""
+    return f"Successfully replaced 1 block(s) in {path}.\n{unified_diff(before, after, path, path)}"
 
 
 _BEFORE = "def theme():\n    colours = fset.hexes(ROLES)\n    return Theme(*colours)\n"
@@ -284,14 +284,15 @@ def samples() -> dict[str, tuple[dict, Any]]:
     model calls them. Any other tool is drawn from its schema (`_generic`)."""
     return {
         "shell": ({"command": _SCRIPT, "description": "the three longest modules"}, shell_result(_LISTING)),
-        "read": ({"file_path": "js/demo.py", "start_line": 1, "end_line": 6},
+        "read": ({"path": "js/demo.py", "limit": 6},
                  read_result(_SOURCE, total=640)),
-        "write": ({"file_path": "notes/theme.md",
+        "write": ({"path": "notes/theme.md",
                    "content": "# Theme notes\n\n- error rows: slot 04\n- ok rows: slot 03\n"},
-                  "wrote 52 bytes to notes/theme.md (new file, hash 0d7f3a91c2e4b856)"),
-        "patch": ({"file_path": "js/display.py", "old_string": "def theme():\n",
-                   "new_string": "def theme():\n    \"\"\"The colours /fset gives now.\"\"\"\n"},
-                  patch_result("js/display.py", _BEFORE, _AFTER)),
+                  "Successfully wrote to notes/theme.md"),
+        "edit": ({"path": "js/display.py", "edits": [
+                      {"oldText": "def theme():\n",
+                       "newText": "def theme():\n    \"\"\"The colours /fset gives now.\"\"\"\n"}]},
+                 edit_result("js/display.py", _BEFORE, _AFTER)),
         "fs_search": ({"pattern": "def render_", "path": "js", "output_mode": "content"},
                       "js/display.py:280:def render_markdown(source: str, width: int) -> str:\n"
                       "js/tool_display.py:607:def render_exchange(name, args, result=None, *, width=None):"),
@@ -341,7 +342,7 @@ def _generic(tool: Any) -> tuple[dict, Any]:
     result: Any = {
         "command": shell_result("first line\nsecond line\nlast line"),
         "file": read_result(_SOURCE),
-        "diff": patch_result("js/demo.py", _BEFORE, _AFTER),
+        "diff": edit_result("js/demo.py", _BEFORE, _AFTER),
     }.get(shown.result, f"{tool.name} result, first line\nsecond line\nthird line")
     return args, result
 
@@ -400,7 +401,8 @@ def _states(stage: Stage, context: Any) -> None:
     _exchange(stage, context, "shell", command,
               shell_result("411 passed, 1 failed\nFAILED tests/test_demo.py::test_every_entry - KeyError: 'path'",
                            exit_code=1, seconds=9.8))
-    _exchange(stage, context, "read", {"file_path": "notes/missing.md"}, "ERROR: no such file: notes/missing.md")
+    _exchange(stage, context, "read", {"path": "notes/missing.md"},
+              "ERROR: ENOENT: no such file or directory, access '/work/notes/missing.md'")
     stage.item(msgs.DEMO_STATE_TRIES)
     from .tool_errors import ToolErrorTracker
 
@@ -425,8 +427,8 @@ def _states(stage: Stage, context: Any) -> None:
     except json.JSONDecodeError as exc:
         _exchange(stage, context, "shell", None, f"ERROR: invalid arguments for shell: {exc}", malformed=True)
     stage.item(msgs.DEMO_STATE_IMAGE)
-    _exchange(stage, context, "read", {"file_path": "docs/screenshot.png"},
-              ToolResult([{"type": "text", "text": "docs/screenshot.png: PNG image, 1280x800"},
+    _exchange(stage, context, "read", {"path": "docs/screenshot.png"},
+              ToolResult([{"type": "text", "text": "Read image file docs/screenshot.png [image/png]"},
                           {"type": "image", "mimeType": "image/png", "data": ""}]))
     _settle(stage)
     stage.item(msgs.DEMO_STATE_AGENT)
@@ -438,13 +440,13 @@ def _run(stage: Stage) -> None:
     """The row of a run of calls, which `js demo` too shows folded."""
     calls = []
     for name, args, result in (
-            *(("read", {"file_path": path}, read_result(_SOURCE[:2])) for path in ("js/display.py", "js/fset.py")),
+            *(("read", {"path": path}, read_result(_SOURCE[:2])) for path in ("js/display.py", "js/fset.py")),
             ("fs_search", {"pattern": "COLOR_OK", "path": "defaults"}, "defaults/etc/fset:20:fset ..."),
             ("shell", {"command": "rg -l COLOUR_ defaults"}, shell_result("", exit_code=1)),
-            ("patch", *samples()["patch"]),
+            ("edit", *samples()["edit"]),
             ("shell", {"command": "just lint"}, shell_result("All checks passed!")),
             ("shell", {"command": "just test"}, shell_result("FAILED tests/test_demo.py", exit_code=1)),
-            ("read", {"file_path": "js/missing.py"}, "ERROR: no such file: js/missing.py")):
+            ("read", {"path": "js/missing.py"}, "ERROR: ENOENT: no such file or directory, access '/work/js/missing.py'")):
         calls.append(tool_display.RunCall(name, args))
         calls[-1].finish(tool_output(name, result, args), None)
     stage.pane.exchange().update(tool_display.render_run(calls))
@@ -515,7 +517,7 @@ def draw_notices(stage: Stage) -> None:
         fields = {**fields, "handle": f"t4.{n}"}
         stage.emit("subagent_start", **fields)
         stage.emit("subagent_end", **fields, outcome=outcome, elapsed_s=74.0 * fields["index"],
-                   prompt_tokens=18234, output_tokens=2210, calls=calls)
+                   prompt_tokens=18234 * calls, output_tokens=2210 * calls)
     stage.section(msgs.DEMO_COMPACTION)
     stage.notice(msgs.AUTO_COMPACT_ARMED, fullness=0.72, start=0.8)
     stage.notice(msgs.AUTO_COMPACT_DUE, fullness=0.82)
@@ -546,9 +548,9 @@ def draw_notices(stage: Stage) -> None:
     stage.emit("first_byte_tick", waited=3.0)
     stage.emit("first_byte_done")
     _call_stats(stage, "")
-    stage.emit("retry_gave_up", n=5, error=_Overloaded(), label="")
-    stage.notice(msgs.RETRY_GAVE_UP, n=5, failure=msgs.NET_FAILURE.said(
+    refused = msgs.FAILURE_OF_MODEL.said(model="anthropic/claude-haiku-4-5", failure=msgs.NET_FAILURE.said(
         kind=msgs.NET_CONNECT_FAILED.said(), detail="api.anthropic.com [Errno 111] Connection refused"))
+    stage.notice(msgs.FAILED, error=msgs.FAILURE_ENDS.said(failure=refused, ends=msgs.FAILURE_RETRIED.said(n=5)))
     stage.section(msgs.DEMO_USAGE)
     _call_stats(stage, "")
     _call_stats(stage, "summary")
@@ -564,7 +566,7 @@ def draw_notices(stage: Stage) -> None:
     stage.section(msgs.DEMO_BACKGROUND)
     stage.emit("subagent_start", **_subagent(3, "background", None))
     stage.emit("subagent_end", **_subagent(3, "background", None), outcome="ok", elapsed_s=212.0,
-               prompt_tokens=40211, output_tokens=3022, calls=True)
+               prompt_tokens=40211, output_tokens=3022)
     for section, names in message_sections():
         stage.section(msgs.DEMO_ENTRIES, section=section)
         for name in names:
@@ -575,7 +577,7 @@ def draw_notices(stage: Stage) -> None:
 
 def _call_stats(stage: Stage, label: str) -> None:
     stage.emit("call_stats", label=label, elapsed_s=8.42, finish="tool_calls", tool_calls=3, tokens=1210,
-               first_token_s=0.81, generation_s=2.4, prompt_tokens=48213, cached_tokens=41002, debug=True, suppressed=False)
+               first_token_s=0.81, tok_per_s=504.0, prompt_tokens=48213, cached_tokens=41002, debug=True, suppressed=False)
 
 
 _SECTION = re.compile(r"^# --- (.+?) -+$")
@@ -733,11 +735,10 @@ def _split(stage: Stage) -> tuple[Any, list[dict]]:
             window.task = SimpleNamespace(done=lambda: False)
             window.started, window.task_text = now - 74, _LABELS[0]
             window.context = SimpleNamespace(turn_status=TurnStatus(tool="shell", tool_started=now - 14))
-            window.inbox.append("and the paper theme")
+            window.inbox.append(("and the paper theme",) * 2)
         elif state in ("finished", "failed"):
             # Ended as `finished` leaves it, without the closing WINDOW_CLOSE
             # would do off screen, so the list shows it.
-            window._resume = _resumed
             window.ended = now - 31
             window.started = window.ended - 60 - 40 * len(made)
             window.outcome = ERROR if state == "failed" else OK
@@ -766,7 +767,8 @@ def _agents() -> Any:
             worker.model, worker.fate = "claude-haiku-4-5", "running" if state in ("tool", "paused") else state
             worker.created = worker.started = now - 60 * index
             worker.session_file = Path(f"~/.js/var/sessions/js/me-01/{agent}-{index:02d}/session.jsonl")
-            worker.messages = [{"role": "assistant", "content": f"{prompt}: three of them so far."}]
+            worker.chat = SimpleNamespace(resting=False, messages=[
+                {"role": "assistant", "content": f"{prompt}: three of them so far."}])
             worker._usage_final = task_jobs.Usage(calls=3 * index, input_tokens=18234 * index,
                                                    output_tokens=2210 * index, cost=0.0123 * index)
             if state in ("done", "error"):
@@ -784,10 +786,6 @@ def _agents() -> Any:
     top.workers[0].children.append(job("t2", "do", [("Grep the themes", "tool"), ("Grep the fset", "queued")],
                                        parent=top.workers[0]))
     return agents_view.AgentsView(lambda: [top], defaults=lambda: "claude-haiku-4-5, effort low")
-
-
-async def _resumed(text: str) -> None:
-    """The turn a finished subagent's window would run: none, in the demo."""
 
 
 def _skills(columns: int) -> Any:
@@ -971,7 +969,7 @@ class DemoWindow:
     def cancel(self) -> bool:
         return False
 
-    def send(self, text: str) -> None:
+    def send(self, text: str, _sent: str) -> None:
         """A line typed in the window, on the loop: `q` closes it; group
         names show those groups, drawn off the loop."""
         words = text.split()

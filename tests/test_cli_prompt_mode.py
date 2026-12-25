@@ -108,7 +108,6 @@ def test_config_default_sessions_are_unique_and_latest_is_recorded(monkeypatch, 
         assert session_file.parent.parent == session_store.folder_for(Path.cwd())
         assert session_store.is_generated(session_file.parent.name)
         assert session_file.exists()
-    assert session_store.read_latest(tmp_path / ".js" / "var" / "cache" / "agents" / "defaultagent") == session_files[-1]
 
 
 def test_config_rejects_unsafe_agent_id_from_env(monkeypatch, tmp_path):
@@ -450,6 +449,32 @@ def test_js_prompt_mode_persists_turn_for_repl_continuity(monkeypatch, tmp_path,
     assert sys_msg.parts[0].text == "SYSTEM\n"
 
 
+def test_prompt_mode_sends_the_command_file_or_skill_a_prompt_names(monkeypatch, tmp_path, capsys):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "prompts").mkdir()
+    (tmp_path / "prompts" / "01-prompt.md").write_text("SYSTEM\n", encoding="utf-8")
+    for name, text in (("commands/look.md", "LOOK AT $1\n"),
+                       ("../lib/skills/haiku/SKILL.md", "---\nname: haiku\ndescription: Haiku.\n---\nTHREE LINES\n")):
+        file = tmp_path / ".js" / "etc" / name
+        file.parent.mkdir(parents=True)
+        file.write_text(text, encoding="utf-8")
+    cfg = _prompt_cfg(tmp_path, tmp_path / "prompts", "prompt")
+    sent: list[str] = []
+
+    def completion_stub(**kwargs):
+        sent.append(kwargs["messages"][-1].text)
+        return reply(text="ok")
+
+    monkeypatch.setattr(run_assembly, "from_env", lambda *_args, **_kwargs: cfg)
+    monkeypatch.setattr(runtime.model_client, "stream_model_async", completion_stub)
+
+    codes = [js(monkeypatch, "-p", prompt) for prompt in ("/look this", "/skill haiku", "/usr/bin/x fails", "/skill nosuch")]
+
+    assert codes == [0, 0, 0, 2]
+    assert sent[0].startswith("LOOK AT this") and "THREE LINES" in sent[1] and sent[2].startswith("/usr/bin/x fails")
+    assert len(sent) == 3
+
+
 def test_js_prompt_mode_reads_pipe_without_prompt_flag(monkeypatch):
     calls: list[dict] = []
 
@@ -597,7 +622,6 @@ def test_js_prompt_mode_generated_session_prints_usable_continue_hint(monkeypatc
         {"role": "user", "content": "Reply with GENERATED_OK"},
         {"role": "assistant", "content": "GENERATED_OK"},
     ]
-    assert session_store.read_latest(tmp_path / ".js" / "var" / "cache" / "agents" / "defaultagent") == session_file
 
 
 def test_the_continue_hint_goes_to_stderr_and_stdout_keeps_only_the_answer(monkeypatch, tmp_path, capsys):
@@ -643,7 +667,7 @@ def test_a_prompt_run_says_what_it_does_on_stderr_and_answers_on_stdout(monkeypa
         calls.append(1)
         text = "I will read them both." if len(calls) == 1 else "They say alpha."
         on_text(text)
-        reads = [(name, "read", json.dumps({"file_path": f"{name}.txt"})) for name in "ab"]
+        reads = [(name, "read", json.dumps({"path": f"{name}.txt"})) for name in "ab"]
         return reply(*reads, text=text) if len(calls) == 1 else reply(text=text)
 
     monkeypatch.setattr(runtime.model_client, "stream_model_async", respond)
@@ -672,7 +696,6 @@ def test_js_prompt_mode_no_save_writes_no_session_or_latest(monkeypatch, tmp_pat
     captured = capsys.readouterr()
     assert actual == 0
     assert captured.out == "NO_SAVE_OK\n"
-    assert not (tmp_path / ".js" / "state" / "defaultagent" / "latest.json").exists()
     assert not list((tmp_path / ".js" / "var" / "sessions").rglob("session.jsonl"))
 
 

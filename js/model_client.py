@@ -11,13 +11,15 @@ import asyncio
 import contextlib
 import contextvars
 import importlib
+import sys
 import time
 import uuid
 import weakref
-from collections.abc import AsyncIterator, Callable, Iterator, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Sequence
 from contextlib import AsyncExitStack, asynccontextmanager, contextmanager
 from dataclasses import dataclass, replace
 from functools import partial
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -32,8 +34,10 @@ from ai.providers.openai.provider import OpenAICompatibleProvider
 
 from . import (
     chat_completions,
+    context_budget,
     debug_trace,
     history_record,
+    model_roles,
     owning_loop,
     paranoid,
     provider_errors,
@@ -45,6 +49,7 @@ from . import (
     stream_protocols,
     stream_transport,
     tool_result_messages,
+    usage as usage_mod,
 )
 from .reasoning import is_narration, narrates
 from .sampling import Sampling
@@ -65,12 +70,12 @@ class ModelStreamResult:
     usage: ai.types.usage.Usage | None
     finish_reason: str  # "tool_calls" when tool_calls is non-empty, otherwise "stop"; incomplete streams use "incomplete:<reason>".
     assistant_message: ai.messages.Message
-    # Wall-clock measured around `ai.stream` itself (isolated from run_turn's
-    # bookkeeping). first_token_s is when the first token of any kind came,
-    # text, reasoning or a tool call, None when none did; elapsed_s is the
-    # full stream duration.
+    # From the request being sent: when the first token of any kind came,
+    # text, reasoning or a tool call (None when none did), and the end of the reply.
     first_token_s: float | None = None
     elapsed_s: float = 0.0
+    # `_Pieces.written`, which `stats.rate` makes tokens a second of.
+    written: tuple[float, float] | None = None
     provider_metadata: dict[str, Any] | None = None
     incomplete_reason: str | None = None
     # Claude's thinking blocks as CLIProxyAPI returns them on the OpenAI wire
@@ -219,7 +224,7 @@ def _shared_http_client(key: _HttpClientKey) -> Any:
     if client is None or client.is_closed:
         # The openai SDK's own client is this one: it is not imported for it.
         client = clients[key] = (chat_completions.new_http_client() if sdk == "openai"
-                                 else importlib.import_module(sdk).DefaultAsyncHttpxClient())
+                                 else importlib.import_module(sdk).DefaultAsyncHttpxClient(verify=chat_completions.TLS))
     return client
 
 
@@ -265,7 +270,8 @@ def _sdk_client(model: ai.Model) -> Any:
     """The OpenAI or Anthropic SDK client of ``model``'s provider, built on
     first use; None for any other provider. Building the first one in a
     process imports the provider SDK, about a second of blocking work."""
-    if isinstance(model.provider, (OpenAICompatibleProvider, AnthropicCompatibleProvider)):
+    if (not isinstance(model.provider, chat_completions.ChatProvider)  # the others import both SDK adapters
+            and isinstance(model.provider, (OpenAICompatibleProvider, AnthropicCompatibleProvider))):
         return model.provider.sdk_client
     return None
 
@@ -285,7 +291,7 @@ async def _open_stream(
     tools: Sequence[ai.types.tools.Tool] | None,
     params: ai_params.InferenceRequestParams | None = None,
     on_request: Callable[[], None] | None = None,
-    on_bytes: Callable[[], None] | None = None,
+    on_bytes: Callable[[float], None] | None = None,
     connect_timeout: float | None = None,
     call: stream_transport.NetCall | None = None,
 ) -> AsyncIterator[ai.models.Stream]:
@@ -307,7 +313,7 @@ async def _open_stream(
         sdk_client = _sdk_client(model)
         if sdk_client is not None:
             sdk_client.max_retries = 0
-        if isinstance(model.provider, (OpenAICompatibleProvider, AnthropicCompatibleProvider)) and model.provider.api_key == "":
+        if sdk_client is not None and model.provider.api_key == "":
             sdk = "openai" if isinstance(model.provider, OpenAICompatibleProvider) else "anthropic"
             params = params or ai_params.InferenceRequestParams()
             extra_headers = params.extra_headers or {}
@@ -326,12 +332,101 @@ async def _open_stream(
             ))
         if isinstance(model.provider, chat_completions.ChatProvider) and isinstance(messages, history_record.SentMessages):
             model.provider.sent = messages
-        async with ai.stream(model=model, messages=messages, tools=tools, params=params) as stream:
+        # `ai.stream` without its telemetry, which nobody listens to.
+        async with ai.models.Stream(model.provider.stream(model, list(messages), tools=tools, params=params)) as stream:
             yield stream
 
 
 # The response events that carry model output.
 _OUTPUT_EVENTS = (ai.events.TextDelta, ai.events.ReasoningDelta, ai.events.ToolDelta)
+# Fewer tokens, or a shorter time between the first and the last, say more about the network than the model.
+_WRITTEN_TOKENS_MIN, _WRITTEN_S_MIN = 10, 0.2
+
+
+class _Pieces:
+    """When the pieces of a reply came: the opening of each thought and tool
+    call, and each delta, at the time its bytes were read."""
+
+    def __init__(self) -> None:
+        self.start = self.read_at = time.perf_counter()
+        self.first: float | None = None
+        self.token: float | None = None
+        self._last = self._waited = self._waited_to_last = 0.0
+        self._chars = self._first_chars = 0
+        self._thought_at = 0.0
+        self._thought = self._answered = False
+        # The Anthropic SDK's stream, which keeps what the reply's start said.
+        self.reply: Any = None
+
+    def read(self, waited: float) -> None:
+        """Bytes came, for which js waited ``waited`` seconds."""
+        self.read_at = time.perf_counter()
+        self._waited += waited
+        self._answered = True
+
+    def came(self, event: Any) -> None:
+        output = isinstance(event, _OUTPUT_EVENTS)
+        if output or isinstance(event, ai.events.ToolStart):
+            if self.token is None:
+                self.token = self.read_at
+        elif isinstance(event, ai.events.ReasoningStart):
+            self._thought_at = self.read_at
+        else:
+            if isinstance(event, ai.events.ReasoningEnd) and self.read_at > self._thought_at:
+                self._thought = True
+            return
+        if self.first is None:
+            self.first, self._waited = self.read_at, 0.0
+        self._last, self._waited_to_last = self.read_at, self._waited
+        if output:
+            self._chars += len(event.chunk)
+            if self.read_at == self.first:
+                self._first_chars += len(event.chunk)
+
+    def written(self, usage: Any) -> tuple[float, float] | None:
+        """The output tokens that came after the first piece, and the seconds
+        they took; None when that is not the speed of the model. The first
+        piece was written before it came, and so was a thought no piece of
+        which was seen. A reply js hardly waited for had been held back."""
+        counted = context_budget.usage_from_provider(usage)
+        tokens = counted.output_tokens - (0 if self._thought else counted.reasoning_tokens)
+        seconds = self._last - (self.first or 0.0)
+        if (not self._chars or tokens < _WRITTEN_TOKENS_MIN or seconds < _WRITTEN_S_MIN
+                or self._waited_to_last < seconds / 2):
+            return None
+        return tokens * (self._chars - self._first_chars) / self._chars, seconds
+
+    def charged(self, error: BaseException | None) -> bool:
+        """Whether the provider charges the reply ``error`` ended: it had
+        begun, if only with a thought it shows nothing of, and what came was
+        no refusal."""
+        return self.first is not None or self._answered and (
+            not isinstance(error, Exception)
+            or isinstance(error, (ai.ProviderConnectionError, ai.ProviderIncompleteResponseError)))
+
+    def prompt(self) -> ai.types.usage.Usage | None:
+        """The prompt's tokens, which Anthropic says as the reply starts."""
+        try:
+            said = self.reply.current_message_snapshot.usage
+        except (AttributeError, AssertionError):  # it did not start, or is another provider's
+            return None
+        read = said.cache_read_input_tokens or 0
+        return ai.types.usage.Usage(input_tokens=said.input_tokens + read, cache_read_tokens=read,
+                                    cache_write_tokens=said.cache_creation_input_tokens,
+                                    raw=said.model_dump(exclude_none=True))
+
+
+def _keep_reply(messages: Any, pieces: _Pieces) -> None:
+    """Put the stream the Anthropic SDK's ``messages`` opens in ``pieces``: `ai`
+    passes on what its start said only at the reply's end."""
+    opened = messages.stream
+
+    @asynccontextmanager
+    async def stream(**request: Any) -> AsyncIterator[Any]:
+        async with opened(**request) as pieces.reply:
+            yield pieces.reply
+
+    messages.stream = stream
 
 
 async def _stream_async(
@@ -339,13 +434,12 @@ async def _stream_async(
     messages: list[ai.messages.Message],
     tools: list[ai.types.tools.Tool] | None,
     params: ai_params.InferenceRequestParams | None,
-    on_text: Callable[[str], None],
+    on_text: Callable[[str], Awaitable[None] | None],
     on_reasoning: Callable[[str], None] | None,
     limits: retry.StreamLimits,
     call: stream_transport.NetCall | None,
+    pieces: _Pieces,
 ) -> ModelStreamResult:
-    start = time.perf_counter()
-    first_token_s: float | None = None
     stream_provider_metadata: dict[str, Any] | None = None
     finish_reason: str | None = None
     provider = getattr(model.provider, "name", None)
@@ -366,24 +460,39 @@ async def _stream_async(
     # first shows as it comes, a later one once it is whole. Over chat
     # completions that is when the reply is (`stream_model_async`).
     thoughts: dict[str, list[str]] = {}
-    claude = isinstance(model.provider, AnthropicCompatibleProvider)
+    claude = _sdk_client(model) is not None and isinstance(model.provider, AnthropicCompatibleProvider)
     collected = chat_completions.reasoning_blocks_sink.get()
+    if claude:
+        _keep_reply(model.provider.sdk_client.messages, pieces)
 
     def sent() -> None:
         if first_byte:
             return
+        pieces.start = time.perf_counter()
         if limits.first_byte is not None and not deadline.expired():
             deadline.reschedule(loop.time() + limits.first_byte)
         waiting.start()
 
-    def alive() -> None:
+    def alive(waited: float) -> None:
         nonlocal first_byte
+        pieces.read(waited)
         if not first_byte:
             first_byte = True
             waiting.end()
-        if deadline.expired():
-            return
-        deadline.reschedule(None if limits.idle is None else loop.time() + limits.idle)
+        idle_from_now()
+
+    def idle_from_now() -> None:
+        if not deadline.expired():
+            deadline.reschedule(None if limits.idle is None else loop.time() + limits.idle)
+
+    async def tell(text: str) -> None:
+        # The caller may have to wait with it, and that is not the provider's time.
+        waits = on_text(text)
+        if waits is not None:
+            if not deadline.expired():
+                deadline.reschedule(None)
+            await waits
+            idle_from_now()
 
     try:
         async with deadline:
@@ -397,9 +506,8 @@ async def _stream_async(
                     # before the first (a stream start on the headers) is not one.
                     output_event = isinstance(event, _OUTPUT_EVENTS)
                     if not sees_request or (output_event and not first_byte):
-                        alive()
-                    if output_event and first_token_s is None:
-                        first_token_s = time.perf_counter() - start
+                        alive(time.perf_counter() - pieces.read_at)
+                    pieces.came(event)
                     if output_event and call is not None:
                         # For a transport that cannot report its handshake.
                         call.connected()
@@ -407,7 +515,7 @@ async def _stream_async(
                     if isinstance(event_metadata, dict):
                         stream_provider_metadata = event_metadata
                     if isinstance(event, ai.events.TextDelta):
-                        on_text(event.chunk)
+                        await tell(event.chunk)
                     elif isinstance(event, ai.events.ReasoningDelta):
                         thoughts.setdefault(event.block_id, []).append(event.chunk)
                         if on_reasoning is not None and not (len(thoughts) > 1 if claude else collected and collected.later):
@@ -415,7 +523,7 @@ async def _stream_async(
                     elif isinstance(event, ai.events.ReasoningEnd) and event.block_id in thoughts:
                         whole = "".join(thoughts[event.block_id])
                         if narrates(event.provider_metadata):
-                            on_text(whole)
+                            await tell(whole)
                         elif on_reasoning is not None and len(thoughts) > 1 and claude:
                             on_reasoning(whole)
                     elif isinstance(event, ai.events.StreamEnd):
@@ -433,7 +541,7 @@ async def _stream_async(
         raise failure from exc
     finally:
         waiting.end()
-    elapsed_s = time.perf_counter() - start
+    elapsed_s = time.perf_counter() - pieces.start
 
     text = reasoning = ""
     for part in stream.message.parts:
@@ -464,8 +572,9 @@ async def _stream_async(
         usage=stream.usage,
         finish_reason=finish,
         assistant_message=stream.message,
-        first_token_s=first_token_s,
+        first_token_s=None if pieces.token is None else pieces.token - pieces.start,
         elapsed_s=elapsed_s,
+        written=pieces.written(stream.usage),
         provider_metadata=provider_metadata if isinstance(provider_metadata, dict) else None,
         incomplete_reason=incomplete_reason,
     )
@@ -535,6 +644,7 @@ async def stream_model_async(
     cache_key: str | None = None,
     stream_limits: retry.StreamLimits | None = None,
     settings: dict | None = None,
+    session_file: Path | None = None,
 ) -> ModelStreamResult:
     """Async entry point: stream one model turn on the CALLER'S event loop.
 
@@ -545,7 +655,11 @@ async def stream_model_async(
 
     ``stream_limits`` are the request's clocks (`retry.StreamLimits`; None:
     none): CONNECT_TIMEOUT, FIRST_BYTE_TIMEOUT and STREAM_IDLE_TIMEOUT.
+    ``session_file`` is charged a reply that broke off, when no meter runs
+    (`usage.record`); a whole one is the caller's to record.
     """
+    if model_roles.limited:
+        provider_errors.refuse_limited(provider_id, provider_base_url, model_id)
     async with _opened_model(model_id, provider_id=provider_id, provider_base_url=provider_base_url,
                              provider_api_key=provider_api_key, provider_headers=provider_headers,
                              cache_key=cache_key) as model:
@@ -602,6 +716,7 @@ async def stream_model_async(
         )
         collected = chat_completions.ReasoningBlocks()
         blocks_token = chat_completions.reasoning_blocks_sink.set(collected)
+        pieces, result = _Pieces(), None
         try:
             result = await _stream_async(
                 model=model,
@@ -612,6 +727,7 @@ async def stream_model_async(
                 on_reasoning=on_reasoning,
                 limits=stream_limits or retry.StreamLimits(),
                 call=net_call,
+                pieces=pieces,
             )
             blocks = collected.blocks()
             if blocks is None:
@@ -621,7 +737,8 @@ async def stream_model_async(
                 text, spoken = block.get("thinking") or "", is_narration(block.get("signature"))
                 words[spoken] += text
                 if spoken:
-                    on_text(text)
+                    if (waits := on_text(text)) is not None:
+                        await waits
                 elif n and text and collected.later and on_reasoning is not None:
                     on_reasoning(text)
             if words[True]:
@@ -630,14 +747,16 @@ async def stream_model_async(
         except routing.ProviderNotLoggedInError:
             raise
         except Exception as exc:
-            if net_call is not None:
-                net_call.failed(exc)
+            provider_errors.judge(exc, provider_id=provider_id, base_url=provider_base_url, model_id=model_id)
             friendly = provider_errors.friendly_provider_error(exc, provider_id=provider_id)
             if friendly is not None:
                 raise friendly from exc
             raise
         finally:
             chat_completions.reasoning_blocks_sink.reset(blocks_token)
+            if result is None and pieces.charged(sys.exception()):
+                usage_mod.record(pieces.prompt(), model=model_id, provider_id=provider_id, cut=True,
+                                 session_file=session_file, seconds=time.perf_counter() - pieces.start)
 
 
 def stream_model(*, retry_budget: retry.Budget | None = None, **kwargs: Any) -> ModelStreamResult:
@@ -646,7 +765,8 @@ def stream_model(*, retry_budget: retry.Budget | None = None, **kwargs: Any) -> 
     ``stream_model_async`` directly on its shared loop. Kept for callers
     off the loop.
 
-    With ``retry_budget`` a provider_errors.retryable failure sends the request again under it;
+    With ``retry_budget`` a failure that `provider_errors.judge` calls
+    retryable sends the request again under it;
     without one the first failure raises.
     """
     if retry_budget is None:

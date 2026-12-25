@@ -189,6 +189,16 @@ def test_responses_failure_retains_the_provider_error(monkeypatch):
     assert not caught.value.is_retryable          # server_error stands for a 500
 
 
+@pytest.mark.parametrize("fields", [{}, {"response": None}, {"response": {"error": "overloaded"}}])
+def test_a_responses_failure_without_details_is_still_the_providers(monkeypatch, fields):
+    def respond(request):
+        return httpx2.Response(200, headers={"content-type": "text/event-stream"},
+                               content=f"data: null\n\ndata: {json.dumps({'type': 'response.failed', **fields})}\n\n")
+
+    with pytest.raises(ai.ProviderAPIError):
+        _stream(monkeypatch, "openai-responses", respond, [ai.user_message("ping")])
+
+
 @pytest.mark.parametrize("saved_key", [None, "proxy-only-key"])
 def test_saved_proxy_auth_is_scoped_to_its_login(monkeypatch, saved_key):
     from js import logins, routing

@@ -20,9 +20,8 @@ exported as `JS_HOME`). Every file name below is a constant in `js/paths.py`.
   var/cache/
     images/<sha256>                   one copy of every image any chat sent
     sessions.sqlite                   picker catalog + FTS5 search index (derived, rebuildable)
-    agents/<agent>/latest.json        what --last resumes
     agents/<agent>/run.lock           --lock
-    jail/<pid>-XXXX/                  a -C jail's private /tmp and ~/.js/tmp, held writes, a chatless run's tool-results
+    jail/<pid>-XXXX/                  a -C jail's private /tmp and ~/.js/tmp, a chatless run's tool-results
   var/lib/                            state that belongs to no chat (plans, probes, notes)
   var/archive/                        `js rotate` output, mirroring var/ (made on first rotation)
   tmp/                                scratch, swept at start (entries older than TMP_AGE_MAX, 86400 s)
@@ -59,12 +58,12 @@ and makes a fresh one (`-a` also tars it).
 | entry | what it holds | written by |
 |---|---|---|
 | `session.jsonl` | the record: append-only JSONL, never rewritten. See `record-format.md` | `session_store.append` (exclusive flock, fsync on a thread of its own); start records from `session_catalog`, messages and marks from `memory`, usage from `usage.charge` |
-| `session.txt` | readable transcript: 4 header lines, a blank, then one `#NNNN HH:MM speaker text` row per message. Derived; never holds tool output | `session_text.refresh` after each write (while `SESSION_TEXT_AUTO_REFRESH` is on), atomic temp + `os.replace` |
-| `reads.json` | the read ledger behind read-before-write; also what compaction re-attaches | `toolkit/reads` |
+| `session.txt` | readable transcript: 4 header lines, a blank, then one `#NNNN HH:MM speaker text` row per message. Derived; never holds tool output | `session_text.refresh` after each write (while `SESSION_TEXT_AUTO_REFRESH` is on): new rows go to its end; whole, by temp + `os.replace`, when an earlier row changed or the file is not as js left it |
+| `reads.json` | what each file held when the model last read or wrote it, so a changed one is not overwritten unseen; also what compaction re-attaches | `toolkit/reads` |
 | `images/<sha256>` | hard links of `var/cache/images/<sha256>` (a copy across filesystems). Linked **before** the record naming it is appended | `media.link_into` |
 | `tool-results/` | spilled tool results (below) | `toolkit/results`, shell, task jobs |
 | `workspace` | one line: the workspace path relative to the home, e.g. `home/defaultagent/repl-…` | `session_store.work_dir` |
-| `kernel/`, `probes/` | python kernel output and `kernel.log`; browser/terminal captures | the respective tools |
+| `probes/` | browser/terminal captures | the respective tools |
 | `agents/<name>-NN/` | each subagent run, the same shape | `session_store.claim_subagent` |
 
 `$JS_CHAT`: inside tool messages, an absolute path under the chat directory is
@@ -136,7 +135,7 @@ has no lock files. Holding is per open file description.
 
 | lock | target | mode | when busy |
 |---|---|---|---|
-| chat hold | the chat **directory** | shared, for the run | an exclusive holder is waited for: `Waiting for {chat}: another process holds it alone.`; a chat another js is in opens read-only (below) |
+| chat hold | the chat **directory** | shared, for the run | an exclusive holder is waited for: `Waiting for {chat}: another process holds it alone.`; for a chat another js is in, see below |
 | worker hold | a subagent run / swarm member directory | exclusive, non-blocking | `ValueError("worker session is already running: …")` |
 | journal | `session.jsonl` | exclusive per append (readers shared) | blocks; reopens up to 3× if a rotation swapped the inode |
 | index rebuild | `var/cache/` directory | exclusive | blocks |
@@ -146,10 +145,12 @@ Lock *files* js does keep, outside chats: `var/cache/agents/<agent>/run.lock`
 (`--lock`; a second `--lock` run of the same agent exits 2), a swarm bus's
 `.recruit.lock` and `.lock`, and an ACP chat's `model` file.
 
-**Two js processes on one chat**: the second works on a copy under
-`<home>/tmp/read-only-*/` (`session_catalog.open_read_only`), says which pid
-holds the chat, and saves nothing to it; when the chat was taken after it
-started, it exits 2 instead. A writer whose snapshot went stale gets
+**Two js processes on one chat**: a REPL, and a `-p` run or an ACP
+prompt on a chat a REPL has open, work on a copy under `<home>/tmp/read-only-*/`
+(`session_catalog.open_read_only`), say which pid holds the chat, and save
+nothing to it. A `-p` run or an ACP prompt on a chat another run holds, and
+`--compact`, say which pid holds it and exit 2 before they call a model; of
+several that start at once one gets the chat (`oslock.ChatHold.alone`). A writer whose snapshot went stale gets
 `[Errno 116] session changed; reload before saving` (the REPL then reloads the
 history from disk and drops its in-memory turn).
 
@@ -178,7 +179,7 @@ none.
 - `TOOL_RESULT_INLINE_MAX` (51200 bytes; 0 = never spill): a result over it is
   written whole to the chat's `tool-results/` and the model gets a head of at
   most half the cap plus a notice:
-  `[result was N bytes, over TOOL_RESULT_INLINE_MAX (51200); the full text is at <path> — read it on with range {"start_byte": …}, or by line with range {"start_line": …}]`.
+  `[result was N bytes, over TOOL_RESULT_INLINE_MAX (51200); the full text is at <path> — read it on with offset=…]`.
 - Then `TOOL_RESULT_MAX` (262144) cuts what is left:
   `[truncated: TOOL_RESULT_MAX (N) reached]`. `SHELL_OUTPUT_MAX` (262144) is the
   shell's own head+tail cap.

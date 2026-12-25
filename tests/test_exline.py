@@ -84,11 +84,13 @@ def test_ex_file_operations_include_collapsed_paste_content(tmp_path, monkeypatc
     assert content.removesuffix("\n") == f"review {pasted}"
 
 
-def test_an_external_edit_leaves_labels_a_paste_quotes_as_text(monkeypatch):
+def test_an_external_edit_leaves_labels_that_are_typed_or_quoted_as_text(monkeypatch):
     monkeypatch.setattr(pastes, "_kept", [])
+    image = pastes.keep_image(b"png")
+    typed = f"the typed {pastes.shown(image)} is not {image}, nor is {pastes.shown(image)}\n"
     other = pastes.shown(pastes.keep("other pasted content", 10))
     pasted = f"quoted label: {other}\n" + "row\n" * 12 + "last row"
-    editor = FakeEditor(pastes.keep(pasted, 10))
+    editor = FakeEditor(typed + pastes.keep(pasted, 10))
 
     async def unchanged(argv):
         return 0
@@ -96,7 +98,7 @@ def test_an_external_edit_leaves_labels_a_paste_quotes_as_text(monkeypatch):
     monkeypatch.setattr(editor, "run", unchanged)
     asyncio.run(exline.edit_buffer(editor, ["unused"]))
 
-    assert pastes.expand(editor.text) == pasted
+    assert pastes.expand(editor.text) == typed + pasted
 
 
 def test_x_sends_the_buffer():
@@ -160,22 +162,22 @@ def test_program_name_edits_the_buffer_and_returns_it_unsent(tmp_path, monkeypat
 def test_editor_argv_prefers_setting_then_visual_then_editor(monkeypatch):
     monkeypatch.setenv("VISUAL", "visual -f")
     monkeypatch.setenv("EDITOR", "editor")
-    monkeypatch.setattr(exline.shutil, "which", lambda name: f"/bin/{name}")
+    monkeypatch.setattr(exline.shutil, "which", lambda name, path=None: f"/bin/{name}")
     live = {"EDITOR_PROGRAM": 'configured "two words"'}
     settings.bind_live_settings(live)
-    assert exline.editor_argv() == ["configured", "two words"]
+    assert exline.editor_argv() == ["/bin/configured", "two words"]
     live["EDITOR_PROGRAM"] = ""
-    assert exline.editor_argv() == ["visual", "-f"]
+    assert exline.editor_argv() == ["/bin/visual", "-f"]
     monkeypatch.delenv("VISUAL")
-    assert exline.editor_argv() == ["editor"]
+    assert exline.editor_argv() == ["/bin/editor"]
 
 
 def test_editor_argv_passes_over_a_blank_variable(monkeypatch):
-    monkeypatch.setattr(exline.shutil, "which", lambda name: f"/bin/{name}")
+    monkeypatch.setattr(exline.shutil, "which", lambda name, path=None: f"/bin/{name}")
     settings.bind_live_settings({})
     monkeypatch.setenv("VISUAL", "   ")
     monkeypatch.setenv("EDITOR", "editor -w")
-    assert exline.editor_argv() == ["editor", "-w"]
+    assert exline.editor_argv() == ["/bin/editor", "-w"]
     monkeypatch.setenv("EDITOR", " ")
     [program] = exline.editor_argv()
     assert program.startswith("/bin/")
@@ -207,7 +209,7 @@ def test_editor_program_setting_refuses_unsplittable_or_empty(program):
 
 def test_invalid_explicit_editor_is_reported_before_launch(monkeypatch):
     settings.bind_live_settings({"EDITOR_PROGRAM": "missing-editor"})
-    monkeypatch.setattr(exline.shutil, "which", lambda name: None)
+    monkeypatch.setattr(exline.shutil, "which", lambda name, path=None: None)
     with pytest.raises(ValueError) as error:
         exline.editor_argv()
     assert error.value.args[0].message is exline.msgs.EDITOR_NOT_FOUND
@@ -266,9 +268,9 @@ def test_bare_n_opens_the_notes_file_in_the_editor(tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", os.environ["PATH"])
     _program(tmp_path, "fakeed", "p.write_text(p.read_text() + 'typed in the notes buffer\\n')")
     monkeypatch.setenv("VISUAL", "fakeed")
-    exline.append_note("first")
     editor = FakeEditor("the message")
 
+    _run("n first", editor)
     _run("n", editor)
 
     notes = (paths.notes_dir() / exline.NOTES_FILE).read_text(encoding="utf-8")

@@ -280,6 +280,11 @@ def test_resume_keeps_seeded_history_without_duplicating_it(tmp_path, monkeypatc
     assert [message["content"] for message in saved].count("example") == 1
     assert ("user", "example") in requests[1]
     assert ("assistant", "example reply") in requests[1]
+    # /rewind goes back over what was typed, not over the agent's own setup.
+    memory.rewind(_saved(tmp_path), saved, 2)
+    with pytest.raises(ValueError):
+        memory.rewind(_saved(tmp_path), saved, 1)
+    assert [message["content"] for message in saved] == ["example", "example reply"]
 
 
 def test_headless_resume_keeps_the_original_expanded_system_prompt(tmp_path, monkeypatch):
@@ -800,27 +805,6 @@ def test_counted_control_loop_repeats_saved_startup_in_a_fresh_session(tmp_path,
         assert [record["id"] for record in records if record["type"] == "start"] == [
             first.parent.name, second.parent.name,
         ]
-
-
-@pytest.mark.parametrize("selector", [("--last", "-p", "-"), ("-lp",), ("-lp=literal prompt",)])
-def test_control_loop_leaves_the_last_session_and_replays_the_prompt(tmp_path, monkeypatch, selector):
-    sessions = tmp_path / "sessions"
-    agent = _agent(tmp_path, monkeypatch, {"1-user.md": "%%HALT%%"})
-    _repeat_cli("--session", "previous")
-    (agent / "1-user.md").write_text("setup %%PROMPT%%")
-    (agent / "1-agent.md").write_text("seeded answer")
-    (agent / "2-user.md").write_text(
-        f"!{{sh echo '%%CURRENT_SESSION_FULLPATH%%' >> '{sessions}'; "
-        "[ '%%CURRENT_SESSION%%' = previous ] && echo '%%LOOP%%' || echo '%%HALT%%'}"
-    )
-    monkeypatch.setenv("PYTHONIOENCODING", "latin-1")
-    _repeat_cli(*selector, stdin=b"caf\xe9")
-    first, second = map(Path, sessions.read_text().splitlines())
-    assert first.parent.name == "previous"
-    assert second != first
-    prompt = ["literal", "prompt", "café"] if selector[0].startswith("-lp=") else ["café"]
-    for journal in (first, second):
-        assert memory.load_replay_messages(journal)[0]["content"].split() == ["setup", *prompt]
 
 
 def test_control_loop_keeps_the_agent_lock_through_its_repeat(tmp_path, monkeypatch):

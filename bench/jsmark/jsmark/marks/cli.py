@@ -239,7 +239,7 @@ def print_cases(setup_values: dict) -> list[CliCase]:
         CliCase(T, "loop", run_prompt("--loop", "2"), contains="jsmark-answer"),
         CliCase(T, "lock", run_prompt("--lock"), contains="jsmark-answer"),
         CliCase(T, "tool-rounds", lambda s, slot, home: ["-p", "jsmark:calls rounds=5 b64=" + model_mod.encode(
-            {"name": "read", "arguments": {"file_path": str(s.files / "text-1k.txt")}})], contains="jsmark-done"),
+            {"name": "read", "arguments": {"path": str(s.files / "text-1k.txt")}})], contains="jsmark-done"),
         CliCase(T, "long-answer", P("-p", "jsmark:answer n=2000 kind=plain"),
                 contains="jsmark-end"),
     ]
@@ -347,6 +347,8 @@ def command_cases() -> list[CliCase]:
         CliCase(T, "compact", P("--compact", "jsmark-standard"), copy_home=True, exits=(0,)),
         CliCase(T, "acp", P("--acp"), stdin=json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize",
                                                          "params": {"protocolVersion": 1}}) + "\n", exits=(0, 1)),
+        # up to the port: a server that has one runs until it is stopped
+        CliCase(T, "web", P("web", "--lan"), exits=(1, 2), env={"JS_WEB_PORT": "99999"}),
         CliCase(T, "commit", P("--commit"), cwd="repo", exits=(0, 1, 2),
                 prepare=lambda s, slot, home, cwd: _dirty_repo(cwd)),
         CliCase(T, "commit-target", lambda s, slot, home: ["--commit", str(slot.fresh("commit-target"))], exits=(0, 1, 2)),
@@ -388,6 +390,8 @@ def command_cases() -> list[CliCase]:
             *(CliCase(T, f"commit-context{name}", P("--commit", prompt, "docs", session, "jsmark-commit"), cwd="repo",
                       exits=(0, 1, 2), prepare=lambda s, slot, home, cwd: _dirty_repo(cwd))
               for name, prompt, session in (("", "-p", "-s"), ("-long", "--prompt", "--session"))),
+            CliCase(T, "web-help", P("web", "--help")),
+            CliCase(T, "web-help-short", P("web", "-h")),
         ]
     out += new_agent_cases()
     out += demo_cases()
@@ -615,10 +619,14 @@ def resume_cases() -> list[CliCase]:
 
     def latest(which: str):
         def prepare(s, slot, home, cwd):
-            # the chat becomes the default agent's most recent one, as js records it
-            script = ("import sys\nfrom pathlib import Path\nfrom js import paths, session_store\n"
-                      "paths.configure_home(sys.argv[1])\n"
-                      "session_store.write_latest(paths.agent_cache_dir('defaultagent'), Path(sys.argv[2]))\n")
+            # The chat becomes the one --last opens. Up to 32d4e45a js kept its path in a file.
+            script = ("import sys\nfrom pathlib import Path\nfrom js import memory, paths, session_catalog, session_store\n"
+                      "paths.configure_home(sys.argv[1])\nchat = Path(sys.argv[2])\n"
+                      "if hasattr(session_store, 'write_latest'):\n"
+                      "    session_store.write_latest(paths.agent_cache_dir('defaultagent'), chat)\n"
+                      "else:\n"
+                      "    session_catalog.record_session_start(chat, cwd=Path.cwd(), agent='defaultagent', mode='repl', by_hand=True)\n"
+                      "    memory.append_message(chat, {'role': 'user', 'content': 'jsmark typed'})\n")
             subprocess.run([s.bench.python, "-c", script, str(home), str(_chat_path(s, home, f"jsmark-{which}"))],
                            env=_env(s, slot, home), check=True, capture_output=True)
         return prepare

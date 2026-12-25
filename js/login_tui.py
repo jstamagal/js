@@ -56,6 +56,7 @@ from . import (
     paths,
     providers,
     routing,
+    second_press,
     settings_file,
 )
 from .login_tui_kit import (
@@ -653,6 +654,7 @@ class LoginScreen:
         self.status: tuple[str, str] | None = None
         self.question: tuple[str, Callable[[], None]] | None = None
         self.done = False
+        self.closing = second_press.SecondPress(self.invalidate)
         self.jobs = 0
         self.app: Application[None] | None = None
         self.loop: asyncio.AbstractEventLoop | None = None
@@ -811,7 +813,10 @@ class LoginScreen:
 
     def key(self, key: str, data: str = "") -> None:
         if key == "c-c":
-            self.done = True
+            if self.closing.due("close"):
+                self.done = True
+            else:
+                self.closing.say(msgs.CLOSE_ARMED.words(key=msgs.describe_keys((key,))))
             return
         if self.question is not None:
             question, on_yes = self.question
@@ -891,6 +896,8 @@ class LoginScreen:
         return fit(keys_hint(text, width), width)
 
     def bottom_line(self, width: int) -> Line:
+        if self.closing.text:
+            return frame_line(BOTTOM, [("label", self.closing.text)], width)
         if self.question is not None:
             return frame_line(BOTTOM, [("money", "? " + self.question[0])], width)
         if self.status is not None:
@@ -1031,8 +1038,6 @@ def run(*, tab: str = "providers", provider: str | None = None, models: bool = F
     login's details, or the form that adds it when it is not saved;
     ``models`` opens its model list."""
     screen = LoginScreen(tab)
-    if provider:
-        screen.open_provider(provider, models)
     terminal_input, terminal_output = _terminal()
     # The screen owns the terminal: what anything else prints while it runs
     # (a library's warning, a request's notice) would tear it, so it goes
@@ -1041,6 +1046,9 @@ def run(*, tab: str = "providers", provider: str | None = None, models: bool = F
 
     async def main() -> None:
         screen.loop = asyncio.get_running_loop()
+        # Not before: a fetch it starts redraws the screen through the app and the loop.
+        if provider:
+            screen.open_provider(provider, models)
         await app.run_async()
 
     sink = io.StringIO()

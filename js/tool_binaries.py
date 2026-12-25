@@ -9,6 +9,8 @@ allows it, so an installed tool is never resolved through PATH.
 
 ``download_with_aria2`` is the transfer fetch uses to download files for the
 model: a resumable hidden partial, published atomically on success.
+
+``built`` finds what `just rust-build` made of js's own ``rust/`` there.
 """
 
 from __future__ import annotations
@@ -33,6 +35,8 @@ from . import atomic, messages as msgs, oslock, output, settings as _settings
 
 TOOLS_DIR = Path(__file__).resolve().parent.parent / "tools" / "bin"
 ARIA2_EXECUTABLE = "aria2c"
+# Holds the hash of the rust/ sources this js goes by (scripts/rust-build.sh).
+RUST_BUILD = Path(__file__).with_name("rust-build")
 
 
 class DownloadError(RuntimeError):
@@ -46,6 +50,28 @@ class DownloadError(RuntimeError):
 
 class DownloadTimeout(DownloadError):
     """The transfer ran out of time; what it has is kept to go on from."""
+
+
+class NotBuilt(RuntimeError):
+    """A part of js that `just rust-build` makes is not there; the message
+    says what to run."""
+
+
+def not_built(name: str) -> NotBuilt:
+    return NotBuilt(msgs.PART_NOT_BUILT.said(name=name, repo=TOOLS_DIR.parent.parent).words())
+
+
+def built(name: str) -> str:
+    """The path of ``name``, built from this js's ``rust/``. Its file name
+    ends in the hash of those sources: every release and worktree on a machine
+    shares one tools folder, and each runs its own. Raises NotBuilt."""
+    try:
+        found = resolve_binary(f"{name}-{RUST_BUILD.read_text(encoding='ascii').strip()}")
+    except OSError:
+        found = None
+    if found is None:
+        raise not_built(name)
+    return found
 
 
 def resolve_binary(executable: str) -> str | None:

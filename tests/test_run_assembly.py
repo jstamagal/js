@@ -142,7 +142,7 @@ def test_a_resumed_session_comes_back_on_its_stamp_not_agent_yaml(tmp_path, conf
 
 
 @pytest.mark.parametrize(("options", "eager", "lazy"), [
-    (RunOptions(), {"read", "shell", "write", "patch", "fs_search"}, {"jev"}),
+    (RunOptions(), {"read", "shell", "write", "edit", "fs_search"}, {"jev"}),
     (RunOptions(pi=True), {"read", "bash", "write", "edit", "fs_search"}, {"jev"}),
     (RunOptions(pi=True, tools="fs_search"), {"read", "bash", "write", "edit", "fs_search"}, set()),
     (RunOptions(pi_strict=True), {"read", "bash", "write", "edit"}, set()),
@@ -150,7 +150,7 @@ def test_a_resumed_session_comes_back_on_its_stamp_not_agent_yaml(tmp_path, conf
     (RunOptions(pi_strict=True, chat=True), set(), set()),
 ])
 def test_pi_tool_modes_select_the_model_surface(tmp_path, options, eager, lazy):
-    _agent(tmp_path, "seat", 'tools: [read:eager, shell:eager, write:eager, patch:eager, '
+    _agent(tmp_path, "seat", 'tools: [read:eager, shell:eager, write:eager, edit:eager, '
                            'fs_search:eager, jev:lazy]\n')
     with invocation(options):
         settled = run_assembly.settle(_cfg(tmp_path, save_session=False))
@@ -165,27 +165,26 @@ def test_pi_tool_modes_select_the_model_surface(tmp_path, options, eager, lazy):
 
 
 def test_stock_surface_keeps_native_tools_and_wildcard_selects_pi(tmp_path):
-    pi_names = {"pi_read", "pi_bash", "pi_edit", "pi_write"}
-    assert pi_names.isdisjoint(stock_registry().by_name)
+    assert "pi_bash" not in stock_registry().by_name
 
     _agent(tmp_path, "seat", 'tools: ["*:eager"]\n')
     settled = run_assembly.settle(_cfg(tmp_path, save_session=False))
-    assert pi_names <= settled.registry.by_name.keys()
+    assert "pi_bash" in settled.registry.by_name
 
 
 def test_mixed_pi_keeps_aliases_for_unreplaced_tools(tmp_path):
-    _agent(tmp_path, "seat", "tools: [fs_search:eager, read:eager]\n"
-                           "aliases: {fs_search: locate, read: old_read}\n")
+    _agent(tmp_path, "seat", "tools: [fs_search:eager, shell:eager]\n"
+                           "aliases: {fs_search: locate, shell: run}\n")
     with invocation(RunOptions(pi=True)):
         registry = run_assembly.settle(_cfg(tmp_path, save_session=False)).registry
         assert registry.resolve("locate").name == "fs_search"
-        assert registry.resolve("read").name == "pi_read"
-        assert registry.resolve("old_read") is None
+        assert registry.resolve("bash").name == "pi_bash"
+        assert registry.resolve("run") is None
 
 
 @pytest.mark.parametrize(("tools", "seen"), [
-    ("[pi_bash:eager, pi_edit:eager, fs_search:eager]", {"bash", "edit", "fs_search"}),
-    ("[pi_read:eager, pi_bash:eager, read:eager]", {"pi_read", "bash", "read"}),
+    ("[pi_bash:eager, edit:eager, fs_search:eager]", {"bash", "edit", "fs_search"}),
+    ("[pi_bash:eager, shell:eager]", {"pi_bash", "shell"}),
 ])
 def test_selected_pi_tools_take_pi_names_unless_taken(tmp_path, tools, seen):
     _agent(tmp_path, "seat", f"tools: {tools}\n")
@@ -203,17 +202,17 @@ def test_pi_bash_inherits_native_shell_argument_bans():
 
 
 def test_manifest_aliases_follow_lazy_tools_into_dispatch(tmp_path):
-    _agent(tmp_path, "seat", "tools: [pi_edit:lazy]\n"
-                            "aliases: {pi_edit: edit, tool_discovery: find_tool}\n")
+    _agent(tmp_path, "seat", "tools: [edit:lazy]\n"
+                            "aliases: {edit: change, tool_discovery: find_tool}\n")
     registry = run_assembly.settle(_cfg(tmp_path, save_session=False)).registry
     surface = registry.lazy_surface(tmp_path)
     assert surface.dispatch_registry().resolve("find_tool").name == "tool_discovery"
     entry, = surface.catalog()
-    assert entry.name == "edit"
+    assert entry.name == "change"
     surface.discover(load=entry.id)
-    assert surface.dispatch_registry().resolve("edit").name == "pi_edit"
+    assert surface.dispatch_registry().resolve("change").name == "edit"
     specs = tool_calls.aliased_tool_specs(surface.openai_specs(), registry.public_aliases)
-    assert {spec["function"]["name"] for spec in specs} == {"edit", "find_tool"}
+    assert {spec["function"]["name"] for spec in specs} == {"change", "find_tool"}
 
 
 def test_manifest_aliases_reject_duplicate_public_names(tmp_path):

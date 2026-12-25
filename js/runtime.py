@@ -27,14 +27,15 @@ from . import (
     context_window,
     display,
     events as event_mod,
-    held,
     history_record,
     login_defaults,
     memory,
     message_times,
     messages as msgs,
     model_client,
+    model_roles,
     output,
+    provider_errors,
     providers,
     request_params,
     result_caps,
@@ -111,6 +112,11 @@ class Telemetry:
     # shares the terminal's (`output.lock_of`).
     lock: Any = field(default=None, repr=False)
 
+    @property
+    def watched(self) -> bool:
+        """Whether an event the chat does not record (`_RECORDED_EVENTS`) reaches anybody."""
+        return self.event_observer is not None or self.trace_sink is not None
+
     def event(self, kind: str, **fields: Any) -> None:
         if self.event_observer is not None:
             self.event_observer(kind, fields)
@@ -129,22 +135,6 @@ def _notice(telemetry: Telemetry, message: msgs.Message, *, stderr: bool = False
             **fields: Any) -> None:
     """``message`` as a notice event: a line for stdout, or for stderr."""
     console.emit_event(telemetry, "notice", message=message, fields=fields, stderr=stderr, flush=flush)
-
-
-# --------------------------------------------------------------------------
-# Tool dispatch
-# --------------------------------------------------------------------------
-
-def _tool_results_in(messages: list[dict]) -> dict[str, str]:
-    """The text result each tool call id holds in ``messages``."""
-    return {
-        message["tool_call_id"]: message["content"]
-        for message in messages
-        if isinstance(message, dict)
-        and message.get("role") == "tool"
-        and isinstance(message.get("tool_call_id"), str)
-        and isinstance(message.get("content"), str)
-    }
 
 
 # --------------------------------------------------------------------------
@@ -304,9 +294,7 @@ async def _record_assistant(reply: ModelReply, *, cfg: Config, request: ModelReq
     incomplete_reason = result.incomplete_reason
     message, reasoning_blocks = result.assistant_message, result.reasoning_blocks
     if incomplete_reason and pending_calls and dangling_arguments(pc.arguments() for pc in pending_calls):
-        notice = tool_calls.truncated_tool_call_notice(incomplete_reason, pending_calls) + "".join(
-            held.hold_failed_call(context, pc.arguments(), None) for pc in pending_calls
-            if tool_calls.canonical_tool_call_name(pc.name, registry) == "write")
+        notice = tool_calls.truncated_tool_call_notice(incomplete_reason, pending_calls)
         telemetry.event(
             "tool_call_dropped",
             reason="incomplete_truncated_args",
@@ -329,7 +317,8 @@ async def _record_assistant(reply: ModelReply, *, cfg: Config, request: ModelReq
     dispatch_registry = registry.dispatch_registry()
     if pending_calls:
         pending_calls, batch_stats = tool_calls.normalize_tool_call_batch(
-            pending_calls, dispatch_registry, context)
+            pending_calls, dispatch_registry, context,
+            [message.get("tool_call_id") for message in messages if message.get("role") == "tool"])
         for received, tool in batch_stats.repaired:
             telemetry.event("tool_name_repaired", received=received, tool=tool)
         telemetry.event(
@@ -426,35 +415,23 @@ async def _record_tool_results(pending_calls: list[tool_calls.PendingToolCall], 
     # thread so the shared loop stays free while they execute. Fan-out (task)
     # calls are awaited ON the loop instead, so a parent turn
     # never parks a dispatch thread its descendants need (see turn_dispatch.dispatch_batch).
-    # A read that repeats an earlier one returns a stub naming it only
-    # while that earlier result is still in the history the model sees.
-    context.reads.keep_shown(_tool_results_in(messages))
     progress = turn_dispatch.DispatchProgress()
     context.turn_status.tool_begin([tool_calls.canonical_tool_call_name(pc.name, registry) for pc in pending_calls])
-    stopped = False
-    # A task of its own: Esc cancels the batch and the turn goes on.
-    context.stops.batch = asyncio.create_task(turn_dispatch.dispatch_batch(
-        pending_calls,
-        telemetry,
-        cfg.max_tool_result_bytes,
-        trace,
-        error_tracker,
-        dispatch_registry,
-        context,
-        asyncio.get_running_loop(),
-        progress,
-    ))
     try:
-        await context.stops.batch
-    except asyncio.CancelledError:
-        if asyncio.current_task().cancelling():
-            raise
-        stopped = True
-        progress.stopped = True
-        for pc in pending_calls:
-            if pc.id not in progress.records:
-                progress.record(pc, {}, "")
+        await turn_dispatch.dispatch_batch(
+            pending_calls,
+            telemetry,
+            cfg.max_tool_result_bytes,
+            trace,
+            error_tracker,
+            dispatch_registry,
+            context,
+            asyncio.get_running_loop(),
+            progress,
+        )
     finally:
+        # The task holds every result whole, and an idle window may stay for days.
+        context.stops.batch = None
         context.turn_status.tool_end()
         # Also runs on cancellation, before the REPL persists the turn
         # and balances genuinely unanswered calls with orphan markers.
@@ -466,19 +443,16 @@ async def _record_tool_results(pending_calls: list[tool_calls.PendingToolCall], 
             context=context,
         )
         reconciled: list[tuple[tool_calls.PendingToolCall, dict, Any]] = []
-        for (pc, args, old_result), new_result in zip(dispatch_records, capped, strict=True):
+        for (pc, args, _whole), new_result in zip(dispatch_records, capped, strict=True):
             name = tool_calls.canonical_tool_call_name(pc.name, registry)
-            turn_dispatch.reconcile_read_delivery(name, args, old_result, new_result, context, pc.id)
             # Told after the caps, so no cut takes it away.
             if (reminder := repeats.reminder(name, pc.arguments())) is not None:
                 new_result = tool_calls.with_reminder(new_result, reminder)
                 telemetry.event("tool_call_repeated", tool=name, call_id=pc.id, repeats=repeats.count)
-            if stopped and pc.id in progress.cut:
+            if context.stops.interrupted is not None and pc.id in progress.cut:
                 new_result = tool_calls.with_reminder(new_result, snippets.render("tool-stopped"))
-                telemetry.event("tool_call_stopped", tool=name, call_id=pc.id)
             reconciled.append((pc, args, new_result))
         dispatch_records = reconciled
-        context.reads.settle()
         records: list[dict] = []
         for pc, _args, result_value in dispatch_records:
             name = tool_calls.canonical_tool_call_name(pc.name, registry)
@@ -489,7 +463,8 @@ async def _record_tool_results(pending_calls: list[tool_calls.PendingToolCall], 
         convo.append(*records)
         for pc, _args, result_value in dispatch_records:
             name = tool_calls.canonical_tool_call_name(pc.name, registry)
-            await events.emit_waiting("tool_result", id=pc.id, name=name, result=result_value)
+            await events.emit_waiting("tool_result", id=pc.id, name=name,
+                                      result=result_value if pc.told is None else pc.told)
     return dispatch_records
 
 
@@ -594,13 +569,12 @@ async def run_turn_async(cfg: Config, system: str, messages: list[dict],
 
 
 def _tell_passed(cfg: Config, context: ToolContext) -> None:
-    """Say which entries of its role ``cfg`` was moved past, and why, once a chat."""
+    """Say which entries of its role ``cfg`` was moved past, and why, once a
+    chat, its subagents included."""
     pick = getattr(cfg, "pick", None)
-    passed = set(pick.passed) if pick is not None else set()
-    if passed - context.passed_told:
+    if passed := model_roles.news(pick, context.passed_told):
         stream_transport.say_or_print_for_caller(msgs.ROLE_MOVED.said(
-            role=pick.role, passed=pick.passed_over(), model=providers.qualified_model_id(cfg.provider_id, cfg.model)))
-    context.passed_told = passed
+            passed=model_roles.reasons(passed), model=providers.qualified_model_id(cfg.provider_id, cfg.model)))
 
 
 async def _run_turn(cfg: Config, system: str, messages: list[dict], telemetry: Telemetry, *, trace: bool,
@@ -646,20 +620,24 @@ async def _run_turn(cfg: Config, system: str, messages: list[dict], telemetry: T
         # A tool that cannot run here is left off the surface the model sees,
         # judged by this turn's settings (a keyed search tool by its API key).
         _turn_settings.install(active_context, cfg)
+        active_context.config = cfg  # GROK_SEARCH_MODEL can name one of its roles
+        lookup = base_registry.grok_lookup(active_context, model)
+        if lookup is not None and lookup.offered is None:
+            await asyncio.to_thread(lookup.settle)
         runnable_registry, left_out = base_registry.runnable(active_context, model)
         for name, reason in left_out.items():
             telemetry.event("tool_unpublished", tool=name, reason=reason)
-        def pool() -> ToolRegistry:
-            # Every tool js has, for the operator's `/tools session NAME`.
+        def pool(name: str) -> Any:
+            # Any tool js has, for the operator's `/tools session NAME`.
             everything = registry_for_roots(getattr(cfg, "prompt_roots", ()) or (), flags=tool_policy.schema_flags(cfg))
-            return everything.runnable(active_context, model)[0]
+            return everything.runnable_tool(name, active_context, model)
 
         active_registry = runnable_registry.lazy_surface(
             active_context.cwd, mcp_host=mcp_host, disabled_skills=cfg.skills_disabled,
             skill_catalog=skill_catalog, pool=pool if ceiling is None else None)
         active_context.skill_catalog = skill_catalog
-        surface = SurfaceJournal(getattr(cfg, "session_file", None), agent_id=cfg.agent_id,
-                                 registry=active_registry)
+        surface = SurfaceJournal(getattr(cfg, "session_file", None), active_context.unsaved_surfaces,
+                                 agent_id=cfg.agent_id, registry=active_registry)
         token_state = _prepare_turn_context(active_context, cfg, request, vision, active_registry, event_hooks, approve)
         turn_approval = active_context.tool_approval
         turn_status = active_context.turn_status
@@ -668,7 +646,7 @@ async def _run_turn(cfg: Config, system: str, messages: list[dict], telemetry: T
         telemetry.hooks = event_hooks
         if mcp_host is not None:
             mcp_host.telemetry = telemetry
-            mcp_host.event_sink = events.emit
+            mcp_host.event_sink = events.emit_beside
             # Its servers start under this turn's jail settings.
             mcp_host.tool_context = active_context
         if begun is not None:
@@ -687,7 +665,7 @@ async def _run_turn(cfg: Config, system: str, messages: list[dict], telemetry: T
                           suppress_output=suppress_output)
         budget = TurnBudget(
             cfg, convo, token_state, active_context, telemetry=telemetry, turn_status=turn_status,
-            emit=events.emit, resolve_window=resolve_window,
+            emit=events.emit_waiting, resolve_window=resolve_window,
         )
         limits = CallLimits.from_settings(getattr(cfg, "settings", None))
         caller = ModelCaller(
@@ -706,7 +684,7 @@ async def _run_turn(cfg: Config, system: str, messages: list[dict], telemetry: T
 
         output_token = output.set_sink(output.sink_of(telemetry))
         net_role_token = stream_transport.set_role(
-            active_context.net_label, agent=cfg.agent_id, status=turn_status, retries=True,
+            active_context.net_label, agent=cfg.agent_id, status=turn_status,
         )
 
         def say_network(line: Any, debug: bool, fallback: bool) -> None:
@@ -749,7 +727,9 @@ async def _run_turn(cfg: Config, system: str, messages: list[dict], telemetry: T
                 and resumes_sent < limits.max_output_resumes
                 and cut_off_by_cap(incomplete_reason, [])
             )
-            if incomplete_reason and not suppress_output and not resuming:
+            kept_back = provider_errors.is_refusal(incomplete_reason) and await events.refused(
+                msgs.RESPONSE_INCOMPLETE.words(reason=incomplete_reason))
+            if incomplete_reason and not kept_back and not suppress_output and not resuming:
                 _notice(telemetry, msgs.RESPONSE_INCOMPLETE, stderr=True, flush=True, reason=incomplete_reason)
             if resuming:
                 resumes_sent += 1
@@ -791,6 +771,9 @@ async def _run_turn(cfg: Config, system: str, messages: list[dict], telemetry: T
         if not isinstance(_turn_exc, Exception):
             reason, detail = "cancelled", {}
             sink.commit_partial(messages)
+            if active_context.stops.interrupted is not None:
+                # Before a save gives the calls without a result one that says it was lost.
+                messages[:] = memory.balance_orphaned_tool_calls(messages, snippets.render("tool-stopped"))
             for stop in active_context.stops.cut:
                 stop()
         try:
@@ -799,7 +782,9 @@ async def _run_turn(cfg: Config, system: str, messages: list[dict], telemetry: T
                 checkpoint()
         finally:
             if not events.ended:
-                events.end(reason, **detail)
+                if reason == "error":
+                    await events.failed(_turn_exc, to_sink=False)
+                await events.end_waiting(reason, **detail)
         raise
     finally:
         sink.close_reasoning()

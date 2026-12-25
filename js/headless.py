@@ -114,7 +114,7 @@ class JsonEvents:
                 reasons = (payload.get("incomplete_reason"), payload.get("finish_reason"))
                 if any(provider_errors.is_max_output_incomplete(value) for value in reasons):
                     self.stop_reason = "max_tokens"
-                elif any(value in {"content_filter", "refusal"} for value in reasons):
+                elif any(map(provider_errors.is_refusal, reasons)):
                     self.stop_reason = "refusal"
         elif event == "tool_call":
             self.emit("tool_call", id=payload.get("id"), name=payload.get("name"),
@@ -144,7 +144,8 @@ class OutputEvents:
             self.events.emit("reasoning", delta=fields.get("text", ""))
         elif event.name == "retry_wait":
             self.events.emit("retry", attempt=fields.get("n"), attempts=fields.get("attempts"),
-                             delay=fields.get("delay"), message=str(fields.get("error", "")))
+                             delay=fields.get("delay"), message=msgs.words_of(network_display.of_model(
+                                 fields["error"], network_display.describe_failure(fields["error"]))))
 
 
 _ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")

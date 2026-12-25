@@ -3,7 +3,7 @@
 The runtime depends on this module, not on individual tool implementations.
 Tools are small Python objects with an OpenAI-compatible schema and a handler
 that receives a shared ToolContext. The context carries per-session state: the
-read ledger behind read-before-write checks (`reads`) and search
+read ledger behind changed-since-read checks (`reads`) and search
 deduplication.
 """
 
@@ -27,6 +27,7 @@ from typing import TYPE_CHECKING, Any
 
 from .. import board_watch, jail as _jail, paths as _paths, turn_settings as _turn_settings
 from ..media import IMAGE_RESULT_PREFIX
+from ..text_bytes import byte_size
 from . import reads as _reads
 from .presentation import Presentation
 from .reads import ReadLedger
@@ -86,12 +87,11 @@ def call_view() -> dict | None:
     return dict(holder) if holder else None
 
 
-# The registry the running tool call was dispatched through. The kernel's tool
-# bridge dispatches a cell's `tools.<name>(...)` calls through it, so a cell
+# The registry the running tool call was dispatched through: a kernel cell
 # reaches exactly the tools, and the argument bans, of the agent that ran it.
 _REGISTRY: contextvars.ContextVar[Any] = contextvars.ContextVar("js_tool_registry", default=None)
 # What the dispatcher of the running call wants told about calls made on its
-# behalf (the bridge's cell calls): the runtime traces and logs them with it.
+# behalf (a kernel cell's): the runtime traces and logs them with it.
 _OBSERVER: contextvars.ContextVar[Any] = contextvars.ContextVar("js_tool_observer", default=None)
 
 
@@ -134,16 +134,60 @@ class Output(str):
     Output as a value even when the content itself starts with ERROR."""
 
 
+class Stored(str):
+    """A text that a file holds too: ``again`` reads it from there, so what
+    shows it later need not keep it."""
+
+    again: Callable[[], str]
+
+
+def changed(text: str, change: Callable[[str], str]) -> str:
+    """``change`` made to ``text``, and to what a `Stored` one reads again."""
+    if not isinstance(text, Stored):
+        return change(text)
+    again, new = text.again, Stored(change(text))
+    new.again = lambda: change(again())
+    return new
+
+
+class Page(Output):
+    """A read's result: a part of a file, and the line that says where the
+    rest is. In less room than it takes it is cut by ``within``, which has
+    that line name where to go on, and by nothing else. ``page`` is a
+    `pi_text.Page`; ``lead`` and ``tail`` are what js says before and after
+    it."""
+
+    def __new__(cls, page: Any, lead: str = "", tail: str = "") -> Page:
+        made = super().__new__(cls, f"{lead}{page}{tail}")
+        made.page, made.lead, made.tail = page, lead, tail
+        return made
+
+    def within(self, most: int) -> Page:
+        return Page(self.page.within(most - byte_size(self.lead) - byte_size(self.tail)), self.lead, self.tail)
+
+    def each(self, change: Callable[[str], str]) -> Page:
+        """``change`` made to the text of its parts."""
+        return Page(self.page.each(change), change(self.lead), change(self.tail))
+
+
+def is_image_marker(result: Any) -> bool:
+    """Whether ``result`` stands for an image js read. A file's own text that
+    starts like one is a `Page`."""
+    return isinstance(result, str) and result.startswith(IMAGE_RESULT_PREFIX) and not isinstance(result, Page)
+
+
 @dataclass(frozen=True)
 class ToolOutput:
     """A tool's result in two parts: ``model``, what the model receives, cut
     to its limits, and ``whole``, everything the call produced, which is what
     the operator sees on the screen, on stdout and in the transcript. A tool
     returns one when it cuts its own result for the model; any other result
-    is both at once (`as_output`)."""
+    is both at once (`as_output`). With ``told`` hooks and `--json` get
+    ``whole`` too, as for the diff of an edit."""
 
     model: Any
     whole: Any = None
+    told: bool = False
 
     def shown(self) -> Any:
         """What the operator sees: ``whole``, or ``model`` when nothing was cut."""
@@ -151,7 +195,7 @@ class ToolOutput:
 
     def each(self, change: Callable[[Any], Any]) -> ToolOutput:
         """``change`` made to both parts, as a jail path rewrite or a notice is."""
-        return ToolOutput(change(self.model), None if self.whole is None else change(self.whole))
+        return ToolOutput(change(self.model), None if self.whole is None else change(self.whole), self.told)
 
 
 def as_output(result: Any) -> ToolOutput:
@@ -325,7 +369,6 @@ class TurnStatus:
     retry: int = 0               # the retry being waited for; 0 when none
     retry_of: int = 0            # the retries the budget allows
     retry_at: float = 0.0        # time.monotonic() when that retry is sent
-    tools_stopped: float = float("-inf")   # time.monotonic() when the owner last stopped this turn's tools
     _settled: int = field(default=0, repr=False)     # tokens of the finished calls
     _chars: int = field(default=0, repr=False)       # streamed chars of this call
 
@@ -389,19 +432,21 @@ MESSAGE_WAIT_S = 2.0
 
 
 class StopScope:
-    """The tool calls running on one context, ``batch`` the task that runs
-    them, and how to stop them: a worker thread cannot be cancelled, so a
-    cancelled batch ends what its calls are blocked on, and each call returns
-    by itself.
+    """The tool calls running on one context, and how to stop them: a worker
+    thread cannot be cancelled, so a cancelled batch ends what its calls are
+    blocked on, and each call returns by itself.
 
     A message for the turn (`message_waits`) reaches the model once the batch
     is over, so it ends the waits that can hand over what still runs (`wake`).
+    ``interrupted`` is whether a tool ran when the owner stopped the turn, None
+    when he has not.
     ``cut`` is how to stop what those left running: it is the turn's still,
     and is stopped with it."""
 
     def __init__(self) -> None:
-        self.batch: asyncio.Task | None = None
+        self.interrupted: bool | None = None
         self.message_waits: Callable[[], bool] = lambda: False
+        self.message_came = MESSAGE_CAME
         self.cut: list[Callable[[], Any]] = []
         self._waits: list[tuple[Callable[[], Any], Any, Callable[[], Any] | None]] = []
         self._stopped = False
@@ -458,7 +503,7 @@ class ToolContext(_turn_settings.ContextSettings):
     cwd: Path = field(default_factory=Path.cwd)
     vision_enabled: bool = False
     model: str = ""                       # model id, for toolbox revision provenance
-    kernel_session: Any = None            # the live IPython kernel, one per process
+    kernel: Any = None                    # its Python kernel (js.toolkit.kernel), once a cell ran
     # Runs one subagent in place of `subagents._run_one_task_async`, here and below; None is that.
     subagent_worker: Any = field(default=None, repr=False)
     skill_catalog: SkillCatalog | None = field(default=None, repr=False)
@@ -477,8 +522,9 @@ class ToolContext(_turn_settings.ContextSettings):
     # The Config the chat goes on with after its turn moved to the next entry
     # of its role; None while it is on the one it started with.
     moved_to: Config | None = field(default=None, repr=False)
-    # The (role, entry) pairs this chat has been told were passed over.
-    passed_told: set[tuple[str, str]] = field(default_factory=set, repr=False)
+    # The entries of roles this chat and its subagents, which share the set,
+    # have been told were passed over (`model_roles.news`).
+    passed_told: set[tuple] = field(default_factory=set, repr=False)
     # The registry the turn dispatches through; None until a turn sets it.
     tool_registry: ToolRegistry | None = field(default=None, repr=False)
     # The names of the only tools a turn on this context, or on a subagent's
@@ -528,6 +574,8 @@ class ToolContext(_turn_settings.ContextSettings):
     # Names this context as the owner of the background tasks it starts; only
     # the owner can poll, wait on or kill them.
     task_owner: str = field(default_factory=lambda: secrets.token_hex(8), repr=False)
+    # By agent, the tools an unsaved (-n) session loaded and the list it sends (js.turn_surface).
+    unsaved_surfaces: dict[str, dict] = field(default_factory=dict, repr=False)
     tasks: OwnedTasks = field(default_factory=OwnedTasks, repr=False, compare=False, kw_only=True)
     # The subagent (`task_jobs.Worker`) whose turns run on this context; the
     # tasks they start hang under it in the tree. None on the main agent.
@@ -552,16 +600,6 @@ class ToolContext(_turn_settings.ContextSettings):
         ``wake`` ends it too, what it waited on going on, when a message comes
         for the turn."""
         return self.stops.stoppable(stop, what, wake)
-
-    def stop_tools(self, again_s: float) -> bool:
-        """Stop the running tool calls, not their turn. False when none runs,
-        when they are being stopped already, and when the turn had some
-        stopped less than ``again_s`` seconds ago."""
-        batch, now = self.stops.batch, time.monotonic()
-        if batch is None or batch.done() or batch.cancelling() or now - self.turn_status.tools_stopped < again_s:
-            return False
-        self.turn_status.tools_stopped = now
-        return batch.cancel()
 
     def asked(self, call: dict) -> dict:
         """``call`` as an approval is asked for it: with the handle of the
@@ -609,6 +647,12 @@ class ToolContext(_turn_settings.ContextSettings):
         if self.chat_dir is None:
             return _jail.scratch_dir() / _paths.TOOL_RESULTS_DIR
         return _paths.tool_results_dir(self.chat_dir)
+
+    def rest(self) -> None:
+        """Its chat may have no further turn: what only the next one would use is let go."""
+        self.cached_request = self.context_budget_state = None
+        self.search_cache.clear()
+        self.reads.rest()
 
     def invalidate_search_cache(self) -> None:
         """Drop memoized fs_search results after anything may have changed the tree.
@@ -682,11 +726,13 @@ def _as_jail_shows(result: Any) -> Any:
     path: the model client reads the image from it. An `Output` stays one."""
     if _jail.active() is None or not isinstance(result, str) or isinstance(result, _jail.Refusal):
         return result
-    if result.startswith(IMAGE_RESULT_PREFIX):
+    if isinstance(result, Page):
+        return result.each(_jail.shown)
+    if is_image_marker(result):
         prefix, host, rest = (result.split("\t", 2) + ["", ""])[:3]
         shown = f"{prefix}\t{host}\t{_jail.shown(rest)}"
     else:
-        shown = _jail.shown(result)
+        shown = changed(result, _jail.shown)
     if shown == result:
         return result
     return Output(shown) if isinstance(result, Output) else shown

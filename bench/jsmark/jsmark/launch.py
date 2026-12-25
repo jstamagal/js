@@ -92,6 +92,8 @@ def main() -> int:
     if os.environ.get("JSMARK_HTTP_PORT"):
         _redirect_search(os.environ["JSMARK_HTTP_PORT"])
     if os.environ.get("JSMARK_MODELS_DEV"):
+        import js  # noqa: F401 - its own finder goes in first, and takes the module when it stands ahead
+
         sys.meta_path.insert(0, _CatalogURL(os.environ["JSMARK_MODELS_DEV"]))
     sys.argv[0] = "js"
     from js.entry import main as js_main

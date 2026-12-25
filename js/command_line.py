@@ -33,6 +33,12 @@ class _HelpFormatter(msgs._HelpFormatter, argparse.RawDescriptionHelpFormatter):
     """The js help, its closing list of commands laid out as written."""
 
 
+class _Parser(msgs.ArgumentParser):
+    def format_help(self) -> str:
+        self.epilog = commands.listing()
+        return super().format_help()
+
+
 # A numbered -p or -f (`-p1 TEXT`, `-f0 FILE`): the number is where the piece
 # goes in the message, lowest first; the same number keeps the order given.
 PIECE = re.compile(r"-([pf])(\d+)")
@@ -79,8 +85,7 @@ def take_pieces(argv: list[str]) -> tuple[list[str], list[Piece]]:
 @functools.cache
 def parser() -> argparse.ArgumentParser:
     """The parser that defines the js command line, built once."""
-    js = msgs.ArgumentParser(add_help=False, allow_abbrev=False, formatter_class=_HelpFormatter,
-                             epilog=commands.listing())
+    js = _Parser(add_help=False, allow_abbrev=False, formatter_class=_HelpFormatter)
     groups = {name: js.add_argument_group(name) for name in (
         'RUNNING',
         'PROMPT',
@@ -364,7 +369,7 @@ INVOKED: list[str] = []
 RUN_OPTION_DESTS = frozenset({
     "model", "url", "reasoning", "max_out", "template_kwargs", *sampling_mod.SAMPLING_FIELDS,
     "system_prompt_file", "system_prompt", "you_are", "append_system_prompt", "no_env", "chat", "tools",
-    "no_tools", "pi", "pi_strict", "no_agents_md", "no_skills", "no_mcp", "debug", "debug_file", "quiet",
+    "no_tools", "pi", "pi_strict", "no_agents_md", "no_skills", "no_mcp", "debug", "debug_file", "quiet", "lock",
     "extras", "presets", "no_local_config", "no_global_config", "im_a_pussy", "no_shell_history",
 })
 
