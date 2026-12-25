@@ -98,6 +98,16 @@ def test_save_after_a_change_of_agent_leaves_out_what_the_agent_brought(monkeypa
     assert (_set(saved) if saved.exists() else None) == kept
 
 
+def test_save_after_set_and_model_writes_the_model_the_chat_is_on(monkeypatch, tmp_path):
+    saved, project = _home(monkeypatch, tmp_path)
+    save_login(Login(provider_id="beta", sdk_provider_id="anthropic", provider_base_url="https://beta.test",
+                     provider_api_key="k"))
+
+    _type(monkeypatch, project, ["/set MODEL beta/a", "/model beta/b", "/save"])
+
+    assert _set(saved) == {"MODEL": "beta/b"}
+
+
 def test_what_the_operator_wrote_is_left_as_it_is(monkeypatch, tmp_path):
     saved, project = _home(monkeypatch, tmp_path)
     saved.parent.mkdir(parents=True)

@@ -354,10 +354,11 @@ def _cmd_save(arg: str, state: ReplState, cfg: Config) -> str | None:
     }
     live = copy.deepcopy(state.settings)
     keys = settings_save.changed_keys(saved["settings"], live)
-    route = state.route(cfg)
-    if _model_said(route) != saved["model"] and "MODEL" not in keys:
-        live["MODEL"] = _model_said(route)
-        keys.append("MODEL")
+    model = _model_said(state.route(cfg))
+    asked = next((ask.source for ask in reversed(state.typed) if ask.model), None)
+    if model != saved["model"] and ("MODEL" not in keys or asked == routing.MODEL_COMMAND):
+        live["MODEL"] = model
+        keys = [*(key for key in keys if key != "MODEL"), "MODEL"]
     fset_names = settings_save.changed_fset_names(saved["fset"])
     extra = [line for line in _rc_lines(state) if line not in saved["lines"]]
     if not (keys or fset_names or extra):
