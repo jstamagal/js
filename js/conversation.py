@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from . import (
+    allocator,
     attach,
     compaction,
     compaction_settings,
@@ -86,11 +87,33 @@ class Conversation:
             Path(cfg.session_file).parent.mkdir(parents=True, exist_ok=True)
         self.messages = memory.load_replay_messages(cfg.session_file) if messages is None else messages
 
+    @property
+    def messages(self) -> list[dict]:
+        """The history its turns continue; while it rests, a copy read from the chat's file each time."""
+        return memory.load_replay_messages(self.cfg.session_file) if self._messages is None else self._messages
+
+    @messages.setter
+    def messages(self, messages: list[dict]) -> None:
+        self._messages = messages
+
+    @property
+    def resting(self) -> bool:
+        return self._messages is None
+
+    def rest(self) -> None:
+        """Hold nothing of the chat that its file has, until `catch_up` takes
+        it up again for the next turn. An unsaved chat has no file to read."""
+        if str(self.cfg.session_file) != os.devnull:
+            self._messages = None
+            self.context.rest()
+            session_text.let_go(self.cfg.session_file)
+            allocator.trim()
+
     def catch_up(self) -> None:
         """Take up what others wrote to the chat since this Conversation last
         read or saved it. For one kept while the chat was not held: with the
         chat held again, before its next turn."""
-        if memory.behind(self.cfg.session_file, self.messages):
+        if self.resting or memory.behind(self.cfg.session_file, self._messages):
             self.messages = memory.load_replay_messages(self.cfg.session_file)
 
     @property

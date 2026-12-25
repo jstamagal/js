@@ -12,8 +12,9 @@ view or a line is sent.
 A change costs work in the size of the block that changed, and a frame in
 the rows that are new on screen, however long the scrollback is: no whole
 text is joined, split, copied or parsed for either. A block is held as the
-lines it shows and nothing else, but for one that is still redrawn or folds,
-which keeps what it is drawn from. `Scrollback` keeps its blocks in order
+lines it shows and nothing else, but for one that is still redrawn, which
+keeps what it is drawn from, and one that folds, which knows how to draw its
+whole form again. `Scrollback` keeps its blocks in order
 and, for each, how many newlines came up to its end, so a row number finds
 its block by bisection (`Scrollback.line`)."""
 

@@ -166,3 +166,15 @@ def test_a_reply_leaves_the_context_at_the_providers_count_or_else_the_estimate(
         held = state.record_provider_usage(usage, **request)
         assert (held, usage is not None) == state.current_context_tokens(**request)
         assert held == (730 if usage else state.estimate(messages) + context_budget.estimate_system_tokens("be brief"))
+
+
+def test_a_resting_chat_counts_on_from_the_providers_figure_when_it_wakes():
+    history = [{"role": "user", "content": "go " * 50}, {"role": "assistant", "content": "done"}]
+    state = context_budget.TokenState()
+    state.record_provider_usage(SimpleNamespace(input_tokens=900, output_tokens=5), messages=history)
+    state.rest()
+    read_again = [dict(message) for message in history]
+    assert state.current_context_tokens(messages=read_again) == (905, True)
+
+    state.rest()
+    assert state.current_context_tokens(messages=[read_again[1]])[1] is False

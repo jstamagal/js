@@ -383,15 +383,15 @@ class Pickups:
     """Posts each tool a worker loads through tool discovery, once: a tool it
     did not start with."""
 
-    def __init__(self, seat: swarm.Agent, messages: list[dict], discovery: str) -> None:
-        self.seat, self.messages, self.discovery = seat, messages, discovery
+    def __init__(self, seat: swarm.Agent, chat: Any, discovery: str) -> None:
+        self.seat, self.chat, self.discovery = seat, chat, discovery
         self.seen = 0
         self.posted: set[str] = set()
 
     def __call__(self) -> None:
         from . import resume_view  # its history_record loads the SDK, which `js say` does without
 
-        messages = self.messages
+        messages = self.chat.messages
         results = {m.get("tool_call_id"): str(m.get("content") or "") for m in messages[self.seen:]
                    if m.get("role") == "tool"}
         loads: list[tuple[str, str]] = []

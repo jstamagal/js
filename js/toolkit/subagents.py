@@ -602,7 +602,7 @@ async def _run_one_task_async(
         worker.agent = agent_id
         worker.model, worker.effort = launch["route"], launch["effort"]
         worker.window = launch["window"]
-        worker.messages, worker.system = chat.messages, chat.system
+        worker.chat = chat
         worker.context = context
         worker.track_usage(session_key(session_file, context))
         if saved:
@@ -627,7 +627,7 @@ async def _run_one_task_async(
         answered: list[str] = []
         outcome = "error"
         error: str | None = None
-        pickups = board.Pickups(seat, chat.messages, registry.public_aliases.get(
+        pickups = board.Pickups(seat, chat, registry.public_aliases.get(
             discovery.DISCOVERY_TOOL_NAME, discovery.DISCOVERY_TOOL_NAME))
 
         async def steer() -> dict | None:
@@ -678,6 +678,8 @@ async def _run_one_task_async(
                                calls=len(call_stats))
             output.emit(end)
             close_child_tools(context)
+            answer = chat.answer().strip() if outcome == "ok" else ""
+            worker.rest()
             if window is not None:
                 window.notice(telemetry, end)
 
@@ -689,11 +691,11 @@ async def _run_one_task_async(
                         kwargs.pop("reasoning_effort_override", None)
                     with worker_session(session_file), window.writing(), _running_turn():
                         chat.catch_up()
-                        worker.messages = chat.messages
                         try:
                             await chat.turn(_noted(chat, text), **kwargs)
                         finally:
                             close_child_tools(context)
+                            worker.rest()
 
                 # Called before the session lock is let go; a turn it starts
                 # runs as its own job, after this one has returned.
@@ -704,7 +706,7 @@ async def _run_one_task_async(
         observer.observe(seat, worker.job.owner, chat, turn_kwargs)
     # Its result ends with a digest of what js posted for it, its last changes included.
     board_watch.unwatch(seat)
-    text = _result_text(parent_context, total, "" if error else chat.answer().strip() or "(no final response)",
+    text = _result_text(parent_context, total, "" if error else answer or "(no final response)",
                         answered, error, board.digest(seat))
     return text if error is None else task_jobs.WorkerFailure(text)
 

@@ -204,6 +204,8 @@ def test_a_line_typed_after_the_chat_went_on_elsewhere_continues_all_of_it(monke
         assert windows.windows.current == 2
         await on_line("and again")
         await _until(lambda: len(turns) == 3 and not windows.windows.view(2).owner.busy())
+        # Between its turns it is read from its file, not held.
+        assert windows.windows.view(2).owner._chat.resting
 
     monkeypatch.setattr(cli.runtime, "run_turn_async", turn)
     run_async(monkeypatch, from_env(), script)
