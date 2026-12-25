@@ -205,7 +205,7 @@ def _asked(client, endpoint, req, a, values):
                     or isinstance(exc, (generate_http.Charged, OSError))):
                 raise
             # The chat side of js, which a run that goes well never loads.
-            from . import provider_errors, retry, routing, stream_transport
+            from . import model_roles, provider_errors, retry, routing
 
             route = a.route or routing.ModelRoute("hf.space/" + a.space, None, None, None)
             provider_errors.judge(exc, provider_id=route.provider_id, base_url=route.base_url, model_id=route.model)
@@ -218,8 +218,7 @@ def _asked(client, endpoint, req, a, values):
             if routing.after_failure(route.asks, route.pick, exc) is None:
                 raise
             a.route, req, retries = media_route(a, values), None, 0
-            stream_transport.say_or_print_for_caller(msgs.ROLE_MOVED.said(
-                passed=a.route.pick.passed_over(), model=f"{a.route.provider_id}/{a.route.model}"))
+            model_roles.say_moved(route.pick, a.route)
 
 
 def error_line(exc):

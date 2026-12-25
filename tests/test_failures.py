@@ -214,13 +214,15 @@ def roles(server, monkeypatch, no_main_model):
     # The next model would be sent the same broken request.
     (["box/bad-call", "spare/ok"], ["bad-call"], False),
 ])
-def test_a_media_role_goes_on_like_a_chats(server, roles, monkeypatch, tmp_path, entries, asked, made):
+def test_a_media_role_goes_on_like_a_chats(server, roles, monkeypatch, tmp_path, capsys, entries, asked, made):
     monkeypatch.chdir(tmp_path)
     roles("pic", *entries)
     monkeypatch.setenv("JS_IMAGE_MODEL", "pic")
     assert (entry.main(["generate", "--t2i", "-p", "cat", "-o", "x.png"]) == 0) is made
     assert server.asked == asked
     assert (tmp_path / "x.png").exists() is made
+    err = capsys.readouterr().err
+    assert all(err.count(f"{entry}: ") <= 1 for entry in entries), err
 
 
 if __name__ == "__main__":

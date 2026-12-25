@@ -597,9 +597,9 @@ def _tell_passed(cfg: Config, context: ToolContext) -> None:
     """Say which entries of its role ``cfg`` was moved past, and why, once a
     chat, its subagents included."""
     pick = getattr(cfg, "pick", None)
-    if model_roles.news(pick, context.passed_told):
+    if passed := model_roles.news(pick, context.passed_told):
         stream_transport.say_or_print_for_caller(msgs.ROLE_MOVED.said(
-            passed=pick.passed_over(), model=providers.qualified_model_id(cfg.provider_id, cfg.model)))
+            passed=model_roles.reasons(passed), model=providers.qualified_model_id(cfg.provider_id, cfg.model)))
 
 
 async def _run_turn(cfg: Config, system: str, messages: list[dict], telemetry: Telemetry, *, trace: bool,

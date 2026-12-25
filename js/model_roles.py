@@ -482,13 +482,23 @@ def pass_over(pick: Pick, why: str) -> None:
     _failed[pick.role, pick.entry] = why
 
 
-def news(pick: Pick | None, told: set[tuple]) -> bool:
-    """Whether ``pick`` passed over an entry that a chat has not heard of, by
+def news(pick: Pick | None, told: set[tuple]) -> list[tuple[str, str]]:
+    """The entries ``pick`` passed over that a chat has not heard of, by
     ``told``, what it has; from now on it has heard of them all."""
-    passed = {(pick.role, _starts.get(pick.role, 0), entry) for entry, _why in pick.passed} if pick is not None else set()
-    fresh = bool(passed - told)
-    told |= passed
+    if pick is None:
+        return []
+    start = _starts.get(pick.role, 0)
+    fresh = [(entry, why) for entry, why in pick.passed if (pick.role, start, entry) not in told]
+    told |= {(pick.role, start, entry) for entry, _why in fresh}
     return fresh
+
+
+def say_moved(before: Pick, route: ModelRoute) -> None:
+    """Say that a role went on from ``before`` to ``route``, and past what."""
+    from . import stream_transport
+
+    stream_transport.say_or_print_for_caller(msgs.ROLE_MOVED.said(
+        passed=reasons([row for row in route.pick.passed if row not in before.passed]), model=f"{route.provider_id}/{route.model}"))
 
 
 def forget(role: str) -> None:
@@ -539,7 +549,7 @@ async def run[T](asks: Iterable[Ask], request: Callable[[ModelRoute], Awaitable[
     """What ``request`` gives on the route ``asks`` lead to. When that is a
     role's, one that fails for good goes to the role's next entry, and the
     last one's error is raised."""
-    from . import routing, stream_transport
+    from . import routing
 
     asks = tuple(asks)
     route = routing.require(await asyncio.to_thread(routing.resolve, asks, fetch=True))
@@ -550,9 +560,8 @@ async def run[T](asks: Iterable[Ask], request: Callable[[ModelRoute], Awaitable[
             following = await asyncio.to_thread(routing.after_failure, asks, route.pick, exc)
             if following is None:
                 raise
+            say_moved(route.pick, following)
             route = following
-            stream_transport.say_or_print_for_caller(msgs.ROLE_MOVED.said(
-                passed=route.pick.passed_over(), model=f"{route.provider_id}/{route.model}"))
 
 
 async def ask(role: str, prompt: str, cfg: Any, *, system: str | None = None,
