@@ -13,8 +13,8 @@ def redact(value, **fields):
 
 
 def test_env_is_masked_by_name_and_every_header():
-    fields = {"env": {"API_KEY": "k-123", "DISPLAY": ":77", "MODE": "json"},
-              "headers": {"X-Access-Token": "t-456", "X-Label": "safe words"}}
+    fields = {"env": {"API_KEY": "k-123", "DISPLAY": ":77", "MODE": "json", "AUTHOR": "words", "KEYBOARD_LAYOUT": "on"},
+              "headers": {"X-Access-Token": "t-456", "X-Label": "safe words", "X-Version": "7"}}
     shown = redact({"k-123": ["t-456", 7, None], "note": "json on :77, safe words, words"}, **fields)
     assert shown == {REDACTED: [REDACTED, 7, None], "note": f"json on :77, {REDACTED}, words"}
 
@@ -25,8 +25,11 @@ def test_the_credential_of_an_authorization_value_is_masked_alone():
     assert shown == f"Bearer echoes {REDACTED} and {REDACTED}"
 
 
-@pytest.mark.parametrize("args", [("--token", "abc", "serve", "-v"), ("--token=abc", "serve", "-v")])
-def test_an_argument_behind_a_credential_flag_is_masked(args):
+@pytest.mark.parametrize("args", [
+    ("--token", "abc", "serve", "-v"), ("--token=abc", "serve", "-v"),
+    ("--header", "Authorization: Bearer abc", "serve", "-v"), ("postgres://user:abc@host/db", "serve", "-v"),
+])
+def test_a_credential_in_an_argument_is_masked(args):
     assert redact("say abc while we serve -v", args=args) == f"say {REDACTED} while we serve -v"
 
 

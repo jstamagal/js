@@ -1,5 +1,3 @@
-"""Masks a server's configured credentials in what it sends back."""
-
 from __future__ import annotations
 
 import re
@@ -10,32 +8,30 @@ from typing import Any
 from ..mcp_config import MCPServer
 
 REDACTED = "[REDACTED]"
-_CREDENTIAL_NAME_PARTS = ("token", "key", "secret", "pass", "pwd", "auth", "credential", "cookie", "signature")
-
-
-def _names_credential(name: str) -> bool:
-    """Whether an env var, flag or query field says it holds a credential.
-    Only these values are masked: ordinary settings such as DISPLAY=:77 or a
-    project path must pass through untouched, or every tool result that
-    mentions them is mangled."""
-    folded = name.casefold()
-    return any(part in folded for part in _CREDENTIAL_NAME_PARTS)
+# Whole words where a longer one is common in a plain setting's name:
+# KEYBOARD_LAYOUT, AUTHOR, PASSIVE_MODE.
+_CREDENTIAL_NAME = r"token|secret|pwd|credential|cookie|signature|pass(?!iv)|keys?(?![a-z])|auth(?!or(?!i[sz]))"
+_URL_PASSWORD = r"://[^/\s:@]*:([^/\s@]+)@"
 
 
 def credentials(server: MCPServer) -> set[str]:
-    """The values in ``server``'s configuration that are credentials: every
-    header's, and those whose name says so."""
-    named = [*server.env.items(), *server.headers.items(),
-             *urllib.parse.parse_qsl(urllib.parse.urlsplit(server.url or "").query)]
+    """Every header value but the shortest ones, URL passwords, and the
+    values that env, flag, `Name: value` argument and URL query names say are
+    credentials."""
+    texts = (*server.args, *server.env.values(), server.url or "")
+    named = [*server.env.items(), *server.headers.items(), *(arg.partition(":")[::2] for arg in server.args)]
+    named += (field for text in texts for field in urllib.parse.parse_qsl(text.partition("?")[2]))
     # --api-key=abc and --token abc
     for arg, following in zip(server.args, (*server.args[1:], "-")):
         flag, inline, value = arg.partition("=")
         if flag.startswith("-") and (inline or not following.startswith("-")):
             named.append((flag, value if inline else following))
-    found = {value for name, value in named if _names_credential(name)}
-    # A server commonly echoes only the credential of "Bearer abc".
-    found |= {value.partition(" ")[2] for value in found}
-    return (found | set(server.headers.values())) - {""}
+    found = {value.strip() for name, value in named if re.search(_CREDENTIAL_NAME, name.lower())}
+    # A server may echo the abc of "Bearer abc" without the scheme.
+    found |= {value.partition(" ")[2].strip() for value in found
+              if value.lower().startswith(("bearer ", "basic ", "token "))}
+    found.update(password for text in texts for password in re.findall(_URL_PASSWORD, text))
+    return (found | {value for value in server.headers.values() if len(value) > 3}) - {""}
 
 
 def _forms(secret: str) -> set[str]:
