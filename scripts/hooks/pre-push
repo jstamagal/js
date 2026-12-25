@@ -1,0 +1,4 @@
+#!/bin/sh
+# Stops a push to main while something that it changes for the person who uses
+# js has no answer. On with: git config core.hooksPath "$PWD/scripts/hooks"
+exec "$(git rev-parse --show-toplevel)/.venv/bin/python" "$(dirname "$0")/../what_changes.py" --push
