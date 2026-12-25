@@ -920,7 +920,7 @@ class Scrollback:
         self._unfolding = []
         if not collapse:
             self._unfolding = [block for block in blocks if block.collapsed and isinstance(block, Exchange)
-                               and isinstance(block.expanded, Whole) and not block.unfolded_before]
+                               and isinstance(block.expanded, Whole) and False not in block._forms]
         later = set(self._unfolding)
         self._fold([block for block in blocks if block not in later], collapse)
         self._unfold_some()
@@ -989,11 +989,6 @@ class _Span(_Block):
         # The form drawn last for each value of `collapsed`: what it was
         # drawn from, and its lines without the hint.
         self._forms: dict[bool, tuple[tuple, list[str]]] = {}
-
-    @property
-    def unfolded_before(self) -> bool:
-        """Whether its whole form is at hand."""
-        return False in self._forms
 
     def draw(self, width: int) -> None:
         """Show it as it is now at ``width``, drawn again only when what it

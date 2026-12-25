@@ -167,6 +167,11 @@ class _StreamCapture:
         all in memory. None when there is no spill path or it failed."""
         with self._lock:
             self._start_spill()
+            if self._file is not None:
+                try:
+                    self._file.flush()
+                except OSError:
+                    self._abandon_spill()
             return self.spill_path if self._spilled else None
 
     @property

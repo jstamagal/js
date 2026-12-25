@@ -40,7 +40,7 @@ from .capped_process import descendants
 from .reasoning_display import ReasoningDisplay, StderrReasoning, whole_thought
 from .screen import Windows, writing_to
 from .toolkit import results, shell, task_jobs
-from .toolkit.core import Output, ToolContext, ToolResult
+from .toolkit.core import Output, Stored, ToolContext, ToolResult
 from .toolkit.reads import CALL_ID
 from .toolkit.tool_screen import ScreenResult, declared, tool_output
 
@@ -139,40 +139,34 @@ def _elapsed_text(seconds: float) -> str:
     return f"{whole}s" if whole < 60 else f"{whole // 60}m {whole % 60:02d}s"
 
 
+def _piece(kind: str, name: str, message: dict) -> Any:
+    """What `_Kept` keeps of ``message``."""
+    if kind == "result":
+        return resume_view.content_text(message.get("content"))
+    if kind == "thought":
+        return message.get("reasoning_content")
+    return next((resume_view.call_args(call)[1] for call in message.get("tool_calls") or () if call.get("id") == name), None)
+
+
 class _Kept:
     """A piece of a message that the screen shows when it is unfolded: a
     call's ``result`` or arguments (``call``), or a stretch of thinking
-    (``thought``). It is held until the chat's file ``file`` holds it, and
-    read from there from then on."""
+    (``thought``). It is held until a file has it, the chat's (``file``) or
+    one of its own, and read from there from then on. ``value`` returns it;
+    OSError or LookupError when the file no longer has it."""
 
     def __init__(self, file: Path | None, kind: str, name: str, value: Any) -> None:
-        self._file, self._kind, self._value = file, kind, value
-        self._call_id = "" if kind == "thought" else name
-        self._place: tuple[int, str] | Path | None = None
-        if name and file is not None and str(file) != os.devnull:
-            memory.await_saved(file, (kind, name), self)
-
-    def _of(self, message: dict) -> Any:
-        if self._kind == "result":
-            return resume_view.content_text(message.get("content"))
-        if self._kind == "thought":
-            return message.get("reasoning_content")
-        return next((resume_view.call_args(call)[1] for call in message.get("tool_calls") or ()
-                     if call.get("id") == self._call_id), None)
+        self._file, self._name = file, (kind, name)
+        self.value: Callable[[], Any] = value.again if isinstance(value, Stored) else lambda: value
+        if name and file is not None and str(file) != os.devnull and not isinstance(value, Stored):
+            memory.await_saved(file, self._name, self)
 
     def saved(self, message: dict, place: tuple[int, str]) -> None:
-        if self._of(message) == self._value:
-            self._value, self._place = None, place
-        elif self._kind == "result" and (path := results.spilled_to(message.get("content"), self._value)) is not None:
-            self._value, self._place = None, path
-
-    def value(self) -> Any:
-        """The piece; OSError or LookupError when its file no longer has it."""
-        if self._place is None:
-            return self._value
-        if isinstance(self._place, Path):
-            return self._place.read_bytes().decode()
-        return self._of(memory.saved_message(self._file, self._place))
+        file, name, value = self._file, self._name, self.value()
+        if _piece(*name, message) == value:
+            self.value = lambda: _piece(*name, memory.saved_message(file, place))
+        elif name[0] == "result" and (path := results.spilled_to(message.get("content"), value)) is not None:
+            self.value = lambda: path.read_bytes().decode()
 
 
 def _drawn_from(draw: Callable[..., str], *kept: _Kept) -> screen_scrollback.Whole:
