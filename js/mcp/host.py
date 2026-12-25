@@ -4,7 +4,6 @@ its first discovery, an eager one as the run starts (`connect_eager`)."""
 from __future__ import annotations
 
 import asyncio
-import base64
 import functools
 import hashlib
 import itertools
@@ -13,178 +12,118 @@ import re
 import shutil
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 
 from .. import jail, paranoid, settings as _settings, snippets
 from ..mcp_config import CONTROL_TOOLS, MCPConfiguration, MCPServer
-from ..toolkit import descriptions
+from ..toolkit import descriptions, policy
 from ..toolkit.core import CatalogEntry, Tool, ToolResult, compact_json
 from ..toolkit.discovery import search_tokens
 from .client import MCPClient, MCPClientError, Transport
 from .redaction import redactor
 from .transports import StdioTransport, StreamableHTTPTransport
 
-_NAME_RE = re.compile(r"[^a-z0-9_]+")
+# Some providers refuse a whole request over one longer name.
+MAX_PUBLIC_TOOL_NAME = 64
+# How the line for a server that is off under `js -C` starts.
+_OFF = "off in this jailed run"
 
 
 def normalize_tool_name(name: str) -> str:
-    """Return a conservative model-safe component for a remote tool name."""
-    return _NAME_RE.sub("_", str(name).strip().lower().replace("-", "_")).strip("_")
-
-
-def jailed_launch(context: Any) -> Callable[[list[str], dict[str, str]], tuple[list[str], dict[str, str], str | None]]:
-    """How a stdio server of a turn on ``context`` (a ToolContext, or None)
-    starts. Outside `js -C` it runs as configured with all of js's
-    environment. Under `js -C` it runs in the jail every other tool's
-    process runs in (`jail.wrap`): its working directory is the context's,
-    its environment is what a jailed command gets (all of js's, or with
-    PARANOID_MODE on the names in SHELL_ENV_KEEP; then `JAIL_ENV`), and its
-    executable and that file's directory are bound back read-only. The
-    configured `env` values come last either way."""
-    def launch(argv: list[str], configured: dict[str, str]) -> tuple[list[str], dict[str, str], str | None]:
-        active = jail.active()
-        if active is None:
-            return argv, {**os.environ, **configured}, None
-        env = paranoid.tool_environment(context, tuple(getattr(context, "shell_env_allow", ()) or ()))
-        jail.apply_environment_map(env, context)
-        env.update(configured)
-        command = Path(shutil.which(argv[0], path=env.get("PATH") or os.environ.get("PATH")) or argv[0])
-        cwd = Path(getattr(context, "cwd", None) or active.root)
-        wrapped = jail.wrap([str(command), *argv[1:]], context, cwd=cwd, env=env,
-                            extra_ro=(command.parent, command), map_env=False)
-        return wrapped, env, str(cwd)
-    return launch
-
-
-def jail_key(context: Any) -> tuple:
-    """What a server started for ``context`` was started under: the jail's
-    DIR and the settings that shape it (`jail.shape`); () outside a jail."""
-    active = jail.active()
-    return () if active is None else (str(active.root), jail.shape(context))
-
-
-def transport_factory(server: MCPServer, *, timeout: float, context: Callable[[], Any]) -> Callable[[], Transport]:
-    """What makes ``server``'s transport, anew for each connection.
-    ``context`` gives the ToolContext a stdio server starts for (`jailed_launch`)."""
-    if server.transport == "stdio":
-        return lambda: StdioTransport(
-            server.command or "", server.args, env=server.env, name=server.name,
-            launch=jailed_launch(context()),
-        )
-    return lambda: StreamableHTTPTransport(
-        server.url or "", headers=server.headers, name=server.name, timeout=timeout
-    )
-
-
-MAX_PUBLIC_TOOL_NAME = 64
-# The controls that list what a server has, and the client call each makes.
-_LIST_CONTROLS = {
-    "mcp_resource_list": "list_resources",
-    "mcp_resource_templates": "list_resource_templates",
-    "mcp_prompt_list": "list_prompts",
-}
-# How the line for a server that is off under `js -C` starts.
-_OFF = "off in this jailed run"
+    return re.sub(r"[^a-z0-9_]+", "_", name.strip().lower().replace("-", "_")).strip("_")
 
 
 def _digest(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()[:6]
 
 
-def _bounded_public_name(server: str, component: str) -> str:
-    """server__tool, trimmed to the provider's function-name limit.
-
-    Providers commonly reject names over 64 characters, which would fail the
-    whole request rather than hide one tool. Keep the server prefix readable
-    and shorten the tool component, ending with a short hash so two long
-    remote names cannot collapse onto the same public name.
-    """
+def _public_name(server: str, component: str) -> str:
+    """server__tool; past the limit both are cut, and a hash tells two long names apart."""
     public = f"{server}__{component}"
     if len(public) <= MAX_PUBLIC_TOOL_NAME:
         return public
-    digest = _digest(public)
-    prefix = server[: max(1, min(len(server), MAX_PUBLIC_TOOL_NAME // 3))]
-    room = MAX_PUBLIC_TOOL_NAME - len(prefix) - len(digest) - 3  # two underscores plus one
-    return f"{prefix}__{component[: max(1, room)]}_{digest}"
+    head = server[:MAX_PUBLIC_TOOL_NAME // 3]  # `policy.server_heads` knows this cut
+    return f"{head}__{component[:MAX_PUBLIC_TOOL_NAME - len(head) - 9]}_{_digest(public)}"
 
 
-def _collision_public_name(
-    server: str,
-    component: str,
-    remote: str,
-    occurrence: int,
-    *,
-    scope: str = "",
-) -> str:
-    """Return a stable bounded alias for one normalization-colliding remote name."""
-    return _bounded_public_name(server, f"{component}_{_digest(f'{scope}\0{remote}\0{occurrence}')}")
+def jailed_launch(context: Any, argv: list[str],
+                  configured: dict[str, str]) -> tuple[list[str], dict[str, str], str | None]:
+    """How a stdio server of a turn on ``context`` (a ToolContext, or None)
+    starts (`transports.Launch`). Under `js -C` it gets the environment and the
+    jail of every other tool's process, with its executable and that file's
+    directory bound back read-only."""
+    active = jail.active()
+    if active is None:
+        return argv, {**os.environ, **configured}, None
+    env = paranoid.tool_environment(context, tuple(getattr(context, "shell_env_allow", ()) or ()))
+    jail.apply_environment_map(env, context)
+    env.update(configured)
+    command = Path(shutil.which(argv[0], path=env.get("PATH") or os.environ.get("PATH")) or argv[0])
+    cwd = Path(getattr(context, "cwd", None) or active.root)
+    wrapped = jail.wrap([str(command), *argv[1:]], context, cwd=cwd, env=env,
+                        extra_ro=(command.parent, command), map_env=False)
+    return wrapped, env, str(cwd)
 
 
-def _valid_media_data(data: Any) -> bool:
-    """Strict base64 only: anything else would break the provider request."""
-    try:
-        base64.b64decode(str(data), validate=True)
-    except (ValueError, TypeError):
-        return False
-    return True
+def jail_key(context: Any) -> tuple:
+    """The jail settings a server started for ``context`` runs under; () outside a jail."""
+    active = jail.active()
+    return () if active is None else (str(active.root), jail.shape(context))
 
 
-def _safe_content_block(item: dict[str, Any]) -> dict[str, Any]:
-    """Replace undecodable media before it can reach model conversion."""
-    kind = item.get("type")
-    if kind in {"image", "audio"} and not _valid_media_data(item.get("data", "")):
-        return {"type": "text", "text": f'[{kind} content suppressed]'}
-    resource = item.get("resource")
-    if kind == "resource" and isinstance(resource, dict) and not _valid_media_data(resource.get("blob", "")):
-        return {"type": "text", "text": '[embedded resource content suppressed]'}
-    return item
+def transport_factory(server: MCPServer, *, timeout: float, context: Callable[[], Any]) -> Callable[[], Transport]:
+    """What makes ``server``'s transport, anew for each connection."""
+    if server.transport == "stdio":
+        return lambda: StdioTransport(server.command, server.args, env=server.env, name=server.name,
+                                      launch=functools.partial(jailed_launch, context()))
+    return lambda: StreamableHTTPTransport(server.url, headers=server.headers, name=server.name, timeout=timeout)
 
 
 def mcp_tool_result(result: dict[str, Any]) -> ToolResult:
-    blocks = [_safe_content_block(item) for item in result["content"]]
+    blocks = list(result["content"])
     if result.get("structuredContent") is not None:
         blocks.append({"type": "structured", "value": result["structuredContent"]})
-    return ToolResult(blocks=blocks, is_error=bool(result.get("isError")))
+    return ToolResult(blocks, is_error=bool(result.get("isError")))
 
 
 def resource_result(result: dict[str, Any]) -> ToolResult:
-    blocks: list[dict[str, Any]] = []
-    for item in result["contents"]:
-        uri = item.get("uri", "")
-        if "text" in item:
-            blocks.append({"type": "text", "text": f'[{uri}]\n{item["text"]}'})
-        elif "blob" in item and not _valid_media_data(item["blob"]):
-            blocks.append({"type": "text", "text": '[resource content suppressed]'})
-        elif "blob" in item:
-            blocks.append({
-                "type": "resource",
-                "resource": {
-                    "uri": uri,
-                    "mimeType": item.get("mimeType", "application/octet-stream"),
-                    "blob": item["blob"],
-                },
-            })
-    return ToolResult(blocks=blocks)
+    return ToolResult([
+        {"type": "text", "text": f'[{item.get("uri", "")}]\n{item["text"]}'} if "text" in item
+        else {"type": "resource", "resource": item}
+        for item in result["contents"] if "text" in item or "blob" in item])
 
 
 def prompt_result(result: dict[str, Any]) -> ToolResult:
-    """Preserve prompt media while rendering roles in a deterministic text form."""
+    said = [("description", {"type": "text", "text": result["description"]})] if result.get("description") else []
+    said += [(message.get("role", "user"), message.get("content")) for message in result["messages"]]
     blocks: list[dict[str, Any]] = []
-    if result.get("description"):
-        blocks.append({"type": "text", "text": f'[description]\n{result["description"]}'})
-    for message in result["messages"]:
-        role = message.get("role", "user")
-        content = message.get("content")
+    for label, content in said:
         if not isinstance(content, dict):
-            blocks.append({"type": "text", "text": f'[{role}]\n{compact_json(content)}'})
-            continue
-        item = _safe_content_block(content)
-        if item.get("type") == "text":
-            blocks.append({"type": "text", "text": f'[{role}]\n{item.get("text", "")}'})
+            content = {"type": "text", "text": compact_json(content)}
+        if content.get("type") == "text":
+            blocks.append({"type": "text", "text": f'[{label}]\n{content.get("text", "")}'})
         else:
-            blocks.append({"type": "text", "text": f'[{role}]'})
-            blocks.append(item)
-    return ToolResult(blocks=blocks)
+            blocks += {"type": "text", "text": f"[{label}]"}, content
+    return ToolResult(blocks)
+
+
+# Each control tool: the client call it makes, the arguments that takes
+# beside the server, and what the model gets of its answer (None: its JSON).
+_CONTROLS: dict[str, tuple[str, tuple[str, ...], Callable[[Any], Any] | None]] = {
+    "mcp_resource_list": ("list_resources", (), None),
+    "mcp_resource_templates": ("list_resource_templates", (), None),
+    "mcp_resource_read": ("read_resource", ("uri",), resource_result),
+    "mcp_resource_subscribe": ("subscribe_resource", ("uri",), None),
+    "mcp_resource_unsubscribe": ("unsubscribe_resource", ("uri",), None),
+    "mcp_prompt_list": ("list_prompts", (), None),
+    "mcp_prompt_get": ("get_prompt", ("name", "arguments"), prompt_result),
+}
+
+
+@functools.lru_cache(maxsize=1)
+def _control_tools(_generation: int) -> tuple[tuple[str, str], ...]:
+    return tuple((name, descriptions.load_description(name)) for name in CONTROL_TOOLS)
 
 
 # A tool of a server: the server's name, the tool's name there, and its
@@ -193,30 +132,20 @@ type RemoteTool = tuple[str, str, dict[str, Any]]
 
 
 class Server:
-    """One configured server and all the host knows of it."""
-
     def __init__(self, config: MCPServer) -> None:
         self.config = config
         self.redact = redactor(config)
-        # Its session, from the first time something needs it.
         self.client: MCPClient | None = None
-        # What the client's server was started under (`jail_key`).
-        self.started_under: tuple = ()
-        # Its last failure, redacted; "" once it works again.
-        self.error = ""
-        # Whether its tools, if it has any, are to be listed before the next
-        # model call: it was just connected, or it said they changed.
-        self.stale = False
-        # What it last listed, each tool's name first in the letters a
-        # public name has.
+        self.started_under: tuple = ()  # `jail_key`
+        self.error = ""  # the last failure, redacted; "" once it works again
+        self.stale = False  # its tools are to be listed before the next model call
+        # Its last listing: each tool's normalized name with its remote tuple.
         self.listed: list[tuple[str, RemoteTool]] = []
 
     def called(self, name: str) -> bool:
-        """Whether the casefolded ``name`` is this server's, as configured or normalized."""
         return name in (self.config.name.casefold(), self.config.normalized_name.casefold())
 
 
-# What js does with each notification that is an event.
 _NOTIFICATION_EVENTS = {
     "notifications/message": "mcp_log",
     "notifications/progress": "mcp_progress",
@@ -225,16 +154,11 @@ _NOTIFICATION_EVENTS = {
 
 
 class MCPHost:
-    """Own clients and lazy remote metadata for one js session."""
+    """One js session's MCP servers. ``reach`` in its methods is the agent's
+    tool list as it stands for MCP (`policy.McpReach`); None is no list."""
 
-    def __init__(
-        self,
-        config: MCPConfiguration,
-        *,
-        client_factory: Callable[..., MCPClient] = MCPClient,
-        telemetry: Any = None,
-        event_sink: Callable[..., Any] | None = None,
-    ) -> None:
+    def __init__(self, config: MCPConfiguration, *, client_factory: Callable[..., MCPClient] = MCPClient,
+                 telemetry: Any = None, event_sink: Callable[..., Any] | None = None) -> None:
         self.config = config
         self.servers = {server.name: Server(server) for server in config.servers}
         self.request_timeout = float(config.request_timeout_s or _settings.default_value("MCP_TIMEOUT"))
@@ -245,32 +169,22 @@ class MCPHost:
         # The ToolContext of the turn the host works for, whose jail settings
         # its stdio servers start under (`jailed_launch`); the turn sets it.
         self.tool_context: Any = None
-        # Every server's tools by the name the model calls them by.
-        self.remote_tools: dict[str, RemoteTool] = {}
-        # A catalog line for each name that more than one tool came to.
-        self._collisions: tuple[CatalogEntry, ...] = ()
+        self.remote_tools: dict[str, RemoteTool] = {}  # by the name the model calls them by
+        self._collisions: list[CatalogEntry] = []
         self._reserved_public_names: set[str] = set()
         self._reported_public_collisions: set[str] = set()
         # One `connect_eager` at a time: the REPL's at its start and a turn's.
         self._eager_lock = asyncio.Lock()
-        # The eager servers `connect_eager` has said are down.
         self._eager_reported: set[str] = set()
         self._closed = False
-        # `control_tools`: the descriptions' generation it was read at, and it.
-        self._controls: tuple[int, tuple[tuple[str, str], ...]] | None = None
 
     @property
     def clients(self) -> dict[str, MCPClient]:
-        """The session of each server something has needed so far."""
         return {name: server.client for name, server in self.servers.items() if server.client is not None}
 
     def control_tools(self) -> tuple[tuple[str, str], ...]:
-        """Each MCP control's name and description, read once per host and
-        again only after the descriptions are reloaded (`/tools edit`)."""
-        current = descriptions.generation()
-        if self._controls is None or self._controls[0] != current:
-            self._controls = (current, tuple((name, descriptions.load_description(name)) for name in CONTROL_TOOLS))
-        return self._controls[1]
+        """Each MCP control's name and description. Every `tools` lookup asks."""
+        return _control_tools(descriptions.generation())
 
     def reserve_public_names(self, names: set[str]) -> None:
         """Withhold MCP names already claimed by the turn's native surface."""
@@ -286,15 +200,11 @@ class MCPHost:
         return True
 
     def _report_collision(self, public: str, **payload: Any) -> None:
-        """Raise the event for a name more than one tool came to, once per host."""
         if public not in self._reported_public_collisions:
             self._reported_public_collisions.add(public)
             self._event("mcp_catalog_collision", tool=public, **payload)
 
     def _available(self, name: str, reach: Any) -> bool:
-        """Whether the host has tool ``name`` and ``reach``, the agent's tool
-        list as it stands for MCP (`policy.McpReach`; None is no list), makes
-        it loadable."""
         if self._closed:
             return False
         remote = self.remote_tools.get(name)
@@ -304,24 +214,18 @@ class MCPHost:
         return reach is None or reach.admits(name, server)
 
     def _reached(self, reach: Any) -> list[Server]:
-        """The servers ``reach`` lets the agent have anything of."""
         return [server for server in self.servers.values()
                 if reach is None or reach.reaches(server.config.normalized_name)]
 
     def _eager_server(self, server: Server, reach: Any) -> bool:
-        """Whether ``reach`` can make a tool of ``server`` eager."""
         config = server.config
         return config.load == "eager" if reach is None else reach.eager_server(config.normalized_name, config.load)
 
     async def connect_eager(self, reach: Any = None, *, say: bool = True) -> tuple[tuple[str, str], ...]:
-        """Connect the servers whose tools ``reach`` (`policy.McpReach`, the
-        agent's tool list as it stands for MCP; None is no list) can make
-        eager, and list their tools, so `eager_names` has them before the
-        first model call. A server already up under this turn's jail is
-        left as it is, one up under another is started again, and one
-        whose last start failed is not tried again here: tool_discovery
-        retries it, and its catalog line says why it is down.
-        Returns each such server that is down, with its error, once per
+        """Connect the servers that can have an eager tool, and list their
+        tools, so `eager_names` has them before the first model call. One whose
+        last start failed is skipped: a tool_discovery that reaches it tries
+        again. Returns each such server that is down, with its error, once per
         host; nothing, and none counted as said, when not ``say``."""
         self._require_open()
         async with self._eager_lock:
@@ -335,59 +239,49 @@ class MCPHost:
             return down
 
     def server_loads(self, reach: Any = None) -> tuple[tuple[str, str, str], ...]:
-        """Each server ``reach`` lets the agent have: its name, `eager` when
-        a tool of it can be eager for the agent, else `lazy`, and its last
-        error ("" when none)."""
-        names = self.eager_names(reach)
-        eager = {self.remote_tools[name][0] for name in names}
+        """Each server the agent has: its name, `eager` when a tool of it can
+        be eager for the agent, else `lazy`, and its last error ("" when none)."""
+        eager = {self.remote_tools[name][0] for name in self.eager_names(reach)}
         known = {remote[0] for remote in self.remote_tools.values()}
-
-        def load(server: Server) -> str:
+        loads = []
+        for server in self._reached(reach):
             # Once its tools are known, a server is eager when one of them is.
             name = server.config.name
-            return "eager" if (name in eager if name in known else self._eager_server(server, reach)) else "lazy"
-
-        return tuple((server.config.name, load(server), server.error) for server in self._reached(reach))
+            can = name in eager if name in known else self._eager_server(server, reach)
+            loads.append((name, "eager" if can else "lazy", server.error))
+        return tuple(loads)
 
     def eager_names(self, reach: Any = None) -> frozenset[str]:
-        """The tools the host knows that ``reach`` makes eager: on the
-        agent's surface without a load (`policy.McpReach.mode`)."""
-        names = set()
-        for public, (server_name, _remote, _raw) in self.remote_tools.items():
-            config = self.servers[server_name].config
-            mode = config.load if reach is None else reach.mode(public, config.normalized_name, config.load)
-            if mode == "eager":
-                names.add(public)
-        return frozenset(names)
+        """The known tools that are on the agent's surface without a load."""
+        def mode(public: str, config: MCPServer) -> str:
+            return config.load if reach is None else reach.mode(public, config.normalized_name, config.load)
+
+        return frozenset(public for public, remote in self.remote_tools.items()
+                         if mode(public, self.servers[remote[0]].config) == "eager")
 
     def initial_catalog(self, reach: Any = None) -> tuple[CatalogEntry, ...]:
-        """Only generic controls are visible before an MCP-scoped discovery."""
         return tuple(
             CatalogEntry(f"mcp:{name}", name, description, "mcp", "mcp")
             for name, description in self.control_tools() if self._available(name, reach)
         )
 
     def is_server_source(self, source: str, reach: Any = None) -> bool:
-        """Return whether source exactly names one configured MCP server."""
         scope = source.strip().casefold()
         return any(server.called(scope) for server in self._reached(reach))
 
     async def discover(self, query: str = "", source: str = "", *, aliases: Mapping[str, str] | None = None,
                        reach: Any = None) -> tuple[CatalogEntry, ...]:
         """Connect the servers the query is about and list what they offer,
-        unranked. With ``reach`` (`policy.McpReach`, the agent's tool list as
-        it stands for MCP) only the servers it reaches are connected and only
-        what it admits is listed."""
+        unranked: ``source``'s, or every server's and the controls."""
         self._require_open()
-        scope = source.strip().casefold()
         servers = self._reached(reach)
-        if scope and scope != "mcp":
-            servers = [server for server in servers if server.called(scope)]
-            await self._connect(servers, retry=True)
+        if scope := source.strip().casefold():
+            asked = servers = [server for server in servers if server.called(scope)]
         else:
-            await self._connect(self._asked_about(servers, search_tokens(query) - {"mcp"}, aliases or {}), retry=True)
-        entries = [entry for server in servers if scope != "mcp" for entry in self._server_entries(server, reach)]
-        if scope in ("", "mcp"):
+            asked = self._asked_about(servers, search_tokens(query) - {"mcp"}, aliases or {})
+        await self._connect(asked, retry=True)
+        entries = [entry for server in servers for entry in self._server_entries(server, reach)]
+        if not scope:
             entries += self.initial_catalog(reach)
             entries += (entry for entry in self._collisions
                         if entry.source == "mcp" and (reach is None or reach.admits(entry.name)))
@@ -402,14 +296,10 @@ class MCPHost:
         if not named:
             return servers
         targets = [canonical for canonical, public in aliases.items() if terms & search_tokens(public)]
-        return [server for server in servers if server in named or any(target.startswith((
-            f"{server.config.normalized_name}__",
-            f"{server.config.normalized_name[:MAX_PUBLIC_TOOL_NAME // 3]}__",
-        )) for target in targets)]
+        return [server for server in servers if server in named or any(
+            target.startswith(policy.server_heads(server.config.normalized_name)) for target in targets)]
 
     def _server_entries(self, server: Server, reach: Any) -> list[CatalogEntry]:
-        """The catalog's lines for ``server``: its state, and its tools that
-        ``reach`` admits."""
         config = server.config
         entries = [entry for entry in self._collisions if entry.source == config.name]
         if server.error:
@@ -448,7 +338,6 @@ class MCPHost:
         self._event("mcp_server_error", server=server.config.name, error=server.error)
 
     def _require_open(self) -> None:
-        """A closed host stays closed: nothing connects, refreshes or calls again."""
         if self._closed:
             raise MCPClientError("MCP host is closed")
 
@@ -468,19 +357,14 @@ class MCPHost:
         await self.refresh()
 
     async def _client(self, server: Server) -> MCPClient:
-        """``server``'s session, connected, under this turn's jail."""
-        self._require_open()
-        # A stdio server is a process js starts, inside the jail under
-        # `js -C`. An HTTP server runs where its operator put it; the jail
-        # shares the network, and reaches it as it reaches any listener.
+        # js does not start HTTP servers, so a change of jail does not restart them.
         under = jail_key(self.tool_context) if server.config.transport == "stdio" else ()
         if server.client is not None and server.started_under != under:
-            # Started outside this jail, or under other jail settings: it
-            # serves nothing more, and starts again under these.
             stopped, server.client = server.client, None
             server.listed = []
             self._name_tools()
             await stopped.close()
+        self._require_open()
         if server.client is None:
             server.client = self._client_factory(
                 transport_factory(server.config, timeout=self.request_timeout, context=lambda: self.tool_context),
@@ -504,26 +388,21 @@ class MCPHost:
             if self.channel_sink is not None:
                 self.channel_sink(server.config.name, server.redact(params))
         elif method in _NOTIFICATION_EVENTS:
-            self._event(_NOTIFICATION_EVENTS[method], **{**server.redact(params), "server": server.config.name})
+            self._event(_NOTIFICATION_EVENTS[method], server.redact(params), server=server.config.name)
 
-    def _event(self, kind: str, /, **payload: Any) -> None:
-        # A server's notification fields arrive as keywords; the names the
-        # receivers take positionally (telemetry's ``kind``, the event sink's
-        # ``event``, either's ``self``) are renamed, never dropped.
-        def renamed(reserved: tuple[str, ...]) -> dict[str, Any]:
-            fields = dict(payload)
-            for name in reserved:
-                if name in fields:
-                    alias = f"notification_{name}"
-                    if alias in fields:
-                        fields["notification_fields"] = dict(payload)
-                    fields[alias] = fields.pop(name)
-            return fields
-
-        if self.telemetry is not None:
-            self.telemetry.event(kind, **renamed(("kind", "self")))
-        if self.event_sink is not None:
-            self.event_sink(kind, **renamed(("event", "self")))
+    def _event(self, kind: str, sent: Mapping[str, Any] = MappingProxyType({}), **own: Any) -> None:
+        """Raise ``kind`` with js's ``own`` fields and those a server ``sent``.
+        Fields are keywords to both receivers: a sent one that is an own one's
+        or a parameter's name goes as notification_NAME."""
+        for receive, taken in ((getattr(self.telemetry, "event", None), ("kind", "self")),
+                               (self.event_sink, ("event", "self", "sink_extra"))):
+            if receive is not None:
+                clash = [name for name in sent if name in taken or name in own]
+                fields = {name: value for name, value in sent.items() if name not in clash}
+                fields |= {f"notification_{name}": sent[name] for name in clash}
+                if len(fields) < len(sent):
+                    fields["notification_fields"] = {**sent, **own}
+                receive(kind, **fields, **own)
 
     async def refresh(self) -> None:
         """List again the tools of each server whose list is stale. One whose
@@ -554,16 +433,13 @@ class MCPHost:
         ]
 
     def _name_tools(self) -> None:
-        """Give each listed tool the name the model calls it by, server__tool.
-        Tools that come to the same one each get a name of their own instead,
-        and the catalog a line that says so."""
+        """Name each listed tool server__tool. Tools that come to the same one
+        each get a name of their own instead, and the catalog a line that says so."""
         claims: dict[str, list[tuple[str, RemoteTool]]] = {}
         for server in self.servers.values():
             for component, tool in server.listed:
-                public = _bounded_public_name(server.config.normalized_name, component)
-                claims.setdefault(public, []).append((component, tool))
-        self.remote_tools = {}
-        collisions = []
+                claims.setdefault(_public_name(server.config.normalized_name, component), []).append((component, tool))
+        self.remote_tools, self._collisions = {}, []
         for public, same in claims.items():
             if self._public_name_reserved(public):
                 continue
@@ -573,42 +449,34 @@ class MCPHost:
             servers = [tool[0] for _component, tool in same]
             across = len(set(servers)) > 1
             exposed: list[tuple[str, str]] = []
-            for component, tool in same:
-                name, remote, raw = tool
-                aliases = (_collision_public_name(self.servers[name].config.normalized_name, component, remote,
-                                                  occurrence, scope=name if across else "")
+            for component, (name, remote, raw) in same:
+                normalized, scope = self.servers[name].config.normalized_name, name if across else ""
+                aliases = (_public_name(normalized, f"{component}_{_digest(f'{scope}\0{remote}\0{occurrence}')}")
                            for occurrence in itertools.count())
                 alias = next(alias for alias in aliases if alias not in claims and alias not in self.remote_tools)
                 if not self._public_name_reserved(alias):
-                    self.remote_tools[alias] = tool
-                    exposed.append((raw["name"], alias) if not across else (f'{name}/{raw["name"]}', alias))
+                    self.remote_tools[alias] = (name, remote, raw)
+                    exposed.append((f'{name}/{raw["name"]}' if across else raw["name"], alias))
             if across:
                 self._report_collision(public, servers=servers)
                 said = (f'use disambiguated IDs {", ".join(f"{name} as mcp:{alias}" for name, alias in exposed)}.'
                         if exposed else 'a native tool holds every disambiguated name, so none is loadable.')
-                digest = _digest("\0".join((public, *(f"{tool[0]}/{tool[1]}" for _component, tool in same))))
-                collisions.append(CatalogEntry(
-                    f"mcp:collision:cross:{digest}", public,
-                    f'MCP tools from multiple servers collide as {public}; {said}', "mcp", "mcp", loadable=False))
+                said, source = f'MCP tools from multiple servers collide as {public}; {said}', "mcp"
+                tag = f"cross:{_digest("\0".join((public, *(f"{tool[0]}/{tool[1]}" for _component, tool in same))))}"
             else:
-                server = self.servers[servers[0]].config
-                self._report_collision(public, server=server.name,
-                                       remote_names=[tool[2]["name"] for _component, tool in same])
+                source, config = servers[0], self.servers[servers[0]].config
+                self._report_collision(public, server=source, remote_names=[tool[2]["name"] for _component, tool in same])
                 said = (f'MCP tool names {", ".join(name for name, _alias in exposed)} normalize to the same public '
-                        f'name; exposed with disambiguated names: {", ".join(alias for _name, alias in exposed)}')
-                collisions.append(CatalogEntry(
-                    f"mcp:collision:{server.normalized_name}:{_digest(f'{server.name}\0{public}')}", public,
-                    said[:240], "mcp", server.name, loadable=False))
-        self._collisions = tuple(collisions)
+                        f'name; exposed with disambiguated names: {", ".join(alias for _name, alias in exposed)}')[:240]
+                tag = f"{config.normalized_name}:{_digest(f'{source}\0{public}')}"
+            self._collisions.append(CatalogEntry(f"mcp:collision:{tag}", public, said, "mcp", source, loadable=False))
 
     def server_instructions(self, names: Iterable[str] = (), server: str = "") -> dict[str, str]:
-        """Initialize-time instructions for `server` and the servers behind tool `names`."""
         servers = {self.remote_tools[name][0] for name in names if name in self.remote_tools} | {server}
         return {name: self.servers[name].redact(client.instructions) for name, client in sorted(self.clients.items())
                 if name in servers and client.instructions.strip()}
 
     def load(self, item_id: str, reach: Any = None) -> list[str] | None:
-        """Validate one catalog id; the caller owns the turn-scoped loaded set."""
         name = item_id.removeprefix("mcp:")
         return [name] if self._available(name, reach) else None
 
@@ -623,8 +491,6 @@ class MCPHost:
         """What ``request`` gets from ``server``, or the error it raises,
         without the server's credentials."""
         try:
-            # The server as this turn's jail has it: one started under
-            # another is started again first.
             return server.redact(await request(await self._client(server)))
         except Exception as exc:
             exc.args = (server.redact(str(exc).strip()) or type(exc).__name__,)
@@ -632,10 +498,11 @@ class MCPHost:
 
     def _remote_tool(self, name: str, reach: Any) -> Tool:
         raw = self.remote_tools[name][2]
-        given = raw.get("inputSchema")
-        schema = given if isinstance(given, dict) else {}
-        properties = schema.get("properties")
-        required = schema.get("required")
+        schema = raw.get("inputSchema")
+        if not isinstance(schema, dict):
+            schema = {}
+        properties, required = schema.get("properties", {}), schema.get("required")
+        usable = schema.get("type") == "object" and isinstance(properties, dict)
 
         async def call(**kwargs: Any) -> ToolResult:
             if not self._available(name, reach):
@@ -647,48 +514,30 @@ class MCPHost:
             except Exception as exc:  # noqa: BLE001 - the agent gets the reason, not a traceback
                 return ToolResult.text(f"ERROR: MCP server {server!r} tool {remote!r} failed: {exc}", is_error=True)
 
-        if schema.get("type") != "object" or not isinstance(schema.get("properties", {}), dict):
-            schema = {"type": "object", "properties": properties if isinstance(properties, dict) else {},
-                      "required": required if isinstance(required, list) else [], "additionalProperties": False}
-        return Tool(
-            name,
-            str(raw.get("description") or 'MCP tool'),
-            call,
-            properties if isinstance(properties, dict) else {},
-            tuple(required) if isinstance(required, list) else (),
-            input_schema=dict(schema),
-        )
+        return Tool(name, str(raw.get("description") or 'MCP tool'), call,
+                    properties if isinstance(properties, dict) else {},
+                    tuple(required) if isinstance(required, list) else (), input_schema=schema if usable else None)
 
     def _control_tool(self, name: str, reach: Any) -> Tool:
-        async def ask(server: str, method: str, *args: Any) -> Any:
+        method, takes, shown = _CONTROLS[name]
+
+        async def handler(server: str, **given: Any) -> Any:
             found = self.servers.get(server)
             self._require_open()
             if found is None or found.client is None or found not in self._reached(reach):
                 raise ValueError(f'MCP server {server!r} is not initialized')
-            return await self._ask(found, lambda client: getattr(client, method)(*args, timeout=self.request_timeout))
+            answer = await self._ask(found, lambda client: getattr(client, method)(
+                *map(given.get, takes), timeout=self.request_timeout))
+            if method.endswith("subscribe_resource"):
+                answer = {"server": server, **given, "subscribed": method == "subscribe_resource"}
+            return (shown or compact_json)(answer)
 
         text = {"type": "string"}
-        params: dict[str, Any] = {"server": text, "uri": text}
-        required = ("server", "uri")
-        if name in _LIST_CONTROLS:
-            async def handler(server: str):
-                return compact_json(await ask(server, _LIST_CONTROLS[name]))
-            params, required = {"server": text}, ("server",)
-        elif name == "mcp_resource_read":
-            async def handler(server: str, uri: str):
-                return resource_result(await ask(server, "read_resource", uri))
-        elif name == "mcp_prompt_get":
-            async def handler(server: str, name: str, arguments: dict | None = None):
-                return prompt_result(await ask(server, "get_prompt", name, arguments or None))
-            params = {"server": text, "name": text, "arguments": {"type": "object", "additionalProperties": text}}
-            required = ("server", "name")
-        else:
-            subscribe = name == "mcp_resource_subscribe"
-
-            async def handler(server: str, uri: str):
-                await ask(server, "subscribe_resource" if subscribe else "unsubscribe_resource", uri)
-                return compact_json({"server": server, "uri": uri, "subscribed": subscribe})
-        return Tool(name, dict(self.control_tools())[name], handler, params, required)
+        params = {key: text for key in ("server", *takes)}
+        if "arguments" in params:
+            params["arguments"] = {"type": "object", "additionalProperties": text}
+        return Tool(name, dict(self.control_tools())[name], handler, params,
+                    tuple(key for key in params if key != "arguments"))
 
     async def close(self) -> None:
         self._closed = True

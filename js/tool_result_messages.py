@@ -68,7 +68,7 @@ def _mixed_result_parts(result: Any) -> tuple[str, list[Any]]:
             text.append(str(block.get("text", "")))
         elif kind in {"image", "audio"}:
             try:
-                data = base64.b64decode(str(block.get("data", "")), validate=True)
+                data = base64.b64decode(block.get("data") or None, validate=True)
             except (ValueError, TypeError):
                 text.append(f'ERROR: invalid {kind} content')
                 continue
@@ -84,7 +84,7 @@ def _mixed_result_parts(result: Any) -> tuple[str, list[Any]]:
                 text.append('[embedded resource {uri}]\n{resource_text}'.format(uri=uri, resource_text=resource['text']))
             elif resource.get("blob") is not None:
                 try:
-                    data = base64.b64decode(str(resource["blob"]), validate=True)
+                    data = base64.b64decode(resource["blob"] or None, validate=True)
                 except (ValueError, TypeError):
                     text.append(f'ERROR: invalid embedded resource {uri}')
                     continue

@@ -34,7 +34,8 @@ def test_notification_server_and_kind_fields_are_delivered(method, event):
         await host.discover(source=server.name)
         client = host.clients[server.name]
         client.notify(method, {"server": "remote override", "kind": "remote-kind", "data": "payload"})
-        assert emitted[-1] == (event, {"server": server.name, "kind": "remote-kind", "data": "payload"})
+        assert emitted[-1] == (event, {"server": server.name, "notification_server": "remote override",
+                                       "kind": "remote-kind", "data": "payload"})
         record = json.loads(stream.getvalue().splitlines()[-1].removeprefix("FLIGHT "))
         assert record["kind"] == event
         assert record["server"] == server.name
