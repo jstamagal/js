@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from . import (
+    allocator,
     cache_keepalive,
     compaction_attempt,
     compaction_settings,
@@ -344,6 +345,7 @@ async def compact_now(
         tokens.reset()
         context.summary_failures = 0
         history_rewritten(context)
+        allocator.trim()
         result = msgs.COMPACTED.said(keep_from=keep_from, total=original_len, model=compact_model)
         attempt.finish("success", result)
         if emit is not None:
