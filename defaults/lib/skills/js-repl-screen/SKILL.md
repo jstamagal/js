@@ -41,7 +41,7 @@ start_repl (js/repl.py)                    once per process
     Turns (state.turns)                    -> the sent lines that wait, run in order
     status_bar.tick task                   -> looks 10x/s busy, 1x/s idle, and
                                               repaints when a bar reads otherwise
-  print_resume_hint; maybe exec_session (/sessions search, /new re-exec js)
+  print_resume_hint; maybe exec_session (/session, /new re-exec js)
 ```
 
 The screen has these regions, top to bottom (`screen.build_app`):
@@ -59,10 +59,8 @@ armed) → `:` ex line (vi, only while focused) → search toolbar. A
 |---|---|---|
 | Startup, input loop, queue, steering, status-bar data, resume replay | `js/repl.py` | `start_repl`, `Repl.run`, `Repl._on_line`, `Turns.send`, `Turns.advance`, `Turns.run_turn`, `Repl.status`, `Repl._show_resume` |
 | Live session state | `js/repl_state.py` | `ReplState.config_for_turn`, `QUIT_WORDS` |
-| The command table, the shell's too | `js/commands.py` | `COMMANDS`, `Command` |
-| Dispatch, `/help` `/load` `/alias`, jsrc replay | `js/repl_commands.py` | `handle_command`, `run_command` |
+| Command table, dispatch, `/help` `/load` `/alias`, jsrc replay | `js/repl_commands.py` | `COMMANDS`, `Command`, `handle_command`, `run_command` |
 | The other commands, by area | `js/repl_{agent,hook,job,model,session,settings,window,workspace}_commands.py` | `_cmd_NAME` |
-| A shell command typed in the REPL | `js/repl_shell_commands.py` | `run`: `js NAME ...` in a child, a `command` job |
 | `/set` `/fset` `/on` back ends | `js/setcmd.py` | `set_command`, `fset_command`, `on_command` |
 | Markdown commands (`etc/commands/*.md`) | `js/prompt_commands.py` | `discover`, `expand` |
 | Layout, key handlers, `Windows`, each window's `Pane`, stdout capture | `js/screen.py` | `build_app`, `bind_actions`, `Windows`, `Pane`, `_ScreenStdout` |
@@ -90,7 +88,7 @@ armed) → `:` ex line (vi, only while focused) → search toolbar. A
 | Every printed string (format source) | `js/messages.py` | `Message`, `STATUS_*`, `CALL_STATS`, `FOLD_HINT_EXPAND` |
 | Output sanitiser (NOT key parsing) | `js/control_sequences.py` | `StreamCleaner`, `clean` |
 | Cell widths, wrapping | `js/text_layout.py` | `cells`, `wrap_words`, `block_width` |
-| Pickers | `js/picker.py` (model/provider), `js/session_picker.py`, `js/skill_picker.py` (prompt_toolkit); `js/login_tui*.py` (the `js auth login` app) | |
+| Pickers | `js/picker.py` (model/provider), `js/session_picker.py`, `js/skill_picker.py` (prompt_toolkit); `js/login_tui*.py` (the `js --login` app) | |
 | MOTD, resume replay | `js/motd.py`, `js/resume_view.py` | |
 
 ## Input loop, turn queue, steering
@@ -156,6 +154,8 @@ kind `turn`, which keeps `state.messages` single-writer. A turn runs:
 - Otherwise the user message is discarded (`TURN_ABORTED`), its line goes back
   to the input line, its notes are
   requeued and a `turn_aborted` mark is added.
+- When the session ends (`/quit`, `^D`, SIGTERM, a closed terminal) nothing is
+  discarded: the message stays in the chat, answered or not.
 
 Ctrl-C (`interrupt`) does several things depending on state (`screen._ctrl_c`):
 - it cancels the turn and gives the queued lines back;
@@ -234,10 +234,9 @@ printed once by `display.print_answer` (see `references/rendering-and-themes.md`
 - **Calling `control_sequences.py` the key parser.** It sanitises model and tool
   *output*. Keys are decoded by prompt_toolkit; js only names them.
 - **Adding a command without its `Message`.** `Command.doc` must be a
-  `msgs.Message` (a `CMD_*` or `COMMAND_*` entry in `js/messages.py`).
+  `msgs.Message` (a `CMD_*` entry in `js/messages.py`).
 - **Naming a handler that is not there.** A row names its code as text
-  (`repl="repl_x_commands._cmd_x"`), so a typo shows only when the command
-  runs; `tests/test_command_table.py` resolves every row.
+  (`"repl_x_commands._cmd_x"`), so a typo shows only when the command runs.
 - **Printing from a worker thread with `sys.__stdout__`.** That paints over the
   full-screen app. Use `print`/`msgs.say` (they go through `_ScreenStdout`), or
   `screen.writing(pane)` to aim at a window.
@@ -291,10 +290,8 @@ def test_hi(monkeypatch, tmp_path, capsys):
 ```
 js/repl.py                 start_repl, Repl, Turns (queue/steer), status data, resume
 js/repl_state.py           ReplState, QUIT_WORDS
-js/commands.py             COMMANDS, the one table of js NAME and /NAME
-js/repl_commands.py        handle_command, run_command, /help /load /alias, rc replay
-js/repl_*_commands.py      agent hook job model session settings window workspace commands
-js/repl_shell_commands.py  js NAME run from the REPL, in a child process
+js/repl_commands.py        COMMANDS table, handle_command, run_command, /help /load /alias, rc replay
+js/repl_*_commands.py      agent hook job model session settings window workspace command rows
 js/setcmd.py               /set /fset /on implementations
 js/prompt_commands.py      etc/commands/*.md markdown commands
 js/replcomplete.py         Tab completion
@@ -326,7 +323,7 @@ js/fset.py                 formats, palette, colours, themes
 js/messages.py             every printed message (the fset formats)
 js/control_sequences.py    output sanitiser
 js/text_layout.py          cells, wrapping, width
-js/picker.py js/session_picker.py js/skill_picker.py js/login_tui*.py   pickers, js auth login
+js/picker.py js/session_picker.py js/skill_picker.py js/login_tui*.py   pickers, js --login
 js/motd.py js/resume_view.py   MOTD, resume replay
 defaults/etc/fset              stock fset entries
 defaults/etc/themes/           bitchx claude crush github paper splash3

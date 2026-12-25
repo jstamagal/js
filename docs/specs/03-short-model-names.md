@@ -1,6 +1,6 @@
 # Short model names: `opus`, `sol`, `terra` ...
 
-**State:** built on branch `short-names`, with model roles in place of the files of points 1 and 5: a table of stock names in `js/model_roles.py`, and a role of the same name in `MODEL_ROLES` replaces one. `js models names` is the list of point 4.
+**State:** designed in talk. Nothing built.
 
 ## Why
 

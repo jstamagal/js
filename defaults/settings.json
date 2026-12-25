@@ -4,11 +4,11 @@
     "_comment": "Which model answers, where its requests go, and what they carry.",
     "model": {
       "_comment": "The model the main agent runs and how hard it thinks.",
-      "_MODEL": "What js runs on when you don't pass -m: a role of MODEL_ROLES by its name, a short name like opus or sol (js models names lists them), or a model written provider/model. Stock is the role default. The provider part is the name of a login in ~/.js/etc/auth/logins.toml or a provider js knows. A bare model name with no provider/ in front goes to PROVIDER, or with none set, to BASE_URL as an OpenAI-compatible endpoint.",
+      "_MODEL": "What js runs on when you don't pass -m: a role of MODEL_ROLES by its name, a short name like opus or sol (js --list-models names lists them), or a model written provider/model. Stock is the role default. The provider part is the name of a login in ~/.js/etc/auth/logins.toml or a provider js knows. A bare model name with no provider/ in front goes to PROVIDER, or with none set, to BASE_URL as an OpenAI-compatible endpoint.",
       "MODEL": "default",
       "_EFFORT": "Thinking effort word, sent as typed: one of the words below or any other word. A model js recognizes may take a ladder word as its nearest effort; the run line shows what was sent. Clear with `set -EFFORT`. The effort MODEL_ROLES gives the role a run is on beats this one, and -r, JS_EFFORT and /set beat both. A subagent's agent.yaml reasoning beats this and the effort it inherits from its parent; its role's effort beats that, and a task call's reasoning beats all.",
       "EFFORT": "medium",
-      "_MODEL_ROLES": "The models, by role name. js ships none: set yours here or on js auth login's Roles tab. A role is a main model, the models that take over from it, in order, and an effort: {\"model\": MAIN, \"fallback\": [NEXT, ...], \"effort\": \"low\"}; fallback and effort may be left out, and \"tiny\": MAIN is the short form. MAIN and each fallback is provider/model, a short name like opus, or a family with its lowest version, like gpt-luna >= 6: the newest one your logins list. A role called like a short name pins it: \"opus\": \"cpa/claude-opus-5-5\". js goes on to the next when one has no login here or its request fails for good, says so, and stays there for the rest of the run. A role's name works wherever a model's does: -m tiny, /model tiny, JS_MODEL, agent.yaml model:. Roles js asks for: default, the main chat; tiny, chat titles; commit, js commit; look, do, check and custom, the subagents of those names, and any other subagent by its own name. smol, vision, fast, slow, visual-design and any name of your own are there for -m. With nothing set tiny uses smol, commit smol then default, visual-design vision then default, and the rest default; a subagent runs on the model of the agent that starts it, and smol on nothing.",
+      "_MODEL_ROLES": "The models, by role name. js ships none: set yours here or on js --login's Roles tab. A role is a main model, the models that take over from it, in order, and an effort: {\"model\": MAIN, \"fallback\": [NEXT, ...], \"effort\": \"low\"}; fallback and effort may be left out, and \"tiny\": MAIN is the short form. MAIN and each fallback is provider/model, a short name like opus, or a family with its lowest version, like gpt-luna >= 6: the newest one your logins list. A role called like a short name pins it: \"opus\": \"cpa/claude-opus-5-6\". js goes on to the next when one has no login here or its request fails for good, says so, and stays there for the rest of the run. A role's name works wherever a model's does: -m tiny, /model tiny, JS_MODEL, agent.yaml model:. Roles js asks for: default, the main chat; tiny, chat titles; commit, js --commit; look, do, check and custom, the subagents of those names, and any other subagent by its own name. smol, vision, fast, slow, visual-design and any name of your own are there for -m. With nothing set tiny uses smol, commit smol then default, visual-design vision then default, and the rest default; a subagent runs on the model of the agent that starts it, and smol on nothing.",
       "MODEL_ROLES": {},
       "_AUTO_TITLE": "on: after the first exchange of an untitled chat, the tiny role names it the way /name does, and names it again once when the first name could only guess. The top bar shows the name. With tiny and smol both unset no title is asked for. off: chats keep only the names /name gives them.",
       "AUTO_TITLE": true,
@@ -126,7 +126,7 @@
     "_comment": "The agent a run uses, what it reads and which skills it has.",
     "agent": {
       "_comment": "Which agent a run uses.",
-      "_DEFAULT_AGENT": "Agent a run uses when neither --agent nor js commit names one and it opens no saved chat, which keeps its own. Each directory name uses letters, digits, '_' or '-'. Join nested names with '/', as in meta/workflow-creator. Read once at startup, so a `set` here reaches later runs through /save.",
+      "_DEFAULT_AGENT": "Agent a run uses when neither --agent nor --commit names one and it opens no saved chat, which keeps its own. Each directory name uses letters, digits, '_' or '-'. Join nested names with '/', as in meta/workflow-creator. Read once at startup, so a `set` here reaches later runs through /save.",
       "DEFAULT_AGENT": "defaultagent"
     },
     "instructions": {
@@ -708,7 +708,7 @@
       "_comment": "A line typed while a turn runs.",
       "_STEER_MODE": "What a line typed while a turn runs does. now: it reaches the model at the turn's next tool boundary, as a user message; a running shell command or kernel cell goes on and does not hold it up. A turn with no boundary left gets it after it ends, as with batch. batch: every line typed during the turn goes in as ONE message after it ends. one: each line is its own turn, in order.",
       "STEER_MODE": "now",
-      "_ACP_STEER_TIMEOUT": "Seconds `js acp` keeps a turn after a cancel, for the prompt that steers it. A client steers with a cancel and then a prompt. After the cancel nothing starts: a running tool goes on, a subagent waits at its next step, and the prompt joins when the tool is done. With no prompt in that time all of it is stopped. A turn with nothing running ends at the cancel, and 0 ends each one there.",
+      "_ACP_STEER_TIMEOUT": "Seconds `js --acp` keeps a turn after a cancel, for the prompt that steers it. A client steers with a cancel and then a prompt. After the cancel nothing starts: a running tool goes on, a subagent waits at its next step, and the prompt joins when the tool is done. With no prompt in that time all of it is stopped. A turn with nothing running ends at the cancel, and 0 ends each one there.",
       "ACP_STEER_TIMEOUT": 2
     },
     "loop": {
@@ -769,7 +769,7 @@
     "_comment": "Keys on your screen, the environment js reads, and its scheduled jobs.",
     "privacy": {
       "_comment": "Who sees your keys.",
-      "_PARANOID_MODE": "Whether js hides keys on your own screen and from the processes its tools start: off or on. off: keys echo as typed and print in full, and shell commands, terminal sessions and the kernel get all of js's environment. on: login and install prompts do not echo, /set shows a secret as <set>, js auth login shows a key's ends only, a shell command gets only SHELL_ENV_KEEP and its env names, and under js -C the kernel and terminal sessions get only SHELL_ENV_KEEP. A jailed kernel or terminal session started under the other mode is restarted or stopped. In either mode compaction logs drop keys, search and MCP output to the model carry [REDACTED], and every model request carries X-JS-Scrub: on for the CLIProxyAPI secret-scrub plugin. Replace the retired extra value with on in jsrc or JS_PARANOID_MODE to keep screen masking.",
+      "_PARANOID_MODE": "Whether js hides keys on your own screen and from the processes its tools start: off or on. off: keys echo as typed and print in full, and shell commands, terminal sessions and the kernel get all of js's environment. on: login and install prompts do not echo, /set shows a secret as <set>, js --login shows a key's ends only, a shell command gets only SHELL_ENV_KEEP and its env names, and under js -C the kernel and terminal sessions get only SHELL_ENV_KEEP. A jailed kernel or terminal session started under the other mode is restarted or stopped. In either mode compaction logs drop keys, search and MCP output to the model carry [REDACTED], and every model request carries X-JS-Scrub: on for the CLIProxyAPI secret-scrub plugin. Replace the retired extra value with on in jsrc or JS_PARANOID_MODE to keep screen masking.",
       "PARANOID_MODE": "off"
     },
     "environment": {
@@ -783,10 +783,10 @@
       "HERDR_REPORT": true
     },
     "jobs": {
-      "_comment": "`js bump-deps` and `js bench`.",
+      "_comment": "`js bump-deps` and `js --bench`.",
       "_BUMP_DEPS_THREADS_FILE": "The file `js bump-deps`, the monthly job of `js schedule bump-deps`, appends one dated line to when a dependency bump fails: what failed and the package it fails with. ~ is the home directory.",
       "BUMP_DEPS_THREADS_FILE": "~/threads.md",
-      "_BENCH_FRESH_DIR": "Where `js bench` works. off: the run's directory, which is DIR under -C. run: a new directory inside it, named by time, agent and model, shared by the run's benchmarks. benchmark: inside that one, a new directory for each benchmark, named after its file. The system prompt is expanded in each new directory. Under -C the jail stays DIR, so what DIR holds is shared by every run.",
+      "_BENCH_FRESH_DIR": "Where `js --bench` works. off: the run's directory, which is DIR under -C. run: a new directory inside it, named by time, agent and model, shared by the run's benchmarks. benchmark: inside that one, a new directory for each benchmark, named after its file. The system prompt is expanded in each new directory. Under -C the jail stays DIR, so what DIR holds is shared by every run.",
       "BENCH_FRESH_DIR": "off"
     }
   }

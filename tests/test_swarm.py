@@ -1344,9 +1344,11 @@ def test_a_sharded_runner_with_no_agents_left_restarts_one_and_ends_when_its_lau
     assert events[-1]["type"] == "run_end"
 
 
-def test_sigterm_ends_a_sharded_runner_with_no_agents_left(tmp_path, monkeypatch):
+@pytest.mark.parametrize("name", ["SIGTERM", "SIGHUP"])
+def test_a_signal_ends_a_sharded_runner_with_no_agents_left(tmp_path, monkeypatch, name):
     import signal
 
+    signal.signal(signal.SIGHUP, signal.SIG_DFL)  # `nohup` has it ignored
     _agent_dir(tmp_path, monkeypatch)
     room = swarm.Room(tmp_path / "bus")
     out = io.StringIO()
@@ -1361,7 +1363,7 @@ def test_sigterm_ends_a_sharded_runner_with_no_agents_left(tmp_path, monkeypatch
         try:
             events = _until(out, lambda events: any(e["type"] == "runner_idle" for e in events))
             if not any(e["type"] == "run_end" for e in events):
-                os.kill(os.getpid(), signal.SIGTERM)
+                os.kill(os.getpid(), getattr(signal, name))
                 _until(out, lambda _events: False)
         finally:
             os.close(write)

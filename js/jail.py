@@ -1186,8 +1186,26 @@ def named(path: Path) -> Path:
         try:
             return jail.confine(Path(real), setting=setting, hide=hide)
         except JailError as exc:
-            raise PermissionError(f"{path}: {exc}") from exc
+            said = msgs.JAIL_LINK_HIDDEN if layout.hidden(real) else msgs.JAIL_LINK_OUTSIDE
+            raise PermissionError(said.format(path=path, target=real)) from exc
     return JailPath(real)
+
+
+_left_out: set[str] = set()
+
+
+def follows(*found: Path) -> bool:
+    """Whether `named` takes every one of ``found``. What js can run without
+    is left out when it does not, which is said once."""
+    try:
+        for path in found if active() is not None else ():
+            named(path)
+    except PermissionError as exc:
+        if str(exc) not in _left_out:
+            _left_out.add(str(exc))
+            msgs.warn(msgs.JAIL_LEFT_OUT, error=exc)
+        return False
+    return True
 
 
 def root_view(source: object) -> str:

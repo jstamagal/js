@@ -60,7 +60,7 @@ from . import (
     screen_scrollback,
     status_bar,
 )
-from .config import Config, apply_route
+from .config import Config, apply_route, route_of
 from .conversation import Conversation, compact_and_say
 from .routing import Ask, ModelRoute
 from .session_catalog import record_model_switch
@@ -259,9 +259,7 @@ class SubagentWindow(_Launched):
     def set_model_config(self, cfg: Config) -> None:
         """Apply a selected route to an idle window without changing its chat."""
         chat = self._chat
-        self.picked_route = ModelRoute(cfg.model, cfg.provider_id, cfg.provider_base_url,
-                                       cfg.provider_api_key, cfg.provider_headers, pick=cfg.pick, short=cfg.short,
-                                       asks=cfg.asks)
+        self.picked_route = route_of(cfg)
         if chat is not None:
             before = chat.stamp
             chat.cfg = chat.context.config = cfg
@@ -291,7 +289,7 @@ class SubagentWindow(_Launched):
                 with subagents.worker_session(chat.cfg.session_file):
                     chat.catch_up()
                     worker.messages = chat.messages
-                    await subagents.go_on_as(chat, starter, agent, self.picked_route)
+                    await subagents.go_on_as(chat, starter, agent)
                 self.agent = agent
                 msgs.say(msgs.CHAT_AGENT_SET, number=self.number, agent=agent, model=worker.model)
             except Exception as exc:  # noqa: BLE001 - shown in this window, like errors from its turns
