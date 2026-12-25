@@ -102,6 +102,3 @@ js generate --i2v -m xai/grok-imagine-video --resume <request_id> -o clip.mp4
 # Image with a local refiner model writing the prompt (--dry-run shows the writer without calling it)
 js generate --t2i -u http://sd-model@localhost:8888/v1 -p 'a heron' --enhance-url http://refiner-27b@gpubox:8080/v1 --dry-run
 ```
-
-`docs/generate-media.md` lists options js does not have; none of its flags
-exist.

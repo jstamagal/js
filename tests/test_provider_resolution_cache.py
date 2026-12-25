@@ -3,7 +3,9 @@ files, not once per routing lookup."""
 
 from __future__ import annotations
 
+import importlib
 import os
+import pkgutil
 import time
 
 import pytest
@@ -40,8 +42,13 @@ def test_catalog_is_read_once_while_unchanged(monkeypatch):
 
 
 def test_js_offers_every_provider_the_sdk_has_a_client_for():
+    from ai import providers as sdk
     from ai.providers.base import _PROVIDER_REGISTRY
 
+    # A provider registers when its module loads, which js leaves to the first client it makes.
+    for package in pkgutil.iter_modules(sdk.__path__):
+        if package.ispkg:
+            importlib.import_module(f"{sdk.__name__}.{package.name}.provider")
     assert providers._SDK_HANDLES == set(_PROVIDER_REGISTRY)
 
 

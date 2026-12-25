@@ -66,6 +66,8 @@ Settings
 Docs and issues
 • Code is truth: fix or delete stale docs in areas you touch. Deep dives go in
 docs/; start at docs/technical-guide.md.
+• No plans, specs, to-do lists or handoffs in this repo. What js does is in the code, the docs
+and the commit messages; where something else says otherwise, the commit counts.
 • Issues are beads: bd ready, bd show <id>, bd close <id>, bd sync. Work existing
 beads; don't file new ones. Don't bd delete a child id (js-x.N): it can take the parent epic
 with it.

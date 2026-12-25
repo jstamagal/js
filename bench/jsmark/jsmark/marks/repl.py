@@ -62,10 +62,10 @@ HAMMERED_SETTLE_S = 0.3
 DEEP_FIRST_TURN_S = 900
 PROMPT = "❯"
 
-# Tests of the spec this build cannot be blasted with, and why.
+# Tests of docs/jsmark.md this build cannot be blasted with, and why.
 UNMEASURED: dict[str, str] = {}
 
-# The spec's REPL tests, by id, in its order.
+# The REPL tests of docs/jsmark.md, by id, in its order.
 TESTS = ("typing", "typing-burst", "cursor", "deleting", "multi-line-input", "ex-line", "paste", "image-paste",
          "attach", "completion-commands", "completion-settings", "completion-names", "history-recall",
          "history-search", "submit", "steering", "interrupt", "help", "settings", "fset-and-themes",
@@ -700,7 +700,7 @@ COMPLETE_INPUT = {"set": ["/set WINDOW_CL", "/set ", "/set WINDOW_CLOSE "], "fse
                   "agents": ["{verb} ", "{verb} sub"], "models": ["{verb} ", "{verb} jsm"]}
 COMPLETION_TESTS = {"set": "completion-settings", "fset": "completion-settings",
                     "path": "completion-names", "events": "completion-names"}
-# Name kinds the spec asks Tab to complete; a build that declares none of
+# Name kinds docs/jsmark.md has Tab complete; a build that declares none of
 # them for any command has nothing to time there (reported, not a case).
 SPEC_NAME_KINDS = ("agents", "models", "sessions", "skills")
 
@@ -725,7 +725,7 @@ def completion_cases(sf: dict) -> list[ReplCase]:
 
 
 def not_offered(sf: dict) -> dict[str, str]:
-    """What the spec's REPL tests ask for that this build does not have."""
+    """What the REPL tests of docs/jsmark.md ask for that this build does not have."""
     out = {}
     kinds = set(sf["completions"].values())
     for kind in SPEC_NAME_KINDS:
