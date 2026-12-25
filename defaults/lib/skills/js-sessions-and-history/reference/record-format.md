@@ -72,7 +72,7 @@ last line from a crashed writer is closed with `\n` before the next record.
 | `workspace:{"root","cwd","binds"}` | `/cd`, `/jail add`, `/jail drop` | none; newest one restored on resume |
 | `tool_surface:{…}` | a lazy tool registry's surface changed | none; restored on resume |
 | `session_start` | REPL launch | none |
-| `turn_interrupted` | ^C after the turn made progress (work kept) | none |
+| `turn_interrupted` | ^C after the turn made progress, or js ended during the turn (work and message kept) | none |
 | `turn_aborted` | ^C before progress (user message rolled back) | none |
 | `error: <text>` | REPL turn raised | none |
 | `event:{"kind":…}` | a call failed or had to be changed to go through (`runtime._RECORDED_EVENTS`: `retriable_error`, `fatal_error`, `tool_exception`…); a compaction attempt ended (`kind` `compaction`, see `compaction-and-context.md`) | none |

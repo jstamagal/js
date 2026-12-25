@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- **A closed terminal or a kill loses no message and no answer.** When the terminal closed, or js got SIGTERM, `/quit` or `^D` before the model had begun its answer, your message, or a finished subagent's result, was taken out of the chat; it stays now. What the model had said so far is saved before the `on turn_end` commands run: with one that took over 10 seconds, a killed `js -p` lost it.
+
+- **`jswarm` ends as on ^C when its terminal closes or it gets SIGTERM**: every chat saved, exit 130. The commands its agents were running went on after a closed terminal. `nohup jswarm` runs on.
+
+- **An MCP server that will not stop ends with `js -p`** also when ^C comes twice; it was left running.
+
+- **js runs with stdin, stdout or stderr closed.** `js -p hi <&-` ended in a traceback.
+
+- **A stuck js that is killed gives the terminal back whole.** The shell after it showed nothing of what you typed.
+
 - **A command in the jail cannot reach out of it through the next one.** Under `js -C`, a command could change the folder js keeps for the jail so that the command after it could read and write anywhere you can. Update js wherever you use `-C`.
 
 - **js takes far less of the processor.** Measured in instructions, the REPL costs 70% less, building a prompt 60% less, subagents 52%, tools 47% and shell commands 39%. A js at rest takes a third of what it did, and in a very long chat the first message goes out after 0.2 seconds instead of 2.

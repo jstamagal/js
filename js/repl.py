@@ -763,7 +763,8 @@ class Turns:
         """One main turn on ``user_message``, then auto-compaction. The turn is
         `Conversation.turn`, which saves what it added however it ends; what the
         REPL adds is what it says of a turn that did not finish, and that one
-        that added nothing leaves the history as it was (`_discard_unstarted`).
+        that added nothing leaves the history as it was (`_discard_unstarted`),
+        unless the session ends with it.
 
         ``notes`` are the queued reminders ``user_message`` carries, ``typed``
         the line it was made of, given back when the turn is cancelled before
@@ -789,10 +790,13 @@ class Turns:
             await conversation.maybe_auto_compact_async(turn_cfg, state)
         except asyncio.CancelledError:
             repl_state.emit_repl_event(state, telemetry, "cancel", reason="cancelled")
-            discarded = self._discard_unstarted(chat, user_message, notes, prior_request)
+            discarded, unsent = False, ""
+            if state.running:  # with the session ending there is no input line to give it back to: it stays in the chat
+                discarded = self._discard_unstarted(chat, user_message, notes, prior_request)
+                unsent = typed if discarded else self._untake(chat)
             console.emit_event(telemetry, "notice", fields={}, stderr=False, flush=False,
                                message=msgs.TURN_ABORTED if discarded else msgs.TURN_INTERRUPTED_KEPT)
-            if unsent := typed if discarded else self._untake(chat):
+            if unsent:
                 self.give_back(unsent)
             M.append_mark(cfg.session_file, "turn_aborted" if discarded else "turn_interrupted")
             state.messages[:] = M.balance_orphaned_tool_calls(state.messages)
