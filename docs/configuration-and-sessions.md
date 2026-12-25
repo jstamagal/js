@@ -775,8 +775,9 @@ words it holds every chat, subagent runs and those the picker hides included.
 one.
 
 The picker is the `js-sessions` binary, built from `rust/` by `just install`
-(`rust/sessions/README.md` is how js and it talk). A checkout where it is not
-built says so and names the command.
+(`rust/sessions/README.md` is how js and it talk). Where it is not built, a
+plainer picker in Python (`js/session_plain.py`) takes its place: it finds, lists
+and opens the same chats, without `s`, `v`, `i` and the line a search found.
 
 | key | does |
 |---|---|

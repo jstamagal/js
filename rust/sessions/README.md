@@ -6,8 +6,8 @@ the picker on the terminal. It never writes the index or a session file.
 
 Build: `just rust-build` (or `just install`, which runs it) puts it in
 `tools/bin` as `js-sessions-<hash of rust/'s sources>`, where js finds it
-(`js/session_binary.py`). A missing binary is an error that names that
-command. Checks: `just rust-test`, `just rust-lint` (`cargo fmt --check`,
+(`js/session_binary.py`). Without it js starts `js/session_plain.py`, the same
+contract in Python: a change of one is a change of both. Checks: `just rust-test`, `just rust-lint` (`cargo fmt --check`,
 `cargo clippy -D warnings`).
 
 ## The contract with js

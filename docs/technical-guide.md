@@ -119,7 +119,8 @@ persists each completed turn.
 | `js/memory.py` | locked JSONL persistence and loader control marks |
 | `js/session_text.py` | a session's parse (`_Transcript`), which every lookup of a mark, title or stamp reads: the `session.txt` beside it, and what the index stores for it (summary with its preview and `--list-sessions` fields, message rows, search lines) |
 | `js/session_index.py` | the index `var/cache/sessions.sqlite`: `store` keeps a chat's entry; `catch_up` brings it in step for a listing; rebuilt when damaged or of another layout |
-| `js/session_binary.py` | the `js-sessions` binary (`rust/sessions`): where it is, running a mode; missing is an error naming `just install` |
+| `js/session_binary.py` | the `js-sessions` binary (`rust/sessions`): where it is, running a mode |
+| `js/session_plain.py` | the same modes in Python, started where that binary is not there |
 | `js/session_cli.py` | `js session`: the chats a query lists, as a table or JSON; `show`, `rename`, and `search`, the picker |
 | `js/session_picker.py` | `js session search`, `/session` and bare `js --session`: the binary on the terminal (handed over by the REPL's prompt_toolkit), its choice turned into the session js continues in, a branch made |
 | `js/message_times.py` | when each message happened, noted as it happens and taken when its record is written |
@@ -214,6 +215,10 @@ when the REPL ends, and the binary reads that index and never writes it:
 
 The index layout is `session_index._SCHEMA`; the binary checks it
 (`index::SCHEMA`) and refuses another. Both sides change together.
+
+Where the binary is not built, js starts `python -m js.session_plain` in its
+place, with the same arguments and answers; `tests/test_session_query.py` and
+`tests/test_session_picker.py` run against both.
 
 ## Prompt Loading
 

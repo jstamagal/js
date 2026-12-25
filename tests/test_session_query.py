@@ -7,6 +7,7 @@ second implementation of the rules gave them."""
 from __future__ import annotations
 
 import json
+import sys
 from datetime import datetime
 from pathlib import Path
 
@@ -90,6 +91,13 @@ def home(tmp_path):
 
 
 EXPECTED = json.loads((Path(__file__).parent / "fixtures" / "session_queries.json").read_text(encoding="utf-8"))
+
+
+@pytest.fixture(autouse=True, params=["js-sessions", "js.session_plain"])
+def either(request, monkeypatch):
+    """The binary, and the Python that answers where there is none."""
+    if request.param == "js.session_plain":
+        monkeypatch.setattr(session_binary, "command", lambda: [sys.executable, "-P", "-m", request.param])
 
 
 def _rows(query: str, *more: str) -> list[dict]:
