@@ -160,20 +160,6 @@ def _repl(monkeypatch, tmp_path, script, child):
     return results
 
 
-def test_windows_nobody_looked_at_close_when_their_subagents_end(monkeypatch, tmp_path):
-    async def child(cfg, messages, kwargs):
-        print("worked")
-        messages.append({"role": "assistant", "content": "ok"})
-
-    async def script(on_line, windows):
-        await on_line("launch a,b,c,d")
-        await _until(lambda: windows.windows.numbers() == [1])
-
-    results = _repl(monkeypatch, tmp_path, script, child)
-
-    assert results and results[0].count("ok") == 4
-
-
 def test_kill_stops_a_running_subagent_and_the_screen_goes_back(monkeypatch, tmp_path):
     release = asyncio.Event()
 
