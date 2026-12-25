@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- **Under `js -C DIR` a write that would be lost fails.** `echo hi > ~/notes.txt` said it went well, and the file was gone with its command. It now says `Permission denied`, in the shell, a kernel cell and a terminal alike. Programs still write their caches and state (`~/.cache`, `~/.config`, `~/.npm`, `~/.cargo` and the like) for as long as a command runs.
+- **What a command started ends when js does**, also what moved to a session of its own (`setsid`, a server that went into the background), with and without `-C`, and under `-C` also when js itself is killed. An MCP server takes its helpers with it.
+- **`js -C` holds in more places.**
+  - With your home on `PATH`, a command could list it. A command could also rename a folder above a hidden path such as `~/.config/gh`, and the next command could read it.
+  - A command sees and stops only the processes of its own jail, and cannot read the keys in your kernel keyring.
+  - js runs no program of its own from a `PATH` folder inside DIR, where an agent can have put a `git`. Your editor, `/exec`, hooks and `COPY_COMMAND` still find theirs there, after all other folders.
+  - `/jail add` of a link inside DIR shows what the link led to at that moment.
+  - A tool gets the value of DIR's `.env` over the same name in a `.env` above it.
 - **js in the browser: `js web`.** It prints an address and shows every chat of every folder, with search, subagents, diffs, questions, cost and a stop button. A message sent while js works steers it. Alone it answers only you on this machine. `js web --lan` also answers the computers and phones of your home network, without a login: anybody on that network can run commands here while it runs. The port is `WEB_PORT` (7457). Four themes come with it, and your own go in `~/.js/etc/web/`.
 
 - **A closed terminal or a kill loses no message and no answer.** When the terminal closed, or js got SIGTERM, `/quit` or `^D` before the model had begun its answer, your message, or a finished subagent's result, was taken out of the chat; it stays now. What the model had said so far is saved before the `on turn_end` commands run: with one that took over 10 seconds, a killed `js -p` lost it.
