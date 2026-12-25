@@ -212,8 +212,8 @@ Deleting one there takes it off the client's list and keeps it in js. A prompt
 to a chat that is open in a terminal is answered in a read-only copy: a line
 says so, and nothing of it is saved to the chat.
 
-The `/` menu has `/compact`, `/stats`, `/name` and your command files, the `$`
-menu your skills. `$NAME` anywhere in what you type loads that skill. Any other
+The `/` menu has `/compact`, `/rewind`, `/stats`, `/name` and your command
+files, the `$` menu your skills. `$NAME` anywhere in what you type loads that skill. Any other
 REPL command answers that it works in the REPL.
 
 Text, reasoning and tool activity stream into the thread: the diff of an edit,
@@ -490,6 +490,17 @@ working directory back, and under the same `-C` it puts the `/jail add` paths ba
 same project; the old one resumes like any chat. A session that is not saved
 (`js -n`) is only cleared.
 
+`/rewind` takes the chat back to before your last message, `/rewind 3` to before
+the third-last one, also where a compaction has summarized it since. The message
+goes back in the input line, with its pastes and pictures, to edit and send
+again. A line you sent into a running turn counts as a message; what js or a
+subagent wrote does not. `/rewind tool` drops only the last turn's last tool call
+(all of them when it made several at once) and what came after it. Files stay
+as they are, a subagent that runs goes on without reporting to the rewound
+chat, and in a subagent's window it is that chat that goes back. It is refused
+while a turn runs. As a handler, `on error rewind 1`, it waits for the turn to
+end and leaves the input line alone.
+
 The agent's reasoning is hidden. **Ctrl-O** on the row of the tool calls or the
 answer it led to shows it (see [Folds](#folds)), and `/debug` streams it as it
 comes. Hiding it never removes it from session history or provider replay. What the
@@ -693,22 +704,35 @@ running goes back to the original conversation; Ctrl-C does both at once. The
 original conversation's own turn goes on. The bar in a subagent's window shows
 that subagent's model, agent, session and turn.
 
-Every retry prints a line: it names the failure it follows and its wait,
-the wait counts down (on its own line under `-p`, on the status bar in the
-screen), and `*** Gave up after N retries: <last failure>` prints when js
-stops. js retries a 429, 502, 503, 504 or 529, a network failure (refused,
-no connection in `CONNECT_TIMEOUT`, a connection dropped before or during
-the reply), and a stream quiet for `STREAM_IDLE_TIMEOUT` after its first
-byte; a 500 and any other 4xx fail at once. While a
-request waits for its first byte (the prefill) the bar, or a stderr row
+A failed model request prints one line: the model, the status and the server's
+own words, and what js does now.
+
+```text
+*** cpa/gpt-6.1-terra: 529 Overloaded; trying again in 8.0s (1 of 3)
+*** cpa/gpt-6.1-terra: 529 Overloaded; stopped after 3 retries
+*** cpa/claude-opus-5-6: 400 Your credit balance is too low; going on with cpa/gpt-6.1-terra
+*** cpa/claude-opus-5-6: 429 This request would exceed your account's rate limit; not sent again: Claude limits this login
+```
+
+js reads the words before the status. It tries again when the server is
+overloaded or limits the rate, on a 502, 503, 504 or 529, on a network failure
+(refused, no connection in `CONNECT_TIMEOUT`, a connection dropped before or
+during the reply) and on a stream quiet for `STREAM_IDLE_TIMEOUT` after its
+first byte. Later tries that fail alike print nothing; the wait counts down, on
+its own line under `-p`, on the status bar in the screen. Out of money, a limit
+that lasts for hours, a bad key, no such model and any other answer go on to the
+role's next model at once ([model roles](models-and-providers.md)), or stop when
+there is none. A Codex, Antigravity or Claude login that is rate limited is not
+asked again until your next message, for no other model or subagent either, nor by
+a later run of `--loop`: going on asking gets an account banned.
+
+While a request waits for its first byte (the prefill) the bar, or a stderr row
 under `-p`, counts `waiting for first byte 4m12s`; ^C cancels it, and
-`FIRST_BYTE_TIMEOUT` (default 0, no limit) fails it once, unretried. A
-failure js does not retry prints too (`*** DNS failure: host`,
-`*** 500 ...`, timeouts), and so does what changes the session: each
-compaction request (`*** Compacting: model via url`), a reply sent again
-with a larger output cap, replayed reasoning the provider refused and js
-dropped. In the screen a response that read more
-than 5% (and at least 2000 tokens) less from the prompt cache than the one
+`FIRST_BYTE_TIMEOUT` (default 0, no limit) fails it once, unretried. What
+changes the session prints too: each compaction request
+(`*** Compacting: model via url`), a reply sent again with a larger output cap,
+replayed reasoning the provider refused and js dropped. In the screen a response
+that read more than 5% (and at least 2000 tokens) less from the prompt cache than the one
 before it prints one `*** Prompt cache break` line with both counts and the
 seconds since that request. `/debug` and `--debug` add every model request,
 subagents included: `*** Connecting`, `*** Connected ... Nms`, and a line of its
@@ -1454,6 +1478,9 @@ picture is as wide as the screen and at most `GENERATE_PREVIEW_ROWS_MAX`
 media server directly. A bare `-u http://localhost:8888/v1` takes its model
 from `-m` or the operation's setting. The six settings are `IMAGE_MODEL`,
 `VIDEO_MODEL`, `TTS_MODEL`, `STT_MODEL`, `MUSIC_MODEL` and `SFX_MODEL`.
+Each may name a role of `MODEL_ROLES`: a request that fails is tried again or
+goes on to the role's next model as a chat's does, but not once the endpoint has
+made, charged or started what you asked for.
 Set them in `settings.json` (the `model` tab's `generate` section), with `/set`, or with a `JS_` environment variable.
 
 `--enhance` runs a tool-free text call before submission. `-a NAME`,
@@ -1895,7 +1922,8 @@ the session picker: every session, the one last written to first, with search. S
 The memory layer is append-only JSONL plus control marks:
 
 - `session_reset`: future loads ignore earlier messages in that file.
-- `rollback_to:N`: future loads truncate the loaded message list to `N`.
+- `rollback_to:N`: future loads truncate the loaded message list to `N`; with
+  `:K` after it, the list from before the last `K` compactions.
 - `compaction:{...}`: future loads rebuild context as the unchanged system
   prompt, one `<compaction-summary>` user message, and a safe recent tail.
 - `agent:{...}`: the chat is another agent's from here on; future loads drop the

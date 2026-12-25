@@ -28,6 +28,7 @@ from . import (
     history_record,
     messages as msgs,
     microcompact,
+    network_display,
     output,
     snippets,
     stream_transport,
@@ -276,7 +277,7 @@ class TurnBudget:
                 emit=compaction.printing(warn=self._warn),
             )
         except OSError as exc:
-            self._warn(msgs.COMPACTION_FAILED, error=f"{type(exc).__name__}: {exc}")
+            self._warn(msgs.COMPACTION_FAILED, error=network_display.error_text(exc))
             self._telemetry.event("context_clear_failed", phase="overflow_recovery",
                                   error=f"{type(exc).__name__}: {exc}")
             return False
@@ -313,7 +314,7 @@ class TurnBudget:
             raise
         except Exception as exc:  # noqa: BLE001 - an optional step never kills the turn
             messages[:] = before  # microcompact edits in place; keep memory and disk alike
-            self._warn(msgs.COMPACTION_FAILED, error=f"{type(exc).__name__}: {exc}")
+            self._warn(msgs.COMPACTION_FAILED, error=network_display.error_text(exc))
             self._telemetry.event("context_clear_failed", phase=check.phase,
                                   error=f"{type(exc).__name__}: {exc}")
             return False
@@ -342,7 +343,7 @@ class TurnBudget:
         except snippets.SnippetError:
             raise
         except Exception as exc:  # noqa: BLE001
-            self._warn(msgs.COMPACTION_FAILED, error=f"{type(exc).__name__}: {exc}")
+            self._warn(msgs.COMPACTION_FAILED, error=network_display.error_text(exc))
             self._telemetry.event("context_compaction_failed", phase=check.phase,
                                   error=f"{type(exc).__name__}: {exc}")
             if (paused := compaction.record_auto_failure(cfg, context)) is not None:

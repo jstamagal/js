@@ -106,7 +106,7 @@ def _cmd_agents(arg: str, state: ReplState, cfg: Config) -> Outcome:
     elif op == "new":
         if len(words) < 3:
             return msgs.USAGE.said(usage=msgs.AGENTS_USAGE.words())
-        call = dict(tasks=[words[2]], agent_id=words[1], background=True)
+        call = dict(tasks=[words[2]], agent_id=words[1], background=True, sender=board.OWNER)
     elif op in _TOOL_OPS or op in ("send", "open"):
         if len(words) < 2 or (op == "send" and len(words) < 3):
             return msgs.USAGE.said(usage=msgs.AGENTS_USAGE.words())

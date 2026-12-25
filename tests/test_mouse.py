@@ -21,6 +21,7 @@ from js import (
     copy_rows,
     display,
     fset,
+    keys,
     mouse,
     rich_text,
     screen,
@@ -106,9 +107,12 @@ def test_a_wheel_event_inside_a_key_sequence_does_not_end_it():
 
 def test_what_comes_in_two_pieces_is_not_read_as_escape_and_text(monkeypatch):
     monkeypatch.setattr(terminal_background, "_colour", None)
+    keymap, _ = keys.parse("bind escape ] redraw\nbind c-w escape [ redraw", "/keys")
+    redrawn: list = []
 
     async def test():
-        async with live_screen() as live:
+        async with live_screen(keymap=keymap, handler_factory=lambda handlers: {
+                **handlers, "redraw": screen.Handler(redrawn.append)}) as live:
             _lines(live)
             bottom, wheel, paste = live.shown()[1], _sent(UP, 20, 3), "\x1b[200~a\x03\x1b[201~"
 
@@ -124,6 +128,10 @@ def test_what_comes_in_two_pieces_is_not_read_as_escape_and_text(monkeypatch):
             # The terminal says its background, late and in pieces too: no text, but in a paste.
             answer = "\x1b]11;rgb:fafa/1212/0d0d\x1b\\"
             await in_two(answer, range(1, len(answer)))
+            # A key that starts like one, and is bound, acts with nothing behind it.
+            assert len(redrawn) == 1
+            await in_two("\x1b]\x17\x1b[", range(2, 3))
+            assert len(redrawn) == 3
             assert (live.app.current_buffer.text, terminal_background.colour()) == ("", "#fa120d")
             live.app.input.send_text(f"ls\x1b]11;rgb:f/8/0\x07 -l\x1b[200~{answer}\x1b[201~")
             await in_two(paste, range(1, len(paste)))

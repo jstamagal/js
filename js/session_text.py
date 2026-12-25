@@ -118,16 +118,6 @@ def _day(ts: float | None) -> str:
     return datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M") if ts is not None else "-"
 
 
-def typed_text(message: dict) -> str | None:
-    """What the user wrote of ``message``, "" when that has no text (an
-    image); None for a message that js, an agent or the model wrote."""
-    if message.get("role") != "user" or history_record.author(message) is not None:
-        return None
-    text = _content_text(message.get("content"))
-    typed = "\n".join(_operator_lines(text.split("\n"))).strip()
-    return typed if typed or not text.strip() else None
-
-
 def _lines(text: str) -> list[str]:
     if "\r" in text:
         text = text.replace("\r\n", "\n").replace("\r", "\n")
@@ -338,6 +328,7 @@ class _Transcript:
     # twice stay in it: replay undoes those (`memory._Reappends`) over the
     # whole file.
     replay: list[dict] = field(default_factory=list)
+    compacted: list[list[dict]] = field(default_factory=list)
     calls: dict[str, _Call] = field(default_factory=dict)
     # The ids of the tool calls in `replay`, and whether one came a second time.
     call_ids: set[str] = field(default_factory=set)
@@ -346,7 +337,7 @@ class _Transcript:
     numbers: dict[str, int] = field(default_factory=dict)
 
     def _mark(self, marker: str) -> None:
-        dropped = memory.rewrite_history(self.replay, marker)
+        dropped = memory.rewrite_history(self.replay, marker, self.compacted)
         if dropped is not None:
             for light in dropped:
                 if (row := self.entries.pop(light.get("_entry"), None)) is not None:
@@ -496,6 +487,8 @@ class _Transcript:
                     self.call_ids.add(call_id)
             if role == "tool":
                 light["tool_call_id"] = message.get("tool_call_id")
+            if memory.user_wrote(message) is not None:
+                light["_typed"] = True
             self.replay.append(light)
         if role == "user":
             lines = _lines(_content_text(message.get("content")))
@@ -559,8 +552,7 @@ class _Transcript:
     def replayed(self) -> list[int]:
         """The numbers of the messages the user wrote that are in the history
         now: before a reset, a rollback or a compaction there are more."""
-        now = {light["_entry"] for light in self.replay if "_entry" in light}
-        return [row.number for row in self.rows() if row.typed and row.number in now]
+        return [light["_entry"] for light in self.replay if "_typed" in light]
 
     def prose(self) -> list[tuple[str, str]]:
         """What the user and the model wrote, as (role, text) in order: no

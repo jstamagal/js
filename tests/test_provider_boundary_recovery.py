@@ -92,7 +92,8 @@ def test_summary_partitions_through_real_boundary(monkeypatch, tmp_path, persist
 @pytest.mark.parametrize("persistent", [False, True])
 def test_runtime_recovers_through_real_boundary(monkeypatch, tmp_path, kind, persistent):
     error = _overflow() if kind == "overflow" else ai.ProviderStatusError(
-        f"HTTP {kind}", provider="openai", code=kind, is_retryable=kind != "fatal",
+        f"HTTP {kind}", provider="openai",
+        http_context=ai.errors.HTTPErrorContext(status_code=400 if kind == "fatal" else int(kind)),
     )
     attempts = []
 
