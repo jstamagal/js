@@ -20,6 +20,7 @@ from dataclasses import dataclass
 
 from . import events, settings as _settings
 from .capped_process import _signal_tree, utf8_end
+from .control_sequences import clean
 
 # The exit status that refuses a refusable event (Claude Code's blocking status).
 REFUSE_STATUS = 2
@@ -181,7 +182,7 @@ def _error(text: str) -> str:
 def refusal(outcome: ExecOutcome, tool: str) -> str:
     """The one ERROR line a refused call returns: the first non-blank line of
     stderr, else of stdout."""
-    said = (line.strip() for stream in (outcome.stderr, outcome.stdout) for line in stream.splitlines())
+    said = (line.strip() for stream in (outcome.stderr, outcome.stdout) for line in clean(stream).splitlines())
     return _error(next(filter(None, said), f"an on tool_call handler refused {tool}."))
 
 
