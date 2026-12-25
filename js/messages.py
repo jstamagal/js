@@ -998,6 +998,7 @@ WHY_REPL = Message("{name} works on a running REPL. Start js, then type /{name}.
 WHY_COMPACT = Message("compact works on a running REPL. js --compact SESSION compacts a saved one.")
 WHY_JAIL = Message("jail works on a running REPL. js -C DIR starts one in a jail.")
 WHY_ACP = Message("acp talks to an editor on stdin and stdout, which here are your terminal. The editor starts js acp.")
+WHY_WEB = Message("web runs until ^C. Start js web in another terminal.")
 WHY_COMPLETIONS = Message("completions prints a script for the shell. Tab already completes here.")
 
 # What a command that runs in the shell too is, as `js --help` and /help list it.
@@ -1010,6 +1011,7 @@ COMMAND_SESSIONS = Message("List the saved chats, search them in the picker, sho
 COMMAND_BENCH = Message("Run benchmark agents over their cases and print one row per case.", banner=False)
 COMMAND_COMMIT = Message("Turn a directory's uncommitted work into commits.", banner=False)
 COMMAND_ACP = Message("Serve the Agent Client Protocol on stdin and stdout, for an editor.", banner=False)
+COMMAND_WEB = Message("Open js in the browser, on this machine or with --lan on the home network.", banner=False)
 COMMAND_INIT = Message("Make this directory a js project, or make the js home's directories.", banner=False)
 COMMAND_ROTATE = Message("Move old sessions and logs to ~/.js/var/archive; --restore puts them back.", banner=False)
 COMMAND_CLEANUP = Message("Archive old work in the agent workspaces on a clock, with its junk gone.", banner=False)
@@ -1262,6 +1264,15 @@ COMMIT_OPT_SESSION = Message("continue the chat NAME of an earlier js commit", b
 ACP_DESCRIPTION = Message(
     "Serve the Agent Client Protocol on stdin and stdout. An editor starts this and talks to it; the options here "
     "hold for every chat it opens.", banner=False)
+# `js web`.
+WEB_DESCRIPTION = Message(
+    "Serve js to the browser: every chat, of every folder, and new ones. It prints the address to open and runs "
+    "until ^C. WEB_PORT is its port.", banner=False)
+WEB_OPT_LAN = Message("let the other computers and phones of the home network in; there is no login", banner=False)
+WEB_ADDRESS = Message("web: {url}")
+WEB_LAN_OPEN = Message("web: anybody on this network can run commands here while it runs")
+WEB_PORT_TAKEN = Message("web: port {port} is taken, by another js web or another program. WEB_PORT names the port.")
+WEB_NO_PORT = Message("web: cannot serve on port {port}: {error}")
 # `js sessions`.
 SESSIONS_USAGE = Message("js sessions [WORD...] [--json]", banner=False)
 SESSIONS_DESCRIPTION = Message(

@@ -150,6 +150,7 @@ COMMANDS: dict[str, Command] = {
     "rotate": Command("rotate [AGE] [options]", msgs.COMMAND_ROTATE, msgs.HELP_GROUP_UPKEEP, shell="rotate_cli"),
     "schedule": Command("schedule [JOB] [options]", msgs.COMMAND_SCHEDULE, msgs.HELP_GROUP_UPKEEP,
                         shell="schedule_cli"),
+    "web": Command("web [--lan]", msgs.COMMAND_WEB, msgs.HELP_GROUP_UPKEEP, shell="web_cli", why=msgs.WHY_WEB),
 }
 
 

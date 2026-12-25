@@ -114,6 +114,9 @@
     "system/herdr": {
       "label": "Herdr"
     },
+    "system/web": {
+      "label": "Browser"
+    },
     "system/jobs": {
       "label": "Background Jobs"
     },
@@ -908,6 +911,13 @@
       "help": "Shows this js's status in its sidebar.",
       "details": "When js runs inside a Herdr pane (Herdr is a terminal workspace for coding agents, herdr.dev), it tells Herdr whether it is working or idle, which model and agent it runs, and how to reopen the chat, so Herdr's sidebar stays accurate and a Herdr restart brings the chat back. Off: nothing is sent. Outside Herdr this does nothing.",
       "when": "restart"
+    },
+    "WEB_PORT": {
+      "label": "Port of js web",
+      "help": "Where js web, js in the browser, answers.",
+      "example": "8080",
+      "details": "The port in the address js web prints. It stays the same from one start to the next, so a bookmark keeps working. When another program has it, js web says so and stops: pick another one here. 0 takes any free port, a new one each time.",
+      "when": "next_command"
     },
     "BUMP_DEPS_THREADS_FILE": {
       "label": "Dependency Bump Failure Log",

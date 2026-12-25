@@ -276,6 +276,12 @@ settled run; `js/prompt_run.py` runs it), but it binds process-wide state
   the catalog has no window for the model), and shows a saved `write` as what
   it wrote, without the older text. A chat nothing was said in is removed when
   `js acp` ends.
+- **`js web`** (`js/web.py`): one `js acp`, whose lines the server numbers,
+  keeps (64 MiB) and streams to every tab (`POST /events`, resumed by
+  `Last-Event-ID`); a tab's lines come by `POST /say`. The page is the client.
+  Refused: a Host that is not this machine's name or number, a request that
+  acts whose Origin is not that Host, a body over 4 MiB; not answered: another
+  user of this machine, or with `--lan` an address that is not private.
 - **Client setup** (T3 Code: Settings → Providers → Add provider → Local ACP
   command): executable = the absolute path of `command -v js`, then one
   argument per row: `acp`, optionally `--agent=slim`, `--model=prov/model`,

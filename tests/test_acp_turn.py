@@ -380,6 +380,7 @@ def _workspace(tmp_path, monkeypatch, base_url, tools="read:eager"):
     for key, value in {
         "JS_HOME": str(home), "JS_PROVIDER": "llama.cpp", "JS_BASE_URL": base_url,
         "JS_API_KEY": "fixture", "JS_MODEL": "acp-fixture", "NO_PROXY": "127.0.0.1",
+        "JS_MODEL_CATALOG_AUTO_REFRESH": "off",
     }.items():
         monkeypatch.setenv(key, value)
     return workspace

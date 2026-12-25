@@ -1,0 +1,155 @@
+"""`js web`: who is answered, and what every page of it is told."""
+
+import contextlib
+import json
+import re
+import signal
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+import pytest
+from test_acp_stdio import model_server
+from test_acp_turn import _call, _script, _workspace
+
+from js import web
+
+HOSTILE = ('<img src=x onerror=alert(1)> <script>alert(1)</script> [a](javascript:alert(1)) [b](JaVa\tScript:alert(1)) '
+           '[c](data:text/html,x) [d](https://example.com/"onclick=alert(1)) <svg onload=alert(1)>')
+
+
+class _Page:
+    """A page's side of the server at ``base``."""
+
+    def __init__(self, base):
+        self.base, self.run = base, ""
+        self.run = json.loads(next(self.events())[1])["run"]
+
+    def ask(self, path, body=None, **headers):
+        headers = ({} if body is None else {"Origin": self.base, "JS-Run": self.run}) | headers
+        headers = {name: value for name, value in headers.items() if value is not None}
+        body = None if body is None else json.dumps(body).encode()
+        try:
+            with urllib.request.urlopen(urllib.request.Request(self.base + path, body, headers), timeout=20) as answer:
+                return answer.status
+        except urllib.error.HTTPError as error:
+            with error:
+                return error.code
+
+    def say(self, *messages):
+        assert self.ask("/say", list(messages)) == 204
+
+    def events(self, after=0):
+        """The hello, then each numbered line after ``after``."""
+        with urllib.request.urlopen(urllib.request.Request(self.base + "/events", b"", {
+                "Origin": self.base, "JS-Run": self.run, "Last-Event-ID": str(after)}), timeout=20) as answer:
+            number = 0
+            for line in answer:
+                if line.startswith(b"id: "):
+                    number = int(line[4:])
+                elif line.startswith(b"data: "):
+                    yield number, line[6:].decode()
+
+    def until(self, words, after=0):
+        heard = []
+        for number, line in self.events(after):
+            if number:
+                heard.append((number, line))
+                if words in line:
+                    return heard
+
+    def prompt(self, chat, key, text):
+        self.say({"id": key, "method": "session/prompt", "params": {
+            "sessionId": chat, "prompt": [{"type": "text", "text": text}]}})
+
+    def chat(self, folder):
+        self.say({"id": "hello", "method": "initialize", "params": {"protocolVersion": 1}},
+                 {"id": "new", "method": "session/new", "params": {"cwd": str(folder), "mcpServers": []}})
+        return re.search(r'"id":"new","result":\{"sessionId":"(\w+)"', self.until('"id":"new","result"')[-1][1])[1]
+
+
+@contextlib.contextmanager
+def _web(folder, monkeypatch):
+    monkeypatch.setenv("JS_WEB_PORT", "0")
+    js = subprocess.Popen([sys.executable, "-I", "-m", "js", "web"], cwd=folder, stdout=subprocess.PIPE, text=True)
+    try:
+        yield js, _Page(re.search(r"http://[^/]+", js.stdout.readline())[0])
+    finally:
+        js.terminate()
+        js.wait(10)
+        js.stdout.close()
+
+
+def test_only_its_own_page_is_answered(tmp_path, monkeypatch):
+    workspace = _workspace(tmp_path, monkeypatch, "http://127.0.0.1:9/v1")
+    with _web(workspace, monkeypatch) as (_, page):
+        assert [page.ask(path) for path in ("/", "/main.js", "/themes")] == [200] * 3
+        assert page.ask("/say", []) == 204
+        for origin in "http://evil.example", "null", page.base + ".evil.example", page.base.replace("http", "https"):
+            assert [page.ask(path, [], Origin=origin) for path in ("/say", "/start", "/events")] == [403] * 3, origin
+            assert page.ask("/themes", Origin=origin) == 403, origin
+        assert page.ask("/events", [], Origin=None) == 403
+        # A name of somebody else's that was pointed at this machine.
+        assert page.ask("/themes", Host="evil.example") == 403
+        assert page.ask("/say", [], Host="evil.example", Origin="http://evil.example") == 403
+        for path in "/../web.py", "/%2e%2e/web.py", "//etc/passwd", "/fonts/../../web.py":
+            assert page.ask(path) == 404, path
+
+
+def test_the_network_is_the_private_one():
+    private = {number: web._private(number) for number in (
+        "127.0.0.1", "192.168.1.20", "10.0.0.7", "172.31.0.1", "172.32.0.1", "8.8.8.8", "100.64.0.1", "0.0.0.0")}
+    assert [number for number, yes in private.items() if yes] == ["127.0.0.1", "192.168.1.20", "10.0.0.7", "172.31.0.1"]
+
+
+def test_every_page_is_told_the_same_and_js_ends_with_the_server(tmp_path, monkeypatch):
+    replies = _script(_call("shell", command="echo $((6*7))"), ({"content": "Done."}, "stop"))
+    with model_server(replies) as (base_url, _requests):
+        workspace = _workspace(tmp_path, monkeypatch, base_url, "shell:eager")
+        with _web(workspace, monkeypatch) as (server, page):
+            chat = page.chat(workspace)
+            page.prompt(chat, "one", "count")
+            page.prompt(chat, "one", "count")  # sent again: the answer to the first got lost
+            first = page.until("session/request_permission")
+            question = json.loads(first[-1][1].split(" ", 1)[1])["id"]
+            for choice in "allow", "reject":  # two pages answer the one question
+                page.say({"id": question, "result": {"outcome": {"outcome": "selected", "optionId": choice}}})
+            rest = page.until('"stopReason"', first[-1][0])
+            whole = page.until('"stopReason"')
+            js = json.loads(whole[0][1].split(" ", 1)[1])["up"]
+            server.send_signal(signal.SIGTERM)
+            server.wait(10)
+    assert whole == first + rest
+    assert [number for number, _ in whole] == list(range(1, len(whole) + 1))
+    assert sum('"session/prompt"' in line for _, line in whole) == 1
+    assert '"42\\n' in "".join(line for _, line in whole)
+    deadline = time.monotonic() + 5
+    while Path(f"/proc/{js}").exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert not Path(f"/proc/{js}").exists()
+
+
+def test_hostile_text_stays_text(tmp_path, monkeypatch, chromium_cache):
+    sync_api = pytest.importorskip("playwright.sync_api")
+    replies = _script(({"content": f"# {HOSTILE}\n\n{HOSTILE}\n\n- {HOSTILE}\n\n|a|\n|-|\n|{HOSTILE}|\n\n```html\n{HOSTILE}\n```\n"}, "stop"))
+    with model_server(replies) as (base_url, _requests), sync_api.sync_playwright() as pw:
+        try:
+            browser = pw.chromium.launch()
+        except sync_api.Error:
+            pytest.skip("needs Playwright's Chromium")
+        workspace = _workspace(tmp_path, monkeypatch, base_url)
+        with browser, _web(workspace, monkeypatch) as (_, page):
+            tab = browser.new_page(viewport={"width": 1400, "height": 2500})
+            tab.goto(page.base)
+            box = tab.locator("textarea[placeholder]:not([placeholder=''])")
+            box.fill(HOSTILE)
+            box.press("Enter")
+            tab.locator(".row pre", has_text="onload").wait_for()
+            text, bad = tab.evaluate("""() => [document.body.innerText, [...document.body.querySelectorAll('*')].filter((e) =>
+                e.matches('script,svg,iframe') || [...e.attributes].some((a) => a.name.startsWith('on'))
+                || /^(?!https?:|mailto:|data:image)/i.test(e.href || e.src || 'http:')).map((e) => e.outerHTML)]""")
+    assert text.count("<script>alert(1)") > 5  # it is there, to be read
+    assert bad == []

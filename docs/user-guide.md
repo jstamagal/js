@@ -148,6 +148,42 @@ Use another prompt-directory agent:
 js --agent slim -p "inspect the runtime and report risks"
 ```
 
+## In the browser
+
+```bash
+js web
+```
+
+It prints an address, `http://localhost:7457/`, and runs until ^C. The page
+has every chat of every folder, newest first, with a search box over them, and
+`new` starts a chat in a folder you pick or type. The windows of a chat's
+subagents, the files it changed, its questions, model, effort, cost and the
+stop button are around the talk. A message sent while js works steers it. "Allow
+everything" at a question ends the questions in that chat, until it is opened
+anew. A chat that is open in a terminal says so: you can read along, and write
+when that js is closed. Every tab and phone sees the same chats.
+
+Alone, `js web` answers this machine and your user only. For the other
+computers and phones of your home:
+
+```bash
+js web --lan
+```
+
+prints the address by name and by number. There is no login: anybody on that
+network can run commands on this machine as you while it runs, so use it at
+home and not on a network of others. Only private IPv4 addresses are answered
+(`10.*`, `172.16.*` to `172.31.*`, `192.168.*`, `169.254.*`), and no other web
+page can reach it. The traffic is not encrypted.
+
+The port is `WEB_PORT`, 7457. When the machine sleeps, or the server starts
+again, the page finds its chat by itself.
+
+The page has four themes, `exit`, `dusk`, `fog` and `3am`, and js's terminal
+themes. One of your own is a file `~/.js/etc/web/NAME` with the `fset` lines
+you want to differ from `exit`: `COLOR_BACKGROUND #101418` and the other names
+in `defaults/etc/web/exit`. It is there when the page is loaded again.
+
 ## Agent Client Protocol
 
 `js acp` speaks ACP v1 over stdin and stdout. T3 Code launches it on the

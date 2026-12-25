@@ -2,6 +2,7 @@
 .reasonix/
 *.html
 !/bench/evaldash/static/index.html
+!/js/web_page/index.html
 .env
 *.yaml1
 my_*

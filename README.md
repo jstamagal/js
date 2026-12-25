@@ -234,6 +234,12 @@ Sampling flags override `--extra`, agent sampling and the config files: `--tempe
 The Continue line carries the effective model, effort, samplers, profile and
 prompt/tool switches. A resumed chat session keeps chat mode.
 
+## In the browser
+
+`js web` serves your chats to the browser of this machine, and `js web --lan`
+to the computers and phones of your home network, without a login.
+See [In the browser](docs/user-guide.md#in-the-browser).
+
 ## T3 Code
 
 Run `js acp` to use js as a local Agent Client Protocol provider. In T3 Code,

@@ -1,0 +1,26 @@
+# dusk: Dark: violet evening, the last of the sun on the water.
+fset COLOR_BACKGROUND #0f0a1c
+fset COLOR_PANEL #1e1338
+fset COLOR_USER #fbf5ff
+fset COLOR_USER_MARK #f3bd86
+fset COLOR_AGENT #dcd1ec
+fset COLOR_DIM #b3a5cf
+fset COLOR_SEPARATOR #46346f
+fset COLOR_TOOL_OUTPUT #bfb1d8
+fset COLOR_CODE #dcbcff
+fset COLOR_OK #7fd8a8
+fset COLOR_WARN #efe08a
+fset COLOR_ERROR #ff7f7f
+fset COLOR_ADDED #7fd8a8
+fset COLOR_REMOVED #b3a5cf
+fset COLOR_SUMMARY_FRAME #8a63d6
+fset COLOR_SUMMARY_TITLE #e6cdff
+fset COLOR_SUMMARY_LABEL #bf9df2
+fset COLOR_SUMMARY_VALUE #fbf5ff
+fset COLOR_SUMMARY_MONEY #f3bd86
+fset WEB_BACKDROP dusk
+fset WEB_GLASS 65
+fset WEB_MODEL_CLAUDE #e08763
+fset WEB_MODEL_DEEPSEEK #6f97ff
+fset WEB_MODEL_MINIMAX #cf5f8c
+fset WEB_MODEL_QWEN #a88bff

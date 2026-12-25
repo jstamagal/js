@@ -19,6 +19,7 @@ paths:
   - "js/prompt_run.py"
   - "js/repl.py"
   - "js/acp_agent.py"
+  - "js/web.py"
   - "defaults/settings.json"
   - "settings.json"
   - "settings.local.json"
@@ -60,6 +61,7 @@ in `references/`; the map of source files is at the end.
 | Confined to a directory | `js -C DIR -p "…"` | Tools under bubblewrap; see below. |
 | Interactive | `js` | REPL; `/help`. |
 | Editor/IDE client | `js acp` | ACP over stdio, each prompt a fresh worker. |
+| Browser | `js web [--lan]` | Page over one `js acp`; `--lan` lets the home network in, without a login. |
 | Commit work | `js commit [DIR] [-p context]` | Built-in commit agent; never pushes. |
 | Benchmark agents | `js bench AGENT[:NN..MM]... --stats-json out.json` | Runs their `NN-benchmark.md`; globs like `benchmarks/*`; `--session RUN` finishes a stopped run. |
 | Media | `js generate --t2i -p "…" -o x.png` | Own parser: `js generate --help`. |
@@ -265,6 +267,7 @@ references/jail-and-home.md.
 | `js/listings.py` | `--list-*` output. |
 | `js/loop_controller.py`, `js/agent_lock.py` | `--loop`, `--lock`. |
 | `js/acp_agent.py`, `js/acp_turn.py` | ACP server; per-prompt worker. |
+| `js/web_cli.py`, `js/web.py`, `js/web_page/` | `js web`: the command, the server, the page. |
 | `js/repl.py`, `js/repl_*_commands.py`, `js/repl_commands.py` | REPL loop; the slash command table. |
 | `js/run_opening.py` | A session opened for `-p`, the REPL, `--compact` and `js bench`: settled run, history, notices. |
 | `js/run_assembly.py` | Config + agent + model → a settled run (shared by `-p`, REPL, `js bench`, swarm). |

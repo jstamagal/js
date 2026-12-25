@@ -1,0 +1,26 @@
+# exit: Dark: the colours js signs off in.
+fset COLOR_BACKGROUND #07090d
+fset COLOR_PANEL #0b1122
+fset COLOR_USER #f5f5fa
+fset COLOR_USER_MARK #8cebf5
+fset COLOR_AGENT #ccd3e0
+fset COLOR_DIM #a4adc2
+fset COLOR_SEPARATOR #26345c
+fset COLOR_TOOL_OUTPUT #aeb7c9
+fset COLOR_CODE #9fd8f0
+fset COLOR_OK #5ad28c
+fset COLOR_WARN #e8d87c
+fset COLOR_ERROR #ff7a75
+fset COLOR_ADDED #5ad28c
+fset COLOR_REMOVED #a4adc2
+fset COLOR_SUMMARY_FRAME #3c6edc
+fset COLOR_SUMMARY_TITLE #8cebf5
+fset COLOR_SUMMARY_LABEL #50c8dc
+fset COLOR_SUMMARY_VALUE #f5f5fa
+fset COLOR_SUMMARY_MONEY #d6b26e
+fset WEB_BACKDROP js
+fset WEB_GLASS 45
+fset WEB_MODEL_CLAUDE #d97757
+fset WEB_MODEL_DEEPSEEK #5b8cff
+fset WEB_MODEL_MINIMAX #c2527a
+fset WEB_MODEL_QWEN #9a7bff
