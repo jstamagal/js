@@ -131,7 +131,7 @@ def build_request_params(
         if reasoning_effort is not None:
             # The effort word as typed, snapped where js knows the model family
             # (js/reasoning.py). With no provider the word goes out as typed.
-            allowed = reasoning.supported_efforts(model_name) if wire.explicit_provider else None
+            allowed = reasoning.supported_efforts(model_name) if wire.provider_id is not None else None
             reasoning_params = ai_params.ReasoningParams(
                 effort=reasoning.translate_effort(reasoning_effort, allowed))
         standard = _RESPONSES_SAMPLING if wire.responses else _CHAT_SAMPLING
@@ -201,12 +201,7 @@ def build_request_params(
     # compaction summary replaces, so the conversation lands on a new key and,
     # with several accounts, possibly a new account with a cold cache.
     # `prompt_cache_retention` is not sent: CLIProxyAPI strips it before Codex.
-    accepts_cache_key = accepts_prompt_cache_key(
-        provider_name=wire.provider_name,
-        sdk_provider_name=wire.sdk_provider_name,
-        base_url=provider_base_url,
-        transport=wire.transport,
-    )
+    accepts_cache_key = accepts_prompt_cache_key(wire, provider_base_url)
     if wire.anthropic and _settings.knob(settings, "ANTHROPIC_PROMPT_CACHE"):
         cache_params = ai_params.CacheParams()
     elif cache_key and accepts_cache_key:
@@ -307,10 +302,7 @@ def opencode_go_headers(cache_key: str | None, session_id: str) -> dict[str, str
     return {OPENCODE_SESSION_HEADER: cache_key or session_id, "User-Agent": agent}
 
 
-def accepts_prompt_cache_key(
-    *, provider_name: str, sdk_provider_name: str, base_url: str | None,
-    transport: str | None = None,
-) -> bool:
+def accepts_prompt_cache_key(wire: routing.Wire, base_url: str | None) -> bool:
     """Does the endpoint this request is actually going to take `prompt_cache_key`?
 
     A provider id names a vendor only until someone points it elsewhere; the base
@@ -320,7 +312,7 @@ def accepts_prompt_cache_key(
     transport is CLIProxyAPI at whatever address it was given, and it takes the
     key.
     """
-    if transport == "cliproxyapi":
+    if wire.transport == "cliproxyapi":
         return True
     if base_url:
         try:
@@ -328,4 +320,4 @@ def accepts_prompt_cache_key(
         except ValueError:
             return False
         return host in _CACHE_KEY_HOSTS
-    return provider_name in _CACHE_KEY_VENDORS or sdk_provider_name in _CACHE_KEY_VENDORS
+    return wire.provider_id is not None and not _CACHE_KEY_VENDORS.isdisjoint((wire.provider_id, wire.sdk))

@@ -116,8 +116,7 @@ def _resolved(provider_id: str | None, base_url: str | None, model_id: str) -> d
 def _route(provider_id: str | None, base_url: str | None, model_id: str) -> dict:
     """What a request's parameters and messages are built on."""
     wire = routing.resolve_wire(provider_id, base_url=base_url, model_id=model_id)
-    return {"provider_name": wire.provider_name, "sdk_provider_name": wire.sdk_provider_name,
-            "transport": wire.transport, "explicit_provider": wire.explicit_provider,
+    return {"sdk": wire.sdk, "transport": wire.transport,
             "anthropic_wire": wire.anthropic, "responses_wire": wire.responses,
             "chat_completions_wire": wire.chat_completions,
             "deepseek_wire": wire.deepseek, "minimax": wire.minimax}
@@ -155,7 +154,7 @@ def _kinds(observed: dict) -> dict[str, str]:
     kinds["route"] = ("anthropic" if route["anthropic_wire"]
                       else "responses" if route["responses_wire"]
                       else "chat" if route["chat_completions_wire"]
-                      else route["sdk_provider_name"])
+                      else route["sdk"])
     kinds["decoder"] = "chat" if observed["decoder_keeps_reasoning"] else "not chat"
     return kinds
 

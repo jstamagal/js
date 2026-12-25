@@ -11,11 +11,9 @@
    "anthropic_wire": false,
    "chat_completions_wire": true,
    "deepseek_wire": false,
-   "explicit_provider": true,
    "minimax": false,
-   "provider_name": "xai",
    "responses_wire": false,
-   "sdk_provider_name": "openai",
+   "sdk": "openai",
    "transport": "openai"
   },
   "wire_name": "openai"
@@ -31,11 +29,9 @@
    "anthropic_wire": true,
    "chat_completions_wire": false,
    "deepseek_wire": false,
-   "explicit_provider": true,
    "minimax": false,
-   "provider_name": "anthropic",
    "responses_wire": false,
-   "sdk_provider_name": "anthropic",
+   "sdk": "anthropic",
    "transport": "anthropic"
   },
   "wire_name": "anthropic"
@@ -51,11 +47,9 @@
    "anthropic_wire": true,
    "chat_completions_wire": false,
    "deepseek_wire": false,
-   "explicit_provider": true,
    "minimax": false,
-   "provider_name": "anthropic-custom",
    "responses_wire": false,
-   "sdk_provider_name": "anthropic",
+   "sdk": "anthropic",
    "transport": "custom_anthropic"
   },
   "wire_name": "anthropic"
@@ -70,11 +64,9 @@
    "anthropic_wire": false,
    "chat_completions_wire": false,
    "deepseek_wire": false,
-   "explicit_provider": true,
    "minimax": false,
-   "provider_name": "thinkingmachines",
    "responses_wire": false,
-   "sdk_provider_name": "thinkingmachines",
+   "sdk": "thinkingmachines",
    "transport": "anthropic"
   },
   "wire_name": "thinkingmachines"
@@ -89,11 +81,9 @@
    "anthropic_wire": false,
    "chat_completions_wire": false,
    "deepseek_wire": false,
-   "explicit_provider": true,
    "minimax": false,
-   "provider_name": "vercel",
    "responses_wire": false,
-   "sdk_provider_name": "vercel",
+   "sdk": "vercel",
    "transport": "gateway"
   },
   "wire_name": "vercel"
@@ -108,11 +98,9 @@
    "anthropic_wire": false,
    "chat_completions_wire": false,
    "deepseek_wire": false,
-   "explicit_provider": true,
    "minimax": false,
-   "provider_name": "meta",
    "responses_wire": false,
-   "sdk_provider_name": "meta",
+   "sdk": "meta",
    "transport": "openai"
   },
   "wire_name": "meta"
@@ -127,11 +115,9 @@
    "anthropic_wire": false,
    "chat_completions_wire": false,
    "deepseek_wire": false,
-   "explicit_provider": true,
    "minimax": false,
-   "provider_name": "huggingface",
    "responses_wire": false,
-   "sdk_provider_name": "huggingface",
+   "sdk": "huggingface",
    "transport": "openai_compatible"
   },
   "wire_name": "huggingface"
@@ -148,11 +134,9 @@
    "anthropic_wire": false,
    "chat_completions_wire": true,
    "deepseek_wire": false,
-   "explicit_provider": true,
    "minimax": false,
-   "provider_name": "cliproxyapi",
    "responses_wire": false,
-   "sdk_provider_name": "openai",
+   "sdk": "openai",
    "transport": "cliproxyapi"
   },
   "wire_name": "openai"
@@ -167,11 +151,9 @@
    "anthropic_wire": false,
    "chat_completions_wire": false,
    "deepseek_wire": true,
-   "explicit_provider": true,
    "minimax": false,
-   "provider_name": "deepseek",
    "responses_wire": false,
-   "sdk_provider_name": "deepseek",
+   "sdk": "deepseek",
    "transport": "deepseek"
   },
   "wire_name": "deepseek"
@@ -188,11 +170,9 @@
    "anthropic_wire": false,
    "chat_completions_wire": true,
    "deepseek_wire": false,
-   "explicit_provider": true,
    "minimax": false,
-   "provider_name": "jan",
    "responses_wire": false,
-   "sdk_provider_name": "openai",
+   "sdk": "openai",
    "transport": "openai_compatible"
   },
   "wire_name": "openai"
@@ -209,11 +189,9 @@
    "anthropic_wire": false,
    "chat_completions_wire": true,
    "deepseek_wire": false,
-   "explicit_provider": true,
    "minimax": false,
-   "provider_name": "koboldcpp",
    "responses_wire": false,
-   "sdk_provider_name": "openai",
+   "sdk": "openai",
    "transport": "openai_compatible"
   },
   "wire_name": "openai"
@@ -230,11 +208,9 @@
    "anthropic_wire": false,
    "chat_completions_wire": true,
    "deepseek_wire": false,
-   "explicit_provider": true,
    "minimax": false,
-   "provider_name": "llama.cpp",
    "responses_wire": false,
-   "sdk_provider_name": "openai",
+   "sdk": "openai",
    "transport": "llama.cpp"
   },
   "wire_name": "openai"
@@ -251,11 +227,9 @@
    "anthropic_wire": false,
    "chat_completions_wire": true,
    "deepseek_wire": false,
-   "explicit_provider": true,
    "minimax": false,
-   "provider_name": "llamafile",
    "responses_wire": false,
-   "sdk_provider_name": "openai",
+   "sdk": "openai",
    "transport": "openai_compatible"
   },
   "wire_name": "openai"
@@ -272,11 +246,9 @@
    "anthropic_wire": false,
    "chat_completions_wire": true,
    "deepseek_wire": false,
-   "explicit_provider": true,
    "minimax": false,
-   "provider_name": "lmstudio",
    "responses_wire": false,
-   "sdk_provider_name": "openai",
+   "sdk": "openai",
    "transport": "openai_compatible"
   },
   "wire_name": "openai"
@@ -293,11 +265,9 @@
    "anthropic_wire": false,
    "chat_completions_wire": true,
    "deepseek_wire": false,
-   "explicit_provider": true,
    "minimax": false,
-   "provider_name": "localai",
    "responses_wire": false,
-   "sdk_provider_name": "openai",
+   "sdk": "openai",
    "transport": "openai_compatible"
   },
   "wire_name": "openai"
@@ -314,11 +284,9 @@
    "anthropic_wire": false,
    "chat_completions_wire": true,
    "deepseek_wire": false,
-   "explicit_provider": true,
    "minimax": false,
-   "provider_name": "mimo",
    "responses_wire": false,
-   "sdk_provider_name": "openai",
+   "sdk": "openai",
    "transport": "openai_compatible"
   },
   "wire_name": "openai"
@@ -335,11 +303,9 @@
    "anthropic_wire": false,
    "chat_completions_wire": true,
    "deepseek_wire": false,
-   "explicit_provider": true,
    "minimax": false,
-   "provider_name": "mimo-token-plan",
    "responses_wire": false,
-   "sdk_provider_name": "openai",
+   "sdk": "openai",
    "transport": "openai_compatible"
   },
   "wire_name": "openai"
@@ -355,11 +321,9 @@
    "anthropic_wire": true,
    "chat_completions_wire": false,
    "deepseek_wire": false,
-   "explicit_provider": true,
    "minimax": true,
-   "provider_name": "minimax",
    "responses_wire": false,
-   "sdk_provider_name": "anthropic",
+   "sdk": "anthropic",
    "transport": "anthropic"
   },
   "wire_name": "anthropic"
@@ -376,11 +340,9 @@
    "anthropic_wire": false,
    "chat_completions_wire": true,
    "deepseek_wire": false,
-   "explicit_provider": false,
    "minimax": false,
-   "provider_name": "",
    "responses_wire": false,
-   "sdk_provider_name": "",
+   "sdk": "openai",
    "transport": null
   },
   "wire_name": "openai"
@@ -397,11 +359,9 @@
    "anthropic_wire": false,
    "chat_completions_wire": true,
    "deepseek_wire": true,
-   "explicit_provider": false,
    "minimax": false,
-   "provider_name": "",
    "responses_wire": false,
-   "sdk_provider_name": "",
+   "sdk": "openai",
    "transport": null
   },
   "wire_name": "openai"
@@ -413,11 +373,9 @@
    "anthropic_wire": false,
    "chat_completions_wire": true,
    "deepseek_wire": false,
-   "explicit_provider": false,
    "minimax": false,
-   "provider_name": "",
    "responses_wire": false,
-   "sdk_provider_name": "",
+   "sdk": "openai",
    "transport": null
   },
   "wire_name": "openai"
@@ -434,11 +392,9 @@
    "anthropic_wire": false,
    "chat_completions_wire": true,
    "deepseek_wire": false,
-   "explicit_provider": true,
    "minimax": false,
-   "provider_name": "ollama",
    "responses_wire": false,
-   "sdk_provider_name": "openai",
+   "sdk": "openai",
    "transport": "ollama"
   },
   "wire_name": "openai"
@@ -455,11 +411,9 @@
    "anthropic_wire": false,
    "chat_completions_wire": true,
    "deepseek_wire": false,
-   "explicit_provider": true,
    "minimax": false,
-   "provider_name": "ollama-cloud",
    "responses_wire": false,
-   "sdk_provider_name": "openai",
+   "sdk": "openai",
    "transport": "ollama"
   },
   "wire_name": "openai"
@@ -476,11 +430,9 @@
    "anthropic_wire": false,
    "chat_completions_wire": true,
    "deepseek_wire": false,
-   "explicit_provider": true,
    "minimax": false,
-   "provider_name": "omp",
    "responses_wire": false,
-   "sdk_provider_name": "openai",
+   "sdk": "openai",
    "transport": "openai_compatible"
   },
   "wire_name": "openai"
@@ -497,11 +449,9 @@
    "anthropic_wire": false,
    "chat_completions_wire": true,
    "deepseek_wire": false,
-   "explicit_provider": true,
    "minimax": false,
-   "provider_name": "openai",
    "responses_wire": false,
-   "sdk_provider_name": "openai",
+   "sdk": "openai",
    "transport": "openai"
   },
   "wire_name": "openai"
@@ -518,11 +468,9 @@
    "anthropic_wire": false,
    "chat_completions_wire": true,
    "deepseek_wire": false,
-   "explicit_provider": true,
    "minimax": false,
-   "provider_name": "openai",
    "responses_wire": false,
-   "sdk_provider_name": "openai",
+   "sdk": "openai",
    "transport": "openai"
   },
   "wire_name": "openai"
@@ -539,11 +487,9 @@
    "anthropic_wire": false,
    "chat_completions_wire": true,
    "deepseek_wire": false,
-   "explicit_provider": true,
    "minimax": false,
-   "provider_name": "openai-completions",
    "responses_wire": false,
-   "sdk_provider_name": "openai",
+   "sdk": "openai",
    "transport": "custom_openai"
   },
   "wire_name": "openai"
@@ -560,11 +506,9 @@
    "anthropic_wire": false,
    "chat_completions_wire": true,
    "deepseek_wire": false,
-   "explicit_provider": true,
    "minimax": false,
-   "provider_name": "openai-completions",
    "responses_wire": false,
-   "sdk_provider_name": "openai",
+   "sdk": "openai",
    "transport": "custom_openai"
   },
   "wire_name": "openai"
@@ -579,11 +523,9 @@
    "anthropic_wire": false,
    "chat_completions_wire": false,
    "deepseek_wire": false,
-   "explicit_provider": true,
    "minimax": false,
-   "provider_name": "openai-responses",
    "responses_wire": true,
-   "sdk_provider_name": "openai",
+   "sdk": "openai",
    "transport": "custom_responses"
   },
   "wire_name": "responses"
@@ -600,11 +542,9 @@
    "anthropic_wire": false,
    "chat_completions_wire": true,
    "deepseek_wire": false,
-   "explicit_provider": true,
    "minimax": false,
-   "provider_name": "opencode-go",
    "responses_wire": false,
-   "sdk_provider_name": "openai",
+   "sdk": "openai",
    "transport": "openai_compatible"
   },
   "wire_name": "openai"
@@ -620,11 +560,9 @@
    "anthropic_wire": true,
    "chat_completions_wire": false,
    "deepseek_wire": false,
-   "explicit_provider": true,
    "minimax": false,
-   "provider_name": "opencode-go-anthropic",
    "responses_wire": false,
-   "sdk_provider_name": "anthropic",
+   "sdk": "anthropic",
    "transport": "anthropic"
   },
   "wire_name": "anthropic"
@@ -641,11 +579,9 @@
    "anthropic_wire": false,
    "chat_completions_wire": true,
    "deepseek_wire": false,
-   "explicit_provider": true,
    "minimax": false,
-   "provider_name": "openrouter",
    "responses_wire": false,
-   "sdk_provider_name": "openai",
+   "sdk": "openai",
    "transport": "openai_compatible"
   },
   "wire_name": "openai"
@@ -660,11 +596,9 @@
    "anthropic_wire": false,
    "chat_completions_wire": false,
    "deepseek_wire": true,
-   "explicit_provider": true,
    "minimax": false,
-   "provider_name": "deepseek",
    "responses_wire": false,
-   "sdk_provider_name": "deepseek",
+   "sdk": "deepseek",
    "transport": "deepseek"
   },
   "wire_name": "deepseek"
@@ -679,11 +613,9 @@
    "anthropic_wire": false,
    "chat_completions_wire": false,
    "deepseek_wire": true,
-   "explicit_provider": true,
    "minimax": false,
-   "provider_name": "deepseek",
    "responses_wire": false,
-   "sdk_provider_name": "deepseek",
+   "sdk": "deepseek",
    "transport": "deepseek"
   },
   "wire_name": "deepseek"
@@ -699,11 +631,9 @@
    "anthropic_wire": true,
    "chat_completions_wire": false,
    "deepseek_wire": false,
-   "explicit_provider": true,
    "minimax": false,
-   "provider_name": "anthropic",
    "responses_wire": false,
-   "sdk_provider_name": "anthropic",
+   "sdk": "anthropic",
    "transport": "anthropic"
   },
   "wire_name": "anthropic"
@@ -720,11 +650,9 @@
    "anthropic_wire": false,
    "chat_completions_wire": true,
    "deepseek_wire": false,
-   "explicit_provider": true,
    "minimax": false,
-   "provider_name": "openai",
    "responses_wire": false,
-   "sdk_provider_name": "openai",
+   "sdk": "openai",
    "transport": "openai"
   },
   "wire_name": "openai"
@@ -740,11 +668,9 @@
    "anthropic_wire": true,
    "chat_completions_wire": false,
    "deepseek_wire": false,
-   "explicit_provider": true,
    "minimax": false,
-   "provider_name": "mybox-claude",
    "responses_wire": false,
-   "sdk_provider_name": "anthropic",
+   "sdk": "anthropic",
    "transport": "custom_anthropic"
   },
   "wire_name": "anthropic"
@@ -756,11 +682,9 @@
    "anthropic_wire": false,
    "chat_completions_wire": false,
    "deepseek_wire": false,
-   "explicit_provider": true,
    "minimax": false,
-   "provider_name": "MyBox",
    "responses_wire": false,
-   "sdk_provider_name": "MyBox",
+   "sdk": "MyBox",
    "transport": null
   },
   "wire_name": "MyBox"
@@ -777,11 +701,9 @@
    "anthropic_wire": false,
    "chat_completions_wire": true,
    "deepseek_wire": false,
-   "explicit_provider": true,
    "minimax": false,
-   "provider_name": "mybox-cpa",
    "responses_wire": false,
-   "sdk_provider_name": "openai",
+   "sdk": "openai",
    "transport": "cliproxyapi"
   },
   "wire_name": "openai"
@@ -796,11 +718,9 @@
    "anthropic_wire": false,
    "chat_completions_wire": false,
    "deepseek_wire": true,
-   "explicit_provider": true,
    "minimax": false,
-   "provider_name": "mybox-mixed",
    "responses_wire": false,
-   "sdk_provider_name": "deepseek",
+   "sdk": "deepseek",
    "transport": "custom_responses"
   },
   "wire_name": "deepseek"
@@ -817,11 +737,9 @@
    "anthropic_wire": false,
    "chat_completions_wire": true,
    "deepseek_wire": false,
-   "explicit_provider": true,
    "minimax": false,
-   "provider_name": "mybox",
    "responses_wire": false,
-   "sdk_provider_name": "openai",
+   "sdk": "openai",
    "transport": "custom_openai"
   },
   "wire_name": "openai"
@@ -836,11 +754,9 @@
    "anthropic_wire": false,
    "chat_completions_wire": false,
    "deepseek_wire": false,
-   "explicit_provider": true,
    "minimax": false,
-   "provider_name": "mybox-responses",
    "responses_wire": true,
-   "sdk_provider_name": "openai",
+   "sdk": "openai",
    "transport": "custom_responses"
   },
   "wire_name": "responses"
@@ -857,11 +773,9 @@
    "anthropic_wire": false,
    "chat_completions_wire": true,
    "deepseek_wire": false,
-   "explicit_provider": true,
    "minimax": false,
-   "provider_name": "sglang",
    "responses_wire": false,
-   "sdk_provider_name": "openai",
+   "sdk": "openai",
    "transport": "openai_compatible"
   },
   "wire_name": "openai"
@@ -878,11 +792,9 @@
    "anthropic_wire": false,
    "chat_completions_wire": true,
    "deepseek_wire": false,
-   "explicit_provider": true,
    "minimax": false,
-   "provider_name": "tabbyapi",
    "responses_wire": false,
-   "sdk_provider_name": "openai",
+   "sdk": "openai",
    "transport": "openai_compatible"
   },
   "wire_name": "openai"
@@ -899,11 +811,9 @@
    "anthropic_wire": false,
    "chat_completions_wire": true,
    "deepseek_wire": false,
-   "explicit_provider": true,
    "minimax": false,
-   "provider_name": "text-generation-webui",
    "responses_wire": false,
-   "sdk_provider_name": "openai",
+   "sdk": "openai",
    "transport": "openai_compatible"
   },
   "wire_name": "openai"
@@ -920,11 +830,9 @@
    "anthropic_wire": false,
    "chat_completions_wire": true,
    "deepseek_wire": false,
-   "explicit_provider": true,
    "minimax": false,
-   "provider_name": "tgi",
    "responses_wire": false,
-   "sdk_provider_name": "openai",
+   "sdk": "openai",
    "transport": "openai_compatible"
   },
   "wire_name": "openai"
@@ -936,11 +844,9 @@
    "anthropic_wire": false,
    "chat_completions_wire": false,
    "deepseek_wire": false,
-   "explicit_provider": true,
    "minimax": false,
-   "provider_name": "nosuch",
    "responses_wire": false,
-   "sdk_provider_name": "nosuch",
+   "sdk": "nosuch",
    "transport": null
   },
   "wire_name": "nosuch"
@@ -952,11 +858,9 @@
    "anthropic_wire": false,
    "chat_completions_wire": false,
    "deepseek_wire": false,
-   "explicit_provider": true,
    "minimax": false,
-   "provider_name": "NoSuch",
    "responses_wire": false,
-   "sdk_provider_name": "NoSuch",
+   "sdk": "NoSuch",
    "transport": null
   },
   "wire_name": "NoSuch"
@@ -968,11 +872,9 @@
    "anthropic_wire": false,
    "chat_completions_wire": false,
    "deepseek_wire": false,
-   "explicit_provider": true,
    "minimax": false,
-   "provider_name": "nosuch",
    "responses_wire": false,
-   "sdk_provider_name": "nosuch",
+   "sdk": "nosuch",
    "transport": null
   },
   "wire_name": "nosuch"
@@ -989,11 +891,9 @@
    "anthropic_wire": false,
    "chat_completions_wire": true,
    "deepseek_wire": false,
-   "explicit_provider": true,
    "minimax": false,
-   "provider_name": "vllm",
    "responses_wire": false,
-   "sdk_provider_name": "openai",
+   "sdk": "openai",
    "transport": "openai_compatible"
   },
   "wire_name": "openai"
@@ -1010,11 +910,9 @@
    "anthropic_wire": false,
    "chat_completions_wire": true,
    "deepseek_wire": false,
-   "explicit_provider": true,
    "minimax": false,
-   "provider_name": "xai",
    "responses_wire": false,
-   "sdk_provider_name": "openai",
+   "sdk": "openai",
    "transport": "openai"
   },
   "wire_name": "openai"
@@ -1031,11 +929,9 @@
    "anthropic_wire": false,
    "chat_completions_wire": true,
    "deepseek_wire": false,
-   "explicit_provider": true,
    "minimax": false,
-   "provider_name": "xai",
    "responses_wire": false,
-   "sdk_provider_name": "openai",
+   "sdk": "openai",
    "transport": "openai"
   },
   "wire_name": "openai"
@@ -1052,11 +948,9 @@
    "anthropic_wire": false,
    "chat_completions_wire": true,
    "deepseek_wire": false,
-   "explicit_provider": true,
    "minimax": false,
-   "provider_name": "xinference",
    "responses_wire": false,
-   "sdk_provider_name": "openai",
+   "sdk": "openai",
    "transport": "openai_compatible"
   },
   "wire_name": "openai"

@@ -132,12 +132,8 @@ class Wire:
     provider's, else ``provider_id``, and openai with no provider. ``name`` is
     the wire in the ``-u`` wire names: openai (chat completions), responses,
     anthropic, or the SDK id. ``responses`` is the OpenAI Responses API: the
-    custom_responses transport on the openai SDK.
-
-    ``provider_name`` and ``sdk_provider_name`` are ``provider_id`` and
-    ``sdk``, "" with no provider; ``explicit_provider`` is whether a provider id
-    was given at all. ``chat_completions`` is OpenAI chat completions: the
-    openai SDK id off the Responses API, which is also every run with no provider.
+    custom_responses transport on the openai SDK; ``chat_completions`` is the
+    openai SDK without it, which is also every run with no provider.
     ``reasoning_content`` is whether an OpenAI chat-completions request goes
     through js's ``reasoning_content`` adapter: an operator-run endpoint, the
     custom_openai transport, or a base URL other than the provider's default.
@@ -149,9 +145,6 @@ class Wire:
     sdk: str
     transport: str | None
     name: str
-    explicit_provider: bool
-    provider_name: str
-    sdk_provider_name: str
     anthropic: bool
     responses: bool
     chat_completions: bool
@@ -167,28 +160,18 @@ def resolve_wire(provider_id: str | None, *, base_url: str | None = None, model_
     provider = providers.get_provider(provider_id)
     canonical_id = None if provider_id is None else providers.normalize_provider_id(provider_id) or provider_id
     transport = provider.transport if provider is not None else None
-    if provider_id is None:
-        sdk = "openai"
-    else:
-        sdk = (provider.effective_sdk_provider_id if provider is not None else None) or canonical_id
+    sdk = "openai" if provider_id is None else (provider and provider.effective_sdk_provider_id) or canonical_id
     responses = sdk == "openai" and transport == "custom_responses"
-    name = "responses" if responses else sdk
-    provider_name = canonical_id or ""
-    sdk_provider_name = sdk if provider_id is not None else ""
-    explicit_provider = provider_id is not None
     # A login that is another key to a known provider behaves as that provider.
-    kind = provider.kind_id if provider is not None else provider_name
+    kinds = sdk, provider.kind_id if provider is not None else canonical_id
     operator_endpoint = provider is not None and (provider.local or not provider.established)
     return Wire(
         provider=provider,
         provider_id=canonical_id,
         sdk=sdk,
         transport=transport,
-        name=name,
-        explicit_provider=explicit_provider,
-        provider_name=provider_name,
-        sdk_provider_name=sdk_provider_name,
-        anthropic=sdk_provider_name == "anthropic" or kind == "anthropic",
+        name="responses" if responses else sdk,
+        anthropic="anthropic" in kinds,
         responses=responses,
         chat_completions=sdk == "openai" and not responses,
         reasoning_content=(operator_endpoint or transport == "custom_openai"
@@ -197,9 +180,8 @@ def resolve_wire(provider_id: str | None, *, base_url: str | None = None, model_
         # model is a DeepSeek model: `nvidia/deepseek-ai/deepseek-v4-pro-0813`
         # is one hosted elsewhere, and DeepSeek's private extras there are a 400.
         # With no provider the model id is the only signal there is.
-        deepseek=kind == "deepseek" or sdk_provider_name == "deepseek" or (
-            not explicit_provider and "deepseek" in model_id.lower()),
-        minimax=kind == "minimax",
+        deepseek="deepseek" in kinds or (provider_id is None and "deepseek" in model_id.lower()),
+        minimax=kinds[1] == "minimax",
     )
 
 
