@@ -1,8 +1,10 @@
 """What the `ai` package gets in place of pydantic (`js.lazy`): its messages,
 events and providers as plain classes with the same fields and defaults.
 Pydantic itself takes longer to load, and to build a schema for each class,
-than all of js, and what it checks js has built itself. A value of the wrong
-type goes through here; a field that is missing does not."""
+than all of js, and most of what it checks js has built itself. What a server
+may get wrong, a text or a number that is none, goes to pydantic, for its error
+or for what it makes of the value. Any other value goes through as it is; a
+field that is missing does not."""
 
 from __future__ import annotations
 
@@ -13,6 +15,7 @@ from collections.abc import Mapping
 from typing import Any
 
 _MISSING: Any = object()
+_CHECKED = {"str": str, "str | None": str | None, "int": int, "int | None": int | None}
 
 ConfigDict = dict
 
@@ -65,19 +68,21 @@ class BaseModel:
     model_config: dict[str, Any] = {}
     model_fields: dict[str, Field] = {}
     _defaults: dict[str, Any] = {}
+    _types: dict[str, Any] = {}
     _checks: tuple[tuple[str, tuple[str, ...], str], ...] = ()
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
         super().__init_subclass__()
         own = vars(cls)
-        fields = dict(cls.model_fields)
+        fields, types = dict(cls.model_fields), dict(cls._types)
         for name, annotation in cls.__annotations__.items():
             value = own.get(name, _MISSING)
             if isinstance(value, PrivateAttr):
                 setattr(cls, name, value.default)
             elif name != "model_config" and name[0] != "_" and "ClassVar" not in str(annotation):
                 fields[name] = value if isinstance(value, Field) else Field(value)
-        cls.model_fields = fields
+                types[name] = _CHECKED.get(annotation.__name__ if isinstance(annotation, type) else str(annotation), object)
+        cls.model_fields, cls._types = fields, types
         cls._defaults = {name: field.default for name, field in fields.items() if field.default is not _MISSING}
         cls._checks += tuple((name, *method.checks) for name, method in own.items()
                              if hasattr(method, "checks") and method.checks[1] != "wrap")
@@ -92,6 +97,11 @@ class BaseModel:
         for name, _fields, mode in cls._checks:
             if mode == "before":
                 data = _call(getattr(cls, name), data)
+        types = cls._types
+        for name, value in data.items():
+            if name in types and not isinstance(value, types[name]):
+                data = _validated(cls, data)
+                break
         values = cls._defaults | {name: value.copy() if type(value) in (list, dict) else value
                                   for name, value in data.items()}
         if values.keys() != cls.model_fields.keys():
@@ -137,6 +147,15 @@ class BaseModel:
     def __repr__(self) -> str:
         shown = (f"{name}={self.__dict__[name]!r}" for name, field in type(self).model_fields.items() if field.repr)
         return f"{type(self).__name__}({', '.join(shown)})"
+
+
+def _validated(cls: type[BaseModel], data: dict[str, Any]) -> dict[str, Any]:
+    """``data`` with what pydantic makes of each wrong value in it, or its error."""
+    import pydantic
+
+    wrong = [name for name, kind in cls._types.items() if name in data and not isinstance(data[name], kind)]
+    model = pydantic.create_model(cls.__name__, **{name: (cls._types[name], ...) for name in wrong})
+    return data | dict(model(**{name: data[name] for name in wrong}))
 
 
 def _call(check: Any, *given: Any) -> Any:

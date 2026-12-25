@@ -16,6 +16,7 @@ import ai.types.messages
 import ai.types.tools
 import ai.types.usage
 import httpx2
+import pydantic
 import pytest
 from turn_driver import one_turn
 
@@ -889,6 +890,16 @@ def test_content_sent_as_typed_chunks_streams_as_text_and_reasoning(monkeypatch)
 def test_reasoning_beside_a_content_list_is_kept(monkeypatch, content):
     result = _reply(monkeypatch, [_cpa_chunk({"content": content, "reasoning": "why"}), _cpa_chunk({}, finish="stop")])
     assert (result.reasoning, result.text) == ("why", "ok" if content else "")
+
+
+@pytest.mark.parametrize(("sent", "field"), [
+    ({"id": "c", "function": {"name": "shell", "arguments": {"command": "ls"}}}, "chunk"),
+    ({"id": "c", "function": {"name": 7, "arguments": "{}"}}, "tool_name"),
+])
+def test_a_reply_with_a_wrong_type_is_refused_by_the_name_of_the_field(monkeypatch, sent, field):
+    with pytest.raises(pydantic.ValidationError) as refused:
+        _reply(monkeypatch, [_cpa_chunk({"tool_calls": [{"index": 0, **sent}]}), _cpa_chunk({}, finish="tool_calls")])
+    assert [error["loc"] for error in refused.value.errors()] == [(field,)]
 
 
 def test_the_reply_blocks_reach_the_stream_result(monkeypatch):

@@ -456,15 +456,12 @@ def _without_none(value: Any) -> Any:
 
 
 def _usage(sent: dict[str, Any]) -> ai.types.usage.Usage:
-    def count(details: Any, name: str) -> int | None:   # some servers send a float or a string
-        value = details.get(name) if isinstance(details, dict) else None
-        return None if value is None else int(value)
-
+    completion, prompt = sent.get("completion_tokens_details"), sent.get("prompt_tokens_details")
     return ai.types.usage.Usage(
-        input_tokens=count(sent, "prompt_tokens") or 0,
-        output_tokens=count(sent, "completion_tokens") or 0,
-        reasoning_tokens=count(sent.get("completion_tokens_details"), "reasoning_tokens"),
-        cache_read_tokens=count(sent.get("prompt_tokens_details"), "cached_tokens"),
+        input_tokens=sent.get("prompt_tokens") or 0,
+        output_tokens=sent.get("completion_tokens") or 0,
+        reasoning_tokens=completion.get("reasoning_tokens") if isinstance(completion, dict) else None,
+        cache_read_tokens=prompt.get("cached_tokens") if isinstance(prompt, dict) else None,
         raw=_without_none(sent),
     )
 
