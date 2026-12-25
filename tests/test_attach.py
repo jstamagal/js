@@ -720,7 +720,7 @@ def test_view_opens_the_answer_n_back_in_the_editor_with_the_screen_suspended(mo
         apps.append(app)
         return app, scrollback
 
-    def editor(argv):
+    def editor(argv, env):
         # The real screen's editor runs here, on the terminal it hands over.
         file = Path(argv[-1])
         app = apps[0]
