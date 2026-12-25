@@ -1,13 +1,3 @@
-"""What a turn shows and tells while it runs: its events, and the streamed reply.
-
-`TurnEvents` raises a turn's events to its ON hooks and its event sink, and
-tallies the usage the turn is charged.
-
-`StreamSink` takes the chunks of a streamed reply. It sends them on as output
-events, and keeps what streamed until the assistant record is appended, so a
-turn cancelled mid-stream can still record it.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -107,11 +97,9 @@ class TurnEvents:
         await self.emit_waiting("turn_start", model=self._model, provider_id=self._provider_id, message_count=message_count)
 
     def moved(self, model: str, provider_id: str | None) -> None:
-        """The turn goes on with another model."""
         self._model, self._provider_id = model, provider_id
 
     async def end_waiting(self, reason: str, **extra: Any) -> None:
-        """Raise turn_end; the event sink also gets the turn's usage totals."""
         if self._beside:
             if reason == "cancelled":
                 for task in self._beside:
@@ -122,7 +110,6 @@ class TurnEvents:
                                 sink_extra={"usage": self.usage.as_dict()}, **extra)
 
     def on_usage(self, call: usage_mod.CallUsage, session: usage_mod.UsageTotals) -> None:
-        """The usage meter's callback: tally ``call`` and tell the event sink."""
         self.usage.add(call)
         self._emit_sink("usage", {**call.as_dict(), "session": session.as_dict()})
 
@@ -146,12 +133,10 @@ class StreamSink:
         self._suppress = suppress_output
         self._settings = settings if isinstance(settings, dict) else None
         self._key = output.Key()
-        # Streamed and not yet recorded.
         self._text = ""
         self._reasoning: list[str] = []
         self._answer_open = False
         self._reasoning_open = False
-        # The last chunk was the answer's, and the display was told.
         self._answering = False
         self._output("stream_open")
 
@@ -160,12 +145,10 @@ class StreamSink:
 
     @property
     def shown(self) -> bool:
-        """Reply text of this call is already on the screen or stdout."""
         return not self._suppress and bool(self._text)
 
     def clear(self) -> None:
-        """Forget what streamed: at the start of each model call, and once
-        the reply is in the history, so a later cancel does not append it again."""
+        """Cleared once the reply is recorded, so a later cancel does not record it twice."""
         self._text = ""
         self._reasoning.clear()
 
@@ -202,7 +185,6 @@ class StreamSink:
                      suppressed=self._suppress)
 
     def close(self, reasoning_tokens: int | None = None) -> None:
-        """Finish the answer and reasoning of this call."""
         if self._answer_open:
             self._answer_open = self._answering = False
             self._output("answer_end", suppressed=self._suppress)
@@ -214,9 +196,7 @@ class StreamSink:
             self._output("reasoning_end", tokens=tokens)
 
     def commit_partial(self, messages: list[dict]) -> None:
-        """Append what streamed and was not recorded, as an assistant record
-        with incomplete_reason "cancelled". A partial record marks progress
-        even when its reasoning was hidden, so the caller keeps the turn."""
+        """Streamed reasoning alone, shown or not, makes a record, so the cancelled turn is kept."""
         partial = self._text
         partial_reasoning = "".join(self._reasoning)
         self.clear()

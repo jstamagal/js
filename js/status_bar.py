@@ -1,5 +1,3 @@
-"""The REPL's status bar: its styles, the line it draws (model, context, throbber, clock, session), and the tick that repaints it."""
-
 from __future__ import annotations
 
 import asyncio
@@ -20,7 +18,6 @@ TICK_IDLE_S = 1.0
 
 @fset.kept
 def status_style() -> str:
-    """The bar's prompt_toolkit style: COLOR_STATUS_TEXT on COLOR_STATUS_BACKGROUND."""
     if not fset.colour_on():
         return "bold reverse"
     fg, bg = fset.hexes(("COLOR_STATUS_TEXT", "COLOR_STATUS_BACKGROUND"))
@@ -28,27 +25,20 @@ def status_style() -> str:
 
 
 def screen_style() -> str:
-    """The whole screen's prompt_toolkit style: the terminal's own text, on
-    COLOR_BACKGROUND when it is set, else on the terminal's own."""
     if not fset.colour_on():
         return ""
     bg = fset.hex_for("COLOR_BACKGROUND")
     return f"bg:{bg}" if bg else ""
 
 
-# The background of a band of the screen (the agents pane, the board panel)
-# whose own colour is empty, on a screen on a background js does not know:
-# a solid band close to black, or close to white under a light theme (one
-# whose PALETTE_00, the text slot, is dark).
+# Fallback band colour when the screen's background is unknown: near black, or near white when
+# PALETTE_00 is dark.
 PANE_BG_DARK = "#1c1c24"
 PANE_BG_LIGHT = "#ebebef"
-# How far such a band moves from the screen's background: toward white on a
-# dark background, toward black on a light one.
 PANE_BG_SHIFT = 0.06
 
 
 def _luminance(colour: str) -> float:
-    """WCAG relative luminance of ``#rrggbb``."""
     def channel(value: int) -> float:
         c = value / 255
         return c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4
@@ -62,12 +52,8 @@ def _toward(colour: str, target: int, amount: float) -> str:
 
 
 def band_background(own: str) -> str | None:
-    """The background of a band of the screen whose colour entry is
-    ``own``: that colour, else a hair off the screen's background, lighter
-    on a dark one and darker on a light one. The screen's background is
-    COLOR_BACKGROUND, else the terminal's own as it reported it
-    (`js.terminal_background`); with neither, `PANE_BG_DARK`
-    (`PANE_BG_LIGHT` under a light theme). None with colour off."""
+    """`own` if set, else a shade off the screen background: COLOR_BACKGROUND, else the terminal's
+    reported one. None with colour off."""
     if not fset.colour_on():
         return None
     colour, base, text = fset.hexes((own, "COLOR_BACKGROUND", "PALETTE_00"))
@@ -81,21 +67,15 @@ def band_background(own: str) -> str | None:
 
 
 def pane_background() -> str | None:
-    """The background of a pane that takes the keys (the agents pane):
-    `band_background` of COLOR_PANE_BG."""
     return band_background("COLOR_PANE_BG")
 
 
 def pane_style() -> str:
-    """A key-taking pane's prompt_toolkit style: the terminal's own text on
-    `pane_background`."""
     bg = pane_background()
     return f"bg:{bg}" if bg else ""
 
 
 def board_style() -> str:
-    """The board panel's prompt_toolkit style: COLOR_BOARD_TEXT (empty is
-    the terminal's own) on `band_background` of COLOR_BOARD_BACKGROUND."""
     bg = band_background("COLOR_BOARD_BACKGROUND")
     fg = fset.hex_for("COLOR_BOARD_TEXT") if fset.colour_on() else None
     return " ".join(filter(None, (fg, f"bg:{bg}" if bg else "")))
@@ -107,7 +87,6 @@ def status_style_sheet(colours: str) -> Style:
 
 
 def format_count(n: int) -> str:
-    """Output tokens as a heartbeat: hundreds under 10k, then one-decimal k."""
     if n < 10_000:
         return f"{n // 100 * 100:,}"
     return f"{n / 1000:.1f}k"
@@ -140,7 +119,6 @@ def turn_centre(status, *, now: float) -> tuple[str, int | None]:
 
 
 def _runs(numbers: list[int]) -> list[tuple[int, int]]:
-    """Sorted numbers as (lowest, highest) runs of consecutive ones."""
     runs: list[list[int]] = []
     for number in sorted(set(numbers)):
         if runs and number == runs[-1][1] + 1:
@@ -156,13 +134,10 @@ def number_ranges(numbers: list[int]) -> list[str]:
     return [f"{low}-{high}" if high > low else str(low) for low, high in _runs(numbers)]
 
 
-# The runs an activity list keeps once the bar runs short of room.
 ACTIVITY_RUNS_SHORT = 3
 
 
 def activity_numbers(numbers: Sequence[int], runs: int | None = None) -> str:
-    """The `[Act: ...]` list's numbers: every run, or the first ``runs`` of
-    them and how many windows the rest holds."""
     parts = number_ranges(numbers)
     if runs is None or len(parts) <= runs:
         return ",".join(parts)
@@ -170,25 +145,21 @@ def activity_numbers(numbers: Sequence[int], runs: int | None = None) -> str:
     return msgs.STATUS_ACTIVITY_MORE.words(numbers=",".join(parts[:runs]), more=rest)
 
 
-# What each %-code of STATUS_FORMAT shows: one piece of what the bar knows.
 CODES: dict[str, str] = {
     "c": "clock", "n": "window", "r": "route", "p": "provider", "m": "model", "x": "context",
     "b": "spinner", "d": "phase", "o": "output", "v": "below", "a": "activity", "w": "who",
     "g": "agent", "s": "session", "u": "keepalive", "h": "cache", "$": "cost", "t": "cap", "e": "effort",
     "k": "editing", "T": "title", "D": "directory",
 }
-# The codes that start the centred group and the right-aligned one.
 CENTRE, RIGHT = "=", "|"
-# The bar js draws when STATUS_FORMAT is not set: the bar as it was before it.
 DEFAULT_FORMAT = "%c %n %r %x%=%b %d %o%|%v %a %w %u %h %$ %t"
-# The top bar js draws when TOPBAR_FORMAT is not set: the chat's title on the
-# left, the working directory on the right. TOPBAR_FORMAT none hides it.
+# Top bar when TOPBAR_FORMAT is unset: chat title on the left, working directory on the right;
+# `none` hides it.
 TOPBAR_DEFAULT_FORMAT = "%{*COLOR_STATUS_ACCENT}js%C — %T%|%D"
 TOPBAR_OFF = "none"
 
 _FORMAT_TOKEN = re.compile(r"%%|%C(\d\d)?|%G|%\{(\*?)([A-Za-z0-9_]*)\}|%(.)|%$", re.DOTALL)
 
-# A piece of a group: literal text, or a code, with the colour in force there.
 _Piece = tuple[str, str, str]
 
 
@@ -253,7 +224,6 @@ def _painted(colour: str, text: str) -> str:
 
 
 def _trim(out: list[list[str]]) -> bool:
-    """Drop the spaces ``out`` ends with; whether there were any."""
     stripped = False
     while out and out[-1][0] == "text" and out[-1][1].endswith(" "):
         out[-1][1] = out[-1][1].rstrip(" ")
@@ -287,14 +257,11 @@ def render_group(pieces: list[_Piece], values: dict[str, str]) -> str:
 
 
 def status_format() -> str:
-    """The format the bar is drawn in: STATUS_FORMAT, else `DEFAULT_FORMAT`."""
     return fset.lookup("STATUS_FORMAT") or DEFAULT_FORMAT
 
 
 @fset.kept
 def topbar_format() -> str | None:
-    """The format the top bar is drawn in: TOPBAR_FORMAT, else
-    `TOPBAR_DEFAULT_FORMAT`; None when TOPBAR_FORMAT is `none`."""
     fmt = fset.lookup("TOPBAR_FORMAT") or TOPBAR_DEFAULT_FORMAT
     return None if fmt.strip().lower() == TOPBAR_OFF else fmt
 
@@ -324,29 +291,8 @@ def status_line(
     title: str | None = None,
     directory: str | None = None,
 ) -> str:
-    """The status bar as a string of exactly `width` cells, drawn in ``fmt``
-    (`status_format` when None, STATUS_FORMAT): its %-codes (`CODES`) in a
-    left group, a centred one after `%=` and a right-aligned one after `%|`.
-
-    ``window`` is the number of the window on screen, shown while more than
-    one is open; ``activity`` the windows with output not yet seen, shown
-    ircII's way, `[Act: 3,5]`, runs of numbers drawn as one, `[Act: 2-9,12]`.
-    ``throbber`` is set while a turn runs: the spinner, ``phase`` and the
-    output count show only then. ``cost`` is the session's spend
-    (`usage_display.status_text`); ``keepalive``, the clock time of the idle
-    cache keepalive's next refresh; ``below``, the mark that output has landed
-    under a view that does not follow the tail (`STATUS_BELOW`), which gives
-    way to nothing, as does ``cap``, what is left of the run's --cap;
-    ``effort`` the reasoning effort the next turn asks for;
-    ``editing`` the input's editing mode; ``title`` the chat's title (%T)
-    and ``directory`` the working directory (%D), which the top bar draws. Each code's text is drawn through
-    its /fset format, STATUS_CLOCK and the rest, the clock in
-    COLOR_STATUS_ACCENT. Fields that do not fit give way in a fixed order:
-    the directory, then the keepalive, then the activity list past its first
-    `ACTIVITY_RUNS_SHORT` runs, then cache, then the model's head, then the
-    provider, then the centre count, then the cost, then the agent id. The
-    session name stays, elided with an ellipsis when it still does not fit.
-    """
+    """Drop order when short: directory, keepalive, activity, cache, model head, provider, count,
+    cost, agent."""
     if width <= 0:
         return ""
     left_pieces, centre_pieces, right_pieces = parse_format(status_format() if fmt is None else fmt)
@@ -393,7 +339,6 @@ def status_line(
             "T": lambda: title or "",
             "D": lambda: (directory or "") if show["directory"] else "",
         }
-        # Only the codes the format names are drawn.
         return {code: pieces[code]() for code in used}
 
     def groups() -> list[str]:
@@ -445,8 +390,6 @@ def session_short(session_file) -> str:
 
 
 async def tick(refresh: Callable[[], None], busy: Callable[[], bool]) -> None:
-    """Call ``refresh``, which redraws a bar that would read otherwise now:
-    every 0.1s while `busy()`, else once a second for the clock."""
     while True:
         refresh()
         await asyncio.sleep(TICK_BUSY_S if busy() else TICK_IDLE_S)

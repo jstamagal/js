@@ -1,17 +1,4 @@
-"""What a setting or an /fset entry can be set to: the one place that owns it.
-
-`for_setting(NAME)` and `for_fset(NAME)` give a name's `Choices`, the values
-it takes, read from where they are defined: the tuples below, the installed
-Pygments styles, the theme files found in the layers, the provider table,
-the reasoning ladder. Every on/off setting takes on and off.
-`bound_for_setting(NAME)` and `bound_for_fset(NAME)` give a number's `Bound`.
-
-`set` and `fset` refuse a value that is not a choice (`Choices.refusal`,
-which names the nearest ones) or not inside the bound; `/set NAME` and
-`/fset NAME` list them (`listing`), with the current value marked; `/help set
-NAME` and `/help fset NAME` list them too; Tab completes them
-(`Choices.completions`).
-"""
+"""The values and bounds settings and /fset entries take; set accepts others where Choices.open."""
 
 from __future__ import annotations
 
@@ -23,25 +10,17 @@ from dataclasses import dataclass, field
 
 from . import messages as msgs, settings as _s
 
-# What a line typed while a turn runs does.
 STEER_MODES: tuple[str, ...] = ("now", "batch", "one")
-# The order Up offers prompts in.
 HISTORY_ORDERS: tuple[str, ...] = ("last", "cwd")
-# When a subagent's window closes by itself once its agent has ended.
 WINDOW_CLOSE_MODES: tuple[str, ...] = ("ended", "seen", "never")
-# The input line's key bindings.
 EDITING_MODES: tuple[str, ...] = ("emacs", "vi")
-# The orders the session picker opens in (SESSION_SORT).
 SESSION_SORTS: tuple[str, ...] = ("last", "started", "name", "turns")
-# How the pictures of what `generate` wrote are drawn (`media_preview.way`).
 GENERATE_PREVIEWS: tuple[str, ...] = ("auto", "kitty", "sixel", "symbols", "off")
 # Where `js --bench` works.
 FRESH_DIR_MODES: tuple[str, ...] = ("off", "run", "benchmark")
-# How an Anthropic model returns adaptive thinking (its `thinking.display`).
+# Anthropic's thinking.display for adaptive thinking: summarized or omitted.
 ANTHROPIC_THINKING_DISPLAYS: tuple[str, ...] = ("summarized", "omitted")
-# What the -C jail shows at / (JAIL_ROOT).
 JAIL_ROOTS: tuple[str, ...] = ("auto", "full", "system")
-# What every on/off setting takes.
 ON_OFF: tuple[str, ...] = ("on", "off")
 
 
@@ -54,11 +33,7 @@ def _number(text: str) -> float | None:
 
 @dataclass(frozen=True)
 class Choices:
-    """The values a name takes. ``groups`` splits a long list under
-    headings; ``meanings`` says what a value does; ``empty`` is what the
-    empty value means when empty is taken too. ``open`` means any other
-    value is taken as well: these are the known ones, offered and listed,
-    never a reason to refuse. ``source`` says where they were read from."""
+    """open: other values are taken too; the listed ones are only the known ones."""
 
     values: tuple[str, ...]
     meanings: Mapping[str, msgs.Message] = field(default_factory=dict)
@@ -72,8 +47,6 @@ class Choices:
         return text.lower() if self.fold_case else text
 
     def match(self, text: str) -> str | None:
-        """The choice ``text`` names, spelled as the choice; "" for the empty
-        value when it is taken; None for anything else."""
         text = text.strip()
         if not text:
             return "" if self.empty is not None else None
@@ -81,9 +54,6 @@ class Choices:
         return next((value for value in self.values if self._key(value) == wanted), None)
 
     def nearest(self, text: str, count: int = 3) -> list[str]:
-        """Up to ``count`` choices closest to ``text``: for a number among
-        numbers, the nearest in value; else those it starts, then the most
-        alike."""
         wanted = self._key(text.strip())
         number = _number(wanted)
         if number is not None and self.values and all(_number(value) is not None for value in self.values):
@@ -95,21 +65,15 @@ class Choices:
         return found[:count]
 
     def refusal(self, text: str) -> msgs.Said:
-        """Why ``text`` is not one of these, naming the nearest choices."""
         return msgs.EXPECTED_CHOICE.said(value=text.strip(), nearest=", ".join(self.nearest(text)))
 
     def completions(self, token: str) -> list[str]:
-        """The choices ``token`` starts (in any case when the choices fold
-        case), sorted."""
         wanted = self._key(token)
         return sorted({value for value in self.values if self._key(value).startswith(wanted)})
 
 
 @dataclass(frozen=True)
 class Bound:
-    """The numbers a number takes: at least ``low`` (above it when
-    ``above``), at most ``high``; None is no limit that side."""
-
     low: float | None = None
     high: float | None = None
     above: bool = False
@@ -120,7 +84,6 @@ class Bound:
         return self.high is None or number <= self.high
 
     def text(self, integer: bool) -> str:
-        """The numbers this takes, worded: "an integer >= 1"."""
         kind = (msgs.VALUE_INTEGER if integer else msgs.VALUE_NUMBER).words()
         low = None if self.low is None else f"{self.low:g}"
         high = None if self.high is None else f"{self.high:g}"
@@ -149,7 +112,6 @@ _SETTING_BOUNDS: dict[str, Bound] = {
         "CACHE_KEEPALIVE_IDLE_MAX", "CACHE_KEEPALIVE_COMPACTION_TOKENS_MIN", "TOP_K",
         "SUBAGENT_TREE_MAX", "BOARD_LINES_MAX", "AUTO_TITLE_CHECK",
     ), _NONNEGATIVE),
-    # Integer settings whose readers take only 1 and up.
     **dict.fromkeys((
         "SUBAGENT_DEPTH_MAX", "SUBAGENT_WORKERS_MAX",
         "GENERATE_PREVIEW_ROWS_MAX",
@@ -164,7 +126,6 @@ _SETTING_BOUNDS: dict[str, Bound] = {
     **dict.fromkeys(("COMPACTION_WARN_AT", "COMPACTION_START_AT", "COMPACTION_FORCE_AT"),
                     Bound(low=0, high=1, above=True)),
     "COMPACTION_KEEP_RECENT_SHARE": Bound(low=0, high=1),
-    # Sampling.
     "TEMPERATURE": _NONNEGATIVE,
     "TOP_P": _FRACTION,
     "REPETITION_PENALTY": _NONNEGATIVE,
@@ -239,7 +200,6 @@ _SETTINGS: dict[str, Callable[[], Choices]] = {
 
 
 def _luminance(colour: str) -> float:
-    """The relative luminance of a `#rgb` or `#rrggbb` colour, 0 to 1."""
     digits = colour.lstrip("#")
     if len(digits) == 3:
         digits = "".join(digit * 2 for digit in digits)
@@ -293,8 +253,6 @@ _FSET: dict[str, Callable[[], Choices]] = {
 
 
 def for_setting(name: str) -> Choices | None:
-    """The values setting ``name`` (any case) takes, or None when it is not
-    one of a known set."""
     spec = _s.spec_for(name)
     if spec is None:
         return None
@@ -305,14 +263,12 @@ def for_setting(name: str) -> Choices | None:
 
 
 def _fset_entry(name: str) -> str:
-    """The /fset entry ``name`` (any case and spelling) names."""
-    from . import fset  # fset checks its values here
+    from . import fset
 
     return fset.name_for(name) or name.upper()
 
 
 def for_fset(name: str) -> Choices | None:
-    """The values /fset entry ``name`` (any case and spelling) takes, or None."""
     make = _FSET.get(_fset_entry(name))
     return make() if make is not None else None
 
@@ -336,17 +292,12 @@ def _marked(value: str, current: str | None) -> str:
 
 
 def _empty_word(current: str | None) -> str:
-    """How the list names the empty value; in brackets when it is current."""
     word = msgs.SETTING_VALUE_NONE.words()
     return f"[{word}]" if current == "" else word
 
 
 def listing(choices: Choices | None, bound: Bound | None, *, integer: bool,
             current: str | None = None, width: int | None = None) -> list[str]:
-    """The lines that list what a name takes: its choices, under their
-    headings or each with its meaning, the one equal to ``current`` in
-    brackets; or the numbers its bound admits. Wrapped to ``width`` with a
-    hanging indent; None leaves each row one line."""
     rows: list[tuple[str, str]] = []
     if choices is not None:
         if choices.meanings:
@@ -378,11 +329,9 @@ def listing(choices: Choices | None, bound: Bound | None, *, integer: bool,
 
 
 def setting_listing(name: str, *, current: str | None = None, width: int | None = None) -> list[str]:
-    """`listing` for setting ``name``."""
     return listing(for_setting(name), bound_for_setting(name), integer=setting_integer(name),
                    current=current, width=width)
 
 
 def fset_listing(name: str, *, current: str | None = None, width: int | None = None) -> list[str]:
-    """`listing` for /fset entry ``name``."""
     return listing(for_fset(name), bound_for_fset(name), integer=True, current=current, width=width)

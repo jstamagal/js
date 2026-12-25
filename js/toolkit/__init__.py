@@ -1,5 +1,4 @@
-"""Modular tool layer for js. The package names the core every tool module
-shares; the registry, which imports every tool, is `js.toolkit.registry`."""
+"""The tool registry, which imports every tool, lives in js.toolkit.registry."""
 
 from .core import Tool, ToolContext, call_tool
 

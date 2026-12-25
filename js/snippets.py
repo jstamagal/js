@@ -9,7 +9,7 @@ from . import messages as msgs, paths
 
 
 class SnippetError(msgs.AskedWrong):
-    """Required model instruction configuration could not be loaded."""
+    pass
 
 
 _HOLE = re.compile(r"\{\{([A-Z][A-Z0-9_]*)\}\}")
@@ -25,7 +25,6 @@ def _searched(name: str) -> str:
 
 
 def file(name: str) -> Path:
-    """The highest layer's file of a required snippet."""
     path = paths.find(f"snippets/{name}.md")
     if path is None:
         raise SnippetError(f"cannot read snippet {name!r}; searched: {_searched(name)}")
@@ -33,7 +32,6 @@ def file(name: str) -> Path:
 
 
 def render(name: str, **values: Any) -> str:
-    """Read a required snippet, preserving its whitespace and inserted values."""
     path = file(name)
     try:
         text = path.read_text(encoding="utf-8")

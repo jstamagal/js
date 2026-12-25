@@ -1,7 +1,4 @@
-"""`js demo [GROUP ...] [--output FILE] [--width N] [--theme NAME]`: the
-demo (`js.demo`) printed, under the settings and /fset entries a run
-started here loads. On a terminal it keeps its colours; anywhere else it is
-plain text, unless `--output` names where it goes, which always keeps them."""
+"""Colours go to a terminal or an --output file, unless NO_COLOR is set."""
 
 from __future__ import annotations
 
@@ -12,8 +9,7 @@ from pathlib import Path
 
 from . import config, fset, messages as msgs, settings
 
-# The demo's groups, in order (`js.demo.GROUPS`), and the word for all of
-# them: here, since `js.demo` loads the whole screen.
+# js.demo.GROUPS takes its names from here; before Python 3.15 importing js.demo loads the screen.
 GROUPS = ("conversation", "tools", "notices", "chrome", "colors")
 ALL = "all"
 
@@ -39,7 +35,8 @@ def main(argv: list[str]) -> int:
     if refused is not None:
         p.error(refused)
     if args.width is not None:
-        # The terminal width every drawing reads (`text_layout.terminal_width`).
+        # Set for `text_layout.terminal_width`; message lines print at full length whatever the
+        # width.
         os.environ["COLUMNS"] = str(max(20, args.width))
     config.set_invocation(config.InvocationSources(extras=tuple(args.extras)))
     try:

@@ -1,9 +1,4 @@
-"""jev: typed questions to TypeSafe's Jev (System One) about a state.
-
-One request carries the state and every question. A noul question answers
-0-1, a choice question picks one option with a probability for each, and a
-score question places the state on levels given lowest first.
-"""
+"""A noul is the probability of yes, 0 to 1; score levels go lowest first."""
 
 from __future__ import annotations
 
@@ -18,7 +13,6 @@ KINDS = ("noul", "choice", "score")
 
 
 def _state(raw: str) -> Any:
-    """A JSON object or array is sent as JSON; anything else as text."""
     text = raw.strip()
     if text[:1] in ("{", "["):
         try:
@@ -37,7 +31,6 @@ def _options(raw: list[Any]) -> dict[str, str | None]:
 
 
 def _question(item: Any) -> dict[str, Any] | str:
-    """The wire question for one tool-call item, or an error line."""
     if not isinstance(item, dict) or not str(item.get("question") or "").strip():
         return "each question needs a non-empty `question`"
     kind = item.get("kind") or "noul"

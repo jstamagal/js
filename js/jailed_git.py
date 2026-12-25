@@ -1,25 +1,4 @@
-"""git as js itself runs it: inside a jail of its own, whatever the directory.
-
-A repository's own files name commands git runs: `core.fsmonitor`, hooks, a
-clean filter, an external diff, a signature check. A jailed agent can write
-those files, so git run on the host by js would run the agent's command
-outside its jail. `run` keeps git in the jail `js -C` makes (`js.jail`), made
-for the one call:
-
-- the working tree is read-only, and so is the repository's git directory
-  unless the call writes it (``write``); its `config` and `hooks` always are;
-- there is no network, no process outlives the call, and the environment is
-  `_environment`, none of js's keys;
-- of the operator's global git config only `_GLOBAL_SECTIONS` are there;
-- a git directory outside the working tree is shown only when it is that
-  tree's: a linked worktree its repository names back, or a submodule of the
-  repository around it (`find`).
-
-Where no jail can be made (no bubblewrap, or js is itself in one) there is no
-jailed agent either, or git is already kept in; git then runs as it is.
-
-``python -m js.jailed_git DIR ARG...`` is `git -C DIR ARG...` this way.
-"""
+"""git runs jailed, since a repository's own files name commands git would run."""
 
 from __future__ import annotations
 
@@ -52,7 +31,7 @@ _COMMAND_MAX = 100_000
 
 @dataclass(frozen=True)
 class Repository:
-    top: Path         # the working tree's top directory
+    top: Path
     gitdir: Path      # its git directory: `.git`, or what a `.git` file names
     common: Path      # the repository's: another one for a linked worktree
 
@@ -87,9 +66,8 @@ def find(directory: Path) -> Repository | None:
 
 @cache
 def _bwrap() -> str | None:
-    """bubblewrap when it can make a jail here; None where nothing can. A
-    machine that is only out of namespaces is an OSError, never None."""
-    # One uid mapped: this process is in a jail already.
+    """bubblewrap if it works here, else None; shortages recognised in its stderr raise OSError."""
+    # One mapped uid is taken for js's jail; `unshare -r` looks the same.
     with contextlib.suppress(OSError):
         rows = Path("/proc/self/uid_map").read_text(encoding="ascii").splitlines()
         if len(rows) == 1 and rows[0].split()[-1] == "1":
@@ -107,7 +85,6 @@ def _bwrap() -> str | None:
 
 
 def _environment() -> dict[str, str]:
-    """What git and the commands it runs get of js's environment."""
     return {**{name: value for name, value in os.environ.items()
                if name in ("PATH", "HOME", "XDG_CONFIG_HOME", "LANG", "LANGUAGE", "TZ", "TERM") or name.startswith("LC_")},
             # What the jail shows is a mount of its own, wherever it is.
@@ -116,9 +93,6 @@ def _environment() -> dict[str, str]:
 
 @cache
 def _global_config(home: str, config_home: str | None, named: str | None) -> tuple[str, tuple[Path, ...]]:
-    """The `_GLOBAL_SECTIONS` of the operator's global git config, as a config
-    file, and the ignore and attributes files it names, else git's default
-    ones. Asked once for each place the config can be (the arguments)."""
     listed = subprocess.run(["git", "config", "--global", "--includes", "--list", "-z"], cwd="/", capture_output=True,
                             env={**os.environ, "GIT_DIR": os.devnull}, timeout=30, check=False).stdout
     default = Path(config_home or Path(home) / ".config") / "git"
@@ -142,9 +116,6 @@ def _global_config(home: str, config_home: str | None, named: str | None) -> tup
 @contextlib.contextmanager
 def jailed(directory: Path | str, *, write: bool = False,
            tree: Path | None = None) -> Iterator[tuple[list[str], dict[str, str]]]:
-    """The words to put before a command, `git` or a shell that runs it, and
-    the environment to start it with, for git in ``directory``. ``write``
-    lets it write the git directory, ``tree`` that directory too."""
     bwrap = _bwrap()
     directory = Path(directory).resolve(strict=False)
     if bwrap is None:
@@ -155,7 +126,7 @@ def jailed(directory: Path | str, *, write: bool = False,
     repository = find(directory)
     root = tree.resolve(strict=False) if tree is not None else repository.top if repository else directory
     if root == Path("/"):
-        # No jail is ever rooted here, so no jailed agent wrote it.
+        # js refuses a jail rooted at /; agents jailed in a subdirectory can still write there.
         yield [], dict(os.environ)
         return
     added, needed = [], [root]
@@ -178,7 +149,7 @@ def jailed(directory: Path | str, *, write: bool = False,
                         unhidden=tuple(map(str, needed)))
 
         def argv() -> list[str]:
-            # Stock jail settings: run_settings reads DIR's, and asks this module about DIR.
+            # Without stock settings, reading DIR's settings can run this module's git again.
             settings.use_stock_values()
             return box.argv([], cwd=directory if directory.is_dir() else None, env_path=environment.get("PATH", ""),
                             extra_ro=files)
@@ -188,7 +159,7 @@ def jailed(directory: Path | str, *, write: bool = False,
         end = words.index("--")
         extra = ["--unshare-net", "--unshare-pid", "--proc", "/proc"]
         if jail._under(str(root), os.path.realpath(paths.tmp_root())):
-            # The jail's private ~/.js/tmp lies over it.
+            # The jail mounts its private ~/.js/tmp over a root inside it, so bind again.
             extra += [word for bind in [jail.Bind(root, box.writable), *added]
                       for word in ("--bind" if bind.rw else "--ro-bind", str(bind.path), str(bind.path))]
         yield [*words[:end], *extra, *words[end:]], environment
@@ -199,7 +170,6 @@ def jailed(directory: Path | str, *, write: bool = False,
 def run(directory: Path | str, *args: str, write: bool = False, tree: Path | None = None,
         env: dict[str, str] | None = None, stdin: bytes | None = None,
         timeout: float | None = None) -> subprocess.CompletedProcess[bytes]:
-    """`git -C directory args`, jailed (`jailed`), ``env`` added to its environment."""
     with jailed(directory, write=write, tree=tree) as (before, environment):
         command = [*before, "git", *(_OPTIONS if before else ()), "-C", str(directory), *args]
         return subprocess.run(command, input=stdin, stdin=subprocess.DEVNULL if stdin is None else None,

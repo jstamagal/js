@@ -1,25 +1,5 @@
-"""`js completions bash|zsh|fish`: the script that completes a `js` command
-line at Tab, printed. `install.sh` writes all three on every install.
-
-Nothing here lists an option. `commands()` walks the argparse parser of js and
-of every js command (`js.commands.COMMANDS`) and takes each option's strings,
-what follows it and its help from there, so a new one is in the scripts the
-next time they are written. What an option's value is comes from, in order:
-its argparse `choices`; its long name, for the few whose values js keeps
-(`VALUES`); its metavar or type, for a file or a directory. Any other value
-completes nothing.
-
-A script holds what does not change between installs: commands, options,
-choices, provider ids, setting keys, effort words. For the rest (agents,
-models, logins, sessions, presets) it runs `js.complete_values` with the
-installed release's Python.
-
-Each script is the same walk in its shell's words. It reads the line up to the
-cursor, moving to a command's own table when a word names one, then offers what
-fits there. A place that takes a value is `COUNT SOURCE...`: COUNT is `1` for a
-value that must follow, `?` for one that may, `*` for any number; a SOURCE is
-`files`, `dirs`, `+KIND` for `js.complete_values` or `%LIST` for a list in the
-script."""
+"""Agents, models, logins, sessions and presets come from js.complete_values, run when Tab needs
+one."""
 
 from __future__ import annotations
 
@@ -38,7 +18,6 @@ from . import commands as js_commands, messages as msgs
 SHELLS = ("bash", "zsh", "fish")
 MARKER = "written by `js completions"
 
-# The options whose values js keeps, by their long name on any command.
 VALUES = {
     "--agent": ("+agents",),
     "--verify": ("+agents",),
@@ -51,7 +30,6 @@ VALUES = {
     "--reasoning": ("%effort",),
     "--provider": ("%login-providers",),
 }
-# The same for a word with no option before it: (command, its dest).
 WORDS = {
     ("js auth login", "target"): ("+logins", "%providers"),
     ("js auth logout", "name"): ("+logins",),
@@ -65,22 +43,16 @@ _ABOUT_MAX = 76
 
 @dataclass
 class Command:
-    """One command line js parses: `js`, `js auth`, `js auth login`, ..."""
     name: str
     about: str = ""
-    # Each option string and its help.
     options: dict[str, str] = field(default_factory=dict)
-    # What follows an option, and what each word without one is: its number,
-    # or `rest` for any number of them.
     values: dict[str, str] = field(default_factory=dict)
     words: dict[str, str] = field(default_factory=dict)
-    # The commands its first word may name, and their help.
     commands: dict[str, str] = field(default_factory=dict)
 
 
 def _about(text: str) -> str:
-    """The first sentence of a help text, on one short line. A command's
-    description starts with a line of its own."""
+    """Only a help text's first line is read, so its summary goes there."""
     first = text.strip().partition("\n")[0]
     text = re.split(r"(?<!e\.g)(?<!i\.e)[.;] ", first, maxsplit=1)[0].rstrip(".:")
     if text.count("(") > text.count(")"):
@@ -94,7 +66,6 @@ def _about(text: str) -> str:
 
 
 def _parsers() -> list[tuple[str, str, argparse.ArgumentParser]]:
-    """Every command: its name, its help and its parser, js first."""
     from . import command_line
 
     found = [("js", "", command_line.parser())]
@@ -108,7 +79,6 @@ def _parsers() -> list[tuple[str, str, argparse.ArgumentParser]]:
 
 
 def _value(command: str, action: argparse.Action, lists: dict[str, tuple[str, ...]]) -> str:
-    """What completes ``action``'s value, `COUNT SOURCE...`."""
     count = {None: "1", "?": "?", "*": "*", "+": "*"}[action.nargs]
     if action.choices is not None:
         name = "-".join([*command.split()[1:], action.dest])
@@ -124,7 +94,6 @@ def _value(command: str, action: argparse.Action, lists: dict[str, tuple[str, ..
 
 
 def commands() -> tuple[dict[str, Command], dict[str, tuple[str, ...]]]:
-    """Every command js parses by its name, and the lists its values name."""
     from . import logins, providers, setting_choices, settings
 
     known = sorted({provider.id for provider in providers.login_providers()})
@@ -143,7 +112,8 @@ def commands() -> tuple[dict[str, Command], dict[str, tuple[str, ...]]]:
             found[above].commands[word] = command.about
         # js.home_cli takes --home out of any line before its command reads it.
         command.values["--home"] = "1 dirs"
-        # The words after `js auth COMMAND` are that command's own.
+        # js auth's parser only passes words on: its subcommands complete them, and _value rejects
+        # REMAINDER.
         words = [] if name == "js auth" else [action for action in parser._actions if not action.option_strings]
         for at, action in enumerate(words):
             count, _, sources = _value(name, action, lists).partition(" ")
@@ -164,9 +134,7 @@ def commands() -> tuple[dict[str, Command], dict[str, tuple[str, ...]]]:
 
 
 def helper_python() -> str:
-    """The Python of the installed release, found as the `js` launcher finds it
-    (`just release`): under `current`, so it stays right when a release is
-    replaced. This Python where no release is installed."""
+    """The installed release's Python, via current as the js launcher finds it; else this one."""
     root = os.environ.get("JS_RELEASE_ROOT") or str(Path.home() / ".local" / "share" / "js")
     installed = Path(os.path.abspath(root)) / "current" / ".venv" / "bin" / "python"
     return str(installed) if installed.exists() else sys.executable
@@ -178,12 +146,10 @@ def _head(shell: str) -> str:
 
 
 def _table(rows: dict[str, str], quote: Callable[[str], str]) -> str:
-    """The rows of an associative array in bash."""
     return "\n".join(f"        [{quote(key)}]={quote(value)}" for key, value in rows.items())
 
 
 def _tables(found: dict[str, Command]) -> tuple[dict[str, str], dict[str, str]]:
-    """What follows each `COMMAND OPTION`, and is each `COMMAND NUMBER`."""
     return ({f"{name} {option}": value for name, command in found.items() for option, value in command.values.items()},
             {f"{name} {at}": value for name, command in found.items() for at, value in command.words.items()})
 
@@ -612,7 +578,6 @@ def _fish_quote(text: str) -> str:
 
 def fish(found: dict[str, Command], lists: dict[str, tuple[str, ...]], python: str) -> str:
     def printed(words: dict[str, str] | tuple[str, ...]) -> str:
-        """One candidate a line, its help after a tab."""
         rows = words if isinstance(words, dict) else dict.fromkeys(words, "")
         return "\n".join(f"            printf '%s\\n' {_fish_quote(word)}" + (f"\\t{_fish_quote(about)}" if about else "")
                          for word, about in rows.items())
@@ -621,7 +586,6 @@ def fish(found: dict[str, Command], lists: dict[str, tuple[str, ...]], python: s
         return "\n".join(f"        case {_fish_quote(key)}\n{printed(row)}" for key, row in rows.items())
 
     values, places = _tables(found)
-    # The options whose value is of one kind are one case.
     same: dict[str, list[str]] = {}
     for key, value in (values | places).items():
         same.setdefault(value, []).append(key)
@@ -640,7 +604,6 @@ def _fill(template: str, holes: dict[str, str]) -> str:
 
 
 def script(shell: str) -> str:
-    """The completion script of ``shell``."""
     found, lists = commands()
     return {"bash": bash, "zsh": zsh, "fish": fish}[shell](found, lists, helper_python())
 

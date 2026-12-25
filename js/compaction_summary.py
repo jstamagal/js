@@ -1,12 +1,4 @@
-"""The summary a compaction replaces history with: the operator's hint command, the prompt, and the summarizer's call.
-
-The summary request is the conversation's last request extended to the
-current history, with the summary instructions as one more user message
-(`replay_messages`). That request starts with the prefix the provider just
-cached, so the summary reads it from the cache, and the summarizer sees every
-tool result whole. Without such a request (another summarizer model, a history
-rewritten since, ``COMPACTION_REUSE_CACHE`` off), or when it does not fit, the
-history goes out as a plain-text transcript in a request of its own."""
+"""Extends the chat's last request, to read its cache; if that fails, sends a transcript."""
 
 from __future__ import annotations
 
@@ -51,7 +43,6 @@ _HEADING_LINES = """\
 ## Pending and next step"""
 
 
-# Bound recursive partitions when the summary request itself overflows.
 _SUMMARY_SPLIT_DEPTH = 3
 
 
@@ -92,7 +83,6 @@ _FILES_OPEN = "<post-compaction-files>"
 
 
 def _clip(text: str, limit: int) -> str:
-    """``text`` cut to its head and tail when it is longer than ``limit``."""
     if limit <= 0 or len(text) <= limit:
         return text
     head = limit // 2
@@ -154,13 +144,11 @@ def serialize_conversation(messages: list[dict], *, tool_result_chars: int) -> s
 
 
 def _is_summary(message: dict) -> bool:
-    """Whether ``message`` is the summary an earlier compaction left."""
     content = message.get("content")
     return message.get("role") == "user" and isinstance(content, str) and content.startswith(_SUMMARY_OPEN)
 
 
 def _split_previous_summary(messages: list[dict]) -> tuple[str, list[dict]]:
-    """(previous summary text, the messages without it)."""
     previous: list[str] = []
     rest: list[dict] = []
     for message in messages:
@@ -209,15 +197,12 @@ def _summary_text(result: model_client.ModelStreamResult) -> str | None:
 def _record_response(result: model_client.ModelStreamResult, *, model: str, provider_id: str | None, cfg: Config) -> None:
     usage_mod.record(result.usage, model=model, provider_id=provider_id,
                      session_file=cfg.session_file, seconds=result.elapsed_s)
-    # The summary itself is in the compaction mark; a reply that was refused is only here.
+    # Holds only the last reply: a refused replay is overwritten by the transcript's reply.
     compaction_attempt.note(reply=result.text, finish_reason=result.finish_reason,
                             incomplete_reason=result.incomplete_reason)
 
 
 def _max_output(cfg: Config, model: str, provider_id: str | None) -> int:
-    """The output cap a summary request to ``model`` sends:
-    COMPACTION_SUMMARY_TOKENS_MAX, held to the model's own output limit where
-    that is known."""
     cap = min(compaction_settings.get_int(cfg, "COMPACTION_SUMMARY_TOKENS_MAX"),
               compaction_settings.get_int(cfg, "COMPACTION_SUMMARY_REQUEST_TOKENS_MAX"))
     known = model_metadata.resolve_max_output(model, provider_id)
@@ -225,10 +210,7 @@ def _max_output(cfg: Config, model: str, provider_id: str | None) -> int:
 
 
 def _fills_headings(text: str) -> bool:
-    """Whether ``text`` has something under one of the headings asked for. The
-    chat's own system prompt is in force when its request is replayed, so a
-    reply can be the agent going on with its work, or the headings left blank:
-    neither may take the place of the history."""
+    """The chat's system prompt is still in force, so a reply may continue its work."""
     asked = _HEADING_LINES.splitlines()
     lines = [line.strip() for line in text.splitlines()]
     first = next((n for n, line in enumerate(lines) if line in asked), len(lines))
@@ -266,10 +248,6 @@ async def _summarize_replayed(cfg: Config, cached: CachedRequest, replayed: list
 
 
 def _replayable(cfg: Config, request: ModelRequest, route: Any) -> bool:
-    """Whether ``request`` can carry the summary: reuse is on, the summarizer
-    is the model the request went to, at the same provider, endpoint and
-    key and under the same headers, and the output cap leaves room above a
-    fixed thinking budget."""
     if not compaction_settings.get_bool(cfg, "COMPACTION_REUSE_CACHE"):
         return False
     if ((route.model, route.provider_id, route.base_url, route.api_key)
@@ -283,12 +261,6 @@ def _replayable(cfg: Config, request: ModelRequest, route: Any) -> bool:
 
 async def summarize(cfg: Config, model: str, messages: list[dict], focus: str, guidance: str, *,
                     cached: CachedRequest | None = None, history: Sequence[dict] = ()) -> str:
-    """The summary of ``messages``, the history before the kept tail.
-
-    ``cached`` is the conversation's last request and ``history`` the whole
-    current history. When `replay_messages` can extend that request to
-    ``history``, the summary request replays it."""
-
     ask = routing.Ask("compaction", model=model, whole=model == cfg.model, here=True, beside=True)
     return await model_roles.run((*routing.asks_of(cfg), ask), lambda route: _summarize_on(
         route, cfg, messages, focus, guidance, cached=cached, history=history))
@@ -296,7 +268,6 @@ async def summarize(cfg: Config, model: str, messages: list[dict], focus: str, g
 
 async def _summarize_on(route: routing.ModelRoute, cfg: Config, messages: list[dict], focus: str, guidance: str, *,
                         cached: CachedRequest | None, history: Sequence[dict]) -> str:
-    """`summarize` on one route."""
     extra = ""
     if focus:
         extra += f'\nFocus: {focus.strip()}\n'

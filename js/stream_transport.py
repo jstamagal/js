@@ -1,14 +1,5 @@
-"""The model request's HTTP layer: response ownership and the network channel.
-
-httpx2 2.12's default response stream closes the pool entry but not its active
-byte iterator (pydantic/httpx2#1195). This response-local wrapper closes both.
-Recheck the adapter when that upstream iterator ownership is repaired.
-
-The same wrapper sees every response byte: the first one ends the wait
-`FirstByteWait` shows, and the network channel reports the handshake. The
-channel prints while a sink is installed (the REPL's screen) or, in a turn of
-`js -p`, what DEBUG asks for; everywhere else each hook is a no-op.
-"""
+"""Reports handshake and first byte, and closes the byte iterator httpx2 leaves open after
+aclose."""
 
 from __future__ import annotations
 
@@ -45,7 +36,6 @@ _output: contextvars.ContextVar[Callable | None] = contextvars.ContextVar("js_ne
 
 
 def set_output(emit: Callable[[int, Any, bool], None]) -> contextvars.Token:
-    """Route this turn's network notices to its output sink."""
     return _output.set(emit)
 
 
@@ -60,13 +50,11 @@ def set_role(label: str = "", *, agent: str = "", status: Any = None) -> context
 
 
 def say_or_print(line: str) -> None:
-    """A network line that predates the channel: the channel decides while a
-    sink is installed; otherwise it prints to stderr."""
+    """Network line the channel sends to the sink, or to stderr when none is installed."""
     say(line, fallback=True)
 
 
 def say_for_caller(line: str) -> None:
-    """`say`, prefixed with the calling role's label ("Subagent 2: ...")."""
     say(_labelled(_role.get(), line))
 
 
@@ -107,9 +95,6 @@ def say(line: str, *, debug: bool = False, fallback: bool = False) -> None:
 
 
 class NetCall:
-    """One model request on the network channel. Every hook is safe to call;
-    each decides for itself whether it prints."""
-
     def __init__(self, role: NetRole, url: str, model: str) -> None:
         self._role = role
         self._url = url
@@ -117,8 +102,8 @@ class NetCall:
         self._started = time.perf_counter()
         self._connected = False
         self._sent = False
-        # A compaction request changes the session; every other request's
-        # line is chatter.
+        # The REPL shows compaction's line without DEBUG, unless idle; other requests' lines need
+        # DEBUG.
         compacting = role.label == msgs.COMPACTING_ROLE.words()
         say(self._connecting_line(), debug=not compacting)
 
@@ -158,11 +143,8 @@ class NetCall:
 
 
 class FirstByteWait:
-    """The wait from a model request being sent to its first response byte:
-    the prefill. The calling role's TurnStatus shows it on the status bar;
-    the main turn's also emits a `first_byte_tick` with the seconds waited
-    after each second of it and `first_byte_done` when it ends, which count
-    it up on stderr under `js -p`."""
+    """Prefill wait. Main turn emits first_byte_tick per second and first_byte_done, shown on stderr
+    under js -p."""
 
     def __init__(self) -> None:
         self._role = _role.get()
@@ -196,7 +178,6 @@ class FirstByteWait:
 
 
 def begin_call(url: str, model: str) -> NetCall | None:
-    """Open the network channel for one model request, or None outside a turn with no sink."""
     if network_display.installed_sink is None and _output.get() is None:
         return None
     return NetCall(_role.get(), url, model)
@@ -259,9 +240,7 @@ def stay_home(base_url: Any, headers: dict[str, str] | None = None) -> Callable[
     return settle
 
 
-# The hooks of the model request running in this context. A client carries
-# one dispatcher per hook kind (`_dispatch`), which runs only these, so model
-# calls sharing one client never run each other's hooks.
+# Context-local, so model calls sharing one client do not run each other's hooks.
 _call_hooks: contextvars.ContextVar[tuple[tuple, tuple]] = contextvars.ContextVar(
     "js_call_hooks", default=((), ()))
 
@@ -277,7 +256,6 @@ async def _dispatch_response(response: Any) -> None:
 
 
 def _dispatch(client: httpx2.AsyncClient) -> None:
-    """Give ``client`` the dispatchers, once."""
     hooks = client.event_hooks
     if _dispatch_request not in hooks["request"]:
         hooks["request"].append(_dispatch_request)

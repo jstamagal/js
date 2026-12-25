@@ -34,14 +34,11 @@ class OpenRun:
     # The settled run's config; an unsaved run's names no session file.
     config: Config
     settled: run_assembly.SettledRun
-    # The chat's history, and the reminders its next user message carries.
     messages: list[dict] = field(default_factory=list)
     reminders: list[str] = field(default_factory=list)
-    # What opening has to tell the owner, in order.
     notices: list[msgs.Said] = field(default_factory=list)
-    # Whether what the run adds is kept in a chat it can be resumed from.
+    # False when another process holds the chat read-only.
     saved: bool = False
-    # Whether ``reminders`` tells the model the agent's prompt changed.
     prompt_changed: bool = False
 
     def told(self) -> None:
@@ -183,12 +180,7 @@ def _handover(settled: run_assembly.SettledRun) -> list[dict]:
 
 
 def _record_prompt(opened: OpenRun) -> None:
-    """A session sends the system prompt its agent started with, byte for byte,
-    as long as it is that agent's. Rebuilding it per launch puts a fresh clock
-    and load average in front of an append-only history and breaks the shared
-    prefix at byte zero. The model is told once that the prompt files changed on disk.
-    The change is judged on the files before directive expansion, since
-    expanded output such as a clock differs on every launch."""
+    """Judged before directive expansion, since a clock in the prompt differs on every launch."""
     file, settled = opened.config.session_file, opened.settled
     if settled.resume.left is not None:
         return

@@ -1,23 +1,4 @@
-"""The demo: one of everything js draws, drawn the way a chat draws it.
-
-`/demo` opens it in a window of the REPL screen (`DemoWindow`); `js
-demo` prints it (`js.demo_cli`). Both draw into a scrollback
-(`screen_scrollback.Scrollback`) through the code a chat draws with: output
-events through the console sink (`console.ConsoleSink`) and the screen's own
-surfaces (`screen.Pane`), messages through their /fset formats,
-`/set`'s own listing, and the REPL screen and the pickers painted by
-prompt_toolkit off a terminal (`screen.snapshot`). Only the inputs are
-samples: an answer's text, a tool call's arguments and its result.
-
-What it walks, so a new one shows without an edit here: every `js.messages`
-entry, under the `# --- Name ---` section of `js/messages.py` it sits in;
-every stock tool (`tool_screen.stock_tools`);
-every colour role and palette slot (`js.fset`); every display setting; and
-every event the console draws, which the groups between them emit.
-`Stage.drawn` records what was walked.
-
-The groups, in order, are `GROUPS`; a group name shows one.
-"""
+"""Draws samples through the chat's own code; a new console event needs a line here."""
 
 from __future__ import annotations
 
@@ -62,20 +43,13 @@ from .toolkit.fs import unified_diff
 from .toolkit.presentation import PATH_ARGS
 from .toolkit.tool_screen import outcome_of, stock_tools, tool_output
 
-# ---------------------------------------------------------------------------
-# Where it draws
-# ---------------------------------------------------------------------------
 
 class Now:
-    """The loop of a scrollback no screen shows: what it is handed runs at once."""
-
     def call_soon_threadsafe(self, callback: Callable[..., Any], *args: Any) -> None:
         callback(*args)
 
 
 class Unseen:
-    """The application of a scrollback no screen shows: ``columns`` wide."""
-
     def __init__(self, columns: int) -> None:
         self.output = screen.FixedOutput(columns, 24)
 
@@ -85,10 +59,6 @@ class Unseen:
 
 @dataclass
 class Stage:
-    """A scrollback the demo draws in, with the loop and application its
-    surfaces queue on, the live settings it is drawn under and the keymap
-    its hints name. ``drawn`` records what each walk drew, by walk."""
-
     scrollback: screen_scrollback.Scrollback
     loop: Any
     app: Any
@@ -129,8 +99,6 @@ class Stage:
 
 
 class _Recorder:
-    """A sink that names each event it hands on in ``seen``."""
-
     def __init__(self, sink: output.Sink, seen: set[str]) -> None:
         self._sink = sink
         self._seen = seen
@@ -139,10 +107,6 @@ class _Recorder:
         self._seen.add(event.name)
         self._sink.emit(event)
 
-
-# ---------------------------------------------------------------------------
-# The conversation
-# ---------------------------------------------------------------------------
 
 _USER_LINES = (
     "Show me what the theme does to an error row.",
@@ -245,16 +209,11 @@ def _answer(stage: Stage, text: str, *, markdown: bool = True) -> None:
     stage.emit("answer_end", stream=stream, suppressed=False)
 
 
-# ---------------------------------------------------------------------------
-# Tool exchanges
-# ---------------------------------------------------------------------------
-
 _PYTHON = 'from pathlib import Path\n\nfor path in sorted(Path("js").glob("*.py"))[:3]:\n    print(path.name)\n'
 _SCRIPT = 'set -e\nfor f in js/*.py; do\n  wc -l "$f"\ndone | sort -n | tail -3\n'
 
 
 def shell_result(output: str, *, exit_code: int = 0, seconds: float = 0.4) -> str:
-    """A `shell` result as the tool writes it: the output, then its exit line."""
     output = f"{output}\n" if output and not output.endswith("\n") else output
     return f"{output}[exit {exit_code}, {seconds:.1f}s]"
 
@@ -280,8 +239,6 @@ _LISTING = "\n".join(f"{n:>4} js/{name}.py" for n, name in ((88, "usage_display"
 
 
 def samples() -> dict[str, tuple[dict, Any]]:
-    """Arguments and a result for the stock tools a chat calls most, as a
-    model calls them. Any other tool is drawn from its schema (`_generic`)."""
     return {
         "shell": ({"command": _SCRIPT, "description": "the three longest modules"}, shell_result(_LISTING)),
         "read": ({"path": "js/demo.py", "limit": 6},
@@ -307,8 +264,6 @@ def samples() -> dict[str, tuple[dict, Any]]:
 
 
 def _sample_value(name: str, schema: dict, *, body: bool = False, lexer: str | None = None) -> Any:
-    """A value for parameter ``name`` of ``schema``'s type: a path for a
-    path, a few lines for a body, the first choice of an enum."""
     if "enum" in schema:
         return schema["enum"][0]
     kind = schema.get("type")
@@ -331,9 +286,6 @@ def _sample_value(name: str, schema: dict, *, body: bool = False, lexer: str | N
 
 
 def _generic(tool: Any) -> tuple[dict, Any]:
-    """Arguments for ``tool`` from its schema, the ones its row shows (its
-    key argument, its body, what it says) and those it requires, and a
-    result of the kind its presentation reads."""
     shown = tool.presentation
     params = tool.params or {}
     named = [next((key for key in shown.key if key in params), None), shown.body, shown.said, *tool.required]
@@ -348,14 +300,11 @@ def _generic(tool: Any) -> tuple[dict, Any]:
 
 
 def tool_call(tool: Any) -> tuple[dict, Any]:
-    """The arguments and result the demo draws ``tool`` with."""
     return samples().get(tool.name) or _generic(tool)
 
 
 def _exchange(stage: Stage, context: Any, name: str, args: dict | None, result: Any = None, *,
               malformed: bool = False, finish: bool = True) -> None:
-    """One call through the console, as the dispatcher reports it: its
-    call, then (``finish``) its result."""
     call = output.Key()
     stage.emit("tool_call", call=call, name=name, args=args, malformed=malformed, context=context)
     if finish:
@@ -369,7 +318,7 @@ def _settle(stage: Stage) -> None:
 
 
 def draw_tools(stage: Stage) -> None:
-    # A call's context, as far as the console reads it.
+    # A stand-in context; a shell call left running would also need `stops`.
     context = SimpleNamespace(config=SimpleNamespace(settings=stage.settings))
     stage.section(msgs.DEMO_TOOLS_RUN)
     _run(stage)
@@ -437,7 +386,6 @@ def _states(stage: Stage, context: Any) -> None:
 
 
 def _run(stage: Stage) -> None:
-    """The row of a run of calls, which `js demo` too shows folded."""
     calls = []
     for name, args, result in (
             *(("read", {"path": path}, read_result(_SOURCE[:2])) for path in ("js/display.py", "js/fset.py")),
@@ -452,20 +400,12 @@ def _run(stage: Stage) -> None:
     stage.pane.exchange().update(tool_display.render_run(calls))
 
 
-# ---------------------------------------------------------------------------
-# Notices and messages
-# ---------------------------------------------------------------------------
-
 class _Overloaded(Exception):
-    """A provider's overload, as its error body names it."""
-
     def __str__(self) -> str:
         return "server_is_overloaded: the servers are currently overloaded"
 
 
 class _Status(Exception):
-    """A provider's failure with an HTTP status."""
-
     status_code = 429
 
     def __str__(self) -> str:
@@ -478,7 +418,8 @@ _LABELS = ("List the COLOR_* readers", "Read the theme files and list the slots 
 
 def _subagent(index: int, kind: str, window: int | None, *, total: int = 3, handle: str = "",
               path: str = "", no_window_reason: bool = True) -> dict:
-    """A subagent_start event's fields (`subagents._launch_fields`)."""
+    """A sample subagent_start event, without the depth, tree and model_from fields a real one
+    has."""
     return {"agent": "look", "kind": kind, "label": _LABELS[(index - 1) % len(_LABELS)],
             "handle": handle or f"t1.{index}", "path": path or f"me-01/look-{index:02d}",
             "index": index, "total": total, "model": "claude-haiku-4-5", "provider": "anthropic",
@@ -585,10 +526,7 @@ _ENTRY = re.compile(r"^([A-Z][A-Z0-9_]*) = Message\(")
 
 
 def message_sections() -> list[tuple[str, list[str]]]:
-    """Every `js.messages` entry, under the `# --- Name ---` line of
-    `js/messages.py` it sits beneath, in the file's order. An entry the
-    file's text does not show (one made some other way) comes last, under
-    the last section."""
+    """Entries group under the section line above them in messages.py; unplaced ones go last."""
     sections: list[tuple[str, list[str]]] = []
     placed: set[str] = set()
     for line in Path(msgs.__file__).read_text(encoding="utf-8").splitlines():
@@ -607,14 +545,8 @@ def message_sections() -> list[tuple[str, list[str]]]:
     return [(title, names) for title, names in sections if names]
 
 
-# ---------------------------------------------------------------------------
-# The screen's chrome
-# ---------------------------------------------------------------------------
-
 def _repl_screen(stage: Stage, columns: int, rows: int, status: Callable[[int], str],
                  windows: screen.Windows | None = None, agents: Any = None) -> Any:
-    """The REPL screen (`screen.build_app`) on ``columns`` by ``rows`` cells,
-    its bar ``status``, painted by `screen.snapshot`."""
     from prompt_toolkit.application import Application
     from prompt_toolkit.history import InMemoryHistory
     from prompt_toolkit.input import DummyInput
@@ -691,7 +623,6 @@ def draw_chrome(stage: Stage) -> None:
         stage.section(label)
         pane.help = shown_help
         painted = screen.snapshot(_repl_screen(stage, columns, 40, lambda width: _bar(width), agents=pane))
-        # The pane sits above the bar; the empty scrollback above it is left out.
         stage.write("\n".join(itertools.dropwhile(lambda row: not fset.plain(row).strip(), painted.split("\n"))))
     stage.section(msgs.DEMO_PICKER_SKILLS)
     stage.write(screen.snapshot(_skills(columns)))
@@ -700,15 +631,9 @@ def draw_chrome(stage: Stage) -> None:
 
 
 def _split(stage: Stage) -> tuple[Any, list[dict]]:
-    """Windows for the split screen and /window: window 2 running a tool
-    with a line queued for it, on screen and current; under it window 3,
-    a subagent it started, failed and hidden with output not seen; window 4
-    finished; window 5 new; and one closed. Their /window list rows."""
     from .subagent_windows import ERROR, OK, SubagentWindow, SubagentWindows
 
     class SampleWindows(screen.Windows):
-        """Allow all six sample windows regardless of the configured limit."""
-
         @staticmethod
         def limit() -> int:
             return 6
@@ -752,9 +677,6 @@ def _split(stage: Stage) -> tuple[Any, list[dict]]:
 
 
 def _agents() -> Any:
-    """The agents pane on a tree of subagents: one running a tool with two
-    it started beneath it, one of them queued; one paused; one failed; one
-    finished."""
     from . import agents_view
 
     now = time.monotonic()
@@ -819,16 +741,10 @@ def _models(columns: int) -> Any:
     return picker.application(input=DummyInput(), output=screen.FixedOutput(columns, 9))
 
 
-# ---------------------------------------------------------------------------
-# Colours
-# ---------------------------------------------------------------------------
-
 _SWATCH = "███"
 
 
 def _colour_row(name: str) -> str:
-    """Entry ``name``: a swatch and its name in its colour, its value and
-    the colour it resolves to."""
     colour = fset.hex_for(name) or ""
     value = fset.lookup(name) or ""
     runs: list[fset.Run] = [(colour, _SWATCH), ("", " "), (colour, f"{name:<24}"), ("", f" {value:<22} "),
@@ -860,10 +776,6 @@ def draw_colours(stage: Stage) -> None:
         print(line)
 
 
-# ---------------------------------------------------------------------------
-# The groups
-# ---------------------------------------------------------------------------
-
 @dataclass(frozen=True)
 class Group:
     about: msgs.Message
@@ -880,8 +792,6 @@ GROUPS: dict[str, Group] = dict(zip(demo_cli.GROUPS, (
 
 
 def parse_groups(words: Iterable[str]) -> tuple[list[str], msgs.Said | None]:
-    """The groups ``words`` name, in the demo's order; every group for
-    none or `all`; or why a word names none."""
     chosen: list[str] = []
     for word in words:
         if word.lower() == demo_cli.ALL:
@@ -908,9 +818,7 @@ def draw(stage: Stage, groups: Iterable[str], *, interactive: bool) -> None:
 
 def render(groups: Iterable[str], settings: dict, *, columns: int | None = None,
            keymap: keys.Keymap | None = None) -> tuple[str, Stage]:
-    """``groups`` drawn into a scrollback no screen shows: its text, with
-    the colour escapes a terminal gets,
-    and the stage it was drawn on."""
+    """Returns the drawn text with colour escapes, and the stage it was drawn on."""
     scrollback = screen_scrollback.Scrollback()
     scrollback.lines_max = 0
     scrollback.toggle_key = ""
@@ -926,10 +834,6 @@ def render(groups: Iterable[str], settings: dict, *, columns: int | None = None,
     scrollback.flush()
     return scrollback.text + "\n", stage
 
-
-# ---------------------------------------------------------------------------
-# The window
-# ---------------------------------------------------------------------------
 
 class DemoWindow:
     """The owner of the window /demo opens (`screen.View.owner`). It runs
@@ -959,19 +863,15 @@ class DemoWindow:
         return False
 
     def who(self) -> str:
-        """What the window list and a refused /window agent call the window."""
         return msgs.DEMO_WINDOW.words()
 
     def state(self) -> str:
-        """What the window list says it shows: its groups."""
         return msgs.DEMO_WINDOW_SHOWS.words(groups=" ".join(self.groups))
 
     def cancel(self) -> bool:
         return False
 
     def send(self, text: str, _sent: str) -> None:
-        """A line typed in the window, on the loop: `q` closes it; group
-        names show those groups, drawn off the loop."""
         words = text.split()
         if words == ["q"]:
             self._windows.windows.kill(self.view.number)
@@ -1015,7 +915,6 @@ class DemoWindow:
 
 
 def demos(state: Any) -> list[DemoWindow]:
-    """The demo windows open on the REPL screen of ``state``."""
     windows = getattr(state, "windows", None)
     if windows is None:
         return []
@@ -1024,8 +923,6 @@ def demos(state: Any) -> list[DemoWindow]:
 
 
 async def open_window(state: Any, groups: list[str]) -> msgs.Said | None:
-    """Show the demo of ``groups`` in its window, opening one when none
-    is open, and make it current; why not, or None."""
     windows = state.windows
     shown = next(iter(demos(state)), None)
     if shown is None:
@@ -1040,8 +937,7 @@ async def open_window(state: Any, groups: list[str]) -> msgs.Said | None:
 
 
 def redraw(state: Any) -> None:
-    """Draw each open demo again: a /set or /fset changed what it shows.
-    Called on a thread that runs a loop (an `on` handler's), it draws off it."""
+    """Redraws each open demo; off the loop if one is running, else here."""
     for demo in demos(state):
         try:
             loop = asyncio.get_running_loop()

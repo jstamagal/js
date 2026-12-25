@@ -1,5 +1,3 @@
-"""Initialize a conversation from an agent's user/agent message files."""
-
 from __future__ import annotations
 
 import re
@@ -26,10 +24,7 @@ def _last_word(text: str) -> str | None:
 
 
 def takes_prompt(user: str, text: str, prompt: str) -> bool:
-    """Whether user file text ``user``, expanded to ``text``, carries the
-    run's ``prompt`` to the model: %%PROMPT%% stands in its prose, or in code
-    of it and ``text`` holds the prompt, not as a piece of a longer word. In
-    doubt it does not: a prompt sent twice does no harm, one never sent does."""
+    """Unsure means False: a repeated prompt is harmless, a missing one is not."""
     if promptexpand.names_variable(user, "PROMPT", prose=True):
         return True
     held = rf"(?<!\w){re.escape(prompt.strip())}(?!\w)"
@@ -37,10 +32,7 @@ def takes_prompt(user: str, text: str, prompt: str) -> bool:
 
 
 def control_word(user: str, text: str, prompt: str = "") -> str | None:
-    """The control word that user file text ``user``, expanded to ``text``,
-    ends in, written there or printed by its directives. A word that ends
-    ``prompt`` and stands nowhere in a file that names %%PROMPT%% is the
-    operator's text, not a control word."""
+    """Given %%PROMPT%% in the file, a word ending the prompt counts only if the file writes it."""
     word = _last_word(text)
     if (word is not None and word == _last_word(prompt) and f"%%{word}%%" not in user
             and promptexpand.names_variable(user, "PROMPT")):
@@ -49,18 +41,15 @@ def control_word(user: str, text: str, prompt: str = "") -> str | None:
 
 
 def expand_user(exchange, cfg, prompt: str, *, trace: list | None = None) -> str:
-    """The user file of ``exchange`` expanded, its PROMPT built-in ``prompt``."""
     return persona.expand_agent_text(exchange.user, cfg, {"PROMPT": prompt}, trace=trace,
                                      parts=_parts(exchange.user_file, exchange.user))
 
 
 def _parts(file, text: str) -> tuple:
-    """An exchange file's text as the one part it is, for `expand_agent_text`."""
     return () if file is None else (persona.PromptPart(str(file), text),)
 
 
 def expand_agent(exchange, cfg, *, trace: list | None = None) -> str:
-    """The agent file of ``exchange`` expanded."""
     return persona.expand_agent_text(exchange.agent, cfg, trace=trace,
                                      parts=_parts(exchange.agent_file, exchange.agent))
 

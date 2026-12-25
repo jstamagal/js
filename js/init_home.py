@@ -1,25 +1,4 @@
-"""`js init` in a js home: the directories of the layout
-(`paths.layout_dirs`), the `agents` and `skills` links (`paths.LAYER_LINKS`)
-a `settings.json` holding only its comment and an empty `jsrc`, each only
-where nothing is there.
-
-The stock setup is read from the shipped `defaults/` and is not copied into
-the home: a file the operator puts in the home replaces the shipped file of
-the same relative path.
-
-Three forms:
-- plain: makes what is missing and replaces nothing.
-- `backup`: `mv <home> <home>-YYYY-MM-DD` (`-2`, `-3`, ... for a second the
-  same day), then makes a new home as plain does. Sessions, logs, logins
-  and the rest stay in the renamed home.
-- `archive`: `backup`, then `tar czvf <home>-YYYY-MM-DD.tar.gz` of the
-  renamed home, beside the home or in a directory named, and the renamed
-  home removed when the person at the terminal answers yes. When tar
-  fails nothing is asked and the renamed home stays.
-
-Something other than a directory where the layout has one, and anything at
-`settings.json` or `jsrc`, is left alone in every form. No form runs git.
-"""
+"""Plain form replaces nothing; backup and archive move the old home aside first."""
 
 from __future__ import annotations
 
@@ -36,8 +15,6 @@ from . import home as home_mod, messages as msgs, paths, settings_file
 
 @dataclass
 class Laid:
-    """What `lay` made in a home and what it found there, by path relative to it."""
-
     made_files: list[str] = field(default_factory=list)
     made_dirs: list[str] = field(default_factory=list)
     made_links: list[str] = field(default_factory=list)
@@ -45,7 +22,6 @@ class Laid:
 
 
 def make_file(path: Path, text: str) -> bool:
-    """Create ``path`` holding ``text``; False when something is already there."""
     try:
         with open(path, "x", encoding="utf-8") as handle:
             handle.write(text)
@@ -55,8 +31,6 @@ def make_file(path: Path, text: str) -> bool:
 
 
 def lay(home: Path) -> Laid:
-    """Make the layout's directories, its two links, a `settings.json` and an
-    empty `jsrc` in ``home`` where nothing is there yet."""
     laid = Laid()
     for directory in paths.layout_dirs():
         if not directory.is_relative_to(home):
@@ -76,9 +50,6 @@ def lay(home: Path) -> Laid:
 
 
 def backup_name(home: Path, tarballs: Path | None = None) -> Path:
-    """`<home>-YYYY-MM-DD`, or with `-2`, `-3`, ... the first that is free
-    beside the home and, as a `.tar.gz`, in ``tarballs`` (default: beside
-    the home)."""
     stamp = datetime.date.today().isoformat()
     candidate = home.with_name(f"{home.name}-{stamp}")
     number = 1
@@ -89,12 +60,10 @@ def backup_name(home: Path, tarballs: Path | None = None) -> Path:
 
 
 def tarball_name(moved: Path, directory: Path) -> Path:
-    """The tarball of the moved home ``moved`` in ``directory``."""
     return directory / f"{moved.name}.tar.gz"
 
 
 def _made(laid: Laid) -> str:
-    """What `lay` made, by name for files and by count for directories and links."""
     dirs, links = len(laid.made_dirs), len(laid.made_links)
     parts = [*laid.made_files, *([(msgs.COUNT_DIRECTORY if dirs == 1 else msgs.COUNT_DIRECTORIES).words(number=dirs)]
                                  if dirs else []), *([msgs.plural(links, "link")] if links else [])]
@@ -112,7 +81,6 @@ def _say(home: Path, laid: Laid) -> None:
 
 
 def _archive_dir_problem(directory: Path, home: Path) -> str | None:
-    """Why the tarball cannot go in ``directory``; None when it can."""
     if not directory.is_dir():
         return msgs.INIT_HOME_ARCHIVE_DIR_MISSING.text(directory=directory)
     if not os.access(directory, os.W_OK | os.X_OK):
@@ -123,8 +91,6 @@ def _archive_dir_problem(directory: Path, home: Path) -> str | None:
 
 
 def _delete_agreed(moved: Path) -> bool:
-    """Whether the person at the terminal answers y or yes to deleting
-    ``moved``. No terminal, end of input, Ctrl-C or any other answer is no."""
     if not sys.stdin.isatty():
         return False
     try:
@@ -136,8 +102,6 @@ def _delete_agreed(moved: Path) -> bool:
 
 
 def run(home: Path, *, backup: bool = False, archive: Path | None = None) -> int:
-    """`js init`, `js init -b`, or with ``archive`` naming the directory the
-    tarball goes in, `js init -a [DIR]`, in the home ``home``."""
     if archive is not None and (problem := _archive_dir_problem(archive, home)) is not None:
         msgs.warn(msgs.FAILED, error=problem)
         return 2
@@ -151,7 +115,7 @@ def run(home: Path, *, backup: bool = False, archive: Path | None = None) -> int
     try:
         if backup:
             moved = backup_name(home, archive)
-            # A scheduled job appends to a log here; without the directory its line fails.
+            # A scheduled job's cron line appends to a log here, and fails without the directory.
             had_schedule_logs = paths.schedule_logs_dir(home).is_dir()
             os.rename(home, moved)
             msgs.say(msgs.INIT_HOME_MOVED, home=home, moved=moved)

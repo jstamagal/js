@@ -1,11 +1,4 @@
-"""The retry budget every model request runs under.
-
-The OpenAI and Anthropic SDK clients retry nothing (model_client._open_stream
-sets their max_retries to 0). `ModelCaller` in turn_call.py retries a turn's
-requests under this budget, interleaved with overflow recovery and max-output
-recovery. `call` retries any other model request (compaction summaries, the
-login test) under the same budget.
-"""
+"""model_client._open_stream sets the SDK clients' max_retries to 0, so retries happen here."""
 
 from __future__ import annotations
 
@@ -57,11 +50,7 @@ class Budget:
 
 @dataclass(frozen=True)
 class StreamLimits:
-    """The clocks one model request runs under, in seconds; None is no limit.
-    `connect` bounds the TCP and TLS handshake (CONNECT_TIMEOUT), `first_byte`
-    the silence from sending the request to the first response byte, prefill
-    included (FIRST_BYTE_TIMEOUT), and `idle` the silence between two response
-    bytes after the first (STREAM_IDLE_TIMEOUT)."""
+    """Seconds, 0 or unset for no limit; first_byte includes prefill."""
 
     connect: float | None = None
     first_byte: float | None = None
@@ -92,8 +81,6 @@ def _response_headers(err: BaseException) -> Any:
 
 
 def retry_after_seconds(exc: BaseException) -> float | None:
-    """The wait the failed response asked for: its `retry-after-ms` header,
-    else `Retry-After` as seconds or an HTTP date. None when it names none."""
     for err in provider_errors.error_chain(exc):
         headers = _response_headers(err)
         if headers is None:
@@ -120,7 +107,6 @@ def retry_after_seconds(exc: BaseException) -> float | None:
 
 
 def announce(n: int, budget: Budget, delay: float, exc: BaseException) -> None:
-    """Tell the sink which retry will wait, and the failure it follows."""
     output.emit(output.event("retry_wait", n=n, attempts=budget.attempts, delay=delay,
                              error=exc, label=stream_transport._role.get().label))
 
@@ -138,9 +124,6 @@ _sleep = asyncio.sleep
 
 
 async def wait(n: int, budget: Budget, delay: float, exc: BaseException) -> None:
-    """Announce retry `n` and wait `delay` seconds before it, a `retry_tick`
-    with the seconds left after each second of it. Every retry of a model
-    call waits here; ^C ends the wait like any other."""
     announce(n, budget, delay, exc)
     status = stream_transport._role.get().status
     if status is not None:
@@ -159,10 +142,6 @@ async def wait(n: int, budget: Budget, delay: float, exc: BaseException) -> None
 
 
 def next_delay(exc: ai.ProviderAPIError, retries: int, budget: Budget) -> float | None:
-    """The seconds to wait before the request that failed with ``exc`` goes
-    out again, after ``retries`` retries: what the response asked for, else
-    the backoff. None when it does not: another try cannot help, the budget
-    is spent, or the response asks for a longer wait than it allows."""
     if not exc.is_retryable:
         return None
     asked = retry_after_seconds(exc)
@@ -173,8 +152,6 @@ def next_delay(exc: ai.ProviderAPIError, retries: int, budget: Budget) -> float 
 
 
 async def call[T](request: Callable[[], Awaitable[T]], budget: Budget) -> T:
-    """Await `request()`, sending it again after each retryable provider
-    failure until `budget` is spent."""
     retries = 0
     while True:
         try:

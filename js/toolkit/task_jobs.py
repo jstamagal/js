@@ -1,36 +1,5 @@
-"""The tree of subagent runs: every fan-out is a job, every subagent a worker.
-
-Each `task` call, foreground or background, at any depth, is a
-`TaskJob` with a handle ``tN``; its K-th subagent is the `Worker` ``tN.K``.
-A job started from inside a subagent's turn hangs under that subagent
-(``TaskJob.parent``, ``Worker.children``), so from any job the whole tree
-beneath it is reachable, with each node's live state read from the runtime's
-own objects: its queue place at the subagent gate, the ``TurnStatus`` of its
-running turn (model call, tool, retry, compaction), its usage totals.
-
-The main agent's `task` call starts its subagents in the background
-(``background`` defaults on at depth 0) and returns the handle at once.
-Through the same tool the model lists its jobs with the trees beneath them,
-polls, waits on, kills, pauses and resumes any node of them, and sends any
-worker a message: a running one reads it at its next tool boundary, a
-finished one answers it in a new turn on its own session, started as a job
-of its own. A kill stops the node and everything beneath it, background jobs
-included, and reports what stopped.
-
-When a background job finishes without the model having read its result, a
-note carrying the result rides the main agent's next tool boundary, the next
-user message, or a turn of its own (`listener`, SUBAGENT_WAKE).
-
-A job runs on the loop of the turn that started it: the REPL's, a `-p`
-run's, a swarm's. That loop outlives the turn, so a background job does too.
-Under the REPL its workers are "subagent" jobs of the supervisor, which
-/jobs lists. Everything here is called on that loop.
-
-Each job belongs to the ToolContext that started it (``ToolContext.task_owner``):
-a handle reaches a job when one of the jobs above it, or the job itself,
-belongs to the caller. The main agent reaches its whole tree; a subagent
-reaches what it started and what that started.
-"""
+"""Each job is tN; subagent K is tN.K; jobs a subagent starts nest under it. Everything here is
+called on the loop of the turn that started the job."""
 
 from __future__ import annotations
 
@@ -66,10 +35,8 @@ from . import subagent_budget, subagent_gate
 if TYPE_CHECKING:
     from .core import OwnedTasks, ToolContext
 
-# Settled trees kept per root owner for later polls.
 KEEP_FINISHED_JOBS = 5
 
-# How much of a subagent's latest text a detailed poll shows.
 POLL_TEXT_CHARS = 600
 
 
@@ -77,14 +44,10 @@ def _one_line(text: str, width: int) -> str:
     return elide(" ".join(str(text).split()), width)
 
 
-# The most columns a subagent's label takes on its lines.
 LABEL_COLUMNS = 48
 
 
 def task_label(text: str) -> str:
-    """``text`` as a subagent's label: its first non-empty line, escapes
-    removed and spaces collapsed, cut at a word to `LABEL_COLUMNS` with an
-    ellipsis."""
     lines = (" ".join(line.split()) for line in control_sequences.clean(str(text)).splitlines())
     line = next((line for line in lines if line), "")
     return elide_words(line, LABEL_COLUMNS)
@@ -139,8 +102,6 @@ def total_usage(jobs: list[TaskJob]) -> Usage:
 
 @dataclass(frozen=True)
 class WorkerFailure:
-    """A failed worker's display text, which may have been clipped."""
-
     text: str
 
 
@@ -155,24 +116,18 @@ def joined(parts: list[str], authors: set[str | None], **flags: bool) -> dict:
 
 
 class Worker:
-    """One subagent of a job: its place in the tree, what it is doing, its
-    inbox, and how to pause and stop it."""
-
     @property
     def path(self) -> str:
-        """The run's path from its chat; its agent while it has no saved session."""
         return session_store.run_path(self.session_file) if self.session_file is not None else self.agent
 
     @property
     def name(self) -> str:
-        """Its handle and run's path, as every view names it (`agent_name`)."""
         return agent_name(self.handle, self.path, self.agent)
 
     def __init__(self, job: TaskJob, index: int, prompt: str, label: str = "") -> None:
         self.job = job
         self.index = index
         self.prompt = prompt
-        # What it is for, as its subagent lines say it (subagent_start's label).
         self.label = task_label(label.strip() or prompt)
         self.agent = job.agent_id
         self.model = ""
@@ -186,12 +141,10 @@ class Worker:
         self.fate = ""
         # Stopped by `stop`, which its answer says; a cancelled turn it is not.
         self.stopped = False
-        # An interrupted one's record (`task_records.Interrupted`).
         self.interrupted: Any = None
         self.created = time.monotonic()
         self.started: float | None = None
         self.ended: float | None = None
-        # The jobs its turns started, oldest first.
         self.children: list[TaskJob] = []
         # The ToolContext its turn runs on, while it runs: its turn_status is
         # what it is doing right now.
@@ -210,14 +163,11 @@ class Worker:
         # inbox there, read at its next tool boundary, or as a turn of its own
         # when it makes no more tool calls. Given when its job opens.
         self.seat: Any = None
-        # The question it waits on an answer to (the ask tool), "" when none.
         self.asking = ""
         # False once its turn has found the inbox empty for the last time.
         self.reading = True
-        # Clear while it is asked to pause: it holds at its next tool boundary.
         self._going = asyncio.Event()
         self._going.set()
-        # True while it is held there.
         self.held = False
         self._usage_live: Any = None
         self._usage_base = Usage()
@@ -235,7 +185,6 @@ class Worker:
 
     @property
     def state(self) -> str:
-        """How its run stands: queued, running, done, error or stopped; or its `fate`."""
         if self.fate:
             return self.fate
         if self.task is None or not self.task.done():
@@ -250,7 +199,6 @@ class Worker:
         return not self._going.is_set()
 
     def pause(self, paused: bool) -> None:
-        """Ask it to hold at its next tool boundary, or to carry on."""
         self._going.clear() if paused else self._going.set()
 
     def running(self) -> bool:
@@ -269,7 +217,6 @@ class Worker:
         return self.again
 
     def answer(self) -> str:
-        """What its finished run came to, as its job's result says it."""
         assert self.task is not None
         if self.stopped and self.task.cancelled():
             return f"STOPPED {self.handle} was stopped before it finished"
@@ -289,7 +236,6 @@ class Worker:
         return (self.ended or time.monotonic()) - self.created
 
     def descendants(self) -> list[Worker]:
-        """Every worker beneath this one, depth first, in start order."""
         return [worker for job in list(self.children) for worker in job.nodes()]
 
     def descendant_jobs(self) -> list[TaskJob]:
@@ -298,7 +244,6 @@ class Worker:
     # -- what it is told -------------------------------------------------------
 
     def waiting(self) -> int:
-        """How many messages wait in its inbox for its next read."""
         seat = self.seat
         return 0 if seat is None or seat.retired else len(seat.inbox.peek())
 
@@ -355,11 +300,9 @@ class Worker:
         self._usage_live = live
 
     def own_usage(self) -> Usage:
-        """This worker's own model calls, excluding its subagents."""
         return self.usage_breakdown()[0]
 
     def usage_breakdown(self) -> tuple[Usage, Usage]:
-        """Own and subtree usage from one walk of the descendants."""
         below = total_usage(self.children) if self.children else Usage()
         # _finish publishes the final value before clearing the live tally.
         live = self._usage_live
@@ -369,7 +312,7 @@ class Worker:
         return own, own.plus(below) if self.children else own
 
     def usage(self) -> Usage:
-        """What it and every subagent beneath it used, those still running included."""
+        """With its subagents' usage, running ones too; leaves out later turns in its window."""
         return self.usage_breakdown()[1]
 
     def rest(self) -> None:
@@ -392,15 +335,12 @@ class Worker:
             call.get("function", {}).get("name") or call.get("name") or "?" for call in self.tool_calls()]
 
     def latest_text(self) -> str:
-        """The text it last wrote, stripped; "" before it wrote any."""
         messages = self._messages
         return self._shown[1] if messages is None else next(
             (text.strip() for m in reversed(messages) if m.get("role") == "assistant"
              and isinstance(text := history_record.said(m), str) and text.strip()), "")
 
     def detail(self) -> list[str]:
-        """What a detailed look shows beneath its line: its task, the tools
-        it has called, the text it last wrote, its inbox and its session."""
         lines = [f"task: {_one_line(self.prompt, 200)}"]
         if names := self.tool_names():
             lines.append(f"tool calls: {len(names)} (latest: {', '.join(names[-5:])})")
@@ -424,7 +364,6 @@ class Worker:
 
     async def run(self, coro_factory: Callable[[int, Any], Coroutine[Any, Any, str | WorkerFailure]],
                   idx: int, item: Any) -> str | WorkerFailure:
-        """What its task runs: the coroutine ``coro_factory`` makes."""
         # A job cancelled as it starts runs none of its workers.
         await asyncio.sleep(0)
         CURRENT_WORKER.set(self)
@@ -441,8 +380,6 @@ class Worker:
         task.add_done_callback(self._finish)
 
     def _finish(self, _task: asyncio.Task) -> None:
-        """Its run is over, however it ended: it gives up its seat, and its
-        board says how it ended."""
         board_watch.unwatch(self.seat)
         board.leave(self.seat)
         self.ended = time.monotonic()
@@ -455,15 +392,12 @@ class Worker:
             board.ended(self.seat, self.state, self.elapsed(), self.answer())
 
     def queue(self) -> None:
-        """It waits for a slot at the subagent gate."""
         self.started = None
 
     def begin(self) -> None:
-        """It has its slot and starts."""
         self.started = time.monotonic()
 
 
-# The worker of the subagent the current coroutine runs, inside a job.
 CURRENT_WORKER: ContextVar[Worker | None] = ContextVar("js_task_worker", default=None)
 
 
@@ -476,7 +410,6 @@ class TaskJob:
         self.count = count
         self.depth = depth
         self.result_path = result_path
-        # The subagent whose turn started it; None for a caller that is none.
         self.parent = parent
         # False for a call that waits for its subagents and returns their result.
         self.background = background
@@ -487,7 +420,6 @@ class TaskJob:
         self.tree_max = 0
         self.started = time.monotonic()
         self.finished_at: float | None = None
-        # Gathers its workers' answers into its result (`gather`); None before it runs.
         self.task: asyncio.Task[str] | None = None
         self.workers: list[Worker] = []
         self.delivered = False   # the model has the result (poll, wait, kill, or the call itself)
@@ -528,14 +460,12 @@ class TaskJob:
         return self.task.result()
 
     def root(self) -> TaskJob:
-        """The job at the top of the tree this one is in."""
         job = self
         while job.parent is not None:
             job = job.parent.job
         return job
 
     def nodes(self) -> list[Worker]:
-        """Its workers and every worker beneath them, depth first."""
         found: list[Worker] = []
         for worker in list(self.workers):
             found.append(worker)
@@ -544,7 +474,6 @@ class TaskJob:
         return found
 
     def subtree_jobs(self) -> list[TaskJob]:
-        """This job and every job beneath it."""
         found = [self]
         for worker in list(self.workers):
             for job in list(worker.children):
@@ -552,14 +481,10 @@ class TaskJob:
         return found
 
     def tree_running(self) -> bool:
-        """Whether anything in its tree still runs."""
         return any(job.running() for job in self.subtree_jobs())
 
     async def gather(self, assemble: Callable[[list[str]], str]) -> str:
-        """Its result: what ``assemble`` makes of its workers' answers once
-        all have one, saved when nobody waits for it. A worker that fails on
-        a missing snippet fails the job; then, as when the job is cancelled,
-        the other workers are stopped and end first."""
+        """A worker's SnippetError fails the job; the others stop first. Saved when nobody waits."""
         runs = [worker.task for worker in self.workers if worker.task is not None]
         try:
             await asyncio.wait(runs, return_when=asyncio.FIRST_EXCEPTION)
@@ -645,9 +570,6 @@ def _waiting_restart(job: TaskJob) -> bool:
 
 
 def find(handle: str | None, owner: str) -> TaskJob | None:
-    """The job ``handle`` names among those ``owner`` started and the ones
-    beneath them; without a handle, ``owner``'s newest running job, else its
-    newest job."""
     mine = jobs(owner)
     if handle:
         wanted = str(handle).strip().partition(".")[0]
@@ -674,10 +596,7 @@ def find_worker(handle: str | None, owner: str) -> tuple[TaskJob | None, Worker 
 
 
 def adopt_interrupted(found: list, context: ToolContext) -> list[Worker]:
-    """Jobs for the subagents a dead process of this chat left mid-turn
-    (`task_records.interrupted`), owned by ``context``, so the task tree lists
-    them and `task` resume restarts them. Each keeps the handle it had when
-    no job of its owner has it; its result is nobody's to wait for."""
+    """Each keeps its old handle unless its owner has that job; no result comes."""
     global _SEQ
     groups: dict[tuple[int, str], list] = {}
     for item in found:
@@ -705,8 +624,6 @@ def adopt_interrupted(found: list, context: ToolContext) -> list[Worker]:
 
 
 def interrupted_workers(owner: str, target: TaskJob | Worker | None = None) -> list[Worker]:
-    """``owner``'s interrupted subagents not yet restarted: all of them, or
-    those ``target`` covers."""
     nodes = subtree(target) if target is not None else [w for job in jobs(owner) for w in job.workers]
     return [worker for worker in nodes if worker.state == "interrupted"]
 
@@ -742,16 +659,7 @@ def _settled(job: TaskJob, context: ToolContext) -> None:
 
 def open_job(context: ToolContext, indexed_items: list[tuple[int, Any]], *, agent_id: str, background: bool = True,
              labels: list[str] | tuple[str, ...] = ()) -> TaskJob:
-    """A new job for ``indexed_items``, started from ``context``: in the tree
-    under the subagent whose turn that is (``context.task_worker``), or the
-    root of a tree of its own. ``labels`` say what the items are for, in
-    order; an item without one is labelled from its prompt (`task_label`).
-    ``context`` holds it (`_hold`).
-
-    The budget (`subagent_budget.refusal`) is read with the tree as it
-    stands; its refusal is raised as `Refused` and opens nothing. Once
-    admitted the new workers are nodes of the tree, so a sibling's check
-    sees them."""
+    """The budget's refusal raises Refused and opens nothing; admitted workers join the tree."""
     global _SEQ
     parent = context.task_worker
     refused = subagent_budget.refusal(context, len(indexed_items))
@@ -816,14 +724,11 @@ def start(
 
 # -- control of a subtree ----------------------------------------------------------
 
-# How long a kill waits for the stopped subagents to wind down.
 KILL_GRACE_S = 5.0
 
 
 @dataclass
 class Kill:
-    """What a kill of one node asked to stop, and what had already finished."""
-
     target: TaskJob | Worker
     stopping: list[Worker] = field(default_factory=list)
     finished: list[Worker] = field(default_factory=list)
@@ -832,22 +737,18 @@ class Kill:
         return [worker for worker in self.stopping if worker.running()]
 
     def awaited(self) -> list[asyncio.Task]:
-        """What has to end before the kill is done."""
         ending = [*self.stopping, *([self.target] if isinstance(self.target, TaskJob) else [])]
         return [each.task for each in ending if each.task is not None]
 
 
 def subtree(target: TaskJob | Worker) -> list[Worker]:
-    """The workers a node covers: a job's workers and all beneath them; a
-    worker and all beneath it."""
     if isinstance(target, TaskJob):
         return target.nodes()
     return [target, *target.descendants()]
 
 
 def kill_tree(target: TaskJob | Worker) -> Kill:
-    """Stop ``target`` and everything beneath it: the subagents its turns
-    wait on end with it, and every background job beneath it is killed."""
+    """Stop target and what is beneath it; running background jobs beneath are killed."""
     nodes = subtree(target)
     kill = Kill(target, [w for w in nodes if w.running()], [w for w in nodes if not w.running()])
     for worker in kill.stopping:
@@ -874,13 +775,11 @@ async def stop_all(owner: str) -> None:
 
 
 async def wait_killed(kill: Kill, timeout: float) -> None:
-    """Wait up to ``timeout`` seconds for what ``kill`` stopped to end."""
     if awaited := kill.awaited():
         await asyncio.wait(awaited, timeout=timeout)
 
 
 def pause_tree(target: TaskJob | Worker, paused: bool) -> list[Worker]:
-    """Pause or resume every running worker ``target`` covers; the ones changed."""
     changed = [worker for worker in subtree(target) if worker.running() and worker.paused != paused]
     for worker in changed:
         worker.pause(paused)
@@ -913,7 +812,6 @@ def started_text(job: TaskJob, *, pollable: bool = True, comes_back: str | None 
 
 
 def list_text(owner: str, *, detail: bool = False) -> str:
-    """Every job ``owner`` has, each with its tree."""
     from . import task_tree
 
     mine = jobs(owner)
@@ -953,13 +851,11 @@ async def wait_async(target: TaskJob | Worker, timeout: float | None) -> None:
 
 
 def jobs(owner: str) -> list[TaskJob]:
-    """``owner``'s jobs that are still kept, oldest first."""
     held = _OWNERS.get(owner)
     return [] if held is None else list(held.jobs)
 
 
 def result_due(job: TaskJob) -> bool:
-    """Whether ``job``'s result comes back on its own and the model has not had it."""
     return (job.depth == 0 or job.cut_short) and not job.delivered and not job.noted
 
 
@@ -972,13 +868,10 @@ def outstanding(owner: str) -> list[TaskJob]:
 
 
 def unread(owner: str) -> bool:
-    """True when a job of ``owner`` whose result comes back on its own
-    (`outstanding`) has finished and its note is due."""
     return any(not job.running() for job in outstanding(owner))
 
 
 async def wait_any(jobs: list[TaskJob], timeout: float) -> None:
-    """Wait for the first of ``jobs`` to finish, up to ``timeout`` seconds."""
     if not jobs:
         await asyncio.sleep(timeout)
         return
@@ -989,11 +882,7 @@ async def wait_any(jobs: list[TaskJob], timeout: float) -> None:
 def completion_notes(
     owner: str, result_max: int = 0, *, room_bytes: Callable[[], int] | None = None,
 ) -> list[str]:
-    """One reminder per job of ``owner`` whose result comes back on its own
-    (`outstanding`) that has finished since the last call and whose result
-    the model has not read. Result text
-    shares one context budget across the batch, with a per-result cap when
-    ``result_max`` is positive. The result files hold the full results."""
+    """One reminder per finished job; the batch shares one context budget; files hold full text."""
     from . import task_tree
 
     jobs = [job for job in outstanding(owner) if not job.running()]

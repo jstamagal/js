@@ -36,16 +36,12 @@ _TOKEN_UNITS = {"": 1, "k": 1000, "K": 1000, "M": 1_000_000}
 
 @dataclass(frozen=True)
 class Limit:
-    """One cap as given (``word``) and its ``amount``: seconds or tokens."""
-
     word: str
     amount: float
 
 
 @dataclass(frozen=True)
 class Caps:
-    """The time and token caps of a run; None for the kind not given."""
-
     time: Limit | None = None
     tokens: Limit | None = None
 
@@ -96,7 +92,6 @@ class RunCap:
         self._clock = clock
         self.started = clock()
         self.spent = 0
-        # The cap that ran out, once one has.
         self.ran_out: Limit | None = None
         self._lock = threading.RLock()
         self._stop: Callable[[], None] | None = None
@@ -127,8 +122,6 @@ class RunCap:
         return max(0, int(self.caps.tokens.amount) - self.spent)
 
     def charge(self, call: usage_mod.CallUsage) -> None:
-        """Spend ``call``'s tokens; show what is left; stop when the token
-        cap is spent."""
         with self._lock:
             self.spent += counted(call)
             on_call = self._on_call
@@ -138,15 +131,12 @@ class RunCap:
                 self._run_out(self.caps.tokens)
 
     def arm(self, stop: Callable[[], None], *, on_call: Callable[[], None] | None = None) -> None:
-        """Take ``stop`` when a cap runs out, at once when one already has;
-        ``on_call`` after each model call."""
         with self._lock:
             self._stop, self._on_call = stop, on_call
             if self.ran_out is not None:
                 stop()
 
     def disarm(self) -> None:
-        """Take no stop from here on: once this returns, none is taken."""
         with self._lock:
             self._stop = self._on_call = None
 
@@ -159,8 +149,6 @@ class RunCap:
                 self._stop()
 
     def left_parts(self, tokens_word: str) -> list[str]:
-        """What is left: the time as a running clock reads it, then the
-        tokens followed by ``tokens_word``."""
         parts = []
         if (seconds := self.seconds_left()) is not None:
             parts.append(msgs.duration(math.ceil(seconds)))
@@ -185,7 +173,6 @@ class RunCap:
         return f"{line}\n{snippets.render('cap-low')}" if warn else line
 
     def ran_out_line(self) -> tuple[msgs.Message, dict]:
-        """The line that names the cap that ran out, and its fields."""
         limit = self.ran_out
         if limit is self.caps.time:
             return msgs.CAP_RAN_OUT_TIME, {"cap": limit.word,
@@ -210,13 +197,10 @@ leg: int | None = None
 
 
 def active() -> RunCap | None:
-    """The cap of this run, or None when it has none."""
     return _ACTIVE
 
 
 def start(caps: Caps) -> RunCap:
-    """Start the run's cap: its clock and timer, and its count of the calls
-    `usage.record` charges."""
     global _ACTIVE
     end()
     cap = _ACTIVE = RunCap(caps)
@@ -226,7 +210,6 @@ def start(caps: Caps) -> RunCap:
 
 
 def end() -> None:
-    """Stop counting and timing the run's cap, if it has one."""
     global _ACTIVE
     if _ACTIVE is not None:
         _ACTIVE.disarm()
@@ -237,13 +220,11 @@ def end() -> None:
 
 
 def meter_line() -> None:
-    """A -p run's meter: what is left of its cap, on stderr."""
     if (cap := _ACTIVE) is not None:
         msgs.warn(msgs.CAP_LEFT, left=", ".join(cap.left_parts("tokens")))
 
 
 def status_text() -> str | None:
-    """The REPL status bar's cap field, or None with no cap."""
     if (cap := _ACTIVE) is None:
         return None
     return " ".join(cap.left_parts("tok"))

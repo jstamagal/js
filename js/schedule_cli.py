@@ -1,37 +1,4 @@
-"""`js schedule`: jobs for the current user that run `js rotate` or
-`js cleanup` every day, or `js bump-deps` on the 1st of every month,
-installed only when asked for by name.
-
-    js schedule                     what js has scheduled here, and when each next runs
-    js schedule rotate [--at HH:MM] run `js rotate` every day
-    js schedule cleanup --allow-unattended-cleanup [--at HH:MM]
-    js schedule bump-deps [--at HH:MM]  run `js bump-deps` on the 1st of every month
-    js schedule --remove JOB        take the job away
-
-The backend is the first that works here: a systemd user manager
-(`systemctl --user`), then `crontab`. A job already scheduled stays on the
-backend that holds it. With neither, the cron line to add by hand is printed
-and the exit is 1.
-
-What gets installed comes from `defaults/etc/schedule/` through the setup layers
-(`paths.find`), so a home `schedule/service`, `schedule/timer` or
-`schedule/cron` replaces the stock one. The templates are filled with
-`${JOB}`, `${COMMAND}`, `${PATH}`, `${AT}`, `${HOUR}`, `${MINUTE}`, `${DAY}`
-(`*` for a daily job, `1` for the monthly one), `${EVERY}` and `${LOG}`; the
-values are escaped for the file they go into.
-
-A job is one (job, home) pair. Its identity is added by this module, not by
-the templates: under systemd the unit names, `js-<job>` for the default home
-and `js-<job>-<hash>` for another one, and a first line naming the home in the
-service; under cron the tag ` # js schedule <job> <home>` at the end of the
-line. Every other line of the crontab is kept byte for byte.
-
-The job runs js by absolute path, the launcher `just install` writes, with
-`--home` when the home is not the default one. Its PATH holds the
-launcher's directory and the directory of the `uv` it starts; bump-deps,
-which builds and tests js, also gets the PATH `js schedule bump-deps` ran
-with, less any virtualenv's bin.
-"""
+"""A scheduled job keeps its backend; if `crontab -l` fails, systemd may duplicate it."""
 
 from __future__ import annotations
 
@@ -50,7 +17,6 @@ from . import messages as msgs, paths
 
 JOBS = ("rotate", "cleanup", "bump-deps")
 DEFAULT_AT = "05:00"
-# the jobs that run on the 1st of every month, and when by default
 MONTHLY = ("bump-deps",)
 MONTHLY_AT = "03:00"
 LAUNCHER_MARKER = b"# js launcher written by just install"
@@ -61,7 +27,7 @@ _SERVICE_HOME = "# js schedule {job} home="
 
 
 class ScheduleError(Exception):
-    """A refusal, with the message that says why."""
+    pass
 
 
 def parser():
@@ -75,10 +41,7 @@ def parser():
     return p
 
 
-# --- the machine ----------------------------------------------------------
-
 def executable(name: str) -> str | None:
-    """`name` on PATH. Every program this module runs is found here."""
     return shutil.which(name)
 
 
@@ -91,13 +54,11 @@ def _run(argv: list[str], *, stdin: bytes | None = None) -> subprocess.Completed
 
 
 def unit_dir() -> Path:
-    """The systemd user unit directory."""
     config = os.environ.get("XDG_CONFIG_HOME") or str(paths.user_home() / ".config")
     return Path(config) / "systemd" / "user"
 
 
 def systemd_available() -> bool:
-    """Whether a systemd user manager answers."""
     try:
         return _run(["systemctl", "--user", "show-environment"]).returncode == 0
     except OSError:
@@ -109,8 +70,6 @@ def cron_available() -> bool:
 
 
 def launcher() -> Path:
-    """The js the job runs: the launcher `just install` writes, else the `js`
-    on PATH."""
     installed = paths.user_home() / ".local" / "bin" / "js"
     try:
         if LAUNCHER_MARKER in installed.read_bytes()[:512]:
@@ -124,9 +83,6 @@ def launcher() -> Path:
 
 
 def job_path(js: Path, *, inherit: bool = False) -> str:
-    """The PATH the job runs with: js's directory, uv's (the launcher starts
-    it), nice's, with `inherit` this process's own PATH less any
-    virtualenv's bin, then the system's."""
     entries = [str(js.parent)]
     for name in ("uv", "nice"):
         if (found := executable(name)) is not None:
@@ -138,8 +94,6 @@ def job_path(js: Path, *, inherit: bool = False) -> str:
     entries.extend(_BASE_PATH)
     return ":".join(dict.fromkeys(entries))
 
-
-# --- one job --------------------------------------------------------------
 
 @dataclass(frozen=True)
 class Job:
@@ -156,7 +110,6 @@ class Job:
 
     @property
     def day(self) -> str:
-        """The day of the month it runs: `*` for every day."""
         return "1" if self.monthly else "*"
 
     def every(self) -> str:
@@ -170,7 +123,6 @@ class Job:
 
     @property
     def unit(self) -> str:
-        """The unit name without its suffix."""
         if self.default_home:
             return f"js-{self.name}"
         return f"js-{self.name}-{hashlib.sha256(str(self.home).encode()).hexdigest()[:8]}"
@@ -211,7 +163,7 @@ def _fill(name: str, **values: str) -> str:
 
 
 def _systemd_word(word: str) -> str:
-    """`word` as one argument of a unit's ExecStart or Environment value."""
+    """systemd expands % specifiers and $ in ExecStart, so both are doubled."""
     word = word.replace("%", "%%").replace("$", "$$")
     if re.fullmatch(r"[\w@%+=:,./-]+", word):
         return word
@@ -242,7 +194,6 @@ def timer_text(job: Job, at: str) -> str:
 
 
 def cron_line(job: Job, js: Path, at: str) -> str:
-    """The crontab line for `job`, its tag at the end, without a newline."""
     hour, minute = parse_at(at)
     quoted = lambda text: _cron_escape(shlex.quote(text))  # noqa: E731
     line = _fill("cron", JOB=job.name, COMMAND=" ".join(quoted(w) for w in job.argv(js)),
@@ -251,8 +202,6 @@ def cron_line(job: Job, js: Path, at: str) -> str:
                  EVERY=_cron_escape(job.every()))
     return line.rstrip("\n") + " " + job.cron_tag()
 
-
-# --- systemd --------------------------------------------------------------
 
 def _units(job: Job) -> tuple[Path, Path]:
     directory = unit_dir()
@@ -300,8 +249,6 @@ def systemd_remove(job: Job) -> bool:
 
 
 def _service_home(service: Path, job: str) -> Path:
-    """The home a js service names on its first line; the default home for a
-    service without that line."""
     prefix = _SERVICE_HOME.format(job=job)
     try:
         first = service.read_text(encoding="utf-8").partition("\n")[0]
@@ -313,7 +260,6 @@ def _service_home(service: Path, job: str) -> Path:
 
 
 def systemd_jobs() -> list[tuple[Job, str]]:
-    """Each js job with a timer in the unit directory, and its unit name."""
     directory = unit_dir()
     found = []
     for name in JOBS:
@@ -333,8 +279,6 @@ def systemd_next(unit: str) -> str:
     text = done.stdout.decode(errors="replace").strip()
     return text if done.returncode == 0 and text and text != "n/a" else msgs.SCHEDULE_NEXT_UNKNOWN.text()
 
-
-# --- cron -----------------------------------------------------------------
 
 def read_crontab() -> bytes:
     """The user's crontab; empty when there is none. Any other failure is a
@@ -356,7 +300,6 @@ def _write_crontab(text: bytes) -> None:
 
 
 def _active_cron_lines() -> list[bytes]:
-    """The crontab's lines that are not commented out."""
     return [line for line in read_crontab().splitlines() if not line.lstrip().startswith(b"#")]
 
 
@@ -397,8 +340,7 @@ _CRON_PLAIN = re.compile(rb"\s*(\d+)\s+(\d+)\s+(\*|\d+)\s+\*\s+\*\s")
 
 
 def cron_jobs() -> list[tuple[Job, str]]:
-    """Each js line in the crontab, found by its tag: its job and when it next
-    runs, which is known for a plain `M H * * *` or `M H D * *` line."""
+    """Only plain daily or monthly cron lines get a next run time."""
     found = []
     for line in _active_cron_lines():
         match = _CRON_TAGGED.fullmatch(line)
@@ -417,8 +359,6 @@ def cron_jobs() -> list[tuple[Job, str]]:
 
 
 def _next_run(hour: int, minute: int, day: int | None = None, now: dt.datetime | None = None) -> str | None:
-    """When a cron line at `hour:minute` next runs: every day, or on `day` of
-    every month. None for a time or day no clock has."""
     now = now or dt.datetime.now().astimezone()
     try:
         at = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
@@ -431,8 +371,6 @@ def _next_run(hour: int, minute: int, day: int | None = None, now: dt.datetime |
             return candidate.strftime("%a %Y-%m-%d %H:%M %Z").strip()
     return None
 
-
-# --- the command ----------------------------------------------------------
 
 def _backend_holding(job: Job) -> str | None:
     if systemd_has(job):

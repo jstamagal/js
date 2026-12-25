@@ -106,8 +106,8 @@ def _cmd_name(arg: str, state: ReplState | None, cfg: Config) -> Outcome:
 
 
 async def _cmd_session(arg: str, state: ReplState, cfg: Config) -> str | None:
-    """Open the session picker. A chosen session other than this one ends the
-    REPL, and js starts again in that session's directory, agent and model."""
+    """Picking another session ends this REPL; js restarts in its directory and agent, if
+    present."""
     try:
         choice = await asyncio.to_thread(session_picker.pick_session, Path.cwd(), query=arg)
     except Exception as exc:  # noqa: BLE001
@@ -143,7 +143,6 @@ def _tokens(*counts: int | None) -> str:
 
 
 def _print_cost(session_file: Path) -> None:
-    """The whole chat's calls, tokens and cost, in total and by model."""
     live = usage_mod.totals(session_file)
     if live.calls == 0:
         msgs.say(msgs.COST_NONE)
@@ -158,15 +157,10 @@ def _print_cost(session_file: Path) -> None:
 
 
 def _holds_chat(window) -> bool:
-    """Whether ``window`` is one with a conversation other than the main
-    one: the demo and a benchmark's have none."""
     return isinstance(window, SubagentWindow) and not window.benchmark
 
 
 def _cmd_stats(arg: str, state: ReplState | None, cfg: Config, window=None) -> str | None:
-    """The box the REPL prints when it ends, for this run so far, then the
-    whole chat's cost and the messages in context. Outside the REPL, the cost
-    alone: the box and the messages are the REPL's."""
     if state is None:
         _print_cost(cfg.session_file)
         return None
@@ -207,7 +201,6 @@ def _answer(arg: str, state: ReplState, window, usage: msgs.Message,
 
 
 def _cmd_copy(arg: str, state: ReplState, cfg: Config, window=None) -> Outcome:
-    """Copy the answer as the model wrote it: no wrapping, marks or padding."""
     answer = _answer(arg, state, window, msgs.COPY_USAGE, msgs.COPY_NOTHING)
     return None if answer is None else _copy(*answer)
 
@@ -269,10 +262,7 @@ def _cmd_new(arg: str, state: ReplState, cfg: Config) -> str | None:
 
 
 def start_new_chat(state: ReplState, cfg: Config) -> tuple[Path, Path]:
-    """Leave this saved chat as it is and end the REPL, js starting again in
-    a new chat of its kind in the same project, on its agent, with this run's
-    options (-m, --extra, --preset, ...: `command_line.run_option_words`);
-    the chat left and the new one."""
+    """js restarts with the options this run was invoked with."""
     left = Path(cfg.session_file)
     kind = session_store.chat_kind(session_store.chat_label(left)) if not session_store.is_subagent(left) else None
     fresh = session_store.claim(session_store.folder_for_chat(left), kind or "repl")
@@ -317,13 +307,11 @@ def _compact_options(arg: str, state: ReplState) -> tuple[str | None, str, bool]
 
 
 def sets_auto(arg: str) -> bool:
-    """Whether /compact's ``arg`` is `auto` and what follows it: a setting,
-    not a compaction, so it runs in any window and while a turn runs."""
+    """`auto` sets a setting, so it runs in any window and during a turn."""
     return jsrc_line.first_word(arg)[0] == "auto"
 
 
 def _compact_auto(value: str, state: ReplState, cfg: Config) -> str | None:
-    """`/compact auto on|off` sets COMPACTION_AUTO."""
     value = value.lower()
     if value not in ("on", "off"):
         return msgs.USAGE.said(usage="/compact auto on|off")
@@ -386,10 +374,6 @@ def _append_closing_note(cfg: Config, state: ReplState, reminder: str) -> None:
 
 def _cmd_quit(arg: str, state: ReplState, cfg: Config) -> str | None:
     if arg:
-        # Recorded as a user message so the next turn actually sees it. It is
-        # appended to the previous user message rather than added as a second
-        # one: providers with strict role alternation reject back-to-back user
-        # turns, and chat templates that tolerate it silently degrade.
         reminder = f'<js-reminder>User closed the client with the message: {arg}</js-reminder>'
         _append_closing_note(cfg, state, reminder)
     state.running = False

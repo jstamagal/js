@@ -43,8 +43,7 @@ _POLL_S = 0.05
 
 
 def _clip(data: bytes, cap: int) -> str:
-    """The first ``cap`` bytes (all when ``cap`` is 0), cut back to a whole
-    UTF-8 character so a clip never ends in U+FFFD."""
+    """A clip ends on a whole UTF-8 character; bytes that are not UTF-8 become U+FFFD."""
     if cap > 0 and len(data) > cap:
         data = data[:cap]
         data = data[:utf8_end(data)]
@@ -54,14 +53,7 @@ def _clip(data: bytes, cap: int) -> str:
 def run(command: str, *, cwd: str, timeout: float, cap: int,
         stdin_text: str = "", env: dict[str, str] | None = None,
         stop: threading.Event | None = None) -> ExecOutcome:
-    """Run ``command`` under HOOK_SHELL_PROGRAM, falling back to ``$SHELL``
-    or ``/bin/sh``, in its own
-    session, ``stdin_text`` on stdin, and return by ``timeout`` seconds
-    (0 is no limit). At the timeout all it runs is killed, and so it is once
-    ``stop`` is set, which raises InterruptedError. Once the shell
-    exits, what it left in the background keeps running and its output stops
-    being read after DRAIN_S. Each stream keeps its first ``cap`` bytes; 0
-    keeps all."""
+    """What the shell leaves in the background keeps running; its output is read for DRAIN_S."""
     shell = _settings.live_value("HOOK_SHELL_PROGRAM") or os.environ.get("SHELL") or "/bin/sh"
     stdin_bytes = stdin_text.encode("utf-8", errors="replace")
     proc = subprocess.Popen(
@@ -77,8 +69,7 @@ def run(command: str, *, cwd: str, timeout: float, cap: int,
         return _drive(proc, stdin_bytes, timeout=timeout, cap=cap,
                       stop=stop or threading.Event())
     except BaseException:
-        # Ctrl-C never reaches the child (its own session), so an exception or
-        # cancellation here must not leave it running.
+        # Ctrl-C does not reach the child (own session), so an exception has to kill it.
         _kill(proc)
         raise
 
@@ -144,7 +135,6 @@ def _drive(proc: subprocess.Popen, stdin_bytes: bytes, *, timeout: float, cap: i
         for stream in (proc.stdin, proc.stdout, proc.stderr):
             stream.close()
     if not timed_out and exited_at is None:
-        # Every stream closed but the shell still runs: wait out the rest.
         while proc.poll() is None and not timed_out:
             if stop.is_set():
                 raise InterruptedError
@@ -158,8 +148,6 @@ def _drive(proc: subprocess.Popen, stdin_bytes: bytes, *, timeout: float, cap: i
 
 
 def event_json(call: events.HandlerCall) -> str:
-    """The event a handler answers, as the JSON object its command reads. The
-    real event name wins over a payload key of the same name."""
     return json.dumps({**call.emission.payload, "event": call.emission.event},
                       ensure_ascii=False, default=str)
 
@@ -168,9 +156,7 @@ _CLOSING_TAG = re.compile(r"</\s*js-reminder\s*>", re.IGNORECASE)
 
 
 def reminder(stdout: str) -> str | None:
-    """The js-reminder carrying ``stdout``; None for blank output. A closing
-    tag inside the output is defused, so third-party text cannot end the frame
-    early and read as a plain user message."""
+    """Escapes a closing tag in stdout, so command output does not end the frame early."""
     text = _CLOSING_TAG.sub("<\\/js-reminder>", stdout.strip())
     return f"<js-reminder>{text}</js-reminder>" if text else None
 
@@ -185,13 +171,10 @@ def first_line(output: str) -> str:
 
 
 def refusal(outcome: ExecOutcome, tool: str) -> str:
-    """The one ERROR line a refused call returns: the first non-blank line of
-    stderr, else of stdout."""
     return _error(first_line(outcome.stderr) or first_line(outcome.stdout) or f"an on tool_call handler refused {tool}.")
 
 
 def refuse_unfinished(call: events.HandlerCall | None, reason: str) -> bool:
-    """Refuse a gated event when its handler could not complete."""
     if call is None or call.emission.event not in events.REFUSABLE_EVENTS:
         return False
     call.refusal = _error(str(reason).strip())
@@ -199,7 +182,6 @@ def refuse_unfinished(call: events.HandlerCall | None, reason: str) -> bool:
 
 
 def apply_refusal(call: events.HandlerCall | None, outcome: ExecOutcome) -> bool:
-    """Record a blocking handler outcome on a refusable event."""
     if (call is None or outcome.returncode != REFUSE_STATUS
             or call.emission.event not in events.REFUSABLE_EVENTS):
         return False
@@ -208,9 +190,7 @@ def apply_refusal(call: events.HandlerCall | None, outcome: ExecOutcome) -> bool
 
 
 def apply_rewrite(call: events.HandlerCall | None, outcome: ExecOutcome) -> bool:
-    """Record a tool_call handler's argument rewrite: exit 3 with a JSON
-    object on stdout. A rewrite that is not a JSON object refuses the call,
-    so a broken handler never lets the original arguments through."""
+    """On exit 3, stdout that is not a JSON object refuses the call."""
     if (call is None or outcome.returncode != REWRITE_STATUS
             or call.emission.event not in events.REFUSABLE_EVENTS):
         return False

@@ -23,8 +23,7 @@ from __future__ import annotations
 import os
 import sys
 
-# js.jail.NETWORK_FS: an agent link into one of these is named, never followed,
-# so Tab does not hang on a box that is down.
+# Same types as js.jail.NETWORK_FS: links into them are not followed, so Tab does not hang.
 NETWORK_FS = frozenset({
     "nfs", "nfs4", "cifs", "smb3", "smbfs", "sshfs", "fuse.sshfs", "fuse.rclone",
     "9p", "afs", "ceph", "glusterfs", "fuse.glusterfs", "davfs", "fuse.s3fs",
@@ -35,7 +34,6 @@ SESSION_FILE = "session.jsonl"
 
 
 def _parents(directory: str) -> list[str]:
-    """``directory`` and every directory above it, nearest first."""
     found = [directory]
     while (above := os.path.dirname(directory)) != directory:
         found.append(directory := above)
@@ -46,8 +44,6 @@ def _read(path: str) -> str:
     with open(path, encoding="utf-8", errors="replace") as stream:
         return stream.read()
 
-
-# --- the project (js.paths) ---------------------------------------------------
 
 def _submodule(marker: str) -> bool:
     try:
@@ -88,8 +84,6 @@ def _tracked(marker: str) -> bool:
 
 
 class Place:
-    """The home and the directory a command line is for."""
-
     def __init__(self, home: str, here: str) -> None:
         self.home, self.here = os.path.realpath(home), os.path.realpath(here)
         self.user = os.path.realpath(os.path.expanduser("~"))
@@ -114,7 +108,6 @@ class Place:
         return found
 
     def _border(self) -> str | None:
-        """The directory an untracked `.isolate` borders at, or None."""
         for directory in self._scanned():
             for marker in (os.path.join(directory, ".isolate"), os.path.join(directory, ".js", ".isolate")):
                 if os.path.exists(marker) and not _tracked(marker):
@@ -123,7 +116,6 @@ class Place:
         return None
 
     def layers(self) -> list[str]:
-        """The home, unless isolated, then each project `.js/`, root first."""
         top = self.border or self.root
         if top is None:
             holders = [directory for directory in self._scanned() if os.path.isdir(os.path.join(directory, ".js"))]
@@ -136,7 +128,6 @@ class Place:
         return found
 
     def namespace(self) -> str:
-        """The directory the project's chats are filed under."""
         root = self.root or self.border
         if root == self.user:
             return self.border or self.here
@@ -144,12 +135,9 @@ class Place:
 
 
 def _below(top: str, here: str) -> list[str]:
-    """Every directory from ``top`` down to ``here``."""
     chain = _parents(here)
     return chain[chain.index(top)::-1] if top in chain else [top]
 
-
-# --- agents (js.paths.walk_agent_dirs) ----------------------------------------
 
 def _network_mounts() -> set[str]:
     def plain(text: str) -> str:
@@ -226,7 +214,7 @@ class _Agents:
         return found is not None and os.path.isfile(found)
 
     def walk(self, directory: str, prefix: str = "", above: frozenset[str] = frozenset()) -> list[str]:
-        """The agents in ``directory``, which is resolved and on no network mount."""
+        """Expects directory already resolved and off network mounts."""
         if directory in above:
             return []
         try:
@@ -263,8 +251,6 @@ def agents(place: Place) -> list[str]:
             found += walker.walk(real)
     return found
 
-
-# --- the home's files ---------------------------------------------------------
 
 def models(place: Place) -> list[str]:
     import json
@@ -334,7 +320,6 @@ KINDS = {"agents": agents, "models": models, "logins": logins, "sessions": sessi
 
 
 def values(kind: str, prefix: str = "", *, home: str = "", cd: str = "") -> list[str]:
-    """The candidates of ``kind`` that start with ``prefix``, sorted."""
     def directory(typed: str) -> str:
         # As typed on the line being completed, which no shell has expanded yet.
         return os.path.abspath(os.path.expanduser(os.path.expandvars(typed)))

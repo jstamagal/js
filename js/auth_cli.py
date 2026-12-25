@@ -28,15 +28,12 @@ from typing import Any
 
 from . import logins, messages as msgs, paths, providers
 
-# What the test request asks.
 TEST_PROMPT = "1+1="
-# Words in a model id that make it something other than a chat model.
 _NOT_CHAT = frozenset({
     "image", "images", "imagine", "imagen", "dall", "video", "veo", "sora", "tts", "audio", "speech",
     "transcribe", "transcription", "whisper", "embed", "embedding", "embeddings", "rerank", "moderation",
     "music", "lyria", "ocr", "realtime",
 })
-# How many cached ids a summary line names before "and N more".
 _SHOWN_MODELS = 5
 # The flags `js auth login` takes; any of them means no screen.
 _LOGIN_FLAGS = ("provider", "api", "base_url", "api_key", "api_key_env", "headers", "add_models",
@@ -54,10 +51,6 @@ class _Failed(Exception):
 class _Cancelled(Exception):
     """The operator stopped a prompt: exit 1, nothing saved."""
 
-
-# ---------------------------------------------------------------------------
-# Parsers
-# ---------------------------------------------------------------------------
 
 def _shapes() -> str:
     return ", ".join(logins.API_SHAPES)
@@ -109,7 +102,7 @@ def login_parser(prog: str = "js auth login", *, models: bool = False) -> argpar
 
 
 class _Formatter(msgs._HelpFormatter, argparse.RawDescriptionHelpFormatter):
-    """The description and the closing sections laid out as written."""
+    pass
 
 
 def logout_parser(prog: str = "js auth logout") -> argparse.ArgumentParser:
@@ -128,7 +121,6 @@ def list_parser() -> argparse.ArgumentParser:
 
 
 def parser() -> argparse.ArgumentParser:
-    """`js auth`: its commands, and what each one's own --help says more of."""
     p = msgs.ArgumentParser(prog="js auth", description=msgs.AUTH_DESCRIPTION.words(),
                             epilog=msgs.AUTH_EPILOG.words(), formatter_class=_Formatter,
                             usage=msgs.AUTH_USAGE.words())
@@ -140,17 +132,11 @@ def parser() -> argparse.ArgumentParser:
 
 
 def subcommands() -> dict[str, argparse.ArgumentParser]:
-    """The parser of each `js auth COMMAND`."""
     return {"login": login_parser(), "logout": logout_parser(), "list": list_parser(),
             "models": login_parser("js auth models", models=True)}
 
 
-# ---------------------------------------------------------------------------
-# Entry points
-# ---------------------------------------------------------------------------
-
 def main(argv: list[str] | None = None) -> int:
-    """`js auth COMMAND ...`."""
     args = parser().parse_args(list(sys.argv[1:] if argv is None else argv))
     if args.command == "logout":
         return logout_main(args.rest)
@@ -172,9 +158,6 @@ def short_name(command: str, argv: list[str]) -> int:
 
 
 def login_main(argv: list[str], *, prog: str = "js auth login", models: bool = False) -> int:
-    """`js auth login [NAME] [flags]`: the login screen with no flags, else a
-    login saved from the flags with no screen. With ``models`` the same
-    command for a saved login's models (`js auth models`)."""
     wants_json = "--json" in argv[: argv.index("--") if "--" in argv else len(argv)]
     out = _Out(json_mode=wants_json)
     parser = login_parser(prog, models=models)
@@ -199,7 +182,6 @@ def login_main(argv: list[str], *, prog: str = "js auth login", models: bool = F
 
 
 def logout_main(argv: list[str], *, prog: str = "js auth logout") -> int:
-    """`js auth logout NAME`: the login and its cached models removed."""
     wants_json = "--json" in argv
     out = _Out(json_mode=wants_json)
     parser = logout_parser(prog)
@@ -227,7 +209,6 @@ def logout_main(argv: list[str], *, prog: str = "js auth logout") -> int:
 
 
 def list_main(argv: list[str]) -> int:
-    """`js auth list`: every saved login, its endpoint, key and models."""
     from . import listings
 
     args = list_parser().parse_args(argv)
@@ -276,8 +257,6 @@ def _login_json(provider_id: str, login: logins.Login) -> dict:
 
 
 def open_screen(provider: str | None = None, *, models: bool = False) -> int:
-    """The login screen, on ``provider``'s page when named (its models with
-    ``models``). It needs a terminal on stdin and stdout."""
     if not (msgs.is_terminal(sys.stdin) and msgs.is_terminal(sys.stdout)):
         msgs.warn(msgs.AUTH_NO_SCREEN)
         return 2
@@ -285,10 +264,6 @@ def open_screen(provider: str | None = None, *, models: bool = False) -> int:
 
     return login_tui.run(tab="providers", provider=provider, models=models)
 
-
-# ---------------------------------------------------------------------------
-# Output: lines for a person, one JSON object for --json
-# ---------------------------------------------------------------------------
 
 @dataclass
 class _Out:
@@ -324,8 +299,6 @@ class _Out:
 
 
 def _refuse(out: _Out, parser: argparse.ArgumentParser, message: str) -> None:
-    """A bad command line: usage and the refusal on stderr, or the JSON
-    error object; exit 2 either way."""
     if not out.json_mode:
         parser.print_usage(sys.stderr)
         msgs.warn(msgs.ARGUMENTS_REFUSED, error=message)
@@ -354,21 +327,13 @@ def _shape_of(login: Any) -> str:
 
 
 def _listed(models: list[str]) -> str:
-    """Up to `_SHOWN_MODELS` ids, then how many more."""
     shown = ", ".join(models[:_SHOWN_MODELS])
     if len(models) > _SHOWN_MODELS:
         return msgs.AUTH_AND_MORE.words(models=shown, count=len(models) - _SHOWN_MODELS)
     return shown
 
 
-# ---------------------------------------------------------------------------
-# Asking on the command line
-# ---------------------------------------------------------------------------
-
 class _Asker:
-    """Plain prompts on the terminal; none when ``enabled`` is off, where a
-    missing piece is an error naming its flag."""
-
     def __init__(self, enabled: bool) -> None:
         self.enabled = enabled
 
@@ -395,21 +360,15 @@ def _can_ask(args: argparse.Namespace) -> bool:
             and msgs.is_terminal(sys.stdout))
 
 
-# ---------------------------------------------------------------------------
-# The login from flags
-# ---------------------------------------------------------------------------
-
 @dataclass
 class _Target:
     name: str
-    # The provider or API shape the flags or the saved login name; None for
-    # a saved login whose own shape stays.
+    # From the flags or the saved login; None keeps the saved login's own shape.
     provider: str | None
     existing: Any
 
 
 def _target(args: argparse.Namespace, ask: _Asker, saved: dict) -> _Target:
-    """Which login the command line saves, and on what provider."""
     name, provider = args.target, args.api
     if args.provider is not None:
         if args.api is not None:
@@ -456,7 +415,6 @@ def _key_input(text: str) -> str:
 
 
 def _flag_key(args: argparse.Namespace) -> str | None:
-    """The key --api-key or --api-key-env gives, or None for neither."""
     if args.api_key == "-":
         key = _key_input(sys.stdin.readline().rstrip("\r\n"))
         if not key:
@@ -480,7 +438,7 @@ def _checked_url(url: str) -> str:
 
 
 def _base_url(args: argparse.Namespace, existing: Any, provider: Any, sdk: str | None, ask: _Asker) -> str | None:
-    """The login's base URL; None where the provider's SDK knows its own."""
+    """None means the provider's SDK supplies its own URL."""
     if args.base_url:
         return _checked_url(args.base_url.strip())
     if existing is not None and existing.provider_base_url:
@@ -497,7 +455,6 @@ def _base_url(args: argparse.Namespace, existing: Any, provider: Any, sdk: str |
 
 
 def _typed_key(text: str) -> tuple[str, str | None]:
-    """A key as given: itself, or what the file it links to holds, and the link."""
     if not logins.is_key_link(text):
         return text, None
     try:
@@ -507,8 +464,6 @@ def _typed_key(text: str) -> tuple[str, str | None]:
 
 
 def _key(args: argparse.Namespace, existing: Any, provider: Any, ask: _Asker, out: _Out) -> tuple[str | None, str | None]:
-    """The login's key and the link it is read from: the flags', the saved
-    one, the provider's own default, the one asked for, else a placeholder."""
     given = _flag_key(args)
     if given is not None:
         return _typed_key(given) if args.api_key_env is None else (given, None)
@@ -530,15 +485,13 @@ def _key(args: argparse.Namespace, existing: Any, provider: Any, ask: _Asker, ou
             raise _Usage(msgs.AUTH_MISSING.said(flag=flag, why=why))
     from . import config
 
-    # The openai wire still sends some token; a local endpoint ignores it.
+    # Stored for a login that can do without a key; the endpoint may be remote.
     placeholder = config.run_settings()["LOCAL_API_KEY_PLACEHOLDER"]
     out.warn(msgs.LOGIN_PLACEHOLDER_KEY, key=placeholder)
     return placeholder, None
 
 
 def _build_login(args: argparse.Namespace, target: _Target, ask: _Asker, out: _Out) -> tuple[Any, Any]:
-    """The Login to save, and the provider definition its endpoint rules
-    come from."""
     existing = target.existing
     if target.provider is not None:
         provider = providers.provider_for_login(target.provider)
@@ -565,16 +518,11 @@ def _build_login(args: argparse.Namespace, target: _Target, ask: _Asker, out: _O
 
 
 def is_chat_model(model_id: str) -> bool:
-    """Whether a model id reads as a chat model: none of its words names an
-    image, video, audio, speech or embedding model."""
     words = re.split(r"[^a-z0-9]+", model_id.lower())
     return not any(word in _NOT_CHAT for word in words)
 
 
 def pick_default(name: str, cached: list[str], current: str | None) -> tuple[str, msgs.Said] | None:
-    """The default model offered from ``cached``, and why: the current default
-    when it is a cached model of this login, else the first cached chat model,
-    else the first cached model. None with nothing cached."""
     if not cached:
         return None
     if current and current.startswith(name + "/") and current[len(name) + 1:] in cached:
@@ -586,11 +534,6 @@ def pick_default(name: str, cached: list[str], current: str | None) -> tuple[str
 
 
 def resolve_default(raw: str, name: str) -> tuple[str, str | None]:
-    """--default-model's value as MODEL takes it, and the id of the model on
-    this login when it is one of its models (None when it names another
-    provider's). A short name (`opus`) stays one. A bare id is ``name``/id; an
-    id led by a provider js knows is used as written; any other id is this
-    login's own."""
     from . import model_roles
 
     raw = raw.strip()
@@ -608,7 +551,6 @@ def resolve_default(raw: str, name: str) -> tuple[str, str | None]:
 
 
 def _home_model() -> str | None:
-    """The default role's main model as the home's settings.json sets it, or None."""
     from . import model_roles, settings_file
 
     try:
@@ -631,8 +573,7 @@ def _effective_model() -> str | None:
 
 def _fetch(login: Any, provider: Any, args: argparse.Namespace, out: _Out,
            failures: list[msgs.Said]) -> tuple[list[str] | None, dict]:
-    """The endpoint's model ids and metadata; None for the ids when it was not
-    asked or did not answer. The login is saved either way."""
+    """None ids when skipped or unanswered; the login is saved either way."""
     if args.offline:
         out.result["fetch"] = {"skipped": True}
         return None, {}
@@ -655,8 +596,7 @@ def _fetch(login: Any, provider: Any, args: argparse.Namespace, out: _Out,
 
 def _choose_models(args: argparse.Namespace, ask: _Asker, name: str, fetched: list[str] | None,
                    previous: list[str] | None) -> tuple[list[str] | None, str]:
-    """The models to cache (None leaves the cache as it is) and how they were
-    chosen: "all", "named", "kept", "asked"."""
+    """None leaves the cache as it is; how is all, named, kept or edited."""
     if fetched is None:
         base, how = (list(previous) if previous is not None else None), "kept"
     elif args.all_models:
@@ -691,8 +631,6 @@ def _choose_models(args: argparse.Namespace, ask: _Asker, name: str, fetched: li
 
 def _choose_default(args: argparse.Namespace, ask: _Asker, out: _Out, name: str,
                     to_cache: list[str] | None, current: str | None) -> tuple[str | None, msgs.Said | None, list[str] | None]:
-    """The default model to set (None leaves it), why js picked it (None when
-    the operator named it), and the models to cache with it among them."""
     if args.default_model:
         default, own = resolve_default(args.default_model, name)
         return default, None, _with_model(to_cache, own)
@@ -717,14 +655,11 @@ def _with_model(models: list[str] | None, model: str | None) -> list[str] | None
 
 
 def _own_model(default: str | None, name: str) -> str | None:
-    """The id on login ``name`` of MODEL value ``default``, or None."""
     return default[len(name) + 1:] if default and default.startswith(name + "/") else None
 
 
 def _run_test(login: Any, default: str | None, candidates: list[str], out: _Out,
               failures: list[msgs.Said]) -> None:
-    """--test: one request with the login's endpoint, key and headers to the
-    default model when it is the login's own, else to the one js would pick."""
     from . import login_cli
 
     name = login.provider_id
@@ -775,8 +710,6 @@ def _say_models(name: str, cached: list[str], kept: bool, out: _Out) -> None:
 
 
 def _set_default(model: str, picked: msgs.Said | None, current: str | None, out: _Out) -> None:
-    """The default role's main model set to ``model`` in the home's
-    settings.json, and what changed said."""
     from . import model_roles, settings_file
 
     path = paths.global_settings_file()
@@ -845,7 +778,6 @@ def _login(args: argparse.Namespace, out: _Out, *, models: bool) -> int:
         out.result["default_model"] = {"model": current, "previous": current, "changed": False, "picked": None}
     if failures:
         return out.done(1, error=" ".join(str(failure) for failure in failures))
-    # A model of this login: the default when it is one, else its first.
     try_model = default if _own_model(default, name) else (f"{name}/{cached[0]}" if cached else None)
     if try_model:
         out.say(msgs.AUTH_TRY, command=f'js -m {try_model} -p "{TEST_PROMPT}"')

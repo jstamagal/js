@@ -18,13 +18,10 @@ if TYPE_CHECKING:
 
 
 class FriendlyProviderError(routing.ProviderNotLoggedInError):
-    """Provider-boundary failure already formatted for one-line user display."""
+    pass
 
 
 class RequestTimeoutError(ai.ProviderTimeoutError):
-    """A model request ran out one of js's clocks (`retry.StreamLimits`);
-    `setting` names the setting that set it, and its text says so."""
-
     setting = ""
     text = ""
     resend = True
@@ -35,9 +32,7 @@ class RequestTimeoutError(ai.ProviderTimeoutError):
 
 
 class StreamIdleError(RequestTimeoutError):
-    """A model request went `seconds` without a response byte after its first
-    and was aborted. Retryable: the runtime sends the request again under its
-    retry budget."""
+    """Resent under the runtime's retry budget; a first-byte timeout is not."""
 
     setting = "STREAM_IDLE_TIMEOUT"
     text = msgs.STREAM_IDLE_NO_BYTES
@@ -53,9 +48,6 @@ class FirstByteTimeoutError(RequestTimeoutError):
 
 
 class ConnectTimeoutError(RequestTimeoutError):
-    """A model request's TCP or TLS handshake took longer than `seconds`.
-    Retryable: no response came."""
-
     setting = "CONNECT_TIMEOUT"
     text = msgs.CONNECT_TIMED_OUT
 
@@ -279,7 +271,6 @@ def judge(exc: BaseException, *, provider_id: str | None, base_url: str | None, 
 
 
 def error_chain(exc: BaseException) -> list[BaseException]:
-    """``exc`` and the errors behind it, nearest first."""
     chain: list[BaseException] = []
     current: BaseException | None = exc
     while current is not None and all(current is not seen for seen in chain):
@@ -326,13 +317,7 @@ def request_failure(exc: BaseException, *, provider: str | None, limits: StreamL
     return exc
 
 
-# Anthropic's 400 for a replayed thinking block it will not accept: "Invalid
-# `signature` in `thinking` block. The block is bound to a different
-# conversation. ..." (the preserved-thinking prefix check), the same leading
-# clause alone (an undecryptable signature), or "`thinking` or
-# `redacted_thinking` blocks in the latest assistant message cannot be
-# modified" (the last reply's blocks differ from the response, as when the
-# `ai` SDK lost a redacted_thinking block).
+# Anthropic's 400 wordings; the modified one can follow the ai SDK losing a redacted_thinking block.
 _MODIFIED_THINKING_REJECTION = "in the latest assistant message cannot be modified"
 
 
@@ -346,23 +331,18 @@ _SIGNED_REASONING_REJECTIONS = (
 )
 
 
-# The Responses API's 400 for a replayed reasoning item it cannot decrypt (an
-# item from another account or organization): code ``invalid_encrypted_content``,
-# message "The encrypted content for item rs_... could not be verified" or
-# "... could not be decrypted or parsed".
+# Replayed reasoning from another account or org fails with this code.
 _ENCRYPTED_REASONING_CODE = "invalid_encrypted_content"
 
 
 _ENCRYPTED_REASONING_REJECTIONS = ("could not be verified", "could not be decrypted")
 
 
-# The Responses API's 404 for an item it looked up by id and does not hold:
-# "Item with id 'rs_...' not found. Items are not persisted when ...".
+# Responses API 404 for a reasoning item id it does not hold.
 _ITEM_NOT_HELD = "items are not persisted when"
 
 
-# A 400 for a request carrying an image the model route cannot take, in each
-# server's own words: omniroute, OpenAI, DeepSeek, llama.cpp, vLLM, Ollama.
+# Matched against each server's refusal text; a refusal worded differently is missed.
 _IMAGE_REJECTIONS = (
     "accepts text only",
     "image_url is only supported",
@@ -379,22 +359,16 @@ _IMAGE_REJECTIONS = (
 
 
 def _haystack(exc: BaseException) -> str:
-    """What ``exc`` and its body say, in lower case."""
     return f"{exc} {getattr(exc, 'body', None) or ''}".lower()
 
 
 def is_image_rejection(exc: BaseException) -> bool:
-    """Whether ``exc`` is the provider refusing a request because it carries an
-    image the model route cannot take. Routers send the same refusal as an
-    HTTP 400 or as an error inside the stream, so any provider error counts."""
+    """Routers send it as a 400 or inside a stream, so any provider error counts."""
     haystack = _haystack(exc)
     return isinstance(exc, ai.ProviderAPIError) and any(needle in haystack for needle in _IMAGE_REJECTIONS)
 
 
 def is_signed_reasoning_rejection(exc: BaseException) -> bool:
-    """Whether ``exc`` is the provider refusing a replayed signed reasoning
-    block (an Anthropic thinking signature, an OpenAI Responses encrypted
-    reasoning item) or an item of an earlier reply it no longer holds."""
     if not isinstance(exc, (ai.ProviderBadRequestError, ai.ProviderNotFoundError)):
         return False
     if getattr(exc, "code", None) == _ENCRYPTED_REASONING_CODE:
@@ -408,7 +382,6 @@ def is_signed_reasoning_rejection(exc: BaseException) -> bool:
 
 
 def is_anthropic_thinking_rejection(exc: BaseException) -> bool:
-    """Whether Anthropic refused the thinking blocks of a replayed turn."""
     haystack = _haystack(exc)
     return isinstance(exc, ai.ProviderBadRequestError) and any(needle in haystack for needle in _SIGNED_REASONING_REJECTIONS)
 
@@ -421,20 +394,12 @@ def is_signature_rejection(exc: BaseException) -> bool:
 
 
 def is_modified_thinking_rejection(exc: BaseException) -> bool:
-    """Whether Anthropic requires restoration of the latest assistant turn."""
     return is_anthropic_thinking_rejection(exc) and _MODIFIED_THINKING_REJECTION in _haystack(exc)
 
 
 def incomplete_reason_from_metadata(provider_metadata: Any) -> str | None:
-    """Return a stable incomplete reason from provider metadata, if present.
-
-    Responses streams surface ``response.incomplete`` as provider metadata on the
-    assistant message / stream end. Keep this helper permissive so provider
-    versions that expose either ``incomplete_reason`` or an OpenAI-shaped
-    ``incomplete_details.reason`` do not make a truncated turn look like a clean
-    stop again. Unknown-but-flagged incomplete streams get an explicit
-    ``unknown`` reason rather than disappearing.
-    """
+    """Reads both incomplete_reason and incomplete_details.reason; a flagged stream with neither
+    gives unknown."""
     if not isinstance(provider_metadata, dict):
         return None
     for metadata in (provider_metadata, provider_metadata.get("openai")):
@@ -477,10 +442,7 @@ _CONTEXT_OVERFLOW_NEEDLES = (
 )
 
 
-# A rate limit is never an overflow, whatever its text says: OpenAI's TPM limit
-# reads "Request too large for <model> ... on tokens per min (TPM)" and would
-# match the "request too large" needle. Recovering a rate limit by clearing
-# tool results and summarizing destroys context for nothing.
+# OpenAI's TPM limit says "Request too large", which the overflow needles would match.
 _RATE_LIMIT_CODES = frozenset({"rate_limit_exceeded", "rate_limit_error", "rate_limited"})
 
 

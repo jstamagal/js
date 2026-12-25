@@ -1,4 +1,3 @@
-"""A single tool-free writer call routed independently of the media model."""
 from __future__ import annotations
 
 import json
@@ -25,14 +24,9 @@ from . import (
 from .cli_options import RunOptions, invocation
 from .generate_request import keyframes
 
-# The agents that write media prompts: those under `media/`, which
-# only `js generate` and the generate tool run.
+# Directory of the stock media prompt writers; the generate tool accepts writers from here alone.
 NAMESPACE = "media"
-# The stock writer for each media kind and model family, by its name under
-# NAMESPACE: the first row whose kind matches and whose pattern is found in
-# the target's last path segment. Music and sound effects go out in
-# ElevenLabs's request shape whatever the target, so those kinds have one
-# writer each.
+# First row matching kind and pattern wins; music and sfx match any target.
 WRITERS = [
     ("image", r"h3-image", "h3-image"),
     ("image", r"gpt-image", "gpt-image"),
@@ -55,18 +49,12 @@ def stock_writer(kind, target):
 
 
 def media_writer(name):
-    """The full id of the writer ``name`` names under NAMESPACE, given by
-    its name there (`h3-image`) or whole (`media/h3-image`); a
-    ValueError for a name no agent under NAMESPACE has."""
     if full := paths.agent_within(NAMESPACE, name):
         return full
     raise ValueError(f"the writer must be one of the agents under {NAMESPACE}/, and {name!r} is not")
 
 
 def pictures(a):
-    """The input pictures in the order the media model receives them: an edit's base
-    image then its references; a video's first and last frame, its references, then
-    its keyframes by time."""
     sources = []
     if a.kind == "image":
         sources = ([a.image] if a.image else []) + list(a.ref or [])
@@ -77,10 +65,6 @@ def pictures(a):
 
 
 def attachments(a, vision):
-    """What the writer is told about each input picture, and the pictures themselves:
-    a local image file is attached when the writer's model takes images. A picture
-    is known by its place in the order, which each writer names in its own model's
-    notation; a mask or markup file by its role."""
     listed, parts = [], []
     entries = [({"picture": n}, f"Picture {n}", source) for n, source in enumerate(pictures(a), 1)]
     entries += [({"role": name}, name, source) for name in ("mask", "markup") if (source := getattr(a, name, None))]

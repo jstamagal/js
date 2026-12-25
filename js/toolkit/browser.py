@@ -1,5 +1,3 @@
-"""Pixel-level browser probing with Playwright, screenshots, and WebGL."""
-
 from __future__ import annotations
 
 import html
@@ -150,8 +148,7 @@ def _record_error(report: dict[str, Any], key: str, value: object) -> None:
 
 
 def _serialize_report(report: dict[str, Any], max_bytes: int) -> str:
-    """The report as JSON of at most ``max_bytes``, its lists cut from the end
-    to fit, so callers always receive valid JSON."""
+    """Lists are cut from the end to fit; failing that, an error stub replaces the report."""
     text = json.dumps(report, indent=2)
     if len(text) <= max_bytes:
         return text
@@ -194,8 +191,8 @@ def _safe_label(value: str) -> str:
 
 
 def _headless_shell(chromium: str) -> Path:
-    """The browser Playwright starts when it is told none, which it does not
-    name: the headless shell installed beside the full ``chromium``, else that."""
+    """Playwright starts the headless shell but its executable_path names full chromium; found by
+    directory name."""
     build = Path(chromium).parents[1]
     shell = build.with_name(build.name.replace("chromium", "chromium_headless_shell", 1))
     return next(shell.glob("*/chrome-headless-shell"), Path(chromium))
@@ -203,7 +200,6 @@ def _headless_shell(chromium: str) -> Path:
 
 def _launch_browser(playwright: Any, context: ToolContext | None = None) -> Any:
     def launch(**program: str) -> Any:
-        """Under `js -C` the browser runs in the jail, as every tool's process does."""
         if jail.active() is None:
             return playwright.chromium.launch(args=list(GL_ARGS), **program)
         env = paranoid.tool_environment(context, context.shell_env_allow)
@@ -252,7 +248,6 @@ def browser_probe(
     viewport_height: int | None = 800,
     context: ToolContext | None = None,
 ) -> str:
-    """Render and interact with a page, preserving screenshots and visual metrics."""
     if context is None:
         return "ERROR: missing ToolContext"
     try:

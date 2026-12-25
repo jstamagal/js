@@ -1,5 +1,3 @@
-"""Discover compact skill metadata and load instructions on demand."""
-
 from __future__ import annotations
 
 import json
@@ -22,16 +20,13 @@ from .toolkit import policy
 # A name outside this set is unusable (it lands in ids, tags and /skill
 # lines), so the skill is skipped.
 _NAME_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9_.-]{0,78}[A-Za-z0-9])?$")
-# The Agent Skills spec's name: lowercase letters, digits and single hyphens,
-# at most 64 characters. A usable name outside it loads with a warning, as the
-# spec's client guide asks.
+# Agent Skills spec's name rule; a name that breaks this but fits _NAME_RE loads with a warning.
 _SPEC_NAME_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 _SPEC_NAME_MAX = 64
 _TOOL_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.:-]*$")
 _MAX_DESCRIPTION = 1024
-# Bundled files listed when a skill loads; the listing stops here.
 _RESOURCES_MAX = 50
-# Discovery runs on every turn; each distinct warning prints once per process.
+# Discovery reruns each turn that has the skill tool; a warning prints once per process.
 _WARNED: set[str] = set()
 # The skills js ships, vendored as defaults/lib/skills/<name>/SKILL.md.
 BUILTIN_SKILLS_DIR = paths.defaults_dir() / paths.SKILLS_REL
@@ -39,8 +34,6 @@ BUILTIN_SKILLS_DIR = paths.defaults_dir() / paths.SKILLS_REL
 
 @dataclass(frozen=True)
 class SkillMetadata:
-    """The bounded, instruction-free portion of a skill."""
-
     name: str
     description: str
     tools: tuple[str, ...]
@@ -72,9 +65,6 @@ class SkillMetadata:
 
     @cached_property
     def _patterns(self) -> tuple[Callable, tuple[str, ...], list[tuple[str, ...]]]:
-        """``paths`` taken apart: what matches a name at any depth, the
-        anchored ones without a wildcard, each with a ``/`` after it, and the
-        components of the others."""
         names, places, globs = [], [], []
         for raw in self.paths:
             pattern = raw.strip().removeprefix("/").removesuffix("/**").rstrip("/")
@@ -91,8 +81,6 @@ class SkillMetadata:
 
 @dataclass(frozen=True)
 class ToolActivationResult:
-    """Outcome returned by a registry that can activate lazy tools."""
-
     activated: tuple[str, ...] = ()
     denied: tuple[str, ...] = ()
     missing: tuple[str, ...] = ()
@@ -100,15 +88,12 @@ class ToolActivationResult:
 
 @dataclass(frozen=True)
 class LoadedSkill:
-    """A skill's on-demand instructions and declared-tool activation outcome."""
-
     metadata: SkillMetadata
     instructions: str
     activation: ToolActivationResult = ToolActivationResult()
 
     def render(self, public_name: Callable[[str], str] | None = None) -> str:
-        """The ``<skill_content>`` block the model gets when it loads the skill;
-        ``public_name`` maps a loaded tool to the name the model calls it by."""
+        """public_name maps a loaded tool's name to the name the model calls it by."""
         notes = []
         if self.activation.activated:
             named = map(public_name or str, self.activation.activated)
@@ -124,9 +109,6 @@ class LoadedSkill:
 
 
 def skill_content(metadata: SkillMetadata, instructions: str, notes: Iterable[str] = ()) -> str:
-    """A loaded skill as the Agent Skills spec frames it: the body, the skill's
-    directory (relative paths in the body resolve against it), the files
-    bundled with it, and ``notes``."""
     directory = metadata.path.parent
     lines = [f'<skill_content name="{metadata.name}">',
              f"Skill directory: {directory}",
@@ -143,9 +125,6 @@ def skill_content(metadata: SkillMetadata, instructions: str, notes: Iterable[st
 
 
 def skill_resources(directory: Path) -> tuple[tuple[str, ...], int]:
-    """The files under a skill's directory, relative to it, SKILL.md and
-    dot-entries left out: the first ``_RESOURCES_MAX`` in sorted order, and
-    how many more there are."""
     found: list[str] = []
     for top, dirs, files in os.walk(directory):
         dirs[:] = sorted(d for d in dirs if not d.startswith(".") and d != "__pycache__")
@@ -158,8 +137,6 @@ def skill_resources(directory: Path) -> tuple[tuple[str, ...], int]:
 
 
 def catalog_block(skills: Iterable[SkillMetadata]) -> str:
-    """The ``<available_skills>`` listing of each skill's name and description,
-    or "" when there are none."""
     entries = [
         f"<skill>\n<name>{skill.name}</name>\n<description>{escape(skill.description, quote=False)}</description>\n</skill>"
         for skill in skills
@@ -170,8 +147,6 @@ def catalog_block(skills: Iterable[SkillMetadata]) -> str:
 
 
 class SkillCatalog:
-    """A deterministic metadata index whose instruction bodies stay on disk."""
-
     def __init__(self, skills: Iterable[SkillMetadata] = ()) -> None:
         self._skills = {skill.name.casefold(): skill
                         for skill in sorted(skills, key=lambda skill: skill.name.casefold())}
@@ -182,7 +157,6 @@ class SkillCatalog:
 
     @property
     def model_skills(self) -> tuple[SkillMetadata, ...]:
-        """The skills the model may see and load."""
         return tuple(skill for skill in self.skills if skill.model_invocable)
 
     def get(self, name: str) -> SkillMetadata | None:
@@ -192,15 +166,8 @@ class SkillCatalog:
 def load_skill(
     catalog: SkillCatalog, name: str, tool_registry: Any = None, *, user: bool = False
 ) -> LoadedSkill | None:
-    """Load one exact skill and activate declared tools when supported.
-
-    ``user`` marks a load the user asked for; without it a skill whose
-    frontmatter disables model invocation is not loaded and None is returned.
-
-    Lazy registries advertise the capability with ``activate_tools(names)`` and
-    return ``ToolActivationResult``. Plain registries intentionally remain a
-    no-op compatibility path.
-    """
+    """user=True also loads skills whose frontmatter disables model invocation; a registry without
+    activate_tools activates nothing."""
     metadata = catalog.get(name)
     if metadata is None or not (metadata.model_invocable or user):
         return None
@@ -238,24 +205,18 @@ def user_invoked_skill(content: Any) -> str | None:
 
 
 class SkillInvocationError(msgs.AskedWrong):
-    """A ``/skill`` line that names no skill, or one the catalog lacks."""
+    pass
 
 
 _USER_INVOCATION = re.compile(r"/skill(?:\s+(\S+))?(?:\s+(.*))?", re.DOTALL | re.IGNORECASE)
 
 
 def match_user_invocation(text: str) -> re.Match | None:
-    """``text`` as a `/skill [NAME [request]]` line, or None."""
     return _USER_INVOCATION.fullmatch(text.strip())
 
 
 def expand_user_invocation(catalog: SkillCatalog, text: str) -> str | None:
-    """Turn a ``/skill <name> [request]`` line into the user message that carries it.
-
-    This is the user's path into a skill, so it loads skills whose frontmatter
-    disables model invocation. Returns None when ``text`` is not a ``/skill``
-    line; raises SkillInvocationError when it names no known skill.
-    """
+    """The user's path in, so it loads skills that disable model invocation."""
     match = match_user_invocation(text)
     if match is None:
         return None
@@ -331,12 +292,8 @@ def discover_skills(
     global_dir: Path | None = None,
     disabled: Iterable[str] = (),
 ) -> SkillCatalog:
-    """Index built-in, global, and project skills without retaining their bodies.
-
-    Layers run lowest first, so a global or project skill shadows a built-in
-    one of the same name. A skill named in ``disabled`` (the SKILLS_DISABLED
-    setting; case does not matter) is left out of the catalog.
-    """
+    """Under isolation global skills are left out; a later layer's skill shadows its earlier
+    namesake."""
 
     if current().skips_skills:
         return SkillCatalog()
@@ -375,7 +332,6 @@ def discover_skills(
 
 
 def _skill_paths(root: Path) -> tuple[Path, ...]:
-    """A skill is a subdirectory holding a SKILL.md — the Agent Skills format."""
     try:
         if not root.is_dir():
             return ()
@@ -385,13 +341,11 @@ def _skill_paths(root: Path) -> tuple[Path, ...]:
         return ()
 
 
-# A skill file's metadata by path and source, with the file's size and
-# modification time when it was read.
 _INDEXED: dict[tuple[str, str], tuple[tuple[int, int], SkillMetadata]] = {}
 
 
 def _indexed(path: Path, source: str) -> SkillMetadata:
-    """`_index_skill`, read again only when the file has changed."""
+    """Re-reads when size or mtime changed; an edit that keeps both goes unseen."""
     info = path.stat()
     stamp = (info.st_size, info.st_mtime_ns)
     key = (str(path), source)
@@ -442,10 +396,8 @@ def _split_frontmatter(text: str) -> tuple[dict[str, Any], str]:
 
 @lru_cache(maxsize=64)
 def _manifest(yaml_text: str) -> dict[str, Any]:
-    """The mapping a SKILL.md's frontmatter holds. A skill is indexed and
-    then loaded, and both read it."""
-    # Installed skills use plain descriptions with colons and unquoted path
-    # globs. The second text has those scalar values quoted.
+    """Cached, because a skill's frontmatter is read at indexing and again at loading."""
+    # ': ' in a description or a glob's leading * breaks YAML; the retry quotes them.
     quoted = _quote_plain_description(_quote_path_globs(yaml_text))
     try:
         manifest = policy.load_yaml(yaml_text, quoted) if yaml_text.strip() else {}
@@ -505,7 +457,6 @@ def _quote_path_globs(yaml_text: str) -> str:
 
 
 def _yaml_problem(exc: yaml.YAMLError) -> str:
-    """The parser's complaint and its SKILL.md line, without the source excerpt."""
     problem = getattr(exc, "problem", None) or str(exc).splitlines()[0]
     mark = getattr(exc, "problem_mark", None)
     # Mark lines count from 0 within the frontmatter, which starts on line 2.
@@ -513,12 +464,10 @@ def _yaml_problem(exc: yaml.YAMLError) -> str:
 
 
 def reset_warnings() -> None:
-    """Forget which discovery warnings were shown; each shows again once."""
     _WARNED.clear()
 
 
 def _warn_once(message: str) -> None:
-    """Emit a discovery warning once per process."""
     line = " ".join(message.split())
     if line in _WARNED:
         return
@@ -566,7 +515,6 @@ def _tools_field(manifest: dict[str, Any]) -> tuple[str, ...]:
 
 
 def _paths_field(manifest: dict[str, Any]) -> tuple[str, ...]:
-    """``paths:`` as a list of globs, or one string of comma-separated globs."""
     value = manifest.get("paths")
     if value is None:
         return ()
@@ -578,16 +526,13 @@ def _paths_field(manifest: dict[str, Any]) -> tuple[str, ...]:
         expanded for item in value for part in _split_outside_braces(item)
         for expanded in _expand_braces(part)
     ))
-    # A match-all pattern would offer the skill on the first file touched; it
-    # scopes nothing, so the skill is left unscoped.
+    # ** and **/* leave the skill unscoped; * and **/** also match all but stay scoped.
     if any(pattern.strip("/") in {"**", "**/*"} for pattern in patterns):
         return ()
     return patterns
 
 
 def _split_outside_braces(text: str) -> list[str]:
-    """``text`` split at the commas outside ``{}``, each part stripped, empty
-    parts dropped."""
     parts, current, depth = [], "", 0
     for char in text:
         if char == "," and depth == 0:

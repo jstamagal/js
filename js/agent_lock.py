@@ -1,9 +1,5 @@
-"""Opt-in --lock: one locked run per agent at a time.
-
-The lock is an flock on var/cache/agents/<agent>/run.lock, held until the process exits,
-so a crash or kill releases it. Commands the agent starts do not inherit it. Runs without --lock never
-look at it.
-"""
+"""Flock held until js exits or execs (/new, session switch); commands it starts do not inherit
+it."""
 
 from __future__ import annotations
 

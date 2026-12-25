@@ -1,5 +1,3 @@
-"""Write a file whole: a reader sees the old bytes or the new, never half."""
-
 from __future__ import annotations
 
 import os
@@ -7,9 +5,7 @@ from pathlib import Path
 
 
 def write(path: str | os.PathLike[str], data: bytes, *, mode: int | None = None) -> None:
-    """``path`` replaced by ``data`` in one rename, its directory made when
-    there is none. ``mode`` is the new file's; None is what the umask gives.
-    A write that fails leaves ``path`` as it was and no temporary file."""
+    """Old bytes stay if the write fails; the staged temp file is removed."""
     folder, name = os.path.split(path)
     # A long name is cut, or the staged one would be longer than a name may be.
     staged = os.path.join(folder, f".{name[:48]}.{os.urandom(6).hex()}.tmp")

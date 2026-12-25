@@ -1,4 +1,3 @@
-"""Invocation-local prompt and tool overrides shared by CLI modes."""
 from __future__ import annotations
 
 import contextlib
@@ -41,7 +40,7 @@ class RunOptions:
 
     @property
     def zero_tools(self) -> bool:
-        """The run starts from no tools; only --tools adds any."""
+        """The run starts with no tools; --tools adds them."""
         return self.no_tools or self.chat or self.you_are is not None
 
     @property
@@ -111,7 +110,6 @@ def current() -> RunOptions:
 
 
 def restore_chat(agent: str | None) -> None:
-    """Resume the recorded chat persona in the current invocation's scope."""
     _current.set(replace(current(), chat=True, agent=agent))
     os.environ['JS_NOENV'] = '1'
 

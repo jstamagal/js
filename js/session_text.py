@@ -75,8 +75,6 @@ _ARG_WIDTH = 200
 
 
 def _operator_lines(lines: list[str]) -> list[str]:
-    """A user message's lines without the blocks js wrote into it
-    (`memory.HARNESS_USER_TAGS`)."""
     opens = memory.HARNESS_USER_PREFIXES
     if not any([line.lstrip().startswith(opens) for line in lines]):
         return lines
@@ -147,7 +145,6 @@ def _lines(text: str) -> list[str]:
 
 
 def _first_line(text: str) -> str:
-    """The first of the `_lines` of ``text``, "" without one."""
     if "\n" not in text and "\r" not in text:
         return text.rstrip()
     return next(iter(_lines(text)), "")
@@ -170,8 +167,6 @@ def _content_text(content: Any) -> str:
 
 
 def _call_line(arguments: Any) -> str:
-    """The first line of a call with ``arguments`` (`_arguments`): `$ command`
-    for a command, else its scalar arguments."""
     if isinstance(arguments, str):
         return _first_line(arguments)[:_ARG_WIDTH]
     if not isinstance(arguments, dict):
@@ -195,8 +190,7 @@ def _calls(message: dict) -> list[dict]:
 
 
 def _arguments(arguments: Any) -> Any:
-    """A call's arguments, parsed when they are JSON text: well-formed, as
-    the record is (`_Transcript.read`), since the text can spell half an emoji."""
+    """Parsed call arguments are made well-formed too: JSON text can spell half an emoji."""
     if isinstance(arguments, str):
         try:
             parsed = session_store.loads(arguments)
@@ -236,7 +230,7 @@ class _Call:
     model: str | None = None
     # The assistant message that made the call: its number and its text.
     said: tuple[int, str] | None = None
-    script: str = ""    # the command a command call ran
+    script: str = ""
 
 
 @dataclass(slots=True)
@@ -271,7 +265,6 @@ class Row:
         return self.text.split("\n") if self.text or self.role != "tool" else []
 
     def first(self) -> str:
-        """The row's first line in the `.txt`."""
         if self.role != "tool":
             return self.lines[0]
         parts = [part for part in (self.label, self.call) if part]
@@ -282,20 +275,16 @@ class Row:
         return self.lines if self.role == "tool" else self.lines[1:]
 
     def txt(self) -> str:
-        """The row's lines in the `.txt`."""
         head = f"#{self.number:04d} {_clock(self.ts)} {self.who}  {self.first()}".rstrip()
         return "".join([head, "\n", *(f"{_INDENT}{line}\n" for line in self.rest())])
 
     def heading(self) -> str:
-        """What a list of messages shows for the row: the text's first line;
-        for a tool row the model's accompanying text, else the call's first line."""
         if self.role == "tool":
             return self.label or self.call
         return self.lines[0]
 
     def searchable(self) -> str:
-        """The row's text for search, on one line: what the operator and the
-        model wrote, and for a tool row its label and call. Never tool output."""
+        """Tool results are left out; user rows js wrote, such as reminders, are in."""
         if self.role == "tool":
             words = [self.label, *self.lines, self.call]
         elif self.role in ("user", "assistant"):
@@ -306,7 +295,6 @@ class Row:
 
 
 def stamp_model(stamp: Any) -> str | None:
-    """The model a reply's ``stamp`` names, None when it is no stamp."""
     model = stamp.get("model") if isinstance(stamp, dict) else None
     return model if isinstance(model, str) and model else None
 
@@ -347,7 +335,6 @@ class _Transcript:
     # Message number -> row, for the messages the conversation still holds, in
     # order. A row does not change once it is made.
     entries: dict[int, Row] = field(default_factory=dict)
-    # How many of them opened a turn.
     turns: int = 0
     # The numbers of the messages the conversation still holds that the user wrote.
     typed: set[int] = field(default_factory=set)
@@ -383,7 +370,6 @@ class _Transcript:
     # calls and the reminders of their jobs say, and the events of subagents.
     tasks: list[dict] = field(default_factory=list)
     task_calls: set[str] = field(default_factory=set)
-    # The ids of the tool calls in `replay`, and whether one came a second time.
     call_ids: set[str] = field(default_factory=set)
     repeats: bool = False
     # Record id -> message number, for naming a branch point by its number;
@@ -416,11 +402,9 @@ class _Transcript:
             self.marks.append(marker)
 
     def reply_stamp(self) -> dict | None:
-        """The stamp of the newest reply in the replayed history that has one."""
         return next((light["_stamp"] for light in reversed(self.replay) if "_stamp" in light), None)
 
     def replying_agent(self) -> str | None:
-        """The agent that wrote the newest reply in the replayed history."""
         return next((light["_agent"] for light in reversed(self.replay) if "_agent" in light), None)
 
     def read(self, stream: IO[bytes], found: list[dict] | None = None, lost: memory.Lost | None = None) -> None:
@@ -490,12 +474,10 @@ class _Transcript:
         return False
 
     def _switched(self, stamp: Any) -> None:
-        """The chat goes on on the model of ``stamp``."""
         if stamp_model(stamp) is not None:
             self.last_stamp = dict(stamp)
 
     def _agent(self, mark: dict) -> None:
-        """The chat goes on as another agent (`memory.agent_marks`)."""
         if isinstance(mark.get("agent"), str):
             self.last_agent = mark["agent"]
             if self.start is not None:
@@ -532,8 +514,6 @@ class _Transcript:
             self.branch = record
 
     def _branch_point(self) -> tuple[str, int | None] | None:
-        """The parent session of a branch and the number of the message it
-        split at, as this file numbers it."""
         parent = session_store.branch_parent(self.branch) if self.branch is not None else None
         if parent is None:
             return None
@@ -550,7 +530,6 @@ class _Transcript:
         return f"{label} {session_store.point_label(number)}" if number is not None else label
 
     def _message(self, message: dict, ts: float | None, record: dict, replayed: bool) -> None:
-        """Take in ``message``, which ``record`` holds or is."""
         self.count = number = self.count + 1
         self.times.append(ts)
         self.starts.append(self.offset)
@@ -747,7 +726,6 @@ class _Transcript:
         return "".join([row.txt() for row in self.rows(after)]).encode()
 
     def text(self) -> bytes:
-        """The `.txt`."""
         return self.head() + self.body()
 
     def summary(self, before: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -801,13 +779,9 @@ class _Transcript:
         return " ".join((user or before[0]).split())[:_HEADING_WIDTH], " ".join(agent.split())[:_HEADING_WIDTH]
 
     def message_rows(self) -> list[list[Any]]:
-        """[number, ts, who, heading, record id] of every row, for the
-        picker's message list; the heading cut to `_HEADING_WIDTH`."""
         return [[row.number, row.ts, row.who, row.heading()[:_HEADING_WIDTH], row.id] for row in self.rows()]
 
     def search_lines(self) -> list[tuple[int, str, float | None, str]]:
-        """(number, who, ts, text) for every row search reads, in order; the
-        `/name` title first, as number 0."""
         lines: list[tuple[int, str, float | None, str]] = [(0, "name", None, self.title)] if self.title else []
         for row in self.rows():
             text = row.searchable()
@@ -817,7 +791,6 @@ class _Transcript:
 
 
 def parse(session_file: Path) -> _Transcript:
-    """The whole of `session_file`, live or rotated, parsed from the start."""
     transcript = _Transcript()
     with archive.open_read(session_file, binary=True) as stream:
         transcript.read(stream)
@@ -825,7 +798,6 @@ def parse(session_file: Path) -> _Transcript:
 
 
 def _well_formed(value: Any) -> Any:
-    """``value`` with each lone surrogate in its strings replaced by `?`."""
     if isinstance(value, str):
         return well_formed(value)
     if isinstance(value, dict):
@@ -854,9 +826,6 @@ def _up_to(rows: bytes, number: int) -> bytes:
 
 @dataclass
 class _Parsed:
-    """A session file's kept parse: which file it read, and how much of it the
-    `.txt` and the index show."""
-
     file: tuple[int, int] | None = None     # device, inode
     size: int = 0       # with a last line that is not whole yet
     mtime_ns: int = 0
@@ -1034,8 +1003,7 @@ def last_prose(session_file: Path, exchanges: int) -> list[tuple[str, str]]:
 
 
 def title_shown(session_file: Path) -> str | None:
-    """The chat's title for a screen that is drawn now: while a thread takes
-    in what the chat gained, which in a long one lasts, the title before that."""
+    """Title for a drawn screen; while a thread holds the chat, its last-read title."""
     parsed = _entry(session_file)
     if parsed.lock.acquire(blocking=False):
         try:
@@ -1048,7 +1016,6 @@ def title_shown(session_file: Path) -> str | None:
 
 
 def _index(session_file: Path, parsed: _Parsed) -> None:
-    """Store the kept parse of ``session_file`` in the session index."""
     before = session_index.stored(session_file) if parsed.transcript.base else None
     with parsed.lock:
         found = session_index.entry(parsed.transcript, before)
@@ -1061,8 +1028,6 @@ def _index(session_file: Path, parsed: _Parsed) -> None:
 
 
 def index_kept(session_file: Path) -> bool:
-    """Bring the session index in step with a session file whose parse this
-    process keeps; False when it keeps none."""
     with _lock:
         parsed = _parsed.get(session_store.file_key(str(session_file)))
     if parsed is None:
@@ -1123,8 +1088,7 @@ def refresh(session_file: Path, *, index: float | None = 0) -> None:
         parsed.indexed = indexed
 
 
-# SQLite takes a chat's text in whole each time: at every save, a long chat
-# would cost its length a turn.
+# SQLite takes the whole chat text each time, so index writes wait for growth.
 _GROWN = 1 / 8
 
 

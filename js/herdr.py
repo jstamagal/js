@@ -1,26 +1,5 @@
-"""Herdr support: js reports its own agent state to the Herdr pane it runs in.
-
-Herdr (https://herdr.dev) is a terminal workspace manager for coding agents.
-Every process in a Herdr pane inherits ``HERDR_ENV=1``, ``HERDR_PANE_ID`` and
-``HERDR_SOCKET_PATH``; an agent that reports to that socket gets its name and
-``idle``/``working`` state in Herdr's sidebar and ``herdr agent list``,
-Herdr's done notifications, ``herdr agent wait``/``prompt --wait``, and its
-chat reopened in the same pane after a Herdr restart. The protocol is
-Herdr's "Add Herdr support to your agent" page: ``pane.report_agent`` (state,
-plus the resume command as ``resume_argv``), ``pane.release_agent`` on exit,
-``pane.report_metadata`` for display-only tokens. One JSON request per line on
-the Unix socket; each carries a ``seq`` that must rise across restarts, so it
-is a nanosecond clock.
-
-`attach` watches a run's event table: ``session_start`` reports idle, each
-main-agent ``turn_start`` working, each ``turn_end`` idle with the resume
-command, ``session_end`` releases the pane. Subagent turns reach the table
-only through `events.RefusableOnly`, so they never report. Reports go out on
-one daemon thread, newest state only, with a short timeout, so a slow or dead
-Herdr never holds a turn up. A js started by a command inside a reporting js
-(the shell tool, a test) inherits the pane's variables; the
-``JS_HERDR_REPORTER`` mark keeps it from taking the pane over.
-"""
+"""seq is wall-clock nanoseconds, so it normally rises across restarts, as in Herdr's own
+integrations."""
 
 from __future__ import annotations
 
@@ -40,7 +19,6 @@ AGENT = "js"
 # a js started below it in the same pane stays silent.
 REPORTER_MARK = "JS_HERDR_REPORTER"
 SOCKET_TIMEOUT = 0.5
-# How long session_end waits for the release to reach Herdr.
 RELEASE_WAIT = 1.0
 # Herdr's limits on resume_argv: past them, or with an apostrophe or a
 # control character in an argument, it refuses the whole report.
@@ -63,8 +41,7 @@ def pane_env(environ: MutableMapping[str, str] | None = None) -> tuple[str, str]
 
 
 def resume_argv(command: str | None) -> list[str] | None:
-    """``command`` as the argv Herdr takes for a resume; None when Herdr
-    would refuse it, and with it the report it rides on."""
+    """None when Herdr would refuse it; the state report is then sent without a resume."""
     if not command:
         return None
     try:
@@ -81,11 +58,7 @@ def resume_argv(command: str | None) -> list[str] | None:
 
 
 class Reporter:
-    """One pane's reports, sent in order on a daemon thread.
-
-    A queued state report is replaced by a newer one, so Herdr hears only the
-    latest; metadata and the release are never dropped. Nothing is sent after
-    the release."""
+    """Only the latest state report is kept queued; a send that fails is not retried."""
 
     def __init__(self, pane_id: str, socket_path: str,
                  send: Callable[[str, dict], None] | None = None) -> None:
@@ -144,7 +117,6 @@ class Reporter:
                 pass
 
     def flush(self, timeout: float) -> None:
-        """Wait up to ``timeout`` seconds for what is queued to be sent."""
         deadline = time.monotonic() + timeout
         with self._lock:
             while (self._queue or self._busy) and (left := deadline - time.monotonic()) > 0:
@@ -152,8 +124,6 @@ class Reporter:
 
     def state(self, state: str, *, resume: list[str] | None = None,
               chat: tuple[str, str] | None = None) -> None:
-        """Report ``state``, with the command that reopens the chat and the
-        chat's (name, session file) when there is one."""
         params: dict[str, Any] = {"agent": AGENT, "state": state}
         if chat:
             params["agent_session_id"], params["agent_session_path"] = chat
@@ -179,14 +149,7 @@ def attach(hooks: Any, *, resume: Callable[[], str | None] | None = None,
            chat: Callable[[], tuple[str, str] | None] | None = None,
            environ: MutableMapping[str, str] | None = None,
            send: Callable[[str, dict], None] | None = None) -> Reporter | None:
-    """Report the run whose events ``hooks`` (an `events.EventHooks`) carries
-    to the Herdr pane this process runs in. None outside Herdr, when another
-    js in this pane already reports, or with the `HERDR_REPORT` setting off.
-
-    ``resume`` gives the command that reopens the chat (`repl.resume_command`)
-    and ``chat`` the chat's (name, session file), both read with each state
-    report; ``tokens`` the display
-    tokens, read at the session's start and each turn's start."""
+    """Read resume and chat with each state report, and tokens at session and turn start."""
     from . import settings
 
     found = pane_env(environ)

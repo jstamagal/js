@@ -1,54 +1,5 @@
-"""/fset: how everything js prints looks.
-
-`/set` is behavior; `/fset` is everything that looks like something. Its
-entries are:
-
-  formats    one per `js.messages` entry, named like it (`MODEL_SET`). The
-             text the screen shows for that message.
-  palette    `PALETTE_00` .. `PALETTE_98`: the mIRC 99-colour palette, each
-             slot a `#rrggbb` js sends as 24-bit colour.
-  colours    `COLOR_<ROLE>`: what each part of the screen is drawn in, a
-             palette slot in `defaults/etc/fset`.
-  THEME      a palette under the entries the operator set: the file
-             `~/.js/etc/themes/<THEME>`, else the built-in `defaults/etc/themes/<THEME>`.
-             None by default.
-  HOST_COLOR this box's colour; `defaults/etc/fset` points the prompt, the speaker
-             marks and the status bar's accent at it.
-  CODE_STYLE the Pygments style code is highlighted in.
-  TURN_RULE  the line the REPL draws after each turn, one of `TURN_RULES`.
-  STATUS_FORMAT the status bar, in its own %-codes (`js.status_bar.CODES`).
-  TOPBAR_FORMAT the top bar, in the same %-codes; `none` hides it.
-
-An entry is named in any case and spelling (`js.spelling`: COLOUR is COLOR),
-typed or in a file; `name_for` gives the name it is held, printed and saved
-under.
-
-An entry's value is the operator's (an `fset` line in a jsrc, or typed), else
-the theme's, else the default (`defaults/etc/fset`). A theme sets palette slots only.
-
-A format is literal text, colour codes, the banner glyph and holes. An event
-hands its format one line of text, split on single spaces into words
-numbered from 0; every field but the last is one word, and only the last
-may contain spaces.
-
-  $0 .. $9  that word.
-  $N-       word N through the end of the line.
-  $*        the whole line.
-  %Cnn      what follows is drawn in palette slot nn, 00 to 98.
-  %{NAME}   what follows is drawn in colour entry NAME, a role such as
-            COLOR_DIM, HOST_COLOR or a PALETTE_nn, read when it is drawn.
-  %{*NAME}  the same in bold.
-  %C        what follows is drawn in the terminal's own colour.
-  %G        the banner glyph, the BANNER setting.
-  %%  $$    a literal % and $.
-
-A format may use any word, in any order, or leave any out. Trailing spaces
-are trimmed. Setting a format checks it (`format_error`); rendering never
-raises.
-
-A colour value is `#rrggbb`, a two-digit palette slot, or `$NAME` of another
-colour entry; `a|b` takes the first that resolves to a colour.
-"""
+"""The operator's value, else the theme's, else defaults/etc/fset; defaults/etc/help/fset.txt
+describes entries and format codes."""
 
 from __future__ import annotations
 
@@ -76,7 +27,6 @@ PACKAGE_FSET = paths.stock_etc_dir() / "fset"
 
 RESET = "\x1b[0m"
 BOLD = "\x1b[1m"
-# How a run's colour says bold (`%{*NAME}`): "bold #rrggbb".
 BOLD_STYLE = "bold"
 
 # Every colour role; `defaults/etc/help/fset.txt` says what each paints.
@@ -98,12 +48,9 @@ TURN_RULE = "TURN_RULE"
 STATUS_FORMAT = "STATUS_FORMAT"
 # The top bar above the scrollback, in the same %-codes; `none` hides it.
 TOPBAR_FORMAT = "TOPBAR_FORMAT"
-# The entries that are neither a colour, a palette slot nor a format.
 FIXED: tuple[str, ...] = (THEME, HOST_COLOR, CODE_STYLE, "MARK_USER", "MARK_AGENT", "MARK_GAP", TURN_RULE,
                           STATUS_FORMAT, TOPBAR_FORMAT)
 
-# Each TURN_RULE value: the character the line is drawn with and the blank
-# rows above it, or None for no line.
 TURN_RULES: dict[str, tuple[str, int] | None] = {
     "tight": ("─", 0),
     "dotted": ("┄", 0),
@@ -124,16 +71,8 @@ def palette_name(slot: int) -> str:
     return f"PALETTE_{slot:02d}"
 
 
-# ---------------------------------------------------------------------------
-# The three layers
-# ---------------------------------------------------------------------------
-
-# The entries of each fset file read, by its path.
 _files: dict[Path, dict[str, str]] = {}
-# The last `_layers`: the home, directory and THEME they were found for, when,
-# and the two layers.
 _looked: tuple[tuple[Path, str, str | None], float, tuple[dict[str, str], dict[str, str]]] | None = None
-# How long a lookup of the files stands, in seconds.
 LOOKUP_S = 1.0
 _overrides: dict[str, str] = {}
 _settings: dict | None = None
@@ -154,13 +93,10 @@ def parse_line(line: str) -> tuple[str, str] | None:
 
 
 def read_file(path: Path) -> dict[str, str]:
-    """The entries an fset file sets: `fset NAME value` lines; `#` comments and
-    blank lines are skipped."""
     return dict(filter(None, map(parse_line, path.read_text(encoding="utf-8").splitlines())))
 
 
 def _entries(path: Path) -> dict[str, str]:
-    """`read_file` of ``path``, read once."""
     if path not in _files:
         _files[path] = read_file(path)
     return _files[path]
@@ -173,15 +109,11 @@ def defaults() -> dict[str, str]:
 
 
 def themes() -> list[str]:
-    """Every theme THEME can name: the operator's in `~/.js/etc/themes`, then
-    the built-ins, by name."""
     return [name for name in paths.names("themes")
             if not name.startswith(".") and paths.find(Path("themes") / name) is not None]
 
 
 def theme_path(name: str) -> Path | None:
-    """The file theme ``name`` is read from: `~/.js/etc/themes/<name>`, else the
-    built-in; None when neither exists."""
     if not name or "/" in name or name in {".", ".."}:
         return None
     return paths.find(Path("themes") / name)
@@ -195,10 +127,7 @@ def theme_entries(name: str) -> dict[str, str]:
 
 
 def theme_error(name: str) -> str | None:
-    """Why ``name`` cannot be THEME, or None: no such theme, or a theme
-    file with an entry that is neither a palette slot's colour nor its
-    CODE_STYLE (the Pygments style that reads on the theme's background).
-    The file is read again."""
+    """Why name cannot be THEME, or None. The file is read again, past the caches."""
     global _looked
     if not name:
         return None
@@ -219,15 +148,11 @@ def theme_error(name: str) -> str | None:
 
 
 def theme_name() -> str:
-    """The theme THEME names; "" for none."""
     return _overrides.get(THEME) or defaults().get(THEME, "")
 
 
 def _layers() -> tuple[dict[str, str], dict[str, str]]:
-    """The theme's entries and the defaults. Every string drawn asks for
-    several entries, and finding the two files asks the disk about each
-    directory above this one: what was found stands for `LOOKUP_S`, and for
-    as long as this directory is gone."""
+    """Cached for LOOKUP_S, since finding them stats each directory above the cwd."""
     global _looked
     chosen, last = _overrides.get(THEME), _looked
     try:
@@ -260,8 +185,6 @@ def kept(draw: Callable[..., Any]) -> Callable[..., Any]:
 
 
 def lookup(name: str, *, layers: tuple[dict[str, str], dict[str, str]] | None = None) -> str | None:
-    """Entry ``name``'s value: the operator's, the theme's, else the default;
-    None when none of them sets it. ``layers`` is a `_layers()` already read."""
     if name in _overrides:
         return _overrides[name]
     if name == THEME:
@@ -273,8 +196,6 @@ def lookup(name: str, *, layers: tuple[dict[str, str], dict[str, str]] | None = 
 
 
 def entry_value(name: str) -> str | None:
-    """What `$NAME` of an /fset entry stands for: its value (`lookup`), or for
-    a format nobody set, the format its message has by default."""
     name = name_for(name) or name
     found = lookup(name)
     if found is None:
@@ -284,12 +205,10 @@ def entry_value(name: str) -> str | None:
 
 
 def overrides() -> dict[str, str]:
-    """The entries the operator set, as `/save` writes them."""
     return dict(_overrides)
 
 
 def reset() -> None:
-    """Forget every entry the operator set."""
     _overrides.clear()
 
 
@@ -307,13 +226,10 @@ def held() -> Iterator[None]:
 
 
 def setting_value(name: str):
-    """A registered setting from the bound live store, or its shipped default."""
-
     return _s.knob(_settings, name)
 
 
 def bind_settings(settings: dict | None) -> None:
-    """The live settings `$NAME` reads."""
     global _settings
     _settings = settings
 
@@ -321,23 +237,15 @@ def bind_settings(settings: dict | None) -> None:
 
 
 def read_when_drawn(name: str) -> bool:
-    """Whether entry ``name`` keeps its `$NAME`s until it is drawn: a format
-    or a colour. Any other entry's line expands when it loads, as `set` does."""
+    """Format and colour entries keep their $NAME until drawn; others expand at load."""
 
     name = name_for(name) or name
     return name in _msgs.ENTRIES or is_colour_name(name) or name in (STATUS_FORMAT, TOPBAR_FORMAT)
 
 
 def banner_text() -> str:
-    """The banner slot, the BANNER setting: what starts every line where js
-    reports its state."""
-
     return _msgs.BANNER
 
-
-# ---------------------------------------------------------------------------
-# Names and values
-# ---------------------------------------------------------------------------
 
 def _is_colour(name: str) -> bool:
     return name in ROLES or name == HOST_COLOR or _PALETTE_NAME.fullmatch(name) is not None and \
@@ -345,11 +253,9 @@ def _is_colour(name: str) -> bool:
 
 
 def is_held(name: str) -> bool:
-    """``name`` is an entry, spelled as js holds it."""
     return name in FIXED or _is_colour(name) or name in _msgs.ENTRIES
 
 
-# `spelling.fold` of each named entry -> the entry, for the `ENTRIES` dict it was read from.
 _folded: tuple[int, int, dict[str, str]] | None = None
 
 
@@ -369,15 +275,11 @@ def name_for(name: str) -> str | None:
 
 
 def is_colour_name(name: str) -> bool:
-    """``name``, in any spelling, is a colour entry: a role, HOST_COLOR or a
-    palette slot."""
     found = name_for(name)
     return found is not None and _is_colour(found)
 
 
 def held_value(name: str, value: str) -> str:
-    """``value`` as entry ``name`` holds it: for a colour, each `$NAME` it
-    names in the entry's own spelling (`name_for`), any other value as it is."""
     if not _is_colour(name) or "$" not in value:
         return value
     return "|".join("$" + (name_for(part[1:]) or part[1:]) if part.startswith("$") else part
@@ -385,13 +287,11 @@ def held_value(name: str, value: str) -> str:
 
 
 def names() -> list[str]:
-    """Every entry this module holds, in the order `/fset` lists them."""
     return [*FIXED, *ROLES, *(palette_name(n) for n in range(PALETTE_SIZE)),
             *sorted(_msgs.ENTRIES)]
 
 
 def check(name: str, value: str) -> str | None:
-    """Why ``value`` cannot be entry ``name``'s, or None."""
     named = name_for(name)
     if named is None:
         return _msgs.FSET_UNKNOWN.said(name=name)
@@ -422,9 +322,6 @@ def check(name: str, value: str) -> str | None:
 
 
 def set_entry(name: str, value: str) -> str | None:
-    """Set entry ``name`` (any spelling) to ``value``; why not, or None. The
-    entry is held under its own name, a colour's `$NAME`s in theirs
-    (`held_value`)."""
     error = check(name, value)
     if error is None:
         name = name_for(name) or name
@@ -433,16 +330,10 @@ def set_entry(name: str, value: str) -> str | None:
 
 
 def unset_entry(name: str) -> bool:
-    """Drop the operator's value of ``name`` (any spelling); whether there was one."""
     return _overrides.pop(name_for(name) or name, None) is not None
 
 
-# ---------------------------------------------------------------------------
-# Colours
-# ---------------------------------------------------------------------------
-
 def hex_for(name: str, _depth: int = 0, _read: tuple[dict[str, str], dict[str, str]] | None = None) -> str | None:
-    """Colour entry ``name`` as `#rrggbb`, or None when it resolves to none."""
     if _depth > 8:
         return None
     layers = _read or _layers()
@@ -463,7 +354,6 @@ def hex_for(name: str, _depth: int = 0, _read: tuple[dict[str, str], dict[str, s
 
 
 def hexes(names: Iterable[str]) -> list[str | None]:
-    """`hex_for` of each of ``names``, from one read of the theme and the defaults."""
     layers = _layers()
     return [hex_for(name, 0, layers) for name in names]
 
@@ -473,14 +363,10 @@ def _rgb(colour: str) -> str:
 
 
 def codes(colour: str | None, ground: int = 38) -> str:
-    """The codes of an escape that paints text in ``colour`` (`#rrggbb`; the
-    terminal's own for None), or what is behind it with ``ground`` 48."""
     return f"{ground};2;{_rgb(colour)}" if colour else str(ground + 1)
 
 
 def fg(name: str) -> str:
-    """The escape that paints text in colour entry ``name``; "" for none, or
-    under NO_COLOR."""
     if not colour_on():
         return ""
     colour = hex_for(name)
@@ -497,19 +383,15 @@ def tint(name: str, text: str) -> str:
 
 
 def strong(name: str, text: str) -> str:
-    """``text`` in bold and colour entry ``name``, closed by a reset; no
-    colour under NO_COLOR or when ``name`` resolves to none."""
     return f"{BOLD}{fg(name)}{text}{RESET}" if text else text
 
 
 def paint(name: str, text: str) -> str:
-    """``text`` in colour entry ``name``."""
     code = fg(name)
     return f"{code}{text}{RESET}" if code and text else text
 
 
 def code_style() -> str:
-    """The Pygments style code is highlighted in."""
     from pygments.styles import STYLE_MAP, get_all_styles
 
     style = lookup(CODE_STYLE) or ""
@@ -518,22 +400,14 @@ def code_style() -> str:
 
 
 def plain(text: str) -> str:
-    """``text`` without colour escapes."""
     return SGR.sub("", text)
 
 
-# ---------------------------------------------------------------------------
-# Formats
-# ---------------------------------------------------------------------------
-
 def escape(text: str) -> str:
-    """``text`` as a format that renders it as written."""
     return text.replace("%", "%%").replace("$", "$$")
 
 
-# A run of text and the colour it is drawn in: "#rrggbb", or "" for the
-# terminal's own; "bold #rrggbb" (or "bold" alone) draws it in bold too, a
-# style rich reads as it is. What a format renders to, before any output target sees it.
+# "#rrggbb", "" for the terminal's own, "bold #rrggbb" or "bold"; rich parses it as a style.
 Run = tuple[str, str]
 # A word an event passes: text, or runs (a message inside another, which
 # keeps its own colours).
@@ -541,23 +415,16 @@ Word = str | list[Run]
 
 
 def _split_word(value: Word) -> list[Word]:
-    """``value`` cut at each single space into words."""
     return value.split(" ") if isinstance(value, str) else split_lines(value, " ")
 
 
 def words(fields: list[Word]) -> list[Word]:
-    """The words of the line an event hands its format: every field but the
-    last is one word, and the last is cut at each single space."""
     if not fields:
         return []
     return [*fields[:-1], *_split_word(fields[-1])]
 
 
 def format_error(fmt: str, fields: int) -> str | None:
-    """Why ``fmt`` is not a format for an event that passes ``fields``
-    fields, or None. Each `%` and `$` starts a code or a hole; a hole names
-    a field the event passes."""
-
     pos = 0
     for match in _TOKEN.finditer(fmt):
         stray = re.search(r"[%$]", fmt[pos:match.start()])
@@ -594,14 +461,7 @@ def _joined(found: list[Word]) -> list[Run] | str:
 
 
 def runs(fmt: str, line: list[Word]) -> list[Run]:
-    """Format ``fmt`` drawn with ``line``, the words its event passes
-    (`words`), as runs. `$N` is word N, `$N-` word N through the end of the
-    line, `$*` the whole line; a hole past the line is empty. `%Cnn` turns
-    what follows to palette slot nn, `%{NAME}` to colour entry NAME (a
-    role), `%{*NAME}` to it in bold, `%C` back to the terminal's own colour,
-    `%G` is the banner glyph. A hole given runs keeps each run's own colour
-    and takes the one in force where a run has none. Trailing spaces are
-    trimmed. Never raises: a code it cannot read is drawn as written."""
+    """An unknown %{NAME} is dropped; %Cnn past the palette is drawn as written."""
     current = ""
     out: list[Run] = []
 
@@ -652,21 +512,12 @@ def runs(fmt: str, line: list[Word]) -> list[Run]:
     return out
 
 
-# ---------------------------------------------------------------------------
-# Output targets. Each turns runs into what one target draws; NO_COLOR is
-# applied here and in `fg`, through `colour_on`, and nowhere else.
-# ---------------------------------------------------------------------------
-
 def mark_gap() -> int:
-    """The spaces between a speaker's mark and its text: MARK_GAP, or 1 when
-    it is not a number."""
     gap = lookup("MARK_GAP") or ""
     return int(gap) if _DIGITS.fullmatch(gap) else 1
 
 
 def turn_rule() -> tuple[str, int] | None:
-    """What TURN_RULE draws (`TURN_RULES`): its character and the blank rows
-    above it, or None for no line, as when it is unset or not a value."""
     return TURN_RULES.get(lookup(TURN_RULE) or "")
 
 
@@ -676,7 +527,6 @@ def colour_on() -> bool:
 
 
 def split_lines(parts: list[Run], at: str = "\n") -> list[list[Run]]:
-    """Runs cut at each newline, or each ``at``, into the runs of each line."""
     lines: list[list[Run]] = [[]]
     for colour, text in parts:
         first, *rest = text.split(at)
@@ -688,13 +538,10 @@ def split_lines(parts: list[Run], at: str = "\n") -> list[list[Run]]:
 
 
 def to_plain(parts: list[Run]) -> str:
-    """Runs as plain text: a log, a pipe, a channel that adds its own colour."""
     return "".join(text for _colour, text in parts)
 
 
 def to_ansi(parts: list[Run]) -> str:
-    """Runs as text with 24-bit colour escapes (`38;2;r;g;b`, never a palette
-    index), for stdout, stderr and the scrollback."""
     if not any(colour for colour, _text in parts) or not colour_on():
         return to_plain(parts)
     return "".join(_ansi_run(colour, text) for colour, text in parts)

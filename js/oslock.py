@@ -27,7 +27,7 @@ EXCLUSIVE = fcntl.LOCK_EX
 
 
 class Busy(OSError):
-    """Another process holds the lock."""
+    """Held by another open of the file: another process, or another open in this one."""
 
 
 def take(path: str | Path, mode: int, *, wait: bool = True) -> int:
@@ -81,7 +81,6 @@ _chats_guard = threading.Lock()
 
 
 def holds_chat(chat: Path) -> bool:
-    """Whether this process holds a lock on the chat directory ``chat``."""
     with _chats_guard:
         return _chats[os.path.realpath(chat)] > 0
 
@@ -125,9 +124,6 @@ class ChatHold:
 
     def __exit__(self, *_exc: object) -> None:
         self.release()
-
-
-# --- who has a path open ---------------------------------------------------------
 
 
 def _proc_lines(name: str) -> list[str]:

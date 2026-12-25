@@ -1,37 +1,4 @@
-"""The agent board: every agent js runs has a seat on one bus, and each
-worker's board is what it and js post there while it works.
-
-The bus is the swarm's (`js.swarm`): a `Room` per tree of agents, a seat
-(`swarm.Agent`) per agent in it, one inbox per seat, every message a line of
-the room's log. Who sits where:
-
-- the main agent of a REPL or `-p` run has the seat `main` of a room of its
-  own under ``var/boards/`` (`open_main`); `js say` reaches it there;
-- each subagent, at any depth, has its task handle (``t1.2``) as its seat in
-  the room of the agent that started it, and reports to that agent's seat
-  (``Agent.up``);
-- a swarm agent has its name as its seat on the swarm's bus, and the subagents
-  it starts sit there as ``<name>.t1.2``.
-
-A worker's board opens with the exact brief it was given (`BRIEF`), then the
-model and effort it runs on (`START`). js posts for it the commits, branch
-moves and pushes it makes (`git_env`, `js.board_hook`), the files it changes
-(`js.board_watch`), both through what every program its tools start carries
-(`tool_env`), and each tool it loads that it did not start with (`Pickups`).
-
-What is delivered goes to its parent's inbox: the parent reads it at its next
-tool call, or wakes to it when it is idle (`notes`, `wake_due`). That is the
-worker's own posts (`post`) and questions (`ask`); for a board-style worker
-(SUBAGENT_BOARD_LIVE on) a push and a change to a file outside its own places
-too. The rest is telemetry, posted undelivered: on the
-board log, in `js board` and the agents pane, never in the parent's context.
-Its result carries a digest of it (`digest`). Once it has ended, what the
-observer found reading its chat (`js.observer`) is posted for it too: a
-flag delivered, `flag: none` as telemetry.
-
-Every room echoes its messages to one text log (`log_file`), which `js board`
-follows and the owner can `tail -f`.
-"""
+"""Seats on the room bus; a post reaches the parent's inbox or is only logged."""
 
 from __future__ import annotations
 
@@ -57,7 +24,6 @@ MAIN = "main"
 OWNER = "owner"
 SEAT_FILE = "seat.json"
 
-# What js posts for a worker, and what a worker posts itself.
 BRIEF = "brief"
 START = "start"
 POST = "post"
@@ -69,18 +35,15 @@ TOOL = "tool"
 # delivered, `flag: none` is telemetry.
 OBSERVER = "observer"
 OBSERVER_CLEAN = "observer-clean"
-# How a worker's run ended, with the first line of its result: for the board
-# alone, as the result itself reaches its parent with the task's (`ended`).
+# How a worker's run ended, for its board only; its parent gets the result itself.
 RESULT = "result"
 
 
 def boards_dir() -> Path:
-    """Where the rooms of the main agents of live runs are."""
     return paths.var_dir() / "boards"
 
 
 def log_file() -> Path:
-    """The one text log every room echoes its messages to: what `js board` follows."""
     return paths.var_dir() / "log" / "board.log"
 
 
@@ -95,8 +58,6 @@ def _room_id(cfg: Any) -> str:
 
 
 def open_main(context: Any, cfg: Any = None) -> swarm.Agent:
-    """Give ``context`` (a main agent's) the seat `MAIN` in a room of its own,
-    echoed to the board log. The room goes when the process ends."""
     first = root = boards_dir() / _room_id(cfg if cfg is not None else getattr(context, "config", None))
     n = 1
     while root.exists():
@@ -114,14 +75,13 @@ def open_main(context: Any, cfg: Any = None) -> swarm.Agent:
 
 
 def write_seat(seat: swarm.Agent, context: Any, agent: str) -> None:
-    """Say in the seat file who sits there: this process, as ``agent``."""
     atomic.write(seat.room.root / MAIN / SEAT_FILE, json.dumps({
         "pid": os.getpid(), "cwd": str(getattr(context, "cwd", "") or Path.cwd()), "started": time.time(),
         "agent": agent}).encode())
 
 
 def close(seat: swarm.Agent | None) -> None:
-    """End a main agent's seat and take its room away: the board log keeps what was said."""
+    """Removes the room; messages stay in the board log."""
     if seat is None or seat.retired:
         return
     seat.leave()
@@ -129,17 +89,14 @@ def close(seat: swarm.Agent | None) -> None:
 
 
 def seat_of(context: Any) -> swarm.Agent:
-    """``context``'s seat; a context that has none (a run with no REPL or
-    `-p` around it) gets the seat `MAIN` of a room of its own."""
+    """A context with no seat gets one in a room of its own."""
     seat = getattr(context, "seat", None)
     return seat if seat is not None else open_main(context)
 
 
 @dataclasses.dataclass
 class OwnerSeat:
-    """Where the operator's own launches (a window's agent) report: to the
-    owner, in the main agent's room, not to the main agent's model. Their
-    posts are on the board; nobody's inbox gets them."""
+    """Seat for agents launched in a window; their posts skip the main agent's inbox."""
 
     room: swarm.Room
     name: str = OWNER
@@ -149,8 +106,6 @@ class OwnerSeat:
 
 
 def join(parent: swarm.Agent | OwnerSeat, handle: str, *, live: bool = False) -> swarm.Agent:
-    """A seat for the worker ``handle`` in its parent's room, reporting to the
-    parent; ``live`` makes it board-style (SUBAGENT_BOARD_LIVE)."""
     seat = swarm.Agent(parent.room.root / f"{parent.prefix}{handle}")
     seat.prefix, seat.up, seat.live = parent.prefix, parent.name, live
     return seat
@@ -169,13 +124,11 @@ def first_worker(seat: swarm.Agent) -> None:
 
 
 def leave(seat: swarm.Agent | None) -> None:
-    """A worker's seat is given up when its run ends."""
     if seat is not None and not seat.retired:
         seat.leave()
 
 
 def post(seat: swarm.Agent, body: str, kind: str = POST, *, deliver: bool = True) -> swarm.Msg | None:
-    """``body`` on ``seat``'s board, handed to the seat it reports to."""
     if seat.up is None:
         return None
     # A parent that has ended has no inbox to drop it in: the board keeps it.
@@ -188,22 +141,15 @@ def post(seat: swarm.Agent, body: str, kind: str = POST, *, deliver: bool = True
 
 
 def opening(seat: swarm.Agent, brief: str, model: str, effort: str) -> None:
-    """A worker's board opens with its brief, then the model and effort it
-    runs on: both for the board alone."""
     post(seat, brief, BRIEF, deliver=False)
     post(seat, f"runs on {model}" + (f", effort {effort}" if effort else ""), START, deliver=False)
 
 
-# How `ended` names each way a worker's run can end (`Worker.state`).
 ENDINGS = {"done": "finished", "error": "failed", "stopped": "stopped"}
-# Characters of a result's first line its `RESULT` line keeps.
 RESULT_CHARACTERS_MAX = 300
 
 
 def ended(seat: swarm.Agent | None, state: str, seconds: float, result: str) -> None:
-    """How a worker's run ended, after how long, and the first line of its
-    result, on its board: telemetry, as its parent gets the result itself
-    with its task's."""
     if seat is None:
         return
     first = next((line.strip() for line in result.splitlines() if line.strip()), "")
@@ -213,20 +159,16 @@ def ended(seat: swarm.Agent | None, state: str, seconds: float, result: str) -> 
 
 
 def wake_due(seat: swarm.Agent | None, after: float = 0.0) -> bool:
-    """Something sent later than ``after`` waits in ``seat``'s inbox that wakes it."""
     if seat is None or seat.retired:
         return False
     return any(msg.ts > after for msg in seat.inbox.peek(skip=swarm.RUNNER_KINDS))
 
 
-# The key a steer message carries when js hands the model what came for it
-# (task results, the board) and nobody typed it: the runtime takes it without
-# announcing it (`runtime._take_steer`), and drops the key.
+# Marks a js-written steer message; the runtime takes it silently and drops the key.
 HANDOVER = "handover"
 
 
 def handover(notes: list[str]) -> dict | None:
-    """``notes`` as the steer message a tool boundary takes; None for none."""
     if not notes:
         return None
     from . import history_record  # it needs `js.toolkit.core`, whose loading starts here
@@ -247,13 +189,11 @@ def asks(msgs: list[swarm.Msg], seat: swarm.Agent) -> str:
 
 
 def render(msgs: list[swarm.Msg], seat: swarm.Agent) -> str:
-    """Board messages as a <js-reminder>, with how to answer a question among them."""
     lines = swarm.render(msgs, seat.name).replace("--- messages ---", "").strip()
     return f"<js-reminder>On the board for you:\n{lines}{asks(msgs, seat)}</js-reminder>"
 
 
 def notes(seat: swarm.Agent | None) -> list[str]:
-    """What waits in ``seat``'s inbox, taken, as one reminder; [] when nothing does."""
     if seat is None or seat.retired:
         return []
     msgs = seat.inbox.drain(skip=swarm.RUNNER_KINDS)
@@ -276,18 +216,11 @@ async def ask(seat: swarm.Agent, question: str, told: Callable[[], bool] = lambd
 
 
 def urgent(seat: swarm.Agent) -> bool:
-    """Something waits in ``seat``'s inbox that should cut a wait of its short:
-    a question from below, or anything from above or from the owner."""
     return any(m.kind == ASK or m.sender in (seat.up, OWNER) for m in seat.inbox.peek(skip=swarm.RUNNER_KINDS))
 
 
-# -- what js posts for a worker --------------------------------------------------
-
 def tool_env(seat: swarm.Agent | None) -> dict[str, str]:
-    """What the environment of every program a worker's tools start carries,
-    so that js posts for it: its commits and pushes (`git_env`), and the files
-    it changes (the board shim, `js.board_watch`). {} for an agent that
-    reports to no one."""
+    """Git hooks and file shim for a worker's shell, terminal and kernel; {} without parent."""
     if seat is None or seat.up is None:
         return {}
     env = git_env(seat)
@@ -305,10 +238,8 @@ def tool_env(seat: swarm.Agent | None) -> dict[str, str]:
 
 
 def git_env(seat: swarm.Agent) -> dict[str, str]:
-    """The environment that has git post a worker's commits, branch moves and
-    pushes to its board, and name the worktrees it adds (`js.board_hook`):
-    three hooks from config, added to the repository's own, which run
-    whatever git is called from."""
+    """Config hooks that post a worker's commits, branch moves, pushes; a cleared environment loses
+    them."""
     python = shlex.quote(sys.executable)
     ref = (f'case "$1" in committed) l=$(cat); case "$l" in *refs/heads/*|*refs/remotes/*) '
            f"printf '%s\\n' \"$l\" | {python} -P -m js.board_hook ref >/dev/null 2>&1;; esac;; esac; :")
@@ -330,14 +261,10 @@ def git_env(seat: swarm.Agent) -> dict[str, str]:
     return env
 
 
-# How many lines of one kind a digest names.
 DIGESTED = 6
 
 
 def digest(seat: swarm.Agent | None) -> str:
-    """What js posted for ``seat`` while it ran, for its result: the model
-    and effort it ran on, its git lines, the files it changed outside its own
-    places, and the tools it picked up. "" for a seat with no board."""
     if seat is None or seat.up is None:
         return ""
     from .board_watch import OUTSIDE
@@ -382,9 +309,6 @@ def digest(seat: swarm.Agent | None) -> str:
 
 
 class Pickups:
-    """Posts each tool a worker loads through tool discovery, once: a tool it
-    did not start with."""
-
     def __init__(self, seat: swarm.Agent, chat: Any, discovery: str) -> None:
         self.seat, self.chat, self.discovery = seat, chat, discovery
         self.seen = 0
@@ -410,8 +334,6 @@ class Pickups:
             post(self.seat, f"picked up {load}, which it did not start with", TOOL, deliver=False)
 
 
-# -- the board log ---------------------------------------------------------------
-
 def grown(log: str | Path, at: int) -> tuple[bytes, int]:
     """The whole lines ``log`` holds from byte ``at`` on, and where the next
     read starts: a line still being written is left for it, and a log that was
@@ -432,9 +354,8 @@ def grown(log: str | Path, at: int) -> tuple[bytes, int]:
 
 
 def _logged(log: Path, at: int = 0, sender: str = "") -> tuple[list[swarm.Msg], int]:
-    """The messages of a room's log from byte ``at`` on, and where the next
-    read starts (`grown`). ``sender`` leaves the lines of others unparsed: a
-    room's log is all its workers'."""
+    """Messages from byte `at` on, and the next offset; `sender` skips other seats' lines
+    unparsed."""
     lines, at = grown(log, at)
     found = []
     theirs = f'"from": "{sender}"'.encode() if sender else b""
@@ -447,9 +368,6 @@ def _logged(log: Path, at: int = 0, sender: str = "") -> tuple[list[swarm.Msg], 
 
 
 class Recent:
-    """The latest messages of one room's log by seat, read as the log grows:
-    what the agents pane shows under a worker."""
-
     KEEP = 12
 
     def __init__(self) -> None:
@@ -457,7 +375,6 @@ class Recent:
         self.by_seat: dict[tuple[Path, str], list[swarm.Msg]] = {}
 
     def of(self, seat: swarm.Agent | None) -> list[swarm.Msg]:
-        """``seat``'s board: what it posted and what was said to it, oldest first."""
         if seat is None:
             return []
         root = seat.room.root
@@ -492,8 +409,6 @@ class Received:
         return msg.delivered or msg.kind == RESULT
 
     def read(self) -> bool:
-        """Take in what the log gained since the last read; whether the seat
-        received anything in it."""
         messages, self.at = _logged(self.seat.room.log, self.at)
         came = {msg.sender: msg for msg in messages if self.counts(msg)}
         self.newest |= came
@@ -501,7 +416,6 @@ class Received:
 
 
 def live_rooms() -> list[tuple[Path, dict]]:
-    """The rooms whose main agent's process is alive, newest first, with what its seat file says."""
     found = []
     with contextlib.suppress(OSError):
         for root in boards_dir().iterdir():

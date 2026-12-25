@@ -1,5 +1,3 @@
-"""What an ACP client is told of a turn: the worker's events as session updates."""
-
 from __future__ import annotations
 
 import asyncio
@@ -55,9 +53,7 @@ def _text(text: str) -> dict:
 
 
 def update(kind: str, /, **fields: Any) -> dict:
-    """The session update ``kind`` as it goes over the wire: a dict, since one
-    is sent for every token and the library's types cost four times as much.
-    A field that is None is left out."""
+    """Plain dicts: building and dumping the library's types costs far more."""
     return {**{name: value for name, value in fields.items() if value is not None}, "sessionUpdate": kind}
 
 
@@ -70,7 +66,6 @@ def _progress(**fields: Any) -> dict:
 
 
 def _finite(value: Any) -> Any:
-    """``value`` without the numbers JSON has no word for."""
     if isinstance(value, dict):
         return {key: _finite(each) for key, each in value.items()}
     if isinstance(value, list):
@@ -80,14 +75,10 @@ def _finite(value: Any) -> Any:
 
 @dataclass
 class Call:
-    """A tool call as the client knows it."""
-
     row: str
     session_id: str
     fields: dict
     running: bool = False
-    # The subagents a `task` call started: how many it starts, and what each
-    # is doing, by its handle.
     workers_due: int = 0
     workers: dict[str, dict] = field(default_factory=dict)
     # It returned, while subagents it started still run.
@@ -124,7 +115,6 @@ class TurnUpdates:
         self.stop_reason = "end_turn"
         self.streamed_text = False
         self._next_message()
-        # What the chat had used before the turn, and what the turn has.
         self.used_before: dict = {}
         # Whether the turn's worker has the chat and the prompt.
         self.began = False
@@ -138,7 +128,6 @@ class TurnUpdates:
         self.context: dict = {}
 
     def _next_message(self) -> None:
-        """What the model says from here on is a message of its own."""
         self.message_id, self.thought_id = str(uuid4()), str(uuid4())
 
     # -- sending -----------------------------------------------------------
@@ -162,9 +151,7 @@ class TurnUpdates:
         return shown(text, whole="js" in self.shows)
 
     async def resume(self) -> None:
-        """Send what was kept back, in order, and send from here on. The calls
-        still running are named again: a client files them under the prompt
-        that is open, and it knows them from the last one."""
+        """Running calls are sent again: a client files them under the open prompt."""
         self.quiet.clear()
         self._next_message()
         for call in self.calls.values():
@@ -180,7 +167,6 @@ class TurnUpdates:
 
     @property
     def running(self) -> int:
-        """How many of the main agent's tool calls are running."""
         return sum(call.running and not call.returned for (worker, _), call in self.calls.items() if worker is None)
 
     # -- tool calls ----------------------------------------------------------
@@ -232,7 +218,6 @@ class TurnUpdates:
                     locations=locations)
 
     def _proposed(self, call: dict) -> list | None:
-        """The change an edit asks to make, for the client to show before it is made."""
         name = call.get("name")
         args = headless._arguments(call.get("arguments"))
         if TOOL_KINDS.get(str(name)) != "edit" or not isinstance(args, dict):
@@ -302,7 +287,6 @@ class TurnUpdates:
         ), call.session_id)
 
     async def finish_pending(self, message: str) -> None:
-        """End what is still open: the turn is over."""
         for compaction in list(self.compacting):
             with suppress(ConnectionError, OSError):
                 await self._compaction({"id": compaction, "stage": "cancelled"})
@@ -311,7 +295,6 @@ class TurnUpdates:
                 await self._finish(key, False, self._workers_said(call) or message)
 
     async def approve(self, call: dict) -> str | None:
-        """Ask the client whether ``call`` may run: None, or why not."""
         key = call.get("worker"), call.get("id")
         made = self.calls.get(key) or await self.start_tool(call)
         # An `on tool_call` handler may have rewritten the arguments since.
@@ -367,7 +350,6 @@ class TurnUpdates:
         return None
 
     async def _output(self, event: dict) -> None:
-        """What a running command has printed so far."""
         call = self.calls.get((event.get("worker"), event.get("id")))
         if call is None or not call.running:
             return
@@ -379,7 +361,6 @@ class TurnUpdates:
                         call.session_id)
 
     async def _done(self, event: dict) -> None:
-        """A call returned."""
         key = event.get("worker"), event.get("id")
         call = self.calls.get(key)
         if call is None or call.returned:
@@ -406,12 +387,11 @@ class TurnUpdates:
                             call.session_id)
 
     def _sessions(self, call: Call) -> list:
-        """The sessions of the subagents ``call`` started, for a client that shows them."""
         return [{"sessionId": self.children[handle], "type": "session"}
                 for handle in call.workers if handle in self.children]
 
     async def _subagent(self, event: dict) -> None:
-        """A subagent began or ended: its `task` call is open until all of it are done."""
+        """A subagent's end keeps its task call open until the last one ends."""
         handle, state = event["handle"], event["state"]
         key = event.get("parent"), event.get("call")
         call = self.calls.get(key)
@@ -447,7 +427,6 @@ class TurnUpdates:
     # -- the worker's events ---------------------------------------------------
 
     async def _says(self, event: dict) -> None:
-        """Text or reasoning of the main agent, or of a subagent the client shows."""
         worker, delta, said = event.get("worker"), event.get("delta"), event["type"] == "text"
         if not delta or (worker is not None and worker not in self.children):
             return
@@ -459,7 +438,6 @@ class TurnUpdates:
         await self.send(chunk, self.children.get(worker))
 
     async def _context(self, event: dict, session_id: str | None = None) -> None:
-        """How full the chat's context is, and what the chat has cost."""
         used, size, cost = event.get("used"), event.get("size"), event.get("cost")
         if used and size:
             await self.send(update(
@@ -527,8 +505,7 @@ class TurnUpdates:
             await self._end(event)
 
     async def _compaction(self, event: dict) -> None:
-        """A compaction began or ended. One the user asked for and js skipped
-        ends with the reason: silence would read as done."""
+        """A compaction the user asked for and js skipped ends with the reason, not silence."""
         done, stage = event["id"], event["stage"]
         if stage == "start":
             self.compacting.add(done)

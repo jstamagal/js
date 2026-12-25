@@ -1,6 +1,4 @@
-"""What a setting's value can be: text read into a value for a setting
-(`coerce_value`), shared by `set`, the env layer and `--extra`, and a value
-spelled as a jsrc line holds it (`config_value_text`)."""
+"""coerce_value checks values from set, jsrc, settings.json, env and --extra alike."""
 
 from __future__ import annotations
 
@@ -23,18 +21,13 @@ from . import (
 )
 from .settings import SettingSpec, default_value, parent_spec, set_dotted, spec_for
 
-# ---------------------------------------------------------------------------
-# Value coercion (shared by the env layer and the `set` command)
-# ---------------------------------------------------------------------------
-
 _BOOL_TOKENS = {**dict.fromkeys(("1", "true", "yes", "on"), True), **dict.fromkeys(("0", "false", "no", "off"), False)}
 _TOOL_ALIAS_NAME_RE = re.compile(r"[A-Za-z0-9_-]+")
 
 
 def is_key_name(value: object) -> bool:
-    """True for a key prompt_toolkit can bind: key names separated by spaces,
-    e.g. `c-v` or `escape v`. The form `PASTE_IMAGE_KEY` takes. The plain names
-    are known here: asking prompt_toolkit loads all of it, at every start."""
+    """Plain names skip prompt_toolkit: PASTE_IMAGE_KEY is checked at start and the import takes 50
+    ms."""
     keys = value.split() if isinstance(value, str) else []
     if not keys:
         return False
@@ -50,7 +43,6 @@ def is_key_name(value: object) -> bool:
 
 
 def steer_mode(value: Any) -> str:
-    """The STEER_MODE mode ``value`` names, or its stock value for anything else."""
     text = str(value or "").strip().lower()
     return text if text in setting_choices.STEER_MODES else default_value("STEER_MODE")
 
@@ -60,8 +52,6 @@ def parse_bool(raw: str) -> bool | None:
 
 
 def coerce_extra_value(raw: str) -> Any:
-    """Coerce a CLI ``--extra KEY=VALUE`` right-hand side: int, then float, then
-    bool/null tokens, else string."""
     for number in (int, float):
         with contextlib.suppress(ValueError):
             return number(raw)
@@ -72,20 +62,12 @@ def coerce_extra_value(raw: str) -> Any:
 
 
 def _unquoted(spec: SettingSpec, text: str) -> str:
-    """A value that is not JSON as a jsrc line gives it: a JSON string
-    literal, the form `/save` writes one a line cannot hold as it is, is the
-    string it spells (`jsrc_line.from_line_literal`); any other text as it is."""
+    """Non-JSON settings read a quoted line as the string it spells (from_line_literal)."""
     return text if spec.type in ("json", "map") else jsrc_line.from_line_literal(text)
 
 
 def coerce_value(spec: SettingSpec, raw: str) -> tuple[Any, str | None]:
-    """Coerce ``raw`` for ``spec``. Returns (value, error). Values store
-    VERBATIM — there is no magic clear-token (no "default"/"auto"/"none"/"unset"
-    special-casing); the only way to clear a setting back to its default/unset
-    state is `set -key` (see `apply_unset` in `js.setcmd`). A value that is
-    not JSON is read as a jsrc line gives it first (`_unquoted`), so a quoted
-    line means what its string would typed. The error for a secret setting
-    never repeats any part of the value."""
+    """'none' and 'default' are ordinary text here; set -KEY or null in settings.json clears."""
     try:
         return _coerce_value(spec, raw), None
     except ValueError as exc:
@@ -97,10 +79,6 @@ def coerce_value(spec: SettingSpec, raw: str) -> tuple[Any, str | None]:
 
 
 def setting_at(key: str) -> tuple[SettingSpec | None, tuple[str, ...]]:
-    """The setting ``key`` names, in any case and spelling, and the path its
-    value is at: its own name, or that and the name of an entry of a map
-    setting (`EXTRA_PARAMS.organization`), as typed. No spec for a name that is
-    neither."""
     spec = spec_for(key)
     if spec is not None:
         return spec, (spec.key,)
@@ -111,10 +89,7 @@ def setting_at(key: str) -> tuple[SettingSpec | None, tuple[str, ...]]:
 
 
 def coerce_at(spec: SettingSpec, settings: dict, path: tuple[str, ...], raw: str) -> tuple[Any, str | None]:
-    """Coerce ``raw`` for what `setting_at` found. Returns (value, error). For
-    an entry of a map, a JSON string literal is the string it spells;
-    anything else is read loosely (`coerce_extra_value`). ``settings``' map
-    with the entry set is checked as a whole value of it would be."""
+    """A map entry is checked as the whole map with it set."""
     if len(path) == 1:
         return coerce_value(spec, raw)
     decoded = jsrc_line.from_line_literal(raw.strip())
@@ -127,7 +102,7 @@ def coerce_at(spec: SettingSpec, settings: dict, path: tuple[str, ...], raw: str
 
 
 def _without_value(error: str, raw: str) -> str:
-    """``error`` with every piece of ``raw`` in it shown as <set>."""
+    """error with each piece of raw of 3 or more characters shown as <set>."""
     pieces = sorted({raw.strip(), *re.split(r"[\s;:=,\"'{}\[\]]+", raw)}, key=len, reverse=True)
     for piece in pieces:
         if len(piece) >= 3:
@@ -183,7 +158,6 @@ def _url(text: str) -> str:
     return text
 
 
-# How a text setting that takes only some text reads it.
 _TEXT: dict[str, Callable[[str], str]] = {
     "EFFORT": _effort, "TEMPLATE_KWARGS": _template_kwargs, "PROVIDER": _provider, "PASTE_IMAGE_KEY": _key,
     "PASTE_IMAGE_COMMAND": _command, "COPY_COMMAND": _command, "EDITOR_PROGRAM": _command,
@@ -192,7 +166,6 @@ _TEXT: dict[str, Callable[[str], str]] = {
 
 
 def _strings(refusal: msgs.Message, usable: Callable[[str], Any] = str.strip) -> Callable[[Any], None]:
-    """A check that a value is a list of strings, each of them ``usable``."""
     def check(value: Any) -> None:
         if not isinstance(value, list) or not all(isinstance(item, str) and usable(item) for item in value):
             raise ValueError(refusal.said())
@@ -243,7 +216,7 @@ def _alias_profiles(value: Any) -> None:
 
 _ENV_NAMES = _strings(msgs.EXPECTED_ENV_NAMES)
 
-# What a JSON setting's value must be beside JSON.
+# Extra checks for JSON settings, by key; MCP_SERVERS is checked in _json_value.
 _JSON: dict[str, Callable[[Any], Any]] = {
     "TOOL_ALIASES": _alias_profiles, "MODEL_POLICY": _model_policy, "MODEL_ROLES": _model_roles,
     "TOOL_PROFILES": _tool_profiles,
@@ -276,7 +249,7 @@ def _number(spec: SettingSpec, text: str) -> int | float:
         value = int(text) if integer else float(text)
     except ValueError:
         raise ValueError((msgs.EXPECTED_INTEGER if integer else msgs.EXPECTED_NUMBER).said()) from None
-    if not math.isfinite(value):  # nan or inf is no setting's value
+    if not math.isfinite(value):
         raise ValueError(msgs.EXPECTED_FINITE_NUMBER.said())
     choices = setting_choices.for_setting(spec.key)
     if integer and choices is not None and choices.match(str(value)) is None:
@@ -288,7 +261,6 @@ def _number(spec: SettingSpec, text: str) -> int | float:
 
 
 def _coerce_value(spec: SettingSpec, raw: str) -> Any:
-    """``raw`` as ``spec``'s value. Raises ValueError with why it is not one."""
     if spec.type in ("json", "map"):
         return _json_value(spec, raw)
     text = _unquoted(spec, raw.strip())
@@ -312,9 +284,7 @@ _HEADER_VALUE = re.compile(r"[\t\x20-\x7e]*")
 
 
 def parse_header_lines(text: str | None) -> dict[str, str]:
-    """``Name: value`` entries, curl -H style, separated by ';' or newlines,
-    as a dict. Blank entries are skipped. Raises ValueError naming the first
-    entry that has no ':', or a name or value a request cannot carry."""
+    """Name: value entries in curl -H style, split on ';' or newlines."""
     headers: dict[str, str] = {}
     for entry in (text or "").replace("\n", ";").split(";"):
         entry = entry.strip()
@@ -329,10 +299,8 @@ def parse_header_lines(text: str | None) -> dict[str, str]:
 
 
 def parse_answer_exits(value: Any) -> dict[str, dict[int, str]]:
-    """SHELL_ANSWER_EXITS: a JSON object of commands (a program, or a
-    program and its subcommand) to objects of exit statuses to what the exit
-    means, as a dict with the statuses as ints. Raises ValueError for any
-    other shape."""
+    """Turns SHELL_ANSWER_EXITS JSON into {command: {status: meaning}}; ValueError on any other
+    shape."""
     if not isinstance(value, dict):
         raise ValueError(msgs.EXPECTED_ANSWER_EXITS.words())
     table: dict[str, dict[int, str]] = {}
@@ -350,13 +318,8 @@ def parse_answer_exits(value: Any) -> dict[str, dict[int, str]]:
     return table
 
 
-# ---------------------------------------------------------------------------
-# A value as a jsrc line spells it
-# ---------------------------------------------------------------------------
-
 def config_value_text(value: Any) -> str:
-    """``value`` as `set` takes it: on/off, JSON for a list or a map, else
-    the text — the inverse of `coerce_value`."""
+    """The text set takes; a string a jsrc line cannot hold needs jsrc_line.line_literal first."""
     if isinstance(value, bool):
         return "on" if value else "off"
     if isinstance(value, (dict, list)):

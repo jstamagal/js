@@ -35,9 +35,7 @@ CANONICAL_EVENT_NAMES: tuple[str, ...] = (
     "post_compact",
 )
 
-# The one event whose handlers can refuse what it announces: a refused tool
-# call never runs, and the model reads the refusal as its result. Its handlers
-# can also rewrite the call's arguments before it runs.
+# tool_call handlers can refuse the call, the refusal becoming its result, or rewrite its arguments.
 REFUSABLE_EVENTS = frozenset({"tool_call"})
 
 # What js prints of its own for each event, which a `^` handler of the event
@@ -60,8 +58,7 @@ DEFAULT_OUTPUT: dict[str, frozenset[str]] = {
     "post_compact": frozenset({"summary success", "COMPACTION_DONE"}),
 }
 
-# The output js prints before the event it is printed for: held until the
-# event's handlers have run, as one that fails gives it back (`EventHooks.hold`).
+# Output held until its event's handlers have run; a failing handler releases it (EventHooks.hold).
 PRINTED_FIRST: dict[str, str] = {
     "run_line": "prompt",
     "answer": "response",
@@ -143,9 +140,6 @@ EventHandlerDispatcher = Callable[[EventHook, EventEmission], EventHandlerResult
 
 @dataclass
 class HandlerCall:
-    """The handler running now: its hook, the emission it answers, and the
-    refusal or argument rewrite it records, if any."""
-
     hook: EventHook
     emission: EventEmission
     refusal: str | None = None
@@ -162,12 +156,10 @@ _CURRENT_CALL: ContextVar[HandlerCall | None] = ContextVar("js_event_handler_cal
 
 
 def current_call() -> HandlerCall | None:
-    """The handler call in progress on this thread of control; None outside one."""
     return _CURRENT_CALL.get()
 
 
 def refusal_of(emission: object) -> str | None:
-    """The first refusal a handler of ``emission`` recorded; None when none did."""
     for result in getattr(emission, "results", ()) or ():
         if result.refusal:
             return result.refusal
@@ -175,9 +167,7 @@ def refusal_of(emission: object) -> str | None:
 
 
 def arguments_of(emission: object) -> str | None:
-    """The arguments a handler of ``emission`` rewrote the call to, as JSON
-    text; None when no handler rewrote them. Handlers run in order and each
-    reads the arguments the one before it left, so the last rewrite wins."""
+    """Each handler reads the arguments the one before it left, so the last rewrite wins."""
     for result in reversed(getattr(emission, "results", ()) or ()):
         if result.arguments is not None:
             return result.arguments
@@ -329,7 +319,7 @@ class EventHooks:
 
     def hold(self, event: str, name: str, show: Callable[[], None], *, key: str = "",
              drop: Callable[[], None] | None = None) -> None:
-        """Keep output ``name`` until the handlers of ``event`` have run."""
+        """Without a ^ handler on ``event`` nothing is held and ``drop`` runs at once."""
         if any(hook.suppress for hook in self._hooks[event]):
             self._held.append(_Held(event, name, key, show, drop))
         elif drop is not None:
@@ -378,7 +368,6 @@ class EventHooks:
         raise RuntimeError(f"the handlers of {event} did not end")
 
     async def emit_waiting(self, event: str, **payload) -> EventEmission:
-        """`emit`, the event loop free while a handler's command runs."""
         return await self._emit(event, payload, awaited=True)
 
     async def _emit(self, event: str, payload: dict, *, awaited: bool) -> EventEmission:
@@ -456,7 +445,6 @@ def was_raised(error: BaseException) -> bool:
 
 
 def recorded(emission: EventEmission, telemetry: Any) -> EventEmission:
-    """``emission``, each handler of it that failed noted in ``telemetry``."""
     for result in emission.results:
         if result.error:
             telemetry.event("event_handler_error", event=emission.event, handler=result.hook.handler,
@@ -498,12 +486,7 @@ class RefusableOnly:
         """Nothing js prints before a refusable event waits for it."""
 
 
-# A program that assembles js from its parts can hold each tool call until a
-# decision arrives (from its screen, say). The callable gets the call as the
-# tool_call event carries it ({"id", "name", "arguments"}, the arguments as
-# JSON text). It returns None to let the call run, or the line the model reads
-# as the refused call's result, directly or as an awaitable. js's own command
-# line supplies none.
+# Returns None to let a tool call run, or the refusal line; may be awaitable.
 Approve = Callable[[dict], "str | None | Awaitable[str | None]"]
 
 

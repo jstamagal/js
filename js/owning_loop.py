@@ -9,12 +9,7 @@ import weakref
 from collections.abc import Callable, Coroutine, Iterator
 from typing import Any
 
-# The loop's own teardown protocol, not anybody's failure. `shutdown_asyncgens`
-# throws GeneratorExit into every async generator still suspended at a yield; a
-# generator whose teardown awaits (or whose teardown is itself another generator
-# being closed in the same pass) cannot stop on that throw, and the close fails
-# with one of these. Every one of them is raised BY the close protocol, after the
-# work already succeeded.
+# asyncio's asyncgen shutdown raises these; a teardown that awaits cannot stop on GeneratorExit.
 _ASYNCGEN_SHUTDOWN_MESSAGE = "an error occurred during closing of asynchronous generator"
 
 
@@ -27,12 +22,7 @@ _ASYNCGEN_PROTOCOL_ERRORS = (
 
 
 def install_asyncgen_shutdown_filter(loop: asyncio.AbstractEventLoop) -> None:
-    """Arm the filter below on a loop js owns, immediately before shutting it down.
-
-    Every sync entry point that runs a turn ends by closing its own loop, and
-    every one of them hits the same upstream teardown, so each of them installs
-    this. Arming it late keeps a running loop's own error reporting untouched.
-    """
+    """Arm it just before closing a js-owned loop, leaving a running loop's reporting untouched."""
     loop.set_exception_handler(_asyncgen_shutdown_filter(loop.get_exception_handler()))
 
 
@@ -83,7 +73,6 @@ def at_once(coro: Coroutine) -> asyncio.Task | None:
 
 
 async def _cancel_the_rest() -> None:
-    """Cancel the loop's other tasks and wait until they have ended."""
     rest = asyncio.all_tasks() - {asyncio.current_task()}
     for task in rest:
         task.cancel()
@@ -93,20 +82,8 @@ async def _cancel_the_rest() -> None:
 
 @contextlib.contextmanager
 def owned_loop() -> Iterator[asyncio.Runner]:
-    """An event loop of the caller's own, for all the coroutines it runs on
-    it; what still runs when the block ends is cancelled. `asyncio.Runner`,
-    minus one upstream traceback on the way out.
-
-    A completed turn used to print a `RuntimeError` traceback after its own
-    telemetry line, because `asyncio.run`'s last act is `shutdown_asyncgens()`
-    and the transport leaves a response-body iterator suspended at a yield whose
-    teardown awaits. We cannot close that iterator ourselves: it is not the
-    object the SDK closes (`PoolByteStream.aclose()` closes `self._stream`, a
-    different object), and it belongs to the transport, not to js. The defect is
-    upstream, so this narrows what the loop reports rather than pretending to
-    fix it — only during OUR shutdown of OUR loop, and only for errors the close
-    protocol itself raised.
-    """
+    """Upstream's transport leaves an iterator suspended, so asyncio's shutdown raises; this filters
+    that."""
     runner = asyncio.Runner()
     try:
         yield runner
@@ -125,6 +102,5 @@ def owned_loop() -> Iterator[asyncio.Runner]:
 
 
 def run_owning_loop(coro: Any) -> Any:
-    """``asyncio.run(coro)`` on an `owned_loop`."""
     with owned_loop() as runner:
         return runner.run(coro)

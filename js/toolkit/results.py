@@ -1,6 +1,3 @@
-"""Tool results: the adapters output sinks share, and the spill and cut
-that bound the text a model gets."""
-
 from __future__ import annotations
 
 import hashlib
@@ -17,21 +14,8 @@ from .outcome import shell_exit
 
 
 def result_text(result: Any, *, screen: bool = False, command: bool = False) -> tuple[str, bool]:
-    """A tool result's text and whether it reports an error.
-
-    A `ToolResult` is its dehydrated text, an error when it says so. Any
-    other result is an error when its text starts with ERROR, unless it is
-    an `Output`. ``screen`` reads a result as the screen does; without it, as
-    the JSON summary does. The two differ three ways: without ``screen`` a
-    `ToolResult` whose text starts with ERROR is an error too; with it ERROR
-    may follow leading whitespace; and a result that is not a string is its
-    `str()` with it, its JSON without.
-
-    ``command`` reads the result of a tool whose result is a command's (the
-    shell tool's): its text is what the command printed, so ERROR at its
-    start says nothing. Such a result is an error when a `ToolResult` says
-    so, or when its text starts with ERROR and does not end in the
-    ``[exit N, X.Xs]`` line of a command that ran (the tool's own refusal)."""
+    """``screen`` reads a result as the screen does, else as the JSON summary does. For command
+    output, the exit line decides whether an ERROR start counts."""
     if isinstance(result, ToolResult):
         text = result.dehydrated()
         return text, result.is_error or (not screen and not command and text.startswith("ERROR"))
@@ -46,9 +30,7 @@ def result_text(result: Any, *, screen: bool = False, command: bool = False) -> 
 
 
 def truncate(text: str, context: Any, *, cut: bool = False) -> str:
-    """``text`` within the TOOL_RESULT_MAX bytes of ``context``. Text cut
-    here, or that ``cut`` says was cut before it got here, ends in the line
-    that says so. A cap of 0 or less is no cap."""
+    """Text cut here, or cut before (cut=True), ends in a truncation line."""
     budget = int(_settings.knob_attr(context, "max_tool_result_bytes", "TOOL_RESULT_MAX") or 0)
     if budget <= 0:
         return text
@@ -81,7 +63,6 @@ class _SpilledOutput(_SpilledResult, Output):
 
 
 def is_spilled(result: Any) -> bool:
-    """Whether ``result`` is the preview of a text spilled to a file."""
     return isinstance(result, _SpilledResult)
 
 
@@ -97,13 +78,10 @@ def spilled_to(result: Any, text: str) -> Path | None:
 
 
 def cap_result_text(result: str, budget: int, marker: str) -> str:
-    """``result`` cut to ``budget`` bytes, ending in ``marker`` when cut. A
-    spilled preview keeps its recovery notice in place of the marker."""
     if not isinstance(result, _SpilledResult) or fits(result, budget):
         return cap_text(result, budget, marker)
     # A shortened preview restarts at byte zero so no unseen bytes are skipped.
     notice = result.restart_notice
-    # Recovery pointers take precedence over a text allowance too small to name them.
     if byte_size(notice) > budget:
         return type(result)(notice, notice, result.path)
     head = byte_prefix(result, max(0, budget - byte_size(notice) - 2))

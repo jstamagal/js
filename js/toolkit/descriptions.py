@@ -49,13 +49,7 @@ from .. import messages as msgs, output, paths, snippets
 
 _IF_BLOCK = re.compile(r"[ \t]*<!--if:([A-Za-z0-9_]+)-->\n?(.*?)\n?[ \t]*<!--endif-->\n?", re.DOTALL)
 
-# {{#if a b}}...{{/if}} / {{#unless a b}}...{{/unless}}, resolved against the
-# co-present tool-name set. A leading ``\`` escapes the whole block (emit verbatim
-# minus the backslash); wrapping it in a backtick span keeps it literal too — the
-# same escape grammar promptexpand uses. The close tag's kind is backreferenced so
-# an `#if` never closes on `{{/unless}}`. Body is captured non-greedily; a nested
-# opener inside it is rejected (block content is plain text, never re-scanned —
-# the single-pass injection guard).
+# A backslash or backtick span keeps a block literal; nested openers are rejected.
 _NAME_BLOCK = re.compile(
     r"(?P<bs>\\)?(?P<tick>`)?"
     r"\{\{#(?P<kind>if|unless)[ \t]+(?P<names>[^}]*?)\}\}\n?"
@@ -64,8 +58,7 @@ _NAME_BLOCK = re.compile(
     re.DOTALL,
 )
 
-# Leftover markers after a clean pass mean an unbalanced/mismatched block that the
-# block regex could not pair — surfaced once, left literal, never a crash.
+# An unpaired marker stays literal, warned about once when the text has an opener.
 _STRAY_MARKER = re.compile(r"\{\{#(?:if|unless)\b|\{\{/(?:if|unless)\}\}")
 
 _PARAMETERS = "<!--parameters-->"
@@ -73,11 +66,6 @@ _PARAMETER_HEADING = re.compile(r"^### ([A-Za-z0-9_.-]+)\n", re.MULTILINE)
 
 _WARNED: set[str] = set()
 
-# Where each description was found, for the rest of the process: a lookup
-# stats every layer and asks whether the run is isolated, and every model
-# call wants the descriptions again. Keyed by the stock and home roots and
-# the working directory, the inputs that choose the layers; `reset_cache`
-# forgets it.
 _PATHS: dict[tuple[str, str, str, str], Path] = {}
 
 # How many times `reset_cache` ran: a holder of descriptions it read keeps
@@ -86,7 +74,6 @@ _GENERATION = 0
 
 
 def reset_warnings() -> None:
-    """Forget which warnings were shown; each shows again once."""
     _WARNED.clear()
 
 
@@ -98,7 +85,6 @@ def _warn_once(message: str) -> None:
 
 
 def reset_cache() -> None:
-    """Drop the descriptions read; the next load finds and reads its file again."""
     global _GENERATION
     _PATHS.clear()
     _load_description.cache_clear()
@@ -107,23 +93,18 @@ def reset_cache() -> None:
 
 
 def stamps() -> dict[Path, tuple[int, int] | None]:
-    """Each description file found from here, as it is on the disk now
-    (`paths.file_stamp`)."""
     here = (str(paths.defaults_dir()), str(paths.home()), os.getcwd())
     return {path: paths.file_stamp(path) for (_name, *found_from), path in list(_PATHS.items())
             if tuple(found_from) == here}
 
 
 def generation() -> int:
-    """Changes each time the descriptions read are dropped (`reset_cache`)."""
     return _GENERATION
 
 
 def load_description(name: str, flags: tuple[str, ...] = ("model_override",)) -> str:
-    """Load a non-empty markdown description, keeping only the build-time flag
-    blocks whose flag is in ``flags``. Co-present-tool-name blocks
-    ({{#if}}/{{#unless}}) are left intact here and resolved later at the
-    registry boundary."""
+    """Resolves the build-time flag blocks only; {{#if}} and {{#unless}} are left for the
+    registry."""
     return _load_description(_description_path(name), tuple(flags))
 
 
@@ -167,8 +148,6 @@ def _load_description(path: Path, flags: tuple[str, ...]) -> str:
 
 @cache
 def _parameter_sections(path: Path, stamp: tuple[int, int] | None) -> dict[str, str] | None:
-    """The prose under each parameter heading of one description file as it
-    stands at ``stamp``; None for a blank file."""
     text = _read_description(path)
     if not text.strip():
         return None
@@ -180,7 +159,6 @@ def _parameter_sections(path: Path, stamp: tuple[int, int] | None) -> dict[str, 
 
 
 def load_parameter_description(name: str, parameter: str, **values: object) -> str:
-    """Read parameter prose from the same markdown file as its tool contract."""
     path = _description_path(name)
     sections = _parameter_sections(path, paths.file_stamp(path))
     if sections is None:

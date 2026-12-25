@@ -62,7 +62,6 @@ from . import tool_suites
 from .core import Tool
 
 MODIFIERS = ("eager", "lazy", "ban")
-# What an entry without a modifier means, a tag's included.
 DEFAULT_MODIFIER = "eager"
 _GLOB_CHARS = "*?["
 
@@ -72,13 +71,11 @@ INTRINSIC_TAGS: dict[str, Callable[[Tool], bool]] = {
 
 
 class ToolPolicyError(ValueError):
-    """A chain entry, tag or tools.yaml that cannot be resolved."""
+    pass
 
 
 def load_yaml(text: str, *others: str) -> Any:
-    """The YAML in ``text``, or in the first of ``others`` that is any. What
-    the C parser refuses goes to the slow Python one, whose errors quote the
-    line; the error is that of ``text``."""
+    """Tries the C parser, then Python, whose errors quote the line; raises text's error."""
     for one in (text, *others):
         with suppress(yaml.YAMLError):
             return yaml.load(one, Loader=yaml.CSafeLoader)
@@ -108,7 +105,6 @@ class ToolsConfig:
 
 
 def load_tools_config(path: Path | None = None) -> ToolsConfig:
-    """Read tools.yaml; a missing file is an empty config."""
     path = path or tools_config_path()
     if not path.is_file():
         return ToolsConfig(path=path)
@@ -150,8 +146,6 @@ def load_tools_config(path: Path | None = None) -> ToolsConfig:
 
 @dataclass(frozen=True)
 class Entry:
-    """One parsed `noun[:modifier]` or `tag:NAME[:modifier]` entry."""
-
     text: str
     noun: str
     modifier: str
@@ -186,7 +180,6 @@ def parse_entry(raw: Any, where: str) -> Entry:
 
 
 def parse_entries(raw: Any, where: str) -> tuple[str, ...]:
-    """Validate an entry list's grammar; return the entries as written."""
     if raw is None:
         return ()
     if not isinstance(raw, list):
@@ -195,15 +188,11 @@ def parse_entries(raw: Any, where: str) -> tuple[str, ...]:
 
 
 def parse_text(text: str, where: str) -> tuple[str, ...]:
-    """An entry list written as one line (`*:ban, shell fetch:lazy`): the
-    entries are separated by commas, spaces or both. Returns them as written."""
     return parse_entries([item for item in re.split(r"[,\s]+", text) if item], where)
 
 
 @dataclass(frozen=True)
 class Rule:
-    """A leaf entry of the expanded chain and the tag entries that led to it."""
-
     entry: Entry
     via: tuple[str, ...] = ()
     where: str = ""
@@ -213,16 +202,12 @@ class Rule:
         return " > ".join((*self.via, self.entry.text))
 
     def matches(self, tool: Tool, also: Iterable[str] = ()) -> bool:
-        """Whether this entry names ``tool``: by its tag, or by its name or
-        one of its aliases, or one of the names in ``also`` (the name the
-        model sees it by, for `/tools session`)."""
+        """Names in also are what the model sees the tool by, from /tools session."""
         if self.entry.noun == "tag":
             return INTRINSIC_TAGS[self.entry.tag](tool)
         return self.matches_name(tool.name, *tool.aliases, *also)
 
     def matches_name(self, *names: str) -> bool:
-        """Whether this entry's NAME or glob names any of ``names``, ignoring
-        case; a tag names none. The one name matcher of the tool grammar."""
         if self.entry.noun == "tag":
             return False
         lowered = [name.lower() for name in names]
@@ -232,7 +217,7 @@ class Rule:
 
 
 def expand(entries: Iterable[Any], config: ToolsConfig, where: str) -> tuple[Rule, ...]:
-    """Expand tags in place, keeping each leaf's position in the chain."""
+    """Each tag's entries replace it where it stands, so chain order decides."""
     rules: list[Rule] = []
 
     def walk(items: Iterable[Any], where: str, via: tuple[str, ...], stack: tuple[str, ...]) -> None:
@@ -263,7 +248,6 @@ class Decision:
 
 
 def resolve(tools: Sequence[Tool], rules: Sequence[Rule]) -> tuple[Decision, ...]:
-    """Names and tags first, then globs, first match within each pass."""
     named = [rule for rule in rules if not rule.entry.is_glob]
     globs = [rule for rule in rules if rule.entry.is_glob]
     decisions = []
@@ -274,26 +258,19 @@ def resolve(tools: Sequence[Tool], rules: Sequence[Rule]) -> tuple[Decision, ...
 
 
 def unmatched(tools: Sequence[Tool], rules: Sequence[Rule]) -> tuple[Rule, ...]:
-    """The rules whose exact noun names no tool at all, native or MCP (`names_mcp`)."""
     servers = mcp_server_names()
     return tuple(rule for rule in rules if rule.entry.noun != "tag" and not rule.entry.is_glob
                  and not names_mcp(rule.entry.noun, servers)
                  and not any(rule.matches(tool) for tool in tools))
 
 
-# The noun for every MCP server's tools and the MCP controls.
 MCP = "mcp"
-# What sets a server's name off from its tool's in an MCP tool's name.
 MCP_SEP = "__"
-# The longest head of a server's name an MCP tool's name keeps (`js.mcp.host`
-# cuts a long one to fit the providers' 64 characters).
+# 64 // 3, as js.mcp.host cuts a server's name when server__tool passes 64 characters.
 _MCP_SERVER_HEAD = 21
 
 
 def mcp_server_names(settings: Mapping[str, Any] | None = None) -> frozenset[str]:
-    """Each MCP_SERVERS server's name as a tool entry writes it and as its
-    tools' names start: lowercase, normalized. Read from ``settings``, else
-    from the settings in force."""
     try:
         servers = _settings.live_value("MCP_SERVERS", dict(settings) if settings is not None else None)
     except ValueError:
@@ -305,21 +282,16 @@ def mcp_server_names(settings: Mapping[str, Any] | None = None) -> frozenset[str
 
 
 def server_heads(server: str) -> tuple[str, ...]:
-    """How the names of ``server``'s tools start."""
     return tuple(dict.fromkeys((server + MCP_SEP, server[:_MCP_SERVER_HEAD] + MCP_SEP)))
 
 
 def names_mcp(noun: str, servers: Iterable[str]) -> bool:
-    """Whether an exact ``noun`` names something of MCP: `mcp`, one of
-    ``servers``, a tool of one of them, or an MCP control."""
     servers = tuple(servers)
     return (noun == MCP or noun in servers or noun in mcp_config.CONTROL_TOOLS
             or any(noun.startswith(server_heads(server)) for server in servers))
 
 
 def names_nothing(rule: Rule, tools: Sequence[Tool], servers: Iterable[str]) -> bool:
-    """Whether ``rule``, a name or a glob, names no tool at all: none of
-    ``tools``, and nothing of MCP servers ``servers`` or the MCP controls."""
     if any(rule.matches(tool) for tool in tools):
         return False
     if not rule.entry.is_glob:
@@ -329,26 +301,18 @@ def names_nothing(rule: Rule, tools: Sequence[Tool], servers: Iterable[str]) -> 
 
 
 def _literal_head(pattern: str) -> str:
-    """What glob ``pattern`` says before its first wildcard."""
     return re.split(r"[*?\[]", pattern, maxsplit=1)[0]
 
 
 def _may_match(pattern: str, heads: Sequence[str]) -> bool:
-    """Whether glob ``pattern`` can match a tool name starting with one of
-    ``heads``: the pattern up to its first wildcard and the head have to
-    agree as far as both go."""
     return _confined(pattern, heads) or any(start.startswith(_literal_head(pattern)) for start in heads)
 
 
 def _confined(pattern: str, heads: Sequence[str]) -> bool:
-    """Whether glob ``pattern`` can match only tool names starting with one
-    of ``heads``: what comes before its first wildcard starts with one."""
     return _literal_head(pattern).startswith(tuple(heads))
 
 
 def _covers(pattern: str, heads: Sequence[str]) -> bool:
-    """Whether glob ``pattern`` matches every tool name starting with one of
-    ``heads``: it ends in `*` and what comes before matches a start of one."""
     if not pattern.endswith("*"):
         return False
     stem = pattern[:-1]
@@ -357,11 +321,7 @@ def _covers(pattern: str, heads: Sequence[str]) -> bool:
 
 @dataclass(frozen=True)
 class McpReach:
-    """What a chain says of the MCP tools: each is loadable unless an entry
-    bans it, and none is for an empty chain. A tool is asked about by its
-    name and its server's normalized name, an MCP control by its name alone.
-    ``taken`` holds the native tools' names: an entry that names one of them
-    does not name a server called the same."""
+    """An entry naming a native tool does not also name a same-named MCP server."""
 
     rules: tuple[Rule, ...] = ()
     taken: frozenset[str] = frozenset()
@@ -370,8 +330,6 @@ class McpReach:
         return [rule for rule in self.rules if rule.entry.noun != "tag"]
 
     def rule_for(self, name: str, server: str = "") -> Rule | None:
-        """The entry that decides MCP tool ``name``: the first that names it,
-        then its server, then `mcp`; else the first glob that matches it."""
         name, server = name.lower(), server.lower()
         leaves = self._leaves()
         nouns = (name, "" if server in self.taken else server, MCP)
@@ -382,18 +340,12 @@ class McpReach:
         return next((r for r in leaves if r.entry.is_glob and fnmatchcase(name, r.entry.noun)), None)
 
     def admits(self, name: str, server: str = "") -> bool:
-        """Whether MCP tool ``name`` is loadable: no entry bans it."""
         if not self.rules:
             return False
         rule = self.rule_for(name, server)
         return rule is None or rule.entry.modifier != "ban"
 
     def reaches(self, server: str) -> bool:
-        """Whether any tool of ``server`` can be loadable, which is whether
-        js connects to it for this agent. A tool of it named eager or lazy
-        keeps it; else the server's own entry, failing that `mcp`'s,
-        decides; else a glob that may match one of its tools keeps it; else
-        a ban glob over all of its tools takes it."""
         if not self.rules:
             return False
         server = server.lower()
@@ -410,17 +362,11 @@ class McpReach:
                        for r in self._leaves())
 
     def _sets_mode(self, rule: Rule, server: str) -> bool:
-        """Whether ``rule``, eager or lazy, says how ``server``'s tools load:
-        it names the tool or the server, or is a glob over that server's
-        tools alone. `mcp` and a broader glob only let a tool through."""
         if rule.entry.is_glob:
             return _confined(rule.entry.noun, server_heads(server))
         return rule.entry.noun != MCP
 
     def mode(self, name: str, server: str, default: str) -> str:
-        """`eager`, `lazy` or `ban`: how MCP tool ``name`` of ``server``
-        reaches the agent. ``default`` is the server's `load`, which holds
-        unless the deciding entry bans the tool or `_sets_mode`."""
         if not self.rules:
             return "ban"
         rule = self.rule_for(name, server)
@@ -431,10 +377,6 @@ class McpReach:
         return rule.entry.modifier if self._sets_mode(rule, server.lower()) else default
 
     def eager_server(self, server: str, default: str) -> bool:
-        """Whether a tool of ``server``, whose `load` is ``default``, can be
-        eager for the agent, which is whether js connects to it as the run
-        starts: an entry makes one of its tools or the server eager, or
-        the server's own entry leaves its `load` as it is."""
         if not self.reaches(server):
             return False
         server = server.lower()
@@ -450,7 +392,6 @@ class McpReach:
 
 
 def warn_unmatched(tools: Sequence[Tool], rules: Sequence[Rule]) -> None:
-    """One warning event per exact noun that names no tool at all."""
     for rule in unmatched(tools, rules):
         output.notice(msgs.TOOL_ENTRY_UNMATCHED, entry=rule.label, where=rule.where)
 
@@ -496,11 +437,6 @@ def _string_values(value: Any) -> Iterable[str]:
 
 
 def argument_refusal(tool_name: str, args: Any, bans: Mapping[str, Sequence[str]]) -> str | None:
-    """The one-line ERROR for a call whose arguments hit a ban pattern.
-
-    A pattern with glob characters must match a whole string argument; any
-    other pattern matches as a substring. Matching ignores case.
-    """
     canonical = tool_name.lower()
     patterns = bans.get(canonical, ())
     if legacy := tool_suites.ARGUMENT_BAN_FALLBACKS.get(canonical):
@@ -520,7 +456,6 @@ def argument_refusal(tool_name: str, args: Any, bans: Mapping[str, Sequence[str]
 
 
 def render_table(decisions: Sequence[Decision], bans: Mapping[str, Sequence[str]] | None = None) -> list[str]:
-    """The resolved chain as rows: tool, modifier, deciding entry."""
     bans = bans or {}
     order = {"eager": 0, "lazy": 1, "ban": 2, None: 3}
     rows = sorted(decisions, key=lambda d: (order[d.modifier], d.tool.name))
@@ -540,5 +475,4 @@ def render_table(decisions: Sequence[Decision], bans: Mapping[str, Sequence[str]
 
 
 def schema_flags(config: Any) -> tuple[str, ...]:
-    """Schema features allowed by this configuration's tool policy."""
     return () if getattr(config, "lock_subagent_model", False) else ("model_override",)

@@ -29,7 +29,7 @@ from prompt_toolkit.utils import get_cwidth
 from . import fset, messages as msgs
 from .text_layout import elide
 
-Part = tuple[str, str]   # (a palette name, text)
+Part = tuple[str, str]
 Line = list[Part]
 
 TOP = "┌──────"
@@ -54,7 +54,6 @@ _COLOURS = {
     "good": "COLOR_SUMMARY_GOOD", "bad": "COLOR_SUMMARY_BAD", "bar": "COLOR_SUMMARY_BAR",
     "status_text": "COLOR_STATUS_TEXT", "status_bg": "COLOR_STATUS_BACKGROUND",
 }
-# Parts a highlighted row keeps the colour of; the rest take its text colour.
 KEEP_ON_SELECTED = frozenset({"good", "bad", "money", "cursor"})
 
 
@@ -86,29 +85,21 @@ def palette() -> dict[str, str]:
     }
 
 
-# ---------------------------------------------------------------------------
-# Text that fits
-# ---------------------------------------------------------------------------
-
 def width(parts: Sequence[Part]) -> int:
     return sum(get_cwidth(text) for _name, text in parts)
 
 
 def pad(text: str, cells: int) -> str:
-    """``text`` cut or padded with spaces to ``cells`` cells."""
     text = elide(text, cells)
     return text + " " * (cells - get_cwidth(text))
 
 
 def rpad(text: str, cells: int) -> str:
-    """``text`` cut or right-aligned in ``cells`` cells."""
     text = elide(text, cells)
     return " " * (cells - get_cwidth(text)) + text
 
 
 def fit(parts: Sequence[Part], room: int, fill: str = "") -> Line:
-    """``parts`` cut to ``room`` cells in all and padded to fill them, the
-    padding in part ``fill``."""
     out: Line = []
     used = 0
     for name, text in parts:
@@ -124,7 +115,6 @@ def fit(parts: Sequence[Part], room: int, fill: str = "") -> Line:
 
 
 def wrap(text: str, room: int) -> list[str]:
-    """``text`` wrapped to ``room`` cells, its own line breaks kept."""
     out: list[str] = []
     for paragraph in text.split("\n"):
         out.extend(textwrap.wrap(paragraph, max(8, room), break_on_hyphens=False) or [""])
@@ -132,20 +122,16 @@ def wrap(text: str, room: int) -> list[str]:
 
 
 def wrapped(name: str, text: str, room: int) -> list[Line]:
-    """`wrap`, each line a part ``name``."""
     return [[(name, line)] for line in wrap(text, room)]
 
 
 def fade_rule(room: int, lead: str = "") -> str:
-    """A rule ``room`` cells wide after ``lead``, fading out at its end."""
     fill = room - get_cwidth(lead)
     fade = FADE if fill >= get_cwidth(FADE) + 4 else ""
     return lead + RULE * max(0, fill - get_cwidth(fade)) + fade
 
 
 def frame_line(corner: str, title: Sequence[Part], room: int) -> Line:
-    """`┌──────[ title ]────---─--──-- -- -   -` across ``room`` cells; the
-    title's own parts keep their colours."""
     if not title:
         return fit([("frame", fade_rule(room, corner))], room)
     inner = list(title)
@@ -160,9 +146,7 @@ def frame_line(corner: str, title: Sequence[Part], room: int) -> Line:
 
 
 def keys_hint(text: str, room: int | None = None) -> Line:
-    """A hint bar from a hint message, `KEY what it does · KEY …`: each key
-    in the label colour, what it does quiet. Past ``room`` cells the items
-    before the last go, from the end, until it fits."""
+    """Drops items before the last to fit, but keeps two, so it can overflow."""
     items = [part for part in text.split(" · ") if part]
     if room is not None:
         while len(items) > 2 and get_cwidth(" " + " · ".join(items)) > room:
@@ -196,18 +180,11 @@ def money(value: float | None) -> str:
     return f"{value:.2f}".rstrip("0").rstrip(".")
 
 
-# ---------------------------------------------------------------------------
-# Text fields
-# ---------------------------------------------------------------------------
-
 def is_text_key(key: str) -> bool:
-    """Whether ``key`` (a `key_name`) is a character to type."""
     return len(key) == 1 and key.isprintable()
 
 
 class LineEdit:
-    """One line of text being typed: the text and where the cursor is."""
-
     def __init__(self, text: str = "", *, secret: bool = False) -> None:
         self.set(text)
         self.secret = secret
@@ -224,12 +201,10 @@ class LineEdit:
         self.insert(data.split("\n")[0])
 
     def line(self) -> tuple[int, int]:
-        """Where the line the cursor is on starts and ends in the text."""
         end = self.text.find("\n", self.pos)
         return self.text.rfind("\n", 0, self.pos) + 1, len(self.text) if end < 0 else end
 
     def key(self, key: str, data: str = "") -> bool:
-        """Apply ``key``; whether it was an editing key."""
         pos = self.pos
         start, end = self.line()
         if key == "paste":
@@ -268,16 +243,12 @@ class LineEdit:
 
     def render(self, room: int, *, focused: bool, hide: bool = False, placeholder: str = "",
                style: str = "value") -> Line:
-        """The field ``room`` cells wide: its text scrolled so the cursor
-        shows, the cursor drawn when ``focused``; ``placeholder`` quiet in an
-        empty field."""
         text = self.shown(hide)
         if not text and not focused:
             return fit([("quiet", placeholder)], room)
         if not text and focused:
             return fit([("cursor", " "), ("quiet", " " + placeholder if placeholder else "")], room)
         pos = self.pos
-        # Keep the cursor inside the room: as much before it as fits.
         start, left = pos, room - 2
         while start and (left := left - get_cwidth(text[start - 1])) >= 0:
             start -= 1
@@ -290,8 +261,6 @@ class LineEdit:
 
 
 class TextEdit(LineEdit):
-    """Several lines of text being typed, for a JSON value."""
-
     top = 0
 
     def paste(self, data: str) -> None:
@@ -321,7 +290,6 @@ class TextEdit(LineEdit):
         return True
 
     def draw(self, room: int, height: int) -> list[Line]:
-        """The ``height`` lines around the cursor, numbered."""
         lines = self.text.split("\n")
         row = self.text.count("\n", 0, self.pos)
         column = self.pos - self.line()[0]
@@ -338,13 +306,8 @@ class TextEdit(LineEdit):
         return out
 
 
-# ---------------------------------------------------------------------------
-# Views
-# ---------------------------------------------------------------------------
-
 class Drawn(Sequence):
-    """``count`` lines, each drawn by ``draw`` when it is looked at: of a
-    long list only the lines on the screen are."""
+    """Each line is drawn when indexed, so the caller picks which lines get drawn."""
 
     def __init__(self, count: int, draw: Callable[[int], Line]) -> None:
         self.count = count
@@ -359,24 +322,17 @@ class Drawn(Sequence):
 
 @dataclass
 class Body:
-    """What a view draws inside the frame.
-
-    ``lines`` scroll, with ``cursor`` the one highlighted (its index) and a
-    scrollbar when they do not fit; ``head`` stays above them (a search box,
-    a row of tabs) and ``foot`` below them, under a rule titled
-    ``foot_title`` (the highlighted row's description). What a click on a
-    line does is the view's `click`."""
+    """Lines scroll; head and foot stay fixed; clicks go to View.click, not here."""
 
     lines: Sequence[Line] = field(default_factory=list)
     cursor: int | None = None
     head: list[Line] = field(default_factory=list)
     foot: list[Line] = field(default_factory=list)
     foot_title: Line = field(default_factory=list)
-    # How many rows the foot may take at most, when it has more.
     foot_max: int | None = None
 
 
-Click = Callable[[int], None]   # what a click does, given its column
+Click = Callable[[int], None]
 
 
 class View:
@@ -400,23 +356,19 @@ class View:
         raise NotImplementedError
 
     def hints(self) -> str:
-        """The hint bar: `KEY what it does · KEY …` (`keys_hint`)."""
         raise NotImplementedError
 
     def key(self, key: str, data: str = "") -> bool:
-        """Handle ``key``; whether it did anything."""
         raise NotImplementedError
 
     def click(self, line: int) -> Click | None:
-        """What a click on line ``line`` of the body does."""
         return None
 
     def head_click(self, line: int) -> Click | None:
-        """The same for a line of the head."""
         return None
 
     def scroll(self, step: int) -> None:
-        """The mouse wheel turned ``step`` rows."""
+        """Any step is one key press, up or down, however large."""
         self.key("down" if step > 0 else "up")
 
 
@@ -430,19 +382,16 @@ class ListView(View):
     def __init__(self, app: Any) -> None:
         super().__init__(app)
         self.cursor = 0
-        self.above = 0  # how many lines the body has over the first row
+        self.above = 0
 
     def heading(self, index: int) -> bool:
-        """Whether row ``index`` is a section title, which the cursor skips."""
         return False
 
     def current(self) -> Any:
-        """The row under the cursor; None on a line that adds one."""
         rows = self.rows
         return rows[self.cursor] if self.cursor < len(rows) else None
 
     def move(self, step: int) -> None:
-        """The cursor ``step`` rows on, past headings; back over them at an end."""
         count = len(self.rows) + len(self.adds)
         target = max(0, min(count - 1, self.cursor + step))
         ahead, behind = range(target, count), range(min(target, count - 1), -1, -1)
@@ -453,8 +402,6 @@ class ListView(View):
 
     def listed(self, rows: Sequence[Any], draw: Callable[[int, Any], Line], *, above: Sequence[Line] = (),
                **rest: Any) -> Body:
-        """The body of ``rows``, each drawn by ``draw`` from its index and
-        itself, under the lines ``above`` them."""
         self.above = len(above)
         self.cursor = max(0, min(self.cursor, len(rows) + len(self.adds) - 1))
         add_at = self.above + len(rows) + 1
@@ -471,7 +418,6 @@ class ListView(View):
                     cursor=self.above + self.cursor + (self.cursor >= len(rows)), **rest)
 
     def click(self, line: int) -> Click | None:
-        """The cursor goes to the row, or `press` when it is there."""
         index, count = line - self.above, len(self.rows)
         if index > count:
             index -= 1
@@ -488,7 +434,6 @@ class ListView(View):
         return clicked
 
     def press(self) -> None:
-        """A click on the row under the cursor."""
         self.key("enter")
 
 
@@ -496,16 +441,13 @@ _STEPS = {"up": -1, "down": 1, "c-p": -1, "c-n": 1, "pageup": -10, "pagedown": 1
 
 
 def page_keys(key: str, *, letters: bool = False) -> int | None:
-    """How far a movement key moves a list cursor, `j` and `k` among them
-    with ``letters``; None for another key."""
     if letters and key in ("j", "k"):
         return 1 if key == "j" else -1
     return _STEPS.get(key)
 
 
 def matches(text: str, query: str) -> bool:
-    """Whether every word of ``query`` is in ``text``, any case; or, for one
-    word, its letters in order at the start of a word of ``text``."""
+    """Or the query, spaces removed, starts the text at a word, with / - _ dropped."""
     words = query.lower().split()
     if not words:
         return True
@@ -518,10 +460,7 @@ def matches(text: str, query: str) -> bool:
 
 
 def typeahead_matches(text: str, query: str) -> bool:
-    """Whether ``query``, spaces and case ignored, begins at a word of ``text``
-    and runs on through the words after it: `open r` finds OpenRouter,
-    `router` does not. The provider list is long; this keeps what a few
-    letters find short."""
+    """Spaces and case are ignored: open r finds OpenRouter, router does not."""
     prefix = "".join(query.casefold().split())
     words = text.casefold().split()
     return not prefix or any("".join(words[start:]).startswith(prefix) for start in range(len(words)))
@@ -529,7 +468,6 @@ def typeahead_matches(text: str, query: str) -> bool:
 
 def search_line(edit: LineEdit, room: int, *, shown: int, total: int, focused: bool = True,
                 placeholder: str = "") -> Line:
-    """A search box: `› text` and, at its right, how many rows match."""
     count = f"{shown}/{total}" if edit.text else str(total)
     field_room = max(4, room - 4 - get_cwidth(count))
     return [("label", "› "), *edit.render(field_room, focused=focused, placeholder=placeholder),
@@ -537,7 +475,6 @@ def search_line(edit: LineEdit, room: int, *, shown: int, total: int, focused: b
 
 
 def described(help_text: str, room: int, extra: Sequence[Line] = ()) -> list[Line]:
-    """A description area: ``help_text`` wrapped quiet, then ``extra``."""
     return [*(wrapped("plain", help_text, room) if help_text else []), *extra]
 
 
@@ -592,10 +529,6 @@ class PromptView(View):
 
 @dataclass
 class PickItem:
-    """A row of a `ListPicker`: the value it picks, how it is drawn, the text
-    a search matches and what the description area says about it. A
-    ``heading`` row is a section title the cursor skips."""
-
     value: Any
     parts: Line
     search: str = ""
@@ -648,8 +581,6 @@ class SearchList(ListView):
 
 
 class ListPicker(SearchList):
-    """A `SearchList` of `PickItem`s; ``on_pick`` gets the row's value."""
-
     def __init__(self, app: Any, title: str, items: Sequence[PickItem], on_pick: Callable[[Any], None], *,
                  current: Any = None, placeholder: str = "", foot_title: str = "",
                  match: Callable[[str, str], bool] = matches) -> None:

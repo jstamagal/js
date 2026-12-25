@@ -1,4 +1,3 @@
-"""Entry point for `python -m js`."""
 import sys
 
 from .entry import main

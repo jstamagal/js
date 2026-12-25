@@ -29,7 +29,7 @@ def _size(size: int) -> str:
 
 
 def _output(stream) -> str:
-    # Retain the cut character and final newline when locating whole lines.
+    # Five extra bytes: room for a character the cut splits and the final newline.
     tail = stream.read(max(0, stream.total - _MAX_BYTES - 5), stream.total)
     total_lines = stream.newlines + int(bool(tail) and not tail.endswith(b"\n"))
     decoded = tail.decode("utf-8", "replace")

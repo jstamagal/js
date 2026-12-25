@@ -1,7 +1,4 @@
-"""`/save`: the settings and /fset entries the operator changed, written
-into the settings file of the layer `/save` writes (`paths.save_layer`), and
-new `on` and `alias` lines appended to that layer's jsrc
-(`save_settings`)."""
+"""Changed settings go to the save layer's settings file; new on/alias lines to its jsrc."""
 
 from __future__ import annotations
 
@@ -19,30 +16,22 @@ def _at_stock(spec: SettingSpec, value: Any) -> bool:
 
 
 def changed_keys(before: dict, after: dict) -> list[str]:
-    """The registered settings whose value differs between two stores."""
     return [spec.key for spec in REGISTRY if knob(before, spec.key) != knob(after, spec.key)]
 
 
 def changed_fset_names(before: Mapping[str, str]) -> list[str]:
-    """The /fset entries that differ from ``before`` (`fset.overrides()` then)."""
     now = fset.overrides()
     return sorted(name for name in set(now) | set(before) if now.get(name) != before.get(name))
 
 
 @dataclass
 class Saved:
-    """What one `/save` wrote: how many settings and entries into the
-    settings file, how many lines into the jsrc, and each setting the
-    layer's jsrc sets back."""
-
     settings: int = 0
     lines: int = 0
     set_back: tuple[str, ...] = ()
 
 
 def _layer_settings(files: list[Path]) -> tuple[dict, dict[str, str]]:
-    """What ``files`` give over the stock settings: the settings and the
-    /fset entries."""
     settings = seed_defaults()
     with setting_layers.aside():
         setting_layers.load_config_files(files, settings)

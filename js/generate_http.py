@@ -1,4 +1,3 @@
-"""Connections to media endpoints: what a response reports, artifact downloads, cancelling."""
 from __future__ import annotations
 
 import contextlib
@@ -26,8 +25,6 @@ def dollars(ticks):
 
 
 class Charged(ValueError):
-    """A failed request whose response reports a charge."""
-
     def __init__(self, ticks, where, detail):
         self.ticks = ticks
         if "moderat" in detail.lower():
@@ -49,7 +46,6 @@ def error_detail(data, context=None):
 
 
 def refusal(data, where):
-    """Charged for a failure body that reports a cost, else None."""
     ticks = cost_ticks(data)
     return Charged(ticks, where, error_detail(data)) if ticks is not None else None
 
@@ -127,14 +123,7 @@ def endpoint_port(url):
 
 
 class Network:
-    """The connections of one run, for stopping it from another thread.
-
-    `client` makes an httpx2 client whose connections this backend opens;
-    `abort` shuts their sockets down, so a request blocked on one fails at
-    once, and every connection asked for after it fails. Closing a client
-    does not do this: a socket closed while another thread reads it leaves that
-    read waiting for the server.
-    """
+    """abort shuts sockets down; closing a client would not unblock a read waiting on one."""
 
     def __init__(self):
         self.aborted = threading.Event()

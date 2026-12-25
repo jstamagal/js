@@ -143,8 +143,6 @@ def _cmd_agents(arg: str, state: ReplState, cfg: Config) -> Outcome:
 
 
 async def _task_tool(call: dict, context: ToolContext, view: AgentsView | None) -> None:
-    """Run the `task` tool as the operator and say what it answered, in the
-    agents pane too."""
     said = await subagents.task_async(context=context, **call)
     msgs.say(msgs.AGENTS_TREE, tree=said)
     if view is not None:

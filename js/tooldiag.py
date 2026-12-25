@@ -1,20 +1,4 @@
-"""Diagnose how many bytes each tool costs the model.
-
-One row per tool in a surface: the raw description markdown (build-time flag
-blocks already resolved, as the Tool object carries it), the rendered
-description that surface actually ships ({{#if}}/{{#unless}} co-present-tool
-blocks resolved against the surface, the way ToolRegistry.openai_specs does),
-the parameter schema as compact JSON, and the total of the two model-facing
-columns. Totals are the surface's prompt cost; the raw column shows how much
-each description carries before conditional sections resolve.
-
-    uv run python -m js.tooldiag
-    uv run python -m js.tooldiag --surface shell
-    uv run python -m js.tooldiag --surface shell,read,write
-    uv run python -m js.tooldiag --surface "jev:ban, tag:read_only"
-
-`--surface` takes the tool policy's one-line list, as `js --tools` does.
-"""
+"""Totals leave out tool names and JSON wrapping; the specs sent are a little larger."""
 from __future__ import annotations
 
 from . import messages as msgs
@@ -25,7 +9,6 @@ from .toolkit.registry import ToolRegistry, build_default_registry
 
 
 def surface_row(tool, surface: list[str]) -> tuple[int, int, int]:
-    """(raw description bytes, rendered description bytes, schema bytes) for one tool on one surface."""
     raw = len(tool.description.encode("utf-8"))
     rendered = len(render_tool_name_sections(tool.description, surface, tool=tool.name).encode("utf-8"))
     schema = len(compact_json(tool.openai_spec()["function"]["parameters"]).encode("utf-8"))

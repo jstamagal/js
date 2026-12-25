@@ -1,30 +1,4 @@
-"""Rotated files: the archive tree that mirrors the home's `var/`, and the one
-place that decides whether a file is read from its live path or from its archive.
-
-A rotated file lives at `paths.archive_root()` / its path relative to
-`var/`, with the compression suffix added:
-
-    ~/.js/var/sessions/-home-me-proj/repl-2026-10-01-12-00/session.jsonl
-      -> ~/.js/var/archive/sessions/-home-me-proj/repl-2026-10-01-12-00/session.jsonl.xz
-    ~/.js/var/log/defaultagent/defaultagent-4242.log
-      -> ~/.js/var/archive/log/defaultagent/defaultagent-4242.log.xz
-
-One archive file holds one original file, byte for byte. Everything outside
-this module names a file by its live path; `located` says where its bytes
-are, `open_read` reads them, `restore` puts them back at the live path.
-
-A file can exist at both places only in these states, and in each one the
-live file holds every byte of the archive as its prefix:
-
-- a rotation stopped after the archive was written and before the live file
-  was removed (the two are identical);
-- a restore stopped after the live file was linked and before the archive
-  was removed, and the live file may have been appended to since.
-
-So the live file wins whenever it exists, and `restore` never removes an
-archive beside one. An archive that is not a prefix of its live file is a
-conflict `archive_file` refuses: it leaves both files alone.
-"""
+"""Both places can hold a file, as with a recreated kill.log; the live file wins."""
 
 from __future__ import annotations
 
@@ -46,7 +20,6 @@ from . import messages as msgs, oslock, paths
 _CHUNK = 1 << 20
 _XZ_PRESET = 6
 _GZIP_LEVEL = 6
-# Compression format name -> the suffix its archive files carry.
 FORMATS = {"xz": ".xz", "gz": ".gz"}
 
 
@@ -63,8 +36,6 @@ def compressor(fmt: str):
 
 
 def archive_base(live: Path) -> Path | None:
-    """Where `live`'s archive goes, without the compression suffix, or None
-    when `live` is outside the session and log trees."""
     path, var = os.path.abspath(live), f"{paths.var_dir()}/"
     relative = path.removeprefix(var)
     if relative == path or relative.partition("/")[0] not in (paths.sessions_root().name, paths.logs_root().name):
@@ -73,13 +44,11 @@ def archive_base(live: Path) -> Path | None:
 
 
 def archive_path(live: Path, fmt: str) -> Path | None:
-    """The archive file `live` rotates to in format `fmt`."""
     base = archive_base(live)
     return None if base is None else base.with_name(base.name + FORMATS[fmt])
 
 
 def archives_of(live: Path) -> list[Path]:
-    """Every archive of `live` that exists, in `FORMATS` order."""
     base = archive_base(live)
     if base is None:
         return []
@@ -88,8 +57,6 @@ def archives_of(live: Path) -> list[Path]:
 
 
 def located(live: Path) -> Path | None:
-    """The file that holds `live`'s bytes: `live` itself when it exists, else
-    its archive, else None."""
     live = Path(live)
     if live.is_file():
         return live
@@ -98,18 +65,15 @@ def located(live: Path) -> Path | None:
 
 
 def exists(live: Path) -> bool:
-    """Whether `live` is a file, live or rotated."""
     return located(live) is not None
 
 
 def is_archived(live: Path) -> bool:
-    """Whether `live`'s bytes are only in the archive."""
     return not Path(live).is_file() and bool(archives_of(live))
 
 
 def stat(live: Path) -> os.stat_result:
-    """The stat of the file that holds `live`'s bytes. Its mtime is the
-    original's: rotation keeps it."""
+    """Rotation keeps the original's mtime."""
     found = located(live)
     if found is None:
         raise FileNotFoundError(2, "No such file", str(live))
@@ -118,9 +82,6 @@ def stat(live: Path) -> os.stat_result:
 
 @contextlib.contextmanager
 def open_read(live: Path, *, binary: bool = False, shared_lock: bool = False) -> Iterator[IO[Any]]:
-    """Open `live`'s bytes for reading, from the live file or its archive.
-    `shared_lock` takes LOCK_SH on a live file, as session readers do; an
-    archive is never written, so it needs none."""
     found = located(live)
     if found is None:
         raise FileNotFoundError(2, "No such file", str(live))
@@ -133,16 +94,11 @@ def open_read(live: Path, *, binary: bool = False, shared_lock: bool = False) ->
 
 
 def archived_under(live_root: Path) -> set[Path]:
-    """The live paths of the archived files anywhere under `live_root`,
-    whether or not a live file is there too. Hidden names are left out."""
     base = archive_base(live_root)
     if base is None:
         return set()
     return {Path(live_root, archived.relative_to(base).with_suffix("")) for archived in base.rglob("*.*")
             if archived.suffix in FORMATS.values() and not archived.name.startswith(".") and archived.is_file()}
-
-
-# --- moving bytes ------------------------------------------------------------
 
 
 def _fsync_dir(directory: Path) -> None:
@@ -154,9 +110,7 @@ def _fsync_dir(directory: Path) -> None:
 
 
 def _make_dirs(directory: Path) -> None:
-    """`directory` and its missing ancestors, each new one fsynced into its
-    parent: what is moved there is removed where it was, so the way to it has
-    to be on the disk first."""
+    """Each new directory is fsynced into its parent before a move removes its source."""
     missing: list[Path] = []
     while not directory.is_dir():
         missing.append(directory)
@@ -167,8 +121,6 @@ def _make_dirs(directory: Path) -> None:
 
 
 def _bytes_held(archived: Path, live: Path) -> int | None:
-    """How many bytes `archived` holds, when they are a prefix of `live`'s;
-    None when they are not, or cannot be read."""
     size = 0
     try:
         with _opener(archived)(archived, "rb") as packed, open(live, "rb") as plain:
@@ -182,9 +134,8 @@ def _bytes_held(archived: Path, live: Path) -> int | None:
 
 
 def in_use(stream: IO[bytes]) -> bool:
-    """Whether the file open as `stream` is open anywhere else: the kernel
-    grants a write lease only to a file's one open."""
-    # An open that arrives in between breaks the lease with a signal, by default one that ends this process.
+    """The kernel grants a write lease only when this is the file's sole open."""
+    # Lease breaks send SIGURG, not the default SIGIO that would end the process.
     fcntl.fcntl(stream, fcntl.F_SETSIG, signal.SIGURG)
     try:
         fcntl.fcntl(stream, fcntl.F_SETLEASE, fcntl.F_WRLCK)
@@ -195,11 +146,10 @@ def in_use(stream: IO[bytes]) -> bool:
 
 
 class LeftAlone(Exception):
-    """`archive_file` left the file live; the text says why."""
+    pass
 
 
 def _prune(directory: Path) -> None:
-    """Remove `directory` and its parents while they are empty, up to the archive root."""
     root = paths.archive_root()
     while directory != root and directory.is_relative_to(root):
         try:
@@ -210,7 +160,6 @@ def _prune(directory: Path) -> None:
 
 
 def _settle(out: IO[bytes], info: os.stat_result) -> None:
-    """Give the file open as `out` the mode and times of `info`, then fsync it."""
     out.flush()
     os.fchmod(out.fileno(), info.st_mode & 0o7777)
     os.utime(out.fileno(), ns=(info.st_atime_ns, info.st_mtime_ns))
@@ -224,16 +173,8 @@ def _check_unchanged(live: Path, info: os.stat_result) -> None:
 
 
 def archive_file(live: Path, fmt: str, *, source: IO[bytes] | None = None) -> tuple[int, int]:
-    """Compress `live` into its archive and remove it; the bytes of each.
-
-    The archive is written beside its final name, checked to decompress to
-    exactly `live`'s bytes, given `live`'s mode and times, fsynced and renamed
-    into place; only then, and only if `live`'s size and mtime are what they
-    were when the copy started and nothing else has it open, is `live`
-    removed. A stop at any point leaves `live`, or a complete checked archive,
-    or both identical. `source` is `live` already open for reading (a caller
-    holding its lock). `LeftAlone` when `live` changed, is in use, or has an
-    archive that is not a prefix of it."""
+    """live goes once its archive is verified and fsynced, unless it changed or is open
+    elsewhere."""
     live = Path(live)
     target = archive_path(live, fmt)
     if target is None:
@@ -279,14 +220,7 @@ def archive_file(live: Path, fmt: str, *, source: IO[bytes] | None = None) -> tu
 
 
 def restore(live: Path) -> bool:
-    """Put `live`'s bytes back at `live` from its archive. True when it did.
-
-    A live file that already exists stays as it is, and so does its archive:
-    the live file holds every byte the archive does, and the next rotation
-    of it replaces the archive. The restored copy is written beside `live`,
-    given the archive's mode and times, fsynced and linked into place; only
-    then is the archive removed. A failure (a full disk) removes the partial
-    copy and leaves the archive."""
+    """Existing live files and their archives are kept; the archive is removed after linking."""
     live = Path(live)
     if not archives_of(live):
         return False

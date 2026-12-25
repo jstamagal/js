@@ -1,6 +1,3 @@
-"""The REPL's agent commands: /tools and /skill, the tools and skills a turn
-carries, and the main chat's change of agent (`go_on_as`)."""
-
 from __future__ import annotations
 
 import asyncio
@@ -53,7 +50,6 @@ from .turn_surface import SurfaceJournal
 
 
 def _print_tool_chain(state: ReplState, cfg: Config) -> None:
-    """Every tool with its resolved state and the chain entry that decided it."""
     full = run_assembly.registry_for(state.config_for_turn(cfg))
     try:
         config = tool_policy.load_tools_config()
@@ -93,10 +89,7 @@ def _next_surface(state: ReplState, cfg: Config) -> Built:
 
 
 async def connect_eager_mcp(state: ReplState, cfg: Config) -> None:
-    """Connect the session's eager MCP servers as the REPL starts, for the
-    agent's tools as the next turn has them, under the jail settings that
-    turn runs with; `state.mcp_eager_ready` is set when it is done. A server
-    that does not start is said by the first turn."""
+    """A server that fails to start is reported by the first turn, not here."""
     try:
         surface = (await asyncio.to_thread(_next_surface, state, cfg))[0]
         context = runtime.T.STOCK_CONTEXT
@@ -196,8 +189,6 @@ def _print_tools_now(surface: TurnToolSurface) -> None:
 
 
 def _known(surface: TurnToolSurface, full: ToolRegistry) -> list[str]:
-    """Every tool name a /tools pattern can match: the model's, js's, and
-    the MCP host's."""
     names = [tool.name for tool in (*surface.tools, *full.tools)]
     names += [item.id.partition(":")[2] for item in surface.catalog()
               if item.kind in {"native", "mcp"} and item.loadable]
@@ -254,7 +245,6 @@ def _decide(surface: TurnToolSurface, name: str, modifier: str, exact: bool) -> 
         if exact:
             msgs.say(msgs.TOOLS_DISCOVERY_NOT_LAZY, name=surface.public_name(name))
         return False
-    # Back to the agent's own for this name, then the entry's modifier.
     add = [kept for kept in surface.operator_add if kept != name]
     lazy, remove = surface.operator_lazy - {name}, surface.operator_remove - {name}
     surface.set_operator(add, remove, lazy)
@@ -263,7 +253,7 @@ def _decide(surface: TurnToolSurface, name: str, modifier: str, exact: bool) -> 
         if name not in {tool.name for tool in surface.tools}:
             add.append(name)
     elif modifier == "lazy":
-        # A lazy tool is loaded through tool_discovery, so it comes back too.
+        # A lazy tool loads through tool_discovery, so that tool stays on the surface.
         lazy |= {name}
         remove -= {discovery.DISCOVERY_TOOL_NAME}
         unloaded = surface.unload(name)
@@ -295,8 +285,6 @@ def _apply_entries(rules: tuple[tool_policy.Rule, ...], surface: TurnToolSurface
 
 
 def _loadable(surface: TurnToolSurface) -> list[str]:
-    """The tools the model can load through tool_discovery and has not, by
-    the name it sees; none when it has no tool_discovery."""
     present = {tool.name for tool in surface.tools}
     if discovery.DISCOVERY_TOOL_NAME not in present:
         return []
@@ -307,8 +295,6 @@ def _loadable(surface: TurnToolSurface) -> list[str]:
 
 def _changed(state: ReplState, journal: SurfaceJournal, surface: TurnToolSurface,
              before: tuple[list[str], list[str]], operator_before: dict | None, unloaded: list[str] = ()) -> None:
-    """Say what changed, journal the change, and queue the model's note.
-    ``before`` is the model's tools and the loadable ones before the change."""
     (sent, loadable), after, loadable_after = before, _names(surface), _loadable(surface)
     removed = [name for name in sent if name not in after and name not in loadable_after]
     added = [name for name in after if name not in sent]
@@ -329,8 +315,6 @@ def _changed(state: ReplState, journal: SurfaceJournal, surface: TurnToolSurface
 
 
 def tools_note(names: list[str], removed: list[str] = (), added: list[str] = ()) -> str:
-    """The note the model gets at its next user message: the tools it has
-    now, and the ones removed and added since it last saw its tools."""
     changes = "".join(" " + snippets.render(snippet, TOOLS=", ".join(part))
                       for snippet, part in (("tools-removed", removed), ("tools-added", added)) if part)
     if names:
@@ -510,10 +494,8 @@ async def _cmd_tools(arg: str, state: ReplState, cfg: Config) -> str | None:
 
 
 async def _cmd_skill(arg: str, state: ReplState, cfg: Config) -> str | None:
-    """Bare `/skill` opens the skill picker; Enter there sets SKILLS_DISABLED
-    to the skills left switched off. `/skill <name> [request]` typed at the
-    input line never reaches the table: it is a turn (see
-    repl_commands.handle_command)."""
+    """Lower-case `/skill NAME` typed at the prompt is a turn, handled before this
+    (repl_commands.handle_command)."""
     if arg:
         return msgs.SKILL_IS_A_TURN.said(name=arg.split(maxsplit=1)[0])
     current = repl_state.disabled_skills(state)

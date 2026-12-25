@@ -1,10 +1,3 @@
-"""The pieces of a login the login screen (`js.login_tui`) and `js auth`
-(`js.auth_cli`) share, besides the store and its rules (`js.logins`): every
-provider one can log in to (`provider_choices`), the wire dialect of each
-model a gateway lists (`dialect_map`), and the one-line test request that
-proves a key can generate (`test_call`).
-"""
-
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -37,9 +30,7 @@ class ProviderChoice:
 
 
 def provider_choices() -> list[ProviderChoice]:
-    """Every provider one can log in to: the saved logins by id, then the
-    ones the environment configures and then the rest js knows, each by
-    name. The bare API shapes are left out: a custom endpoint names its own."""
+    """The bare API shapes are left out: a custom endpoint names its own."""
     saved = load_logins()
     rows: list[ProviderChoice] = []
     for provider_id in sorted(saved):
@@ -62,12 +53,7 @@ _NPM_DIALECT = {
 
 
 def dialect_map(provider_id: str) -> dict[str, str]:
-    """Model id -> wire dialect tag from models.dev ``provider_config.npm``.
-
-    A multi-endpoint gateway (opencode-go) lists its anthropic-endpoint models
-    on the openai endpoint too, so the tag tells which models actually belong to
-    *this* login's wire. Best-effort: an empty/failed lookup just yields no tags.
-    """
+    """Gateways list anthropic-endpoint models under openai too; the npm tag tells them apart."""
     try:
         import modelsdotdev
 
@@ -94,10 +80,6 @@ def dialect_map(provider_id: str) -> dict[str, str]:
 
 
 def test_call(login: Login, model_id: str, on_text: Callable[[str], None] = lambda _text: None) -> str:
-    """Send `TEST_PROMPT` to ``model_id`` through ``login`` and return the
-    answer; each piece of it goes to ``on_text`` as it arrives. The request
-    carries the headers a turn would (EXTRA_HEADERS, the scrub header).
-    Provider errors raise."""
     settings = config.run_settings()
     run = SimpleNamespace(**turn_settings.project(settings))
     # The login may not be saved yet, or be saved with another shape: its API

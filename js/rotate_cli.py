@@ -1,5 +1,3 @@
-"""`js rotate [AGE]` and `js rotate --restore [SESSION]`, each with or without
-`--dry-run`: the command line of `js.rotate`."""
 from __future__ import annotations
 
 import argparse
@@ -52,7 +50,6 @@ def _report_skipped(skipped: list[tuple[Path, str]]) -> None:
 
 
 def run_rotate(args: argparse.Namespace) -> int:
-    """`js rotate [AGE] [--dry-run]`."""
     try:
         age = rotate.parse_age(args.age or str(settings.live_value("ROTATE_AGE") or ""))
         fmt = _format(settings.live_value("ROTATE_FORMAT"))
@@ -80,8 +77,6 @@ def run_rotate(args: argparse.Namespace) -> int:
 
 
 def run_restore(args: argparse.Namespace) -> int:
-    """`js rotate --restore [SESSION] [--dry-run]`: every archived file, or one
-    session's, back to its live path."""
     if args.restore:
         from .config import locate_session_file
 

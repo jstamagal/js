@@ -1,5 +1,3 @@
-"""Render the network channel's notices and failures."""
-
 from __future__ import annotations
 
 import contextlib
@@ -35,14 +33,11 @@ def draw(line: str, *, debug: bool = False, fallback: bool = False) -> None:
         display.between_answers(lambda: print(shown, file=sys.stderr, flush=True))
 
 
-# The line of the wait being counted, from its seconds; None when none.
 _countdown = None
 
 
 def countdown_start(line_for, seconds: float) -> None:
-    """Count a wait (a retry down, a first byte up) on one stderr row,
-    redrawn in place and erased when it ends. Only on a terminal with no
-    channel installed (`js -p`): the REPL's status bar counts both."""
+    """Only with no sink installed (js -p): the REPL's status bar counts waits itself."""
     global _countdown
     if installed_sink is not None or not msgs.is_terminal(sys.stderr):
         return
@@ -51,7 +46,6 @@ def countdown_start(line_for, seconds: float) -> None:
 
 
 def counting() -> bool:
-    """Whether a wait is being counted on its stderr row."""
     return _countdown is not None
 
 
@@ -78,7 +72,6 @@ def said_line(line: object) -> msgs.Said:
 
 
 def _net_line(line: str) -> str:
-    """A network line on the screen: its entry's runs."""
     said = said_line(line)
     return fset.to_ansi(said.message.runs(**said.fields))
 
@@ -137,7 +130,6 @@ def _capped(text: str) -> str:
 
 
 def _failure(kind: msgs.Message, detail: str) -> msgs.Said:
-    """A failure line: the kind of failure, then what it names."""
     return msgs.NET_FAILURE.said(kind=kind.said(), detail=detail)
 
 

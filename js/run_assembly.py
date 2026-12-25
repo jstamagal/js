@@ -52,9 +52,6 @@ from .toolkit.registry import registry_for_roots
 
 
 class RunNotSettled(Exception):
-    """This run cannot be settled. ``cause`` is what failed: its config, its
-    agent's files or its model's route. ``shown`` is what the owner is told."""
-
     def __init__(self, cause: Exception, shown: str | None = None) -> None:
         super().__init__(str(cause))
         self.cause = cause
@@ -63,15 +60,13 @@ class RunNotSettled(Exception):
 
 @dataclass(frozen=True)
 class Resume:
-    """What a session says for one run: its last stamp, and its agent."""
-
     stamp: dict | None = None        # the newest stamp, read before this run records its own
-    model: str | None = None         # the model the run names, else the stamp's
-    from_stamp: bool = False         # ``model`` is the stamp's
+    model: str | None = None
+    from_stamp: bool = False
     ask: routing.Ask | None = None   # a reachable stamp's model, the endpoint's own id
-    unreachable: str | None = None   # provider/model of a stamp whose provider cannot route
-    layer: dict = field(default_factory=dict)  # the resume layer: the stamp's effort
-    left: str | None = None          # the agent the session was with, when this run goes on as another
+    unreachable: str | None = None
+    layer: dict = field(default_factory=dict)
+    left: str | None = None
 
 
 @dataclass(frozen=True)
@@ -84,28 +79,23 @@ class SettledRun:
     # The system prompt the session recorded, read when the run resumes its
     # session; None when it has none yet for this agent.
     recorded_system: str | None
-    # The effort every turn is told to run with: the one the run names, else
-    # the resumed session's.
+    # None leaves the effort to the Config, as in the REPL and swarms.
     effort: str | None
 
     def turn_kwargs(self, **more: Any) -> dict[str, Any]:
-        """The `runtime.run_turn_async` arguments for this run, with ``more`` on top."""
         effort = {} if self.effort is None else {"reasoning_effort_override": self.effort}
         return {"tool_registry": self.registry, "sampling": login_defaults.sampling(self.config), **effort, **more}
 
 
 def registry_for(cfg: Any) -> Any:
-    """Every tool ``cfg``'s agent roots and tool policy offer."""
     return registry_for_roots(getattr(cfg, "prompt_roots", ()) or (), flags=policy.schema_flags(cfg))
 
 
 def check_effort(raw: str) -> tuple[str | None, str | None]:
-    """``raw`` checked as `set EFFORT` checks it: (value, error)."""
     return setting_values.coerce_value(settings.SPEC_BY_KEY["EFFORT"], raw)
 
 
 def stamped_effort(stamp: dict) -> str | None:
-    """The effort word of a stamp, when it is a valid one."""
     raw = stamp.get("reasoning")
     if not isinstance(raw, str) or not raw:
         return None
@@ -114,7 +104,6 @@ def stamped_effort(stamp: dict) -> str | None:
 
 
 def unreachable_stamp(stamp: dict, cfg: Any) -> str | None:
-    """``provider/model`` of a stamp whose provider cannot route, else None."""
     model = stamp.get("model")
     provider = stamp.get("provider")
     if not isinstance(model, str) or not model or not isinstance(provider, str) or not provider:
@@ -192,7 +181,6 @@ def resume(cfg: Any, model: str | None, reasoning: str | None, *, explicit_endpo
 
 
 def as_agent(cfg: Any, agent: str) -> Any:
-    """``cfg`` with the files of ``agent`` in place of its own agent's."""
     return replace(cfg, agent_id=agent, agent_dir=paths.agent_cache_dir(agent),
                    prompts_dir=paths.agent_dirs(agent, P.config_roots(cfg)))
 
@@ -222,11 +210,7 @@ def start_route(cfg: Any, prompt_spec: P.PromptSpec, resumed: Resume, *, config_
 
 def resume_command(cfg: Any, *, prefix: str | None = None, flags: Iterable[str] = (),
                    explicit_endpoint: bool = False) -> str:
-    """The command that reopens ``cfg``'s chat as this process runs it.
-
-    ``cfg`` is the config of its latest turn, settled. ``prefix`` starts the
-    command in place of `js` and the agent. ``flags`` are what the mode adds
-    after the model. ``explicit_endpoint`` says the run was given -u."""
+    """Command that reopens cfg's chat as this process was run."""
     words = shlex.split(prefix) if prefix else ["js"]
     # The command says which agent it runs, unless both this run and the
     # `DEFAULT_AGENT` setting are on the stock default.
@@ -288,8 +272,6 @@ def for_model(prompt_spec: P.PromptSpec, cfg: Any) -> P.PromptSpec:
 
 
 def expand(prompt_spec: P.PromptSpec, cfg: Any, *, trace: list | None = None) -> P.PromptSpec:
-    """``prompt_spec`` with its system prompt's directives expanded for ``cfg``.
-    ``trace`` gets each directive's `promptexpand.Directive`."""
     return P._expand_spec(prompt_spec, cfg, trace=trace)
 
 
@@ -374,7 +356,6 @@ def settle(cfg: Any, *, model: str | None = None, reasoning: str | None = None,
                       resume=resumed, recorded_system=recorded, effort=effort)
 
 
-# The ways a run starts (`settle_for`).
 REPL, PROMPT, COMMIT, COMPACT, BENCH = "repl", "headless", "commit", "compact", "bench"
 
 
@@ -401,7 +382,6 @@ def settle_for(mode: str, cfg: Any, *, resumed: Resume, reasoning: str | None = 
 
 
 def _existing(session: str | None) -> Path | None:
-    """The file of the existing session ``session`` (or `JS_SESSION`) names."""
     session = session or os.environ.get("JS_SESSION")
     if not session:
         return None
@@ -421,7 +401,6 @@ def session_agent(session: str | None) -> str | None:
 
 
 def agent_gone(agent: str | None, cwd: str | None = None) -> bool:
-    """Whether no agent has the name ``agent`` any more, for a run in ``cwd``."""
     try:
         return agent is not None and not any(
             directory.is_dir() for directory in paths.agent_dirs(agent, paths.agent_roots(Path(cwd) if cwd else None)))

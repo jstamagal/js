@@ -1,5 +1,3 @@
-"""`js board [WHICH]`: the board log, followed live; `js say [TARGET] TEXT`:
-a message to a running main agent or one of its subagents (`js.board`)."""
 from __future__ import annotations
 
 import argparse
@@ -12,7 +10,6 @@ from pathlib import Path
 
 from . import board, messages as msgs, settings_file, swarm
 
-# How often a followed log is looked at again.
 FOLLOW_S = 0.25
 
 
@@ -25,7 +22,6 @@ def parser() -> argparse.ArgumentParser:
 
 
 def _entries(text: str) -> list[str]:
-    """The log's entries: a line and the indented lines under it."""
     entries: list[str] = []
     for line in text.splitlines(keepends=True):
         if line.startswith("    ") and entries:
@@ -35,13 +31,10 @@ def _entries(text: str) -> list[str]:
     return entries
 
 
-# One entry's first line: its time, room, sender, recipient, kind and body.
 _HEAD = re.compile(r"^(\S+) (\S+) (\S+) -> (\S+?)(?: (\S+))?: (.*)$", re.S)
 
 
 def matches(entry: str, which: str) -> bool:
-    """Whether ``entry`` is on the board ``which`` names: a room (or the
-    start of its name), or a seat that sent or got it."""
     if not which:
         return True
     head = _HEAD.match(entry.partition("\n")[0])
@@ -69,7 +62,6 @@ def follow(log: Path, which: str, lines: int, keep: bool, out=sys.stdout) -> int
     at = 0
 
     def grown() -> list[str]:
-        """The entries that came since the last look."""
         nonlocal at
         chunk, at = board.grown(log, at)
         return [e for e in _entries(chunk.decode("utf-8", "replace")) if matches(e, which)]
@@ -134,6 +126,4 @@ _SEAT = re.compile(r"(?:[A-Za-z0-9_-]+\.)?t[1-9][0-9]*(?:\.[1-9][0-9]*)?")
 
 
 def _looks_like_seat(word: str) -> bool:
-    """A word that names a seat rather than starts the message: `main` or a
-    task handle, after a swarm agent's name on a swarm's bus."""
     return word == board.MAIN or bool(_SEAT.fullmatch(word))

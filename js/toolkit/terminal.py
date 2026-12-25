@@ -56,11 +56,11 @@ _VIEWS = {"do": ("diff", "full", "none"), "view": ("full", "diff", "scrollback")
 
 
 class EngineError(RuntimeError):
-    """The engine died or stopped answering; the session is gone."""
+    pass
 
 
 class WaitLeft(Exception):
-    """A call left a wait the engine is still at."""
+    pass
 
 
 class _Session:
@@ -73,13 +73,12 @@ class _Session:
         self.process = process
         self.command = command
         self.cwd = cwd
-        # The jail settings it started under (`jail.shape`).
         self.jail = shape
         self.pid = 0
         self.lock = threading.RLock()
         self._pending = b""
-        self._owed = 0            # requests the engine has not answered
-        self._busy_until = 0.0    # when their waits are over, `time.monotonic()`
+        self._owed = 0
+        self._busy_until = 0.0
 
     def ask(self, request: dict[str, Any], wait_s: float, context: ToolContext) -> dict[str, Any]:
         left, listens = threading.Event(), FOR_MODEL.get()
@@ -124,7 +123,7 @@ class _Session:
         return reply
 
     def state(self) -> str:
-        """How the program stands, without waiting behind a call in flight."""
+        """Waits a second for the lock, another for the reply, then says busy."""
         if not self.lock.acquire(timeout=1):
             return "busy: a call is waiting on it"
         answered = time.monotonic() + 1

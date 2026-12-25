@@ -1,5 +1,3 @@
-"""Registration and selection metadata for tool compatibility suites."""
-
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -60,5 +58,4 @@ _DISPLAY_NAMES = {
 
 
 def display_name(name: str) -> str:
-    """The tool's label on the operator's screen."""
     return _DISPLAY_NAMES.get(name, name)

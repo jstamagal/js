@@ -1,30 +1,4 @@
-"""`js bump-deps`: bump the dependencies of the js checkout js runs from, as
-AGENTS.md says a bump is done, and land it only when everything passes.
-`js schedule bump-deps` runs it on the 1st of every month at night.
-
-    js bump-deps [--repo DIR] [--dry-run] [--extra KEY=VALUE]
-
-One run works in a fresh worktree of the checkout's main, under ~/.js/home:
-
-1. `uv lock --upgrade`. When the lock does not change, it says so and stops.
-2. Each declared `>=` floor of a package the lock moved follows the lock,
-   js's patch version goes up by one, and `uv lock` relocks.
-3. `just lint` and `just test-all --force`, the offline suite.
-4. All green: commit, fast-forward main, push it, `just install` in the
-   checkout (only when the js launcher runs that checkout), then the worktree
-   and its branch go.
-
-Anything that fails lands nothing: the worktree and branch go, and one dated
-line naming what failed is appended to BUMP_DEPS_THREADS_FILE. A failing test
-or lint finding is traced to the package whose upgrade alone brings it back.
-When main moves while a run tests, the run starts over, at most three times.
-A second run while one is going says so and does nothing (a lock in the
-checkout's .git). `--dry-run` stops before main: nothing is merged, pushed or
-installed.
-
-No model runs. Every step is a command that passes or fails, and a failure is
-left for the owner to look at, not fixed unreviewed at night.
-"""
+"""A failed step lands nothing, except `just install`, which runs after the push."""
 
 from __future__ import annotations
 
@@ -49,9 +23,8 @@ PROJECT = "js"
 BRANCH_PREFIX = "bump-deps-"
 _BRANCH = re.compile(re.escape(BRANCH_PREFIX) + r"\d{8}-\d{6}")
 ATTEMPTS_MAX = 3
-# failing tests rerun per package when tracing a failure to its package
+# Failing tests past this many are not rerun when tracing, so their package may be misnamed.
 TRACED_TESTS_MAX = 20
-# failing tests or lint findings the threads line names
 LISTED_MAX = 3
 LOCK_FILE = "js-bump-deps.lock"
 LAUNCHER_MARKER = "# js launcher written by just install in "
@@ -71,7 +44,7 @@ class InstallFailed(BumpFailed):
 
 
 class MainMoved(Exception):
-    """main moved while the bump was being tested."""
+    pass
 
 
 def parser() -> argparse.ArgumentParser:
@@ -87,7 +60,8 @@ def parser() -> argparse.ArgumentParser:
 # --- commands -------------------------------------------------------------
 
 def _env() -> dict[str, str]:
-    """The environment of every command: never a venv other than the tree's."""
+    """Drops VIRTUAL_ENV and UV_PROJECT_ENVIRONMENT, so uv uses the venv of its working directory's
+    project."""
     env = {key: value for key, value in os.environ.items()
            if key not in ("VIRTUAL_ENV", "UV_PROJECT_ENVIRONMENT")}
     env.setdefault("UV_HTTP_RETRIES", "5")
@@ -95,8 +69,6 @@ def _env() -> dict[str, str]:
 
 
 def run(argv: list[str], cwd: Path, *, show: bool = True) -> tuple[int, str]:
-    """`argv` in `cwd`: its exit code and its output, stdout and stderr
-    together, shown as it comes when `show`."""
     if show:
         msgs.say(msgs.BUMP_RUNNING, command=shlex.join(argv), directory=cwd, flush=True)
     process = subprocess.Popen(argv, cwd=cwd, env=_env(), stdin=subprocess.DEVNULL, text=True,
@@ -112,7 +84,6 @@ def run(argv: list[str], cwd: Path, *, show: bool = True) -> tuple[int, str]:
 
 
 def git(repo: Path, *args: str) -> str:
-    """`git -C repo ARGS`, its stdout stripped; a failure is a BumpFailed."""
     code, output = run(["git", "-C", str(repo), *args], repo, show=False)
     if code != 0:
         raise BumpFailed(msgs.BUMP_STEP_FAILED.text(step="git " + " ".join(args), error=error_of(output)))
@@ -120,8 +91,6 @@ def git(repo: Path, *args: str) -> str:
 
 
 def error_of(output: str) -> str:
-    """What a failed command said, on one line: from its first error line on,
-    else its last line."""
     lines = [line.strip() for line in output.splitlines() if line.strip(" │╰─▶×")]
     if not lines:
         return msgs.BUMP_NO_OUTPUT.text()
@@ -138,8 +107,6 @@ def _name(name: str) -> str:
 
 
 def locked(lock_text: str) -> dict[str, str]:
-    """Each package in uv.lock and its version; a name locked at more than
-    one version has them joined by ` | `."""
     found: dict[str, list[str]] = {}
     for package in tomllib.loads(lock_text).get("package", []):
         found.setdefault(_name(package["name"]), []).append(str(package.get("version", "?")))
@@ -148,14 +115,11 @@ def locked(lock_text: str) -> dict[str, str]:
 
 
 def changes(old: dict[str, str], new: dict[str, str]) -> list[tuple[str, str | None, str | None]]:
-    """(name, old version, new version) for each package the lock moved,
-    added (old None) or dropped (new None), by name."""
     return [(name, old.get(name), new.get(name)) for name in sorted(old.keys() | new.keys())
             if old.get(name) != new.get(name)]
 
 
 def _requirements(project: dict) -> list[str]:
-    """Every requirement string pyproject.toml declares."""
     found = list(project.get("project", {}).get("dependencies", []))
     for group in project.get("project", {}).get("optional-dependencies", {}).values():
         found.extend(group)
@@ -165,8 +129,6 @@ def _requirements(project: dict) -> list[str]:
 
 
 def raise_floors(text: str, moved: dict[str, str]) -> tuple[str, list[str]]:
-    """pyproject.toml `text` with each `>=` floor of a package in `moved`
-    raised to its new version there, and the requirements now declared."""
     raised = []
     for requirement in _requirements(tomllib.loads(text)):
         match = _FLOOR.match(requirement)
@@ -182,8 +144,6 @@ def raise_floors(text: str, moved: dict[str, str]) -> tuple[str, list[str]]:
 
 
 def bump_version(text: str) -> tuple[str, str]:
-    """pyproject.toml `text` with the project's patch version one up, and
-    the new version."""
     found = list(_VERSION.finditer(text))
     if len(found) != 1:
         raise BumpFailed(msgs.BUMP_NO_VERSION.text(count=len(found)))
@@ -204,12 +164,10 @@ def change_text(change: tuple[str, str | None, str | None]) -> str:
 # --- what failed ----------------------------------------------------------
 
 def failing_tests(output: str) -> list[str]:
-    """The tests a pytest run's summary names as failed or in error."""
     return list(dict.fromkeys(match[1] for line in output.splitlines() if (match := _TEST.match(line))))
 
 
 def lint_findings(output: str) -> list[str]:
-    """`CODE path:line` for each finding of `ruff check --output-format concise`."""
     return list(dict.fromkeys(f"{match[3]} {match[1]}:{match[2]}" for line in output.splitlines()
                               if (match := _FINDING.match(line))))
 
@@ -252,8 +210,6 @@ def _culprits(on_main: bool, found: list, moved: list) -> str:
 
 
 def diagnose(tree: Path, moved: list, lint: tuple[int, str], tests: tuple[int, str]) -> str:
-    """What failed, for the threads line: the lint findings and failing tests
-    and the package each comes with."""
     said = []
     if lint[0] != 0:
         code, output = run(["uv", "run", "ruff", "check", "--output-format", "concise", "."], tree, show=False)
@@ -300,7 +256,6 @@ def _log_hint() -> str:
 
 
 def note(path: Path, line: str) -> None:
-    """Append `line` to the threads file, on a line of its own."""
     path.parent.mkdir(parents=True, exist_ok=True)
     before = path.read_bytes() if path.exists() else b""
     start = "" if before.endswith(b"\n") or not before else "\n"
@@ -311,8 +266,6 @@ def note(path: Path, line: str) -> None:
 # --- the checkout ---------------------------------------------------------
 
 def checkout(repo: Path | None = None) -> Path:
-    """The checkout to bump: `repo`, else the one this js runs from. It is a
-    git repository's main working tree, the one `just install` runs from."""
     repo = (repo or Path(__file__).resolve().parent.parent).expanduser().resolve()
     code, top = run(["git", "-C", str(repo), "rev-parse", "--show-toplevel"], repo if repo.is_dir() else Path.cwd(),
                     show=False)
@@ -324,8 +277,7 @@ def checkout(repo: Path | None = None) -> Path:
 
 
 def hold(repo: Path):
-    """The open lock file when this run holds the checkout's bump lock, else
-    None: a run is going, and its pid is on stderr."""
+    """None when another run holds the lock; its pid goes to stdout."""
     handle = (repo / git(repo, "rev-parse", "--git-common-dir") / LOCK_FILE).open("a+", encoding="utf-8")
     try:
         fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -357,7 +309,6 @@ def drop_leftovers(repo: Path) -> None:
 
 
 def launcher_runs(repo: Path) -> bool:
-    """Whether the js launcher `just install` wrote runs `repo`."""
     try:
         head = (paths.user_home() / ".local" / "bin" / "js").read_text(encoding="utf-8", errors="replace")[:512]
     except OSError:
@@ -431,7 +382,7 @@ def attempt(repo: Path, *, dry_run: bool) -> int:
         tests = run(["just", "test-all", "--force"], tree)
         if lint[0] != 0 or tests[0] != 0:
             raise BumpFailed(diagnose(tree, moved, lint, tests))
-        # a change, `rich 1.0 → 2.0`, is never split across lines
+        # NUL stands in for spaces so textwrap keeps a change up to 72 characters whole.
         body = msgs.BUMP_COMMIT_BODY.text(
             changes=", ".join(change_text(change).replace(" ", "\0") for change in moved),
             floors=msgs.BUMP_COMMIT_FLOORS.text(floors=", ".join(floors)) if floors else msgs.BUMP_COMMIT_NO_FLOORS.text(),

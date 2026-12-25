@@ -1,5 +1,3 @@
-"""Subprocess helpers that cap retained stdout/stderr while still draining pipes."""
-
 from __future__ import annotations
 
 import contextlib
@@ -33,7 +31,6 @@ class CappedProcessResult:
 
 
 def utf8_end(buf: bytes | bytearray) -> int:
-    """Length of ``buf`` without a trailing, incomplete UTF-8 character."""
     for back in range(1, min(4, len(buf)) + 1):
         byte = buf[-back]
         if byte < 0x80:
@@ -45,7 +42,6 @@ def utf8_end(buf: bytes | bytearray) -> int:
 
 
 def _utf8_start(buf: bytes | bytearray) -> int:
-    """Offset of the first byte in ``buf`` that is not a continuation byte."""
     for index in range(min(3, len(buf))):
         if not 0x80 <= buf[index] < 0xC0:
             return index
@@ -138,7 +134,6 @@ class _StreamCapture:
                 except OSError:
                     self._abandon_spill()
             if self.spill_path is not None:
-                # `count` looks at every byte, `replace` jumps from line to line.
                 self.newlines += len(chunk) - len(chunk.replace(b"\n", b""))
             self._total += len(chunk)
             rest = chunk
@@ -152,7 +147,6 @@ class _StreamCapture:
                     del self._tail[: len(self._tail) - self._tail_cap]
 
     def close(self) -> None:
-        """Stop writing the spill file; the reader has fed its last chunk."""
         with self._lock:
             self._closed = True
             if self._file is not None:
@@ -163,8 +157,6 @@ class _StreamCapture:
                 self._file = None
 
     def ensure_spilled(self) -> Path | None:
-        """The path holding the whole stream, writing it now if it is still
-        all in memory. None when there is no spill path or it failed."""
         with self._lock:
             self._start_spill()
             if self._file is not None:
@@ -180,8 +172,6 @@ class _StreamCapture:
             return self._total
 
     def snapshot(self) -> tuple[bytes, bool]:
-        """The kept bytes and whether any were dropped. Past the cap of a
-        spilling capture, the head and tail are joined without their middle."""
         with self._lock:
             return bytes(self._head + self._tail), self._dropped()
 
@@ -240,7 +230,6 @@ class _StreamCapture:
 
 
 def _pids() -> list[int]:
-    """Every process there is (none where there is no /proc)."""
     try:
         return [int(name) for name in os.listdir("/proc") if name.isdecimal()]
     except OSError:
@@ -248,7 +237,6 @@ def _pids() -> list[int]:
 
 
 def descendants(root_pid: int) -> list[tuple[int, int]]:
-    """Pids and process groups below a process, including children in new sessions."""
     children: dict[int, list[tuple[int, int]]] = {}
     for pid in _pids():
         try:
@@ -281,7 +269,6 @@ def session_members(sid: int) -> list[int]:
 
 
 def kill_pids(pids: Iterable[int]) -> None:
-    """SIGKILL each of ``pids``; one that is gone is skipped."""
     for pid in pids:
         with contextlib.suppress(OSError):
             os.kill(pid, signal.SIGKILL)
@@ -309,11 +296,7 @@ def _log_kill(proc: subprocess.Popen, members: list[int]) -> None:
 
 
 def _signal_tree(proc: subprocess.Popen) -> None:
-    """SIGKILL the child and everything in its session. The child leads a new
-    session, and a grandchild that moves to its own process group (``timeout``
-    does, and so does any job-control shell) stays in it; killing the group
-    alone left those running and the box busy. Returns without waiting for
-    them to die."""
+    """Kills the session, not just the group: timeout moves itself to its own group."""
     members = session_members(proc.pid)
     _log_kill(proc, members)
     kill_pids(members)
@@ -357,11 +340,9 @@ class CappedProcess:
         return self._result is None and self.proc.poll() is None
 
     def elapsed(self) -> float:
-        """Seconds it has run; once it has exited, how long it ran."""
         return (self._ended or time.monotonic()) - self.started
 
     def stream(self, name: str) -> _StreamCapture:
-        """The capture of ``stdout`` or ``stderr``."""
         return self._captures[name]
 
     def _read(self) -> None:
@@ -401,9 +382,8 @@ class CappedProcess:
             self._wake.set()
 
     def _collect(self) -> CappedProcessResult:
-        """The result of a process that has exited, once its streams are drained."""
         returncode = self.proc.wait()
-        # The reader is at most its grace behind the exit.
+        # Reader ends within READER_GRACE_S of exit; a pipe_idle caller gets here drained or killed.
         deadline = time.monotonic() + READER_GRACE_S + 0.5
         while not self._drained and (left := deadline - time.monotonic()) > 0:
             self._wake.wait(left)
@@ -433,7 +413,6 @@ class CappedProcess:
         return self._collect()
 
     def stop_waiting(self) -> None:
-        """End a ``wait`` blocked on it; the process goes on."""
         self._wake.set()
 
     def send_kill(self) -> None:
@@ -445,7 +424,6 @@ class CappedProcess:
             _signal_tree(self.proc)
 
     def kill(self) -> CappedProcessResult:
-        """`send_kill`, and what was captured before the end."""
         self.send_kill()
         return self._collect()
 

@@ -1,11 +1,4 @@
-"""Dynamic model capability lookup backed by models.dev data.
-
-A lookup uses the catalog there is (`model_catalog`) and reads from it only
-the rows that may answer. When the catalog is older than MODEL_CATALOG_AGE_MAX
-(8 hours by default) and MODEL_CATALOG_AUTO_REFRESH is on, a detached process
-downloads a new one, and lookups read it once it is in place. A forced refresh
-is available from js CLI/REPL commands.
-"""
+"""A stale catalog serves lookups while a detached process fetches its replacement."""
 
 from __future__ import annotations
 
@@ -35,7 +28,6 @@ from . import (
 )
 from .model_catalog import CatalogStatus, ModelRow
 
-# A local server that has not answered in this many seconds is not up.
 _LOCAL_PROBE_MAX_S = 3.0
 _OPENAI_PROBE_TRANSPORTS = {"openai_compatible", "custom_openai", "openai"}
 _LOCAL_PROBE_TRANSPORTS = {"ollama", "llama.cpp", *_OPENAI_PROBE_TRANSPORTS}
@@ -55,7 +47,6 @@ _catalog_generation = 0
 
 
 def _catalog_cache(maxsize: int):
-    """Keep a lookup that spans a refresh in the generation it started in."""
     def decorate(read):
         @lru_cache(maxsize=maxsize)
         def cached(generation, *args, **kwargs):
@@ -72,7 +63,6 @@ def _catalog_cache(maxsize: int):
 
 
 def reset_caches() -> None:
-    """Drop every catalog lookup and probe answer held; the next lookup reads again."""
     global _catalog_generation
     with _catalog_lock:
         _catalog_generation += 1
@@ -87,13 +77,10 @@ def _rows(word: str) -> tuple[ModelRow, ...]:
 
 
 def _rows_for(request: str) -> tuple[ModelRow, ...]:
-    """The catalog rows that may name the model ``request`` names: the ten
-    thousand others are never read."""
     return _rows(model_matching.search_word(request))
 
 
 def release_date(model_id: str) -> str:
-    """When ``model_id`` came out (`model_matching.released`)."""
     return model_matching.released(model_id, _rows_for(model_id))
 
 
@@ -122,18 +109,7 @@ def _normalize_request(model_id: str, provider_id: str | None) -> tuple[str, str
 
 
 def accepts_image_input(model_id: str) -> bool | None:
-    """Whether models.dev records image as an input modality for ``model_id``.
-
-    Keyed on the MODEL, not the provider: the same model reached through a proxy,
-    a router prefix, or a local server has the same input modalities. The row
-    that answers is the one routed limits come from (maker first, an effort
-    suffix like ``-high`` dropped); with none, any catalog model of that bare
-    name taking image says yes; with none, the model it derives from or the
-    one family it is short for (`model_matching.match_family`:
-    ``qwen4-35b-unbound`` and ``qwen4-35b`` answer as ``qwen4-35b-a3b``).
-    Returns None when the catalog has never heard of the model, so the caller
-    can fall back.
-    """
+    """Keyed on the model, not the route; None when the catalog does not know it."""
     ensure_fresh_catalog()
     return _accepts_image_input(model_id)
 
@@ -154,16 +130,12 @@ def _accepts_image_input(model_id: str) -> bool | None:
 
 
 def _letters(model_id: str) -> str:
-    """The letters and digits of a model name: `glm-53` is `glm-5.3`."""
     return re.sub(r"[-:]", "", model_matching.name_key(model_id))
 
 
 def _row_takes_image(row: ModelRow, rows: tuple[ModelRow, ...]) -> bool:
-    """``row``'s image input. A maker's row answers alone. A reseller's row
-    (picked for its limits, when the maker has none) is outvoted by any row of
-    the same model that takes image: resellers disagree, and an image sent to
-    a model that cannot take it is refused once and remembered
-    (`config.mark_text_only`), while one withheld is dropped without a word."""
+    """A maker's row answers alone; a reseller's yields to any same-model row taking image: an image
+    sent in vain is refused once and remembered (`config.mark_text_only`)."""
     if row.image_input or model_matching.issuer_rank(row) == 1:
         return bool(row.image_input)
     key = model_matching.name_key(row.model_id)
@@ -171,12 +143,11 @@ def _row_takes_image(row: ModelRow, rows: tuple[ModelRow, ...]) -> bool:
 
 
 def _served_context_window(payload: Any) -> int | None:
-    """The context window a server's model payload states, wherever in it."""
     return served_limits.find_positive_int(payload, served_limits.SERVED_CONTEXT_KEYS)
 
 
 def _join_url(base_url: str, suffix: str) -> str:
-    """``suffix`` under ``base_url``, whose query stays at the end, as in the chat's own requests."""
+    """The query stays at the end, so a base URL's own query survives the join."""
     base, _mark, query = base_url.partition("?")
     url = f"{base.rstrip('/')}/{suffix.lstrip('/')}"
     return f"{url}{'&' if '?' in url else '?'}{query}" if query else url
@@ -196,14 +167,10 @@ def _request_json(method: str, url: str, *, json_body: dict[str, Any] | None = N
 
 
 class _NoAnswer(Exception):
-    """A server did not answer a request (`_served_json`)."""
+    pass
 
 
-# What servers answered, by request: one fetch of a page per process, shared
-# by every probe that reads it (a model listing answers both the context window
-# and image input). A failed request raises `_NoAnswer` and is tried again
-# after SERVED_RETRY_S: a server still starting is asked again, a dead one
-# costs one timeout a minute rather than one per lookup.
+# An answer is kept until reset_caches; a failed request is retried after SERVED_RETRY_S.
 _served_pages: dict[tuple[str, str, str], tuple[float, Any]] = {}
 SERVED_RETRY_S = 60.0
 
@@ -228,8 +195,7 @@ def _served_json(method: str, url: str, *, json_body: dict[str, Any] | None = No
 
 
 def _listing_entries(payload: Any) -> list[dict] | None:
-    """The model entries of a server's model listing: OpenAI's `data`, or the
-    `models` of LM Studio's /api/v1/models; None when ``payload`` is no listing."""
+    """OpenAI lists models under `data`; LM Studio under `models`."""
     if isinstance(payload, dict):
         payload = next((payload[key] for key in ("data", "models") if isinstance(payload.get(key), list)), None)
     if not isinstance(payload, list):
@@ -238,9 +204,7 @@ def _listing_entries(payload: Any) -> list[dict] | None:
 
 
 def _entry_names(entry: dict) -> list[str]:
-    """Every name a listing entry answers to: its id (OpenAI), key (LM Studio),
-    name or model (ollama), llama.cpp's aliases and LM Studio's loaded
-    instance ids."""
+    """Server-specific keys: `aliases` (llama.cpp) and `loaded_instances` (LM Studio)."""
     names = [entry.get(key) for key in ("id", "key", "name", "model")]
     aliases = entry.get("aliases")
     names += aliases if isinstance(aliases, list) else []
@@ -250,10 +214,7 @@ def _entry_names(entry: dict) -> list[str]:
 
 
 def _listed_entry(payload: Any, model_id: str) -> dict | None:
-    """``model_id``'s entry in a server's model listing: by a name it answers
-    to, then by the same name spelled another way (`moondream` for ollama's
-    `moondream:latest`), then the one model a server lists, which is the one
-    it serves whatever it is called."""
+    """Falls back to the only listed model, guessing a single-model server serves it."""
     entries = _listing_entries(payload)
     if not entries:
         return None
@@ -305,11 +266,7 @@ def probe_local_context_window(
     *,
     base_url: str | None = None,
 ) -> int | None:
-    """Best-effort context-window probe for the server that will serve the model.
-
-    An explicit ``provider_id`` is the route's provider and wins over a
-    provider-like prefix in the model name: ``Alibaba/Qwen3.8-27B`` behind a
-    local openai-compatible server is probed at that server, not at Alibaba."""
+    """An explicit provider_id wins over a provider-like prefix in the model name."""
     if not _settings.live_value("MODEL_CONTEXT_PROBE"):
         return None
     target = _probe_target(model_id, provider_id, base_url)
@@ -329,11 +286,6 @@ def probe_local_context_window(
 def _probe_target(
     model_id: str, provider_id: str | None, base_url: str | None,
 ) -> tuple[providers.ProviderDef, str, str] | None:
-    """The route's provider, its server's base URL and the model name that
-    server knows, for a probe; None when the route has no server to ask.
-
-    An explicit ``provider_id`` is the route's provider and wins over a
-    provider-like prefix in the model name."""
     model_id, provider_id = _normalize_request(model_id, provider_id)
     provider = providers.get_provider(provider_id)
     if provider is None or provider.transport not in _LOCAL_PROBE_TRANSPORTS:
@@ -349,9 +301,6 @@ def _probe_target(
 
 
 def _self_hosted(provider: providers.ProviderDef, base_url: str) -> bool:
-    """Whether the route goes to a server of the user's own: a local server
-    provider, an endpoint he named, or a loopback, private or bare host name
-    (`localhost`, `192.168.x.x`, `box`)."""
     if provider.local or provider.transport in {"ollama", "llama.cpp"}:
         return True
     if providers.is_custom_base_url(provider, base_url):
@@ -368,50 +317,33 @@ def _self_hosted(provider: providers.ProviderDef, base_url: str) -> bool:
 
 @dataclass(frozen=True)
 class ServedModel:
-    """What a model's own server says about it: whether it takes image input
-    (None when the server does not say) and the other names it gives the
-    model (`root`, `parent`, its model path) for a catalog lookup."""
-
     image_input: bool | None = None
     names: tuple[str, ...] = ()
 
 
 def _reported_image(payload: Any) -> bool | None:
-    """Whether a server's own description of one model says it takes image
-    input, read in that server's words; None when it does not say. Only the
-    model's own fields are read, never a neighbour's."""
     if not isinstance(payload, dict):
         return None
     capabilities = payload.get("capabilities")
     if isinstance(capabilities, dict):
-        # Radiance GET /v1/models data[].capabilities.image: core/server/admin.cpp
-        # (caps["image"]), core/server/oai.cpp model_card (github.com/opengfx1030/radiance).
-        # LM Studio GET /api/v1/models models[].capabilities.vision:
-        # https://lmstudio.ai/docs/developer/rest/list
+        # Radiance names the flag `image`, LM Studio `vision`.
         for key in ("image", "vision"):
             if isinstance(capabilities.get(key), bool):
                 return capabilities[key]
     if isinstance(capabilities, list) and capabilities and all(isinstance(item, str) for item in capabilities):
-        # Ollama POST /api/show and GET /api/tags capabilities ("vision"):
-        # api/types.go ShowResponse.Capabilities, types/model/capability.go
-        # CapabilityVision (github.com/ollama/ollama). llama.cpp's
-        # Ollama-style models[] ("multimodal"): tools/server/server-context.cpp
-        # get_res_models (github.com/ggml-org/llama.cpp).
+        # Ollama's /api/show names it `vision`.
         return "vision" in capabilities or "multimodal" in capabilities
     architecture = payload.get("architecture")
     if isinstance(architecture, dict) and isinstance(architecture.get("input_modalities"), list):
-        # llama.cpp GET /v1/models data[].architecture.input_modalities:
-        # tools/server/server-common.cpp server_model_architecture_json; the
-        # same field OpenRouter lists (https://openrouter.ai/docs/api/reference/list-available-models).
+        # llama.cpp's /v1/models lists image in architecture.input_modalities.
         return "image" in architecture["input_modalities"]
     modalities = payload.get("modalities")
     if isinstance(modalities, dict) and isinstance(modalities.get("vision"), bool):
-        # llama.cpp GET /props modalities.vision: tools/server/server-context.cpp get_res_props.
+        # llama.cpp's /props reports this as modalities.vision.
         return modalities["vision"]
     if isinstance(payload.get("has_image_understanding"), bool):
-        # SGLang GET /model_info (and the older /get_model_info):
-        # python/sglang/srt/entrypoints/server_utils.py build_model_info_fields
-        # (github.com/sgl-project/sglang).
+        # SGLang's /model_info reports has_image_understanding; /get_model_info is its deprecated
+        # name.
         return payload["has_image_understanding"]
     if payload.get("type") in {"vlm", "llm", "embeddings"}:
         # LM Studio GET /api/v0/models data[].type:
@@ -425,13 +357,8 @@ _SNAPSHOT = re.compile(r"[0-9a-f]{40}")
 
 
 def _loaded_names(value: Any) -> list[str]:
-    """Model names in what a server says it loaded: a repo id
-    (`Qwen/Qwen4-35B-A3B`), a directory, a weights file, a Hugging Face cache
-    path (`models--org--Name/snapshots/<sha>/name.gguf` gives `name` and
-    `Name`). vLLM and SGLang `root`/`parent`
-    (vllm/entrypoints/openai/models/serving.py, sglang .../http_server.py
-    ModelCard), Radiance `root`, llama.cpp's `id` and `model_path` when no
-    alias is set."""
+    """Hugging Face cache dirs (`models--org--Name`) give `Name`; a weights file gives stem and
+    directory."""
     if not isinstance(value, str):
         return []
     parts = [part for part in re.split(r"[\\/]+", value.strip()) if part]
@@ -475,26 +402,13 @@ def _ask_lmstudio(base_url: str, model_id: str) -> tuple[bool | None, list[str]]
     return None, []
 
 
-# A server's own capability endpoints, for when its model listing does not say.
 _SERVER_ASK = {"llama.cpp": _ask_llamacpp, "ollama": _ask_ollama, "sglang": _ask_sglang, "lmstudio": _ask_lmstudio}
-# What `owned_by` in a /v1/models entry says about the server behind it:
-# llama.cpp "llamacpp" (server-context.cpp get_res_model_info), SGLang
-# "sglang" (protocol.py ModelCard), ollama the model's namespace, "library"
-# for its own models (openai/openai.go ListCompletion).
+# Ollama's owned_by is the model's namespace; only its own models (`library`) are recognised here.
 _OWNED_BY = {"llamacpp": "llama.cpp", "sglang": "sglang", "library": "ollama"}
 
 
 def served_model(model_id: str, provider_id: str | None = None, *, base_url: str | None = None) -> ServedModel:
-    """What the route's own server reports about ``model_id``.
-
-    Only a server of the user's own is asked (`_self_hosted`): an OpenAI-shaped
-    local server or an endpoint he named. Its model listing (GET /models,
-    fetched once per process and shared with the context-window probe) is read
-    first; when it does not say whether the model takes images, the server's
-    own capability endpoint is, picked by the provider (ollama, llama.cpp, LM
-    Studio, SGLang) or by the listing's `owned_by`. A server that does not
-    answer says nothing.
-    """
+    """Asks only a self-hosted server; one that does not answer gives an empty ServedModel."""
     target = _probe_target(model_id, provider_id, base_url)
     if target is None or not _self_hosted(target[0], target[1]):
         return ServedModel()
@@ -521,7 +435,6 @@ def served_model(model_id: str, provider_id: str | None = None, *, base_url: str
 
 
 def refresh_catalog() -> CatalogStatus:
-    """Download the catalog now and read lookups from it; raises when that fails."""
     status = model_catalog.download()
     with _catalog_lock:
         model_catalog.activate(status.db_path)
@@ -533,17 +446,12 @@ def refresh_catalog() -> CatalogStatus:
 # replaces it, they are dropped.
 _seen_db: list = []
 
-# The last catalog check, by what decided it: the catalog and status files as
-# they stood and the refresh settings. Every model call asks several times;
-# for CATALOG_CHECK_S the answer is reused instead of opening the database
-# again.
+# Checks are reused for CATALOG_CHECK_S, keyed by the files and refresh settings they came from.
 _checked: dict[tuple, tuple[float, CatalogStatus | None]] = {}
 CATALOG_CHECK_S = 60.0
 
 def ensure_fresh_catalog() -> CatalogStatus | None:
-    """The catalog to look models up in, without waiting on models.dev: a
-    stale one is used as it is while a process of its own refreshes it, and
-    the lookups read the new one once it lands."""
+    """A stale catalog is used while a detached process refreshes it."""
     with _catalog_lock:
         path = paths.model_catalog_db_path()
         db = (path, paths.file_stamp(path))
@@ -567,9 +475,7 @@ def ensure_fresh_catalog() -> CatalogStatus | None:
 
 
 def run_refresh_model_catalog(args: argparse.Namespace) -> int | None:
-    """`js --refresh-model-catalog`: refresh the catalog now. Exits 1 when the
-    refresh fails and 0 when it is the only mode on the command line; None lets
-    the mode beside it run."""
+    """Returns None when the refresh worked and another mode is on the command line."""
     if not force_refresh_model_catalog():
         return 1
     alone = (args.prompt is None and not args.commit and args.compact is None and args.bench is None
@@ -591,9 +497,7 @@ def force_refresh_model_catalog() -> bool:
 
 
 def _refresh_opencode_go_prices() -> bool:
-    """Fetch opencode-go's price list now when one of the logins is
-    opencode-go's: with MODEL_CATALOG_AUTO_REFRESH off, this is how a stale
-    one is renewed. False when the fetch failed."""
+    """With MODEL_CATALOG_AUTO_REFRESH off, a stale opencode-go price list is renewed here."""
     from . import opencode_go_prices
 
     if not opencode_go_prices.in_use():
@@ -609,17 +513,12 @@ def _refresh_opencode_go_prices() -> bool:
 
 @_catalog_cache(maxsize=512)
 def lookup_limits(model_id: str, provider_id: str | None = None) -> ModelLimits | None:
-    """Resolve exact IDs, routed names and newest dated family aliases.
-
-    Explicit catalog providers retain their own limits. Routed names prefer
-    the model maker; latest aliases compare release dates within the family.
-    """
+    """Routed names prefer the model's maker; `-latest` aliases compare release dates."""
 
     model_id, provider_id = _normalize_request(model_id, provider_id)
     candidates = _provider_candidates(provider_id)
 
-    # A provider-pinned exact id answers first, `-latest` ids included: OpenAI
-    # ships real ids like gpt-5.2-chat-latest with their own limits.
+    # OpenAI and Google ship real ids ending in `-latest` with their own limits.
     for candidate in candidates:
         model = modelsdotdev.get_model_by_id(f"{candidate}:{model_id}")
         if model is not None:
@@ -678,38 +577,20 @@ def max_output_tokens(model_id: str, provider_id: str | None = None) -> int | No
 
 
 def resolve_max_output(model_id: str, provider_id: str | None = None) -> int | None:
-    """Per-model output cap from server cache or models.dev metadata, else unset."""
     cached = cached_server_limits(model_id, provider_id)
     if cached is not None and cached.max_output_tokens is not None:
         return cached.max_output_tokens
     return max_output_tokens(model_id, provider_id)
 
 
-# Providers that are the user's own hardware: a call there costs nothing,
-# whatever model it runs. The one place the route, not the model, sets the
-# price. `local` is the owner's own GPU login; a registry provider marked
-# `local` (ollama, llama.cpp) is a server on this box.
+# Priced at $0; a provider marked `local` counts too, which includes the cliproxyapi proxy.
 OWN_HARDWARE_PROVIDERS = frozenset({"local"})
 FREE_TIERS = (modelsdotdev.Cost(input=0.0, output=0.0, min_context=0, cache_read=0.0, cache_write=0.0),)
-# Whose row prices a model its maker does not price, after the route's own
-# and before any other seller.
 PRICE_FALLBACK_PROVIDERS = ("opencode", "openrouter")
 
 
 def model_prices(model_id: str, provider_id: str | None = None) -> tuple[Any, ...] | None:
-    """The models.dev price tiers of the model a call ran on, in dollars per
-    million tokens, lowest ``min_context`` first; None when the catalog has no
-    price for it.
-
-    The price is the MODEL's, whatever route the call took: `cpa/claude-opus-5`
-    costs what anthropic charges, and `cpa/exp/free/deepseek-flash-latest`
-    what deepseek charges for DeepSeek V4.1 Flash (`price_rows`). A model its
-    maker does not price costs what the route charges when the catalog has
-    the route's row of it, else opencode's, openrouter's, any seller's. The one
-    exception is the user's own hardware (`OWN_HARDWARE_PROVIDERS`), which
-    costs $0. A stale catalog is refreshed in the background when
-    auto-refresh is enabled.
-    """
+    """Dollars per million tokens: the maker's price if its row has one, else the route's."""
     ensure_fresh_catalog()
     return _model_prices(model_id, provider_id)
 
@@ -724,9 +605,6 @@ def own_hardware(provider_id: str | None) -> bool:
 
 
 def _routes(model_id: str, provider_id: str | None) -> tuple[str, ...]:
-    """The catalog providers a call goes through: its provider, and a provider
-    named by a route segment of the model id (`opencode-go` in cpa's
-    `opencode-go/deepseek-v4.1-flash`)."""
     found = list(_provider_candidates(provider_id, include_sdk=False))
     for segment in model_id.split("/")[:-1]:
         normalized = providers.normalize_provider_id(segment)
@@ -736,13 +614,7 @@ def _routes(model_id: str, provider_id: str | None) -> tuple[str, ...]:
 
 
 def price_rows(model_id: str, routes: tuple[str, ...] = ()) -> list[str]:
-    """The catalog rows (`provider:model`) that may price ``model_id``, best
-    first: the rows of every spelling of the model (`model_matching.same_model`),
-    its maker's first (claude: anthropic, deepseek: deepseek, glm: zai), then
-    the row of a provider in ``routes`` the call went through, which is what
-    it charged (opencode-go's deepseek-v4.1-flash-fast), then
-    `PRICE_FALLBACK_PROVIDERS`, then every other seller by name. The name is
-    looked for in each of its `model_matching.spellings`."""
+    """Best first: the model's maker, then a route the call went through, then fallback sellers."""
     rows: list[ModelRow] = []
     for request in model_matching.spellings(model_id, _rows_for(model_id)):
         names = model_matching.same_model(request)

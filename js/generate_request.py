@@ -1,5 +1,3 @@
-"""A media endpoint's native HTTP: the operation as its request (`prepare`), and
-the request sent and its artifacts fetched (`execute`)."""
 from __future__ import annotations
 
 import base64
@@ -199,7 +197,6 @@ def google_image(a, base):
 
 
 def prepare(a):
-    """The request ``a`` is on the endpoint of ``a.route``."""
     route = a.route
     base = route.base_url or {"openai": "https://api.openai.com/v1", "mistral": "https://api.mistral.ai/v1",
                               "elevenlabs": "https://api.elevenlabs.io/v1"}.get(route.provider_id)

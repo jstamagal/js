@@ -34,9 +34,6 @@ class SurfaceJournal:
         return dict(self._prior or {})
 
     def record_operator(self, change: dict, unloaded: Iterable[str] = ()) -> None:
-        """Append the saved surface with the operator's `/tools` change in
-        place of its own; an empty ``change`` leaves the agent's own set.
-        The tools named in ``unloaded`` are off its loaded set."""
         state = {"ids": [], "mcp_sources": [], **self.saved, **self._scope}
         state.pop("operator", None)
         # The servers of MCP tools the change adds, so a resume connects them.
@@ -48,8 +45,6 @@ class SurfaceJournal:
         self._append(state)
 
     async def restore(self) -> None:
-        """Restore the surface saved under this scope, then journal every
-        change the registry reports."""
         if self._prior is not None:
             await self._registry.restore(self._prior)
         listed = memory.load_tool_list(self._file, scope=self._scope) if self._file else self._unsaved.get("specs")

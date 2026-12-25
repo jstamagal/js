@@ -56,7 +56,6 @@ def _tool_settings(tool_context: ToolContext | None) -> Any:
 
 
 def closed_terminals() -> list[int]:
-    """Which of stdin, stdout and stderr are on a terminal that has closed."""
     def closed(fd: int) -> bool:
         try:
             termios.tcgetattr(fd)
@@ -68,8 +67,7 @@ def closed_terminals() -> list[int]:
 
 
 def leave_closed_terminals() -> None:
-    """Put /dev/null in the place of a terminal that has closed, which fails
-    every write: a run that ends still has things to say on its way out."""
+    """Writes to a closed terminal fail with EIO, which would break the run's last output."""
     with open(os.devnull, "r+b", buffering=0) as nothing:
         for fd in closed_terminals():
             os.dup2(nothing.fileno(), fd)
@@ -80,9 +78,7 @@ STOP_LIMIT_S = 10
 
 
 def end_within_limit(last: Callable[[], object] = lambda: None) -> None:
-    """Kill this process and all it started STOP_LIMIT_S from now, after
-    ``last``, if it is still there: one that is stuck sees no signal. Called in
-    a signal handler, which may have interrupted `threading` with its lock held."""
+    """After STOP_LIMIT_S: runs `last`, kills the child processes, exits with 1."""
     def end() -> None:
         time.sleep(STOP_LIMIT_S)
         with contextlib.suppress(Exception):
@@ -104,9 +100,7 @@ def signal_children(number: int, group: int | None = None) -> None:
 
 @contextlib.contextmanager
 def stopped_like_ctrl_c() -> Iterator[None]:
-    """While it lasts SIGTERM (a runner, `timeout`) and SIGHUP (the terminal
-    closes) end the body like ^C. The first counts: a shell passes on the
-    SIGHUP js gets from the terminal too, and a logout sends both."""
+    """SIGTERM and SIGHUP raise KeyboardInterrupt once; a shell may send SIGHUP a second time."""
     previous: dict[int, Any] = {}
 
     def stop(*_: object) -> None:
@@ -181,9 +175,6 @@ def _drawn_from(draw: Callable[..., str], *kept: _Kept) -> screen_scrollback.Who
 
 
 class _Run:
-    """The calls between two things the agent says, with the thinking before
-    and between them: one block on the screen, one row on plain stdout."""
-
     def __init__(self, exchange: Any) -> None:
         self.exchange = exchange
         # Each call, and each stretch of thinking (as text while it may
@@ -241,8 +232,7 @@ class ToolTrace:
         return getattr(self._telemetry, "pane", None)
 
     def think(self, text: str) -> None:
-        """Keep the thinking the calm look hides: with the run it came in, else for what comes next.
-        Plain stdout can unfold nothing: there the calls before it are a run."""
+        """Without a pane the thinking is dropped, and the calls before it end their run."""
         if self._pane is None:
             self.settle()
             return
@@ -307,8 +297,6 @@ class ToolTrace:
         return opened
 
     def _follow(self, opened: _OpenCall, tool_context: ToolContext | None) -> None:
-        """Redraw a running command with the tail of its output until it ends."""
-
         command = (opened.args or {}).get("command")
         if opened.done.wait(_LIVE_AFTER_S):
             return
@@ -383,7 +371,6 @@ _SUBAGENT_OUTCOMES = {"ok": msgs.SUBAGENT_OUTCOME_OK, "error": msgs.SUBAGENT_OUT
 
 
 def _subagent_names(event: dict) -> dict:
-    """The holes both subagent lines share: who it is and what it is for."""
     total = event["total"]
     return {
         "name": task_jobs.agent_name(event.get("handle", ""), event.get("path") or event["agent"]),
@@ -393,7 +380,6 @@ def _subagent_names(event: dict) -> dict:
 
 
 def subagent_started_fields(event: dict) -> dict:
-    """SUBAGENT_STARTED's holes from a subagent_start event's fields."""
     return {
         **_subagent_names(event),
         "model": event["model"],
@@ -413,7 +399,6 @@ def _window_words(window: int | None, reason: bool) -> str:
 
 
 def subagent_finished_fields(event: dict) -> dict:
-    """SUBAGENT_FINISHED's holes from a subagent_end event's fields."""
     # A subagent that was stopped can have a prompt and no word of its output.
     counts = {name: f"{event[name]:,}" if event.get(name) else "—" for name in ("prompt_tokens", "output_tokens")}
     tokens = msgs.SUBAGENT_TOKENS.words(**counts) if set(counts.values()) != {"—"} else ""
@@ -426,7 +411,6 @@ def subagent_finished_fields(event: dict) -> dict:
 
 
 def run_line_rows(fields: list[str]) -> list[str]:
-    """The run line through its format, wrapped between two fields."""
     parts = msgs.RUN_LINE.runs(fields="".join(text_layout.FIELD_BREAK + control_sequences.clean(field) for field in fields))
     return [fset.to_ansi(row) for row in text_layout.field_rows(parts, text_layout.block_width())]
 
@@ -449,14 +433,11 @@ def call_stats_fields(*, label: str, elapsed_s: float, finish: Any, tool_calls: 
 
 @dataclass
 class _Stream:
-    """The Displays one turn's streamed reply is drawn in."""
-
     answer: display.Display | None = None
     thinking: ReasoningDisplay | None = None
 
 
 def _printed_as(event: output.OutputEvent) -> str:
-    """The name `events.DEFAULT_OUTPUT` has ``event`` under."""
     if event.name == "notice":
         fields = event.fields["fields"]
         return f"{fields['operation']} {fields['stage']}" if "stage" in fields else event.fields["message"].name
@@ -478,7 +459,6 @@ class ConsoleSink:
         self._trace = ToolTrace(telemetry)
         self._open: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
         self._streams: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
-        # The row of each subagent that runs, by its handle.
         self._subagents: dict[str, Any] = {}
         # The run line drawn last: it is drawn again only when it changes.
         self._run_fields: list[str] | None = None
@@ -503,8 +483,6 @@ class ConsoleSink:
 
     def _hold(self, name: str, show: Callable[[], None], key: str = "", drop: Callable[[], None] | None = None) -> None:
         self._telemetry.hooks.hold(events.PRINTED_FIRST[name], name, show, key=key, drop=drop)
-
-    # Tool exchanges
 
     def _on_tool_call(self, *, call: Any, name: str, args: dict | None, malformed: bool,
                       context: ToolContext | None, traced: bool = True, deferred: bool = False,
@@ -536,11 +514,8 @@ class ConsoleSink:
         with output.lock_of(self._telemetry):
             self._trace.settle()
 
-    # Lines
-
     def _on_run_line(self, *, fields: list[str], debug: bool) -> None:
-        # Shown while DEBUG is on, as the run starts and again when what it
-        # runs on changes (model, effort, endpoint, tools), not before every turn.
+        # Drawn only under DEBUG, and again only when the fields change.
         if fields == self._run_fields or not debug:
             return
         self._run_fields = list(fields)
@@ -602,7 +577,7 @@ class ConsoleSink:
         self._subagent(msgs.SUBAGENT_STARTED, subagent_started_fields(fields), fields.get("handle", ""))
 
     def _on_subagent_end(self, **fields: Any) -> None:
-        # The board panel says a worker of the main agent finished: only its row here changes, a line would push the chat.
+        # An ok worker without a row prints nothing when a pane shows it.
         if (fields["outcome"] == "ok" and fields.get("handle", "") not in self._subagents
                 and getattr(self._telemetry, "pane", None) and writing_to.get() is None):
             return
@@ -634,8 +609,6 @@ class ConsoleSink:
     def _on_turn_rule(self) -> None:
         if rule := display.turn_rule():
             sys.stdout.write(rule)
-
-    # The streamed reply
 
     def _on_stream_open(self, *, stream: output.Key) -> None:
         self._streams[stream] = _Stream()
@@ -724,13 +697,10 @@ def compaction_events(emit: Callable[..., Any] | None = None, *,
 
 
 def emit_event(telemetry: Telemetry, name: str, /, **fields: Any) -> None:
-    """Emit output event ``name`` to the telemetry's sink."""
     output.sink_of(telemetry).emit(output.event(name, **fields))
 
 
 def settle_tool_trace(telemetry: Telemetry) -> None:
-    """End the run of tool calls: called before anything else is shown
-    and when the turn ends."""
     with output.lock_of(telemetry):
         emit_event(telemetry, "tools_settle")
 

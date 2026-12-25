@@ -1,44 +1,7 @@
-"""The files a worker changes, posted to its board: those outside its own
-places for its parent, those in them for the board alone.
-
-Every program a worker's tools start (its shell commands, its terminal
-sessions, its kernel, and whatever those run in turn) carries js's board
-shim (`board_shim.c`, preloaded with LD_PRELOAD by `board.tool_env`). The
-shim adds a line to the worker's own log, ``ROOT/<seat>/writes``, for each
-file the program opens for writing, creates, renames onto or removes, and
-each directory it makes: `sed -i`'s rename, a Python `open`, a shell
-redirect, a `cp`, `rm` or `mkdir`. The worker's file tools add theirs to the
-same log (`noted`, from `ToolContext.snapshot`). One thread of js reads the
-logs while any worker runs and posts them a burst at a time (`post_changes`).
-
-Why this way: the log is written by the worker's own processes, so a line is
-that worker's and no one else's, whatever else runs on the machine at the
-time (the owner's editor, other agents, builds), and nothing is watched or
-walked. It changes nothing about how a program runs: each call goes on to libc
-as it was made. Watching the filesystem (inotify, fanotify) sees a change but
-not who made it, which on a machine where several agents work at once puts
-other agents' changes on this one; fanotify's mount marks would say who, and
-need root. Tracing the worker's system calls (ptrace, a seccomp listener)
-would see static binaries too, but stops `sudo` and every setuid program,
-slows every file open, and leaves daemons a worker started hanging once js is
-gone. A jail that keeps writes in an overlay sees them only by keeping them
-off the real files. What the shim does not see: a statically linked program
-(most Go binaries), one that drops the environment it was given (`env -i`,
-`sudo`), and anything in a `-C` jail, which cannot write outside its
-directory anyway.
-
-A worker's own places are its working directory (unless that is the home
-directory or /) with the git repository or worktree that holds it, every js
-workspace, the trash, uv's tools and Pythons, every directory it made and
-every git worktree or clone it added (git's post-checkout hook,
-`js.board_hook`). What it made or added is kept in its chat
-(`paths.OWN_FOLDERS_FILE`), so a run that resumes the chat has it too; a
-directory it makes in js's own configuration stays the owner's. A change
-outside its own places is handed to the agent it reports to when the worker is
-board-style (SUBAGENT_BOARD_LIVE), and kept on its board otherwise; a change in
-them is telemetry, for the board alone. Caches, build output, `.git` (git's own
-lines come from its hooks), /tmp and js's var files are not posted at all.
-"""
+"""The files a worker changes, read from the log its LD_PRELOAD shim writes. inotify sees a change
+but not who made it, fanotify needs root to say who, and ptrace stops sudo and every setuid program.
+The shim misses direct syscalls, static binaries, mkstemp, remove(3) and programs given a fresh
+environment."""
 
 from __future__ import annotations
 
@@ -57,20 +20,16 @@ from typing import Any
 from . import board, paths, session_store, swarm
 from .board_hook import OWN, WRITES, shown
 
-# How often the logs are read, and how long a burst of changes is gathered
-# before it is posted (one line for a whole `sed -i *.yaml`).
 TICK_S = 0.5
 SETTLE_S = 1.5
-# A change is posted at most this long after it was made, however long its burst.
 BURST_MAX_S = 10.0
 # A file noted as written that last changed before this was opened for
 # writing and left as it was (a read-write open): not a change.
 FRESH_S = 30.0
-# How many paths one board line names.
 LISTED = 8
 
-# Directories whose changes are never posted: caches, environments, build
-# output, git's own (`js.board_hook` posts commits and pushes).
+# Changes under folders of these names go unposted; git's commits and pushes come from
+# js.board_hook.
 SKIP = frozenset({".git", "node_modules", ".venv", "venv", "__pycache__", ".cache", "target", ".npm", ".rustup",
                   ".cargo", ".mypy_cache", ".pytest_cache", ".ruff_cache", ".tox", ".gradle", ".zig-cache",
                   "zig-out", ".next", ".direnv", ".ipython"})
@@ -107,11 +66,6 @@ def log_of(seat: swarm.Agent) -> Path:
 
 
 def own_folders(context: Any) -> list[str]:
-    """A worker's own places from the start: its working directory unless
-    that is the home directory or /, with the git repository or worktree that
-    holds it; every js workspace (``home/`` of the js home); the trash; uv's
-    tools and Pythons; and the folders earlier runs of its chat made or added
-    (`kept_in`)."""
     own = []
     home = os.path.realpath(paths.user_home())
     cwd = os.path.realpath(getattr(context, "cwd", "") or "/")
@@ -133,9 +87,6 @@ def own_folders(context: Any) -> list[str]:
 
 
 def _may_own(path: str, js_home: str, work: str) -> bool:
-    """Whether a folder a worker makes or adds becomes its own: anywhere but
-    js's own configuration (its agents, jsrc, settings), where what it does
-    stays the owner's business."""
     return not _within(path, (js_home,)) or _within(path, (work,))
 
 
@@ -150,8 +101,6 @@ def _within(path: str, folders: list[str] | tuple[str, ...]) -> bool:
 
 
 def kept_in(context: Any) -> Path | None:
-    """The file in ``context``'s chat that keeps the folders its runs made
-    or added; None for a run that saves no chat."""
     session = getattr(getattr(context, "config", None), "session_file", None)
     if not session or str(session) == os.devnull:
         return None
@@ -167,7 +116,6 @@ def prepare() -> None:
 
 
 def watch(seat: swarm.Agent, context: Any) -> None:
-    """Post the changes ``seat``'s programs and tools make outside its own folder."""
     global _reader
     log_of(seat).touch()
     with _lock:
@@ -184,7 +132,6 @@ def watch(seat: swarm.Agent, context: Any) -> None:
 
 
 def unwatch(seat: swarm.Agent | None) -> None:
-    """``seat``'s run has ended: what its log holds is posted, then it is read no more."""
     with _lock:
         watched = _watched.pop(id(seat), None)
     if watched is not None:
@@ -194,7 +141,6 @@ def unwatch(seat: swarm.Agent | None) -> None:
 
 
 def noted(context: Any, path: str | os.PathLike[str], op: str = "write") -> None:
-    """A file tool of ``context``'s agent is about to change ``path``: its line in the log."""
     seat = getattr(context, "seat", None)
     if seat is None or id(seat) not in _watched:
         return
@@ -222,7 +168,6 @@ def _read_logs() -> None:
 
 
 def _take(watched: _Watched, now: float) -> bool:
-    """Read what the log gained since the last look; True when it gained any."""
     lines, watched.at = board.grown(watched.log, watched.at)
     for line in lines.splitlines():
         op, _, path = line.decode("utf-8", "replace").partition("\t")
@@ -261,7 +206,6 @@ def post_changes(watched: _Watched) -> None:
     added = [path for kind, path in batch
              if kind == OWN and not _within(path, own) and _may_own(path, js_home, work)]
     own.extend(added)
-    # The directories it made, first made first.
     made: list[str] = []
     gained: list[str] = []
     mine_lines, foreign_lines = [], []
@@ -307,13 +251,11 @@ def post_changes(watched: _Watched) -> None:
         board.post(watched.seat, _said(mine_lines, INSIDE), board.CHANGED, deliver=False)
 
 
-# How a changed line says where the changes were.
 OUTSIDE = "outside its folder"
 INSIDE = "in its own places"
 
 
 def _said(lines: list[str], where: str) -> str:
-    """The first line says it all for one change, and leads the list of several."""
     if len(lines) == 1:
         return f"{where}: {lines[0]}"
     more = len(lines) - LISTED

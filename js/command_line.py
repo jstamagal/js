@@ -1,7 +1,4 @@
-"""The js command line: the parser that defines it, an argv read the way that
-parser reads it, and the words that give an option a value.
-
-Everything here that knows which options take a value asks the parser."""
+"""Which options take a value comes from the parser, not a list here."""
 from __future__ import annotations
 
 import argparse
@@ -30,7 +27,7 @@ class _JoinedWordsAction(argparse.Action):
 
 
 class _HelpFormatter(msgs._HelpFormatter, argparse.RawDescriptionHelpFormatter):
-    """The js help, its closing list of commands laid out as written."""
+    pass
 
 
 class _Parser(msgs.ArgumentParser):
@@ -46,8 +43,7 @@ PIECE = re.compile(r"-([pf])(\d+)")
 
 @dataclass(frozen=True)
 class Piece:
-    """One numbered -p (``kind`` "p": text, "-" for stdin) or -f (``kind``
-    "f": a file, "-" for stdin's bytes)."""
+    """Value - reads stdin: text for a p piece, bytes for an f piece."""
 
     kind: str
     order: int
@@ -55,8 +51,6 @@ class Piece:
 
 
 def take_pieces(argv: list[str]) -> tuple[list[str], list[Piece]]:
-    """``argv`` without its numbered -p and -f words and their values, and
-    those pieces sorted by number. Raises ValueError for a -fN with no file."""
     rest: list[str] = []
     pieces: list[Piece] = []
     index = 0
@@ -208,10 +202,7 @@ _NEGATIVE_NUMBER = re.compile(r"-\d+|-\d*\.\d+")
 
 
 def refuse_glued_short_options(argv: list[str]) -> None:
-    """Exit 2 on a single-dash word that is not a defined option. argparse reads
-    one as the short option its first letters name, with the rest glued on as
-    the value: `-sysf FILE` is `-s ysf`, a session. Boolean short flags may
-    cluster (`-qn`); a word with a value-taking letter in it is refused."""
+    """argparse reads -sysf as -s with value ysf; refuse those, allow switch clusters like -qn."""
     known = parser()._option_string_actions
     for token in argv:
         if token == "--":
@@ -228,17 +219,9 @@ def refuse_glued_short_options(argv: list[str]) -> None:
 
 @dataclass(frozen=True)
 class Arg:
-    """One argument of a js command line: an option with the value it takes,
-    or a positional word."""
-
     words: tuple[str, ...]
-    # The option string it names; None for a positional word.
     option: str | None = None
-    # The parser destination the option sets; None for a positional word or
-    # an option the parser does not define.
     dest: str | None = None
-    # The value the option takes, or the positional word; None for an option
-    # that takes none.
     value: str | None = None
     # How a value inside the option's own word is joined to it: "=" for
     # `--flag=value`, "" for `-xVALUE`; None when the value is a word of its
@@ -246,9 +229,7 @@ class Arg:
     sep: str | None = None
 
     def given(self, value: str) -> tuple[str, ...]:
-        """This option taking `value`, written the way this argument is. A
-        value the parser would read as an option when it is a word of its own
-        is joined to the option with `=`."""
+        """Value argparse would read as an option is joined with = to stay a value."""
         if self.sep is not None:
             return (f"{self.option}{self.sep}{value}",)
         if _option(parser(), value) is not None:
@@ -257,8 +238,7 @@ class Arg:
 
 
 def read(argv: list[str]) -> list[Arg]:
-    """`argv` as the js parser reads it. Every word from `--` on is a
-    positional. A cluster of switches (`-qn`) is one Arg named by its first."""
+    """A switch cluster like -qn is one Arg, named by its first switch."""
     js = parser()
     args: list[Arg] = []
     index = 0
@@ -297,9 +277,7 @@ def read(argv: list[str]) -> list[Arg]:
 
 
 def _option(js: argparse.ArgumentParser, word: str) -> tuple[argparse.Action | None, str, str | None, str | None] | None:
-    """(action, option string, sep, inline value) for a word argparse reads as
-    an option, the action None when the parser has no such option; None for
-    a word it reads as a value. The parser has allow_abbrev off."""
+    """Parser has allow_abbrev off, so prefixes of options are not matched."""
     actions = js._option_string_actions
     if not word.startswith("-"):
         return None
@@ -322,14 +300,10 @@ def _option(js: argparse.ArgumentParser, word: str) -> tuple[argparse.Action | N
 
 
 def words(args: list[Arg]) -> list[str]:
-    """The argv `args` were read from, or are rewritten into."""
     return [word for arg in args for word in arg.words]
 
 
 def argv(*given: tuple[str, Any]) -> list[str]:
-    """The words that give each (option, value) pair: nothing for None or
-    False, the option alone for a switch, the option before each item for a
-    repeated option, else the option and the value."""
     actions = parser()._option_string_actions
     out: list[str] = []
     for option, value in given:
@@ -347,15 +321,11 @@ def argv(*given: tuple[str, Any]) -> list[str]:
 
 
 def flag(dest: str) -> str:
-    """The option that sets parser destination `dest`: its long form when it
-    has one."""
     return next(action.option_strings[-1] for action in parser()._actions if action.dest == dest)
 
 
 def options_argv(options: Any) -> list[str]:
-    """The options that give a run `options` (a `cli_options.RunOptions`),
-    each field through the parser option of the same name, in field order.
-    The agent is not among them: the command names the agent it resolved."""
+    """Agent is left out because each command names the agent it resolved."""
     return argv(*((flag(field.name), getattr(options, field.name))
                   for field in fields(options) if field.name != "agent"))
 
@@ -376,9 +346,7 @@ RUN_OPTION_DESTS = frozenset({
 
 
 def run_option_words(argv: list[str]) -> list[str]:
-    """The words of ``argv`` that give a run's options (`RUN_OPTION_DESTS`),
-    as they were written and in their order. --bare is the slim agent and the
-    options besides the agent it stands for: those it gives as they are."""
+    """--bare is passed on as --no-env, --no-skills and --no-mcp."""
     out: list[str] = []
     for arg in read(argv):
         if arg.dest == "bare":
@@ -389,7 +357,5 @@ def run_option_words(argv: list[str]) -> list[str]:
 
 
 def isolate_argv() -> tuple[tuple[str, bool], ...]:
-    """The (option, value) pairs that repeat this run's --isolate or
-    --no-isolate, for `argv`."""
     override = paths.isolate_override()
     return (("--isolate", override is True), ("--no-isolate", override is False))

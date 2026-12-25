@@ -1,9 +1,4 @@
-"""UTF-8 accounting for model-facing text budgets, and cuts to a number of
-characters (`elide`, `elide_words`).
-
-A lone surrogate (from `json.loads('"\\ud800"')` or a surrogateescape read)
-has no UTF-8 form; it counts and cuts as the `?` that `errors="replace"`
-writes, so a budget check never raises."""
+"""A lone surrogate counts and cuts as the `?` that errors=replace writes."""
 
 from __future__ import annotations
 
@@ -15,8 +10,6 @@ def elide(text: str, limit: int) -> str:
 
 
 def elide_words(text: str, limit: int) -> str:
-    """`elide` that cuts between words where it can, and drops the
-    punctuation left before the …."""
     if len(text) <= limit:
         return text
     cut = text[:max(limit - 1, 0)]
@@ -39,8 +32,7 @@ def fits(text: str, budget: int) -> bool:
 
 
 def well_formed(text: str) -> str:
-    """``text`` with each lone surrogate replaced by `?`, so any later strict
-    UTF-8 encode (a session write, a provider SDK) cannot raise."""
+    """Lone surrogates become `?`, so a later strict UTF-8 encode does not raise."""
     if text.isascii():
         return text
     try:

@@ -46,18 +46,16 @@ from .presentation import Presentation
 from .results import truncate
 from .sanitize import text_or_default
 
-# A header that carries a credential, by its name.
 _CREDENTIAL_HEADER = re.compile(r"auth|cookie|token|key|secret|credential", re.IGNORECASE)
 
 
 def credentials(headers: Mapping[str, str]) -> set[str]:
-    """The names in ``headers`` that carry a credential."""
     return {name for name in headers if _CREDENTIAL_HEADER.search(name)}
 
 
 def same_server(url: str, other: str) -> bool:
-    """Whether credentials sent to ``url`` may go to ``other``: the same
-    scheme, host and port, or the https of a plain http host."""
+    """An http host's credentials may also go to its https version: port 443 for 80, else the same
+    port."""
     (scheme, host, port), there = (
         (part.scheme, part.hostname, part.port or {"http": 80, "https": 443}.get(part.scheme))
         for part in map(urllib.parse.urlsplit, (url, other)))
@@ -71,20 +69,16 @@ def _tls_context() -> Any:
 
 
 class Connections:
-    """The connections of one tool call, which `stop` can end from another
-    thread, whether they are connecting, in the TLS handshake or waiting for
-    the server."""
+    """stop() may run on another thread and shuts down sockets mid-connect or mid-request."""
 
     def __init__(self) -> None:
         self.stopped = False
         # The host last connected to: a redirect's, when it led to another.
         self.host = ""
-        # A second handle on each socket: the connection's own changes hands
-        # when TLS wraps it.
+        # TLS wrapping detaches the connection's socket object, so `stop` shuts down through a dup.
         self._sockets: list[socket.socket] = []
 
     def _connect(self, address: tuple[str, int], timeout: Any = None, _source: Any = None) -> socket.socket:
-        """`socket.create_connection`, each socket kept before it connects."""
         host, port = address
         self.host = host if port in (80, 443) else f"{host}:{port}"
         error = OSError("getaddrinfo returns an empty list")
@@ -103,7 +97,6 @@ class Connections:
         raise error
 
     def opening(self, cls: type[http.client.HTTPConnection]) -> Any:
-        """``cls``, made to connect by `_connect`."""
         def connection(*args: Any, **kwargs: Any) -> http.client.HTTPConnection:
             made = cls(*args, **kwargs)
             made._create_connection = self._connect
@@ -111,7 +104,6 @@ class Connections:
         return connection
 
     def stop(self) -> None:
-        """Shut every connection down, and each opened from now on."""
         self.stopped = True
         for sock in list(self._sockets):
             with contextlib.suppress(OSError):  # not connected yet, or no longer
@@ -124,7 +116,6 @@ class Connections:
 
 @contextlib.contextmanager
 def connections(context: ToolContext) -> Iterator[Connections]:
-    """The connections of one tool call, stopped when its turn is cancelled."""
     made = Connections()
     try:
         with context.stoppable(made.stop):
@@ -134,9 +125,6 @@ def connections(context: ToolContext) -> Iterator[Connections]:
 
 
 class _OnConnections(urllib.request.HTTPHandler, urllib.request.HTTPSHandler, urllib.request.HTTPRedirectHandler):
-    """Opens http and https URLs on the request's `Connections`. A redirect
-    to another server leaves the request's credentials behind."""
-
     def __init__(self) -> None:  # HTTPSHandler's own makes a TLS context at once
         urllib.request.AbstractHTTPHandler.__init__(self)
 
@@ -163,7 +151,6 @@ def _opener(proxies: tuple[tuple[str, str], ...]) -> urllib.request.OpenerDirect
 
 
 def urlopen(request: Any, timeout: float, opened: Connections) -> Any:
-    """`urllib.request.urlopen` on ``opened``."""
     request.connections = opened
     return _opener(tuple(urllib.request.getproxies().items())).open(request, timeout=timeout)
 
@@ -179,9 +166,6 @@ def _http_body(
     retry_without_auth: bool = False,
     timeout: float,
 ) -> bytes | str:
-    """Fetch a response body, or an ERROR string with ``secrets`` taken out.
-    ``retry_without_auth`` asks once more without the Authorization header
-    when the server refuses the key (401, 403)."""
     data = None
     all_headers = {"User-Agent": context.user_agent, **(headers or {})}
     if payload is not None:
@@ -212,8 +196,6 @@ def _http_body(
 
 
 def _http_json(url: str, **request: Any) -> dict[str, Any] | str:
-    """One JSON-object round-trip, ``request`` as `_http_body` takes it.
-    Returns a mapping, or an ERROR string."""
     body = _http_body(url, **request)
     if isinstance(body, str):
         return body
@@ -498,7 +480,6 @@ def _ask_grok(route: ModelRoute, payload: dict[str, Any], context: ToolContext) 
 # only presented when the whole requested name matches the hit's own project
 # name — an id path segment or its title — as a whole word.
 def _context7_words(text: str) -> list[str]:
-    """The lowercased alphanumeric words of a name, separators and punctuation gone."""
     return re.findall(r"[a-z0-9]+", text.lower())
 
 
@@ -585,10 +566,8 @@ def _redacted_url(url: str) -> str:
 _BROWSE_DUMPS = ("markdown", "text", "html", "links", "original", "assets", "cookies")
 _BROWSE_SETTLE_SECONDS = 5
 
-# obscura emits hrefs exactly as the page authored them, so `[Login](/login)` reaches
-# the model with nothing to resolve against. Rewriting them against the fetched URL is
-# what makes the link list actionable instead of decorative. In-page anchors are left
-# alone on purpose — they carry a "same page" signal that a full URL destroys.
+# obscura's markdown dump keeps hrefs as authored; they are resolved against the requested URL.
+# In-page anchors stay as they are: they tell the model it is the same page.
 _MD_LINK = re.compile(r"(\[[^\]]*\])\(([^)\s]+)((?:\s+\"[^\"]*\")?)\)")
 _MD_LINKED_IMAGE = re.compile(r"(\[!\[[^\]]*\]\([^\n)]*\)\])\(([^)\s]+)((?:\s+\"[^\"]*\")?)\)")
 
@@ -604,40 +583,15 @@ def absolutize(markdown: str, base_url: str) -> str:
 
 
 def _obscura(argv: list[str], context: ToolContext, **options: Any) -> CappedProcessResult:
-    """Run obscura as every tool's command runs: under `js -C` in the jail,
-    so a file:// page, and what it reads, is what the jail shows. Its worker
-    program is beside it."""
+    """Under `js -C` obscura runs in the jail, so a file:// page shows only what the jail does. Its
+    worker sits beside the binary, so that directory is bound read-only."""
     return run_capped(argv, context, cwd=str(context.cwd), extra_ro=(Path(argv[0]).parent,), **options)
 
 
 def _obscura_status(binary: str, url: str, timeout: float, context: ToolContext) -> int | None:
-    """The HTTP status browse is about to render, asked with the same identity
-    that will render it.
-
-    obscura reports no status on the render path -- it exits 0 on a 404 and
-    hands back the error page's body as ordinary content, so a model asking
-    browse to read a page got "404 page / error body" and no signal. Its batch
-    mode does report it: `fetch --file -` prints one JSON line per URL carrying
-    the real status.
-
-    Asking obscura rather than urllib is the whole point of this function. The
-    pinned build is the `stealth` release asset, which does TLS impersonation on
-    top of a browser fingerprint. A urllib probe presented a Python TLS
-    handshake and a js-agent user agent while Chromium rendered the page -- two
-    identities, and a bot-detection edge (Cloudflare, Datadome, PerimeterX)
-    answers them differently. That is how a page that rendered perfectly got
-    stamped ERROR: HTTP 403. Same binary and same flags means both requests
-    carry obscura's fingerprint, never js's.
-
-    The two obscura paths are still not byte-identical: measured against a local
-    server, the raw batch fetch sends an X11/Linux Chrome UA and the render
-    sends a Windows Chrome UA of the same major version. Both are real browser
-    identities with the stealth TLS profile behind them, which is the property
-    that decides the verdict.
-
-    Non-fatal by construction: any failure returns None, the render still
-    happens, and the caller reports the status as unknown.
-    """
+    """obscura's render exits 0 on a 404; a second, batch fetch reports the status. Not urllib: bot
+    checks can refuse its TLS handshake with a 403 for a page that obscura renders. None on any
+    failure."""
     argv = [binary]
     if _settings.knob_attr(context, "browse_stealth", "BROWSE_STEALTH"):
         argv.append("--stealth")
@@ -686,34 +640,24 @@ def browse(
         return f"ERROR: dump must be one of {', '.join(_BROWSE_DUMPS)}"
     process_timeout = int(context.browse_timeout_s)
     obscura_timeout = max(1, process_timeout - 1)
-    # --stealth is global, so it goes before the subcommand. js never names
-    # itself to a site: obscura owns the identity, and on the stealth build that
-    # is a coherent browser fingerprint plus TLS impersonation. Overriding its
-    # user agent from here would contradict the TLS handshake it presents, which
-    # is precisely the mismatch bot detection looks for.
+    # No --user-agent: under --stealth obscura sends one that goes with its TLS impersonation.
     argv = [binary]
     if context.browse_stealth:
         argv.append("--stealth")
     argv += ["fetch", "--dump", dump, "--timeout", str(obscura_timeout)]
     if dump != "original":
-        # obscura's adaptive default can call a page quiescent while a timer is
-        # still pending. A fixed window captures common delayed SPA updates and
-        # gives browse a concrete, documented readiness boundary.
+        # obscura's adaptive wait can end early; browse uses a fixed 5-second wait instead.
         argv += ["--wait", str(_BROWSE_SETTLE_SECONDS)]
     shot_path: Path | None = None
     screenshot = text_or_default(screenshot, "").strip()
     if screenshot:
-        # No extension check: obscura always writes PNG whatever the file is
-        # called, and js detects images by magic bytes, not by suffix. Rejecting
-        # `shot.jpg` would cost a turn and buy nothing.
+        # obscura writes PNG whatever the name, so the suffix is not checked.
         shot_path = context.resolve_path(screenshot, write=True)
         shot_path.parent.mkdir(parents=True, exist_ok=True)
         argv += ["--screenshot", str(shot_path)]
     if _settings.knob_attr(context, "browse_allow_private_network", "BROWSE_ALLOW_PRIVATE_NETWORK") and _is_private_ip_literal(url):
         argv.append("--allow-private-network")
     argv.append(url)
-    # Learn the status before rendering. Skipped for a screenshot-only call,
-    # which returns no page text for a status to qualify.
     status = (
         None
         if shot_path is not None
@@ -735,10 +679,7 @@ def browse(
     if result.returncode != 0:
         return f"ERROR: obscura exited {result.returncode}: {stderr[-300:] or stdout[-300:]}"
     if shot_path is not None:
-        # obscura's --screenshot short-circuits the dump: it writes the PNG and emits
-        # nothing on stdout, and -o writes no file either (measured on obscura 0.2.0).
-        # Say so, rather than returning a bare path and letting the caller read the
-        # missing page text as "this page is empty".
+        # obscura's --screenshot prints no text; a screenshot reply is a path, not a blank page.
         if not shot_path.exists():
             return f"ERROR: obscura exited 0 but wrote no screenshot at {shot_path}"
         return (
@@ -752,9 +693,7 @@ def browse(
         stdout = truncate(stdout, context, cut=True)
     body = stdout or "(empty page)"
     if status is not None and status >= 400:
-        # The body is kept: a 404 page sometimes IS what the caller wanted to
-        # read. But it leads with ERROR so the runtime marks the result as an
-        # error and the model cannot mistake an error page for the document.
+        # The ERROR prefix marks the result as failed; the error page's body may be wanted.
         return f'ERROR: HTTP {status} from {_redacted_url(url)}; the page below is the error response\n{body}'
     return body
 
@@ -820,7 +759,6 @@ def tools() -> tuple[Tool, ...]:
                 },
             },
             required=("url",),
-            # Each call is its own obscura process; only a screenshot writes a file.
             read_only_when=lambda args: not text_or_default(args.get("screenshot")).strip(),
             presentation=Presentation(key=("url",), counts="page"),
         ),
