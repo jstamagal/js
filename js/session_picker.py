@@ -111,11 +111,11 @@ def pick_message(session_file: Path, numbers: list[int]) -> int | None:
 
 def pick_unsaved(wrote: list[dict]) -> int | None:
     """`pick_message` for a chat with no file: one of the messages the user
-    ``wrote``, by its place from the end."""
+    ``wrote``, by its place from the end; None for "(current)" too."""
     labels = [task_jobs.task_label(memory.user_wrote(message) or resume_view.content_text(message["content"]))
-              for message in reversed(wrote)]
-    chosen = picker.ask(msgs.REWIND_PICK.words(), [], labels)
-    return None if chosen is None else -1 - chosen
+              for message in wrote]
+    chosen = picker.ask(msgs.REWIND_PICK.words(), [], [*labels, msgs.REWIND_CURRENT.words()], at=len(wrote))
+    return None if chosen in (None, len(wrote)) else chosen - len(wrote)
 
 
 @dataclass(frozen=True)

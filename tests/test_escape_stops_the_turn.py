@@ -153,9 +153,15 @@ def test_a_chat_that_is_not_saved_goes_back_to_the_message_picked(monkeypatch, t
     async def model(**kwargs):
         return reply(text="done")
 
+    picked: list[str] = []
+
     async def script(live):
         for line in ("one", "two", "three"):
             await live.enter(line)
+        await live.session._on_rewind()  # Enter where the list opens
+        await live.idle()
+        assert len(live.session.state.messages) == 6
+        picked.append("two")
         await live.session._on_rewind()
         await live.idle()
         assert live.app.current_buffer.text == "two"
@@ -163,7 +169,7 @@ def test_a_chat_that_is_not_saved_goes_back_to_the_message_picked(monkeypatch, t
 
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(picker, "ask", lambda title, about, answers: answers.index("two"))
+    monkeypatch.setattr(picker, "ask", lambda title, about, answers, at=0: answers.index(*picked) if picked else at)
     monkeypatch.setattr(runtime.model_client, "stream_model_async", model)
     state = run_on_screen(monkeypatch, replace(from_env(), session_file=Path(os.devnull)), script)
     assert [m["content"] for m in state.messages] == ["one", "done"]

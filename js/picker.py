@@ -168,16 +168,18 @@ def closes(hint: second_press.SecondPress, key: str) -> bool:
 
 
 class _Question:
-    """``title`` with ``about`` under it, and the ``answers`` to choose from."""
+    """``title`` with ``about`` under it, and the ``answers`` to choose from:
+    by number, or with the cursor alone when it starts ``at`` one of them."""
 
     screen = "question"
     keymaps: ClassVar[dict[str, keys.Keymap]] = {"question": {
         "interrupt": (("c-c",), ("c-d",)), "up": (("up",), ("k",)), "down": (("down",), ("j",)),
         "choose": (("enter",),), "back": (("escape",),)}}
 
-    def __init__(self, title: str, about: list[str], answers: list[str]) -> None:
-        self._title, self._about, self._answers = title, about, answers
-        self._cursor = 0
+    def __init__(self, title: str, about: list[str], answers: list[str], at: int | None = None) -> None:
+        self._numbered, self._cursor = at is None, at or 0
+        self._title, self._about = title, about
+        self._answers = [f"{n}. {answer}" for n, answer in enumerate(answers, 1)] if self._numbered else answers
 
     def title(self) -> StyleAndTextTuples:
         return [("class:title", self._title), ("", "    "), ("class:keys", msgs.QUESTION_KEYS.words())]
@@ -190,7 +192,7 @@ class _Question:
 
     def body(self) -> tuple[StyleAndTextTuples, int]:
         rows: StyleAndTextTuples = [("", f"{line}\n") for line in [*self._about, ""]]
-        rows += [("class:selected" if at == self._cursor else "", f"{'>' if at == self._cursor else ' '} {at + 1}. {answer}\n")
+        rows += [("class:selected" if at == self._cursor else "", f"{'>' if at == self._cursor else ' '} {answer}\n")
                  for at, answer in enumerate(self._answers)]
         return rows, len(self._about) + 1 + self._cursor
 
@@ -200,18 +202,18 @@ class _Question:
             return CLOSED
         if action == "choose":
             return self._cursor
-        if key.isdecimal() and 1 <= int(key) <= len(self._answers):
+        if self._numbered and key.isdecimal() and 1 <= int(key) <= len(self._answers):
             return int(key) - 1
         self._cursor = max(0, min(last, self._cursor + MOVES.get(action, 0)))
         return None
 
 
-def ask(title: str, about: list[str], answers: list[str]) -> int | None:
+def ask(title: str, about: list[str], answers: list[str], *, at: int | None = None) -> int | None:
     """Ask on the whole terminal; the place of the chosen answer, None when it
     was closed. Blocks (`run_modal`)."""
     c = {role: fset.hex_for(role) or "" for role in ("COLOR_ACCENT", "COLOR_OK")}
     style = Style.from_dict({"title": f"{c['COLOR_ACCENT']} bold", "keys": c["COLOR_OK"], "selected": "reverse"})
-    return run_modal(list_application(_Question(title, about, answers), style,
+    return run_modal(list_application(_Question(title, about, answers, at), style,
                                       input=create_input(sys.__stdin__), output=create_output(sys.__stdout__)))
 
 
