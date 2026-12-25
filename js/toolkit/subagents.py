@@ -1069,7 +1069,7 @@ def _restart(workers: list[task_jobs.Worker], model: str, reasoning: str, contex
             blocks.append(f"ERROR {worker.handle} was not restarted: {refused}")
             continue
         worker.fate = "restarted"
-        # The first line is how a later resume of this chat follows the restart (`task_records`).
+        _record(job.workers[0], context, "task_restarted", of=item.handle, session_id=str(worker.session_file or ""))
         blocks.append(f"restarted {worker.handle} as {job.id}\n{_started(job, context)}")
     task_jobs.trim(context.task_owner)
     return "\n\n".join(blocks)
@@ -1152,23 +1152,11 @@ def _go_on(worker: task_jobs.Worker, text: str, context: ToolContext, model: str
     return job
 
 
-def start_typed(text: str, context: ToolContext, *, ran: task_jobs.Worker | None = None, agent: str = "",
-                model_route: ModelRoute | None = None) -> task_jobs.Worker:
-    """The run a line the operator typed in a subagent's window starts: the
-    chat of the finished ``ran`` goes on, or a new one of ``agent``, whichever
-    agent that is, on ``model_route`` when he picked one. It is his: nobody
-    else is told its result. No task call of the main chat names it, so its
-    start and its end are events there (`task_records`)."""
-    if ran is None:
-        job = _start(_prepare_fan_out([text], agent, None, "", context, any_agent=True, model_route=model_route),
-                     context, background=False)
-    else:
-        job = _go_on(ran, text, context, label=ran.label, background=False)
-        job.typed = True
-    worker = job.workers[0]
+def _record(worker: task_jobs.Worker, context: ToolContext, kind: str, **fields: Any) -> None:
+    """Note the start and the end of a run in the main chat, where no result
+    of a task call has to say them (`task_records`)."""
     note = functools.partial(memory.append_event, Path(context.config.session_file), handle=worker.handle)
-    note("task_typed", agent=worker.agent, label=worker.label, task=text, model=ran.model if ran else "",
-         reasoning=ran.effort if ran else "", session_id=str(ran.session_file or "") if ran else "")
+    note(kind, **fields)
 
     def ended(_task: asyncio.Task) -> None:
         # One that js took with it as it ended has no end.
@@ -1176,6 +1164,24 @@ def start_typed(text: str, context: ToolContext, *, ran: task_jobs.Worker | None
             note("task_ended")
 
     worker.task.add_done_callback(ended)
+
+
+def start_typed(text: str, context: ToolContext, *, ran: task_jobs.Worker | None = None, agent: str = "",
+                model_route: ModelRoute | None = None) -> task_jobs.Worker:
+    """The run a line the operator typed in a subagent's window starts: the
+    chat of the finished ``ran`` goes on, or a new one of ``agent``, whichever
+    agent that is, on ``model_route`` when he picked one. It is his: nobody
+    else is told its result."""
+    if ran is None:
+        job = _start(_prepare_fan_out([text], agent, None, "", context, any_agent=True, model_route=model_route),
+                     context, background=False)
+    else:
+        job = _go_on(ran, text, context, label=ran.label, background=False)
+        job.typed = True
+    worker = job.workers[0]
+    _record(worker, context, "task_typed", agent=worker.agent, label=worker.label, task=text,
+            model=ran.model if ran else "", reasoning=ran.effort if ran else "",
+            session_id=str(ran.session_file or "") if ran else "")
     return worker
 
 
@@ -1229,8 +1235,9 @@ async def _act(action: str, handle: Any, message: Any, timeout: Any, model: str,
         if worker is not None and (now := worker.latest()) is not worker and (now.running() or action == "send"):
             target, job, worker = (now if target is worker else now.job), now.job, now
         if (action == "send" and not sender and worker is not None and worker.running()
-                and worker.seat.up == board.OWNER):
-            # The owner started it. From here on the caller answers what it asks and gets its result.
+                and worker.seat.up == board.OWNER and job.owner == context.task_owner):
+            # The owner started it, and this is his main agent. From here on it answers what the run asks
+            # and gets its result; a subagent has no handle for it, so there the run stays the owner's.
             worker.seat.up = board.seat_of(context).name
             job.hand_back()
     if action in ("resume", "kill"):
