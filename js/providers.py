@@ -586,7 +586,7 @@ def parse_model_prefix(model: str | None) -> tuple[str | None, str | None]:
     if not model or "/" not in model:
         return None, model
     first, rest = model.split("/", 1)
-    if first and re.fullmatch(r"[A-Za-z0-9_.-]+", first) is None:
+    if first and re.fullmatch(r"[A-Za-z0-9_.@-]+", first) is None:
         raise ValueError(f"Invalid provider name: {first!r}; use letters, digits, '.', '_' or '-'.")
     provider_id = _known_id(first) or (first if first in _logins.load_logins() else None)
     return (provider_id, rest) if provider_id and rest else (None, model)
@@ -597,7 +597,7 @@ def qualified_model_id(provider_id: str | None, model: str) -> str:
     provider, and unchanged when it already carries that provider's prefix."""
     if not provider_id:
         return model
-    with contextlib.suppress(ValueError):  # `@cf/meta/llama` carries no provider's prefix
+    with contextlib.suppress(ValueError):  # `(new)/model` carries no provider's prefix
         if parse_model_prefix(model)[0] == provider_id:
             return model
     return f"{provider_id}/{model}"
