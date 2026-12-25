@@ -37,7 +37,7 @@ guide; `js --help-full` prints this list with the parser's own wording.
   `unrecognized arguments: the bug`. Quote prompts.
 - `--` ends options; every later word is positional.
 - Mutually exclusive pairs (exit 2): `-s`/`--session-key`, `--json`/
-  `--json-stream`, `--tools`/`--no-tools`, `--pi`/`--pi-strict`,
+  `--json-stream`, `--tools`/`--no-tools`,
   `--isolate`/`--no-isolate`, `--system-prompt-file`/`--system-prompt`/
   `--you-are`. Also refused together: `--debug` + `--debug-file`, `--last` +
   `-s`, `-lp` + `-p`, `--bare` + `--agent`, `-f` + `--compact`.
@@ -86,7 +86,6 @@ Short forms that exist: `-h -p -lp -f -a -m -u -C -d -s -n -q -r -i`.
 | `--chat` | No tools, env, instruction files, skills, MCP. With `--agent`, its `*-prompt.md` is the persona. |
 | `--tools LIST` | Replaces the agent's tools with LIST, in agent.yaml's grammar: `NAME` (eager), `NAME:lazy`, `NAME:ban`, globs, `tag:NAME`, separated by commas or spaces. Every MCP server's tools stay loadable through `tool_discovery` unless LIST bans them: `--tools jev` is jev plus MCP, `--tools "jev, mcp:ban"` and `--tools "*:ban, jev"` are jev alone, `ptyd:ban` drops one server. |
 | `--no-tools` | Zero tools. |
-| `--pi` / `--pi-strict` | Pi's read/bash/edit/write beside js tools / only those. |
 | `--no-agents-md` | Skip `JS.md`/`AGENTS.md` instruction files. |
 | `--no-skills`, `--no-mcp` | Skills off / MCP servers off (the run and its subagents). |
 | `--bare` | Agent `slim` without envctx, skills, MCP. |

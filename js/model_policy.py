@@ -31,7 +31,6 @@ from .commands import COMMANDS
 
 KEYS = ("ban", "jail_root")
 JAIL_ROOTS = ("full", "system")
-_SHELL_TOOLS = ("shell", "pi_bash")
 
 
 @dataclass(frozen=True)
@@ -99,7 +98,7 @@ def _js_command(words: list[str]) -> str | None:
 
 
 def command_refusal(tool_name: str, args: Any, bans: frozenset[str], model: str) -> str | None:
-    if tool_name.lower() not in _SHELL_TOOLS or not bans or not isinstance(args, Mapping):
+    if tool_name.lower() != "shell" or not bans or not isinstance(args, Mapping):
         return None
     line = args.get("command")
     if not isinstance(line, str):

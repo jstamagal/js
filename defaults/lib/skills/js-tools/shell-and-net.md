@@ -70,13 +70,6 @@
 - For an agent with `read_only: true` (the stock `look`) the command runs in bwrap with or without `-C`: every file is read-only, `TMPDIR` is a private `/dev/shm`, and there is no network, no process to signal and no unix socket made outside. It needs `bwrap` and Landlock ABI 9.
 - The command text appears in bash's argv, so `pkill -f pattern` can match the calling shell itself. Bracket the first character (`'[l]lama-server'`), or find the pid with `pgrep -af` in one call and kill it in the next.
 
-## pi_bash (`js/toolkit/pi_bash.py`)
-
-- A synchronous port of Pi's bash tool. It takes `command` and an optional `timeout`; with no `timeout` it waits forever.
-- stderr is merged into stdout and it runs `bash -c`, not a login shell. It uses the same environment builder as `shell`, plus the `PI_*` variables.
-- There are no handles. A timeout kills the process tree.
-- Output keeps the last 2000 lines or 50 KB, and the full text goes to `<chat>/tool-results/pi-bash-<hex>-stdout.log`.
-
 ## terminal_session and terminal_snapshot (`js/toolkit/terminal.py`)
 
 **terminal_session** runs a program in a PTY through `js-term` (`rust/term`), ptyd's engine: Ghostty's VT core emulates the screen, the engine drains output between calls, answers terminal queries and records `session.cast` under the chat's `probes/terminal/`. js speaks JSON lines to one engine process per session.

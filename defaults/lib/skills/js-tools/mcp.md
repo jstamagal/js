@@ -32,7 +32,7 @@ set MCP_TIMEOUT 20
 - An empty list (`tools: []`) is an agent with no tools: no MCP either.
 - The list is the one per-agent say over MCP.
 
-**Where MCP is off:** `--no-mcp` (the run and its subagents), `--no-tools`/`--chat`/`--you-are` without `--tools`, `--pi-strict` and `--bare`, plus workers with a tool ceiling. A swarm member has a ceiling when its spec sets `tools`.
+**Where MCP is off:** `--no-mcp` (the run and its subagents), `--no-tools`/`--chat`/`--you-are` without `--tools`, and `--bare`, plus workers with a tool ceiling. A swarm member has a ceiling when its spec sets `tools`.
 
 **Under `js -C DIR`** a stdio server is started inside the jail like every other tool process. One that does not start there (it needs files the jail hides; `JAIL_BIND` shows them) is off for the run: `tool_discovery` lists the server with one line, `off in this jailed run (js -C DIR): …`. An HTTP server is not started by js, so it is not in the jail: a jailed agent whose list does not ban it reaches it over the shared network.
 

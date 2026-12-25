@@ -63,6 +63,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - A file the model never read may be written. One that changed since it was read is still refused once, with what changed; an edit whose own text is long and there exactly goes through.
   - A file keeps its line endings and its BOM. A text file named `.png` or `.db` reads as text.
   - Gone: `FILE_REQUIRE_READ`, `READ_BYTES_MAX`, `READ_DEDUPLICATE`, `WRITE_REQUIRE_OVERWRITE`, `HELD_WRITE_MIN` and `HELD_TTL`, with byte ranges, `append`, `replace_all`, `expected_hash` and held content.
+- **`--pi`, `--pi-strict` and the tool `pi_bash` are gone.** `shell` is the tool for commands.
 - **js's Rust parts are in `tools/bin` with its other tools**, each under the name of its source, so installs beside each other run their own. When one is missing, js says what to run. A wheel carries them.
 - **`grok_search` works through any login that lists `GROK_SEARCH_MODEL`**, not only one named `cpa`; when none does, js says so once as it starts. The setting is unset in stock, and the tool is off then. xAI's own paid API is asked only for a model you write as `xai/MODEL`. When that is the only login you have for it, the line at the start says so: `xAI's own API is asked only for a model written xai/MODEL`. Its errors name what broke: the proxy, the Grok login or the model.
 - **`docs_search` is now `context7`**: change it in your agent.yaml files. It finds a library by its whole id too, like `vercel/next.js`.

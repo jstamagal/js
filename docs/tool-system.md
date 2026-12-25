@@ -37,15 +37,14 @@ handler.
 
 `build_default_registry()` concatenates:
 
-1. Pi's bash (`pi_bash.py`)
-2. filesystem tools (`fs_tools.py`), Pi's read, write and edit among them
-3. shell and fetch (`shell.py`, `fetch.py`)
-4. web search, docs search and browse (`web_search.py`)
-5. jev, terminal session and browser probe tools (`jev.py`, `terminal.py`, `browser.py`)
-6. skill and task (`skill.py`, `subagents.py`)
-7. media generation (`generate.py`)
-8. kernel and toolbox tools (`kernel.py`, `toolbox.py`)
-9. swarm bus tools, and a subagent's `post` and `ask` (`bus_tools.py`)
+1. filesystem tools (`fs_tools.py`), Pi's read, write and edit among them
+2. shell and fetch (`shell.py`, `fetch.py`)
+3. web search, docs search and browse (`web_search.py`)
+4. jev, terminal session and browser probe tools (`jev.py`, `terminal.py`, `browser.py`)
+5. skill and task (`skill.py`, `subagents.py`)
+6. media generation (`generate.py`)
+7. kernel and toolbox tools (`kernel.py`, `toolbox.py`)
+8. swarm bus tools, and a subagent's `post` and `ask` (`bus_tools.py`)
 
 The registry stores canonical names and resolves model-facing aliases case-insensitively.
 
@@ -71,22 +70,6 @@ aliases:
   read: view
   shell: run_command
 ```
-
-### Pi tool surface
-
-js's `read`, `write` and `edit` are Pi's. `js --pi` adds Pi's bash
-(`pi_bash`), published as `bash`, in place of `shell`, so the model has Pi's
-four tools; the agent keeps its other selected tools, including lazy tools.
-`js --pi-strict` publishes just the four. Without either flag an agent
-can select `pi_bash` and choose its own alias.
-
-Pi bash takes `command` and an optional numeric `timeout` in seconds. It waits
-for completion, combines stdout and stderr, and returns the tail plus the
-full output path when a command exceeds 2,000 lines or 50 KiB. An explicit
-timeout kills the command. The js jail and shell environment policy apply.
-
-The file tools follow Pi 1.11.0 (`rust/files`). `pi_bash` tracks the upstream Pi coding agent at
-[8209929](https://github.com/earendil-works/pi/tree/8209929fb553e7a8c91dc0894569f9ec43dd201f/packages/coding-agent/src/core/tools).
 
 ### Selection rules
 
@@ -325,7 +308,7 @@ grep
 
 Tool names remain canonical by default. There is no automatic Claude-specific capitalization.
 
-Optional `TOOL_ALIASES` settings map canonical names to model-facing aliases. Each profile contains a `match` string or list of strings and an `aliases` table. Matching is case-insensitive substring matching against the model ID and provider ID. The first matching profile with usable aliases supplies defaults. The agent’s aliases take precedence, and the Pi flags publish `pi_bash` as `bash`.
+Optional `TOOL_ALIASES` settings map canonical names to model-facing aliases. Each profile contains a `match` string or list of strings and an `aliases` table. Matching is case-insensitive substring matching against the model ID and provider ID. The first matching profile with usable aliases supplies defaults. The agent’s aliases take precedence.
 
 The runtime rewrites outgoing tool schema names and backtick-wrapped tool-name references in descriptions. The active registry resolves aliases back to canonical handlers, and tool-call history records canonical names.
 

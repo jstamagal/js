@@ -22,8 +22,7 @@ jail).
 ### What is jailed
 
 - **Under bubblewrap**: every tool that starts a process — `shell`, the
-  Python kernel (and the toolbox on it), `terminal`, `pi_bash`, the `rg` of
-  `fs_search`,
+  Python kernel (and the toolbox on it), `terminal`, the `rg` of `fs_search`,
   the browsers of `browse` and `browser_probe` (the latter with the GPU:
   `/dev/dri`, and `/sys` read-only),
   MCP stdio servers (one that cannot start in the jail is off

@@ -122,6 +122,6 @@ It also accepts the short forms `-A`, `-B`, `-C`, `-n`, `-i` and `type`.
 **Tools with their own cap**
 - `shell`: head and tail with a spill log (see shell-and-net.md).
 - `kernel`: what a cell printed is cut to its head and tail; the `IMAGE` lines and the footer are kept.
-- `read` and `pi_bash`: 2000 lines or 50 KB.
+- `read`: 2000 lines or 50 KB.
 
 **Continuing after a spill.** `read` the spill file with the `offset` the notice names, and go on at the offset each page names.

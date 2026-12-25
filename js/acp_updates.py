@@ -17,7 +17,7 @@ from .attach import fenced
 
 NOT_RUN = "Not run: the user stopped the turn"
 TOOL_KINDS = {
-    "read": "read", "write": "edit", "edit": "edit", "shell": "execute", "pi_bash": "execute",
+    "read": "read", "write": "edit", "edit": "edit", "shell": "execute",
     "patch": "edit", "remove": "delete",
     "search": "search", "fs_search": "search", "fetch": "fetch", "browse": "fetch",
     "serper_search": "search", "grok_search": "search", "context7": "search",

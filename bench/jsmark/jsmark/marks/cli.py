@@ -210,8 +210,6 @@ def print_cases(setup_values: dict) -> list[CliCase]:
         CliCase(T, "chat", run_prompt("--chat"), contains="jsmark-answer"),
         CliCase(T, "tools", run_prompt("--tools", "read,shell"), contains="jsmark-answer"),
         CliCase(T, "no-tools", run_prompt("--no-tools"), contains="jsmark-answer"),
-        CliCase(T, "pi", run_prompt("--pi"), contains="jsmark-answer"),
-        CliCase(T, "pi-strict", run_prompt("--pi-strict"), contains="jsmark-answer"),
         CliCase(T, "no-agents-md", run_prompt("--no-agents-md"), contains="jsmark-answer"),
         CliCase(T, "no-skills", run_prompt("--no-skills"), contains="jsmark-answer"),
         CliCase(T, "no-mcp", run_prompt("--no-mcp"), contains="jsmark-answer"),

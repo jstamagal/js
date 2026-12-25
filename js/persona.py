@@ -479,8 +479,7 @@ def _finish_configured_spec(spec: PromptSpec, cfg, expand: bool) -> PromptSpec:
         spec = _with_system(spec, '\n\n'.join((spec.system.rstrip(), *options.append_system_prompt)),
                             (*spec.parts, *(PromptPart("--append-system-prompt", text)
                                             for text in options.append_system_prompt)))
-    spec = replace(spec, tool_selectors=options.selectors(spec.tool_selectors),
-                   tool_aliases=options.aliases(spec.tool_aliases))
+    spec = replace(spec, tool_selectors=options.selectors(spec.tool_selectors))
     # Tag references resolve against tools.yaml here, so a bad tag or a tag
     # cycle fails the prompt load with one line instead of a later traceback.
     policy.expand(spec.tool_selectors, policy.load_tools_config(), f"agent {getattr(cfg, 'agent_id', '')!r}")
