@@ -646,7 +646,7 @@ def compaction_events(emit: Callable[..., Any] | None = None, *,
             return None
         if event == "compaction_notice":
             if payload["stage"] == "failure":
-                return None  # who asked for it says it: COMPACTION_FAILED
+                payload["detail"] = ""  # who asked for it says why: COMPACTION_FAILED
             (warn or output.notice)(msgs.COMPACTION_NOTICE, **payload)
             return None
         return None if emit is None else emit(event, **payload)
