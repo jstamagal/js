@@ -1044,7 +1044,7 @@ class Jail:
         plan, placeholders = self._mount_plan(layout, binds, own, replaced, unshown)
         # The selected profile's private tmp and the private directory go on
         # top of DIR, the binds and the blanks.
-        rows = _refuse_lost([*rows, *plan, *private], layout.homes[0])
+        rows = _refuse_lost([*rows, *plan, *private], layout.real(str(paths.user_home())))
         rows += _read_only_covers(rows, [*_network_parents(network, masked), *placeholders])
         if read_only:
             # Mounted writable first: bwrap makes the mount points inside them.
