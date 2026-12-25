@@ -12,7 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import ai
 import pytest
 
-from js import model_client, provider_errors, retry
+from js import entry, logins, model_client, model_roles, provider_errors, retry
 from js.failures import RETRY, STOP, SWITCH
 
 
@@ -183,6 +183,44 @@ def test_what_the_server_says_decides(server):
 
     wanted = {name: [answer, *(behind or [answer])] for name, (_status, _body, answer, *behind) in CASES.items()}
     assert asyncio.run(every()) == {**wanted, "hangup": [RETRY, RETRY]}
+
+
+@pytest.fixture
+def roles(server, monkeypatch, no_main_model):
+    """Sets a role's models, on the logins `box`, `spare` and the proxy `gate`."""
+    from js import settings
+
+    for name in ("box", "spare", "gate"):
+        logins.save_login(logins.Login(name, sdk_provider_id="cliproxyapi" if name == "gate" else "openai-completions",
+                                       provider_base_url=server.url, provider_api_key="k"))
+    monkeypatch.setenv("JS_RETRY_BACKOFF_START", "0")
+
+    def set_role(role: str, main: str, *fallback: str) -> None:
+        had = settings.package_settings()["MODEL_ROLES"]
+        monkeypatch.setitem(settings.package_settings(), "MODEL_ROLES",
+                            {**had, role: {"model": main, "fallback": list(fallback)}})
+        model_roles.forget(role)
+
+    return set_role
+
+
+@pytest.mark.parametrize(("entries", "asked", "made"), [
+    # Out of money: on to the next at once.
+    (["box/anthropic-credit", "spare/ok"], ["anthropic-credit", "ok"], True),
+    # A limited login is asked once and for no other model of it.
+    (["gate/claude-anthropic-rate", "gate/claude-ok", "spare/ok"], ["claude-anthropic-rate", "ok"], True),
+    (["gate/claude-anthropic-rate", "box/anthropic-credit", "gate/claude-ok"],
+     ["claude-anthropic-rate", "anthropic-credit"], False),
+    # The next model would be sent the same broken request.
+    (["box/bad-call", "spare/ok"], ["bad-call"], False),
+])
+def test_a_media_role_goes_on_like_a_chats(server, roles, monkeypatch, tmp_path, entries, asked, made):
+    monkeypatch.chdir(tmp_path)
+    roles("pic", *entries)
+    monkeypatch.setenv("JS_IMAGE_MODEL", "pic")
+    assert (entry.main(["generate", "--t2i", "-p", "cat", "-o", "x.png"]) == 0) is made
+    assert server.asked == asked
+    assert (tmp_path / "x.png").exists() is made
 
 
 if __name__ == "__main__":

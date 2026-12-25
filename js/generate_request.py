@@ -293,13 +293,14 @@ def execute(client, req, a):
             return results
         if req.url.endswith(":predict"):
             return [base64.b64decode(item["bytesBase64Encoded"], validate=True) for item in data["predictions"]]
+        a.made = True
         return [base64.b64decode(item["b64_json"], validate=True) if item.get("b64_json")
                 else download(client, item["url"], response, headers, a.network) for item in data["data"]]
     if a.kind == "video":
         job = response.json().get("request_id")
         if not isinstance(job, str) or not job:
             raise ValueError("video endpoint did not return a request_id")
-        a.job = job
+        a.job, a.made = job, True
         if a.submit_only:
             return []
         a.say(f"request_id={job}")
@@ -327,6 +328,7 @@ def wait_video(client, url, headers, a):
                 raise Charged(a.cost_ticks, "video job done", detail)
             raise ValueError(f"video job done without a video URL: {detail}")
         if status not in {"pending", "queued", "in_progress", "processing", "running"}:
+            a.made = False
             raise (refusal(data, f"video job {status}")
                    or ValueError(f"video job {status}: {data.get('error') or data.get('message') or status}"))
         a.network.aborted.wait(5)

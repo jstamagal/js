@@ -168,7 +168,7 @@ def generate(context: ToolContext | None = None, **args: Any) -> str:
         with context.stoppable(a.network.abort):
             return _report(generate_cli.run(a, values))
     except Exception as exc:  # noqa: BLE001 - any failure of the run is the call's error, as js generate reports it
-        error = "cancelled" if a.network.aborted.is_set() else exc
+        error = "cancelled" if a.network.aborted.is_set() else generate_cli.error_line(exc)
         # A Charged error names the charge itself.
         cost = "" if isinstance(exc, generate_http.Charged) else generate_cli.cost_line(a.cost_ticks)
         known = [f"job {a.job} (resume={a.job} fetches it)"] if a.job and not a.submit_only else []

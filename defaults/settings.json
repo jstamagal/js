@@ -108,7 +108,7 @@
     },
     "generate": {
       "_comment": "The models js generate and the generate tool use for each kind of media.",
-      "_IMAGE_MODEL": "Default provider/model for image in js generate. Override with -m.",
+      "_IMAGE_MODEL": "Default provider/model for image in js generate, or a role of MODEL_ROLES, whose next model takes over when a request fails. Override with -m.",
       "IMAGE_MODEL": null,
       "_VIDEO_MODEL": "Default provider/model for video in js generate. Override with -m.",
       "VIDEO_MODEL": null,

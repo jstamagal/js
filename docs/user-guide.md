@@ -1434,6 +1434,9 @@ picture is as wide as the screen and at most `GENERATE_PREVIEW_ROWS_MAX`
 media server directly. A bare `-u http://localhost:8888/v1` takes its model
 from `-m` or the operation's setting. The six settings are `IMAGE_MODEL`,
 `VIDEO_MODEL`, `TTS_MODEL`, `STT_MODEL`, `MUSIC_MODEL` and `SFX_MODEL`.
+Each may name a role of `MODEL_ROLES`: a request that fails is tried again or
+goes on to the role's next model as a chat's does, but not once the endpoint has
+made, charged or started what you asked for.
 Set them in `settings.json` (the `model` tab's `generate` section), with `/set`, or with a `JS_` environment variable.
 
 `--enhance` runs a tool-free text call before submission. `-a NAME`,

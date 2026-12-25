@@ -139,7 +139,7 @@ def execute(client, req, a):
         job = checked(client.post(url, json=fill(req.fields, upload), headers=headers)).json().get("event_id")
         if not isinstance(job, str) or not job:
             raise ValueError("Space did not return an event_id")
-        a.job = job
+        a.job, a.made = job, True
         if a.submit_only:
             return []
         a.say(f"event_id={job}")

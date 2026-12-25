@@ -113,12 +113,13 @@ def read_args(argv, p=None):
     fills in: ``base`` (relative outputs are made in it), ``writable`` (the
     path to write an output at, raising when it may not be written: the
     generate tool's jail check), ``say`` (where a job's id is reported while
-    it runs), ``job``, ``cost_ticks`` and ``network``
+    it runs), ``job``, ``cost_ticks``, ``made`` (the endpoint made or is making
+    what was asked, so asking again would pay twice) and ``network``
     (`generate_http.Network`, whose `abort` stops the run). ``p`` is
     `parser()`'s pair, for a caller that sets its parser's on_error."""
     p, allowed = p or parser()
     a = p.parse_args(argv)
-    a.base, a.say, a.job, a.cost_ticks = Path(), _stderr, None, None
+    a.base, a.say, a.job, a.cost_ticks, a.made = Path(), _stderr, None, None, False
     a.writable = lambda path: path
     a.network = generate_http.Network()
     if not a.op:
@@ -190,6 +191,47 @@ def media_route(a, values):
                                   values=values, missing=f"set JS_{key} or pass -m MODEL", media=True)
 
 
+def _asked(client, endpoint, req, a, values):
+    """What ``endpoint`` makes of ``req``. A request that fails is judged like
+    a chat's (`provider_errors.judge`): sent again, or, when the media model
+    is a role's, sent to the role's next model."""
+    retries = 0
+    while True:
+        try:
+            return endpoint.execute(client, req or endpoint.prepare(a), a)
+        except Exception as exc:
+            # An OSError is a picture or a file here, whichever model is asked.
+            if (a.made or a.resume or a.network.aborted.is_set()
+                    or isinstance(exc, (generate_http.Charged, OSError))):
+                raise
+            # The chat side of js, which a run that goes well never loads.
+            from . import provider_errors, retry, routing, stream_transport
+
+            route = a.route or routing.ModelRoute("hf.space/" + a.space, None, None, None)
+            provider_errors.judge(exc, provider_id=route.provider_id, base_url=route.base_url, model_id=route.model)
+            budget = retry.Budget.from_settings(values)
+            if (delay := retry.next_delay(exc, retries, budget)) is not None:
+                retries += 1
+                retry.announce(retries, budget, delay, exc)
+                a.network.aborted.wait(delay)
+                continue
+            if routing.after_failure(route.asks, route.pick, exc) is None:
+                raise
+            a.route, req, retries = media_route(a, values), None, 0
+            stream_transport.say_or_print_for_caller(msgs.ROLE_MOVED.said(
+                passed=a.route.pick.passed_over(), model=f"{a.route.provider_id}/{a.route.model}"))
+
+
+def error_line(exc):
+    """A failed run's error as it is reported: a judged request's model, the
+    server's words and what js did about it, else what the error says."""
+    if getattr(exc, "verdict", None) is None:
+        return str(exc)
+    from . import network_display
+
+    return msgs.words_of(network_display.error_text(exc))
+
+
 @dataclass
 class Generated:
     """What a run made: the files it wrote, the artifact for stdout (`-o -`),
@@ -226,6 +268,7 @@ def run(a, values=None):
         a.format = "wav"
     a.fmt, outputs = generate_files.destinations(a)
     if a.space:
+        a.route = None
         endpoint, target = generate_space, "hf.space/" + a.space
     else:
         a.route = media_route(a, values)
@@ -243,7 +286,7 @@ def run(a, values=None):
         generate_writer.enhance(a, target, values)
         req = endpoint.prepare(a)
     with contextlib.closing(a.network), a.network.client(timeout=httpx2.Timeout(600, connect=15)) as client:
-        results = endpoint.execute(client, req, a)
+        results = _asked(client, endpoint, req, a, values)
     if a.submit_only:
         return Generated(job=a.job, cost_ticks=a.cost_ticks)
     data = generate_files.save(outputs, results, a)
@@ -293,7 +336,7 @@ def main(argv):
         return 1
     except Exception as exc:
         report_cost(a)
-        print(f"js generate: {exc}", file=sys.stderr)
+        print(f"js generate: {error_line(exc)}", file=sys.stderr)
         return 1
     if done.preview is not None:
         print(json.dumps(done.preview, indent=2, ensure_ascii=False))
