@@ -24,20 +24,20 @@ from . import atomic, paths
 IMAGE_RESULT_PREFIX = "IMAGE_RESULT\t"
 MEDIA_KEY = "media"
 _DIGEST = re.compile(r"[0-9a-f]{64}")
-_known: dict[str, set[Path]] = {}
+_known: dict[str, set[str]] = {}
 
 
-def _place(source: Path, target: Path) -> None:
+def _place(source: str | Path, target: Path) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
     try:
         os.link(source, target)
     except FileExistsError:
         pass
     except OSError:
-        atomic.write(target, source.read_bytes())
+        atomic.write(target, Path(source).read_bytes())
 
 
-def _copies(digest: str) -> list[Path]:
+def _copies(digest: str) -> list[str | Path]:
     return [*_known.get(digest, ()), paths.shared_image_path(digest)]
 
 
@@ -68,11 +68,11 @@ def link_into(chat: Path, parts: Iterable[dict], *, sources: Iterable[Path] = ()
         target = paths.image_path(chat, digest)
         if not target.is_file():
             copies = [*(paths.image_path(source, digest) for source in sources), *_copies(digest)]
-            source = next(filter(Path.is_file, copies), None)
+            source = next(filter(os.path.isfile, copies), None)
             if source is None:
                 raise FileNotFoundError(errno.ENOENT, "image bytes are gone", digest)
             _place(source, target)
-        _known.setdefault(digest, set()).add(target)
+        _known.setdefault(digest, set()).add(str(target))
 
 
 def adopt(chat: Path) -> None:
@@ -80,7 +80,7 @@ def adopt(chat: Path) -> None:
     those the shared store lacks back into it."""
     images = Path(chat) / paths.IMAGES_DIR
     for digest in filter(_DIGEST.fullmatch, os.listdir(images) if images.is_dir() else ()):
-        _known.setdefault(digest, set()).add(images / digest)
+        _known.setdefault(digest, set()).add(f"{images}/{digest}")
         shared = paths.shared_image_path(digest)
         if not shared.exists():
             with contextlib.suppress(OSError):
@@ -89,6 +89,6 @@ def adopt(chat: Path) -> None:
 
 def load(part: dict) -> bytes | None:
     for path in _copies(part["sha256"]):
-        with contextlib.suppress(OSError):
-            return path.read_bytes()
+        with contextlib.suppress(OSError), open(path, "rb") as file:
+            return file.read()
     return None
