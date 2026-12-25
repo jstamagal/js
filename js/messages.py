@@ -1505,6 +1505,7 @@ QUEUED = Message("Queued. {ahead} ahead.")
 BAD_URL_SPEC = Message("-u: {error}")
 BAD_BASE_URL = Message("JS_BASE_URL: {error}")
 JAIL_REFUSED = Message("{error}")
+JAIL_LEFT_OUT = Message("left out: {error}")
 LIST_EXCLUSIVE = Message(
     "--list-sessions only lists: run it without -p, --session, --session-key, --agent, --commit, --compact, "
     "--bench or --target.")
@@ -3331,6 +3332,10 @@ EVENT_HOOK_UNKNOWN_EVENT = "unknown event {event}; the events are {known}"
 EVENT_HOOK_ON_NEEDS_A_HANDLER = "on needs a handler"
 
 AGENT_LOCK_ANOTHER_LOCK_RUN_OF_AGENT_IS_RUNNING = "another --lock run of agent {agent_id!r} is running ({path})"
+
+JAIL_LINK_OUTSIDE = "{path} links to {target}, outside the jail; JAIL_BIND lets it in"
+
+JAIL_LINK_HIDDEN = "{path} links to {target}, hidden in the jail (JAIL_HIDE)"
 
 JAIL_SETTING_EMPTY_BIND = "empty bind: {spec!r}"
 
