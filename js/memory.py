@@ -147,15 +147,17 @@ def _balanced(messages: list[dict]) -> int:
     return at
 
 
-def _heal(messages: list[dict], start: int) -> None:
+def _heal(messages: list[dict], start: int) -> bool:
     """`balance_orphaned_tool_calls` on ``messages`` in place, where the first
-    ``start`` of them are known to need none of it."""
+    ``start`` of them are known to need none of it; whether it changed any."""
     while start and (messages[start - 1].get("role") == "tool" or messages[start - 1].get("tool_calls")):
         start -= 1    # a call and its results are looked at together
     rest = messages[start:]
     healed = balance_orphaned_tool_calls(rest)
-    if len(healed) != len(rest) or any(a is not b for a, b in zip(healed, rest)):
-        messages[start:] = healed
+    if len(healed) == len(rest) and all(a is b for a, b in zip(healed, rest)):
+        return False
+    messages[start:] = healed
+    return True
 
 
 def balance_orphaned_tool_calls(messages: list[dict]) -> list[dict]:
@@ -611,8 +613,9 @@ def persist_messages(memory_file: Path, messages: list[dict], stamp: dict | None
         saved = _on_disk(memory_file, stream, messages)
         records = []
         for history in (*earlier, messages):
-            _heal(history, _shared(saved, history))
             common = _shared(saved, history)
+            if _heal(history, common):
+                common = _shared(saved, history)
             if common < len(saved):
                 records.append(_mark_record(_rollback_marker(common)))
             records += [_message_record(message, stamp) for message in history[common:]]
