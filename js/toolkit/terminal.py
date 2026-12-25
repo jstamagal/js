@@ -271,6 +271,7 @@ def _start(context: ToolContext, sessions: dict[str, _Session], session: str, co
             # Its own session: ^C at js's terminal is not for the engine.
             process = subprocess.Popen([str(engine)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                        stderr=log, start_new_session=True)
+        capped_process.put_mark(process.pid, mark)
     except OSError as exc:
         return f"ERROR: could not start the terminal engine: {type(exc).__name__}: {exc}"
     state = _Session(process, command, workdir, width, height, jail.shape(context), record, mark)

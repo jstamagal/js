@@ -13,7 +13,7 @@ from typing import Any
 
 import httpx2
 
-from ..capped_process import _signal_tree, with_mark
+from ..capped_process import _signal_tree, put_mark, with_mark
 from .client import LATEST_PROTOCOL_VERSION, TransportError
 
 # Takes a server's command line and its configured environment values and
@@ -89,6 +89,7 @@ class StdioTransport:
                 except (OSError, ValueError) as exc:
                     reason = getattr(exc, "strerror", None) or str(exc) or type(exc).__name__
                     raise self._error(f"could not be started: {reason}") from None
+                put_mark(self.process.pid, self._mark)
                 self._stderr_task = asyncio.create_task(self._drain(self.process.stderr), name="mcp-stdio-stderr")
             return self.process
 

@@ -254,6 +254,7 @@ class KernelSession:
         # IPython's history database makes each cell wait until the one before is on disk.
         jail.start(self.manager.start_kernel, cwd=str(self.cwd), stdout=self.log_handle,
                    stderr=self.log_handle, extra_arguments=["--HistoryManager.enabled=False"], env=env)
+        capped_process.put_mark(self.manager.provisioner.pid, self.mark)
         self._connect()
         _LIVE_SESSIONS.add(self)
         self.install_tools()

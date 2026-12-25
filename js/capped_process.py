@@ -270,7 +270,7 @@ def descendants(root_pid: int) -> list[tuple[int, int]]:
 # of those it was started under. What a command moves to a session of its own,
 # with its parent gone, is still found by it (`marked`).
 _MARKS = "JS_COMMAND"
-_process_mark = f"{os.getpid()}-{os.urandom(4).hex()}"
+_process_mark = f"{os.getpid()}-{os.urandom(5).hex()}"
 _command_numbers = itertools.count(1)
 
 
@@ -279,6 +279,23 @@ def with_mark(env: dict[str, str] | None) -> tuple[dict[str, str], str]:
     _earlier_sessions()
     mark = f"{_process_mark}.{next(_command_numbers)}/"
     return {**(os.environ if env is None else env), _MARKS: f"{os.environ.get(_MARKS, '/')}{mark}"}, mark
+
+
+def _limits(mark: str) -> range:
+    """The realtime CPU limits that stand for ``mark``: one for a command, all of
+    a process's for its own. A program that writes its title over its environment
+    (redis, nginx), or was given an empty one, keeps its limits, and so do its children."""
+    process, _, number = mark.partition(".")
+    first = int(process.partition("-")[2], 16) << 20 | int(number.strip("/") or 0)
+    return range(first, first + (1 if number else 1 << 20))
+
+
+def put_mark(pid: int, mark: str) -> None:
+    """Give the command that was just started as ``pid`` its ``mark`` as a limit."""
+    import resource
+
+    with contextlib.suppress(AttributeError, OSError, ValueError):   # AttributeError: a C library without prlimit
+        resource.prlimit(pid, resource.RLIMIT_RTTIME, (_limits(mark)[0], resource.prlimit(pid, resource.RLIMIT_RTTIME)[1]))
 
 
 def _sessions() -> dict[int, int]:
@@ -297,16 +314,18 @@ def _earlier_sessions() -> set[int]:
 
 
 def marked(mark: str, leader: int = 0) -> list[int]:
-    """The pids of the processes with ``mark`` in their environment, and of those
-    in the session of ``leader``, a zombie's too. Reading an environment is
-    slow, and what a command started is in a session younger than js."""
-    found, wanted = [], f"/{mark}".encode()
+    """The pids of the processes with ``mark`` in their environment or as a limit,
+    and of those in the session of ``leader``, a zombie's too. Reading an environment
+    is slow, and what a command started is in a session younger than js."""
+    import resource
+
+    found, wanted, limits = [], f"/{mark}".encode(), _limits(mark) if mark else ()
     for pid, session in _sessions().items():
         if session == leader:
             found.append(pid)
         elif mark and session not in _earlier_sessions():
-            with contextlib.suppress(OSError), open(f"/proc/{pid}/environ", "rb") as file:
-                if wanted in file.read():
+            with contextlib.suppress(AttributeError, OSError), open(f"/proc/{pid}/environ", "rb") as file:
+                if wanted in file.read() or resource.prlimit(pid, resource.RLIMIT_RTTIME)[0] in limits:
                     found.append(pid)
     return found
 
@@ -540,6 +559,7 @@ def start_capped(
         env=env,
         start_new_session=True,
     )
+    put_mark(proc.pid, mark)
     captures = {
         name: _StreamCapture(
             cap, None if spill_prefix is None else Path(f"{spill_prefix}-{name}.log"))
