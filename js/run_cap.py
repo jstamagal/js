@@ -74,7 +74,7 @@ def parse(words: Iterable[str]) -> Caps:
 def counted(call: usage_mod.CallUsage) -> int:
     """The tokens ``call`` spends of a cap: its input less its cache reads
     (`usage` counts cache writes in the input), and its output."""
-    return max(0, call.input_tokens - call.cache_read_tokens) + call.output_tokens
+    return max(0, (call.input_tokens or 0) - (call.cache_read_tokens or 0)) + (call.output_tokens or 0)
 
 
 class RunCap:

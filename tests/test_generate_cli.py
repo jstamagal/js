@@ -7,9 +7,10 @@ from types import SimpleNamespace
 
 import httpx2
 import pytest
+from ai.types.usage import Usage
 from PIL import Image
 
-from js import entry, generate_writer, logins
+from js import entry, generate_writer, logins, usage
 
 
 def encoded(fmt="PNG", color="purple"):
@@ -158,7 +159,7 @@ def test_nested_agent_precedence_and_verbatim_tts(monkeypatch, tmp_path):
         assert kw["provider_headers"] == {"X-JS-Scrub": "on", "X-Pool": "writer"}
         assert kw["tools"] is None
         assert "Whisper the directions." in str(kw["messages"][0])
-        return SimpleNamespace(text="Speak quietly.", finish_reason="stop")
+        return SimpleNamespace(text="Speak quietly.", finish_reason="stop", usage=None, elapsed_s=0.0)
     monkeypatch.setattr(generate_writer.model_client, "stream_model", writer)
     def handler(req):
         assert json.loads(req.content) == {"model": "tts", "response_format": "mp3", "input": script,
@@ -360,11 +361,18 @@ def test_writer_brief_carries_switches_and_family_writer(monkeypatch, tmp_path):
     briefs = []
     def writer(**kw):
         briefs.append((kw["messages"][0].text, json.loads(kw["messages"][1].text)))
-        return SimpleNamespace(text="Steady rain.", finish_reason="stop")
+        return SimpleNamespace(text="Steady rain.", finish_reason="stop", elapsed_s=0.0,
+                               usage=Usage(input_tokens=50, output_tokens=3))
     monkeypatch.setattr(generate_writer.model_client, "stream_model", writer)
     mock_http(monkeypatch, lambda req: httpx2.Response(200, content=b"sound"))
-    assert run("--sfx", "-m", "elevenlabs/eleven_text_to_sound_v2", "--loop", "--duration", "5",
-               "--enhance-url", "http://w@writer.test/v1", "-p", "rain") == 0
+    chat = tmp_path / "session.jsonl"
+    token = usage.start(usage.Meter((chat,)))
+    try:
+        assert run("--sfx", "-m", "elevenlabs/eleven_text_to_sound_v2", "--loop", "--duration", "5",
+                   "--enhance-url", "http://w@writer.test/v1", "-p", "rain") == 0
+    finally:
+        usage.stop(token)
+    assert usage.totals(chat).input_tokens == 50
     system, brief = briefs[0]
     assert brief["loop"] is True and brief["duration"] == 5
     assert "instrumental" not in brief
@@ -484,7 +492,7 @@ def test_writer_is_sent_the_input_pictures_when_its_model_takes_images(monkeypat
             (1, "a.png", vision == "on"), (2, "b.png", vision == "on"), (3, remote, False)]
         files = [part for part in user.parts if getattr(part, "kind", "") == "file"]
         assert len(files) == (2 if vision == "on" else 0)
-        return SimpleNamespace(text="A finished prompt.", finish_reason="stop")
+        return SimpleNamespace(text="A finished prompt.", finish_reason="stop", usage=None, elapsed_s=0.0)
 
     monkeypatch.setattr(generate_writer.model_client, "stream_model", writer)
     image = base64.b64encode(encoded()).decode()
@@ -513,7 +521,7 @@ def test_writer_picture_numbers_match_submitted_keyframes(monkeypatch, tmp_path)
         brief = json.loads(kw["messages"][1].parts[0].text)
         assert [spec.split("=", 1)[1] for spec in brief["keyframe"]] == ["z.png", "a.png", "late.png"]
         numbered.extend((p["picture"], frames[p["file"]]) for p in brief["pictures"])
-        return SimpleNamespace(text="Move from Picture 2 to Picture 4.", finish_reason="stop")
+        return SimpleNamespace(text="Move from Picture 2 to Picture 4.", finish_reason="stop", usage=None, elapsed_s=0.0)
 
     def handler(req):
         body = json.loads(req.content)
