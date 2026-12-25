@@ -21,7 +21,7 @@ import json
 import os
 import re
 import sys
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from getpass import getpass
 from pathlib import Path
 from typing import Any
@@ -235,9 +235,8 @@ def list_main(argv: list[str]) -> int:
     model = _home_model() or ""
     default = model.split("/", 1)[0]
     if args.json:
-        rows = listings.logins_json()
+        rows = [_login_json(name, login) for name, login in sorted(logins.load_logins().items())]
         for row in rows:
-            row["api_key_link"] = row.pop("provider_api_key_link")
             row["cached_models"] = len(cache.get(row["provider_id"], []))
             row["default"] = row["provider_id"] == default
         return listings.print_json(rows)
@@ -259,6 +258,17 @@ def list_main(argv: list[str]) -> int:
     elif model:
         msgs.say(msgs.AUTH_LIST_DEFAULT_ELSEWHERE, model=model)
     return 0
+
+
+def _login_json(provider_id: str, login: logins.Login) -> dict:
+    item = asdict(login)
+    item["provider_id"] = provider_id
+    item["has_api_key"] = bool(login.provider_api_key)
+    item["api_key_link"] = link = item.pop("provider_api_key_link")
+    item["provider_api_key"] = _key_shown(login, always=True) if link or login.provider_api_key else None
+    # A header can hold the key too.
+    item["provider_headers"] = {name: logins.mask_key(value) for name, value in login.provider_headers.items()}
+    return item
 
 
 def open_screen(provider: str | None = None, *, models: bool = False) -> int:

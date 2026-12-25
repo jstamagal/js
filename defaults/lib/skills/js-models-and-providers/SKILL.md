@@ -150,6 +150,7 @@ js --list-logins --json          # [{provider_id, sdk_provider_id, shape_provide
 
 `--list-logins --json` prints **raw API keys** unless `PARANOID_MODE` is not
 `off` (the default is `off`); a login with a key link shows the link instead. Never paste that output into a file or chat.
+`js auth list`, with `--json` too, shows a key and a header's value by their ends.
 
 ## Effort (`-r`)
 

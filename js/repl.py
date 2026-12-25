@@ -351,20 +351,6 @@ def _steer_mode(state: ReplState) -> str:
     )
 
 
-def _expand_skill_line(prompt_text: str, state: ReplState) -> str:
-    """Expand a `/skill NAME` line, or a discovered markdown command."""
-    match = skills.match_user_invocation(prompt_text)
-    if match is None:
-        words = prompt_text.split(maxsplit=1)
-        if not words or not words[0].startswith("/"):
-            return prompt_text
-        expanded = prompt_commands.expand(prompt_text, prompt_commands.discover(Path.cwd()))
-        return prompt_text if expanded is None else expanded
-    catalog = skills.discover_skills(Path.cwd(), disabled=repl_state.disabled_skills(state))
-    expanded = skills.expand_user_invocation(catalog, prompt_text)
-    return prompt_text if expanded is None else expanded
-
-
 @dataclass(eq=False)
 class _Prompt:
     """A line typed for the main agent, or a message for it (a channel's push)."""
@@ -799,7 +785,7 @@ class Turns:
             if typed:
                 if not said:
                     model_roles.limited.clear()
-                text = _expand_skill_line(text, state)
+                text = skills.user_message(text, repl_state.disabled_skills(state))
             for job in self.sup.jobs("turn"):
                 job.label = text[:40]
             turn_cfg = state.config_for_turn(cfg)
@@ -861,7 +847,8 @@ class Turns:
         await repl_state.emit_repl_event(state, telemetry, "input", text=steer_text, attachments=attachments)
         try:
             built = await asyncio.to_thread(lambda: self._build(
-                text, _expand_skill_line(steer_text, state), attachments, turn_cfg, state.messages))
+                text, skills.user_message(steer_text, repl_state.disabled_skills(state)),
+                attachments, turn_cfg, state.messages))
         except snippets.SnippetError:
             raise
         except ValueError as e:
@@ -1346,10 +1333,15 @@ class Repl:
                 if not self._command(text, None):
                     self.turns.send(line)
             else:
+                sent = None
                 with screen.writing(shown.pane):
-                    handled = self._command(text, shown)
-                if not handled:
-                    shown.send(text)
+                    try:
+                        if not self._command(text, shown):
+                            sent = skills.user_message(text, repl_state.disabled_skills(self.state))
+                    except skills.SkillInvocationError as error:
+                        msgs.say(msgs.FAILED, error=error)
+                if sent is not None:
+                    shown.send(text, sent)
         except snippets.SnippetError as error:
             self._fail(error)
         if not self.state.running and self._failure is None:

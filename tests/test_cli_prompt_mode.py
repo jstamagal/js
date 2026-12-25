@@ -450,6 +450,32 @@ def test_js_prompt_mode_persists_turn_for_repl_continuity(monkeypatch, tmp_path,
     assert sys_msg.parts[0].text == "SYSTEM\n"
 
 
+def test_prompt_mode_sends_the_command_file_or_skill_a_prompt_names(monkeypatch, tmp_path, capsys):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "prompts").mkdir()
+    (tmp_path / "prompts" / "01-prompt.md").write_text("SYSTEM\n", encoding="utf-8")
+    for name, text in (("commands/look.md", "LOOK AT $1\n"),
+                       ("../lib/skills/haiku/SKILL.md", "---\nname: haiku\ndescription: Haiku.\n---\nTHREE LINES\n")):
+        file = tmp_path / ".js" / "etc" / name
+        file.parent.mkdir(parents=True)
+        file.write_text(text, encoding="utf-8")
+    cfg = _prompt_cfg(tmp_path, tmp_path / "prompts", "prompt")
+    sent: list[str] = []
+
+    def completion_stub(**kwargs):
+        sent.append(kwargs["messages"][-1].text)
+        return reply(text="ok")
+
+    monkeypatch.setattr(run_assembly, "from_env", lambda *_args, **_kwargs: cfg)
+    monkeypatch.setattr(runtime.model_client, "stream_model_async", completion_stub)
+
+    codes = [js(monkeypatch, "-p", prompt) for prompt in ("/look this", "/skill haiku", "/usr/bin/x fails", "/skill nosuch")]
+
+    assert codes == [0, 0, 0, 2]
+    assert sent[0].startswith("LOOK AT this") and "THREE LINES" in sent[1] and sent[2].startswith("/usr/bin/x fails")
+    assert len(sent) == 3
+
+
 def test_js_prompt_mode_reads_pipe_without_prompt_flag(monkeypatch):
     calls: list[dict] = []
 

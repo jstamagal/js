@@ -277,6 +277,11 @@ def words_of(text: str) -> str:
     return text.words() if isinstance(text, Said) else text
 
 
+class AskedWrong(ValueError):
+    """A prompt that names something js does not have, or cannot send. Its
+    text says all."""
+
+
 def of_error(error: BaseException) -> str:
     """What ``error`` says: the `said()` entry it was raised with, which keeps
     its format for wherever it is shown, else its text."""
@@ -1734,7 +1739,7 @@ AUTH_OPT_NON_INTERACTIVE = Message("never ask; pick a default model if none is g
 AUTH_OPT_TEST = Message("send one short request", banner=False)
 AUTH_OPT_JSON = Message("print one JSON object; never asks", banner=False)
 AUTH_OPT_LOGOUT_NAME = Message("the saved login to remove", banner=False)
-AUTH_OPT_LIST_JSON = Message("print the logins, keys included, as one JSON array", banner=False)
+AUTH_OPT_LIST_JSON = Message("print the logins as one JSON array, keys by their ends", banner=False)
 AUTH_LOGOUT_DESCRIPTION = Message(
     "remove a saved login and its cached models\n"
     "\n"
