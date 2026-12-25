@@ -50,7 +50,11 @@ IN_USE_S = 1.0
 SENT_S = 0.1
 
 _WHEEL = {MouseEventType.SCROLL_UP: -1, MouseEventType.SCROLL_DOWN: 1}
-_UNFINISHED = re.compile(r"\x1b\[<[\d;]*\Z")
+_PASTE, _PASTE_END = "\x1b[200~", "\x1b[201~"
+# The start of a sequence at the end of what came, or nothing.
+_UNFINISHED = re.compile(r"(?:\x1b(?:\[[<\d;]*)?)?\Z")
+# What comes after an Esc that was only the first piece of a sequence.
+_REST = re.compile(r"\[(?:200~|<\d+;)")
 _WORD = re.compile(r"[\w@%+~./:=?&#$-]+")
 # A place in a scrollback: a line, as its block and which of its lines, and a
 # cell of that line, counted on over the rows it wraps to.
@@ -65,24 +69,47 @@ def report_drags(output: Output) -> None:
 
 
 def _hold_unfinished(parser: Vt100Parser) -> None:
-    """Have ``parser`` wait for the rest of a mouse event that came in part, as
-    over a slow line, where it would soon read it as Esc and typed text; and
-    get a paste in one piece, as it looks through all it has of one again at
-    every kilobyte that comes."""
-    feed, flush, tail = parser.feed, parser.flush, [""]
-    paste: list[str] = []
+    """Give ``parser`` a key's sequence once all of it came: over a slow line it
+    comes in pieces, and the parser soon reads the first as Esc and typed text.
+    A paste too, as the parser looks through all it has of one again at every
+    kilobyte that comes."""
+    feed, flush = parser.feed, parser.flush
+    held: list[str] = []
+    pasting = escaped = False
+    tail = ""
 
-    def remember(data: str) -> None:
-        seen = tail[0] + data
-        tail[0] = seen[-32:]
-        paste.append(data)
-        if not parser._in_bracketed_paste or "\x1b[201~" in seen:
-            data = "".join(paste)
-            paste.clear()
+    def take(data: str) -> None:
+        nonlocal pasting, escaped, tail
+        if escaped and _REST.match(data):
+            data = "\x1b" + data
+        escaped = False
+        if not held and "\x1b" not in data:
             feed(data)
+            return
+        held.append(data)
+        tail += data
+        if not pasting or _PASTE_END in tail:
+            data = "".join(held)
+            held.clear()
+            start = data.find(_PASTE, data.rfind(_PASTE_END) + 1)
+            pasting = start >= 0
+            if not pasting:
+                start = _UNFINISHED.search(data, max(0, len(data) - 32)).start()
+            if start < len(data):
+                held.append(data[start:])
+            feed(data[:start])
+        tail = tail[-len(_PASTE_END):]
 
-    parser.feed = remember  # type: ignore[method-assign]
-    parser.flush = lambda: None if _UNFINISHED.search(tail[0]) else flush()  # type: ignore[method-assign]
+    def give_up() -> None:
+        nonlocal escaped
+        if held == ["\x1b"]:
+            held.clear()
+            feed("\x1b")
+            escaped = True
+        flush()
+
+    parser.feed = take  # type: ignore[method-assign]
+    parser.flush = give_up  # type: ignore[method-assign]
 
 
 def read(data: str) -> MouseEvent | None:
@@ -92,7 +119,10 @@ def read(data: str) -> MouseEvent | None:
         code, x, y = (ord(char) % 0xDC00 for char in data[3:6])
         known, x, y = typical_mouse_events.get(code), x - 32, y - 32
     else:
-        code, x, y = map(int, data[2:-1].lstrip("<").split(";"))
+        numbers = re.findall(r"\d+", data)
+        if len(numbers) != 3:  # prompt_toolkit takes a colour, `ESC [ 31 m`, for an event
+            return None
+        code, x, y = map(int, numbers)
         known = xterm_sgr_mouse_events.get((code, data[-1]))
     if known is None:
         return None

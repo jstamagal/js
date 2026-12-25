@@ -101,18 +101,23 @@ def test_a_wheel_event_inside_a_key_sequence_does_not_end_it():
     asyncio.run(test())
 
 
-def test_an_event_that_comes_in_two_pieces_is_not_read_as_escape_and_text():
+def test_an_event_or_a_paste_that_comes_in_two_pieces_is_not_read_as_escape_and_text():
     async def test():
         async with live_screen() as live:
             _lines(live)
-            bottom, wheel = live.shown()[1], _sent(UP, 20, 3)
-            for cut in range(3, len(wheel)):
-                for piece in (wheel[:cut], wheel[cut:]):
-                    live.app.input.send_text(piece)
-                    await asyncio.sleep(live.app.ttimeoutlen * 2)
-            live.paint()
+            bottom, wheel, paste = live.shown()[1], _sent(UP, 20, 3), "\x1b[200~a\x03\x1b[201~"
+
+            async def in_two(sent: str, cuts: range) -> None:
+                for cut in cuts:
+                    for piece in (sent[:cut], sent[cut:]):
+                        live.app.input.send_text(piece)
+                        await asyncio.sleep(live.app.ttimeoutlen * 2)
+                live.paint()
+
+            await in_two(wheel, range(3, len(wheel)))
             assert live.shown()[1] == bottom - mouse.WHEEL_ROWS * (len(wheel) - 3)
-            assert live.app.current_buffer.text == ""
+            await in_two(paste, range(1, len(paste)))
+            assert live.app.current_buffer.text == "a\x03" * (len(paste) - 1)
 
     asyncio.run(test())
 
@@ -396,4 +401,4 @@ def test_a_stuck_js_told_to_end_gives_the_terminal_its_mouse_back_first():
 def test_old_style_events_are_read_and_unknown_ones_are_not_events():
     event = mouse.read("\x1b[M" + chr(96) + chr(32 + 5) + chr(32 + 7))
     assert (event.event_type, event.position) == (mouse.MouseEventType.SCROLL_UP, (4, 6))
-    assert mouse.read("\x1b[<66;1;1M") is None
+    assert mouse.read("\x1b[<66;1;1M") is None and mouse.read("\x1b[31m") is None
