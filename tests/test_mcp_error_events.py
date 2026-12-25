@@ -26,7 +26,7 @@ def test_discovery_with_broken_server_uses_real_turn_hooks(tmp_path):
             MCPServer("Healthy", "healthy", "stdio", command=sys.executable, args=(str(fixture),)),
             MCPServer("Broken", "broken", "stdio", command=str(tmp_path / "missing-server")),
         )
-        host = MCPHost(MCPConfiguration(servers), event_sink=turn.emit)
+        host = MCPHost(MCPConfiguration(servers), event_sink=turn.emit_beside)
         try:
             found = await host.discover(query="mcp")
             assert any(entry.id == "mcp:healthy__alpha" for entry in found)

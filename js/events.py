@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import fnmatch
 import inspect
+import json
 import threading
 from collections.abc import Awaitable, Callable, Coroutine, Iterable
 from contextvars import ContextVar
@@ -52,6 +53,7 @@ DEFAULT_OUTPUT: dict[str, frozenset[str]] = {
     "tool_result": frozenset({"tool_result"}),
     "response": frozenset({"answer", "answer_end"}),
     "turn_end": frozenset({"turn_rule"}),
+    "error": frozenset({"FAILED", "refusal", "retry_gave_up"}),
     "cancel": frozenset({"TURN_ABORTED", "TURN_INTERRUPTED", "TURN_INTERRUPTED_KEPT"}),
     "session_start": frozenset({"banner"}),
     "session_end": frozenset({"exit_summary", "CONTINUE_HINT"}),
@@ -81,7 +83,7 @@ PATTERN_TEXT: dict[str, tuple[str, ...]] = {
     "response": ("text",),
     "turn_start": ("model",),
     "turn_end": ("reason", "error", "incomplete_reason"),
-    "error": ("error", "body"),
+    "error": ("error", "body"),  # `error_payload`
     "cancel": ("reason",),
     "session_start": ("agent", "model", "cwd"),
     "session_end": ("agent", "model", "cwd"),
@@ -244,6 +246,8 @@ class EventHooks:
         # whether the chat has taken it up since.
         self._spent: dict[EventHook, bool] = {}
         self._calls: list[HandlerCall] = []
+        # Set once js is told to quit without waiting: no handler starts until session_end.
+        self._hurried = False
 
     def observe(self, observer: Callable[[str, dict], None]) -> Callable[[], None]:
         """Call ``observer(event, payload)`` on every emit until the returned
@@ -307,9 +311,13 @@ class EventHooks:
         turn that came after the message has ended cleanly."""
         self._spent[hook] = False
 
-    def stop(self) -> bool:
-        """End the commands of the handlers that run now; whether one ran."""
-        running = [call for call in self._calls if not call.stop.is_set()]
+    def stop(self, *, quitting: bool = False) -> bool:
+        """End the commands of the handlers that run now; whether one ran. A
+        tool call's guard goes on: the call may be a subagent's. When js is
+        ``quitting``, no other handler starts before those of session_end."""
+        self._hurried = self._hurried or quitting
+        running = [call for call in self._calls
+                   if call.emission.event not in REFUSABLE_EVENTS and not call.stop.is_set()]
         for call in running:
             call.stop.set()
         return bool(running)
@@ -395,11 +403,15 @@ class EventHooks:
             return EventEmission(event=event, payload=dict(payload), hooks=self.handlers_for(event))
         if event == "input":
             self._spent = dict.fromkeys(self._spent, True)
+        elif event == "session_end":
+            self._hurried = False
         over = [hook for hook, taken in self._spent.items() if taken]
         emission = EventEmission(event=event, payload=dict(payload), hooks=self._chosen(event, payload))
         stopped = []
         for hook in emission.hooks:
             call = HandlerCall(hook=hook, emission=emission, awaited=awaited)
+            if self._hurried and event not in REFUSABLE_EVENTS:
+                call.stop.set()
             self._calls.append(call)
             try:
                 emission.results.append(await self._answer(call))
@@ -420,6 +432,8 @@ class EventHooks:
         hook, emission = call.hook, call.emission
         result = EventHandlerResult(hook=hook)
         for command in jsrc_line.handler_commands(hook.handler):
+            if call.stop.is_set():
+                break
             token = _CURRENT_CALL.set(call)
             try:
                 ran = self._dispatcher(replace(hook, handler=command), emission)
@@ -439,17 +453,23 @@ class EventHooks:
             if result.arguments is not None:
                 # What runs next reads the call as this one left it.
                 emission.payload["arguments"] = result.arguments
-            if call.stop.is_set():
-                break
         return result
 
     def all(self) -> dict[str, list[EventHook]]:
         return {event: list(hooks) for event, hooks in self._hooks.items() if hooks}
 
 
-def emit_recorded(hooks: EventHooks, telemetry: Any, event: str, payload: dict) -> EventEmission:
-    """Raise ``event`` to ``hooks``; each handler that failed is noted in ``telemetry``."""
-    return recorded(hooks.emit(event, **payload), telemetry)
+def error_payload(error: BaseException) -> dict[str, Any]:
+    """The `error` event's payload: ``body`` is all a provider sent with its refusal."""
+    payload = {"error": f"{type(error).__name__}: {error}", "retryable": getattr(error, "is_retryable", False)}
+    if body := getattr(error, "body", None):
+        payload["body"] = body if isinstance(body, str) else json.dumps(body, ensure_ascii=False, default=str)
+    return payload
+
+
+def was_raised(error: BaseException) -> bool:
+    """Whether a turn raised `error` for ``error`` (`TurnEvents.failed`)."""
+    return getattr(error, "js_event_raised", False)
 
 
 def recorded(emission: EventEmission, telemetry: Any) -> EventEmission:

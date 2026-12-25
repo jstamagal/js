@@ -12,7 +12,7 @@ import io
 import itertools
 import re
 import textwrap
-from collections.abc import Coroutine, Iterator
+from collections.abc import Callable, Coroutine, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -162,7 +162,7 @@ def _help_on() -> None:
     """`/help on`: the command's help text, and what `on ^EVENT` keeps back."""
     command, printed = COMMANDS["on"], msgs.ON_KEEPS_BACK
     _say_help(f"/{command.usage}", command.doc.words(), None, [
-        *(line for said in (msgs.HELP_ON_PATTERN, msgs.HELP_ON_BLOCK, msgs.HELP_ON_SAY, msgs.HELP_ON)
+        *(line for said in (msgs.HELP_ON_PATTERN, msgs.HELP_ON_BLOCK, msgs.HELP_ON)
           for line in textwrap.wrap(said.words(), 72)),
         *(msgs.HELP_ON_EVENT.words(event=event, output=words) for event, words in printed.items()),
         *textwrap.wrap(msgs.HELP_ON_NOTHING.words(
@@ -270,6 +270,16 @@ async def _unless_a_turn_runs(verb: str, slow: Coroutine, state: ReplState) -> s
     return await slow
 
 
+async def _after_the_turn(verb: str, arg: str, run: Callable[..., Outcome], state: ReplState,
+                          cfg: Config) -> str | None:
+    """``run``, a `turn_state` command, once the turn that runs has ended."""
+    await state.turns.sup.ended("turn")
+    if not state.running:
+        return None
+    outcome = run(arg, state, state.config_now(cfg))
+    return await _unless_a_turn_runs(verb, outcome, state) if inspect.iscoroutine(outcome) else outcome
+
+
 def run_command(line: str, state: ReplState, cfg: Config, depth: int = 0, *,
                 window=None) -> tuple[bool, Outcome]:
     """Dispatch one command line (leading `/` optional) through COMMANDS and
@@ -308,7 +318,12 @@ def run_command(line: str, state: ReplState, cfg: Config, depth: int = 0, *,
     if not waits_for_turn(command, arg):
         return True, run(arg, state, cfg)
     if _turn_running(state):
-        return True, msgs.TURN_RUNNING.said(command=f"/{verb}")
+        if events.current_call() is None:
+            return True, msgs.TURN_RUNNING.said(command=f"/{verb}")
+        # A handler's: the turn whose event it answers has the chat until it ends,
+        # and a `/say` that comes next waits for this.
+        state.turns.run_command(say_when_finished(_after_the_turn(verb, arg, run, state, cfg)), main=True)
+        return True, None
     outcome = run(arg, state, cfg)
     return True, _unless_a_turn_runs(verb, outcome, state) if inspect.iscoroutine(outcome) else outcome
 

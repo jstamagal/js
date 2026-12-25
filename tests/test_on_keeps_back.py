@@ -217,7 +217,7 @@ def test_nothing_is_kept_back_from_what_a_handler_itself_does(capsys):
 
 def test_every_name_in_the_table_is_one_js_prints_under():
     known = {name.removeprefix("_on_") for name in dir(console.ConsoleSink)} | set(msgs.ENTRIES)
-    known |= {"banner", "exit_summary", "summary start", "summary success"}
+    known |= {"banner", "exit_summary", "refusal", "summary start", "summary success"}
 
     assert set().union(*events.DEFAULT_OUTPUT.values()) <= known
     assert set(events.DEFAULT_OUTPUT) <= set(events.CANONICAL_EVENT_NAMES)
@@ -330,7 +330,7 @@ def test_a_p_run_prints_its_answer_and_keeps_back_the_continue_line(tmp_path, mo
         "on ^stream exec true\non ^response exec true\non ^session_end exec true\n", encoding="utf-8")
 
     async def model(**kwargs):
-        kwargs["on_text"]("the answer")
+        await kwargs["on_text"]("the answer")
         return reply(text="the answer")
 
     monkeypatch.setattr(runtime.model_client, "stream_model_async", model)

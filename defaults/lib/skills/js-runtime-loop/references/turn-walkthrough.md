@@ -254,7 +254,7 @@ transcript, it is the loop, not the operator.
 
 ## Exit paths
 
-- Normal ends return after `events.end(reason)`.
+- Normal ends return after `events.end_waiting(reason)`.
 - `except BaseException`:
   - cancel the turn's `Approval` (pending decisions are revoked)
   - `sink.close()`

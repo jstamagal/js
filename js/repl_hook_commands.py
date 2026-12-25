@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import sys
 import threading
 
 from . import (
@@ -116,7 +117,7 @@ def _cmd_exec(arg: str, state: ReplState | None, cfg: Config) -> Outcome:
             return error
 
     async def beside() -> str | None:
-        stop = threading.Event()
+        stop = call.stop if call is not None else threading.Event()
         running = asyncio.ensure_future(asyncio.to_thread(run, stop))
         try:
             return _exec_ended(command, timeout, call, state, await asyncio.shield(running))
@@ -128,14 +129,16 @@ def _cmd_exec(arg: str, state: ReplState | None, cfg: Config) -> Outcome:
     if call is None:
         return beside()
     # What a handler's command says can decide the event, so it is waited for.
-    if call.awaited and state is not None:
+    if call.awaited:
         call.slow = beside()
         return None
-    return _exec_ended(command, timeout, call, state, run())
+    return _exec_ended(command, timeout, call, state, run(call.stop))
 
 
 def _exec_ended(command: str, timeout: int, call: events.HandlerCall | None, state: ReplState | None,
                 outcome: hookexec.ExecOutcome | OSError) -> str | None:
+    if isinstance(outcome, InterruptedError):
+        return "stopped"
     if isinstance(outcome, OSError):
         failure = msgs.EXEC_FAILED.said(command=command, error=outcome)
     else:
@@ -162,5 +165,6 @@ def _exec_ended(command: str, timeout: int, call: events.HandlerCall | None, sta
             return None
     if call is not None and not call.hook.suppress:
         # An `on` handler's errors otherwise reach only the debug log; a `^` one's are said for it.
-        msgs.say_said(failure)
+        # Outside the REPL stdout carries the run's answer.
+        msgs.say_said(failure, file=None if state is not None else sys.stderr)
     return failure

@@ -6,7 +6,7 @@ import asyncio
 import contextlib
 import sys
 import weakref
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Coroutine, Iterator
 from typing import Any
 
 # The loop's own teardown protocol, not anybody's failure. `shutdown_asyncgens`
@@ -70,6 +70,16 @@ async def one_per_pass() -> None:
     once: between two passes the loop reads the keys and draws the screen."""
     async with _in_line.setdefault(asyncio.get_running_loop(), asyncio.Lock()):
         await asyncio.sleep(0)
+
+
+def at_once(coro: Coroutine) -> asyncio.Task | None:
+    """Run ``coro`` up to its first wait before this returns. None when it
+    waited for nothing, else the task on the running loop that goes on with it."""
+    task = asyncio.Task(coro, loop=asyncio.get_running_loop(), eager_start=True)
+    if not task.done():
+        return task
+    task.result()
+    return None
 
 
 async def _cancel_the_rest() -> None:

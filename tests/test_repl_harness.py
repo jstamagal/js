@@ -148,14 +148,14 @@ def test_repl_cancelled_turn_emits_cancel_event(monkeypatch, tmp_path, capsys):
     append_message(cfg.session_file, {"role": "user", "content": "existing"})
     seen: list[tuple[str, dict]] = []
 
-    def recording_emit(self, event: str, _emit=events.EventHooks.emit, **payload):
+    async def recording_emit(self, event: str, _emit=events.EventHooks.emit_waiting, **payload):
         seen.append((event, payload))
-        return _emit(self, event, **payload)
+        return await _emit(self, event, **payload)
 
     def run_turn_stub(*args, **kwargs):
         raise asyncio.CancelledError
 
-    monkeypatch.setattr(events.EventHooks, "emit", recording_emit)
+    monkeypatch.setattr(events.EventHooks, "emit_waiting", recording_emit)
     monkeypatch.setattr(cli.runtime, "run_turn_async", turn_stub(run_turn_stub))
 
     run_async(monkeypatch, cfg, ["interrupt me", "exit"], wait=True)

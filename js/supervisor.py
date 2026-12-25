@@ -62,6 +62,11 @@ class Supervisor:
         return [j for j in sorted(self._jobs.values(), key=lambda j: j.id)
                 if (kind is None or j.kind == kind) and not j.task.done()]
 
+    async def ended(self, kind: str) -> None:
+        """Return once the jobs of ``kind`` that run now have ended."""
+        if tasks := [job.task for job in self.jobs(kind)]:
+            await asyncio.wait(tasks)
+
     def turn_active(self) -> bool:
         """True if a main turn is currently running (used to queue new input)."""
         return bool(self.jobs("turn"))

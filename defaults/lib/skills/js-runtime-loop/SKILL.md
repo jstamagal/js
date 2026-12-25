@@ -132,7 +132,7 @@ Deep dive, including caps, error streaks and read coverage: [references/tool-dis
 
 ## Events, hooks, tracing: the short version
 
-- Turn events go through `TurnEvents.emit` to the `on` hooks **and** the
+- Turn events go through `TurnEvents.emit_waiting` to the `on` hooks **and** the
   `event_sink` callback: `turn_start`, `prompt` (each model call), `stream`
   (each text chunk), `response`, `tool_call`, `tool_result`, `error`,
   `turn_end` (the sink also gets `usage`), plus `pre_compact`/`post_compact`

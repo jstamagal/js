@@ -16,6 +16,7 @@ from . import (
     login_defaults,
     messages as msgs,
     model_roles,
+    network_display,
     routing,
     run_assembly,
     runtime,
@@ -270,22 +271,27 @@ def sync_tool_registry_from_live_settings(cfg: Config, state: ReplState) -> Exce
     return None
 
 
-def emit_repl_event(
-    state: ReplState,
-    telemetry: runtime.Telemetry,
-    event: str,
-    **payload,
-) -> events.EventEmission:
-    return events.emit_recorded(state.events, telemetry, event, payload)
+async def emit_repl_event(state: ReplState, telemetry: runtime.Telemetry, event: str, **payload) -> events.EventEmission:
+    """Raise ``event`` to the `on` handlers, the event loop free while a command of theirs runs."""
+    return events.recorded(await state.events.emit_waiting(event, **payload), telemetry)
 
 
-def emit_session_event(state: ReplState, telemetry: runtime.Telemetry, cfg: Config, event: str) -> None:
-    """session_start or session_end for the REPL session ``state`` runs."""
-    emit_repl_event(
-        state, telemetry, event,
-        session=str(cfg.session_file),
-        agent=cfg.agent_id,
-        model=state.route(cfg).model,
-        cwd=str(runtime.T.STOCK_CONTEXT.cwd),
-        messages=len(state.messages),
-    )
+async def say_failed(state: ReplState, telemetry: runtime.Telemetry, error: BaseException, *,
+                     file: Any = None) -> None:
+    """Raise `error` for what ended a turn, unless the turn did, and say it
+    unless a `^` handler of the event keeps that back."""
+    if not events.was_raised(error):
+        await emit_repl_event(state, telemetry, "error", **events.error_payload(error))
+    if not state.events.keeps_back("FAILED"):
+        msgs.say(msgs.FAILED, file=file, flush=True, error=network_display.error_text(error))
+
+
+def session_payload(state: ReplState, cfg: Config) -> dict[str, Any]:
+    """What session_start and session_end say of the session ``state`` runs."""
+    return {
+        "session": str(cfg.session_file),
+        "agent": cfg.agent_id,
+        "model": state.route(cfg).model,
+        "cwd": str(runtime.T.STOCK_CONTEXT.cwd),
+        "messages": len(state.messages),
+    }

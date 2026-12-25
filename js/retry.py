@@ -159,12 +159,12 @@ def next_delay(exc: ai.ProviderAPIError, retries: int, budget: Budget) -> float 
     """The seconds to wait before the request that failed with ``exc`` goes
     out again, after ``retries`` retries: what the response asked for, else
     the backoff. None when it does not: another try cannot help, the budget
-    is spent, or the response asks for a longer wait than it allows."""
+    is spent, or the response asks for a longer wait than it allows; the
+    caller then says so for a retryable one (`gave_up`)."""
     if not exc.is_retryable:
         return None
     asked = retry_after_seconds(exc)
     if retries >= budget.attempts or budget.too_long(asked):
-        gave_up(retries, exc)
         return None
     return asked if asked is not None else backoff(retries, budget)
 
@@ -179,6 +179,8 @@ async def call[T](request: Callable[[], Awaitable[T]], budget: Budget) -> T:
         except ai.ProviderAPIError as exc:
             delay = next_delay(exc, retries, budget)
             if delay is None:
+                if exc.is_retryable:
+                    gave_up(retries, exc)
                 raise
             retries += 1
             await wait(retries, budget, delay, exc)

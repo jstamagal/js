@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import inspect
 import math
 import time
 from collections.abc import Callable
@@ -309,8 +310,8 @@ async def compact_now(
         attempt.notice("start", msgs.COMPACTION_START.words(compact_model=compact_model, value=trigger or 'manual', original_len=original_len))
         phase = (trigger or {}).get("phase", "manual")
         if emit is not None:
-            emit("pre_compact", phase=phase, forced=forced, focus=focus, model=compact_model,
-                 messages=original_len, keep_from=keep_from)
+            await _told(emit, "pre_compact", phase=phase, forced=forced, focus=focus, model=compact_model,
+                        messages=original_len, keep_from=keep_from)
         # The hook is a blocking subprocess: off the event loop.
         guidance = await asyncio.to_thread(compaction_summary.run_pre_hook, cfg)
         attempt.note(model=compact_model, guidance=guidance)
@@ -347,9 +348,15 @@ async def compact_now(
         result = msgs.COMPACTED.said(keep_from=keep_from, total=original_len, model=compact_model)
         attempt.finish("success", result)
         if emit is not None:
-            emit("post_compact", phase=phase, forced=forced, model=compact_model,
-                 messages=len(messages), summarized=keep_from)
+            await _told(emit, "post_compact", phase=phase, forced=forced, model=compact_model,
+                        messages=len(messages), summarized=keep_from)
         return result
+
+
+async def _told(emit: Callable[..., Any], event: str, **payload: Any) -> None:
+    told = emit(event, **payload)
+    if inspect.isawaitable(told):
+        await told
 
 
 def compact_now_sync(cfg: Config, system: str, messages: list[dict], **options: Any) -> msgs.Said:
@@ -455,7 +462,7 @@ def compact_hooks(state: ReplState, cfg: Config) -> dict:
     """The ``emit`` keyword a compaction call takes: notices print, other
     events go to the state's `on` handler table when it has one."""
     hook_table = state.events
-    return {"emit": printing(None if hook_table is None else hook_table.emit)}
+    return {"emit": printing(None if hook_table is None else hook_table.emit_waiting)}
 
 
 def track_compact_skips(emit: Callable[..., Any]) -> tuple[Callable[..., Any], set[str]]:

@@ -936,6 +936,8 @@ def command_cases(sf: dict) -> list[ReplCase]:
         L("shell-commands", "jail-add", f"/jail add {sf['files']}/text-1k.txt", c, covers={"command": ["jail"]}),
         L("shell-commands", "jail-drop", f"/jail drop {sf['files']}/text-1k.txt", c),
         L("shell-commands", "exec", "/exec echo jsmark-exec", shows("jsmark-exec"), covers={"command": ["exec"]}),
+        L("shell-commands", "echo", "/echo jsmark-echo", shows("jsmark-echo"), covers={"command": ["echo"]}),
+        L("shell-commands", "xecho", "/xecho -b jsmark-xecho", shows("jsmark-xecho"), covers={"command": ["xecho"]}),
         L("shell-commands", "alias", f"/alias jt /set {name}", c, covers={"command": ["alias"]}),
         L("shell-commands", "alias-run", "/jt", c),
         L("shell-commands", "on", "/on", c, covers={"command": ["on"]}),

@@ -389,6 +389,8 @@ class _Stream:
 
 def _printed_as(event: output.OutputEvent) -> str:
     """The name `events.DEFAULT_OUTPUT` has ``event`` under."""
+    if event.name == "retry_gave_up" and event.fields["label"]:
+        return ""  # no turn of the main agent, whose error event would come before it
     if event.name == "notice":
         fields = event.fields["fields"]
         return f"{fields['operation']} {fields['stage']}" if "stage" in fields else event.fields["message"].name

@@ -288,7 +288,7 @@ class ModelCaller:
                     if e.is_retryable and limits.retry.too_long(asked):
                         telemetry.event("retry_after_too_long", model=model,
                                         retry_after=asked, limit=limits.retry.max_wait)
-                    await self._fail(e, partial_shown)
+                    await self._fail(e, partial_shown, retries=transport_retries if e.is_retryable else None)
                     raise
                 if partial_shown:
                     # Printed text cannot be taken back: say that the cut
@@ -506,13 +506,17 @@ class ModelCaller:
             self._convo.append(message_times.note_time(history_record.js_message(note, steered=True)))
             self._telemetry.event("tool_definitions_sent", chars=len(note))
 
-    async def _fail(self, error: Exception, partial_shown: bool) -> None:
-        """End the turn on ``error``, or move it to its role's next model."""
+    async def _fail(self, error: Exception, partial_shown: bool, retries: int | None = None) -> None:
+        """End the turn on ``error``, or move it to its role's next model.
+        ``retries`` is how many came before js gave up on a retryable one."""
         cfg = None if self._after_failure is None else await asyncio.to_thread(self._after_failure, error)
+        if cfg is None:
+            # First, as a `^` handler of it keeps back what js says of it.
+            await self._events.failed(error, to_sink=True)
+        if retries is not None:
+            retry.gave_up(retries, error)
         if cfg is not None:
             if partial_shown:
                 stream_transport.say_or_print_for_caller(msgs.RETRY_DROPS_PARTIAL_REPLY.said())
             raise ModelMovedError(cfg, self._events) from error
-        self._events.emit("error", error=f"{type(error).__name__}: {error}",
-                          retryable=getattr(error, "is_retryable", False))
-        self._events.end("error")
+        await self._events.end_waiting("error", error=f"{type(error).__name__}: {error}")

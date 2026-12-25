@@ -852,18 +852,17 @@ CMD_ON = Message("Bare, list the handlers. /on EVENT command runs the command ea
                  "prints for the event. Under tool_call, /exec can refuse or rewrite the call.")
 # `/help on`: what `^` does, then the output it keeps back by event (`events.DEFAULT_OUTPUT`).
 HELP_ON = Message("The command replaces what js prints for the event. js still does what it does: your line is "
-                  "sent, the tool runs, the history is compacted. Errors and refusals always show. When the command fails, its error is printed and js's own output shows.", banner=False)
+                  "sent, the tool runs, the history is compacted. A failed or refused tool call always shows, and an error "
+                  "with no handler for it. When the command fails, its error is printed and js's own output shows.", banner=False)
 HELP_ON_PATTERN = Message("A PATTERN is held against the event's text, in any case: your line, the reply, a tool's name with its "
                           "arguments or its result, the error. * is any text and ? is one character. When several "
                           "patterns fit, only the one with the most other characters runs, of equals the first in "
                           "the alphabet; a handler with no pattern runs every time.", banner=False)
 HELP_ON_BLOCK = Message("A {{ }} block ends a command at a new line or a ; and skips a line that starts with #. In a jsrc "
-                        "it may go over several lines. \\; \\{{ and \\}} are the plain characters.", banner=False)
-HELP_ON_SAY = Message("A handler that used /say does not run again until a turn after that has ended without an "
-                      "error.", banner=False)
+                        "it may go over several lines. \\; \\{{ and \\}} are the plain characters. A handler that used /say "
+                        "does not run again until a turn after that has ended without an error.", banner=False)
 HELP_ON_EVENT = Message("^{event:<14} {output}", banner=False)
-HELP_ON_NOTHING = Message("^ changes nothing for {events}: an error always shows, and js prints nothing "
-                          "for the others.", banner=False)
+HELP_ON_NOTHING = Message("^ changes nothing for {events}: js prints nothing for them.", banner=False)
 ON_KEEPS_BACK = {
     "input": "the echo of your line, and Steered when it joins a running turn",
     "prompt": "the run line and connection lines `--debug` shows, the wait's count",
@@ -872,6 +871,7 @@ ON_KEEPS_BACK = {
     "tool_result": "the result; the row of the call stays",
     "response": "the reply",
     "turn_end": "the rule under the turn",
+    "error": "the lines that say what failed",
     "cancel": "the line that says the turn was interrupted",
     "session_start": "the opening lines of the REPL; notices stay",
     "session_end": "the summary box, the Resume line and the Continue line",

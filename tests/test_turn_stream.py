@@ -171,7 +171,7 @@ def test_turn_end_gives_the_sink_the_turn_usage():
     call = usage_mod.CallUsage(model="m", provider="p", input_tokens=10, output_tokens=2)
     events.on_usage(call, usage_mod.UsageTotals())
     asyncio.run(events.start(3))
-    events.end("stop")
+    asyncio.run(events.end_waiting("stop"))
     assert [event for event, _ in seen] == ["usage", "turn_start", "turn_end"]
     assert seen[1][1] == {"model": "m", "provider_id": "p", "message_count": 3}
     end = seen[2][1]
@@ -187,7 +187,7 @@ def test_a_failing_event_sink_never_breaks_the_turn():
         raise RuntimeError("boom")
 
     events = TurnEvents(None, broken, _telemetry(log), model="m", provider_id="p")
-    assert events.emit("stream", text="x") is None
+    assert asyncio.run(events.emit_waiting("stream", text="x")) is None
     assert log == [("telemetry", "event_sink_error")]
 
 
@@ -224,12 +224,12 @@ def test_hooks_see_the_payload_without_the_sink_extras():
     received = []
 
     class _Hooks:
-        def emit(self, event, **payload):
+        async def emit_waiting(self, event, **payload):
             received.append((event, payload))
             return SimpleNamespace(event=event, results=[])
 
     events = TurnEvents(_Hooks(), None, _telemetry([]), model="m", provider_id="p")
-    events.end("stop")
+    asyncio.run(events.end_waiting("stop"))
     assert received == [("turn_end", {"reason": "stop", "model": "m", "provider_id": "p"})]
 
 
@@ -238,10 +238,10 @@ def test_a_handler_error_is_logged(error):
     log = []
 
     class _Hooks:
-        def emit(self, event, **payload):
+        async def emit_waiting(self, event, **payload):
             result = SimpleNamespace(error=error, hook=SimpleNamespace(handler="h"))
             return SimpleNamespace(event=event, results=[result])
 
     events = TurnEvents(_Hooks(), None, _telemetry(log), model="m", provider_id="p")
-    events.emit("stream", text="x")
+    asyncio.run(events.emit_waiting("stream", text="x"))
     assert log == ([("telemetry", "event_handler_error")] if error else [])

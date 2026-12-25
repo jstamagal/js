@@ -6,6 +6,9 @@ from __future__ import annotations
 
 import json
 import os
+import signal
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -125,3 +128,27 @@ def test_a_broken_handler_says_so_on_stderr_and_the_run_goes_on(project, tmp_pat
     else:
         records = [json.loads(line) for line in captured.out.splitlines()]
         assert records[-1]["answer"] == "done"
+
+
+@pytest.mark.parametrize("event, code", [("session_start", 130), ("input", 130), ("turn_end", 130), ("session_end", 0)])
+def test_one_interrupt_ends_a_handlers_command_and_the_run(project, tmp_path, monkeypatch, event, code):
+    began = tmp_path / "began"
+    _jsrc(project, f"on {event} exec touch {began}; sleep 60")
+    script(tmp_path, monkeypatch, [])
+
+    def interrupt() -> None:
+        while not began.exists() and not over.is_set():
+            time.sleep(0.01)
+        if not over.is_set():
+            os.kill(os.getpid(), signal.SIGINT)
+
+    over = threading.Event()
+    presses = threading.Thread(target=interrupt)
+    presses.start()
+    start = time.monotonic()
+    try:
+        assert js(monkeypatch, "-n", "-p", "hi") == code
+    finally:
+        over.set()
+        presses.join()
+    assert time.monotonic() - start < 30

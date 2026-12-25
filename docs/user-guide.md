@@ -357,7 +357,9 @@ The same pattern again replaces the handler it had.
 
 In a block `\;`, `\{` and `\}` are the plain characters, a line that starts with
 `#` is a comment, and a block may hold an `on` with a block of its own. A command
-that fails is reported and the next one runs.
+that fails is reported and the next one runs. One that changes the chat itself
+(`compact`, `new`) waits until the turn the event came from has ended, and what
+is said after it waits for that.
 
 A handler that used `/say` does not run again until a turn after that has ended
 without an error, so one that says something about an error cannot go round for
@@ -382,6 +384,7 @@ event itself, as `^` does in ircII. `/on` lists the handler with its `^`, and
 | `^tool_call` | the row of the call, or the kernel's panel, its result with it |
 | `^tool_result` | the result; the row of the call stays |
 | `^turn_end` | the rule under the turn |
+| `^error` | the lines that say what failed |
 | `^cancel` | the line that says the turn was interrupted |
 | `^session_start` | the opening lines of the REPL; notices and errors stay |
 | `^session_end` | the summary box, the Resume line and the Continue line |
@@ -393,8 +396,21 @@ error is printed, `*** on ^response exec false failed: …`, and what js prints 
 that event shows as if the handler were not there. A reply kept back for
 `^response` then comes whole, once it is complete.
 
-`^` changes nothing for `turn_start`, the `mcp_*` events and `error`. An error
-always shows, as do a refused or failed tool call and the reason a compaction
+`error` comes when a request fails for good, for any other failure that ends a
+turn, and when the provider stops a reply itself, as a content filter does: `body`
+then has all the provider sent. This one says something of your own and goes on:
+
+```text
+on ^error "*content*filter*" {
+    xecho -b the provider refused that
+    say Stop here and tell me what you were about to do.
+}
+```
+
+An error while js waits to try again is no `error` event yet, and its line shows.
+
+`^` changes nothing for `turn_start` and the `mcp_*` events. A refused or
+failed tool call always shows, and so does the reason a compaction
 was skipped. `^` is about what is printed, not what is done: the line is still
 sent, the tool still runs (exit 2 below refuses it), the history is still
 compacted, and the answer of a `-p` run is still its output. The `--json` and
@@ -428,7 +444,8 @@ tool calls and a kernel cell's `tools.<name>(...)` calls go through the same
 `tool_call` handlers; a subagent's turn fires no other event. Any other status, or running past `EXEC_TIMEOUT`
 seconds (30, 0 for no limit; it is killed with all it runs), prints one `exec:`
 line and queues nothing. A handler's command holds up the event that ran it
-until the shell exits; what it starts in the background (`cmd &`) keeps
+until the shell exits, and typing goes on meanwhile. Ctrl-C ends the command with
+the turn; for one that runs because the turn was stopped, press it again. What it starts in the background (`cmd &`) keeps
 running, and its output is read for a moment after the shell exits and then
 dropped. `EXEC_OUTPUT_MAX` caps what is kept of each stream. What a
 handler queues during a turn reaches the model with the next user message.

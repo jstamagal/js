@@ -284,7 +284,7 @@ class _Run:
         )
 
     def turns(self, at_exit: contextlib.ExitStack) -> int | None:
-        """The turns, with the debug trace open and session_start fired first.
+        """The turns, with the debug trace open, between session_start and session_end.
         The session is saved however they end. An exit code when they fail or
         are interrupted."""
         inputs, cfg, telemetry, state, context = self.inputs, self.cfg, self.telemetry, self.state, self.chat.context
@@ -305,8 +305,12 @@ class _Run:
         context.delivers_task_results = self.wakes
         # A one-shot holds its Herdr pane while it runs; it has no chat to reopen there.
         herdr.attach(state.events, tokens=lambda: {"model": cfg.model, "agent": cfg.agent_id})
-        repl_state.emit_session_event(state, telemetry, cfg, "session_start")
-        at_exit.callback(repl_state.emit_session_event, state, telemetry, cfg, "session_end")
+
+        @at_exit.callback
+        def ended() -> None:
+            with contextlib.suppress(KeyboardInterrupt):  # which ended the command of a handler
+                events.recorded(state.events.emit("session_end", **repl_state.session_payload(state, cfg)), telemetry)
+
         running: list[asyncio.Task] = []
 
         cap = run_cap.active()
@@ -314,6 +318,8 @@ class _Run:
         async def turns() -> None:
             turn, loop = asyncio.current_task(), asyncio.get_running_loop()
             running.append(turn)
+            await repl_state.emit_repl_event(state, telemetry, "session_start",
+                                                     **repl_state.session_payload(state, cfg))
             if cap is not None:
                 # One that runs out cancels the turns, as ^C does; a script's
                 # `js -p … &` ignores SIGINT itself.
@@ -335,7 +341,8 @@ class _Run:
                     with contextlib.nullcontext() if inputs.debug else self._captured(trace_sink):
                         loop.run(turns())
                 except (KeyboardInterrupt, asyncio.CancelledError):
-                    repl_state.emit_repl_event(state, telemetry, "cancel", reason="cancelled")
+                    with contextlib.suppress(KeyboardInterrupt, asyncio.CancelledError):
+                        loop.run(repl_state.emit_repl_event(state, telemetry, "cancel", reason="cancelled"))
                     capped = cap is not None and cap.ran_out is not None
                     if capped:
                         message, fields = cap.ran_out_line()
@@ -346,11 +353,11 @@ class _Run:
                         loop.run(_stop_subagents(context.task_owner, running))
                     return run_cap.EXIT if capped else 130
                 except Exception as e:  # noqa: BLE001
-                    msgs.warn(msgs.FAILED, error=network_display.error_text(e))
+                    with contextlib.suppress(KeyboardInterrupt, asyncio.CancelledError):
+                        loop.run(repl_state.say_failed(state, telemetry, e, file=sys.stderr))
                     code = 2 if isinstance(e, (attach.AttachmentError, snippets.SnippetError)) else 1
-                    events = inputs.events
-                    if events is not None and not events.errored:
-                        headless.emit_failure(events, network_display.error_text(e), code)
+                    if inputs.events is not None and not inputs.events.errored:
+                        headless.emit_failure(inputs.events, network_display.error_text(e), code)
                     return code
         finally:
             context.delivers_task_results = delivered_before
@@ -413,8 +420,9 @@ class _Run:
         if inputs.save:
             M.record_turn_mode(cfg.session_file, self._turn_mode)
         if message is not None:
-            repl_state.emit_repl_event(self.state, self.telemetry, "input", text=inputs.prompt,
-                                       attachments=[each for each in inputs.files if isinstance(each, str)])
+            await repl_state.emit_repl_event(
+                self.state, self.telemetry, "input", text=inputs.prompt,
+                attachments=[each for each in inputs.files if isinstance(each, str)])
             await self._turn(message, inputs.prompt)
 
     @property

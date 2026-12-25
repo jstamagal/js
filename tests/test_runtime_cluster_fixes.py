@@ -130,13 +130,13 @@ def test_turn_end_error_emitted_on_unexpected_exception(tmp_path, monkeypatch):
 
 def test_exception_after_turn_end_adds_no_second_end(tmp_path, monkeypatch):
     rec = _Recorder()
-    real_end = runtime.TurnEvents.end
+    real_end = runtime.TurnEvents.end_waiting
 
-    def end_then_fail(self, reason, **extra):
-        real_end(self, reason, **extra)
+    async def end_then_fail(self, reason, **extra):
+        await real_end(self, reason, **extra)
         raise RuntimeError("hook blew up after end")
 
-    monkeypatch.setattr(runtime.TurnEvents, "end", end_then_fail)
+    monkeypatch.setattr(runtime.TurnEvents, "end_waiting", end_then_fail)
 
     async def ok(self, **kwargs):
         return None

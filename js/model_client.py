@@ -14,7 +14,7 @@ import importlib
 import time
 import uuid
 import weakref
-from collections.abc import AsyncIterator, Callable, Iterator, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Sequence
 from contextlib import AsyncExitStack, asynccontextmanager, contextmanager
 from dataclasses import dataclass, replace
 from functools import partial
@@ -339,7 +339,7 @@ async def _stream_async(
     messages: list[ai.messages.Message],
     tools: list[ai.types.tools.Tool] | None,
     params: ai_params.InferenceRequestParams | None,
-    on_text: Callable[[str], None],
+    on_text: Callable[[str], Awaitable[None] | None],
     on_reasoning: Callable[[str], None] | None,
     limits: retry.StreamLimits,
     call: stream_transport.NetCall | None,
@@ -385,6 +385,15 @@ async def _stream_async(
             return
         deadline.reschedule(None if limits.idle is None else loop.time() + limits.idle)
 
+    async def tell(text: str) -> None:
+        # The caller may have to wait with it, and that is not the provider's time.
+        waits = on_text(text)
+        if waits is not None:
+            if not deadline.expired():
+                deadline.reschedule(None)
+            await waits
+            alive()
+
     try:
         async with deadline:
             if not sees_request:
@@ -407,7 +416,7 @@ async def _stream_async(
                     if isinstance(event_metadata, dict):
                         stream_provider_metadata = event_metadata
                     if isinstance(event, ai.events.TextDelta):
-                        on_text(event.chunk)
+                        await tell(event.chunk)
                     elif isinstance(event, ai.events.ReasoningDelta):
                         thoughts.setdefault(event.block_id, []).append(event.chunk)
                         if on_reasoning is not None and not (len(thoughts) > 1 if claude else collected and collected.later):
@@ -415,7 +424,7 @@ async def _stream_async(
                     elif isinstance(event, ai.events.ReasoningEnd) and event.block_id in thoughts:
                         whole = "".join(thoughts[event.block_id])
                         if narrates(event.provider_metadata):
-                            on_text(whole)
+                            await tell(whole)
                         elif on_reasoning is not None and len(thoughts) > 1 and claude:
                             on_reasoning(whole)
                     elif isinstance(event, ai.events.StreamEnd):
@@ -621,7 +630,8 @@ async def stream_model_async(
                 text, spoken = block.get("thinking") or "", is_narration(block.get("signature"))
                 words[spoken] += text
                 if spoken:
-                    on_text(text)
+                    if (waits := on_text(text)) is not None:
+                        await waits
                 elif n and text and collected.later and on_reasoning is not None:
                     on_reasoning(text)
             if words[True]:

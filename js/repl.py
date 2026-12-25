@@ -456,7 +456,7 @@ class Turns:
     def holds_chat(self) -> bool:
         """Whether a turn has the message list: it has from the handlers of
         its `input` event on, which may still start a new chat."""
-        return self.sup.turn_active() and not self._greeting
+        return self.sup.turn_active() and not (self._greeting and events.current_call() is not None)
 
     async def quiet(self) -> None:
         """Return once nothing runs and nothing waits."""
@@ -470,8 +470,9 @@ class Turns:
         self._stopped = None
         prompt = _Prompt(line, steers=self.sup.turn_active() and _steer_mode(self.state) == "now")
         self._add(prompt)
-        if prompt in self.waiting and not prompt.steers:
-            msgs.say(msgs.QUEUED, ahead=self.waiting.index(prompt) + self.sup.turn_active())
+        ahead = self.waiting.index(prompt) + self.sup.turn_active() if prompt in self.waiting else 0
+        if ahead and not prompt.steers:
+            msgs.say(msgs.QUEUED, ahead=ahead)
 
     def say(self, text: str) -> None:
         """Send ``text`` for a `/say` nobody typed."""
@@ -528,7 +529,7 @@ class Turns:
         except snippets.SnippetError:
             raise
         except Exception as exc:  # noqa: BLE001
-            msgs.warn(msgs.FAILED, error=network_display.error_text(exc))
+            await repl_state.say_failed(state, self.telemetry, exc)
         console.emit_event(self.telemetry, "turn_rule")
 
     def _add(self, item: _Prompt | _Work | _Command) -> None:
@@ -540,11 +541,14 @@ class Turns:
     def interrupt(self) -> bool:
         """Cancel the running turn and drop what waits, its typed lines given
         back; true when it did either. A turn already cancelling cannot be
-        cancelled again: a press that finds it so counts toward exit as at an
-        idle prompt."""
+        cancelled again: a press that finds it so ends the command of a handler
+        the turn waits on, and with none counts toward exit as at an idle
+        prompt."""
         cancelled = self.sup.cancel_kind("turn")
         if cancelled:
             self._stopped = time.time()
+        elif self.sup.turn_active():
+            cancelled = self.state.events.stop()
         dropped = self.drop()
         typed = [line for item in dropped if (line := _typed(item))]
         if typed:
@@ -683,7 +687,7 @@ class Turns:
         except snippets.SnippetError:
             raise
         except Exception as e:  # noqa: BLE001
-            msgs.say(msgs.FAILED, error=network_display.error_text(e))
+            await repl_state.say_failed(self.state, self.telemetry, e)
         console.emit_event(self.telemetry, "turn_rule")
 
     def _show_said(self, text: str) -> None:
@@ -704,12 +708,13 @@ class Turns:
         text, attachments = attach.split_repl_attachments(message) if typed else (message["content"], [])
         if said:
             self._show_said(message)
-        self._greeting = True
         try:
-            repl_state.emit_repl_event(state, self.telemetry, "input", text=text, attachments=attachments)
-        finally:
-            self._greeting = False
-        try:
+            self._greeting = True
+            try:
+                await repl_state.emit_repl_event(state, self.telemetry, "input",
+                                                         text=text, attachments=attachments)
+            finally:
+                self._greeting = False
             if typed:
                 text = _expand_skill_line(text, state)
             for job in self.sup.jobs("turn"):
@@ -723,7 +728,7 @@ class Turns:
                 before = [*state.messages, {"role": "user", "content": "\n\n".join(notes)}] if notes else state.messages
                 user_message = await asyncio.to_thread(self._build, text, attachments, turn_cfg, before)
         except asyncio.CancelledError:
-            repl_state.emit_repl_event(state, self.telemetry, "cancel", reason="cancelled")
+            await repl_state.emit_repl_event(state, self.telemetry, "cancel", reason="cancelled")
             console.emit_event(self.telemetry, "notice", message=msgs.TURN_ABORTED, fields={}, stderr=False, flush=False)
             if typed and not said:
                 self.give_back(message)
@@ -763,7 +768,7 @@ class Turns:
             if item.said:
                 self._show_said(item.message)
         steer_text, attachments = attach.split_repl_attachments(text)
-        repl_state.emit_repl_event(state, telemetry, "input", text=steer_text, attachments=attachments)
+        await repl_state.emit_repl_event(state, telemetry, "input", text=steer_text, attachments=attachments)
         try:
             built = await asyncio.to_thread(lambda: self._build(
                 _expand_skill_line(steer_text, state), attachments, turn_cfg, state.messages))
@@ -814,7 +819,7 @@ class Turns:
             chat_title.after_turn(turn_cfg, state.messages)
             await conversation.maybe_auto_compact_async(turn_cfg, state)
         except asyncio.CancelledError:
-            repl_state.emit_repl_event(state, telemetry, "cancel", reason="cancelled")
+            await repl_state.emit_repl_event(state, telemetry, "cancel", reason="cancelled")
             discarded = self._discard_unstarted(chat, user_message, notes, prior_request)
             console.emit_event(telemetry, "notice", fields={}, stderr=False, flush=False,
                                message=msgs.TURN_ABORTED if discarded else msgs.TURN_INTERRUPTED_KEPT)
@@ -827,7 +832,7 @@ class Turns:
             self._discard_unstarted(chat, user_message, notes, prior_request)
             raise
         except Exception as e:  # noqa: BLE001
-            msgs.say(msgs.FAILED, error=network_display.error_text(e))
+            await repl_state.say_failed(state, telemetry, e)
             if isinstance(e, OSError) and e.errno == errno.ESTALE:
                 cache_keepalive.forget(context)
                 state.messages = M.load_replay_messages(turn_cfg.session_file)
@@ -1019,7 +1024,8 @@ class Repl:
                 ending.callback(signal.signal, number, signal.signal(number, stop))
         if state.mcp_host is not None:
             ending.push_async_callback(state.mcp_host.close)
-        ending.callback(lambda: repl_state.emit_session_event(state, telemetry, turns.cfg, "session_end"))
+        ending.push_async_callback(lambda: repl_state.emit_repl_event(
+            state, telemetry, "session_end", **repl_state.session_payload(state, turns.cfg)))
         # The main agent's seat on the board: its workers' posts and `js say`
         # reach it there, at its next tool call or as a wake when it is idle.
         self._seat = board.open_main(main, cfg)
@@ -1068,14 +1074,13 @@ class Repl:
             # turn and its subagents stop, the chat is saved.
             cap.arm(lambda: loop.call_soon_threadsafe(self._on_eof))
             ending.callback(cap.disarm)
+        # Its handlers may take their time: the first turn waits for them, the input line does not.
+        if (greeting := owning_loop.at_once(self._greet())) is not None:
+            greeting.add_done_callback(self._greeted)
+            ending.push_async_callback(_stop_tasks, [greeting])
         # The first to run: stdout is still the scrollback while the turn ends,
         # so nothing it prints reaches the terminal after the screen has closed.
         ending.push_async_callback(self._stop_work)
-        # The first turn, so its output streams into the scrollback instead of
-        # being drawn after the fact.
-        turns.greet()
-        # From inside `_registered`, so every turn has its window opener.
-        turns.start()
 
     def _build_screen(self, build_screen: Callable, agents: agents_view.AgentsView,
                       panel: board_panel.BoardPanel) -> screen.Pane:
@@ -1157,8 +1162,24 @@ class Repl:
         loading.first_turn(cfg.provider_id, cfg.provider_base_url)
         herdr.attach(state.events, tokens=lambda: herdr_tokens(turns.cfg, state),
                      chat=lambda: herdr_chat(cfg), resume=lambda: resume_command(turns.cfg, state))
-        repl_state.emit_session_event(state, self.telemetry, cfg, "session_start")
+
+    async def _greet(self) -> None:
+        """Raise session_start, then let the turns begin."""
+        state = self.state
+        await repl_state.emit_repl_event(state, self.telemetry, "session_start",
+                                                 **repl_state.session_payload(state, self.cfg))
+        if not state.running:
+            return
         self._show_resume()
+        # The first turn, so its output streams into the scrollback instead of
+        # being drawn after the fact.
+        self.turns.greet()
+        # From inside `_registered`, so every turn has its window opener.
+        self.turns.start()
+
+    def _greeted(self, greeting: asyncio.Task) -> None:
+        if not greeting.cancelled() and greeting.exception() is not None:
+            self._fail(greeting.exception())
 
     async def _stop_work(self) -> None:
         """End what still runs once the screen has closed: the turn, the
@@ -1314,6 +1335,7 @@ class Repl:
         process exit ends the call."""
         if any(job.task.cancelling() for job in self.turns.sup.jobs("turn") if not job.task.done()):
             _quit_without_waiting()
+            self.state.events.stop(quitting=True)
         if self._closing is None:
             self._closing = asyncio.ensure_future(self._close_screen())
         return self._closing
@@ -1331,8 +1353,8 @@ class Repl:
         await self.turns.stop()
         self.app.exit()
 
-    def _fail(self, error: snippets.SnippetError) -> None:
-        """End the session on a snippet failure, which `run` raises."""
+    def _fail(self, error: BaseException) -> None:
+        """End the session on ``error``, a snippet failure mostly, which `run` raises."""
         self._failure = error
         self.state.running = False
         with contextlib.suppress(Exception):  # the screen has closed already

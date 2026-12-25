@@ -10,6 +10,7 @@ import threading
 import time
 from concurrent.futures import Future
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import SimpleNamespace
 
 import pytest
 from prompt_toolkit.application import create_app_session
@@ -17,7 +18,7 @@ from prompt_toolkit.history import InMemoryHistory
 from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output import DummyOutput
 
-from js import repl, runtime, screen, supervisor, tool_calls, tool_errors, turn_dispatch
+from js import events, repl, runtime, screen, supervisor, tool_calls, tool_errors, turn_dispatch
 from js.toolkit import generate as generate_tool
 from js.toolkit.core import Tool, ToolContext
 from js.toolkit.registry import _registry_from_tools
@@ -108,7 +109,7 @@ def _presses_to_exit(*, stuck_turn: bool, presses: int = 6) -> int | None:
         with create_pipe_input() as pipe, create_app_session(input=pipe, output=DummyOutput()):
             app, _ = screen.build_app(
                 prompt="> ", history=InMemoryHistory(), completer=None, on_line=lambda line: None,
-                on_interrupt=repl.Turns(None, None, None, sup).interrupt,
+                on_interrupt=repl.Turns(None, SimpleNamespace(events=events.EventHooks()), None, sup).interrupt,
                 on_eof=lambda: exits.append(count["presses"]), turn_active=sup.turn_active,
             )
             task = asyncio.create_task(app.run_async())

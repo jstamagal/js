@@ -466,6 +466,11 @@ class SilentOverflowError(ai.ProviderAPIError):
         self.context_window = context_window
 
 
+def is_refusal(reason: object) -> bool:
+    """Whether a reply that ended for ``reason`` was stopped by its provider's filter."""
+    return str(reason or "").lower() in {"content_filter", "refusal"}
+
+
 def is_max_output_incomplete(reason: object) -> bool:
     text = str(reason or "").lower()
     return text in {"max_output_tokens", "max_tokens", "length"} or "max_output" in text

@@ -1,11 +1,18 @@
-"""`on EVENT "PATTERN" { ... }`: how a jsrc reads one, and which handler runs."""
+"""`on EVENT "PATTERN" { ... }`: how a jsrc reads one, which handler runs, and
+what the handlers of a refused or slow turn do to the chat."""
 
 from __future__ import annotations
 
-import pytest
-from turn_driver import config
+import asyncio
+from dataclasses import replace
 
-from js import events, setcmd, settings_save
+import ai
+import pytest
+from repl_driver import run_on_screen, until
+from turn_driver import config, reply
+
+from js import events, messages as msgs, repl, runtime, setcmd, settings_save
+from js.config import from_env
 from js.repl_commands import run_rc_commands
 from js.repl_state import ReplState
 
@@ -62,3 +69,111 @@ def test_of_the_patterns_that_fit_only_the_best_runs(text, ran):
     hooks.emit("error", error=text)
 
     assert commands == ran
+
+
+@pytest.fixture
+def cfg(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    return replace(from_env(), session_file=tmp_path / "session.jsonl")
+
+
+def _on(monkeypatch, *lines: str) -> list[str]:
+    """Start each REPL with the `on` lines ``lines``; the events it raises."""
+    live_state, raised = repl.live_state, []
+
+    def with_handlers(*args, **kwargs):
+        state = live_state(*args, **kwargs)
+        for line in lines:
+            assert setcmd.on_command(state.events, line).error is None
+        state.events.observe(lambda event, payload: raised.append(event))
+        return state
+
+    monkeypatch.setattr(repl, "live_state", with_handlers)
+    return raised
+
+
+@pytest.mark.parametrize("as_error", [True, False])
+@pytest.mark.parametrize("command, refusals, sent, banners, own_lines", [
+    ("compact; say go on", 1, ["hi", "go on"], 1, 0),
+    ("say go on", 9, ["hi", "go on"], 1, 1),  # what the handler said is refused too: it does not answer that
+    ("exec false", 1, ["hi"], 1, 1),  # a handler that fails holds nothing back
+])
+def test_a_refusal_runs_its_block_in_place_of_js_s_line(monkeypatch, cfg, as_error, command, refusals, sent, banners, own_lines):
+    asked: list[str] = []
+
+    async def model(**request):
+        asked.append(request["messages"][-1].text)
+        if len(asked) > refusals:
+            return reply(text="fine")
+        if as_error:
+            raise ai.ProviderAPIError("stopped", provider="test", is_retryable=False,
+                                      body={"error": {"code": "content_filter", "message": "stopped"}})
+        return replace(reply(text="I was"), incomplete_reason="content_filter")
+
+    async def script(live):
+        await live.enter("hi")
+        shown = live.scrollback.text
+        assert shown.count("BANNER") == banners
+        assert shown.count(msgs.FAILED.words(error="stopped")) + shown.count("content_filter") == own_lines
+
+    monkeypatch.setattr(runtime.model_client, "stream_model_async", model)
+    _on(monkeypatch, f'^error "*content*filter*" {{ xecho -b BANNER; {command} }}')
+    run_on_screen(monkeypatch, cfg, script)
+    assert asked == sent
+
+
+@pytest.mark.parametrize("event", ["session_start", "input", "stream", "error", "turn_end", "cancel", "session_end"])
+def test_the_input_line_lives_while_a_handlers_command_runs(monkeypatch, tmp_path, cfg, event):
+    """The command ends well only once the loop, which draws the typed keys, has run."""
+    (tmp_path / "hook").write_text(
+        "touch began; n=0\n"
+        "while [ ! -e loop-ran ] && [ $n -lt 100 ]; do sleep 0.05; n=$((n+1)); done\n"
+        "if [ -e loop-ran ]; then touch ended; else touch blocked; fi\n")
+
+    async def loop_runs() -> None:
+        while not (tmp_path / "began").exists():
+            await asyncio.sleep(0.01)
+        (tmp_path / "loop-ran").touch()
+
+    async def model(**request):
+        if (waits := request["on_text"]("some")) is not None:
+            await waits
+        if event == "cancel":
+            await asyncio.Event().wait()
+        raise ValueError("no more")
+
+    async def script(live):
+        beside.append(asyncio.create_task(loop_runs()))
+        if event == "session_end":
+            return
+        live._pipe.send_text("hi\r")
+        if event == "cancel":
+            await until(lambda: "some" in live.scrollback.text, "the answer")
+            live.press("interrupt")
+        await until((tmp_path / "ended").exists, "the handler's command")
+        await live.idle()
+
+    beside: list[asyncio.Task] = []
+    monkeypatch.setattr(runtime.model_client, "stream_model_async", model)
+    _on(monkeypatch, f"{event} exec cd {tmp_path}; . ./hook")
+    run_on_screen(monkeypatch, cfg, script)
+    assert (tmp_path / "ended").exists() and not (tmp_path / "blocked").exists()
+
+
+def test_quitting_ends_the_command_a_stopped_turn_waits_on(monkeypatch, tmp_path, cfg):
+    raised = _on(monkeypatch, f"turn_end exec cd {tmp_path}; touch began; sleep 60", "cancel exec sleep 60")
+
+    async def model(**request):
+        await asyncio.Event().wait()
+
+    async def script(live):
+        live._pipe.send_text("hi\r")
+        await until(lambda: "prompt" in raised, "the request")
+        live.press("interrupt")
+        await until((tmp_path / "began").exists, "the handler's command")
+        # `run_on_screen` quits, and waits no 60 seconds for it.
+
+    monkeypatch.setattr(runtime.model_client, "stream_model_async", model)
+    run_on_screen(monkeypatch, cfg, script)
+    assert raised[-3:] == ["turn_end", "cancel", "session_end"]
