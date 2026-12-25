@@ -226,7 +226,8 @@ There is no `close` op. The op is `kill`. Window ops run on the loop. Keys: `c-w
 - **What gets a window.** In the REPL, `subagents.window_opener` is set to `SubagentWindows.open`, so every subagent a `task` call launches gets a hidden window (if one is free). The child's telemetry has that window's `Pane`, so its answer, reasoning and tool exchanges are drawn there, and its prints land there (`writing`).
 - **Typing in a subagent's window:**
   - While it runs, the line is queued in `inbox` and delivered at its next tool boundary (`steer`), which ends what its tool waits on early (`StopScope.wake`).
-  - After it finishes, the line runs a new turn on the subagent's own session, with its agent, model, effort and tools. The parent is not told.
+  - After it finishes, the line runs it again on its own session, with its agent, model, effort and tools (`subagents.start_typed`): a job of the task tree with a handle of its own, held to `SUBAGENT_WORKERS_MAX`. The parent is not told.
+  - A chat has one window: when somebody else goes on with it (`send`), that run shows in the same window, opened again if it was closed.
   - A table command typed there runs as anywhere, with its output in that window.
 - **Ctrl-C in a subagent's window** cancels that subagent and gives the lines in its inbox back to the input line. It does not touch the main turn. Esc there stops the subagent's running tool first, as in window 1.
 - **Closing.** A window closes by itself once its agent has finished, failed or been cancelled, as `WINDOW_CLOSE` says: `ended` (default) at once when off screen, or when you leave it; `seen` once its output has been on screen too; `never` only by `kill` or `kill_finished`. A named window stays. A closed window that had a conversation is kept for `/window closed` and `reopen`.

@@ -64,8 +64,8 @@ class Slot:
     limit: int
     held: bool = True
     lent: int = 0
-    # False once its subagent run is over; a later turn in its window runs
-    # outside the gate.
+    # False once its subagent run is over: what that run started and left
+    # running has no slot to lend.
     active: bool = True
 
     @asynccontextmanager

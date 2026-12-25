@@ -234,22 +234,22 @@ def handover(notes: list[str]) -> dict | None:
     return history_record.js_message("\n\n".join(notes), steered=True, **{HANDOVER: True})
 
 
-def _asks(msgs: list[swarm.Msg], seat: swarm.Agent, answer_with: str) -> str:
+def asks(msgs: list[swarm.Msg], seat: swarm.Agent) -> str:
+    """How ``seat``'s agent answers the questions from below among ``msgs``; "" for none."""
     waiting = [m.sender for m in msgs if m.kind == ASK]
     if not waiting:
         return ""
-    names = ", ".join(dict.fromkeys(waiting))
+    names = ", ".join(dict.fromkeys(name.removeprefix(seat.prefix) for name in waiting))
     up = f" or ask the agent above you ({seat.up}) when it is theirs to decide" if seat.up else \
         " or put it to the owner when it is his to decide"
     return (f"\n{names} {'is' if len(set(waiting)) == 1 else 'are'} waiting on your answer: "
-            f"reply with {answer_with}{up}.")
+            f'reply with task action="send", handle="<its handle>", message="..."{up}.')
 
 
 def render(msgs: list[swarm.Msg], seat: swarm.Agent) -> str:
     """Board messages as a <js-reminder>, with how to answer a question among them."""
-    answer = 'task action="send", handle="<its handle>", message="..."'
     lines = swarm.render(msgs, seat.name).replace("--- messages ---", "").strip()
-    return f"<js-reminder>On the board for you:\n{lines}{_asks(msgs, seat, answer)}</js-reminder>"
+    return f"<js-reminder>On the board for you:\n{lines}{asks(msgs, seat)}</js-reminder>"
 
 
 def notes(seat: swarm.Agent | None) -> list[str]:
@@ -260,13 +260,15 @@ def notes(seat: swarm.Agent | None) -> list[str]:
     return [render(msgs, seat)] if msgs else []
 
 
-async def ask(seat: swarm.Agent, question: str) -> list[swarm.Msg] | None:
+async def ask(seat: swarm.Agent, question: str, told: Callable[[], bool] = lambda: False) -> list[swarm.Msg] | None:
     """Put ``question`` to the seat ``seat`` reports to and wait, with no model
     call, for an answer: a message from that seat or the owner, or a question
-    from below that needs this agent. None when the seat it asked is gone."""
+    from below that needs this agent. [] when the agent is ``told`` something
+    off the board (a line typed in its window), None when the seat it asked is
+    gone."""
     post(seat, question, ASK)
     while True:
-        if urgent(seat):
+        if urgent(seat) or told():
             return seat.inbox.drain(skip=swarm.RUNNER_KINDS)
         if seat.up != OWNER and not seat.room.present(seat.up):
             return None
@@ -473,7 +475,8 @@ class Received:
     room's log grows: what the REPL's board panel shows of the main agent's
     seat. A message counts when it was dropped in the seat's inbox, or when
     it is a worker's `RESULT` line, whose result reaches the seat's agent
-    with its task's. Reading the log takes nothing from the inbox."""
+    with its task's, or a post or question for the owner, who has no inbox.
+    Reading the log takes nothing from the inbox."""
 
     def __init__(self, seat: swarm.Agent) -> None:
         self.seat = seat
@@ -482,6 +485,8 @@ class Received:
 
     def counts(self, msg: swarm.Msg) -> bool:
         name = self.seat.name
+        if msg.to == OWNER:
+            return msg.kind in (POST, ASK)
         if msg.sender == name or msg.to not in (name, swarm.BROADCAST) or msg.kind in swarm.RUNNER_KINDS:
             return False
         return msg.delivered or msg.kind == RESULT

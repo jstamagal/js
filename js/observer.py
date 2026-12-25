@@ -109,40 +109,38 @@ async def wait(owner: str, poll_s: float = 0.1) -> None:
         await asyncio.sleep(poll_s)
 
 
-def observe(seat: Any, owner: str, chat: Any, turn_kwargs: dict | None = None) -> bool:
+def observe(seat: Any, owner: str, chat: Any, sampling: Any = None) -> bool:
     """Start the observer, in the background, on the worker whose
     conversation is ``chat`` (`js.conversation.Conversation`), sitting at
-    ``seat``, whose parent's task owner is ``owner``. ``turn_kwargs`` are
-    what its turns ran with: the observer's turn keeps its sampling and
-    effort. False when none starts: the worker reports to no one or has no
+    ``seat``, whose parent's task owner is ``owner``. ``sampling`` is what its
+    turns ran with, and the observer's too. False when none starts: the worker reports to no one or has no
     saved chat. Whether it is wanted at all is `wanted`."""
     if seat is None or getattr(seat, "up", None) is None:
         return False
     session_file = Path(chat.cfg.session_file)
     if session_file == Path(os.devnull) or not session_file.is_file():
         return False
-    # Taken now: a window's resumed turn may go on with the chat's own.
+    # Taken now: its window's next line or `/model` goes on with the chat's own.
+    chat = copy.copy(chat)
     messages = copy.deepcopy(chat.messages)
     context = copy.copy(chat.context)
     # Its board, its inbox and its job are the worker's, not the observer's.
     context.seat = None
     context.task_worker = None
-    kept = {key: value for key, value in (turn_kwargs or {}).items()
-            if key in ("sampling", "reasoning_effort_override")}
     prompt = snippets.render("observer")
     with _lock:
         _pending[owner] += 1
-    threading.Thread(target=_run, args=(seat, owner, chat, session_file, messages, context, kept, prompt),
+    threading.Thread(target=_run, args=(seat, owner, chat, session_file, messages, context, sampling, prompt),
                      name=f"observer {seat.name}", daemon=True).start()
     return True
 
 
 def _run(seat: Any, owner: str, chat: Any, session_file: Path, messages: list[dict], context: Any,
-         kept: dict, prompt: str) -> None:
+         sampling: Any, prompt: str) -> None:
     try:
         model = f"{chat.cfg.provider_id}/{chat.cfg.model}" if chat.cfg.provider_id else chat.cfg.model
         try:
-            report, model, stats = _audit(chat, session_file, messages, context, kept, prompt)
+            report, model, stats = _audit(chat, session_file, messages, context, sampling, prompt)
             problem = "" if flag_line(report) else "its report has no flag: line"
         except Exception as exc:  # noqa: BLE001 - a failed audit is said on the board
             report, stats, problem = "", [], f"{type(exc).__name__}: {exc}"
@@ -182,7 +180,7 @@ def _footer(model: str, stats: list[dict], problem: str) -> str:
     return "".join(f"\n--- {line} ---\n" for line in lines)
 
 
-def _audit(chat: Any, session_file: Path, messages: list[dict], context: Any, kept: dict,
+def _audit(chat: Any, session_file: Path, messages: list[dict], context: Any, sampling: Any,
            prompt: str) -> tuple[str, str, list[dict]]:
     """The observer's turn on a copy of the chat: its answer, the model it
     ran on, and the usage of each of its model calls (`usage.CallUsage`)."""
@@ -199,12 +197,13 @@ def _audit(chat: Any, session_file: Path, messages: list[dict], context: Any, ke
             cfg = run_assembly.route(cfg, model)
             if cfg.layer_asked:
                 cfg = login_defaults.with_own_effort(cfg)
-                kept = {key: value for key, value in kept.items() if key != "reasoning_effort_override"}
-        kwargs: dict[str, Any] = {**kept, "trace": False, "suppress_output": True,
+            else:
+                effort = effort or chat.cfg.reasoning_effort or ""
+        kwargs: dict[str, Any] = {"trace": False, "suppress_output": True,
                                   "approve": lambda call: None if call.get("name") == TOOL else REFUSED}
-        if model:
-            # The sampling the worker's model had is not this one's.
-            kwargs.pop("sampling", None)
+        if sampling is not None and not model:
+            # Another model has its own.
+            kwargs["sampling"] = sampling
         if effort:
             kwargs["reasoning_effort_override"] = effort
         stats: list[dict] = []

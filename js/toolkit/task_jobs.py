@@ -196,10 +196,16 @@ class Worker:
         # The ToolContext its turn runs on, while it runs: its turn_status is
         # what it is doing right now.
         self.context: Any = None
-        # Set by the subagent's turn once it has them.
+        # Set by the subagent's turn once it has them. Its conversation is what
+        # a later run of it goes on with when nothing of it is saved.
+        self.chat: Any = None
         self.session_file: Path | None = None
         self.messages: list[dict] | None = None
         self.system = ""
+        # The finished run whose chat this one goes on with, until it has that
+        # chat; and the run that went on with this one's (`latest`).
+        self.resumes: Worker | None = None
+        self.again: Worker | None = None
         # Its seat on the bus (`js.board`): what is sent to it lands in its
         # inbox there, read at its next tool boundary, or as a turn of its own
         # when it makes no more tool calls. Given when its job opens.
@@ -249,6 +255,18 @@ class Worker:
 
     def running(self) -> bool:
         return self.state in ("queued", "running")
+
+    def go_on_as(self, run: Worker) -> None:
+        """``run``, not yet started, goes on with this finished one's chat."""
+        self.again, run.resumes = run, self
+
+    def latest(self) -> Worker:
+        """The newest run of its chat: itself, or the one that went on with it.
+        One that ended before it had the chat is none."""
+        if self.again is None or not (self.again.running() or self.again.chat is not None):
+            return self
+        self.again = self.again.latest()
+        return self.again
 
     def answer(self) -> str:
         """What its finished run came to, as its job's result says it."""
@@ -446,8 +464,7 @@ class TaskJob:
         self.parent = parent
         # False for a call that waits for its subagents and returns their result.
         self.background = background
-        # A call that stopped waiting to answer a message: its job runs on in
-        # the background, and the subagent that started it waits for it.
+        # Handed back (`hand_back`): the subagent that started it waits for it.
         self.cut_short = False
         # SUBAGENT_TREE_MAX of the tree it is the root of, as the call that
         # opened it had it; 0 is none (`subagent_budget`).
@@ -461,6 +478,7 @@ class TaskJob:
         self.noted = False       # a completion note went out
         self.saved = False       # result_path holds the result
         self.adopted = False     # a dead process's job (`adopt_interrupted`): no result comes
+        self.typed = False       # a line typed in a finished subagent's window started it
         # The list the root of a tree is on (`_hold`). What still runs beneath
         # it keeps the tree there when the owner is gone.
         self.kept_on: OwnedTasks | None = None
@@ -471,6 +489,12 @@ class TaskJob:
 
     def running(self) -> bool:
         return not self.adopted and (self.task is None or not self.task.done())
+
+    def hand_back(self) -> None:
+        """Nobody waits for it any more: it runs on in the background, and its
+        result goes to its owner when it finishes, as a background task's does."""
+        self.background = self.cut_short = True
+        self.delivered = False
 
     def mark_delivered(self) -> None:
         self.delivered = True
@@ -577,7 +601,9 @@ def _hold(context: ToolContext, job: TaskJob) -> None:
 def trim(owner: str) -> None:
     """Drop the trees ``owner`` is done with but the KEEP_FINISHED_JOBS that
     ended last. One that runs, or has a result an owner has not had, stays.
-    A tree goes whole: from its owner and from each subagent in it."""
+    A tree goes whole: from its owner and from each subagent in it. A typed
+    line's goes as soon as another run has gone on with its chat: a long talk in
+    a window leaves the main agent the handles it knows."""
     held = _OWNERS.get(owner)
     if held is None:
         return
@@ -588,7 +614,9 @@ def trim(owner: str) -> None:
                 job.running() or _waiting_restart(job) or (result_due(job) and job.owner in _OWNERS) for job in tree):
             done.append((max(job.finished_at or 0.0 for job in tree), root))
     done.sort(key=itemgetter(0))
-    for _, root in done[:-KEEP_FINISHED_JOBS]:
+    passed = [each for each in done if each[1].typed and all(w.latest() is not w for w in each[1].workers)]
+    done = [each for each in done if each not in passed]
+    for _, root in [*passed, *done[:-KEEP_FINISHED_JOBS]]:
         for job in root.subtree_jobs():
             mine = _OWNERS.get(job.owner)
             if mine is not None and job in mine.jobs:
@@ -818,6 +846,15 @@ def kill_tree(target: TaskJob | Worker) -> Kill:
     return kill
 
 
+async def stop_all(owner: str) -> None:
+    """Kill the tree of every job of ``owner`` that still runs, its run over;
+    they get KILL_GRACE_S in all to wind down."""
+    kills = [kill_tree(job) for job in jobs(owner) if job.tree_running()]
+    deadline = time.monotonic() + KILL_GRACE_S
+    for kill in kills:
+        await wait_killed(kill, max(0.0, deadline - time.monotonic()))
+
+
 async def wait_killed(kill: Kill, timeout: float) -> None:
     """Wait up to ``timeout`` seconds for what ``kill`` stopped to end."""
     if awaited := kill.awaited():
@@ -835,7 +872,7 @@ def pause_tree(target: TaskJob | Worker, paused: bool) -> list[Worker]:
 # -- what the caller reads ----------------------------------------------------------
 
 def started_text(job: TaskJob, *, pollable: bool = True, comes_back: str | None = None,
-                 left: int | None = None, resuming: str = "") -> str:
+                 left: int | None = None) -> str:
     """What a call that starts ``job`` returns. ``pollable`` says the caller
     has the `task` tool to watch and talk to it with. ``comes_back``, when
     the result is handed to the caller on its own so it does not wait on it,
@@ -911,7 +948,7 @@ def result_due(job: TaskJob) -> bool:
 def outstanding(owner: str) -> list[TaskJob]:
     """``owner``'s jobs whose result comes back to it on its own, which the
     model has not had: running, or finished with no note sent yet. Those are
-    the main agent's (depth 0), and a subagent's foreground jobs it stopped
+    the main agent's and a swarm agent's (depth 0), and a subagent's foreground jobs it stopped
     waiting on to answer a message (``cut_short``)."""
     return [job for job in jobs(owner) if result_due(job)]
 

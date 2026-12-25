@@ -372,14 +372,21 @@ go on; what was sent meanwhile is read then.
   answer it had given followed by that turn's;
 - a finished worker answers it in a new turn in its own session, with
   everything it did before, on the model and effort it ran on (its start
-  record says `model_from: resumed`). The call starts a new job with `session_id` set to
-  the session directory and returns its handle. A worker whose parent session is not saved
-  has no session to continue. A `model` or `reasoning` other than its own makes
+  record says `model_from: resumed`), or on the ones `/model` in its window gave its
+  chat since. The call starts a new job and returns its handle. An unsaved worker goes on
+  with the chat js still holds. A `model` or `reasoning` other than its own makes
   it read its whole chat again without the prompt cache; the reply says so, and a
   new worker with a short brief is the cheaper way to a small follow-up.
 
 A job's handle reaches each of its running workers; a job of one takes `t1`
 for its worker, finished or not.
+
+A line the operator types in a finished worker's window goes the same way
+(`subagents.start_typed`): a job in the tree with a handle of its own, which
+takes a slot at the gate like any other. The agent that started the worker is
+not told its result, unless it sends to it while it runs. Each run that goes on
+with a chat is linked to the one before it (`Worker.latest`), so `send`, `kill`,
+`pause` and `resume` on an older handle reach the run that is going now.
 
 Each job belongs to the context that started it (`ToolContext.task_owner`):
 the main agent and each subagent act on their own jobs and the trees beneath
@@ -417,10 +424,13 @@ happens at whichever comes first:
   With wake off, a `-p` run ends after its prompt's turn. Poll or wait during
   the turn if you need a result that has yet to arrive.
 
-Callers without automatic delivery, including subagents and swarm agents,
-poll or wait for jobs they start in the background. A subagent whose wait on
-its own subagents a question cut short (`TaskJob.cut_short`) gets that job's
-result the same way, and waits for it after its turn.
+A swarm agent gets its results at its next tool boundary, or wakes to them when
+it sleeps; it has no `wait` either. When its run ends, the subagents it still has
+running are stopped.
+
+A subagent has no automatic delivery: it polls or waits for jobs it starts in the
+background. One whose wait on its own subagents a question cut short
+(`TaskJob.cut_short`) gets that job's result the same way, and waits for it after its turn.
 
 **The board.** Every subagent posts to its board while it works, asks the
 agent that started it and waits for the answer, and js posts its model,

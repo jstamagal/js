@@ -67,10 +67,6 @@ def _launch(owner, session: str, context: contextvars.Context | None = None):
     return window, context
 
 
-async def _resume(text: str) -> None:
-    pass
-
-
 def _with(setting: dict, body) -> None:
     fset.bind_settings(setting)
     try:
@@ -87,8 +83,8 @@ def test_an_ended_window_off_screen_closes_and_one_on_screen_closes_when_left():
         watched, _ = _launch(owner, "b-01")
         windows.switch(watched.number)
 
-        hidden.finished(_resume)
-        watched.finished(_resume)
+        hidden.finished()
+        watched.finished()
 
         assert windows.numbers() == [1, watched.number]
         windows.switch(1)
@@ -106,7 +102,7 @@ def test_seen_mode_keeps_an_ended_window_until_its_output_has_been_on_screen():
         window.scrollback.append("unseen\n")
         window.scrollback.flush()
 
-        window.finished(_resume)
+        window.finished()
         assert windows.numbers() == [1, window.number]
         windows.switch(window.number)
         windows.switch(1)
@@ -124,7 +120,7 @@ def test_never_mode_keeps_ended_windows_until_kill_finished_clears_them_all():
         windows.show(ended[0].number)
         windows.view(ended[1].number).name = "keep"
         for window in ended:
-            window.finished(_resume)
+            window.finished()
         windows.switch(1)
         assert windows.numbers() == [1, *(w.number for w in ended), running.number]
 
@@ -140,7 +136,7 @@ def test_a_named_window_does_not_close_by_itself():
         window, _ = _launch(owner, "a-01")
         owner.windows.view(window.number).name = "mine"
 
-        window.finished(_resume, subagent_windows.ERROR)
+        window.finished(subagent_windows.ERROR)
 
         assert owner.windows.numbers() == [1, window.number]
 
@@ -153,8 +149,8 @@ def test_a_full_screen_closes_the_window_that_ended_longest_ago_and_never_a_runn
         first, _ = _launch(owner, "a-01")
         second, _ = _launch(owner, "a-02")
         running, _ = _launch(owner, "a-03")
-        first.finished(_resume)
-        second.finished(_resume)
+        first.finished()
+        second.finished()
 
         newer, _ = _launch(owner, "a-04")
         assert newer is not None and newer.number == first.number
@@ -217,7 +213,7 @@ def test_reopen_brings_a_closed_window_back_with_its_output():
         owner = _subagent_windows()
         window, _ = _launch(owner, "a-01")
         window.scrollback.append("what it said\n")
-        window.finished(_resume)
+        window.finished()
         assert not window.is_open()
 
         assert owner.reopen("1") is None

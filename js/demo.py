@@ -737,7 +737,6 @@ def _split(stage: Stage) -> tuple[Any, list[dict]]:
         elif state in ("finished", "failed"):
             # Ended as `finished` leaves it, without the closing WINDOW_CLOSE
             # would do off screen, so the list shows it.
-            window._resume = _resumed
             window.ended = now - 31
             window.started = window.ended - 60 - 40 * len(made)
             window.outcome = ERROR if state == "failed" else OK
@@ -784,10 +783,6 @@ def _agents() -> Any:
     top.workers[0].children.append(job("t2", "do", [("Grep the themes", "tool"), ("Grep the fset", "queued")],
                                        parent=top.workers[0]))
     return agents_view.AgentsView(lambda: [top], defaults=lambda: "claude-haiku-4-5, effort low")
-
-
-async def _resumed(text: str) -> None:
-    """The turn a finished subagent's window would run: none, in the demo."""
 
 
 def _skills(columns: int) -> Any:

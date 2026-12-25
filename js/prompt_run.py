@@ -567,15 +567,11 @@ class _Run:
 
 async def _stop_subagents(owner: str, running: list[asyncio.Task]) -> None:
     """The turn a SIGTERM left ``running`` ended, then the subagents a stopped
-    run leaves running stopped too: each running job's tree is killed, and
-    they get KILL_GRACE_S in all to wind down. A second ^C stops the wait."""
+    run leaves running stopped too. A second ^C stops the wait."""
     for turn in running:
         turn.cancel()
         await asyncio.wait([turn])
-    kills = [task_jobs.kill_tree(job) for job in task_jobs.jobs(owner) if job.tree_running()]
-    deadline = time.monotonic() + task_jobs.KILL_GRACE_S
-    for kill in kills:
-        await task_jobs.wait_killed(kill, max(0.0, deadline - time.monotonic()))
+    await task_jobs.stop_all(owner)
 
 
 def _say_board(root: Path) -> None:

@@ -164,7 +164,9 @@ of one logged for the board alone carries `"delivered": false`), and so
 does a worker's `result` line: when a worker's run ends js posts how it
 ended, after how long, and its result's first line (`finished after 4m12s:
 …`, `failed`, `stopped`), as telemetry, since the result itself reaches its
-parent with its task's (`board.ended`). The panel reads the room's log
+parent with its task's (`board.ended`). A post or a question of a subagent the
+owner's own line started (`board.OwnerSeat`) counts too: the panel is where he
+sees it. The panel reads the room's log
 (`board.Received`), never the inbox, so the agent gets every message as
 before. Its colours are the /fset entries `COLOR_BOARD_TEXT` and
 `COLOR_BOARD_BACKGROUND`, its row the format `BOARD_PANEL_LINE`.

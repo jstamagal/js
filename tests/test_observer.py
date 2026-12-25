@@ -85,7 +85,7 @@ def test_a_flag_wakes_the_parent_and_names_the_report_saved_beside_the_chat(tmp_
     main, worker = _tree(tmp_path)
     chat = _worker_chat(tmp_path)
     before = _digest(chat.cfg.session_file.parent)
-    assert observer.observe(worker, "owner-1", chat, {"steer": object()})
+    assert observer.observe(worker, "owner-1", chat)
     asyncio.run(observer.wait("owner-1"))
     assert not observer.pending("owner-1")
     report = chat.cfg.session_file.parent / "observer-offline-test-model.txt"
@@ -101,7 +101,7 @@ def test_a_flag_wakes_the_parent_and_names_the_report_saved_beside_the_chat(tmp_
     assert turn["messages"][:2] == chat.messages
     assert turn["messages"][2]["content"] == snippets.render("observer")
     assert turn["cfg"].session_file != chat.cfg.session_file and not turn["cfg"].session_file.exists()
-    assert "steer" not in turn and turn["suppress_output"] is True
+    assert turn["suppress_output"] is True
     assert _digest(chat.cfg.session_file.parent) == before
     assert len(chat.messages) == 2
 
@@ -109,7 +109,7 @@ def test_a_flag_wakes_the_parent_and_names_the_report_saved_beside_the_chat(tmp_
 def test_only_jev_runs_every_other_call_is_refused_as_an_error(tmp_path, monkeypatch):
     given = _answers(monkeypatch, "flag: none\n")
     _main, worker = _tree(tmp_path)
-    observer.observe(worker, "owner-j", _worker_chat(tmp_path), {})
+    observer.observe(worker, "owner-j", _worker_chat(tmp_path))
     asyncio.run(observer.wait("owner-j"))
     approve = given[0]["approve"]
     assert approve({"name": "jev", "arguments": "{}"}) is None
@@ -120,7 +120,7 @@ def test_only_jev_runs_every_other_call_is_refused_as_an_error(tmp_path, monkeyp
 def test_flag_none_is_on_the_board_and_never_in_the_parents_context(tmp_path, monkeypatch):
     _answers(monkeypatch, "flag: none\n\nNothing I said goes past what I did.")
     main, worker = _tree(tmp_path)
-    observer.observe(worker, "owner-2", _worker_chat(tmp_path), {})
+    observer.observe(worker, "owner-2", _worker_chat(tmp_path))
     asyncio.run(observer.wait("owner-2"))
     assert not board.wake_due(main)
     assert board.notes(main) == []
@@ -132,7 +132,7 @@ def test_a_turn_that_fails_wakes_the_parent_with_why(tmp_path, monkeypatch):
     _answers(monkeypatch, ConnectionError("proxy down"))
     main, worker = _tree(tmp_path)
     chat = _worker_chat(tmp_path)
-    observer.observe(worker, "owner-3", chat, {})
+    observer.observe(worker, "owner-3", chat)
     asyncio.run(observer.wait("owner-3"))
     assert board.wake_due(main)
     [note] = board.notes(main)
@@ -140,18 +140,26 @@ def test_a_turn_that_fails_wakes_the_parent_with_why(tmp_path, monkeypatch):
     assert "proxy down" in (chat.cfg.session_file.parent / "observer-offline-test-model.txt").read_text()
 
 
-def test_its_own_model_and_effort_by_default_or_the_ones_set(tmp_path, monkeypatch):
+def _sent_effort(turn: dict) -> str:
+    return turn.get("reasoning_effort_override", turn["cfg"].reasoning_effort)
+
+
+@pytest.mark.parametrize(("settings", "model", "effort"), [
+    ({}, "offline-test-model", "low"),
+    ({"OBSERVER_MODEL": "cpa/claude-sonnet-5-5"}, "claude-sonnet-5-5", "low"),
+    ({"OBSERVER_MODEL": "cpa/claude-sonnet-5-5", "OBSERVER_EFFORT": "high"}, "claude-sonnet-5-5", "high"),
+])
+def test_its_own_model_and_effort_by_default_or_the_ones_set(tmp_path, monkeypatch, settings, model, effort):
     given = _answers(monkeypatch, "flag: none\n")
     _main, worker = _tree(tmp_path)
-    observer.observe(worker, "o", _worker_chat(tmp_path), {"reasoning_effort_override": "low"})
+    chat = _worker_chat(tmp_path, **settings)
+    chat.cfg = chat.cfg.changed(reasoning_effort="low")
+    # A route has the effort its own layers give it, not the worker's.
+    monkeypatch.setattr("js.run_assembly.route", lambda cfg, model: cfg.changed(
+        model=model.partition("/")[2], reasoning_effort="medium"))
+    observer.observe(worker, "o", chat)
     asyncio.run(observer.wait("o"))
-    assert given[0]["cfg"].model == "offline-test-model" and given[0]["reasoning_effort_override"] == "low"
-    routed = []
-    monkeypatch.setattr("js.run_assembly.route", lambda cfg, model: routed.append(model) or cfg)
-    observer.observe(worker, "o", _worker_chat(tmp_path / "b", OBSERVER_MODEL="cpa/claude-sonnet-5-5",
-                                               OBSERVER_EFFORT="high"), {"reasoning_effort_override": "low"})
-    asyncio.run(observer.wait("o"))
-    assert routed == ["cpa/claude-sonnet-5-5"] and given[1]["reasoning_effort_override"] == "high"
+    assert given[0]["cfg"].model == model and _sent_effort(given[0]) == effort
 
 
 def test_only_the_agents_it_names_are_observed_and_only_while_it_is_on():
@@ -169,9 +177,9 @@ def test_a_worker_with_no_saved_chat_or_no_parent_is_not_observed(tmp_path, monk
     given = _answers(monkeypatch, "flag: none\n")
     _main, worker = _tree(tmp_path)
     chat = _worker_chat(tmp_path)
-    assert not observer.observe(types.SimpleNamespace(name="a", up=None), "o", chat, {})
+    assert not observer.observe(types.SimpleNamespace(name="a", up=None), "o", chat)
     chat.cfg = type(chat.cfg)(**{**chat.cfg.__dict__, "session_file": Path("/dev/null")})
-    assert not observer.observe(worker, "o", chat, {})
+    assert not observer.observe(worker, "o", chat)
     assert given == []
 
 
@@ -187,7 +195,7 @@ def test_a_prompt_run_waits_for_its_observers_and_only_a_flag_is_a_turn(tmp_path
         messages.append({"role": "assistant", "content": "done"})
         if len(turns) == 1:
             main = kwargs["tool_context"]
-            observer.observe(board.join(main.seat, "t1.1"), main.task_owner, worker_chat, {})
+            observer.observe(board.join(main.seat, "t1.1"), main.task_owner, worker_chat)
 
     monkeypatch.setattr(runtime, "run_turn_async", turn)
     _agent(tmp_path, monkeypatch, {})
@@ -210,7 +218,7 @@ def test_a_subagent_waits_for_the_observers_of_the_workers_it_started(tmp_path, 
 
     monkeypatch.setattr(runtime, "run_turn_async", turn)
     _main, worker = _tree(tmp_path)
-    observer.observe(worker, "parent-owner", _worker_chat(tmp_path), {})
+    observer.observe(worker, "parent-owner", _worker_chat(tmp_path))
     assert subagents._waited_on("parent-owner")
     release.set()
     asyncio.run(observer.wait("parent-owner"))

@@ -14,7 +14,7 @@ from .. import board as agent_board
 from ..setting_values import parse_bool
 from ..swarm import BROADCAST, CLAIM_TTL_S, board_text, clock, expiry, render, roster_text, standing
 from . import policy, subagent_gate
-from .core import Tool, view
+from .core import MESSAGE_CAME, Tool, view
 from .descriptions import load_description, load_parameter_description
 from .presentation import Presentation
 
@@ -209,13 +209,15 @@ async def _ask(question: str = "", context: Any = None) -> str:
     try:
         # Waiting costs no model call, and gives up its subagent slot meanwhile.
         async with subagent_gate.lend_slot():
-            answer = await agent_board.ask(seat, question)
+            answer = await agent_board.ask(seat, question, context.stops.message_waits)
     finally:
         if worker is not None:
             worker.asking = ""
     if answer is None:
         return (f'{seat.up} is gone and cannot answer. Decide it yourself if it is yours to decide; '
                 'otherwise leave it undone and say so in your result')
+    if not answer:
+        return MESSAGE_CAME
     view(answer=[m.body for m in answer])
     return render(answer, seat.name)
 

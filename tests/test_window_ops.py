@@ -199,7 +199,7 @@ def test_kill_stops_a_running_subagent_and_the_screen_goes_back(monkeypatch, tmp
 
     results = _repl(monkeypatch, tmp_path, script, child)
 
-    assert "Cancelled" in results[0] or "cancel" in results[0].lower()
+    assert "slow done" not in results[0]
     assert "fast done" in results[0]
 
 

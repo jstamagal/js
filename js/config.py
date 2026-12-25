@@ -146,6 +146,12 @@ def apply_route(cfg, route: _routing.ModelRoute, *, settings=_CFG_SETTINGS, asks
     )
 
 
+def route_of(cfg) -> _routing.ModelRoute:
+    """The route ``cfg`` is on, for `apply_route` to put another Config on."""
+    return _routing.ModelRoute(cfg.model, cfg.provider_id, cfg.provider_base_url, cfg.provider_api_key,
+                               cfg.provider_headers, pick=cfg.pick, short=cfg.short, asks=cfg.asks)
+
+
 def asked(cfg, *asks: _routing.Ask):
     """``cfg`` on the route its own asks and then ``asks`` lead to
     (`routing.resolve`). Raises `routing.ProviderNotLoggedInError`."""
