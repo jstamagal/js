@@ -41,7 +41,7 @@ of it back out, and with a provider its URL and key, with a URL its key
 Last, what nobody asked for is filled in (`routing._filled`):
 
 - the URL: the saved login's, else the provider's (`provider_base_url`: first set `base_url_env`, else `default_base_url`);
-- the saved login's key and headers, at the login's own URL only;
+- the saved login's key and headers, at the login's own server only;
 - the provider's first set `api_key_env`, at the URL its `base_url_env` or `default_base_url` gives only;
 - at any other URL `ENDPOINT_DEFAULT_KEY`: no login's key and no key of the environment goes to a `BASE_URL` it was not given for. With the role `default` empty, the `*_MODEL` env var of a pinned PROVIDER names the model.
 

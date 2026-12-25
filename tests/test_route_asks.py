@@ -556,6 +556,18 @@ def test_a_provider_the_settings_do_not_lead_to_does_not_move_an_open_chat(home,
     assert chat.model("beta/n").route == ("n", "beta", *BETA)
 
 
+@pytest.mark.parametrize("url, sent", [
+    ("http://127.0.0.1:81/v1/", True), ("http://127.0.0.1:81", True), ("http://localhost:81/v1", True),
+    ("http://127.0.0.1:82/v1", False), ("https://127.0.0.1:81/v1", False), ("http://127.0.0.1:81@box.test/v1", False),
+    ("http://box.test:81\\@127.0.0.1:81/v1", False), ("http://127.0.0.1.box.test:81/v1", False)])
+def test_a_logins_key_goes_to_its_server_however_the_address_is_written(home, url, sent):
+    save_login(Login(provider_id="gamma", sdk_provider_id="openai", provider_base_url="http://127.0.0.1:81/v1",
+                     provider_api_key="gamma-key", provider_headers={"x-login": "gamma"}))
+    configure(home, MODEL="m", PROVIDER="gamma", BASE_URL=url)
+    cfg = start()
+    assert (cfg.provider_api_key == "gamma-key", bool(cfg.provider_headers)) == (sent, sent)
+
+
 @pytest.mark.parametrize("shell, said, handed", [
     ({}, ["PROVIDER=alpha"], True), ({}, ["MODEL=alpha/m"], True), ({}, [], True),
     ({"JS_MODEL": "alpha/n"}, ["MODEL=alpha/m"], True), ({"JS_MODEL": "beta/m"}, ["MODEL=alpha/m"], False),

@@ -615,8 +615,8 @@ def flag_key_for(asks: Sequence[Ask], model: Ask, *, fetch: bool = False) -> tup
 def _filled(at: _Point, env: Mapping[str, str]) -> tuple[str | None, str | None, dict[str, str]]:
     """The URL, key and headers of ``at``, those nobody asked for from the
     provider's login, then its environment and defaults. The login's key and
-    headers go to the login's URL alone, and an environment key to the URL the
-    environment gives that provider or to its default one. At another URL,
+    headers go to the login's server alone, and an environment key to the server
+    the environment gives that provider or to its default one. At another one,
     `Ask.stand_in` is the key: with none the SDK would look for one itself."""
     provider, saved = providers.get_provider(at.provider_id), _saved_login(at.provider_id)
     base_url, api_key, headers = at.base_url, at.api_key, at.headers

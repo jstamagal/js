@@ -58,7 +58,7 @@ the one the chat is on. `--extra API_KEY=x` beside `-m` is for that model.
 Naming another server leaves it behind, whether a project file, a nearer
 `.env`, `JS_BASE_URL`, `-u`, `-m`, `/set` or `/model` does it. `/save` writes a
 typed key alone: save the server it is for with it. A saved login's key and
-headers go to that login's address only, and `OPENAI_API_KEY` and its like to
+headers go to that login's server only, whatever the path, and `OPENAI_API_KEY` and its like to
 their provider's own. At any other address js sends `ENDPOINT_DEFAULT_KEY`.
 
 Provider env overrides (always win over the config files):

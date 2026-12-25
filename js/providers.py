@@ -13,7 +13,7 @@ import time
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from typing import Any
-from urllib.parse import parse_qsl
+from urllib.parse import parse_qsl, urlsplit
 
 import modelsdotdev
 
@@ -624,17 +624,38 @@ def same_url(a: str | None, b: str | None) -> bool:
     return (a or "").rstrip("/") == (b or "").rstrip("/")
 
 
+def _server(url: str) -> tuple[str, str, int | None] | None:
+    """The scheme, host and port of ``url``; None where programs could read
+    another host out of it than js does."""
+    try:
+        parts = urlsplit(url)
+        port = parts.port or {"http": 80, "https": 443}.get(parts.scheme)
+    except ValueError:
+        return None
+    if not parts.hostname or "@" in parts.netloc or "\\" in url:
+        return None
+    return parts.scheme, "127.0.0.1" if parts.hostname == "localhost" else parts.hostname, port
+
+
+def _default_url(provider: ProviderDef | None) -> str | None:
+    """The provider's default endpoint; None is the one its SDK goes to by itself."""
+    if provider is None:
+        return None
+    sdk = provider.effective_sdk_provider_id
+    return provider.default_base_url or (_SDK_BASE_URL.get(sdk) if _SDK_API_KEY_ENV.get(sdk) in provider.api_key_env else None)
+
+
 def at_home(provider: ProviderDef | None, base_url: str | None, own: str | None = None) -> bool:
-    """Whether ``base_url`` is ``own``, or with none the provider's default
-    endpoint. None is the endpoint the provider's SDK goes to by itself."""
-    sdk = provider.effective_sdk_provider_id if provider is not None else None
-    default = _SDK_BASE_URL.get(sdk) if provider is not None and _SDK_API_KEY_ENV.get(sdk) in provider.api_key_env else None
-    return same_url(base_url or default, own or (provider.default_base_url if provider is not None else None) or default)
+    """Whether ``base_url`` is on the server of ``own``, or with none of the
+    provider's default endpoint: whatever the path, and localhost is 127.0.0.1."""
+    default = _default_url(provider)
+    there, home = base_url or default, own or default
+    return same_url(there, home) or bool(there and home and (server := _server(home)) and _server(there) == server)
 
 
 def is_custom_base_url(provider: ProviderDef | None, base_url: str | None) -> bool:
     """Whether an explicit endpoint differs from the provider's default."""
-    return bool(base_url) and not at_home(provider, base_url)
+    return bool(base_url) and not same_url(base_url, _default_url(provider))
 
 
 def sdk_api_key(sdk: str, provider: ProviderDef | None, api_key: str | None) -> str | None:
