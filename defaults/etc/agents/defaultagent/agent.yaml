@@ -1,6 +1,7 @@
 description: "The stock main agent for the operator's own chat: coding and operations through shell, kernel and subagents, in the ape voice. Not for delegated work."
 kind: chat
 tools:
+  - read:eager
   - shell:eager
   - kernel:eager
   - toolbox:eager
